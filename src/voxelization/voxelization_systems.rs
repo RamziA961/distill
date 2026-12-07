@@ -30,15 +30,15 @@ pub(super) fn queue_voxelization(
         "Starting voxelization queue."
     );
 
-    if let Some((entity, bvh_data)) = mesh_data.iter().next() {
+    if let Some((entity, BvhData(bvh))) = mesh_data.iter().next() {
         info!(
-            n_triangles = bvh_data.triangles.len(),
-            n_bvh_nodes = bvh_data.nodes.len(),
+            n_triangles = bvh.triangles().len(),
+            n_bvh_nodes = bvh.nodes().len(),
             "Uploading mesh {entity:?} to GPU."
         );
 
-        worker.write_slice(VoxelVariables::Triangles.as_ref(), &bvh_data.triangles);
-        worker.write_slice(VoxelVariables::BvhNodes.as_ref(), &bvh_data.nodes);
+        worker.write_slice(VoxelVariables::Triangles.as_ref(), &bvh.gpu_triangles());
+        worker.write_slice(VoxelVariables::BvhNodes.as_ref(), bvh.nodes());
         info!("Starting voxelization for entity {entity:?}.");
 
         commands.entity(entity).insert(VoxelizationData {

@@ -24,17 +24,15 @@ const PADDING_RATIO: f32 = 0.05;
 struct ClosestResult {
     dist: f32,       // shortest distance found so far
     point: vec3<f32>, // closest point on the surface
-    normal: vec3<f32>, // interpolated normal at closest point
 };
 
 /// Traverse a BVH to find the closest point on the mesh to `p_local`.
-/// Returns a `ClosestResult` with the shortest distance, the closest point,
-/// and the normal interpolated from the triangle vertices.
+/// Returns a `ClosestResult` with the shortest distance and the closest point.
 ///
 /// Performs early AABB culling to skip branches that cannot yield a closer point.
 fn closest_point_bvh(p_local: vec3<f32>) -> ClosestResult {
     // Initialize best result with a very large distance
-    var best = ClosestResult(1e30, vec3<f32>(0.0), vec3<f32>(0.0));
+    var best = ClosestResult(1e30, vec3<f32>(0.0));
 
     // Stack for iterative traversal
     var stack: array<u32, STACK_SIZE>;
@@ -71,12 +69,6 @@ fn closest_point_bvh(p_local: vec3<f32>) -> ClosestResult {
                 if (dist < best.dist) {
                     best.dist = dist;
                     best.point = result.point;
-                    // Interpolate normal from vertex normals using barycentric coordinates
-                    best.normal = normalize(
-                        tri.na * result.barycentric.x +
-                        tri.nb * result.barycentric.y +
-                        tri.nc * result.barycentric.z
-                    );
                 }
             }
         } else {

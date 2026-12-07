@@ -2099,8 +2099,17 @@ dependencies = [
  "bevy_app_compute",
  "bevy_obj",
  "bytemuck",
+ "distill_core",
  "image",
  "strum",
+]
+
+[[package]]
+name = "distill_core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam",
 ]
 
 [[package]]
