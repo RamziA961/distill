@@ -1,0 +1,62 @@
+# distill
+
+distill turns triangle meshes into signed distance fields (SDFs) on the GPU, with the goal of
+modifying them with user-written shader scripts and turning the result back into a mesh.
+
+**Status:** early development. Today it loads an OBJ mesh, voxelizes it into a 128³ SDF with a
+compute shader, and renders the SDF by raymarching inside Bevy. Script steps and mesh export
+are planned. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current and target
+architecture.
+
+## Requirements
+
+- [mise](https://mise.jdx.dev) for the pinned Rust toolchain and dev tasks. Without mise, use
+  the Rust version named in `mise.toml` with rustup.
+- A GPU with Vulkan, Metal or DirectX 12 support.
+- On Linux, Bevy's system libraries. On Debian or Ubuntu:
+
+  ```sh
+  sudo apt-get install libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev pkg-config
+  ```
+
+  Other distributions are listed in
+  [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
+
+## Getting started
+
+```sh
+mise install       # Rust toolchain with clippy and rustfmt
+mise run run       # build and run with developer overlays
+```
+
+The app loads `assets/models/cow.obj` at startup.
+
+| Task | What it does |
+| --- | --- |
+| `mise run run` | Run with developer overlays (FPS counter, wireframes, axis gizmos) |
+| `mise run run-release` | Optimized build without developer overlays |
+| `mise run fmt` | Format all code |
+| `mise run lint` | Check formatting and run clippy with `-D warnings` |
+| `mise run test` | Run tests |
+| `mise run ci` | Everything CI runs |
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Mouse | Look around (while the cursor is captured) |
+| W A S D | Move |
+| Shift + L | Capture or release the cursor |
+| C | Save the SDF as PNG slices in `temp/` (create the folder first) |
+| Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
+
+## Cargo features
+
+| Feature | Default | Effect |
+| --- | --- | --- |
+| `distill-dev` | Yes | FPS overlay, wireframes and axis gizmos |
+| `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

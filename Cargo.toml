@@ -6,12 +6,10 @@ edition = "2024"
 [dependencies]
 bevy = { version = "0.17.2", default-features = true, features = [] }
 bevy_app_compute = { git = "https://github.com/jwright159/bevy_app_compute/", branch = "bevy-0.17" }
-bevy_dev_tools = { version = "0.17.2", optional = true }
 bevy_obj = { version = "0.17.1", default-features = false, features = ["mesh"] }
 bytemuck = "1.24.0"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 strum = { version = "0.27.2", features = ["derive"] }
-tracing = "0.1.41"
 
 [profile.dev]
 opt-level = 1
@@ -20,5 +18,8 @@ opt-level = 1
 opt-level = 3
 
 [features]
-distill-dev = ["dep:bevy_dev_tools", "bevy/trace"]
+# Developer overlays: FPS counter, wireframes and axis gizmos.
+distill-dev = ["bevy/bevy_dev_tools"]
+# Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
+trace = ["bevy/trace"]
 default = ["distill-dev"]

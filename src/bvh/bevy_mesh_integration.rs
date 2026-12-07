@@ -32,7 +32,7 @@ impl MeshBvh for Mesh {
         };
 
         let mut tris = Vec::with_capacity(indices.len() / 3);
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let i0 = tri[0];
             let i1 = tri[1];
             let i2 = tri[2];

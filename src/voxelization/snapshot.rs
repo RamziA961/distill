@@ -63,11 +63,7 @@ pub fn snapshotter(
     voxel_query: Query<(Entity, &VoxelizationData), ()>,
     images: Res<Assets<Image>>,
 ) {
-    if !input.just_pressed(KeyCode::KeyC)
-        || input
-            .get_pressed()
-            .fold(false, |accum, key| is_modifier(*key) || accum)
-    {
+    if !input.just_pressed(KeyCode::KeyC) || input.get_pressed().any(|key| is_modifier(*key)) {
         return;
     }
 

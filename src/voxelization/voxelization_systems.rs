@@ -5,7 +5,6 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use bevy_app_compute::prelude::AppComputeWorker;
-use tracing::instrument;
 
 use crate::{
     bvh::BvhData,
@@ -16,7 +15,6 @@ use crate::{
 };
 
 #[allow(clippy::type_complexity)]
-#[instrument(skip_all)]
 pub(super) fn queue_voxelization(
     mut commands: Commands,
     mesh_data: Query<(Entity, &BvhData), (With<VoxelizeTargetMarker>, Without<VoxelizationData>)>,
@@ -52,7 +50,6 @@ pub(super) fn queue_voxelization(
     }
 }
 
-#[instrument(skip_all)]
 pub(super) fn extract_voxelization_data(
     mut images: ResMut<Assets<Image>>,
     worker: ResMut<AppComputeWorker<VoxelizationWorker>>,

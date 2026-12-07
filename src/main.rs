@@ -21,8 +21,8 @@ fn main() {
 
     #[cfg(feature = "distill-dev")]
     {
+        use bevy::dev_tools::{DevToolsPlugin, fps_overlay::FpsOverlayPlugin};
         use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
-        use bevy_dev_tools::{DevToolsPlugin, fps_overlay::FpsOverlayPlugin};
         app.add_plugins((
             WireframePlugin::default(),
             DevToolsPlugin,
@@ -65,32 +65,9 @@ fn light_system(mut commands: Commands) {
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 10.0, 0.0)));
 }
 
+#[cfg(feature = "distill-dev")]
 fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
-}
-
-fn spawn_target_mesh(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    commands.spawn((
-        VoxelizeTargetMarker,
-        BvhTargetMarker,
-        Mesh3d(meshes.add(
-            Sphere::new(1.0),
-            //Cuboid::new(2.0, 2.0, 2.0),
-            //Torus::new(0.5, 1.0),
-            //Cone::new(1.0, 3.0),
-            //Tetrahedron::default(),
-            //Capsule3d::default(),
-        )),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
-            ..default()
-        })),
-        Transform::from_xyz(-3.0, 0.0, 0.0),
-    ));
 }
 
 fn spawn_target_mesh_obj(
