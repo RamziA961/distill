@@ -24,8 +24,8 @@
       "groupName": "rust toolchain"
     },
     {
-      "description": "Bevy releases break APIs and must move together with plugins that track them. Only open a PR when requested from the Dependency Dashboard.",
-      "matchPackageNames": ["bevy", "bevy_*"],
+      "description": "Bevy releases break APIs and must move together with plugins that track them and with the naga versions it uses. Only open a PR when requested from the Dependency Dashboard.",
+      "matchPackageNames": ["bevy", "bevy_*", "naga", "naga_oil"],
       "groupName": "bevy",
       "dependencyDashboardApproval": true
     }
