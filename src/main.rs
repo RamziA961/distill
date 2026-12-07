@@ -21,13 +21,9 @@ fn main() {
 
     #[cfg(feature = "distill-dev")]
     {
-        use bevy::dev_tools::{DevToolsPlugin, fps_overlay::FpsOverlayPlugin};
+        use bevy::dev_tools::fps_overlay::FpsOverlayPlugin;
         use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
-        app.add_plugins((
-            WireframePlugin::default(),
-            DevToolsPlugin,
-            FpsOverlayPlugin::default(),
-        ));
+        app.add_plugins((WireframePlugin::default(), FpsOverlayPlugin::default()));
 
         app.insert_resource(WireframeConfig {
             global: false,
