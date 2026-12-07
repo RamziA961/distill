@@ -870,6 +870,7 @@ dependencies = [
  "bevy_color",
  "bevy_core_pipeline",
  "bevy_derive",
+ "bevy_dev_tools",
  "bevy_diagnostic",
  "bevy_ecs",
  "bevy_gilrs",
@@ -2096,12 +2097,10 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_app_compute",
- "bevy_dev_tools",
  "bevy_obj",
  "bytemuck",
  "image",
  "strum",
- "tracing",
 ]
 
 [[package]]
