@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "branchPrefix": "chore/deps-",
+  "schedule": ["before 6am on monday"],
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Group non-major Rust crate updates into one PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "rust crates (non-major)"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Group the Rust toolchain pinned in mise.toml",
+      "matchManagers": ["mise"],
+      "groupName": "rust toolchain"
+    },
+    {
+      "description": "Bevy releases break APIs and must move together with plugins that track them. Only open a PR when requested from the Dependency Dashboard.",
+      "matchPackageNames": ["bevy", "bevy_*"],
+      "groupName": "bevy",
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
