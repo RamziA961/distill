@@ -32,11 +32,14 @@ mise run run       # build and run with developer overlays
 The app loads `assets/models/cow.obj` at startup and runs
 `assets/scripts/offset.distill.wesl` on its SDF. A script is a WESL function
 `fn sdf(p: vec3<f32>, d: f32) -> f32` that returns the new distance at `p` given the old one,
-`d`; its `override` declarations are its parameters. Edit and save the file while the app
-runs to see the change; if it does not compile, the error is logged and the last version
-that did keeps running. Script files end in `.distill.wesl`, as Bevy loads plain `.wesl`
-files as shaders. The other examples are beside it; to run one, change `SCRIPT` in
-`src/main.rs`.
+`d`; its `override` declarations are its parameters.
+
+The editor panel picks the script from `assets/scripts`, edits it and sets its parameters.
+The buttons at the end of its top row dock it on the left or right, beside the 3D view, or
+float it as a window to drag anywhere over the scene. Edits run a moment after you stop typing; the file changes only when you save
+(Ctrl + S or Save). If a script does not compile, its error is shown with its line marked,
+and the last version that did keeps running. Files saved from another editor are picked up
+too. Script files end in `.distill.wesl`, as Bevy loads plain `.wesl` files as shaders.
 
 | Task | What it does |
 | --- | --- |
@@ -59,16 +62,20 @@ locally before opening a pull request that touches GPU code.
 | --- | --- |
 | Mouse | Look around (while the cursor is captured) |
 | W A S D | Move |
-| Shift + L | Capture or release the cursor |
+| Shift + L | Capture the cursor to fly, or release it to use the panel |
+| Ctrl + S | Save the script, while the panel has the keyboard |
 | C | Save the SDF as PNG slices in `temp/` |
 | Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
 | E | Mesh the SDF and save it as OBJ and STL in `temp/` |
+
+While a field in the panel has the keyboard, keys go to it, not to the app; click outside
+the panel to give them back.
 
 ## Cargo features
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | FPS overlay, wireframes and axis gizmos |
+| `distill-dev` | Yes | FPS overlay, wireframes, axis gizmos, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
 
 ## License
