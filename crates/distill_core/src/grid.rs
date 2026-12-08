@@ -1,7 +1,5 @@
 //! The region of space an SDF is sampled over.
 
-use std::fmt;
-
 use glam::{UVec3, Vec3};
 
 use crate::geometry::Aabb;
@@ -18,29 +16,15 @@ pub struct SdfGrid {
 }
 
 /// Why an [`SdfGrid`] could not be fitted.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum GridError {
     /// The margin leaves no voxels for the bounds.
+    #[error("a margin of {margin} voxels on each side does not fit a resolution of {resolution}")]
     MarginTooLarge { resolution: u32, margin: u32 },
     /// The bounds are empty, a single point, or not finite.
+    #[error("cannot fit a grid to bounds {0:?}")]
     DegenerateBounds(Aabb),
 }
-
-impl fmt::Display for GridError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MarginTooLarge { resolution, margin } => write!(
-                f,
-                "a margin of {margin} voxels on each side does not fit a resolution of {resolution}"
-            ),
-            Self::DegenerateBounds(bounds) => {
-                write!(f, "cannot fit a grid to bounds {bounds:?}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for GridError {}
 
 impl SdfGrid {
     /// The grid of the given resolution centered on `bounds`, with at least `margin`

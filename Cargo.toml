@@ -9,6 +9,7 @@ members = ["crates/distill_core", "crates/distill_gpu"]
 [workspace.dependencies]
 bytemuck = { version = "1.24.0", features = ["derive"] }
 glam = "0.30.9"
+thiserror = "2"
 # Keep naga, naga_oil and wgpu on the versions Bevy uses, so their types are Bevy's.
 naga = "26"
 naga_oil = { version = "0.19", default-features = false }
@@ -23,6 +24,7 @@ distill_core = { path = "crates/distill_core" }
 distill_gpu = { path = "crates/distill_gpu" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 strum = { version = "0.27.2", features = ["derive"] }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 naga = { workspace = true }

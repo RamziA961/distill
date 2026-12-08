@@ -12,6 +12,7 @@ distill_core = { path = "../distill_core" }
 glam = { workspace = true }
 naga = { workspace = true }
 naga_oil = { workspace = true }
+thiserror = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
