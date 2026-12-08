@@ -1,23 +1,15 @@
 name: Set up distill
 description: Bevy's Linux dependencies, the pinned toolchain and a per-job build cache.
 
-inputs:
-  gpu:
-    description: Also install Mesa's software Vulkan driver, for tests that need a GPU.
-    default: "false"
-
 runs:
   using: composite
   steps:
     - name: Install Bevy's Linux dependencies
       shell: bash
       run: |
-        packages="libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev"
-        if [ "${{ inputs.gpu }}" = "true" ]; then
-          packages="$packages libvulkan1 mesa-vulkan-drivers"
-        fi
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends $packages
+        sudo apt-get install -y --no-install-recommends \
+          libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 
     - uses: jdx/mise-action@v5
 

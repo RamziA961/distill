@@ -1,7 +1,7 @@
 //! Runs the voxelizer on a GPU and checks it against the CPU reference in distill_core.
 //!
-//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set (as in
-//! CI, which uses Mesa's software Vulkan driver).
+//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
+//! has no GPU, so they run only locally.
 
 use std::f32::consts::PI;
 
