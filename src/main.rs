@@ -12,6 +12,8 @@ pub(crate) mod bvh;
 mod camera;
 pub(crate) mod gpu_types;
 #[cfg(test)]
+mod headless_tests;
+#[cfg(test)]
 mod shader_tests;
 pub(crate) mod utils;
 pub(crate) mod voxelization;

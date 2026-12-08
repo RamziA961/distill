@@ -25,8 +25,11 @@ texture the raymarcher samples. The SDF reaches the CPU only when export or snap
 it back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
 crate and validates it with naga, and the app registers the shared modules with Bevy as
 embedded `distill::...` modules, so its own shaders import them. Tests compile the library
-and the kernel and check the app's grid uniform against the shared struct; the raymarcher is
-not validated outside the app.
+and the kernel and check the app's grid uniform against the shared struct. Headless app tests
+run the app's plugins on a GPU without a window: spheres go through the BVH, the
+render-world voxelizer and the readback, and the raymarcher draws one into an image from
+outside, from inside its box, and turned and stretched. Each image is checked for its
+outline, its depth and its shading against the mesh drawn by Bevy.
 
 ```mermaid
 flowchart TD
@@ -131,3 +134,4 @@ tested on CPU in CI.
 | 2026-12-08 | The app voxelizes with `distill_gpu` in Bevy's render world, into the texture the raymarcher samples, so the SDF no longer goes to the CPU and back. Buffers fit each mesh and every waiting mesh is voxelized in the same frame. Export and snapshots read the texture back on demand. Removed `bevy_app_compute`, the app's copy of the voxelizer and `strum`. |
 | 2026-12-08 | Upgraded Bevy from 0.17 to 0.20 (wgpu 30, naga 30, glam 0.33). Bevy 0.20 composes shaders with WESL instead of naga_oil, so the shared modules, the voxelize kernel and the raymarcher are now `.wesl` modules; `distill_gpu` compiles with the `wesl` crate, with visibility off as Bevy does. |
 | 2026-12-08 | The voxelizer takes the sign from generalized winding numbers instead of counting crossings along one ray. Each BVH node carries a dipole (summed area normal, centroid, radius) that stands in for its triangles when the voxel is more than two radii away. Signs are now right on meshes with holes, on self-overlapping regions, and where rays used to pass through shared edges. |
+| 2026-12-08 | Added headless app tests that run the app's plugins on a GPU without a window. They check the render-world voxelization and readback against analytic spheres, several meshes voxelized in the same frame included. From outside, from inside its box and turned and stretched, they check the raymarcher's outline against the sphere, its depth with cubes just in front of and behind the surface, and its shading against the source mesh drawn by Bevy, so its shader is now compiled and exercised in CI. |

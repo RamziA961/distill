@@ -25,6 +25,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 naga = { workspace = true }
+wgpu = { workspace = true }
 
 [profile.dev]
 opt-level = 1

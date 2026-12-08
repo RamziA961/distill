@@ -3,7 +3,7 @@ use bevy::{pbr::ExtendedMaterial, prelude::*};
 
 mod export;
 mod gpu_voxelize;
-mod raymarch;
+pub(crate) mod raymarch;
 pub mod raymarch_material;
 mod raymarch_systems;
 mod snapshot;
