@@ -25,6 +25,9 @@ pub struct Pipeline {
 #[derive(Clone, Debug)]
 pub struct PipelineStep {
     pub script: Handle<ScriptSource>,
+    /// What the step is called, if it is named; otherwise it goes by its script's file.
+    /// Changing it does not rerun the pipeline.
+    pub name: Option<String>,
     /// Values for the script's parameters, by name. Parameters left out take their defaults.
     pub values: Vec<(String, f64)>,
     /// A step switched off passes its input through.
@@ -35,9 +38,15 @@ impl PipelineStep {
     pub fn new(script: Handle<ScriptSource>) -> Self {
         Self {
             script,
+            name: None,
             values: Vec::new(),
             enabled: true,
         }
+    }
+
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     pub fn with_values<'a>(mut self, values: impl IntoIterator<Item = (&'a str, f64)>) -> Self {
@@ -60,6 +69,8 @@ enum StepFile {
     Script {
         /// The script's asset path, from the asset folder.
         script: String,
+        #[serde(default)]
+        name: Option<String>,
         #[serde(default)]
         values: BTreeMap<String, f64>,
         #[serde(default = "enabled")]
@@ -102,10 +113,12 @@ impl AssetLoader for PipelineLoader {
             .map(|step| match step {
                 StepFile::Script {
                     script,
+                    name,
                     values,
                     enabled,
                 } => PipelineStep {
                     script: load_context.load(script),
+                    name,
                     values: values.into_iter().collect(),
                     enabled,
                 },
@@ -128,7 +141,7 @@ mod tests {
         let file: PipelineFile = ron::from_str(
             r#"(
                 steps: [
-                    Script(script: "scripts/offset.distill.wesl", values: { "amount": 0.1 }),
+                    Script(script: "scripts/offset.distill.wesl", name: Some("grow"), values: { "amount": 0.1 }),
                     Script(script: "scripts/ripple.distill.wesl", enabled: false),
                 ],
             )"#,
@@ -140,11 +153,13 @@ mod tests {
                 steps: vec![
                     StepFile::Script {
                         script: "scripts/offset.distill.wesl".into(),
+                        name: Some("grow".into()),
                         values: [("amount".to_string(), 0.1)].into(),
                         enabled: true,
                     },
                     StepFile::Script {
                         script: "scripts/ripple.distill.wesl".into(),
+                        name: None,
                         values: BTreeMap::new(),
                         enabled: false,
                     },

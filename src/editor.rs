@@ -1,27 +1,36 @@
-//! A side panel to pick the script run on the model, edit it live, set its parameters and
-//! save it. Edits go into the script's asset as they settle, the same path a saved file
-//! takes, so compiling, errors and keeping the last version that compiled are
-//! `distill_bevy`'s; the file changes only on save.
+//! The model's pipeline built up step by step in a window of its own, and a panel to edit
+//! the selected step's script live. Edits go into the script's asset as they settle, the
+//! same path a changed file takes, so compiling, errors and keeping the last version that
+//! compiled are `distill_bevy`'s.
+//!
+//! A step added here gets a new script that lives only in memory, until a project file can
+//! keep the pipeline with its scripts.
 
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use bevy::{
-    asset::io::file::FileAssetReader,
     camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
     render::render_resource::BlendState,
 };
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
-use distill_bevy::{Pipeline, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
+use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
 mod highlight;
 mod panel;
+mod steps;
 
-/// The folder of scripts, under the asset folder.
-pub(crate) const SCRIPTS_FOLDER: &str = "scripts";
+/// What a new step's script starts as.
+const BLANK_SCRIPT: &str = "\
+// `sdf` is run at each point `p` of the model, in model units, with the distance `d` the
+// steps before gave it there, and returns the new distance. Parameters are `override`
+// declarations with a default, such as `override amount: f32 = 0.1;`: change the default
+// to change the step.
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return d;
+}
+";
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
 /// every half-typed word.
@@ -31,7 +40,6 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        let assets = FileAssetReader::get_base_path().join("assets");
         app.add_plugins(EguiPlugin::default())
             // While the editor has the keyboard, the app's keys (moving, export, snapshot,
             // cursor) see nothing.
@@ -42,7 +50,7 @@ impl Plugin for EditorPlugin {
                 ..default()
             })
             .add_systems(Startup, spawn_ui_camera)
-            .insert_resource(Editor::new(assets))
+            .insert_resource(Editor::default())
             .add_systems(Update, (follow_target, apply_settled_edit).chain())
             .add_systems(EguiPrimaryContextPass, panel::draw_panel);
     }
@@ -69,99 +77,82 @@ fn spawn_ui_camera(mut commands: Commands) {
     ));
 }
 
-#[derive(Resource, Debug)]
+/// What a step is listed as when it has no name and no script file.
+const UNNAMED: &str = "(unnamed)";
+
+#[derive(Resource, Debug, Default)]
 pub struct Editor {
-    /// The asset folder, where scripts are read from and saved to.
-    assets: PathBuf,
-    /// Asset paths of the scripts in [`SCRIPTS_FOLDER`], sorted.
-    available: Vec<String>,
-    /// Why the list of scripts could not be read, if it could not.
-    list_error: Option<String>,
+    /// How many steps have been added here, to number the next one's name.
+    added: usize,
+    /// Set when the script panel moves, so the pipeline window moves out of its way.
+    place_pipeline_window: bool,
     open: Option<OpenScript>,
     /// The step whose script is open, counted from 0.
     selected: usize,
     placement: panel::Placement,
 }
 
-/// The script being edited: the target's script.
+/// The script being edited: the selected step's.
 #[derive(Debug)]
 struct OpenScript {
     handle: Handle<ScriptSource>,
-    /// Its asset path, if it has one.
-    path: Option<String>,
     /// What the editor shows. `None` until the asset has loaded.
     text: Option<String>,
     /// The text last put in, or taken from, the asset.
     applied: String,
-    /// The text in the file, as far as the editor knows.
-    saved: String,
     /// When the text last changed, if it changed after `applied`.
     edited_at: Option<f64>,
-    /// Why the last save failed, if it did.
-    save_error: Option<String>,
 }
 
 impl Editor {
-    fn new(assets: PathBuf) -> Self {
-        let mut editor = Self {
-            assets,
-            available: Vec::new(),
-            list_error: None,
-            open: None,
-            selected: 0,
-            placement: default(),
-        };
-        editor.refresh_list();
-        editor
-    }
-
-    fn refresh_list(&mut self) {
-        match list_scripts(&self.assets) {
-            Ok(available) => {
-                self.available = available;
-                self.list_error = None;
-            }
-            Err(error) => self.list_error = Some(format!("cannot list the scripts: {error}")),
-        }
+    /// A new, numbered step whose script is blank and held in memory only.
+    fn new_step(&mut self, sources: &mut Assets<ScriptSource>) -> PipelineStep {
+        self.added += 1;
+        PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT)))
+            .named(format!("step {}", self.added))
     }
 }
 
+/// What `step` is listed as: its name, or else its script's file name.
+fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
+    if let Some(name) = step.name.as_deref().map(str::trim)
+        && !name.is_empty()
+    {
+        return name.to_string();
+    }
+    asset_server
+        .get_path(step.script.id())
+        .and_then(|path| script_name(path.path()).map(str::to_string))
+        .unwrap_or_else(|| UNNAMED.to_string())
+}
+
+/// The name of the script file at `path`: its file name without the extension.
+fn script_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    Some(
+        name.strip_suffix(SCRIPT_EXTENSION)
+            .and_then(|name| name.strip_suffix('.'))
+            .unwrap_or(name),
+    )
+}
+
 impl OpenScript {
-    fn new(handle: Handle<ScriptSource>, path: Option<String>) -> Self {
+    fn new(handle: Handle<ScriptSource>) -> Self {
         Self {
             handle,
-            path,
             text: None,
             applied: String::new(),
-            saved: String::new(),
             edited_at: None,
-            save_error: None,
         }
     }
 
-    fn unsaved(&self) -> bool {
-        self.text.as_ref().is_some_and(|text| *text != self.saved)
-    }
-
-    /// Takes in the asset's text when it is new to the editor: on first load, or when the
-    /// file changed outside the editor. Edits not yet saved win over the file.
+    /// Takes in the asset's text once it loads, and whenever it changes other than by the
+    /// editor, unless edits are waiting to go in.
     fn take_asset_text(&mut self, asset: &str) {
-        if self.text.is_some() && asset == self.applied {
-            return;
+        if self.text.is_none() || (asset != self.applied && self.edited_at.is_none()) {
+            self.text = Some(asset.to_string());
+            self.applied = asset.to_string();
         }
-        match &self.text {
-            Some(text) if *text != self.saved => {
-                // Put the edits back in over the file's text.
-                self.edited_at.get_or_insert(f64::NEG_INFINITY);
-                self.saved = asset.to_string();
-            }
-            _ => {
-                self.text = Some(asset.to_string());
-                self.saved = asset.to_string();
-                self.edited_at = None;
-            }
-        }
-        self.applied = asset.to_string();
     }
 
     /// The text to put in the asset at `now`, once it has rested for [`SETTLE_SECONDS`].
@@ -178,38 +169,6 @@ impl OpenScript {
         self.applied = text.clone();
         Some(text.clone())
     }
-
-    fn save(&mut self, assets: &Path) {
-        let (Some(path), Some(text)) = (&self.path, &self.text) else {
-            return;
-        };
-        self.save_error = match std::fs::write(assets.join(path), text) {
-            Ok(()) => {
-                self.saved = text.clone();
-                None
-            }
-            Err(error) => Some(format!("cannot save {path}: {error}")),
-        };
-    }
-}
-
-/// Asset paths of the scripts in the [`SCRIPTS_FOLDER`] of `assets`, sorted.
-fn list_scripts(assets: &Path) -> io::Result<Vec<String>> {
-    let suffix = format!(".{SCRIPT_EXTENSION}");
-    let mut scripts: Vec<String> = std::fs::read_dir(assets.join(SCRIPTS_FOLDER))?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.ends_with(&suffix))
-        .map(|name| format!("{SCRIPTS_FOLDER}/{name}"))
-        .collect();
-    scripts.sort();
-    Ok(scripts)
-}
-
-/// The name a script is listed under: its file name without the extension.
-fn display_name(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(&format!(".{SCRIPT_EXTENSION}"))
-        .unwrap_or(name)
 }
 
 /// Opens the selected step's script whenever it changes, and keeps the editor's text in
@@ -218,31 +177,28 @@ fn follow_target(
     mut editor: ResMut<Editor>,
     targets: Query<&SdfPipeline>,
     pipelines: Res<Assets<Pipeline>>,
-    sources: Res<Assets<ScriptSource>>,
-    asset_server: Res<AssetServer>,
+    mut sources: ResMut<Assets<ScriptSource>>,
 ) {
     let steps = targets
         .iter()
         .next()
         .and_then(|target| pipelines.get(&target.pipeline))
         .map_or(&[][..], |pipeline| &pipeline.steps[..]);
-    editor.selected = editor.selected.min(steps.len().saturating_sub(1));
-    let Some(step) = steps.get(editor.selected) else {
-        editor.open = None;
-        return;
-    };
-    if editor
-        .open
-        .as_ref()
-        .is_none_or(|open| open.handle.id() != step.script.id())
-    {
-        let path = asset_server
-            .get_path(step.script.id())
-            .map(|path| path.to_string());
-        editor.open = Some(OpenScript::new(step.script.clone(), path));
+    let selected = editor.selected.min(steps.len().saturating_sub(1));
+    if editor.selected != selected {
+        editor.selected = selected;
     }
-    let open = editor.open.as_mut().expect("opened above");
-    if let Some(source) = sources.get(&open.handle) {
+    let script = steps.get(selected).map(|step| &step.script);
+    if editor.open.as_ref().map(|open| open.handle.id()) != script.map(Handle::id) {
+        // Edits that have not settled yet go in now, so switching steps loses none.
+        if let Some(mut open) = editor.open.take() {
+            put_settled_edit(&mut open, f64::INFINITY, &mut sources);
+        }
+        editor.open = script.cloned().map(OpenScript::new);
+    }
+    if let Some(open) = editor.open.as_mut()
+        && let Some(source) = sources.get(&open.handle)
+    {
         open.take_asset_text(&source.text);
     }
 }
@@ -252,10 +208,15 @@ fn apply_settled_edit(
     mut sources: ResMut<Assets<ScriptSource>>,
     time: Res<Time<Real>>,
 ) {
-    let Some(open) = editor.open.as_mut() else {
-        return;
-    };
-    if let Some(text) = open.settled_edit(time.elapsed_secs_f64())
+    if let Some(open) = editor.open.as_mut() {
+        put_settled_edit(open, time.elapsed_secs_f64(), &mut sources);
+    }
+}
+
+/// Puts `open`'s edit into its asset if it has settled by `now`. Only then is the asset
+/// marked changed, as that recompiles the script and reruns the pipeline.
+fn put_settled_edit(open: &mut OpenScript, now: f64, sources: &mut ResMut<Assets<ScriptSource>>) {
+    if let Some(text) = open.settled_edit(now)
         && let Some(mut source) = sources.get_mut(&open.handle)
     {
         source.text = text;
@@ -267,7 +228,7 @@ mod tests {
     use super::*;
 
     fn loaded(text: &str) -> OpenScript {
-        let mut open = OpenScript::new(Handle::default(), Some("scripts/a.distill.wesl".into()));
+        let mut open = OpenScript::new(Handle::default());
         open.take_asset_text(text);
         open
     }
@@ -279,9 +240,7 @@ mod tests {
 
     #[test]
     fn the_asset_text_is_shown_once_loaded() {
-        let open = loaded("a");
-        assert_eq!(open.text.as_deref(), Some("a"));
-        assert!(!open.unsaved());
+        assert_eq!(loaded("a").text.as_deref(), Some("a"));
     }
 
     #[test]
@@ -296,7 +255,13 @@ mod tests {
         assert_eq!(open.settled_edit(1.1), None);
         assert_eq!(open.settled_edit(1.25).as_deref(), Some("ab"));
         assert_eq!(open.settled_edit(2.0), None, "applied once");
-        assert!(open.unsaved());
+    }
+
+    #[test]
+    fn an_edit_not_yet_settled_can_be_forced_in() {
+        let mut open = loaded("a");
+        edit(&mut open, "ab", 1.0);
+        assert_eq!(open.settled_edit(f64::INFINITY).as_deref(), Some("ab"));
     }
 
     #[test]
@@ -317,62 +282,46 @@ mod tests {
     }
 
     #[test]
-    fn a_file_changed_elsewhere_replaces_saved_text() {
+    fn a_change_from_elsewhere_is_taken_in() {
         let mut open = loaded("a");
         open.take_asset_text("from elsewhere");
         assert_eq!(open.text.as_deref(), Some("from elsewhere"));
-        assert!(!open.unsaved());
     }
 
     #[test]
-    fn a_file_changed_elsewhere_does_not_replace_unsaved_edits() {
+    fn a_change_from_elsewhere_does_not_replace_waiting_edits() {
         let mut open = loaded("a");
         edit(&mut open, "mine", 1.0);
-        assert_eq!(open.settled_edit(2.0).as_deref(), Some("mine"));
         open.take_asset_text("from elsewhere");
         assert_eq!(open.text.as_deref(), Some("mine"));
-        assert!(open.unsaved());
-        // And the edits go back in, over the file's version.
-        assert_eq!(open.settled_edit(2.1).as_deref(), Some("mine"));
+        assert_eq!(open.settled_edit(2.0).as_deref(), Some("mine"));
     }
 
     #[test]
-    fn saving_writes_the_file() {
-        let dir = std::env::temp_dir().join(format!("distill-editor-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join(SCRIPTS_FOLDER)).unwrap();
-        let mut open = loaded("a");
-        edit(&mut open, "saved", 1.0);
-        open.save(&dir);
-        let written = std::fs::read_to_string(dir.join("scripts/a.distill.wesl"));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(written.unwrap(), "saved");
-        assert!(!open.unsaved());
-        assert_eq!(open.save_error, None);
+    fn new_steps_are_blank_and_numbered() {
+        let mut editor = Editor::default();
+        let mut sources = Assets::<ScriptSource>::default();
+        let first = editor.new_step(&mut sources);
+        let second = editor.new_step(&mut sources);
+        assert_eq!(sources.get(&first.script).unwrap().text, BLANK_SCRIPT);
+        assert_eq!(first.name.as_deref(), Some("step 1"));
+        assert_eq!(second.name.as_deref(), Some("step 2"));
     }
 
     #[test]
-    fn a_failed_save_is_reported_and_stays_unsaved() {
-        let mut open = loaded("a");
-        edit(&mut open, "b", 1.0);
-        open.save(Path::new("/nonexistent/distill"));
-        assert!(open.save_error.is_some());
-        assert!(open.unsaved());
+    fn the_blank_script_compiles() {
+        distill_gpu::Script::compile(BLANK_SCRIPT).unwrap();
     }
 
     #[test]
-    fn the_example_scripts_are_listed() {
-        let scripts =
-            list_scripts(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))).unwrap();
-        assert!(scripts.contains(&"scripts/offset.distill.wesl".to_string()));
-        assert!(scripts.is_sorted());
-        assert!(scripts.iter().all(|path| path.ends_with(".distill.wesl")));
-    }
-
-    #[test]
-    fn scripts_are_listed_by_file_name() {
+    fn scripts_are_named_by_their_file() {
+        fn name(path: &str) -> Option<&str> {
+            script_name(Path::new(path))
+        }
         assert_eq!(
-            display_name("scripts/blend_sphere.distill.wesl"),
-            "blend_sphere"
+            name("scripts/blend_sphere.distill.wesl"),
+            Some("blend_sphere")
         );
+        assert_eq!(name("scripts/plain"), Some("plain"));
     }
 }

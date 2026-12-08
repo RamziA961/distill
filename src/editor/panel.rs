@@ -1,7 +1,6 @@
-//! Draws the editor panel and applies what is done in it.
+//! Draws the pipeline window and the script panel, and applies what is done in them.
 
 use bevy::{
-    asset::AssetMut,
     camera::Viewport,
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
@@ -10,16 +9,23 @@ use bevy_egui::{
     EguiContexts,
     egui::{self, LayerId, UiBuilder},
 };
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError};
-use distill_gpu::{Parameter, ParameterType, Script};
+use distill_bevy::{
+    Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline, StepError,
+};
 
-use super::{Editor, OpenScript, display_name, highlight};
+use super::{
+    Editor, OpenScript, highlight, step_name,
+    steps::{StepEdit, StepList},
+};
 use crate::camera::marker::CameraMarkerPrimary;
 
-/// The panel's starting width, in logical pixels.
+/// The script panel's starting width, in logical pixels.
 const PANEL_WIDTH: f32 = 460.0;
 
-/// Where the editor sits.
+/// The pipeline window's starting width, in logical pixels.
+const PIPELINE_WIDTH: f32 = 240.0;
+
+/// Where the script panel sits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Placement {
     #[default]
@@ -29,15 +35,15 @@ pub(super) enum Placement {
     Floating,
 }
 
-/// What the panel changed this frame, applied once it is drawn.
+/// What was done in the window and the panel this frame, applied once they are drawn.
 #[derive(Default)]
 struct Actions {
-    pick: Option<String>,
     select: Option<usize>,
-    /// New values for the selected step.
-    values: Option<Vec<(String, f64)>>,
-    refresh: bool,
-    save: bool,
+    edits: Vec<StepEdit>,
+    /// Adds a step with a new script.
+    add: bool,
+    /// The step to preview, or `None` for the result.
+    preview: Option<Option<usize>>,
     place: Option<Placement>,
 }
 
@@ -46,8 +52,9 @@ pub(super) fn draw_panel(
     mut contexts: EguiContexts,
     mut editor: ResMut<Editor>,
     scripts: Res<Scripts>,
+    mut sources: ResMut<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
-    targets: Query<(&SdfPipeline, Option<&PipelineStatus>)>,
+    mut targets: Query<(&mut SdfPipeline, Option<&PipelineStatus>)>,
     mut pipelines: ResMut<Assets<Pipeline>>,
     window: Single<(&Window, &CursorOptions), With<PrimaryWindow>>,
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
@@ -55,64 +62,83 @@ pub(super) fn draw_panel(
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let (window, cursor) = *window;
-    // With the cursor captured the mouse turns the camera, so the panel takes no input.
+    // With the cursor captured the mouse turns the camera, so the editor takes no input.
     let captured = cursor.grab_mode == CursorGrabMode::Locked;
     if captured && let Some(focused) = ctx.memory(|memory| memory.focused()) {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
     }
 
     let target = targets.iter().next();
+    let pipeline = target.and_then(|(target, _)| pipelines.get(&target.pipeline));
     let mut actions = Actions::default();
     let now = time.elapsed_secs_f64();
     let placement = editor.placement;
-    let contents = |ui: &mut egui::Ui| {
+
+    // On the side away from a docked script panel.
+    let viewport = ctx.viewport_rect();
+    let pipeline_pos = if placement == Placement::Right {
+        egui::pos2(16.0, 16.0)
+    } else {
+        egui::pos2(viewport.right() - PIPELINE_WIDTH - 16.0, 16.0)
+    };
+    let mut pipeline_window = egui::Window::new("Pipeline")
+        .default_width(PIPELINE_WIDTH)
+        .default_pos(pipeline_pos)
+        .resizable(true);
+    if std::mem::take(&mut editor.place_pipeline_window) {
+        pipeline_window = pipeline_window.current_pos(pipeline_pos);
+    }
+    pipeline_window.show(&ctx, |ui| {
         if captured {
             ui.disable();
-            ui.label("Shift + L releases the cursor to edit.");
         }
         let Some((target, status)) = target else {
             ui.label("No model runs a pipeline.");
             return;
         };
-        let Some(pipeline) = pipelines.get(&target.pipeline) else {
-            ui.weak("Loading the pipeline…");
-            pipeline_error(ui, status);
-            return;
-        };
-        steps(ui, &editor, pipeline, status, &asset_server, &mut actions);
-        pipeline_error(ui, status);
-        let Some(step) = pipeline.steps.get(editor.selected) else {
-            ui.label("The pipeline has no steps.");
-            return;
-        };
-        ui.separator();
-        header(ui, &editor, &mut actions);
-        let Some(handle) = editor.open.as_ref().map(|open| open.handle.clone()) else {
-            return;
-        };
-        let compiled = scripts.get(&handle);
-        let compile_error = compiled.and_then(|c| c.error());
-        let step_error = status.and_then(|status| status.step_error(editor.selected));
-        errors(ui, &editor, compile_error, step_error, &asset_server);
-        if let Some(compiled) = compiled.and_then(|c| c.script()) {
-            actions.values = parameters(ui, compiled, &step.values);
+        match pipeline {
+            Some(pipeline) => steps(
+                ui,
+                &editor,
+                target,
+                pipeline,
+                status,
+                &asset_server,
+                &mut actions,
+            ),
+            None => {
+                ui.weak("Loading the pipeline…");
+            }
         }
+        pipeline_error(ui, status);
+    });
+
+    let contents = |ui: &mut egui::Ui| {
+        if captured {
+            ui.disable();
+            ui.label("Shift + L releases the cursor to edit.");
+        }
+        let status = target.and_then(|(_, status)| status);
+        let selected = editor.selected;
+        let Some(step) = pipeline.and_then(|pipeline| pipeline.steps.get(selected)) else {
+            ui.label("Add a step in the Pipeline window to write its script.");
+            return;
+        };
+        header(ui, &editor, selected, step, &asset_server, &mut actions);
+        let Some(open) = editor.open.as_mut() else {
+            return;
+        };
+        let compile_error = scripts.get(&open.handle).and_then(|c| c.error());
+        let step_error = status.and_then(|status| status.step_error(selected));
+        errors(ui, open, compile_error, step_error, &asset_server);
         ui.separator();
         let error_line = compile_error
             .and_then(|error| error.location())
             .map(|location| location.line);
-        // Only while the editor has the keyboard, as the app's keys have it otherwise; and
-        // before the code takes the keys.
-        if ui.ctx().egui_wants_keyboard_input() {
-            actions.save |=
-                ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-        }
-        if let Some(open) = editor.open.as_mut() {
-            code(ui, open, error_line, now);
-        }
+        code(ui, open, error_line, now);
     };
 
-    // The width the editor covers on the left or right of the window.
+    // The width the script panel covers on the left or right of the window.
     let covered = match placement {
         Placement::Left | Placement::Right => {
             let mut root = egui::Ui::new(
@@ -145,56 +171,106 @@ pub(super) fn draw_panel(
         }
     };
 
-    let pipeline = target.and_then(|(target, _)| pipelines.get_mut(&target.pipeline));
-    apply(&mut editor, actions, &asset_server, pipeline);
+    let target = targets.iter_mut().next().map(|(target, _)| target);
+    apply(&mut editor, actions, &mut sources, &mut pipelines, target);
     fit_camera(&mut camera, window, covered);
     Ok(())
 }
 
-/// The pipeline's steps, in order; selecting one opens its script.
+/// The pipeline's steps, in order, each with its switch, preview, moves and removal; and a
+/// button to add one.
 fn steps(
     ui: &mut egui::Ui,
     editor: &Editor,
+    target: &SdfPipeline,
     pipeline: &Pipeline,
     status: Option<&PipelineStatus>,
     asset_server: &AssetServer,
     actions: &mut Actions,
 ) {
-    ui.strong("Steps");
-    // Opening another step's script drops the open one, so its edits must be saved first.
-    let unsaved = editor.open.as_ref().is_some_and(OpenScript::unsaved);
-    ui.add_enabled_ui(!unsaved, |ui| {
-        for (index, step) in pipeline.steps.iter().enumerate() {
-            let selected = index == editor.selected;
-            let label = step_label(index, step, asset_server);
-            let failed = status.is_some_and(|status| status.step_error(index).is_some());
-            let text = match (step.enabled, failed) {
-                (false, _) => egui::RichText::new(format!("{label} (off)")).weak(),
-                (true, true) => {
-                    egui::RichText::new(format!("{label} ⚠")).color(ui.visuals().error_fg_color)
-                }
-                (true, false) => egui::RichText::new(label),
-            };
+    if pipeline.steps.is_empty() {
+        ui.weak("No steps: the model is shown as voxelized.");
+    }
+    let last = pipeline.steps.len().saturating_sub(1);
+    for (index, step) in pipeline.steps.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut enabled = step.enabled;
             if ui
-                .selectable_label(selected, text)
-                .on_disabled_hover_text("Save the script before opening another step")
+                .checkbox(&mut enabled, "")
+                .on_hover_text("Run this step; when off, it passes its input through")
+                .changed()
+            {
+                actions.edits.push(StepEdit::Toggle(index));
+            }
+            let selected = index == editor.selected;
+            if ui
+                .selectable_label(selected, step_text(ui, index, step, status, asset_server))
+                .on_hover_text("Edit this step's script")
                 .clicked()
                 && !selected
             {
                 actions.select = Some(index);
             }
-        }
-    });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("🗑")
+                    .on_hover_text("Remove this step")
+                    .clicked()
+                {
+                    actions.edits.push(StepEdit::Remove(index));
+                }
+                if ui
+                    .add_enabled(index < last, egui::Button::new("⬇").small())
+                    .on_hover_text("Move down")
+                    .clicked()
+                {
+                    actions.edits.push(StepEdit::Move(index, 1));
+                }
+                if ui
+                    .add_enabled(index > 0, egui::Button::new("⬆").small())
+                    .on_hover_text("Move up")
+                    .clicked()
+                {
+                    actions.edits.push(StepEdit::Move(index, -1));
+                }
+                let previewed = target.preview == Some(index);
+                if ui
+                    .selectable_label(previewed, "👁")
+                    .on_hover_text(if previewed {
+                        "Show the result again"
+                    } else {
+                        "Show the model as this step leaves it"
+                    })
+                    .clicked()
+                {
+                    actions.preview = Some((!previewed).then_some(index));
+                }
+            });
+        });
+    }
+    actions.add |= ui
+        .button("+ Add step")
+        .on_hover_text("A step with a new, blank script")
+        .clicked();
 }
 
-/// "2. ripple": the step's number from 1 and its script's name.
-fn step_label(index: usize, step: &PipelineStep, asset_server: &AssetServer) -> String {
-    let path = asset_server.get_path(step.script.id());
-    let name = path.as_ref().map_or("(unnamed)", |path| {
-        let path = path.path().to_str().unwrap_or("(unnamed)");
-        display_name(path)
-    });
-    format!("{}. {name}", index + 1)
+/// "2. ripple", marked when the step is off or failing.
+fn step_text(
+    ui: &egui::Ui,
+    index: usize,
+    step: &PipelineStep,
+    status: Option<&PipelineStatus>,
+    asset_server: &AssetServer,
+) -> egui::RichText {
+    let label = format!("{}. {}", index + 1, step_name(step, asset_server));
+    let failed = status.is_some_and(|status| status.step_error(index).is_some());
+    match (step.enabled, failed) {
+        (false, _) => egui::RichText::new(label).weak(),
+        (true, true) => {
+            egui::RichText::new(format!("{label} ⚠")).color(ui.visuals().error_fg_color)
+        }
+        (true, false) => egui::RichText::new(label),
+    }
 }
 
 fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
@@ -203,41 +279,27 @@ fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
     }
 }
 
-/// The selected step's script picker and the save button.
-fn header(ui: &mut egui::Ui, editor: &Editor, actions: &mut Actions) {
-    let open = editor.open.as_ref();
-    let current = open
-        .and_then(|open| open.path.as_deref())
-        .map_or("(unnamed)", display_name);
-    let unsaved = open.is_some_and(OpenScript::unsaved);
+/// The selected step's name, and the placement buttons.
+fn header(
+    ui: &mut egui::Ui,
+    editor: &Editor,
+    index: usize,
+    step: &PipelineStep,
+    asset_server: &AssetServer,
+    actions: &mut Actions,
+) {
     ui.horizontal(|ui| {
-        // Picking another script drops the open one, so its edits must be saved first.
-        ui.add_enabled_ui(!unsaved, |ui| {
-            egui::ComboBox::from_id_salt("script")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for path in &editor.available {
-                        let selected = open.and_then(|open| open.path.as_ref()) == Some(path);
-                        if ui.selectable_label(selected, display_name(path)).clicked() && !selected
-                        {
-                            actions.pick = Some(path.clone());
-                        }
-                    }
-                })
-                .response
-                .on_disabled_hover_text("Save the script before picking another");
-        });
-        actions.refresh |= ui
-            .button("⟳")
-            .on_hover_text("Look for new scripts")
-            .clicked();
-        let can_save = unsaved && open.is_some_and(|open| open.path.is_some());
-        actions.save |= ui
-            .add_enabled(can_save, egui::Button::new("Save"))
-            .on_hover_text("Ctrl + S")
-            .clicked();
-        if unsaved {
-            ui.weak("unsaved");
+        let mut name = step.name.clone().unwrap_or_default();
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text(step_name(step, asset_server))
+                    .desired_width(160.0),
+            )
+            .on_hover_text("The step's name")
+            .changed()
+        {
+            actions.edits.push(StepEdit::Rename(index, name));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (placement, label, hint) in [
@@ -262,14 +324,11 @@ fn header(ui: &mut egui::Ui, editor: &Editor, actions: &mut Actions) {
 /// Everything wrong with the open script, from loading it to running it.
 fn errors(
     ui: &mut egui::Ui,
-    editor: &Editor,
+    open: &OpenScript,
     compile: Option<&distill_gpu::ScriptError>,
     step: Option<&StepError>,
     asset_server: &AssetServer,
 ) {
-    let Some(open) = editor.open.as_ref() else {
-        return;
-    };
     let mut shown = Vec::new();
     if asset_server
         .get_load_state(open.handle.id())
@@ -277,8 +336,6 @@ fn errors(
     {
         shown.push("The script could not be loaded; see the log.".to_string());
     }
-    shown.extend(editor.list_error.clone());
-    shown.extend(open.save_error.clone());
     if let Some(error) = compile {
         shown.push(format!("{error}"));
     }
@@ -317,146 +374,45 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: 
     }
 }
 
-/// A control per parameter of `script`, showing `current`; gives the new values if they
-/// changed.
-fn parameters(
-    ui: &mut egui::Ui,
-    script: &Script,
-    current: &[(String, f64)],
-) -> Option<Vec<(String, f64)>> {
-    if script.parameters().is_empty() {
-        return None;
-    }
-    let mut values = current.to_vec();
-    // Values for parameters the script no longer has would stop it running.
-    values.retain(|(name, _)| script.parameters().iter().any(|p| p.name == *name));
-    egui::Grid::new("parameters")
-        .num_columns(3)
-        .striped(true)
-        .show(ui, |ui| {
-            for parameter in script.parameters() {
-                // A value the step sets wins over the script's default, so editing the
-                // default in the script changes nothing until it is reset.
-                let set = values.iter().any(|(name, _)| *name == parameter.name);
-                let name = if set {
-                    egui::RichText::new(&parameter.name).strong()
-                } else {
-                    egui::RichText::new(&parameter.name)
-                };
-                let hint = parameter_hint(parameter);
-                let hint = if set {
-                    format!("{hint}; set by this step")
-                } else {
-                    format!("{hint}; the script's default")
-                };
-                ui.label(name).on_hover_text(hint);
-                if let Some(value) = parameter_control(ui, parameter, &values) {
-                    match values.iter_mut().find(|(name, _)| *name == parameter.name) {
-                        Some((_, old)) => *old = value,
-                        None => values.push((parameter.name.clone(), value)),
-                    }
-                }
-                if ui
-                    .add_visible(set, egui::Button::new("↺").small())
-                    .on_hover_text("Use the script's default")
-                    .clicked()
-                {
-                    values.retain(|(name, _)| *name != parameter.name);
-                }
-                ui.end_row();
-            }
-        });
-    if ui
-        .add_enabled(!values.is_empty(), egui::Button::new("All defaults"))
-        .clicked()
-    {
-        values.clear();
-    }
-    (values != current).then_some(values)
-}
-
-fn parameter_hint(parameter: &Parameter) -> String {
-    match parameter.default {
-        Some(default) => format!("{}, default {default}", parameter.ty),
-        None => format!("{}, no default", parameter.ty),
-    }
-}
-
-/// Draws the control for `parameter` and gives its new value if it changed.
-fn parameter_control(
-    ui: &mut egui::Ui,
-    parameter: &Parameter,
-    values: &[(String, f64)],
-) -> Option<f64> {
-    let current = values
-        .iter()
-        .find(|(name, _)| *name == parameter.name)
-        .map(|(_, value)| *value)
-        .or(parameter.default)
-        .unwrap_or(0.0);
-    match parameter.ty {
-        ParameterType::F32 => {
-            let mut value = current as f32;
-            ui.add(egui::DragValue::new(&mut value).speed(0.01))
-                .changed()
-                .then_some(f64::from(value))
-        }
-        ParameterType::I32 => {
-            let mut value = current as i32;
-            ui.add(egui::DragValue::new(&mut value).speed(0.1))
-                .changed()
-                .then_some(f64::from(value))
-        }
-        ParameterType::U32 => {
-            let mut value = current as u32;
-            ui.add(egui::DragValue::new(&mut value).speed(0.1))
-                .changed()
-                .then_some(f64::from(value))
-        }
-        ParameterType::Bool => {
-            let mut value = current != 0.0;
-            ui.checkbox(&mut value, "")
-                .changed()
-                .then_some(if value { 1.0 } else { 0.0 })
-        }
-    }
-}
-
-/// Applies what was picked or pressed in the panel.
+/// Applies what was done in the window and the panel.
 fn apply(
     editor: &mut Editor,
     actions: Actions,
-    asset_server: &AssetServer,
-    pipeline: Option<AssetMut<Pipeline>>,
+    sources: &mut Assets<ScriptSource>,
+    pipelines: &mut Assets<Pipeline>,
+    target: Option<Mut<SdfPipeline>>,
 ) {
     if let Some(step) = actions.select {
         editor.selected = step;
     }
-    if actions.refresh {
-        editor.refresh_list();
-    }
     if let Some(placement) = actions.place {
         editor.placement = placement;
+        editor.place_pipeline_window = placement != Placement::Floating;
     }
-    if actions.save {
-        let assets = editor.assets.clone();
-        if let Some(open) = editor.open.as_mut() {
-            open.save(&assets);
-        }
+    let mut edits = actions.edits;
+    if actions.add {
+        edits.push(StepEdit::Add(editor.new_step(sources)));
     }
-    let Some(mut pipeline) = pipeline else {
+    let Some(mut target) = target else {
         return;
     };
-    let selected = editor.selected;
-    if let Some(path) = actions.pick
-        && let Some(step) = pipeline.steps.get_mut(selected)
+    let mut preview = actions.preview.unwrap_or(target.preview);
+    // Only an edit marks the pipeline changed. A rename reruns nothing, as no step's key
+    // changes.
+    if !edits.is_empty()
+        && let Some(mut pipeline) = pipelines.get_mut(&target.pipeline)
     {
-        // Values belong to the script they were set for.
-        *step = PipelineStep::new(asset_server.load(path));
-    } else if let Some(values) = actions.values
-        && let Some(step) = pipeline.steps.get_mut(selected)
-    {
-        step.values = values;
+        let mut list = StepList {
+            steps: &mut pipeline.steps,
+            selected: &mut editor.selected,
+            preview: &mut preview,
+        };
+        for edit in edits {
+            list.apply(edit);
+        }
+    }
+    if target.preview != preview {
+        target.preview = preview;
     }
 }
 

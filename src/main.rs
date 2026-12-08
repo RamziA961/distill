@@ -6,7 +6,7 @@ use crate::{
 };
 use bevy::{pbr::wireframe::Wireframe, prelude::*};
 use bevy_obj::ObjPlugin;
-use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfPipeline, VoxelizeTargetMarker};
+use distill_bevy::{BvhTargetMarker, DistillPlugins, Pipeline, SdfPipeline, VoxelizeTargetMarker};
 
 mod camera;
 mod editor;
@@ -73,19 +73,18 @@ fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
 }
 
-/// The pipeline the model runs.
-const PIPELINE: &str = "pipelines/grow_and_ripple.pipeline.ron";
-
 fn spawn_target_mesh_obj(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pipelines: ResMut<Assets<Pipeline>>,
     asset_server: Res<AssetServer>,
 ) {
     let mesh_handle = asset_server.load::<Mesh>("models/cow.obj");
 
     commands.spawn((
         VoxelizeTargetMarker,
-        SdfPipeline::new(asset_server.load(PIPELINE)),
+        // Built up in the editor, from no steps.
+        SdfPipeline::new(pipelines.add(Pipeline::default())),
         BvhTargetMarker,
         Wireframe,
         Mesh3d(mesh_handle),

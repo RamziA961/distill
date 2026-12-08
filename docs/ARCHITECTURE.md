@@ -15,9 +15,10 @@ This file holds two views:
 Bevy 0.20. A Cargo workspace of four crates:
 
 - `distill`: the Bevy app. Window, fly camera, the scene, writing SDFs out as meshes
-  and PNG slices, and the script editor: an egui side panel (`bevy_egui`, used by the app
-  only) that lists the model's pipeline steps and, for the selected one, picks its script,
-  edits the script's asset live, sets the step's values and saves the script.
+  and PNG slices, and the editor (`bevy_egui`, used by the app only): a pipeline window
+  that builds the model's pipeline from none, adding steps with new blank scripts that
+  live in memory, removing, moving, renaming, switching off and previewing them; and a
+  script panel that edits the selected step's script asset live.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world), `PipelinePlugin` the `SdfData` everything downstream reads (with a
@@ -104,7 +105,8 @@ flowchart TD
     end
 
     subgraph editor_plugin["EditorPlugin (app)"]
-        panel["egui side panel<br/>pick, edit, parameters, errors, save"]
+        window["pipeline window<br/>add, remove, move, switch off, preview"]
+        panel["script panel<br/>step name, edit, errors"]
     end
 
     subgraph output_plugin["OutputPlugin (app)"]
@@ -125,8 +127,8 @@ flowchart TD
     compile -->|"Scripts resource"| steps
     compile -->|"errors, parameters"| panel
     panel -->|"settled edits into the ScriptSource asset"| compile
-    panel -->|"step's script and values, in the Pipeline asset"| steps
-    panel -->|"save"| scripts_dir
+    window -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
+    window -->|"SdfPipeline::preview"| steps
     steps --> script
     script -->|"each step writes its own texture<br/>SdfData: result and preview"| spawn
     steps -->|"SdfData computed"| snap
@@ -201,3 +203,4 @@ tested on CPU in CI.
 | 2026-12-08 | Script compile errors carry their line and column in the script (`ShaderError::location`, `ScriptError::location`), with a one-line message beside the compiler's full report. `wesl` errors give the position directly; naga's positions are in the WGSL `wesl` prints, so they are mapped back by finding the enclosing declaration in the script and the same text within it. |
 | 2026-12-08 | Added the script editor to the app: an egui side panel (`bevy_egui`, in the app crate only) to pick the model's script from `assets/scripts`, edit it, coloured by `wgsl-parse` (the lexer `wesl` compiles with) and with its error line marked, set its parameters, and save it. Edits go into the script's asset once the text rests for 0.2 s, so compiling and keeping the last good version stay in `distill_bevy`; the file changes on save, and files changed elsewhere are taken in unless there are unsaved edits. While the panel has the keyboard the app's keys are off, and with the cursor captured the panel is off. The panel docks on the left or right, with the 3D view beside it, or floats as a window over the scene; it draws through its own camera over the whole window, as the 3D camera's viewport shrinks for a docked panel. |
 | 2026-12-08 | Pipelines: an entity's `SdfPipeline` names a `Pipeline` asset (`.pipeline.ron`, whose loader loads its scripts) of steps, each a script with its own values, run in order on the voxelized mesh. It replaces `SdfScript`; `ScriptStatus` becomes `PipelineStatus`, with errors per step. Each running step keeps its own texture, and a change reruns from the first step whose key differs. Steps switched off, or that cannot run, pass their input through, where a script with bad values used to keep its last result. Without steps the SDF is the voxelized texture itself, no longer a copy. `SdfData` gains `preview`, the image the raymarcher draws: the result or a chosen step's output. `PipelinePlugin` runs pipelines; `ScriptPlugin` only loads and compiles scripts. The editor lists the steps and edits the selected one's script and values. |
+| 2026-12-08 | The app builds its pipeline from none: it starts with an empty `Pipeline` instead of the example file. The steps move to a pipeline window of their own, apart from the script panel: add a step (with a new blank script, held only as an asset in memory), remove, move up and down, rename, switch off, and preview any step through `SdfPipeline::preview`. `PipelineStep` gains an optional `name` (also in pipeline files), which no step key includes, so renaming reruns nothing. Step edits are plain functions over the list that keep the selected and previewed steps on the same steps. The panel no longer sets values, swaps a step's script or saves scripts to files: steps run their scripts' defaults, and saving the pipeline with its scripts waits for project files. |
