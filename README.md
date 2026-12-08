@@ -47,8 +47,9 @@ The app loads `assets/models/cow.obj` at startup.
 | Mouse | Look around (while the cursor is captured) |
 | W A S D | Move |
 | Shift + L | Capture or release the cursor |
-| C | Save the SDF as PNG slices in `temp/` (create the folder first) |
+| C | Save the SDF as PNG slices in `temp/` |
 | Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
+| E | Mesh the SDF and save it as OBJ and STL in `temp/` |
 
 ## Cargo features
 
