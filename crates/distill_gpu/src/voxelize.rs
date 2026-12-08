@@ -15,7 +15,7 @@ const WORKGROUP_SIZE: u32 = 4;
 /// `SdfGrid` in the layout of `SdfGrid` in `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct GpuSdfGrid {
+pub(crate) struct GpuSdfGrid {
     min: [f32; 3],
     voxel_size: f32,
     resolution: u32,

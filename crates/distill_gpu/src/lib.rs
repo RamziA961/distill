@@ -5,8 +5,10 @@
 //! passed straight in.
 
 mod readback;
+mod script;
 pub mod shaders;
 mod voxelize;
 
 pub use readback::{ReadbackError, read_sdf};
+pub use script::{ENTRY_FUNCTION, Parameter, ParameterType, Script, ScriptError, ScriptStep};
 pub use voxelize::{SDF_FORMAT, Voxelizer, sdf_texture_descriptor};

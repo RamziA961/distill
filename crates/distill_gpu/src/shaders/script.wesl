@@ -1,0 +1,70 @@
+// What a script can use: the grid, the input field anywhere, and where each voxel is.
+//
+// A script is a WESL module with a function
+//
+//     fn sdf(p: vec3<f32>, d: f32) -> f32
+//
+// that returns the new field at `p`, given the input field `d` there. `p` is the voxel's
+// centre in model units. The host runs it once per voxel, reading one texture and writing
+// another, so the result never depends on the order voxels run in.
+
+import package::common_types::SdfGrid;
+
+@group(0) @binding(0)
+var input: texture_3d<f32>;
+
+@group(0) @binding(1)
+var output: texture_storage_3d<r32float, write>;
+
+@group(0) @binding(2)
+var<uniform> grid: SdfGrid;
+
+/// The width of one voxel, in model units.
+fn voxel_size() -> f32 {
+    return grid.voxel_size;
+}
+
+/// The centre of voxel `id`, in model units. Same as `SdfGrid::voxel_center`.
+fn voxel_center(id: vec3<u32>) -> vec3<f32> {
+    return grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
+}
+
+/// The input field at `p`, in model units, interpolated between voxel centres. Outside the
+/// grid it holds the value of the nearest edge.
+fn sample_sdf(p: vec3<f32>) -> f32 {
+    let last = vec3<i32>(i32(grid.resolution) - 1);
+    let g = (p - grid.min) / grid.voxel_size - 0.5;
+    let base = floor(g);
+    let f = clamp(g - base, vec3<f32>(0.0), vec3<f32>(1.0));
+    let i0 = clamp(vec3<i32>(base), vec3<i32>(0), last);
+    let i1 = clamp(vec3<i32>(base) + 1, vec3<i32>(0), last);
+
+    let c000 = textureLoad(input, vec3<i32>(i0.x, i0.y, i0.z), 0).r;
+    let c100 = textureLoad(input, vec3<i32>(i1.x, i0.y, i0.z), 0).r;
+    let c010 = textureLoad(input, vec3<i32>(i0.x, i1.y, i0.z), 0).r;
+    let c110 = textureLoad(input, vec3<i32>(i1.x, i1.y, i0.z), 0).r;
+    let c001 = textureLoad(input, vec3<i32>(i0.x, i0.y, i1.z), 0).r;
+    let c101 = textureLoad(input, vec3<i32>(i1.x, i0.y, i1.z), 0).r;
+    let c011 = textureLoad(input, vec3<i32>(i0.x, i1.y, i1.z), 0).r;
+    let c111 = textureLoad(input, vec3<i32>(i1.x, i1.y, i1.z), 0).r;
+
+    let x00 = mix(c000, c100, f.x);
+    let x10 = mix(c010, c110, f.x);
+    let x01 = mix(c001, c101, f.x);
+    let x11 = mix(c011, c111, f.x);
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+/// The input field at voxel `id`, exactly as stored.
+fn input_at(id: vec3<u32>) -> f32 {
+    return textureLoad(input, vec3<i32>(id), 0).r;
+}
+
+/// Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
+fn in_grid(id: vec3<u32>) -> bool {
+    return all(id < vec3<u32>(grid.resolution));
+}
+
+fn write_output(id: vec3<u32>, value: f32) {
+    textureStore(output, id, vec4<f32>(value, 0.0, 0.0, 0.0));
+}

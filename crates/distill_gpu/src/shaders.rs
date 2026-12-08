@@ -46,9 +46,12 @@ macro_rules! shader_file {
 }
 
 /// Modules other shaders import.
-pub const LIBRARY: [ShaderFile; 3] = [
+pub const LIBRARY: [ShaderFile; 6] = [
     shader_file!("common_types"),
     shader_file!("distance_fns"),
+    shader_file!("noise"),
+    shader_file!("script"),
+    shader_file!("sdf"),
     shader_file!("util_fns"),
 ];
 
@@ -128,11 +131,12 @@ pub(crate) mod tests {
         }
     }
 
+    /// Each module compiled as the root, so every declaration in it is checked; an import
+    /// alone would leave unused ones out.
     #[test]
     fn library_modules_compile() {
         for file in LIBRARY {
-            compile_source(&format!("import distill::{};", file.name))
-                .unwrap_or_else(|e| panic!("{}: {e}", file.name));
+            compile(file).unwrap_or_else(|e| panic!("{}: {e}", file.name));
         }
     }
 }

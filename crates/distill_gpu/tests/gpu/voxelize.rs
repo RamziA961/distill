@@ -1,34 +1,12 @@
-//! Runs the voxelizer on a GPU and checks it against the CPU reference in distill_core.
-//!
-//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
-//! has no GPU, so they run only locally.
+//! The voxelizer, checked against the CPU reference in distill_core.
 
 use std::f32::consts::PI;
 
 use distill_core::{Aabb, Bvh, SdfGrid, Triangle, surface_nets};
 use distill_gpu::{Voxelizer, read_sdf, sdf_texture_descriptor};
-use glam::{Quat, UVec3, Vec3};
+use glam::{Quat, Vec3};
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = futures_lite::future::block_on(
-        instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
-    );
-    let adapter = match adapter {
-        Ok(adapter) => adapter,
-        Err(error) if std::env::var_os("DISTILL_REQUIRE_GPU").is_none() => {
-            eprintln!("No GPU adapter ({error}); skipping.");
-            return None;
-        }
-        Err(error) => panic!("DISTILL_REQUIRE_GPU is set but there is no adapter: {error}"),
-    };
-    eprintln!("Using {:?}", adapter.get_info());
-    let device =
-        futures_lite::future::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("the adapter gives a device with default limits");
-    Some(device)
-}
+use super::{gpu, voxels};
 
 fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGrid) -> Vec<f32> {
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
@@ -38,11 +16,6 @@ fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGri
     voxelizer.voxelize(device, &mut encoder, bvh, grid, &view);
     queue.submit([encoder.finish()]);
     read_sdf(device, queue, &texture, grid).unwrap()
-}
-
-fn voxels(grid: &SdfGrid) -> impl Iterator<Item = UVec3> + '_ {
-    let n = grid.resolution;
-    (0..n).flat_map(move |z| (0..n).flat_map(move |y| (0..n).map(move |x| UVec3::new(x, y, z))))
 }
 
 /// A cube rotated by `rotation`, faces wound counter-clockwise seen from outside.

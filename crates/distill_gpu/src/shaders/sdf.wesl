@@ -1,0 +1,50 @@
+// Signed distance primitives and ways to combine fields. Primitives are centred on the
+// origin; move them by passing `p - center`. Formulas from Inigo Quilez.
+
+/// A sphere of radius `r`.
+fn sphere(p: vec3<f32>, r: f32) -> f32 {
+    return length(p) - r;
+}
+
+/// A box reaching `half_size` from its centre along each axis.
+fn box(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
+    let q = abs(p) - half_size;
+    return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+/// A torus around the y axis: `radii.x` to the tube's centre, `radii.y` the tube's radius.
+fn torus(p: vec3<f32>, radii: vec2<f32>) -> f32 {
+    let q = vec2<f32>(length(p.xz) - radii.x, p.y);
+    return length(q) - radii.y;
+}
+
+/// Inside either.
+fn op_union(a: f32, b: f32) -> f32 {
+    return min(a, b);
+}
+
+/// Inside both.
+fn op_intersection(a: f32, b: f32) -> f32 {
+    return max(a, b);
+}
+
+/// Inside `a` but not `b`.
+fn op_difference(a: f32, b: f32) -> f32 {
+    return max(a, -b);
+}
+
+/// Like `op_union`, with the seam rounded over about `k` model units.
+fn op_smooth_union(a: f32, b: f32, k: f32) -> f32 {
+    let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+/// Like `op_intersection`, with the seam rounded over about `k` model units.
+fn op_smooth_intersection(a: f32, b: f32, k: f32) -> f32 {
+    return -op_smooth_union(-a, -b, k);
+}
+
+/// Like `op_difference`, with the seam rounded over about `k` model units.
+fn op_smooth_difference(a: f32, b: f32, k: f32) -> f32 {
+    return op_smooth_intersection(a, -b, k);
+}
