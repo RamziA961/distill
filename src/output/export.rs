@@ -4,7 +4,7 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::VoxelizationData;
+use distill_bevy::SdfData;
 use distill_core::{TriangleMesh, surface_nets};
 
 use crate::{output::output_dir, utils::input_utils::is_modifier};
@@ -13,7 +13,7 @@ use crate::{output::output_dir, utils::input_utils::is_modifier};
 /// mesh's local space.
 pub fn export_meshes(
     input: Res<ButtonInput<KeyCode>>,
-    voxel_query: Query<(Entity, &VoxelizationData)>,
+    sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
@@ -29,8 +29,8 @@ pub fn export_meshes(
         }
     };
 
-    for (entity, voxel_data) in voxel_query.iter() {
-        let values = match voxel_data.read_back(&device, &queue) {
+    for (entity, sdf) in sdfs.iter() {
+        let values = match sdf.read_back(&device, &queue) {
             None => {
                 warn!("Entity {entity:?} is not voxelized yet. Skipping export.");
                 continue;
@@ -42,7 +42,7 @@ pub fn export_meshes(
             Some(Ok(values)) => values,
         };
 
-        let mesh = surface_nets(&voxel_data.grid, &values);
+        let mesh = surface_nets(&sdf.grid, &values);
         if mesh.is_empty() {
             warn!("The SDF of entity {entity:?} has no surface. Nothing exported.");
             continue;

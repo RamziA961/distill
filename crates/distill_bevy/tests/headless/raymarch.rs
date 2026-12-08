@@ -21,7 +21,7 @@ use bevy::{
 };
 
 use super::{has_gpu, headless_app, spawn_sphere, update_until};
-use distill_bevy::{RaymarchMaterial, RaymarchRenderTarget, VoxelizationData};
+use distill_bevy::{RaymarchMaterial, RaymarchRenderTarget, SdfData};
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -168,7 +168,7 @@ fn render(setup: &Setup) -> Rendered {
         target.is_some()
     });
     let (target, raymarch_material) = target.unwrap();
-    let grid = app.world().get::<VoxelizationData>(sphere).unwrap().grid;
+    let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let world = app.world_mut();
 
     // Turn and stretch the raymarched sphere where the app put it, and the mesh likewise at

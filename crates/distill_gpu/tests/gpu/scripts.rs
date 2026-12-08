@@ -287,7 +287,8 @@ fn value_noise_is_continuous() {
     }
 }
 
-/// The examples in the app's `assets/scripts` run with their defaults and leave a surface.
+/// The examples in the app's `assets/scripts` (`.distill.wesl` files) run with their
+/// defaults and leave a surface.
 #[test]
 fn example_scripts_run() {
     let grid = grid();

@@ -4,6 +4,7 @@
 //! has no GPU, so they run only locally.
 
 mod raymarch;
+mod scripts;
 mod voxelize;
 
 use bevy::{
@@ -17,9 +18,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 
-use distill_bevy::{
-    BvhPlugin, BvhTargetMarker, VoxelizationData, VoxelizationPlugin, VoxelizeTargetMarker,
-};
+use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfData, VoxelizeTargetMarker};
 
 /// Frames to wait for each stage before giving up.
 const MAX_FRAMES: u32 = 200;
@@ -50,6 +49,11 @@ fn headless_app() -> App {
                 exit_condition: ExitCondition::DontExit,
                 ..default()
             })
+            // The app's assets, for the example scripts.
+            .set(AssetPlugin {
+                file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(),
+                ..default()
+            })
             .set(RenderPlugin {
                 synchronous_pipeline_compilation: true,
                 ..default()
@@ -57,8 +61,7 @@ fn headless_app() -> App {
             .disable::<WinitPlugin>()
             .disable::<bevy::log::LogPlugin>()
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
-        BvhPlugin,
-        VoxelizationPlugin,
+        DistillPlugins,
     ));
     app.finish();
     app.cleanup();
@@ -105,14 +108,14 @@ fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
 
 fn is_computed(world: &World, entity: Entity) -> bool {
     world
-        .get::<VoxelizationData>(entity)
-        .is_some_and(VoxelizationData::is_computed)
+        .get::<SdfData>(entity)
+        .is_some_and(SdfData::is_computed)
 }
 
 /// Copies an entity's computed SDF back to the CPU.
 fn read_back(world: &World, entity: Entity) -> Vec<f32> {
     world
-        .get::<VoxelizationData>(entity)
+        .get::<SdfData>(entity)
         .unwrap()
         .read_back(
             world.resource::<RenderDevice>(),

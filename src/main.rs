@@ -6,7 +6,7 @@ use crate::{
 };
 use bevy::{pbr::wireframe::Wireframe, prelude::*};
 use bevy_obj::ObjPlugin;
-use distill_bevy::{BvhPlugin, BvhTargetMarker, VoxelizationPlugin, VoxelizeTargetMarker};
+use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfScript, VoxelizeTargetMarker};
 
 mod camera;
 mod output;
@@ -35,7 +35,7 @@ fn main() {
     app.add_plugins(CameraPlugin::<CameraMarkerPrimary> {
         configuration: CameraConfiguration::<CameraMarkerPrimary>::default(),
     });
-    app.add_plugins((BvhPlugin, VoxelizationPlugin, OutputPlugin));
+    app.add_plugins((DistillPlugins, OutputPlugin));
 
     app.add_systems(Startup, (camera_system, light_system));
 
@@ -65,6 +65,9 @@ fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
 }
 
+/// The script run on the model's SDF.
+const SCRIPT: &str = "scripts/offset.distill.wesl";
+
 fn spawn_target_mesh_obj(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -74,6 +77,8 @@ fn spawn_target_mesh_obj(
 
     commands.spawn((
         VoxelizeTargetMarker,
+        // Edit and save the file to see the change; other examples are beside it.
+        SdfScript::new(asset_server.load(SCRIPT)),
         BvhTargetMarker,
         Wireframe,
         Mesh3d(mesh_handle),
