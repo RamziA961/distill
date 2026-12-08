@@ -106,6 +106,16 @@ impl std::fmt::Display for ParameterType {
     }
 }
 
+impl ScriptError {
+    /// Where in the script the error is, for compile errors in the script's own code.
+    pub fn location(&self) -> Option<crate::SourceLocation> {
+        match self {
+            Self::Shader(error) => error.location,
+            _ => None,
+        }
+    }
+}
+
 /// A script parameter: an `override` declaration in the script.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
@@ -128,10 +138,10 @@ impl Script {
     /// Compiles and validates `source`. Nothing runs on the GPU, so this is cheap enough to
     /// do on every edit.
     ///
-    /// Known limit: syntax errors point at the script's own lines, but type and name errors
-    /// come from naga, which reports positions in WESL's compiled output, where comments and
-    /// blank lines are gone. Their line numbers can be off. Map them back to the script
-    /// before errors are shown in an editor.
+    /// Errors in the script's own code carry their line and column in `source`
+    /// ([`ScriptError::location`]). Known limit: naga places some type errors only at an
+    /// expression's origin, so a `return` of the wrong type points at the parameter it
+    /// returns rather than at the `return`.
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
         // Compile the script alone first, so a missing or misshapen `sdf` is reported as
         // such rather than as an error in the host's entry point.
@@ -575,11 +585,54 @@ mod tests {
         );
     }
 
+    /// The line and column of an error in `source`, which must not compile.
+    fn error_at(source: &str) -> (u32, u32, String) {
+        let error = compile(source).unwrap_err();
+        let location = error
+            .location()
+            .unwrap_or_else(|| panic!("no location for: {error}"));
+        (location.line, location.column, error.to_string())
+    }
+
+    /// Comments and blank lines, which `wesl` drops from the WGSL it hands to naga.
+    const PREAMBLE: &str = "// An offset.\n// Second line.\n\nimport distill::sdf::sphere;\n\n\
+                            /// Doubles.\nfn twice(x: f32) -> f32 {\n    // inside\n    \
+                            return x * 2.0;\n}\n\n\n";
+
     #[test]
-    fn a_syntax_error_names_the_line() {
-        let error = compile("fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d +;\n}")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(":2:"), "{error}");
+    fn a_syntax_error_is_placed_in_the_script() {
+        let (line, column, message) =
+            error_at("fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d +;\n}");
+        assert_eq!((line, column), (2, 15), "{message}");
+        assert_eq!(message, "2:15: unexpected token `;`");
+    }
+
+    #[test]
+    fn an_unknown_name_is_placed_past_comments_and_blank_lines() {
+        let source = format!(
+            "{PREAMBLE}fn sdf(p: vec3<f32>, d: f32) -> f32 {{\n    // comment\n    \
+             let r = sphere(p, 1.0);\n    return d - nope;\n}}"
+        );
+        let (line, column, message) = error_at(&source);
+        assert_eq!((line, column), (16, 16), "{message}");
+        assert!(message.contains("`nope`"), "{message}");
+    }
+
+    #[test]
+    fn a_type_error_is_placed_in_the_script() {
+        let source =
+            format!("{PREAMBLE}fn sdf(p: vec3<f32>, d: f32) -> f32 {{\n\n    return twice(p);\n}}");
+        let (line, _, message) = error_at(&source);
+        assert_eq!(line, 15, "{message}");
+    }
+
+    #[test]
+    fn a_bad_library_call_is_placed_at_the_call() {
+        let source = format!(
+            "{PREAMBLE}fn sdf(p: vec3<f32>, d: f32) -> f32 {{\n    // one argument short\n    \
+             return sphere(p);\n}}"
+        );
+        let (line, _, message) = error_at(&source);
+        assert_eq!(line, 15, "{message}");
     }
 }

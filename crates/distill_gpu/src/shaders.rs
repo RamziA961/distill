@@ -4,6 +4,8 @@
 //! `package::...`, and other shaders import them as `distill::...`. Bevy registers them as
 //! embedded shaders under the same paths, so Bevy materials can import them too.
 
+use std::fmt;
+
 use wesl::{
     CompileOptions,
     resolver::VirtualResolver,
@@ -57,14 +59,93 @@ pub const LIBRARY: [ShaderFile; 6] = [
 
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 
-/// A shader that failed to compile or validate, with the compiler's report.
-#[derive(Clone, Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct ShaderError(pub String);
+mod location;
+
+pub use location::SourceLocation;
+
+/// A shader that failed to compile or validate.
+#[derive(Clone, Debug)]
+pub struct ShaderError {
+    /// What went wrong, in a line.
+    pub message: String,
+    /// Where, in the module given to [`compile_source`], when the error is in that module
+    /// and could be placed in it.
+    pub location: Option<SourceLocation>,
+    /// The compiler's full report. Its positions are in the WGSL `wesl` produced, which
+    /// differ from the module's own once comments, blank lines or formatting are involved.
+    pub report: String,
+}
+
+impl fmt::Display for ShaderError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.location {
+            Some(location) => write!(f, "{location}: {}", self.message),
+            None => f.write_str(&self.report),
+        }
+    }
+}
+
+impl std::error::Error for ShaderError {}
+
+impl ShaderError {
+    fn from_wesl(error: &wesl::Error, root: &ModulePath, source: &str) -> Self {
+        let mut innermost = error;
+        let mut location = None;
+        while let wesl::Error::Error(diagnostic) = innermost {
+            // Checks run after imports are resolved name no module, only the declaration.
+            let in_root = match &diagnostic.detail.module_path {
+                Some(path) => path == root,
+                None => diagnostic
+                    .detail
+                    .declaration
+                    .as_deref()
+                    .is_some_and(|name| location::declares(source, name)),
+            };
+            if let (true, Some(span)) = (in_root, diagnostic.detail.span) {
+                location = SourceLocation::of_offset(source, span.start);
+            }
+            innermost = &diagnostic.error;
+        }
+        Self {
+            message: without_char_range(&innermost.to_string()),
+            location,
+            report: error.to_string(),
+        }
+    }
+
+    fn from_naga(
+        message: String,
+        span: Option<std::ops::Range<usize>>,
+        wgsl: &str,
+        source: &str,
+        report: String,
+    ) -> Self {
+        Self {
+            message,
+            location: span
+                .and_then(|span| location::map_to_source(wgsl, span.start, span.end, source)),
+            report,
+        }
+    }
+}
+
+/// Drops the `chars 52..53: ` that `wesl` puts before parse errors, as the location says
+/// where they are, and the list of every token that would have been accepted.
+fn without_char_range(message: &str) -> String {
+    let message = message
+        .strip_prefix("chars ")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(range, _)| range.split_once("..").is_some())
+        .map_or(message, |(_, rest)| rest);
+    message
+        .split_once(", expected `\"")
+        .map_or(message, |(unexpected, _)| unexpected)
+        .to_string()
+}
 
 /// Compiles one of this crate's modules and validates the result.
 pub(crate) fn compile(file: ShaderFile) -> Result<naga::Module, ShaderError> {
-    compile_module(file.module_path(), None)
+    compile_module(file.module_path(), file.source, None)
 }
 
 /// Compiles `source`, a WESL module that may import `distill::...` modules, and validates
@@ -74,11 +155,13 @@ pub fn compile_source(source: &str) -> Result<naga::Module, ShaderError> {
         origin: PathOrigin::Absolute,
         components: vec!["main".to_string()],
     };
-    compile_module(root.clone(), Some((root, source)))
+    compile_module(root.clone(), source, Some((root, source)))
 }
 
+/// Compiles the module at `root`, whose source is `root_source`, and validates the result.
 fn compile_module(
     root: ModulePath,
+    root_source: &str,
     extra: Option<(ModulePath, &str)>,
 ) -> Result<naga::Module, ShaderError> {
     let mut resolver = VirtualResolver::new();
@@ -96,17 +179,36 @@ fn compile_module(
         ..Default::default()
     };
     let wgsl = wesl::compile(&root, &options, &resolver)
-        .map_err(|e| ShaderError(e.to_string()))?
+        .map_err(|e| ShaderError::from_wesl(&e, &root, root_source))?
         .to_string();
 
-    let module =
-        naga::front::wgsl::parse_str(&wgsl).map_err(|e| ShaderError(e.emit_to_string(&wgsl)))?;
+    let module = naga::front::wgsl::parse_str(&wgsl).map_err(|e| {
+        let span = e.labels().next().and_then(|(span, _)| span.to_range());
+        let message = e.message().to_string();
+        ShaderError::from_naga(message, span, &wgsl, root_source, e.emit_to_string(&wgsl))
+    })?;
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::default(),
     )
     .validate(&module)
-    .map_err(|e| ShaderError(e.emit_to_string(&wgsl)))?;
+    .map_err(|e| {
+        // A span naga labels in words ("invalid function call") is where the error is;
+        // the rest name IR items, and an argument's points at its declaration. Of those,
+        // the narrowest is the most specific: an expression rather than its function.
+        let span = e
+            .spans()
+            .filter_map(|(span, label)| Some((span.to_range()?, label)))
+            .min_by_key(|(range, label)| (label.starts_with("naga::ir::"), range.len()))
+            .map(|(range, _)| range);
+        let mut message = e.as_inner().to_string();
+        let mut cause = std::error::Error::source(e.as_inner());
+        while let Some(error) = cause {
+            message.push_str(&format!(": {error}"));
+            cause = error.source();
+        }
+        ShaderError::from_naga(message, span, &wgsl, root_source, e.emit_to_string(&wgsl))
+    })?;
     Ok(module)
 }
 
