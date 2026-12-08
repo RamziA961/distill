@@ -1,0 +1,19 @@
+[package]
+name = "distill_gpu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "GPU passes for distill, written against wgpu"
+
+[dependencies]
+bytemuck = { workspace = true }
+distill_core = { path = "../distill_core" }
+glam = { workspace = true }
+naga = { workspace = true }
+naga_oil = { workspace = true }
+wgpu = { workspace = true }
+
+[dev-dependencies]
+futures-lite = "2"
+wgpu = { workspace = true, features = ["vulkan", "metal", "dx12"] }

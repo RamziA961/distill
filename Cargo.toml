@@ -4,11 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/distill_core"]
+members = ["crates/distill_core", "crates/distill_gpu"]
 
 [workspace.dependencies]
 bytemuck = { version = "1.24.0", features = ["derive"] }
 glam = "0.30.9"
+# Keep naga, naga_oil and wgpu on the versions Bevy uses, so their types are Bevy's.
+naga = "26"
+naga_oil = { version = "0.19", default-features = false }
+wgpu = { version = "26", default-features = false, features = ["naga-ir"] }
 
 [dependencies]
 bevy = { version = "0.17.2", default-features = true, features = [] }
@@ -16,13 +20,13 @@ bevy_app_compute = { git = "https://github.com/jwright159/bevy_app_compute/", br
 bevy_obj = { version = "0.17.1", default-features = false, features = ["mesh"] }
 bytemuck = { workspace = true }
 distill_core = { path = "crates/distill_core" }
+distill_gpu = { path = "crates/distill_gpu" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 strum = { version = "0.27.2", features = ["derive"] }
 
 [dev-dependencies]
-# Shader validation tests. Keep on the versions Bevy uses.
-naga = "26"
-naga_oil = { version = "0.19", default-features = false }
+naga = { workspace = true }
+naga_oil = { workspace = true }
 
 [profile.dev]
 opt-level = 1

@@ -1,0 +1,215 @@
+//! Mesh to SDF on the GPU.
+
+use bytemuck::{Pod, Zeroable};
+use distill_core::{Bvh, SdfGrid};
+use wgpu::util::DeviceExt;
+
+use crate::shaders::{self, ShaderError};
+
+/// Texel format of SDF textures: one 32-bit float per voxel.
+pub const SDF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+
+/// Must match `@workgroup_size` in `voxelize.wgsl`.
+const WORKGROUP_SIZE: u32 = 4;
+
+/// `SdfGrid` in the layout of `SdfGrid` in `common_types.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuSdfGrid {
+    min: [f32; 3],
+    voxel_size: f32,
+    resolution: u32,
+    _pad: [u32; 3],
+}
+
+impl From<&SdfGrid> for GpuSdfGrid {
+    fn from(grid: &SdfGrid) -> Self {
+        Self {
+            min: grid.min.to_array(),
+            voxel_size: grid.voxel_size,
+            resolution: grid.resolution,
+            _pad: [0; 3],
+        }
+    }
+}
+
+/// A texture the voxelizer can write and shaders can sample, holding one texel per voxel
+/// of `grid`.
+pub fn sdf_texture_descriptor(grid: &SdfGrid) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("distill sdf"),
+        size: wgpu::Extent3d {
+            width: grid.resolution,
+            height: grid.resolution,
+            depth_or_array_layers: grid.resolution,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: SDF_FORMAT,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    }
+}
+
+/// Samples the signed distance to a mesh at every voxel of a grid.
+pub struct Voxelizer {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl Voxelizer {
+    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+        let module = shaders::compose(shaders::VOXELIZE)?;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("distill voxelize"),
+            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+        });
+
+        let storage = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("distill voxelize"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: SDF_FORMAT,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                storage(1),
+                storage(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("distill voxelize"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("distill voxelize"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        Ok(Self { pipeline, layout })
+    }
+
+    /// Records a pass that fills `target` with the signed distance to `bvh`'s mesh at every
+    /// voxel of `grid`. `target` must view a texture made from [`sdf_texture_descriptor`]
+    /// for the same grid. Buffers are sized for this mesh and freed once the work is done.
+    pub fn voxelize(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        bvh: &Bvh,
+        grid: &SdfGrid,
+        target: &wgpu::TextureView,
+    ) {
+        let buffer = |label, contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let triangles = buffer(
+            "distill triangles",
+            bytemuck::cast_slice(&bvh.gpu_triangles()),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let nodes = buffer(
+            "distill bvh nodes",
+            bytemuck::cast_slice(bvh.nodes()),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let uniform = buffer(
+            "distill grid",
+            bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
+            wgpu::BufferUsages::UNIFORM,
+        );
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(target),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: triangles.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: nodes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        let groups = grid.resolution.div_ceil(WORKGROUP_SIZE);
+        pass.dispatch_workgroups(groups, groups, groups);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shaders::tests::binding_size;
+
+    #[test]
+    fn kernel_validates_and_matches_uploaded_layouts() {
+        let module = shaders::compose(shaders::VOXELIZE).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            binding_size(&module, "triangles") as usize,
+            size_of::<distill_core::GpuTriangle>()
+        );
+        assert_eq!(
+            binding_size(&module, "bvh_nodes") as usize,
+            size_of::<distill_core::GpuBvhNode>()
+        );
+        assert_eq!(
+            binding_size(&module, "grid") as usize,
+            size_of::<GpuSdfGrid>()
+        );
+    }
+}
