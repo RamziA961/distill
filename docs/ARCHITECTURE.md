@@ -10,12 +10,12 @@ This file holds two views:
 - **Target:** what we are aiming for. It is a working hypothesis: change it when observation
   or progress shows a better design, and record why in the change log.
 
-Bug numbers (bug 1 to bug 8) refer to the codebase analysis doc.
-
 ## Current
 
 Bevy 0.17. A Cargo workspace: the `distill` app crate and `crates/distill_core`, which holds
-the engine-independent geometry and BVH and is unit tested.
+the engine-independent geometry, BVH and grid and is unit tested. A test validates the
+voxelizer's WGSL with naga and checks its buffer layouts against the Rust types; the raymarcher
+is not validated outside the app.
 
 ```mermaid
 flowchart TD
@@ -23,6 +23,7 @@ flowchart TD
 
     subgraph core_crate["distill_core (plain Rust)"]
         bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf"]
+        grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>4-voxel margin"]
     end
 
     subgraph bvh_plugin["BvhPlugin"]
@@ -30,21 +31,22 @@ flowchart TD
     end
 
     subgraph vox_plugin["VoxelizationPlugin"]
-        queue["queue_voxelization<br/>fixed 8192-entry buffers (bug 5)<br/>one shared job slot (bug 4)"]
-        kernel["voxelizer.compute.wgsl<br/>128³ grid, padded bounds<br/>BVH closest point, 1-ray parity sign (bugs 3 and 7)"]
+        queue["queue_voxelization<br/>fixed 8192-entry buffers<br/>one job slot shared by all meshes"]
+        kernel["voxelizer.compute.wgsl<br/>128³ grid uniform<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
         extract["extract_voxelization_data<br/>staging readback to Image<br/>R32Float 3D, CPU + GPU copies"]
-        spawn["spawn_raymarch_render_targets<br/>proxy cuboid, unpadded bounds (bug 2)"]
+        spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds"]
         snap["snapshotter<br/>PNG slices to temp/"]
     end
 
     mesh --> build
     build --> bvh_build
     bvh_build -->|"BvhData component<br/>48-byte nodes and triangles"| queue
+    queue <-->|"fit to the BVH bounds"| grid
     queue -->|"bevy_app_compute one-shot worker"| kernel
     kernel -->|"GPU to CPU readback"| extract
     extract -->|"VoxelizationData component"| spawn
     extract --> snap
-    spawn -->|"CPU to GPU re-upload"| frag["raymarcher.frag.wgsl<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>StandardMaterial extension, PBR lighting"]
     cam["CameraPlugin<br/>fly camera"] -.->|"camera uniform, rewritten every frame"| frag
 ```
 
@@ -90,4 +92,5 @@ tested on CPU in CI.
 | Date | Change |
 | --- | --- |
 | 2026-12-07 | Baseline recorded at `57c2a47`. Target set: mesh to SDF to script steps to mesh. |
-| 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially (bug 1) and rejects empty meshes (bug 8). GPU triangles carry positions only. |
+| 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially and rejects empty meshes. GPU triangles carry positions only. |
+| 2026-12-07 | Added `SdfGrid` to `distill_core`: the voxelizer and the raymarcher now read the same grid uniform, so the SDF is drawn where it was sampled. Ray-triangle tolerances no longer depend on the mesh's scale. Added shader validation tests. |

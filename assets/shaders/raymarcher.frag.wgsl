@@ -1,4 +1,4 @@
-#import "shaders/common_types.wgsl"::{Box3, Camera}
+#import "shaders/common_types.wgsl"::{Box3, Camera, SdfGrid}
 #import "shaders/util_fns.wgsl"::ray_aabb_intersect
 
 #import bevy_pbr::{
@@ -29,10 +29,7 @@ var voxel_sampler: sampler;
 var<uniform> camera: Camera;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(103)
-var<uniform> grid_size: u32;
-
-@group(#{MATERIAL_BIND_GROUP}) @binding(104)
-var<uniform> mesh_bounds: Box3;
+var<uniform> grid: SdfGrid;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(105)
 var<uniform> local_from_world: mat4x4<f32>;
@@ -43,10 +40,13 @@ var<uniform> world_from_local: mat4x4<f32>;
 const OUT_OF_BOUNDS_DIST: f32 = 1e30;
 const EPSILON: f32 = 0.5;
 
+fn grid_bounds() -> Box3 {
+    return Box3(grid.min, grid.min + vec3<f32>(grid.voxel_size * f32(grid.resolution)));
+}
+
 // Sample 3D SDF using hardware interpolation and mipmaps
 fn voxel_lookup(p: vec3<f32>, mip: f32) -> f32 {
-    let extent = mesh_bounds.max - mesh_bounds.min;
-    let rel = (p - mesh_bounds.min) / extent;
+    let rel = (p - grid.min) / (grid.voxel_size * f32(grid.resolution));
 
     return select(
         textureSampleLevel(voxel_texture, voxel_sampler, rel, mip).r,
@@ -133,7 +133,7 @@ fn fragment(
     let dir_local = normalize((local_from_world * vec4<f32>(dir_world, 0.0)).xyz);
 
     // Intersect with the cube bounding the SDF
-    let result = ray_aabb_intersect(origin_local, dir_local, mesh_bounds);
+    let result = ray_aabb_intersect(origin_local, dir_local, grid_bounds());
     if (!result.hit) {
         // Return background if the ray misses the volume
 #ifdef PREPASS_PIPELINE
@@ -152,9 +152,7 @@ fn fragment(
 
     let start_local = origin_local + dir_local * start_t;
 
-    let extent = mesh_bounds.max - mesh_bounds.min;
-    let max_extent = max(extent.x, max(extent.y, extent.z));
-    let voxel_size = max_extent / f32(grid_size);
+    let voxel_size = grid.voxel_size;
 
     let t = raymarch(start_local, dir_local, voxel_size, max_dist);
     if (t < 0.0) {

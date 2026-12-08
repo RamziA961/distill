@@ -2,17 +2,22 @@ use bevy::{
     asset::RenderAssetUsages,
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, encase::UniformBuffer},
 };
 use bevy_app_compute::prelude::AppComputeWorker;
+use distill_core::SdfGrid;
 
 use crate::{
     bvh::BvhData,
+    gpu_types::GpuSdfGrid,
     voxelization::{
         SignedDistanceFieldData, VoxelizationData, VoxelizationState, VoxelizeTargetMarker,
         voxelization_worker::{SIZE, VoxelVariables, VoxelizationWorker},
     },
 };
+
+/// Voxels between the mesh's bounds and the grid's faces along the longest axis.
+const GRID_MARGIN: u32 = 4;
 
 #[allow(clippy::type_complexity)]
 pub(super) fn queue_voxelization(
@@ -31,6 +36,15 @@ pub(super) fn queue_voxelization(
     );
 
     if let Some((entity, BvhData(bvh))) = mesh_data.iter().next() {
+        let grid = match SdfGrid::fit(&bvh.bounds(), SIZE, GRID_MARGIN) {
+            Ok(grid) => grid,
+            Err(error) => {
+                error!("Cannot voxelize entity {entity:?}: {error}");
+                commands.entity(entity).remove::<VoxelizeTargetMarker>();
+                return;
+            }
+        };
+
         info!(
             n_triangles = bvh.triangles().len(),
             n_bvh_nodes = bvh.nodes().len(),
@@ -39,10 +53,16 @@ pub(super) fn queue_voxelization(
 
         worker.write_slice(VoxelVariables::Triangles.as_ref(), &bvh.gpu_triangles());
         worker.write_slice(VoxelVariables::BvhNodes.as_ref(), bvh.nodes());
+        let mut uniform = UniformBuffer::new(Vec::<u8>::new());
+        uniform
+            .write(&GpuSdfGrid::from(grid))
+            .expect("writing to a Vec cannot fail");
+        worker.write_slice(VoxelVariables::Grid.as_ref(), uniform.as_ref());
         info!("Starting voxelization for entity {entity:?}.");
 
         commands.entity(entity).insert(VoxelizationData {
             state: VoxelizationState::InProgress,
+            grid,
             data: None,
         });
 
@@ -75,7 +95,7 @@ pub(super) fn extract_voxelization_data(
             .read_raw(VoxelVariables::VoxelTexture.as_ref())
             .to_vec();
 
-        let grid_size = SIZE;
+        let grid_size = voxel_data.grid.resolution;
         let extent = Extent3d {
             width: grid_size,
             height: grid_size,

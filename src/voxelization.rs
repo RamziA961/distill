@@ -56,5 +56,7 @@ pub struct SignedDistanceFieldData {
 #[derive(Debug, Clone, Component)]
 pub struct VoxelizationData {
     state: VoxelizationState,
+    /// The region the SDF covers, in the mesh's space.
+    grid: distill_core::SdfGrid,
     data: Option<SignedDistanceFieldData>,
 }

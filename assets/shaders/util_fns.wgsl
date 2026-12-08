@@ -1,7 +1,8 @@
 #import "shaders/common_types.wgsl"::{Box3, RayHit}
 
-// A small epsilon to prevent floating-point division by zero issues.
-const EPSILON: f32 = 0.00001;
+// Rays closer than this to parallel with a triangle's plane, measured as the cosine of the
+// angle between the ray and the triangle's normal, miss it. Independent of the mesh's scale.
+const PARALLEL_COS: f32 = 1e-6;
 
 /// Ray-triangle intersection using the Möller–Trumbore algorithm.
 fn ray_triangle_intersect(origin: vec3<f32>, direction: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> RayHit {
@@ -12,8 +13,10 @@ fn ray_triangle_intersect(origin: vec3<f32>, direction: vec3<f32>, a: vec3<f32>,
     let pvec = cross(direction, edge2);
     let det = dot(edge1, pvec);
 
-    // If determinant is close to zero, ray lies in plane of triangle or is parallel
-    if (abs(det) < EPSILON) {
+    // det = -dot(direction, normal) with an unnormalized normal. If it is small relative to
+    // both lengths, the ray is parallel to the triangle or the triangle is degenerate.
+    let normal = cross(edge1, edge2);
+    if (abs(det) <= PARALLEL_COS * length(normal) * length(direction)) {
         return RayHit(0.0, 0.0, false);
     }
 
@@ -37,7 +40,7 @@ fn ray_triangle_intersect(origin: vec3<f32>, direction: vec3<f32>, a: vec3<f32>,
 
     // Compute intersection distance along the ray
     let t = dot(edge2, qvec) * inv_det;
-    if (t < EPSILON) {
+    if (t <= 0.0) {
         // Intersection is behind the ray origin
         return RayHit(0.0, 0.0, false);
     }
@@ -71,9 +74,4 @@ fn ray_aabb_intersect(origin: vec3<f32>, dir: vec3<f32>, box: Box3) -> RayHit {
     let hit = (tmin <= tmax);
 
     return RayHit(tmin, tmax, hit);
-}
-
-// Utility function to calculate triangle normal (assuming consistent winding)
-fn calculate_triangle_normal(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
-    return normalize(cross(b - a, c - a));
 }

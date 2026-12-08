@@ -19,6 +19,11 @@ distill_core = { path = "crates/distill_core" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 strum = { version = "0.27.2", features = ["derive"] }
 
+[dev-dependencies]
+# Shader validation tests. Keep on the versions Bevy uses.
+naga = "26"
+naga_oil = { version = "0.19", default-features = false }
+
 [profile.dev]
 opt-level = 1
 

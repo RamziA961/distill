@@ -6,6 +6,8 @@
 
 pub mod bvh;
 pub mod geometry;
+pub mod grid;
 
 pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuTriangle};
 pub use geometry::{Aabb, Triangle};
+pub use grid::{GridError, SdfGrid};

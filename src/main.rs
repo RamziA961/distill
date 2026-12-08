@@ -11,6 +11,8 @@ use bevy_obj::ObjPlugin;
 pub(crate) mod bvh;
 mod camera;
 pub(crate) mod gpu_types;
+#[cfg(test)]
+mod shader_tests;
 pub(crate) mod utils;
 pub(crate) mod voxelization;
 mod window;
