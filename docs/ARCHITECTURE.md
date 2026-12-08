@@ -16,25 +16,37 @@ Bevy 0.20. A Cargo workspace of four crates:
 
 - `distill`: the Bevy app. Window, fly camera, the scene, and writing SDFs out as meshes
   and PNG slices.
-- `crates/distill_bevy`: the Bevy plugins. A BVH per marked mesh, voxelization in the
-  render world, and the raymarched preview, whose shader is embedded in the crate.
+- `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
+  component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
+  the render world), `ScriptPlugin` the `SdfData` everything downstream reads (with a
+  `ScriptStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
+  the crate. `DistillPlugins` adds them all.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf` and
   `noise`). Its voxelizer writes into a 3D texture and is tested on a GPU against
   `distill_core`. Its script runner compiles a user script, a WESL `fn sdf(p, d) -> f32`,
   and runs it once per voxel from one SDF texture into another; the script's `override`
-  declarations are its parameters, set by name. The app does not run scripts yet; example
-  scripts are in `assets/scripts`.
+  declarations are its parameters, set by name. Example scripts are in `assets/scripts`.
 
-`distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
-texture the raymarcher samples. The SDF reaches the CPU only when export or snapshots read
-it back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
+`distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, into the
+`VoxelizedSdf`'s texture. A script step then writes the `SdfData` the raymarcher, export and
+snapshots read: the mesh's `SdfScript` if it has one, a copy otherwise. Scripts are Bevy assets,
+`.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and compiled
+whenever they load or change; the last version that compiled keeps running past a broken
+edit, and its error is kept in the `Scripts` resource; errors running a script with its
+values are on the entity's `ScriptStatus`. A script that cannot run before it has ever
+produced a result, or whose asset is removed, gives way to the voxelized mesh. A step runs
+again only when its script compiles anew, its values change or the script is added or removed, never voxelizing again. The app
+reloads changed files in developer builds. Grids leave 10% of the mesh's size on each side
+for scripts that grow it. The SDF reaches the CPU only when export or snapshots read it
+back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
 crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
 as embedded `distill::...` modules, so the raymarcher imports them. Tests compile the library
 and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
 tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
-render-world voxelizer and the readback, and the raymarcher draws one into an image from
+render-world voxelizer and the readback, scripts run on them (from memory and from an
+example file; edited, broken, with bad values and removed), and the raymarcher draws one into an image from
 outside, from inside its box, and turned and stretched. Each image is checked for its
 outline, its depth and its shading against the mesh drawn by Bevy.
 
@@ -44,7 +56,7 @@ flowchart TD
 
     subgraph core_crate["distill_core (plain Rust)"]
         bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf<br/>a dipole per node for winding numbers"]
-        grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>4-voxel margin"]
+        grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>margin: 10% of the mesh for growth, plus 4 voxels"]
         nets["surface_nets<br/>one vertex per crossed cell<br/>not manifold where a cell holds two sheets"]
         writers["TriangleMesh::write_obj / write_stl"]
     end
@@ -65,6 +77,14 @@ flowchart TD
             queue["queue_voxelization<br/>128³ grid, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
             jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
             receive["receive_voxelized<br/>channel back to the main world"]
+        end
+
+        subgraph script_plugin["ScriptPlugin"]
+            compile["compile_scripts<br/>.distill.wesl assets, when their text changes<br/>keeps the last version that compiled"]
+            steps["add_sdf + queue_steps + run_steps (render world)<br/>SdfScript or a copy, VoxelizedSdf to SdfData<br/>reruns only when script or values change"]
+        end
+
+        subgraph preview_plugin["PreviewPlugin"]
             spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
             sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         end
@@ -79,12 +99,16 @@ flowchart TD
     build --> bvh_build
     bvh_build -->|"BvhData component<br/>48-byte nodes and triangles"| queue
     queue <-->|"fit to the BVH bounds"| grid
-    queue -->|"VoxelizationData + AwaitingSdf"| jobs
+    queue -->|"VoxelizedSdf + AwaitingSdf"| jobs
     jobs --> gpu_vox
-    gpu_vox -->|"writes the Image's texture"| receive
-    receive -->|"VoxelizationData computed"| spawn
-    receive --> snap
-    receive --> export
+    gpu_vox -->|"writes the voxelized texture"| receive
+    receive --> steps
+    scripts_dir["assets/scripts/*.distill.wesl"] -->|"ScriptSource asset"| compile
+    compile -->|"Scripts resource"| steps
+    steps --> script
+    script -->|"writes the SDF Image's texture"| spawn
+    steps -->|"SdfData computed"| snap
+    steps --> export
     snap --> readback
     export --> readback
     export --> nets
@@ -151,3 +175,4 @@ tested on CPU in CI.
 | 2026-12-08 | CI no longer runs the GPU tests: on Mesa's software Vulkan driver the headless app tests crashed intermittently, in a way that did not reproduce on the same driver locally. They skip in CI and run locally. |
 | 2026-12-08 | Added `distill_bevy` and moved the BVH and voxelization plugins, the raymarch material and its shader into it; the shader is now embedded in the crate instead of loaded from the app's assets. The app keeps the window, camera and scene, and writes meshes and slices through its own `OutputPlugin`. The headless tests are now `distill_bevy` integration tests. |
 | 2026-12-08 | Added a script runner to `distill_gpu`. A script is a WESL module defining `fn sdf(p: vec3<f32>, d: f32) -> f32`, run once per voxel to turn one SDF texture into another; it may import `distill::script` (grid, trilinear `sample_sdf`), `distill::sdf` (primitives and smooth combinators) and `distill::noise` (value noise, fbm). Its `override` declarations are its parameters (f32, i32, u32 or bool), listed with their types and defaults and set by name. Scripts are checked for the `sdf` signature, and values for unknown or missing parameters and for whether they suit the type, before reaching the GPU; anything wgpu still refuses comes back as an error rather than a broken pipeline. Example scripts are in `assets/scripts`, and GPU tests run each of them. The GPU tests are now split by subject under `tests/gpu`. |
+| 2026-12-08 | The app runs a script on each mesh's SDF. `distill_bevy` now has a plugin and a component per stage: `VoxelizationPlugin` gives a `VoxelizedSdf`, the new `ScriptPlugin` the `SdfData` that is drawn and exported (the entity's `SdfScript`, or a copy) with a `ScriptStatus`, and the new `PreviewPlugin` takes the raymarcher; `DistillPlugins` adds them all. `VoxelizationData` is gone. Scripts are `.distill.wesl` assets, loaded as text and compiled on load and change, keeping the last version that compiled; steps rerun when the script compiles anew or its values change, without voxelizing again. Developer builds reload changed files. Grids now leave 10% of the mesh's size on each side for growth. The examples are renamed to `.distill.wesl`. |

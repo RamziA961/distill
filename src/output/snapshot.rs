@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::VoxelizationData;
+use distill_bevy::SdfData;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -54,7 +54,7 @@ pub fn cycle_snapshot_type(
 pub fn snapshotter(
     input: Res<ButtonInput<KeyCode>>,
     snapshot_type: Res<State<SnapshotType>>,
-    voxel_query: Query<(Entity, &VoxelizationData), ()>,
+    sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
@@ -70,13 +70,10 @@ pub fn snapshotter(
         }
     };
 
-    info!(
-        "Processing snapshots for {} items.",
-        voxel_query.iter().count()
-    );
+    info!("Processing snapshots for {} items.", sdfs.iter().count());
 
-    for (entity, voxel_data) in voxel_query.iter() {
-        let voxels = match voxel_data.read_back(&device, &queue) {
+    for (entity, sdf) in sdfs.iter() {
+        let voxels = match sdf.read_back(&device, &queue) {
             None => {
                 warn!("Entity {entity:?} is not voxelized yet. Skipping snapshot.");
                 continue;
@@ -88,7 +85,7 @@ pub fn snapshotter(
             Some(Ok(values)) => values,
         };
         let voxels = voxels.as_slice();
-        let n = voxel_data.grid.resolution;
+        let n = sdf.grid.resolution;
 
         let SliceStack(slices) = match snapshot_type.get() {
             SnapshotType::Occupancy => occupancy_visualization(voxels, n),

@@ -1,9 +1,7 @@
 use crate::{
     gpu_types::GpuSdfGrid,
-    voxelization::{
-        RaymarchMaterial, VoxelizationData, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
-        raymarch_material::RaymarchMaterialExtension,
-    },
+    preview::{RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget},
+    sdf::SdfData,
 };
 use bevy::{
     light::NotShadowCaster,
@@ -17,21 +15,20 @@ pub(super) fn spawn_raymarch_render_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
-    voxel_query: Query<(Entity, &VoxelizationData), With<VoxelizeTargetMarker>>,
+    sdfs: Query<(Entity, &SdfData)>,
     existing_targets: Query<&RaymarchRenderTarget>,
 ) {
-    for (entity, voxel_data) in voxel_query.iter() {
-        // Only spawn for meshes that have finished voxelization
-        if !voxel_data.is_computed() {
+    for (entity, sdf) in sdfs.iter() {
+        if !sdf.is_computed() {
             continue;
         }
 
-        // Skip if we already spawned a render target for this mesh
+        // Skip if we already spawned a render target for this mesh.
         if existing_targets.iter().any(|t| t.source_entity == entity) {
             continue;
         }
 
-        let grid_bounds = voxel_data.grid.bounds();
+        let grid_bounds = sdf.grid.bounds();
         // Shown beside the source mesh for comparison.
         let transform = Transform::from_xyz(0.0, 0.0, 6.0);
         let world_from_local = transform.to_matrix();
@@ -47,8 +44,8 @@ pub(super) fn spawn_raymarch_render_targets(
                     ..Default::default()
                 },
                 extension: RaymarchMaterialExtension {
-                    sdf_texture: voxel_data.sdf.clone(),
-                    grid: GpuSdfGrid::from(voxel_data.grid),
+                    sdf_texture: sdf.sdf.clone(),
+                    grid: GpuSdfGrid::from(sdf.grid),
                     local_from_world: world_from_local.inverse(),
                     world_from_local,
                 },

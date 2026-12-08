@@ -5,7 +5,7 @@ modifying them with user-written shader scripts and turning the result back into
 
 **Status:** early development. Today it loads an OBJ mesh, voxelizes it into a 128³ SDF with a
 compute shader, renders the SDF by raymarching inside Bevy, and exports it as an OBJ or STL
-mesh. User shader scripts are not built yet. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current and target
+mesh. A user script runs on the SDF before it is drawn and exported. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current and target
 architecture.
 
 ## Requirements
@@ -29,7 +29,14 @@ mise install       # Rust toolchain with clippy and rustfmt
 mise run run       # build and run with developer overlays
 ```
 
-The app loads `assets/models/cow.obj` at startup.
+The app loads `assets/models/cow.obj` at startup and runs
+`assets/scripts/offset.distill.wesl` on its SDF. A script is a WESL function
+`fn sdf(p: vec3<f32>, d: f32) -> f32` that returns the new distance at `p` given the old one,
+`d`; its `override` declarations are its parameters. Edit and save the file while the app
+runs to see the change; if it does not compile, the error is logged and the last version
+that did keeps running. Script files end in `.distill.wesl`, as Bevy loads plain `.wesl`
+files as shaders. The other examples are beside it; to run one, change `SCRIPT` in
+`src/main.rs`.
 
 | Task | What it does |
 | --- | --- |

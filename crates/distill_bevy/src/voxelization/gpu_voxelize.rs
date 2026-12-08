@@ -1,61 +1,60 @@
-//! Voxelizes meshes with distill_gpu inside Bevy's render world, straight into the texture
-//! the raymarcher samples. The SDF only comes back to the CPU when export or snapshots ask
-//! for it.
+//! Voxelizes meshes with distill_gpu inside Bevy's render world, into a texture of their
+//! own that script steps then read. Nothing here comes back to the CPU.
 
 use std::sync::{Mutex, mpsc};
 
 use bevy::{
-    asset::RenderAssetUsages,
     ecs::entity::EntityHashSet,
-    image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     platform::collections::HashMap,
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
         render_asset::RenderAssets,
-        render_resource::{CommandEncoderDescriptor, Texture},
+        render_resource::{CommandEncoderDescriptor, TextureUsages},
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
     },
 };
 use distill_core::{Bvh, SdfGrid};
-use distill_gpu::{ReadbackError, Voxelizer};
+use distill_gpu::Voxelizer;
 
-use crate::{bvh::BvhData, voxelization::VoxelizeTargetMarker};
+use crate::{
+    bvh::BvhData,
+    sdf::sdf_image,
+    voxelization::{VoxelizationSystems, VoxelizeTargetMarker},
+};
 
 /// Voxels along each side of the grid.
 const RESOLUTION: u32 = 128;
-/// Voxels between the mesh's bounds and the grid's faces along the longest axis.
-const GRID_MARGIN: u32 = 4;
+/// Room around the mesh for scripts that grow it, as a fraction of its longest side on each
+/// side. Until steps can say how far they reach, every grid gets the same.
+const GROWTH_MARGIN: f32 = 0.1;
+/// Voxels between the grown mesh and the grid's faces, so its surface stays inside.
+const EDGE_MARGIN: u32 = 4;
 
-/// An entity's SDF: the grid it covers, in the mesh's space, and the image holding it.
-#[derive(Component, Debug)]
-pub struct VoxelizationData {
-    pub grid: SdfGrid,
-    pub sdf: Handle<Image>,
-    /// The texture behind `sdf`, set once the GPU has been asked to fill it.
-    texture: Option<Texture>,
+/// Voxels between the mesh's bounds and the grid's faces along the longest axis:
+/// [`EDGE_MARGIN`], plus room for [`GROWTH_MARGIN`] of the voxels the mesh spans. With `g`
+/// growth voxels the mesh spans `resolution - 2 * (g + EDGE_MARGIN)`, so `g` is
+/// `GROWTH_MARGIN` of that.
+fn grid_margin(resolution: u32) -> u32 {
+    let spare = resolution.saturating_sub(2 * EDGE_MARGIN) as f32;
+    let growth = GROWTH_MARGIN * spare / (1.0 + 2.0 * GROWTH_MARGIN);
+    growth.ceil() as u32 + EDGE_MARGIN
 }
 
-impl VoxelizationData {
-    pub fn is_computed(&self) -> bool {
-        self.texture.is_some()
-    }
+/// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and the image
+/// holding the field. Script steps read it to write the entity's [`crate::SdfData`].
+#[derive(Component, Debug)]
+pub struct VoxelizedSdf {
+    pub grid: SdfGrid,
+    pub(crate) image: Handle<Image>,
+    /// Whether the image has been submitted to the GPU.
+    voxelized: bool,
+}
 
-    /// Copies the SDF back to the CPU, blocking until the GPU is done. `None` until the
-    /// SDF is computed.
-    pub fn read_back(
-        &self,
-        device: &RenderDevice,
-        queue: &RenderQueue,
-    ) -> Option<Result<Vec<f32>, ReadbackError>> {
-        let texture = self.texture.as_ref()?;
-        Some(distill_gpu::read_sdf(
-            device.wgpu_device(),
-            queue,
-            texture,
-            &self.grid,
-        ))
+impl VoxelizedSdf {
+    pub fn is_voxelized(&self) -> bool {
+        self.voxelized
     }
 }
 
@@ -63,10 +62,9 @@ impl VoxelizationData {
 #[derive(Component)]
 struct AwaitingSdf;
 
-/// Sent from the render world once an entity's SDF has been submitted to the GPU.
+/// Sent from the render world once an entity's mesh has been submitted to the GPU.
 struct Voxelized {
     entity: Entity,
-    texture: Texture,
 }
 
 #[derive(Resource)]
@@ -103,7 +101,10 @@ impl Plugin for GpuVoxelizePlugin {
     fn build(&self, app: &mut App) {
         let (sender, receiver) = mpsc::channel();
         app.insert_resource(VoxelizedReceiver(Mutex::new(receiver)))
-            .add_systems(Update, (queue_voxelization, receive_voxelized));
+            .add_systems(
+                Update,
+                (queue_voxelization, receive_voxelized).in_set(VoxelizationSystems),
+            );
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
@@ -144,7 +145,7 @@ impl Plugin for GpuVoxelizePlugin {
 fn queue_voxelization(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    meshes: Query<(Entity, &BvhData), (With<VoxelizeTargetMarker>, Without<VoxelizationData>)>,
+    meshes: Query<(Entity, &BvhData), (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
     unavailable: Option<Res<VoxelizerUnavailable>>,
 ) {
     for (entity, BvhData(bvh)) in meshes.iter() {
@@ -154,7 +155,7 @@ fn queue_voxelization(
             continue;
         }
 
-        let grid = match SdfGrid::fit(&bvh.bounds(), RESOLUTION, GRID_MARGIN) {
+        let grid = match SdfGrid::fit(&bvh.bounds(), RESOLUTION, grid_margin(RESOLUTION)) {
             Ok(grid) => grid,
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");
@@ -163,32 +164,16 @@ fn queue_voxelization(
             }
         };
 
-        let descriptor = distill_gpu::sdf_texture_descriptor(&grid);
-        // Only the render world needs the image; its data never exists on the CPU.
-        let mut image = Image::new_uninit(
-            descriptor.size,
-            descriptor.dimension,
-            descriptor.format,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        image.texture_descriptor = descriptor;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            ..default()
-        });
-
         info!(
             triangles = bvh.triangles().len(),
             resolution = grid.resolution,
             "Voxelizing entity {entity:?}."
         );
         commands.entity(entity).insert((
-            VoxelizationData {
+            VoxelizedSdf {
                 grid,
-                sdf: images.add(image),
-                texture: None,
+                image: images.add(sdf_image(&grid, TextureUsages::empty())),
+                voxelized: false,
             },
             AwaitingSdf,
         ));
@@ -196,7 +181,7 @@ fn queue_voxelization(
 }
 
 type Awaiting<'w, 's> =
-    Query<'w, 's, (Entity, &'static BvhData, &'static VoxelizationData), With<AwaitingSdf>>;
+    Query<'w, 's, (Entity, &'static BvhData, &'static VoxelizedSdf), With<AwaitingSdf>>;
 
 fn extract_jobs(mut jobs: ResMut<Jobs>, awaiting: Extract<Awaiting>) {
     let Jobs { pending, submitted } = &mut *jobs;
@@ -212,7 +197,7 @@ fn extract_jobs(mut jobs: ResMut<Jobs>, awaiting: Extract<Awaiting>) {
             Job {
                 bvh: bvh.clone(),
                 grid: data.grid,
-                image: data.sdf.id(),
+                image: data.image.id(),
             },
         );
     }
@@ -246,10 +231,7 @@ fn run_jobs(
             &job.grid,
             &image.texture_view,
         );
-        done.push(Voxelized {
-            entity,
-            texture: image.texture.clone(),
-        });
+        done.push(Voxelized { entity });
         false
     });
 
@@ -265,16 +247,16 @@ fn run_jobs(
 fn receive_voxelized(
     mut commands: Commands,
     receiver: Res<VoxelizedReceiver>,
-    mut query: Query<&mut VoxelizationData>,
+    mut query: Query<&mut VoxelizedSdf>,
 ) {
     let receiver = receiver.0.lock().unwrap_or_else(|e| e.into_inner());
-    for Voxelized { entity, texture } in receiver.try_iter() {
+    for Voxelized { entity } in receiver.try_iter() {
         // The entity may have been despawned meanwhile.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
-        data.texture = Some(texture);
+        data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();
-        info!("Queued the SDF of entity {entity:?} on the GPU.");
+        info!("Queued the voxelization of entity {entity:?} on the GPU.");
     }
 }

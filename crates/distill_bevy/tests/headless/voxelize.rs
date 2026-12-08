@@ -4,12 +4,12 @@ use bevy::prelude::*;
 use distill_core::surface_nets;
 
 use super::{has_gpu, headless_app, is_computed, read_back, spawn_sphere, update_until};
-use distill_bevy::VoxelizationData;
+use distill_bevy::SdfData;
 
 /// Checks an entity's SDF against a sphere: every voxel within one voxel of the true
 /// distance, negative inside, and the surface nets mesh within one voxel of the surface.
 fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
-    let grid = world.get::<VoxelizationData>(entity).unwrap().grid;
+    let grid = world.get::<SdfData>(entity).unwrap().grid;
     let values = read_back(world, entity);
     assert_eq!(values.len(), grid.voxel_count());
 
