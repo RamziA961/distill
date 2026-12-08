@@ -44,7 +44,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     ..Default::default()
                 },
                 extension: RaymarchMaterialExtension {
-                    sdf_texture: sdf.sdf.clone(),
+                    sdf_texture: sdf.preview.clone(),
                     grid: GpuSdfGrid::from(sdf.grid),
                     local_from_world: world_from_local.inverse(),
                     world_from_local,
@@ -69,6 +69,28 @@ pub(super) fn update_raymarch_transforms(
             let world_from_local = transform.to_matrix();
             material.extension.world_from_local = world_from_local;
             material.extension.local_from_world = world_from_local.inverse();
+        }
+    }
+}
+
+/// Keeps each target drawing what its entity's preview shows, as steps are chosen or the
+/// pipeline changes.
+pub(super) fn update_raymarch_textures(
+    mut materials: ResMut<Assets<RaymarchMaterial>>,
+    targets: Query<(&RaymarchRenderTarget, &MeshMaterial3d<RaymarchMaterial>)>,
+    sdfs: Query<&SdfData, Changed<SdfData>>,
+) {
+    for (target, material_handle) in targets.iter() {
+        let Ok(sdf) = sdfs.get(target.source_entity) else {
+            continue;
+        };
+        let Some(material) = materials.get(material_handle) else {
+            continue;
+        };
+        if material.extension.sdf_texture != sdf.preview
+            && let Some(mut material) = materials.get_mut(material_handle)
+        {
+            material.extension.sdf_texture = sdf.preview.clone();
         }
     }
 }

@@ -1,0 +1,552 @@
+//! Runs each entity's pipeline in the render world, from its voxelized mesh to its SDF.
+//!
+//! Every step that runs writes its own image and keeps it, so a change reruns from the
+//! first step it touches: a step's key covers what it computes, and a step reruns when its
+//! key or any key before it changes. A step switched off, or one that cannot run, passes
+//! its input through without a pass of its own. The mesh is not voxelized again.
+
+use std::sync::{Arc, Mutex, mpsc};
+
+use bevy::{
+    platform::collections::HashMap,
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        render_asset::RenderAssets,
+        render_resource::{CommandEncoderDescriptor, Texture, TextureUsages},
+        renderer::{RenderDevice, RenderQueue},
+        texture::GpuImage,
+    },
+};
+use distill_core::SdfGrid;
+use distill_gpu::{Script, ScriptError, ScriptStep};
+
+use super::{Pipeline, SdfPipeline};
+use crate::{
+    ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
+    sdf::{SdfData, sdf_image},
+};
+
+/// Why a step, or the pipeline, could not run. A step that cannot run passes its input
+/// through.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum StepError {
+    #[error("the pipeline could not be loaded; see the log")]
+    PipelineNotLoaded,
+    #[error("the script could not be loaded; see the log")]
+    ScriptNotLoaded,
+    /// The script's compile error is in [`crate::Scripts`].
+    #[error("no version of the script compiles")]
+    NoVersionCompiles,
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+}
+
+/// How an entity's pipeline went.
+#[derive(Component, Debug, Default)]
+pub struct PipelineStatus {
+    /// The keys of the run last asked for, one per step.
+    requested: Option<Vec<StepKey>>,
+    /// Why the pipeline itself could not run, if it could not.
+    error: Option<StepError>,
+    /// Why each step could not run, by step.
+    steps: Vec<Option<StepError>>,
+    /// The step the last run started from.
+    last_run_from: Option<usize>,
+}
+
+impl PipelineStatus {
+    /// Why the pipeline could not run at all, if it could not. The SDF is then the
+    /// voxelized mesh.
+    pub fn error(&self) -> Option<&StepError> {
+        self.error.as_ref()
+    }
+
+    /// Why step `step` could not run with its values, if it could not; it passes its input
+    /// through. Compile errors are in [`crate::Scripts`]: a script that does not compile
+    /// keeps running its last version that did.
+    pub fn step_error(&self, step: usize) -> Option<&StepError> {
+        self.steps.get(step)?.as_ref()
+    }
+
+    /// The step the last run started from: steps before it kept their outputs. `None`
+    /// before the first run.
+    pub fn last_run_from(&self) -> Option<usize> {
+        self.last_run_from
+    }
+}
+
+/// What a step computes, compared to decide whether it must run again.
+#[derive(Clone, Debug, PartialEq)]
+enum StepKey {
+    /// Passes its input through: switched off, or unable to run.
+    Pass,
+    Script {
+        script: AssetId<ScriptSource>,
+        revision: u64,
+        /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
+        values: Vec<(String, u64)>,
+    },
+}
+
+/// What an entity's pipeline should compute now.
+struct Wanted {
+    /// Why the pipeline itself cannot run, if it cannot.
+    error: Option<StepError>,
+    /// Each step's key and plan.
+    steps: Vec<(StepKey, StepPlan)>,
+}
+
+/// What a step does, and why not if it passes its input through.
+enum StepPlan {
+    Pass(Option<StepError>),
+    Run {
+        script: Arc<Script>,
+        values: Vec<(String, f64)>,
+    },
+}
+
+/// The images each step wrote: its own for a step that runs, its input for one that
+/// passes it through. Kept so later runs can start partway.
+#[derive(Component, Default)]
+struct StepOutputs {
+    /// Each running step's own image, by step; created when the step first runs.
+    own: Vec<Option<Handle<Image>>>,
+    /// The image holding each step's result after the last completed run, by step.
+    results: Vec<Handle<Image>>,
+}
+
+/// A pass the main world wants run, until the render world reports back.
+#[derive(Component, Clone)]
+struct PendingRun {
+    keys: Vec<StepKey>,
+    from: usize,
+    passes: Vec<Pass>,
+    /// The image holding each step's result once this run is done, by step.
+    results: Vec<Handle<Image>>,
+    /// The pipeline's result: the last step's, or the voxelized mesh without steps.
+    result: Handle<Image>,
+}
+
+#[derive(Clone)]
+struct Pass {
+    step: usize,
+    script: Arc<Script>,
+    values: Vec<(String, f64)>,
+    source: AssetId<Image>,
+    target: AssetId<Image>,
+}
+
+/// Sent from the render world once a run has been submitted.
+struct RunDone {
+    entity: Entity,
+    keys: Vec<StepKey>,
+    /// The result's texture.
+    texture: Texture,
+    /// Steps the GPU refused; each copied its input through instead.
+    errors: Vec<(usize, ScriptError)>,
+}
+
+#[derive(Resource)]
+struct RunDoneReceiver(Mutex<mpsc::Receiver<RunDone>>);
+
+#[derive(Resource)]
+struct RunDoneSender(mpsc::Sender<RunDone>);
+
+struct RunJob {
+    keys: Vec<StepKey>,
+    passes: Vec<Pass>,
+    grid: SdfGrid,
+    result: AssetId<Image>,
+}
+
+/// Render-world work queue, keyed by the main-world entity.
+#[derive(Resource, Default)]
+struct RunJobs {
+    /// Extracted and waiting for their images to reach the GPU.
+    pending: HashMap<Entity, RunJob>,
+    /// Submitted, until the main world hears about it; kept so they are not run again.
+    submitted: HashMap<Entity, Vec<StepKey>>,
+}
+
+pub(super) struct RunPlugin;
+
+impl Plugin for RunPlugin {
+    fn build(&self, app: &mut App) {
+        let (sender, receiver) = mpsc::channel();
+        app.insert_resource(RunDoneReceiver(Mutex::new(receiver)))
+            .add_systems(
+                Update,
+                (add_sdf, queue_runs, receive_runs, update_preview)
+                    .chain()
+                    .after(ScriptSystems)
+                    // In the same frame as a mesh is voxelized.
+                    .after(VoxelizationSystems),
+            );
+
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .insert_resource(RunDoneSender(sender))
+            .init_resource::<RunJobs>()
+            .add_systems(ExtractSchedule, extract_runs)
+            .add_systems(
+                Render,
+                run_passes
+                    .after(RenderSystems::PrepareAssets)
+                    .before(RenderSystems::Render),
+            );
+    }
+}
+
+/// What an entity's pipeline should compute now, or `None` while the pipeline or a script
+/// is still loading.
+fn wanted_steps(
+    pipeline: Option<&SdfPipeline>,
+    pipelines: &Assets<Pipeline>,
+    scripts: &Scripts,
+    sources: &Assets<ScriptSource>,
+    asset_server: &AssetServer,
+) -> Option<Wanted> {
+    let Some(pipeline) = pipeline else {
+        return Some(Wanted {
+            error: None,
+            steps: Vec::new(),
+        });
+    };
+    let id = pipeline.pipeline.id();
+    let Some(pipeline) = pipelines.get(id) else {
+        if asset_server.load_state(id).is_loading() {
+            return None;
+        }
+        return Some(Wanted {
+            error: Some(StepError::PipelineNotLoaded),
+            steps: Vec::new(),
+        });
+    };
+    let mut steps = Vec::with_capacity(pipeline.steps.len());
+    for step in &pipeline.steps {
+        if !step.enabled {
+            steps.push((StepKey::Pass, StepPlan::Pass(None)));
+            continue;
+        }
+        let id = step.script.id();
+        let compiled = scripts.get(id);
+        let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
+            let error = match compiled {
+                // No version has compiled. Wait while one may soon: the script is loading,
+                // or has loaded and compiles this frame.
+                None if sources.contains(id) || asset_server.load_state(id).is_loading() => {
+                    return None;
+                }
+                Some(_) => StepError::NoVersionCompiles,
+                // It failed to load, or was removed.
+                None => StepError::ScriptNotLoaded,
+            };
+            steps.push((StepKey::Pass, StepPlan::Pass(Some(error))));
+            continue;
+        };
+        let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        if let Err(error) = script.check_values(&values) {
+            steps.push((StepKey::Pass, StepPlan::Pass(Some(error.into()))));
+            continue;
+        }
+        let key = StepKey::Script {
+            script: id,
+            revision,
+            values: step
+                .values
+                .iter()
+                .map(|(name, value)| (name.clone(), value.to_bits()))
+                .collect(),
+        };
+        let plan = StepPlan::Run {
+            script: script.clone(),
+            values: step.values.clone(),
+        };
+        steps.push((key, plan));
+    }
+    Some(Wanted { error: None, steps })
+}
+
+/// Gives each voxelized mesh an SDF, at first the voxelized mesh itself.
+fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Without<SdfData>>) {
+    for (entity, voxelized) in voxelized.iter() {
+        commands.entity(entity).insert((
+            SdfData {
+                grid: voxelized.grid,
+                sdf: voxelized.image.clone(),
+                preview: voxelized.image.clone(),
+                texture: None,
+            },
+            PipelineStatus::default(),
+            StepOutputs::default(),
+        ));
+    }
+}
+
+/// The first step whose key differs, or where one list ends; `None` if they are the same.
+fn first_change(old: &[StepKey], new: &[StepKey]) -> Option<usize> {
+    old.iter()
+        .zip(new)
+        .position(|(old, new)| old != new)
+        .or((old.len() != new.len()).then(|| old.len().min(new.len())))
+}
+
+/// What `queue_runs` reads and writes of each entity.
+type RunState<'a> = (
+    Entity,
+    &'a VoxelizedSdf,
+    &'a mut PipelineStatus,
+    &'a mut StepOutputs,
+    Option<&'a SdfPipeline>,
+    Option<&'a PendingRun>,
+);
+
+fn queue_runs(
+    mut commands: Commands,
+    pipelines: Res<Assets<Pipeline>>,
+    scripts: Res<Scripts>,
+    sources: Res<Assets<ScriptSource>>,
+    asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut query: Query<RunState>,
+) {
+    for (entity, voxelized, mut status, mut outputs, pipeline, pending) in query.iter_mut() {
+        if !voxelized.is_voxelized() {
+            continue;
+        }
+        let Some(Wanted { error, steps }) =
+            wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
+        else {
+            continue;
+        };
+        let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
+        let from = match &status.requested {
+            None => 0,
+            Some(requested) => match first_change(requested, &keys) {
+                Some(from) => from,
+                None => continue,
+            },
+        };
+        // A run asked for but not yet done must still happen from where it started.
+        let from = pending.map_or(from, |pending| pending.from.min(from));
+
+        let grid = voxelized.grid;
+        outputs.own.resize(steps.len(), None);
+        let mut input = voxelized.image.clone();
+        let mut passes = Vec::new();
+        let mut results = Vec::with_capacity(steps.len());
+        let mut step_errors = Vec::with_capacity(steps.len());
+        for (step, (_, plan)) in steps.into_iter().enumerate() {
+            match plan {
+                StepPlan::Pass(error) => step_errors.push(error),
+                StepPlan::Run { script, values } => {
+                    let own = outputs.own[step].get_or_insert_with(|| {
+                        // Copied into if the GPU refuses the step.
+                        images.add(sdf_image(&grid, TextureUsages::COPY_DST))
+                    });
+                    if step >= from {
+                        passes.push(Pass {
+                            step,
+                            script,
+                            values,
+                            source: input.id(),
+                            target: own.id(),
+                        });
+                    }
+                    input = own.clone();
+                    step_errors.push(None);
+                }
+            }
+            results.push(input.clone());
+        }
+
+        status.error = error;
+        status.steps = step_errors;
+        status.requested = Some(keys.clone());
+        commands.entity(entity).insert(PendingRun {
+            keys,
+            from,
+            passes,
+            results,
+            result: input,
+        });
+    }
+}
+
+fn extract_runs(mut jobs: ResMut<RunJobs>, runs: Extract<Query<(Entity, &PendingRun, &SdfData)>>) {
+    let RunJobs { pending, submitted } = &mut *jobs;
+    // Forget entities that were despawned or whose run is done or replaced.
+    pending.retain(|&entity, job| runs.get(entity).is_ok_and(|(_, r, _)| r.keys == job.keys));
+    submitted.retain(|&entity, keys| runs.get(entity).is_ok_and(|(_, r, _)| r.keys == *keys));
+    for (entity, run, sdf) in runs.iter() {
+        if pending.contains_key(&entity) || submitted.contains_key(&entity) {
+            continue;
+        }
+        pending.insert(
+            entity,
+            RunJob {
+                keys: run.keys.clone(),
+                passes: run.passes.clone(),
+                grid: sdf.grid,
+                result: run.result.id(),
+            },
+        );
+    }
+}
+
+/// Records every run whose images are on the GPU into one encoder, before this frame
+/// draws, so the preview shows the result in the same frame.
+fn run_passes(
+    mut jobs: ResMut<RunJobs>,
+    images: Res<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    sender: Res<RunDoneSender>,
+) {
+    let RunJobs { pending, submitted } = &mut *jobs;
+    let mut encoder = None;
+    let mut done = Vec::new();
+    pending.retain(|&entity, job| {
+        let pass_images: Option<Vec<_>> = job
+            .passes
+            .iter()
+            .map(|pass| Some((images.get(pass.source)?, images.get(pass.target)?)))
+            .collect();
+        let (Some(pass_images), Some(result)) = (pass_images, images.get(job.result)) else {
+            return true;
+        };
+        let encoder = encoder.get_or_insert_with(|| {
+            device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("distill pipeline"),
+            })
+        });
+        let mut errors = Vec::new();
+        for (pass, (source, target)) in job.passes.iter().zip(pass_images) {
+            let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+            match ScriptStep::new(device.wgpu_device(), &pass.script, &values) {
+                Ok(step) => step.run(
+                    device.wgpu_device(),
+                    encoder,
+                    &job.grid,
+                    &source.texture_view,
+                    &target.texture_view,
+                ),
+                Err(error) => {
+                    // Checked before it got here, so this is the GPU refusing the script.
+                    // Pass the input through, as a step that cannot run does.
+                    encoder.copy_texture_to_texture(
+                        source.texture.as_image_copy(),
+                        target.texture.as_image_copy(),
+                        source.texture.size(),
+                    );
+                    errors.push((pass.step, error));
+                }
+            }
+        }
+        done.push(RunDone {
+            entity,
+            keys: job.keys.clone(),
+            texture: result.texture.clone(),
+            errors,
+        });
+        false
+    });
+
+    if let Some(encoder) = encoder {
+        queue.submit([encoder.finish()]);
+    }
+    for run in done {
+        submitted.insert(run.entity, run.keys.clone());
+        // The receiver lives as long as the app.
+        _ = sender.0.send(run);
+    }
+}
+
+fn receive_runs(
+    mut commands: Commands,
+    receiver: Res<RunDoneReceiver>,
+    mut query: Query<(
+        &mut SdfData,
+        &mut PipelineStatus,
+        &mut StepOutputs,
+        Option<&PendingRun>,
+    )>,
+) {
+    let receiver = receiver.0.lock().unwrap_or_else(|e| e.into_inner());
+    for RunDone {
+        entity,
+        keys,
+        texture,
+        errors,
+    } in receiver.try_iter()
+    {
+        // The entity may have been despawned meanwhile.
+        let Ok((mut sdf, mut status, mut outputs, pending)) = query.get_mut(entity) else {
+            continue;
+        };
+        // Only the run asked for last says what the SDF now is; an earlier one that
+        // finished first is followed by it.
+        let Some(pending) = pending.filter(|pending| pending.keys == keys) else {
+            continue;
+        };
+        sdf.sdf = pending.result.clone();
+        sdf.texture = Some(texture);
+        outputs.results = pending.results.clone();
+        status.last_run_from = Some(pending.from);
+        for (step, error) in errors {
+            error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
+            if let Some(slot) = status.steps.get_mut(step) {
+                *slot = Some(error.into());
+            }
+        }
+        commands.entity(entity).remove::<PendingRun>();
+    }
+}
+
+/// Points the preview at the chosen step's output.
+fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
+    for (mut sdf, outputs, pipeline) in query.iter_mut() {
+        let preview = pipeline
+            .and_then(|pipeline| pipeline.preview)
+            .and_then(|step| outputs.results.get(step))
+            .unwrap_or(&sdf.sdf);
+        if sdf.preview != *preview {
+            sdf.preview = preview.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(values: &[(&str, f64)]) -> StepKey {
+        StepKey::Script {
+            script: AssetId::default(),
+            revision: 1,
+            values: values
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_bits()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_run_starts_at_the_first_changed_step() {
+        let old = [script(&[]), script(&[("a", 1.0)]), StepKey::Pass];
+        let new = [script(&[]), script(&[("a", 2.0)]), StepKey::Pass];
+        assert_eq!(first_change(&old, &new), Some(1));
+        assert_eq!(first_change(&old, &old), None);
+    }
+
+    #[test]
+    fn added_and_removed_steps_change_from_where_the_lists_part() {
+        let two = [script(&[]), StepKey::Pass];
+        assert_eq!(first_change(&two, &two[..1]), Some(1));
+        assert_eq!(first_change(&two[..1], &two), Some(1));
+        assert_eq!(first_change(&[], &two), Some(0));
+    }
+}

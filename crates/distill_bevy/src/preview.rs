@@ -22,7 +22,13 @@ impl Plugin for PreviewPlugin {
         embedded_asset!(app, "shaders/raymarcher.frag.wesl");
         app.add_plugins(MaterialPlugin::<RaymarchMaterial>::default());
 
-        app.add_systems(Update, raymarch_systems::spawn_raymarch_render_targets);
+        app.add_systems(
+            Update,
+            (
+                raymarch_systems::spawn_raymarch_render_targets,
+                raymarch_systems::update_raymarch_textures,
+            ),
+        );
         app.add_systems(
             PostUpdate,
             raymarch_systems::update_raymarch_transforms.after(TransformSystems::Propagate),

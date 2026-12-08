@@ -1,15 +1,16 @@
 //! Bevy plugins for distill: a BVH for each marked mesh, its SDF computed in the render
-//! world, a script run on it, and a raymarched preview of the result.
+//! world, a pipeline of scripts run on it, and a raymarched preview of the result.
 //!
 //! [`DistillPlugins`] adds them all. Each stage is its own plugin and component:
 //! [`BvhPlugin`] gives a [`BvhData`], [`VoxelizationPlugin`] a [`VoxelizedSdf`],
-//! [`ScriptPlugin`] the [`SdfData`] everything downstream reads, and [`PreviewPlugin`]
-//! draws it.
+//! [`PipelinePlugin`] the [`SdfData`] everything downstream reads, and [`PreviewPlugin`]
+//! draws it. [`ScriptPlugin`] loads and compiles the scripts pipelines run.
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
 mod bvh;
 mod gpu_types;
+mod pipeline;
 mod preview;
 mod script;
 mod sdf;
@@ -18,18 +19,22 @@ mod shader_tests;
 mod voxelization;
 
 pub use bvh::{BvhData, BvhPlugin, BvhTargetMarker};
+pub use pipeline::{
+    PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline,
+    StepError,
+};
 pub use preview::{
     PreviewPlugin, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
 };
 pub use script::{
-    CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptStatus, Scripts, SdfScript,
+    CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
 pub use sdf::SdfData;
 pub use voxelization::{
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };
 
-/// Every distill plugin: BVHs, voxelization, scripts and the preview.
+/// Every distill plugin: BVHs, voxelization, scripts, pipelines and the preview.
 pub struct DistillPlugins;
 
 impl PluginGroup for DistillPlugins {
@@ -38,6 +43,7 @@ impl PluginGroup for DistillPlugins {
             .add(BvhPlugin)
             .add(VoxelizationPlugin)
             .add(ScriptPlugin)
+            .add(PipelinePlugin)
             .add(PreviewPlugin)
     }
 }

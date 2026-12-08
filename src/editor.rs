@@ -15,7 +15,7 @@ use bevy::{
     render::render_resource::BlendState,
 };
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
-use distill_bevy::{SCRIPT_EXTENSION, ScriptSource, SdfScript};
+use distill_bevy::{Pipeline, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
 mod highlight;
 mod panel;
@@ -78,6 +78,8 @@ pub struct Editor {
     /// Why the list of scripts could not be read, if it could not.
     list_error: Option<String>,
     open: Option<OpenScript>,
+    /// The step whose script is open, counted from 0.
+    selected: usize,
     placement: panel::Placement,
 }
 
@@ -106,6 +108,7 @@ impl Editor {
             available: Vec::new(),
             list_error: None,
             open: None,
+            selected: 0,
             placement: default(),
         };
         editor.refresh_list();
@@ -209,27 +212,34 @@ fn display_name(path: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Opens the target's script whenever it changes, and keeps the editor's text in step with
-/// the asset.
+/// Opens the selected step's script whenever it changes, and keeps the editor's text in
+/// step with the asset.
 fn follow_target(
     mut editor: ResMut<Editor>,
-    targets: Query<&SdfScript>,
+    targets: Query<&SdfPipeline>,
+    pipelines: Res<Assets<Pipeline>>,
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
 ) {
-    let Some(target) = targets.iter().next() else {
+    let steps = targets
+        .iter()
+        .next()
+        .and_then(|target| pipelines.get(&target.pipeline))
+        .map_or(&[][..], |pipeline| &pipeline.steps[..]);
+    editor.selected = editor.selected.min(steps.len().saturating_sub(1));
+    let Some(step) = steps.get(editor.selected) else {
         editor.open = None;
         return;
     };
     if editor
         .open
         .as_ref()
-        .is_none_or(|open| open.handle.id() != target.script.id())
+        .is_none_or(|open| open.handle.id() != step.script.id())
     {
         let path = asset_server
-            .get_path(target.script.id())
+            .get_path(step.script.id())
             .map(|path| path.to_string());
-        editor.open = Some(OpenScript::new(target.script.clone(), path));
+        editor.open = Some(OpenScript::new(step.script.clone(), path));
     }
     let open = editor.open.as_mut().expect("opened above");
     if let Some(source) = sources.get(&open.handle) {

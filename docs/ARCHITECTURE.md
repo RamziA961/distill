@@ -16,13 +16,14 @@ Bevy 0.20. A Cargo workspace of four crates:
 
 - `distill`: the Bevy app. Window, fly camera, the scene, writing SDFs out as meshes
   and PNG slices, and the script editor: an egui side panel (`bevy_egui`, used by the app
-  only) that picks the model's script, edits its asset live, sets its parameters and saves
-  the file.
+  only) that lists the model's pipeline steps and, for the selected one, picks its script,
+  edits the script's asset live, sets the step's values and saves the script.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
-  the render world), `ScriptPlugin` the `SdfData` everything downstream reads (with a
-  `ScriptStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
-  the crate. `DistillPlugins` adds them all.
+  the render world), `PipelinePlugin` the `SdfData` everything downstream reads (with a
+  `PipelineStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
+  the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
+  adds them all.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf` and
@@ -32,23 +33,30 @@ Bevy 0.20. A Cargo workspace of four crates:
   declarations are its parameters, set by name. Example scripts are in `assets/scripts`.
 
 `distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, into the
-`VoxelizedSdf`'s texture. A script step then writes the `SdfData` the raymarcher, export and
-snapshots read: the mesh's `SdfScript` if it has one, a copy otherwise. Scripts are Bevy assets,
-`.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and compiled
-whenever they load or change; the last version that compiled keeps running past a broken
-edit, and its error is kept in the `Scripts` resource; errors running a script with its
-values are on the entity's `ScriptStatus`. A script that cannot run before it has ever
-produced a result, or whose asset is removed, gives way to the voxelized mesh. A step runs
-again only when its script compiles anew, its values change or the script is added or removed, never voxelizing again. The app
-reloads changed files in developer builds. Grids leave 10% of the mesh's size on each side
+`VoxelizedSdf`'s texture. The mesh's `SdfPipeline` then runs on it to give the `SdfData`
+export and snapshots read: its steps in order, each a script with its own values, reading
+what the step before wrote. Without a pipeline, or without steps, the SDF is the voxelized
+texture itself. Pipelines are `.pipeline.ron` assets whose loader loads their scripts.
+Every step that runs writes its own texture and keeps it; each step has a key (script,
+compiled revision, values), and a change reruns from the first step whose key differs, in
+one command encoder, never voxelizing again. A step switched off, or one that cannot run
+(values its script refuses, a script that never compiled, failed to load or was removed),
+passes its input through and its error is on the entity's `PipelineStatus`. The preview
+draws `SdfData::preview`, the result or any chosen step's output. Scripts are Bevy assets,
+`.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and
+compiled whenever they load or change; the last version that compiled keeps running past a
+broken edit, and its error is kept in the `Scripts` resource. The app reloads changed files
+in developer builds. Grids leave 10% of the mesh's size on each side
 for scripts that grow it. The SDF reaches the CPU only when export or snapshots read it
 back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
 crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
 as embedded `distill::...` modules, so the raymarcher imports them. Tests compile the library
 and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
 tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
-render-world voxelizer and the readback, scripts run on them (from memory and from an
-example file; edited, broken, with bad values and removed), and the raymarcher draws one into an image from
+render-world voxelizer and the readback, scripts run on them as one-step pipelines (from
+memory and from an example file; edited, broken, with bad values and removed), pipelines
+chain steps (rerunning from the changed step, skipping, passing through, adding and
+removing steps, choosing the preview, loading from a file), and the raymarcher draws one into an image from
 outside, from inside its box, and turned and stretched. Each image is checked for its
 outline, its depth and its shading against the mesh drawn by Bevy.
 
@@ -83,7 +91,10 @@ flowchart TD
 
         subgraph script_plugin["ScriptPlugin"]
             compile["compile_scripts<br/>.distill.wesl assets, when their text changes<br/>keeps the last version that compiled"]
-            steps["add_sdf + queue_steps + run_steps (render world)<br/>SdfScript or a copy, VoxelizedSdf to SdfData<br/>reruns only when script or values change"]
+        end
+
+        subgraph pipeline_plugin["PipelinePlugin"]
+            steps["add_sdf + queue_runs + run_passes (render world)<br/>SdfPipeline steps in order, each kept<br/>reruns from the first changed step"]
         end
 
         subgraph preview_plugin["PreviewPlugin"]
@@ -110,13 +121,14 @@ flowchart TD
     gpu_vox -->|"writes the voxelized texture"| receive
     receive --> steps
     scripts_dir["assets/scripts/*.distill.wesl"] -->|"ScriptSource asset"| compile
+    pipelines_dir["assets/pipelines/*.pipeline.ron"] -->|"Pipeline asset, loads its scripts"| steps
     compile -->|"Scripts resource"| steps
     compile -->|"errors, parameters"| panel
     panel -->|"settled edits into the ScriptSource asset"| compile
-    panel -->|"SdfScript script and values"| steps
+    panel -->|"step's script and values, in the Pipeline asset"| steps
     panel -->|"save"| scripts_dir
     steps --> script
-    script -->|"writes the SDF Image's texture"| spawn
+    script -->|"each step writes its own texture<br/>SdfData: result and preview"| spawn
     steps -->|"SdfData computed"| snap
     steps --> export
     snap --> readback
@@ -188,3 +200,4 @@ tested on CPU in CI.
 | 2026-12-08 | The app runs a script on each mesh's SDF. `distill_bevy` now has a plugin and a component per stage: `VoxelizationPlugin` gives a `VoxelizedSdf`, the new `ScriptPlugin` the `SdfData` that is drawn and exported (the entity's `SdfScript`, or a copy) with a `ScriptStatus`, and the new `PreviewPlugin` takes the raymarcher; `DistillPlugins` adds them all. `VoxelizationData` is gone. Scripts are `.distill.wesl` assets, loaded as text and compiled on load and change, keeping the last version that compiled; steps rerun when the script compiles anew or its values change, without voxelizing again. Developer builds reload changed files. Grids now leave 10% of the mesh's size on each side for growth. The examples are renamed to `.distill.wesl`. |
 | 2026-12-08 | Script compile errors carry their line and column in the script (`ShaderError::location`, `ScriptError::location`), with a one-line message beside the compiler's full report. `wesl` errors give the position directly; naga's positions are in the WGSL `wesl` prints, so they are mapped back by finding the enclosing declaration in the script and the same text within it. |
 | 2026-12-08 | Added the script editor to the app: an egui side panel (`bevy_egui`, in the app crate only) to pick the model's script from `assets/scripts`, edit it, coloured by `wgsl-parse` (the lexer `wesl` compiles with) and with its error line marked, set its parameters, and save it. Edits go into the script's asset once the text rests for 0.2 s, so compiling and keeping the last good version stay in `distill_bevy`; the file changes on save, and files changed elsewhere are taken in unless there are unsaved edits. While the panel has the keyboard the app's keys are off, and with the cursor captured the panel is off. The panel docks on the left or right, with the 3D view beside it, or floats as a window over the scene; it draws through its own camera over the whole window, as the 3D camera's viewport shrinks for a docked panel. |
+| 2026-12-08 | Pipelines: an entity's `SdfPipeline` names a `Pipeline` asset (`.pipeline.ron`, whose loader loads its scripts) of steps, each a script with its own values, run in order on the voxelized mesh. It replaces `SdfScript`; `ScriptStatus` becomes `PipelineStatus`, with errors per step. Each running step keeps its own texture, and a change reruns from the first step whose key differs. Steps switched off, or that cannot run, pass their input through, where a script with bad values used to keep its last result. Without steps the SDF is the voxelized texture itself, no longer a copy. `SdfData` gains `preview`, the image the raymarcher draws: the result or a chosen step's output. `PipelinePlugin` runs pipelines; `ScriptPlugin` only loads and compiles scripts. The editor lists the steps and edits the selected one's script and values. |
