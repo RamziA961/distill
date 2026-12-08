@@ -1,12 +1,9 @@
 use crate::{
     utils::input_utils::is_modifier,
-    voxelization::{VoxelizationData, VoxelizationState, voxelization_worker::SIZE},
+    voxelization::{VoxelizationData, VoxelizationState, output_dir, voxelization_worker::SIZE},
 };
 use bevy::prelude::*;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
-use std::path::Path;
-
-const TEMP_DIR: &str = "temp";
 
 #[derive(
     States,
@@ -67,6 +64,14 @@ pub fn snapshotter(
         return;
     }
 
+    let temp_path = match output_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            error!("Cannot create the snapshot folder: {error}");
+            return;
+        }
+    };
+
     info!(
         "Processing snapshots for {} items.",
         voxel_query.iter().count()
@@ -111,7 +116,6 @@ pub fn snapshotter(
             SnapshotType::MaximumSurfaceProjection => max_surface_projection(voxels),
         };
 
-        let temp_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(TEMP_DIR);
         for (i, slice) in slices.iter().enumerate() {
             let slice_path = temp_path.join(format!("{entity}_{}_{i:03}.png", snapshot_type.get()));
             _ = slice.save(slice_path).map_err(|e| {

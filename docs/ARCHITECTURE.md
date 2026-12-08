@@ -13,7 +13,7 @@ This file holds two views:
 ## Current
 
 Bevy 0.17. A Cargo workspace: the `distill` app crate and `crates/distill_core`, which holds
-the engine-independent geometry, BVH and grid and is unit tested. A test validates the
+the engine-independent geometry, BVH, grid, mesher and mesh writers and is unit tested. A test validates the
 voxelizer's WGSL with naga and checks its buffer layouts against the Rust types; the raymarcher
 is not validated outside the app.
 
@@ -24,6 +24,8 @@ flowchart TD
     subgraph core_crate["distill_core (plain Rust)"]
         bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf"]
         grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>4-voxel margin"]
+        nets["surface_nets<br/>one vertex per crossed cell<br/>not manifold where a cell holds two sheets"]
+        writers["TriangleMesh::write_obj / write_stl"]
     end
 
     subgraph bvh_plugin["BvhPlugin"]
@@ -37,6 +39,7 @@ flowchart TD
         spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
         sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         snap["snapshotter<br/>PNG slices to temp/"]
+        export["export_meshes<br/>E key"]
     end
 
     mesh --> build
@@ -47,6 +50,10 @@ flowchart TD
     kernel -->|"GPU to CPU readback"| extract
     extract -->|"VoxelizationData component"| spawn
     extract --> snap
+    extract --> export
+    export --> nets
+    nets --> writers
+    writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
     spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
@@ -97,3 +104,4 @@ tested on CPU in CI.
 | 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially and rejects empty meshes. GPU triangles carry positions only. |
 | 2026-12-07 | Added `SdfGrid` to `distill_core`: the voxelizer and the raymarcher now read the same grid uniform, so the SDF is drawn where it was sampled. Ray-triangle tolerances no longer depend on the mesh's scale. Added shader validation tests. |
 | 2026-12-08 | Rewrote the raymarcher: it draws the cuboid's back faces so it works from inside, discards misses, writes the surface's depth and transforms normals correctly. It reads the camera from Bevy's view uniform, and its matrices update only when the entity moves. Fixed the fly camera's speed and multi-key movement. |
+| 2026-12-08 | Closed the loop: `distill_core` meshes an SDF with naive surface nets and writes OBJ and binary STL. The E key exports every computed SDF to `temp/`. A round-trip test meshes an analytic sphere and checks distance, closure, orientation and volume. |
