@@ -2127,6 +2127,7 @@ dependencies = [
  "glam",
  "naga",
  "naga_oil",
+ "thiserror 2.0.17",
  "wgpu",
 ]
 

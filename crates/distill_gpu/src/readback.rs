@@ -1,26 +1,18 @@
 //! Copying an SDF texture back to the CPU.
 
-use std::{fmt, sync::mpsc};
+use std::sync::mpsc;
 
 use distill_core::SdfGrid;
 
 /// Why an SDF could not be read back.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ReadbackError {
-    Map(wgpu::BufferAsyncError),
+    #[error("cannot map the readback buffer: {0}")]
+    Map(#[source] wgpu::BufferAsyncError),
+    // PollError implements neither Display nor Error.
+    #[error("waiting for the GPU failed: {0:?}")]
     Poll(wgpu::PollError),
 }
-
-impl fmt::Display for ReadbackError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Map(e) => write!(f, "cannot map the readback buffer: {e}"),
-            Self::Poll(e) => write!(f, "waiting for the GPU failed: {e:?}"),
-        }
-    }
-}
-
-impl std::error::Error for ReadbackError {}
 
 /// Copies an SDF texture made from [`crate::sdf_texture_descriptor`] for `grid` to the
 /// CPU, in [`SdfGrid::linear_index`] order. Blocks until the GPU has finished all work

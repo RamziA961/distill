@@ -3,8 +3,6 @@
 //! The shared modules declare `#define_import_path distill::...`, which both naga_oil and
 //! Bevy's shader loader understand, so Bevy materials can import them too.
 
-use std::fmt;
-
 use naga_oil::compose::{ComposableModuleDescriptor, Composer, NagaModuleDescriptor};
 
 /// A WGSL file built into this crate.
@@ -34,16 +32,9 @@ pub const LIBRARY: [ShaderFile; 3] = [
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize.wgsl");
 
 /// A shader that failed to compose or validate, with naga's report.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{0}")]
 pub struct ShaderError(pub String);
-
-impl fmt::Display for ShaderError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ShaderError {}
 
 /// A composer that can resolve imports of [`LIBRARY`] modules.
 pub fn composer() -> Result<Composer, ShaderError> {
