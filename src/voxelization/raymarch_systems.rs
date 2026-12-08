@@ -1,7 +1,7 @@
 use crate::{
     gpu_types::GpuSdfGrid,
     voxelization::{
-        VoxelizationData, VoxelizationState, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
+        VoxelizationData, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
         raymarch_material::RaymarchMaterialExtension,
     },
 };
@@ -23,7 +23,7 @@ pub(super) fn spawn_raymarch_render_targets(
 ) {
     for (entity, voxel_data) in voxel_query.iter() {
         // Only spawn for meshes that have finished voxelization
-        if voxel_data.state != VoxelizationState::Computed {
+        if !voxel_data.is_computed() {
             continue;
         }
 
@@ -31,14 +31,6 @@ pub(super) fn spawn_raymarch_render_targets(
         if existing_targets.iter().any(|t| t.source_entity == entity) {
             continue;
         }
-
-        let Some(voxel_info) = &voxel_data.data else {
-            error!(
-                "VoxelizationData for entity {:?} is in Computed state but has no SignedDistanceFieldData!",
-                entity
-            );
-            continue;
-        };
 
         let grid_bounds = voxel_data.grid.bounds();
         // Shown beside the source mesh for comparison.
@@ -56,7 +48,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     ..Default::default()
                 },
                 extension: RaymarchMaterialExtension {
-                    sdf_texture: voxel_info.signed_distance_field.clone(),
+                    sdf_texture: voxel_data.sdf.clone(),
                     grid: GpuSdfGrid::from(voxel_data.grid),
                     local_from_world: world_from_local.inverse(),
                     world_from_local,

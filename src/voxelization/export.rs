@@ -1,11 +1,14 @@
 use std::{fs::File, io::BufWriter, path::Path};
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::renderer::{RenderDevice, RenderQueue},
+};
 use distill_core::{TriangleMesh, surface_nets};
 
 use crate::{
     utils::input_utils::is_modifier,
-    voxelization::{VoxelizationData, VoxelizationState, output_dir},
+    voxelization::{VoxelizationData, output_dir},
 };
 
 /// On E, meshes every computed SDF and writes it to `temp/` as OBJ and STL, in the source
@@ -13,7 +16,8 @@ use crate::{
 pub fn export_meshes(
     input: Res<ButtonInput<KeyCode>>,
     voxel_query: Query<(Entity, &VoxelizationData)>,
-    images: Res<Assets<Image>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
 ) {
     if !input.just_pressed(KeyCode::KeyE) || input.get_pressed().any(|key| is_modifier(*key)) {
         return;
@@ -28,21 +32,19 @@ pub fn export_meshes(
     };
 
     for (entity, voxel_data) in voxel_query.iter() {
-        if voxel_data.state != VoxelizationState::Computed {
-            warn!("Entity {entity:?} is not voxelized yet. Skipping export.");
-            continue;
-        }
-        let Some(values) = voxel_data
-            .data
-            .as_ref()
-            .and_then(|data| images.get(&data.signed_distance_field))
-            .and_then(|image| image.data.as_deref())
-        else {
-            error!("The SDF of entity {entity:?} is not available on the CPU.");
-            continue;
+        let values = match voxel_data.read_back(&device, &queue) {
+            None => {
+                warn!("Entity {entity:?} is not voxelized yet. Skipping export.");
+                continue;
+            }
+            Some(Err(error)) => {
+                error!("Cannot read the SDF of entity {entity:?}: {error}");
+                continue;
+            }
+            Some(Ok(values)) => values,
         };
 
-        let mesh = surface_nets(&voxel_data.grid, bytemuck::cast_slice(values));
+        let mesh = surface_nets(&voxel_data.grid, &values);
         if mesh.is_empty() {
             warn!("The SDF of entity {entity:?} has no surface. Nothing exported.");
             continue;

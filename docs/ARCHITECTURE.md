@@ -18,11 +18,13 @@ Bevy 0.17. A Cargo workspace of three crates:
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WGSL modules
   (`distill::common_types`, `distill::distance_fns`, `distill::util_fns`). Its voxelizer
-  writes into a 3D texture and is tested on a GPU against `distill_core`; the app does not
-  use it yet.
+  writes into a 3D texture and is tested on a GPU against `distill_core`.
 
-The app registers the shared WGSL modules with Bevy, so its own shaders import them. Tests
-validate both voxelizers' WGSL with naga; the raymarcher is not validated outside the app.
+The app runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
+texture the raymarcher samples. The SDF reaches the CPU only when export or snapshots read
+it back. The app registers the shared WGSL modules with Bevy, so its own shaders import
+them. Tests validate the voxelizer's WGSL with naga and check the app's grid uniform against
+the shared struct; the raymarcher is not validated outside the app.
 
 ```mermaid
 flowchart TD
@@ -37,7 +39,8 @@ flowchart TD
 
     subgraph gpu_crate["distill_gpu (wgpu)"]
         library["shared WGSL modules<br/>distill::common_types, distance_fns, util_fns"]
-        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>read_sdf for readback<br/>not used by the app yet"]
+        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
+        readback["read_sdf<br/>blocking texture to CPU copy"]
     end
 
     subgraph bvh_plugin["BvhPlugin"]
@@ -45,9 +48,9 @@ flowchart TD
     end
 
     subgraph vox_plugin["VoxelizationPlugin"]
-        queue["queue_voxelization<br/>fixed 8192-entry buffers<br/>one job slot shared by all meshes"]
-        kernel["voxelizer.compute.wgsl<br/>128³ grid uniform<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
-        extract["extract_voxelization_data<br/>staging readback to Image<br/>R32Float 3D, CPU + GPU copies"]
+        queue["queue_voxelization<br/>128³ grid, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
+        jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
+        receive["receive_voxelized<br/>channel back to the main world"]
         spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
         sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         snap["snapshotter<br/>PNG slices to temp/"]
@@ -58,18 +61,20 @@ flowchart TD
     build --> bvh_build
     bvh_build -->|"BvhData component<br/>48-byte nodes and triangles"| queue
     queue <-->|"fit to the BVH bounds"| grid
-    queue -->|"bevy_app_compute one-shot worker"| kernel
-    kernel -->|"GPU to CPU readback"| extract
-    extract -->|"VoxelizationData component"| spawn
-    extract --> snap
-    extract --> export
+    queue -->|"VoxelizationData + AwaitingSdf"| jobs
+    jobs --> gpu_vox
+    gpu_vox -->|"writes the Image's texture"| receive
+    receive -->|"VoxelizationData computed"| spawn
+    receive --> snap
+    receive --> export
+    snap --> readback
+    export --> readback
     export --> nets
     nets --> writers
     writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
-    library -.->|"registered as Bevy shaders"| kernel
-    library -.-> frag
+    library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
@@ -121,3 +126,4 @@ tested on CPU in CI.
 | 2026-12-08 | Rewrote the raymarcher: it draws the cuboid's back faces so it works from inside, discards misses, writes the surface's depth and transforms normals correctly. It reads the camera from Bevy's view uniform, and its matrices update only when the entity moves. Fixed the fly camera's speed and multi-key movement. |
 | 2026-12-08 | Closed the loop: `distill_core` meshes an SDF with naive surface nets and writes OBJ and binary STL. The E key exports every computed SDF to `temp/`. A round-trip test meshes an analytic sphere and checks distance, closure, orientation and volume. |
 | 2026-12-08 | Added `distill_gpu`: a wgpu voxelizer that sizes buffers per mesh and writes a 3D storage texture, a blocking readback, and the shared WGSL modules, now imported as `distill::...`. GPU tests run it against the CPU reference, on lavapipe in CI. The app still voxelizes through `bevy_app_compute`. |
+| 2026-12-08 | The app voxelizes with `distill_gpu` in Bevy's render world, into the texture the raymarcher samples, so the SDF no longer goes to the CPU and back. Buffers fit each mesh and every waiting mesh is voxelized in the same frame. Export and snapshots read the texture back on demand. Removed `bevy_app_compute`, the app's copy of the voxelizer and `strum`. |

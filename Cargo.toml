@@ -17,13 +17,10 @@ wgpu = { version = "26", default-features = false, features = ["naga-ir"] }
 
 [dependencies]
 bevy = { version = "0.17.2", default-features = true, features = [] }
-bevy_app_compute = { git = "https://github.com/jwright159/bevy_app_compute/", branch = "bevy-0.17" }
 bevy_obj = { version = "0.17.1", default-features = false, features = ["mesh"] }
-bytemuck = { workspace = true }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { path = "crates/distill_gpu" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
-strum = { version = "0.27.2", features = ["derive"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

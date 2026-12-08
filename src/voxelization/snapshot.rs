@@ -1,33 +1,32 @@
 use crate::{
     utils::input_utils::is_modifier,
-    voxelization::{VoxelizationData, VoxelizationState, output_dir, voxelization_worker::SIZE},
+    voxelization::{VoxelizationData, output_dir},
 };
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::renderer::{RenderDevice, RenderQueue},
+};
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
-#[derive(
-    States,
-    Clone,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    strum::EnumString,
-    strum::AsRefStr,
-    strum::Display,
-)]
-#[allow(dead_code)]
+#[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SnapshotType {
     #[default]
-    #[strum(serialize = "occ")]
     Occupancy,
-    #[strum(serialize = "sd")]
     SignedDistance,
-    #[strum(serialize = "ad")]
     AbsoluteDistance,
-    #[strum(serialize = "msp")]
     MaximumSurfaceProjection,
+}
+
+impl SnapshotType {
+    /// The short name snapshot files carry.
+    fn file_tag(self) -> &'static str {
+        match self {
+            Self::Occupancy => "occ",
+            Self::SignedDistance => "sd",
+            Self::AbsoluteDistance => "ad",
+            Self::MaximumSurfaceProjection => "msp",
+        }
+    }
 }
 
 struct SliceStack(Vec<DynamicImage>);
@@ -50,7 +49,7 @@ pub fn cycle_snapshot_type(
         SnapshotType::MaximumSurfaceProjection => SnapshotType::Occupancy,
     };
 
-    info!("Switched snapshot type to {}", next_state);
+    info!("Switched snapshot type to {next_state:?}");
     next_snapshot_type.set(next_state);
 }
 
@@ -58,7 +57,8 @@ pub fn snapshotter(
     input: Res<ButtonInput<KeyCode>>,
     snapshot_type: Res<State<SnapshotType>>,
     voxel_query: Query<(Entity, &VoxelizationData), ()>,
-    images: Res<Assets<Image>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
 ) {
     if !input.just_pressed(KeyCode::KeyC) || input.get_pressed().any(|key| is_modifier(*key)) {
         return;
@@ -78,46 +78,32 @@ pub fn snapshotter(
     );
 
     for (entity, voxel_data) in voxel_query.iter() {
-        if voxel_data.state != VoxelizationState::Computed {
-            warn!(
-                "Voxelization for entity {:?} is not yet computed. Skipping snapshot.",
-                entity
-            );
-            continue;
-        }
-
-        let Some(voxel_info) = &voxel_data.data else {
-            error!(
-                "Entity {:?} has Computed state but missing SignedDistanceFieldData!",
-                entity
-            );
-            continue;
+        let voxels = match voxel_data.read_back(&device, &queue) {
+            None => {
+                warn!("Entity {entity:?} is not voxelized yet. Skipping snapshot.");
+                continue;
+            }
+            Some(Err(error)) => {
+                error!("Cannot read the SDF of entity {entity:?}: {error}");
+                continue;
+            }
+            Some(Ok(values)) => values,
         };
-
-        let Some(image) = images.get(&voxel_info.signed_distance_field) else {
-            error!(
-                "Image asset for entity {:?} not found in Assets<Image>!",
-                entity
-            );
-            continue;
-        };
-
-        let Some(raw_data) = &image.data else {
-            error!("Image for entity {:?} has no CPU-accessible data.", entity);
-            continue;
-        };
-
-        let voxels: &[f32] = bytemuck::cast_slice(raw_data);
+        let voxels = voxels.as_slice();
+        let n = voxel_data.grid.resolution;
 
         let SliceStack(slices) = match snapshot_type.get() {
-            SnapshotType::Occupancy => occupancy_visualization(voxels),
-            SnapshotType::SignedDistance => signed_distance_visualization(voxels),
-            SnapshotType::AbsoluteDistance => absolute_distance_visualization(voxels),
-            SnapshotType::MaximumSurfaceProjection => max_surface_projection(voxels),
+            SnapshotType::Occupancy => occupancy_visualization(voxels, n),
+            SnapshotType::SignedDistance => signed_distance_visualization(voxels, n),
+            SnapshotType::AbsoluteDistance => absolute_distance_visualization(voxels, n),
+            SnapshotType::MaximumSurfaceProjection => max_surface_projection(voxels, n),
         };
 
         for (i, slice) in slices.iter().enumerate() {
-            let slice_path = temp_path.join(format!("{entity}_{}_{i:03}.png", snapshot_type.get()));
+            let slice_path = temp_path.join(format!(
+                "{entity}_{}_{i:03}.png",
+                snapshot_type.get().file_tag()
+            ));
             _ = slice.save(slice_path).map_err(|e| {
                 error!(
                     "Failed to save snapshot for entity {:?} slice {}: {}",
@@ -130,21 +116,21 @@ pub fn snapshotter(
     }
 }
 
-fn signed_distance_visualization(voxels: &[f32]) -> SliceStack {
+fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
     // Find min/max for normalization
     let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
     let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let abs_max = min_val.abs().max(max_val.abs());
     info!(min = min_val, max = max_val, abs_max = abs_max);
 
-    let mut slices = Vec::with_capacity(SIZE as usize);
+    let mut slices = Vec::with_capacity(n as usize);
 
-    for y in 0..SIZE {
-        let mut img = RgbImage::new(SIZE, SIZE);
+    for y in 0..n {
+        let mut img = RgbImage::new(n, n);
 
-        for z in 0..SIZE {
-            for x in 0..SIZE {
-                let index = (x + y * SIZE + z * SIZE * SIZE) as usize;
+        for z in 0..n {
+            for x in 0..n {
+                let index = (x + y * n + z * n * n) as usize;
                 let value = voxels[index];
 
                 // Normalize value to [-1.0, 1.0]
@@ -160,7 +146,7 @@ fn signed_distance_visualization(voxels: &[f32]) -> SliceStack {
                 };
 
                 let img_x = z;
-                let img_y = SIZE - x - 1;
+                let img_y = n - x - 1;
                 img.put_pixel(img_x, img_y, Rgb([r, g, b]));
             }
         }
@@ -170,7 +156,7 @@ fn signed_distance_visualization(voxels: &[f32]) -> SliceStack {
     SliceStack(slices)
 }
 
-fn absolute_distance_visualization(voxels: &[f32]) -> SliceStack {
+fn absolute_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
     let unsigned_voxels = voxels.iter().map(|f| f.abs()).collect::<Vec<_>>();
 
     // Find min/max for normalization
@@ -184,14 +170,14 @@ fn absolute_distance_visualization(voxels: &[f32]) -> SliceStack {
         .fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
-    let mut slices = Vec::with_capacity(SIZE as usize);
+    let mut slices = Vec::with_capacity(n as usize);
 
-    for y in 0..SIZE {
-        let mut img = GrayImage::new(SIZE, SIZE);
+    for y in 0..n {
+        let mut img = GrayImage::new(n, n);
 
-        for z in 0..SIZE {
-            for x in 0..SIZE {
-                let index = (x + y * SIZE + z * SIZE * SIZE) as usize;
+        for z in 0..n {
+            for x in 0..n {
+                let index = (x + y * n + z * n * n) as usize;
                 let value = unsigned_voxels[index];
 
                 // Normalize to 0..255
@@ -199,7 +185,7 @@ fn absolute_distance_visualization(voxels: &[f32]) -> SliceStack {
                 let pixel_value = (normalized * 255.0) as u8;
 
                 let img_x = z;
-                let img_y = SIZE - x - 1;
+                let img_y = n - x - 1;
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
@@ -209,20 +195,20 @@ fn absolute_distance_visualization(voxels: &[f32]) -> SliceStack {
     SliceStack(slices)
 }
 
-fn occupancy_visualization(voxels: &[f32]) -> SliceStack {
+fn occupancy_visualization(voxels: &[f32], n: u32) -> SliceStack {
     // Find min/max for normalization
     let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
     let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
-    let mut slices = Vec::with_capacity(SIZE as usize);
+    let mut slices = Vec::with_capacity(n as usize);
 
-    for y in 0..SIZE {
-        let mut img = GrayImage::new(SIZE, SIZE);
+    for y in 0..n {
+        let mut img = GrayImage::new(n, n);
 
-        for z in 0..SIZE {
-            for x in 0..SIZE {
-                let index = (x + y * SIZE + z * SIZE * SIZE) as usize;
+        for z in 0..n {
+            for x in 0..n {
+                let index = (x + y * n + z * n * n) as usize;
                 let value = voxels[index];
 
                 // Normalize to 0..255
@@ -230,7 +216,7 @@ fn occupancy_visualization(voxels: &[f32]) -> SliceStack {
                 let pixel_value = (normalized * 255.0) as u8;
 
                 let img_x = z;
-                let img_y = SIZE - x - 1;
+                let img_y = n - x - 1;
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
@@ -240,15 +226,15 @@ fn occupancy_visualization(voxels: &[f32]) -> SliceStack {
     SliceStack(slices)
 }
 
-fn max_surface_projection(voxels: &[f32]) -> SliceStack {
-    let mut img = GrayImage::new(SIZE, SIZE);
+fn max_surface_projection(voxels: &[f32], n: u32) -> SliceStack {
+    let mut img = GrayImage::new(n, n);
 
-    for z in 0..SIZE {
-        for x in 0..SIZE {
+    for z in 0..n {
+        for x in 0..n {
             let mut max_density = 0.0f32;
 
-            for y in 0..SIZE {
-                let index = (x + y * SIZE + z * SIZE * SIZE) as usize;
+            for y in 0..n {
+                let index = (x + y * n + z * n * n) as usize;
                 let d = voxels[index].abs();
 
                 // surface-enhanced density
@@ -260,7 +246,7 @@ fn max_surface_projection(voxels: &[f32]) -> SliceStack {
             let pixel_value = ((max_density / (max_density + 10.0)) * 255.0) as u8;
 
             let img_x = z;
-            let img_y = SIZE - 1 - x;
+            let img_y = n - 1 - x;
 
             img.put_pixel(img_x, img_y, Luma([pixel_value]));
         }
