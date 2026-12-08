@@ -13,11 +13,15 @@ use distill_core::SdfGrid;
 use distill_gpu::ReadbackError;
 
 /// An entity's SDF: the grid it covers, in the mesh's space, and the image holding it. It is
-/// the voxelized mesh after the entity's [`crate::SdfScript`], if it has one.
+/// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
 #[derive(Component, Debug)]
 pub struct SdfData {
     pub grid: SdfGrid,
+    /// The pipeline's result, which export and snapshots read.
     pub sdf: Handle<Image>,
+    /// What the preview draws: the result, or the output of the step
+    /// [`crate::SdfPipeline::preview`] chooses.
+    pub preview: Handle<Image>,
     /// The texture behind `sdf`, set once the GPU has been asked to fill it.
     pub(crate) texture: Option<Texture>,
 }

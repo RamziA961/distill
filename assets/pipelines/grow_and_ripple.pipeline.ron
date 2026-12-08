@@ -1,0 +1,11 @@
+// Grows the shape a little, then ripples its surface.
+(
+    steps: [
+        Script(
+            script: "scripts/offset.distill.wesl",
+            values: { "amount": 0.03 },
+        ),
+        // Takes the script's defaults: edit them in the script to change it.
+        Script(script: "scripts/ripple.distill.wesl"),
+    ],
+)

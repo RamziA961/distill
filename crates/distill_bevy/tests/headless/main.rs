@@ -3,6 +3,7 @@
 //! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
 //! has no GPU, so they run only locally.
 
+mod pipelines;
 mod raymarch;
 mod scripts;
 mod voxelize;
@@ -18,7 +19,10 @@ use bevy::{
     winit::WinitPlugin,
 };
 
-use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfData, VoxelizeTargetMarker};
+use distill_bevy::{
+    BvhTargetMarker, DistillPlugins, Pipeline, PipelineStep, ScriptSource, SdfData, SdfPipeline,
+    VoxelizeTargetMarker,
+};
 
 /// Frames to wait for each stage before giving up.
 const MAX_FRAMES: u32 = 200;
@@ -123,4 +127,63 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
         )
         .expect("the SDF is computed")
         .unwrap()
+}
+
+/// Grows the shape by `amount`, 0.25 unless set.
+const OFFSET: &str = "
+    override amount: f32 = 0.25;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }
+";
+
+fn add_script(app: &mut App, text: &str) -> Handle<ScriptSource> {
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .add(ScriptSource::new(text))
+}
+
+fn add_pipeline(app: &mut App, steps: Vec<PipelineStep>) -> Handle<Pipeline> {
+    app.world_mut()
+        .resource_mut::<Assets<Pipeline>>()
+        .add(Pipeline { steps })
+}
+
+/// Edits the pipeline in place, as the editor does.
+fn edit_pipeline(app: &mut App, pipeline: &Handle<Pipeline>, edit: impl FnOnce(&mut Pipeline)) {
+    edit(
+        &mut app
+            .world_mut()
+            .resource_mut::<Assets<Pipeline>>()
+            .get_mut(pipeline)
+            .unwrap(),
+    );
+}
+
+/// Two copies of the same sphere, one plain and one running `pipeline`, both computed.
+fn spheres(app: &mut App, pipeline: SdfPipeline) -> (Entity, Entity) {
+    let plain = spawn_sphere(app, Vec3::ZERO, 1.0);
+    let piped = spawn_sphere(app, Vec3::ZERO, 1.0);
+    app.world_mut().entity_mut(piped).insert(pipeline);
+    update_until(app, "both spheres to be computed", |world| {
+        is_computed(world, plain) && is_computed(world, piped)
+    });
+    (plain, piped)
+}
+
+/// Whether the piped SDF is the plain one minus `amount` at every voxel.
+fn is_offset(world: &World, plain: Entity, piped: Entity, amount: f32) -> bool {
+    let (plain, piped) = (read_back(world, plain), read_back(world, piped));
+    plain
+        .iter()
+        .zip(&piped)
+        .all(|(p, s)| (p - amount - s).abs() <= 1e-5)
+}
+
+fn assert_offset(world: &World, plain: Entity, piped: Entity, amount: f32) {
+    let (plain, piped) = (read_back(world, plain), read_back(world, piped));
+    for (i, (p, s)) in plain.iter().zip(&piped).enumerate() {
+        assert!(
+            (p - amount - s).abs() <= 1e-5,
+            "voxel {i}: {s}, expected {p} - {amount}"
+        );
+    }
 }

@@ -1,0 +1,43 @@
+//! Pipelines: steps run one after another on each voxelized mesh, giving its
+//! [`crate::SdfData`]. Each step is a script with its values; its output is kept, so a
+//! change reruns only from the step it touches.
+
+use bevy::prelude::*;
+
+mod assets;
+mod run;
+
+pub use assets::{PIPELINE_EXTENSION, Pipeline, PipelineStep};
+pub use run::{PipelineStatus, StepError};
+
+/// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or
+/// the voxelized mesh itself without one. Loads pipelines from `.pipeline.ron` files and
+/// reruns them whenever they or their scripts change. Needs [`crate::ScriptPlugin`].
+pub struct PipelinePlugin;
+
+impl Plugin for PipelinePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_asset::<Pipeline>()
+            .register_asset_loader(assets::PipelineLoader)
+            .add_plugins(run::RunPlugin);
+    }
+}
+
+/// Runs a pipeline on an entity's SDF. The entity also needs a
+/// [`crate::VoxelizeTargetMarker`]. Without this component the SDF is the voxelized mesh.
+#[derive(Component, Clone, Debug)]
+pub struct SdfPipeline {
+    pub pipeline: Handle<Pipeline>,
+    /// The step whose output the preview draws, counted from 0; the last step's if `None`
+    /// or past the end. Export always takes the last step's.
+    pub preview: Option<usize>,
+}
+
+impl SdfPipeline {
+    pub fn new(pipeline: Handle<Pipeline>) -> Self {
+        Self {
+            pipeline,
+            preview: None,
+        }
+    }
+}

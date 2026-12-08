@@ -11,6 +11,9 @@ bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
 glam = "0.33"
 thiserror = "2"
+# The versions Bevy uses.
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
 # Keep naga, wesl and wgpu on the versions Bevy uses, so their types are Bevy's.
 naga = "30"
 wesl = { version = "0.6", features = ["naga-ext"] }

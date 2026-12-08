@@ -6,7 +6,7 @@ use crate::{
 };
 use bevy::{pbr::wireframe::Wireframe, prelude::*};
 use bevy_obj::ObjPlugin;
-use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfScript, VoxelizeTargetMarker};
+use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfPipeline, VoxelizeTargetMarker};
 
 mod camera;
 mod editor;
@@ -73,8 +73,8 @@ fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
 }
 
-/// The script the model starts with; the editor panel picks others.
-const SCRIPT: &str = "scripts/offset.distill.wesl";
+/// The pipeline the model runs.
+const PIPELINE: &str = "pipelines/grow_and_ripple.pipeline.ron";
 
 fn spawn_target_mesh_obj(
     mut commands: Commands,
@@ -85,7 +85,7 @@ fn spawn_target_mesh_obj(
 
     commands.spawn((
         VoxelizeTargetMarker,
-        SdfScript::new(asset_server.load(SCRIPT)),
+        SdfPipeline::new(asset_server.load(PIPELINE)),
         BvhTargetMarker,
         Wireframe,
         Mesh3d(mesh_handle),
