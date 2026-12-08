@@ -50,14 +50,17 @@ pub fn read_sdf(
         },
         texture.size(),
     );
-    queue.submit([encoder.finish()]);
+    let submission = queue.submit([encoder.finish()]);
 
     let (sender, receiver) = mpsc::channel();
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| _ = sender.send(result));
     device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
         .map_err(ReadbackError::Poll)?;
     receiver
         .recv()
