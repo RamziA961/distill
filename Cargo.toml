@@ -16,7 +16,7 @@ wesl = { version = "0.6", features = ["naga-ext"] }
 wgpu = { version = "30", default-features = false, features = ["naga-ir"] }
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = true, features = [] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bevy_obj = { version = "0.20.0", default-features = false, features = ["mesh"] }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { path = "crates/distill_gpu" }
@@ -34,7 +34,7 @@ opt-level = 3
 
 [features]
 # Developer overlays: FPS counter, wireframes and axis gizmos.
-distill-dev = ["bevy/bevy_dev_tools", "bevy/render_dev_tools"]
+distill-dev = ["bevy/bevy_dev_tools", "bevy/render_dev_tools", "bevy/ui"]
 # Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
 trace = ["bevy/trace"]
 default = ["distill-dev"]
