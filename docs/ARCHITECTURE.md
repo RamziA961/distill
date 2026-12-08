@@ -12,19 +12,21 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.17. A Cargo workspace of three crates:
+Bevy 0.20. A Cargo workspace of three crates:
 
 - `distill`: the Bevy app.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
-- `crates/distill_gpu`: GPU passes written against wgpu, and the shared WGSL modules
+- `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distill::distance_fns`, `distill::util_fns`). Its voxelizer
   writes into a 3D texture and is tested on a GPU against `distill_core`.
 
 The app runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
 texture the raymarcher samples. The SDF reaches the CPU only when export or snapshots read
-it back. The app registers the shared WGSL modules with Bevy, so its own shaders import
-them. Tests validate the voxelizer's WGSL with naga and check the app's grid uniform against
-the shared struct; the raymarcher is not validated outside the app.
+it back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
+crate and validates it with naga, and the app registers the shared modules with Bevy as
+embedded `distill::...` modules, so its own shaders import them. Tests compile the library
+and the kernel and check the app's grid uniform against the shared struct; the raymarcher is
+not validated outside the app.
 
 ```mermaid
 flowchart TD
@@ -38,7 +40,7 @@ flowchart TD
     end
 
     subgraph gpu_crate["distill_gpu (wgpu)"]
-        library["shared WGSL modules<br/>distill::common_types, distance_fns, util_fns"]
+        library["shared WESL modules (package distill)<br/>distill::common_types, distance_fns, util_fns"]
         gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
         readback["read_sdf<br/>blocking texture to CPU copy"]
     end
@@ -74,7 +76,7 @@ flowchart TD
     writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
@@ -95,7 +97,7 @@ flowchart LR
     s1 & s2 & sn -.->|"any step"| preview["Raymarch preview"]
 ```
 
-- Each script is a WGSL function the host wraps in a compute pass. It reads one grid and
+- Each script is a WESL function (plain WGSL also compiles as WESL) the host wraps in a compute pass. It reads one grid and
   writes the next (ping-pong textures). Step outputs are cached, so editing step k reruns
   only steps k to n.
 - Grids stay on the GPU. The only readback is the mesher's input (or a snapshot).
@@ -127,3 +129,4 @@ tested on CPU in CI.
 | 2026-12-08 | Closed the loop: `distill_core` meshes an SDF with naive surface nets and writes OBJ and binary STL. The E key exports every computed SDF to `temp/`. A round-trip test meshes an analytic sphere and checks distance, closure, orientation and volume. |
 | 2026-12-08 | Added `distill_gpu`: a wgpu voxelizer that sizes buffers per mesh and writes a 3D storage texture, a blocking readback, and the shared WGSL modules, now imported as `distill::...`. GPU tests run it against the CPU reference, on lavapipe in CI. The app still voxelizes through `bevy_app_compute`. |
 | 2026-12-08 | The app voxelizes with `distill_gpu` in Bevy's render world, into the texture the raymarcher samples, so the SDF no longer goes to the CPU and back. Buffers fit each mesh and every waiting mesh is voxelized in the same frame. Export and snapshots read the texture back on demand. Removed `bevy_app_compute`, the app's copy of the voxelizer and `strum`. |
+| 2026-12-08 | Upgraded Bevy from 0.17 to 0.20 (wgpu 30, naga 30, glam 0.33). Bevy 0.20 composes shaders with WESL instead of naga_oil, so the shared modules, the voxelize kernel and the raymarcher are now `.wesl` modules; `distill_gpu` compiles with the `wesl` crate, with visibility off as Bevy does. |

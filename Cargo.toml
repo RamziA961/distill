@@ -8,16 +8,16 @@ members = ["crates/distill_core", "crates/distill_gpu"]
 
 [workspace.dependencies]
 bytemuck = { version = "1.24.0", features = ["derive"] }
-glam = "0.30.9"
+glam = "0.33"
 thiserror = "2"
-# Keep naga, naga_oil and wgpu on the versions Bevy uses, so their types are Bevy's.
-naga = "26"
-naga_oil = { version = "0.19", default-features = false }
-wgpu = { version = "26", default-features = false, features = ["naga-ir"] }
+# Keep naga, wesl and wgpu on the versions Bevy uses, so their types are Bevy's.
+naga = "30"
+wesl = { version = "0.6", features = ["naga-ext"] }
+wgpu = { version = "30", default-features = false, features = ["naga-ir"] }
 
 [dependencies]
-bevy = { version = "0.17.2", default-features = true, features = [] }
-bevy_obj = { version = "0.17.1", default-features = false, features = ["mesh"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
+bevy_obj = { version = "0.20.0", default-features = false, features = ["mesh"] }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { path = "crates/distill_gpu" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
@@ -25,7 +25,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 naga = { workspace = true }
-naga_oil = { workspace = true }
 
 [profile.dev]
 opt-level = 1
@@ -35,7 +34,7 @@ opt-level = 3
 
 [features]
 # Developer overlays: FPS counter, wireframes and axis gizmos.
-distill-dev = ["bevy/bevy_dev_tools"]
+distill-dev = ["bevy/bevy_dev_tools", "bevy/render_dev_tools", "bevy/ui"]
 # Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
 trace = ["bevy/trace"]
 default = ["distill-dev"]

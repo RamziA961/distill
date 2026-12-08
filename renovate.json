@@ -25,7 +25,7 @@
     },
     {
       "description": "Bevy releases break APIs and must move together with plugins that track them and with the naga and wgpu versions it uses. Only open a PR when requested from the Dependency Dashboard.",
-      "matchPackageNames": ["bevy", "bevy_*", "naga", "naga_oil", "wgpu"],
+      "matchPackageNames": ["bevy", "bevy_*", "naga", "wesl", "wgpu"],
       "groupName": "bevy",
       "dependencyDashboardApproval": true
     }

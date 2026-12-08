@@ -1,66 +1,110 @@
-//! WGSL sources and the composer that resolves their `#import`s.
+//! WESL sources and their compilation to validated naga modules.
 //!
-//! The shared modules declare `#define_import_path distill::...`, which both naga_oil and
-//! Bevy's shader loader understand, so Bevy materials can import them too.
+//! The shared modules form the `distill` WESL package: they import each other as
+//! `package::...`, and other shaders import them as `distill::...`. Bevy registers them as
+//! embedded shaders under the same paths, so Bevy materials can import them too.
 
-use naga_oil::compose::{ComposableModuleDescriptor, Composer, NagaModuleDescriptor};
+use wesl::{
+    CompileOptions,
+    resolver::VirtualResolver,
+    syntax::{ModulePath, PathOrigin},
+};
 
-/// A WGSL file built into this crate.
+/// The WESL package the shared modules belong to.
+pub const PACKAGE: &str = "distill";
+
+/// A WESL module built into this crate.
 #[derive(Clone, Copy, Debug)]
 pub struct ShaderFile {
-    /// Where the file lives in this crate, used in error messages and as Bevy's asset path.
-    pub path: &'static str,
+    /// The module's name within [`PACKAGE`], e.g. `common_types`.
+    pub name: &'static str,
     pub source: &'static str,
+}
+
+impl ShaderFile {
+    /// Where Bevy finds the module when it is registered as an embedded shader, so that
+    /// `distill::<name>` resolves to it.
+    pub fn embedded_path(&self) -> String {
+        format!("embedded://{PACKAGE}/{}.wesl", self.name)
+    }
+
+    fn module_path(&self) -> ModulePath {
+        ModulePath {
+            origin: PathOrigin::Package(PACKAGE.to_string()),
+            components: vec![self.name.to_string()],
+        }
+    }
 }
 
 macro_rules! shader_file {
     ($name:literal) => {
         ShaderFile {
-            path: concat!("distill_gpu/shaders/", $name),
-            source: include_str!(concat!("shaders/", $name)),
+            name: $name,
+            source: include_str!(concat!("shaders/", $name, ".wesl")),
         }
     };
 }
 
-/// Modules other shaders import, each after the modules it imports.
+/// Modules other shaders import.
 pub const LIBRARY: [ShaderFile; 3] = [
-    shader_file!("common_types.wgsl"),
-    shader_file!("distance_fns.wgsl"),
-    shader_file!("util_fns.wgsl"),
+    shader_file!("common_types"),
+    shader_file!("distance_fns"),
+    shader_file!("util_fns"),
 ];
 
-pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize.wgsl");
+pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 
-/// A shader that failed to compose or validate, with naga's report.
+/// A shader that failed to compile or validate, with the compiler's report.
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct ShaderError(pub String);
 
-/// A composer that can resolve imports of [`LIBRARY`] modules.
-pub fn composer() -> Result<Composer, ShaderError> {
-    let mut composer = Composer::default();
-    for file in LIBRARY {
-        let added = composer.add_composable_module(ComposableModuleDescriptor {
-            source: file.source,
-            file_path: file.path,
-            ..Default::default()
-        });
-        if let Err(e) = added {
-            return Err(ShaderError(e.emit_to_string(&composer)));
-        }
-    }
-    Ok(composer)
+/// Compiles one of this crate's modules and validates the result.
+pub(crate) fn compile(file: ShaderFile) -> Result<naga::Module, ShaderError> {
+    compile_module(file.module_path(), None)
 }
 
-/// Composes `file` with the [`LIBRARY`] and validates the result.
-pub fn compose(file: ShaderFile) -> Result<naga::Module, ShaderError> {
-    let mut composer = composer()?;
-    let module = composer.make_naga_module(NagaModuleDescriptor {
-        source: file.source,
-        file_path: file.path,
+/// Compiles `source`, a WESL module that may import `distill::...` modules, and validates
+/// the result. All of its own declarations are kept, even those no entry point uses.
+pub fn compile_source(source: &str) -> Result<naga::Module, ShaderError> {
+    let root = ModulePath {
+        origin: PathOrigin::Absolute,
+        components: vec!["main".to_string()],
+    };
+    compile_module(root.clone(), Some((root, source)))
+}
+
+fn compile_module(
+    root: ModulePath,
+    extra: Option<(ModulePath, &str)>,
+) -> Result<naga::Module, ShaderError> {
+    let mut resolver = VirtualResolver::new();
+    for file in LIBRARY.iter().chain([&VOXELIZE]) {
+        resolver.add_module(file.module_path(), file.source.into());
+    }
+    if let Some((path, source)) = extra {
+        resolver.add_module(path, source.into());
+    }
+    // Bevy compiles WESL with visibility off, so every declaration is public; match it so
+    // the modules behave the same in both places.
+    let options = CompileOptions {
+        visibility: false,
+        keep_main: true,
         ..Default::default()
-    });
-    module.map_err(|e| ShaderError(e.emit_to_string(&composer)))
+    };
+    let wgsl = wesl::compile(&root, &options, &resolver)
+        .map_err(|e| ShaderError(e.to_string()))?
+        .to_string();
+
+    let module =
+        naga::front::wgsl::parse_str(&wgsl).map_err(|e| ShaderError(e.emit_to_string(&wgsl)))?;
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::default(),
+    )
+    .validate(&module)
+    .map_err(|e| ShaderError(e.emit_to_string(&wgsl)))?;
+    Ok(module)
 }
 
 #[cfg(test)]
@@ -85,7 +129,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn library_modules_compose() {
-        composer().unwrap_or_else(|e| panic!("{e}"));
+    fn library_modules_compile() {
+        for file in LIBRARY {
+            compile_source(&format!("import distill::{};", file.name))
+                .unwrap_or_else(|e| panic!("{}: {e}", file.name));
+        }
     }
 }

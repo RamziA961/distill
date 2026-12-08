@@ -9,7 +9,7 @@ use crate::geometry::{Aabb, Triangle};
 /// [`GpuBvhNode::right`] value that marks a leaf.
 pub const LEAF: u32 = u32::MAX;
 
-/// A BVH node in the layout of `BvhNode` in `assets/shaders/common_types.wgsl`.
+/// A BVH node in the layout of `BvhNode` in distill_gpu's `common_types.wesl`.
 ///
 /// Internal nodes have `count == 0` and point at their two children. Leaves have
 /// `count > 0`, `right == LEAF`, and `left` is the index of their first triangle in
@@ -50,7 +50,7 @@ impl GpuBvhNode {
     }
 }
 
-/// A triangle in the layout of `Triangle` in `assets/shaders/common_types.wgsl`:
+/// A triangle in the layout of `Triangle` in distill_gpu's `common_types.wesl`:
 /// three `vec3<f32>`, each padded to 16 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -143,7 +143,7 @@ impl Bvh {
 
     /// Unsigned distance from `p` to the closest triangle.
     ///
-    /// CPU reference for `closest_distance` in distill_gpu's `voxelize.wgsl`.
+    /// CPU reference for `closest_distance` in distill_gpu's `voxelize.wesl`.
     pub fn closest_distance(&self, p: Vec3) -> f32 {
         let mut best = f32::INFINITY;
         let mut stack = vec![0u32];

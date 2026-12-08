@@ -3,30 +3,30 @@
 // with the camera both outside and inside the cuboid, and writes the depth of the surface
 // it finds rather than of the cuboid.
 
-#import distill::common_types::{Box3, SdfGrid}
-#import distill::util_fns::ray_aabb_intersect
+import distill::common_types::{Box3, SdfGrid};
+import distill::util_fns::ray_aabb_intersect;
 
-#import bevy_pbr::{
-    forward_io::VertexOutput,
-    mesh_view_bindings::view,
-    pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-}
+import bevy_pbr::{
+    render::forward_io::VertexOutput,
+    render::mesh_view_bindings::view,
+    render::pbr_fragment::pbr_input_from_standard_material,
+    render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100)
+@group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var sdf_texture: texture_3d<f32>;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(101)
+@group(constants::MATERIAL_BIND_GROUP) @binding(101)
 var sdf_sampler: sampler;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(102)
+@group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var<uniform> grid: SdfGrid;
 
 // Maps world space to the grid's space and back. Updated when the entity moves.
-@group(#{MATERIAL_BIND_GROUP}) @binding(103)
+@group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var<uniform> local_from_world: mat4x4<f32>;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(104)
+@group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var<uniform> world_from_local: mat4x4<f32>;
 
 // A ray hits the surface when the field is below this many voxels.

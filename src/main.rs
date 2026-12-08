@@ -30,6 +30,7 @@ fn main() {
         app.insert_resource(WireframeConfig {
             global: false,
             default_color: Color::BLACK,
+            ..default()
         });
 
         app.add_systems(Update, debug_gyzmos);

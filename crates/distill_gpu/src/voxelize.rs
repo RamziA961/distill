@@ -9,10 +9,10 @@ use crate::shaders::{self, ShaderError};
 /// Texel format of SDF textures: one 32-bit float per voxel.
 pub const SDF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
-/// Must match `@workgroup_size` in `voxelize.wgsl`.
+/// Must match `@workgroup_size` in `voxelize.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// `SdfGrid` in the layout of `SdfGrid` in `common_types.wgsl`.
+/// `SdfGrid` in the layout of `SdfGrid` in `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct GpuSdfGrid {
@@ -62,7 +62,7 @@ pub struct Voxelizer {
 
 impl Voxelizer {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
-        let module = shaders::compose(shaders::VOXELIZE)?;
+        let module = shaders::compile(shaders::VOXELIZE)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("distill voxelize"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -108,8 +108,8 @@ impl Voxelizer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("distill voxelize"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("distill voxelize"),
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn kernel_validates_and_matches_uploaded_layouts() {
-        let module = shaders::compose(shaders::VOXELIZE).unwrap_or_else(|e| panic!("{e}"));
+        let module = shaders::compile(shaders::VOXELIZE).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             binding_size(&module, "triangles") as usize,
             size_of::<distill_core::GpuTriangle>()

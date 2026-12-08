@@ -11,8 +11,8 @@ bytemuck = { workspace = true }
 distill_core = { path = "../distill_core" }
 glam = { workspace = true }
 naga = { workspace = true }
-naga_oil = { workspace = true }
 thiserror = { workspace = true }
+wesl = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]

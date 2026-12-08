@@ -69,7 +69,7 @@ pub(super) fn update_raymarch_transforms(
     targets: Query<(&MeshMaterial3d<RaymarchMaterial>, &GlobalTransform), MovedTargets>,
 ) {
     for (material_handle, transform) in targets.iter() {
-        if let Some(material) = materials.get_mut(material_handle) {
+        if let Some(mut material) = materials.get_mut(material_handle) {
             let world_from_local = transform.to_matrix();
             material.extension.world_from_local = world_from_local;
             material.extension.local_from_world = world_from_local.inverse();
