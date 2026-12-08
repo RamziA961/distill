@@ -10,30 +10,36 @@ This file holds two views:
 - **Target:** what we are aiming for. It is a working hypothesis: change it when observation
   or progress shows a better design, and record why in the change log.
 
-Bug numbers (#1–#8) refer to the codebase analysis doc.
+Bug numbers (bug 1 to bug 8) refer to the codebase analysis doc.
 
 ## Current
 
-As of `57c2a47` (Bevy 0.17 migration). Single binary crate, no tests.
+Bevy 0.17. A Cargo workspace: the `distill` app crate and `crates/distill_core`, which holds
+the engine-independent geometry and BVH and is unit tested.
 
 ```mermaid
 flowchart TD
     obj["assets/models/*.obj"] -->|bevy_obj| mesh["Mesh asset"]
 
-    subgraph bvh_plugin["BvhPlugin (CPU)"]
-        build["bvh_system<br/>median split, leaf size 4<br/>split ignores the sort (#1)"]
+    subgraph core_crate["distill_core (plain Rust)"]
+        bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf"]
+    end
+
+    subgraph bvh_plugin["BvhPlugin"]
+        build["bvh_system<br/>reads mesh triangles<br/>logs and skips unusable meshes"]
     end
 
     subgraph vox_plugin["VoxelizationPlugin"]
-        queue["queue_voxelization<br/>fixed 8192-entry buffers (#5)<br/>one shared job slot (#4)"]
-        kernel["voxelizer.compute.wgsl<br/>128³ grid, padded bounds<br/>BVH closest point, 1-ray parity sign (#3, #7)"]
+        queue["queue_voxelization<br/>fixed 8192-entry buffers (bug 5)<br/>one shared job slot (bug 4)"]
+        kernel["voxelizer.compute.wgsl<br/>128³ grid, padded bounds<br/>BVH closest point, 1-ray parity sign (bugs 3 and 7)"]
         extract["extract_voxelization_data<br/>staging readback to Image<br/>R32Float 3D, CPU + GPU copies"]
-        spawn["spawn_raymarch_render_targets<br/>proxy cuboid, unpadded bounds (#2)"]
+        spawn["spawn_raymarch_render_targets<br/>proxy cuboid, unpadded bounds (bug 2)"]
         snap["snapshotter<br/>PNG slices to temp/"]
     end
 
     mesh --> build
-    build -->|"BvhData component"| queue
+    build --> bvh_build
+    bvh_build -->|"BvhData component<br/>48-byte nodes and triangles"| queue
     queue -->|"bevy_app_compute one-shot worker"| kernel
     kernel -->|"GPU to CPU readback"| extract
     extract -->|"VoxelizationData component"| spawn
@@ -81,6 +87,7 @@ tested on CPU in CI.
 
 ## Change log
 
-| Date | Commit | Change |
-| --- | --- | --- |
-| 2026-12-07 | `57c2a47` | Baseline recorded. Target set: mesh to SDF to script steps to mesh. |
+| Date | Change |
+| --- | --- |
+| 2026-12-07 | Baseline recorded at `57c2a47`. Target set: mesh to SDF to script steps to mesh. |
+| 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially (bug 1) and rejects empty meshes (bug 8). GPU triangles carry positions only. |

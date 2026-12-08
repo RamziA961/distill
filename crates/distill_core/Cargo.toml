@@ -1,0 +1,11 @@
+[package]
+name = "distill_core"
+version = "0.1.0"
+edition = "2024"
+description = "Engine-independent geometry for distill: triangles, bounding boxes and the voxelizer's BVH"
+license = "MIT"
+publish = false
+
+[dependencies]
+bytemuck = { workspace = true }
+glam = { workspace = true }

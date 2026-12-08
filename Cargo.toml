@@ -3,11 +3,19 @@ name = "distill"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/distill_core"]
+
+[workspace.dependencies]
+bytemuck = { version = "1.24.0", features = ["derive"] }
+glam = "0.30.9"
+
 [dependencies]
 bevy = { version = "0.17.2", default-features = true, features = [] }
 bevy_app_compute = { git = "https://github.com/jwright159/bevy_app_compute/", branch = "bevy-0.17" }
 bevy_obj = { version = "0.17.1", default-features = false, features = ["mesh"] }
-bytemuck = "1.24.0"
+bytemuck = { workspace = true }
+distill_core = { path = "crates/distill_core" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 strum = { version = "0.27.2", features = ["derive"] }
 

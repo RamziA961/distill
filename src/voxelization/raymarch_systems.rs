@@ -64,10 +64,7 @@ pub(super) fn spawn_raymarch_render_targets(
             RaymarchRenderTarget {
                 source_entity: entity,
             },
-            Mesh3d(meshes.add(Cuboid::from_corners(
-                Vec3::from(*mesh_bounds.min()),
-                Vec3::from(*mesh_bounds.max()),
-            ))),
+            Mesh3d(meshes.add(Cuboid::from_corners(mesh_bounds.min, mesh_bounds.max))),
             MeshMaterial3d(materials.add(ExtendedMaterial {
                 base: StandardMaterial {
                     base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
