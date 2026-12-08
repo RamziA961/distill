@@ -1,3 +1,4 @@
+#define_import_path distill::common_types
 
 struct Triangle {
     a: vec3<f32>,

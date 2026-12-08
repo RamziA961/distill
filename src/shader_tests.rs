@@ -8,40 +8,19 @@ use std::fs;
 
 use bevy::render::render_resource::ShaderType;
 use naga::{Module, TypeInner, proc::Layouter};
-use naga_oil::compose::{ComposableModuleDescriptor, Composer, NagaModuleDescriptor};
+use naga_oil::compose::NagaModuleDescriptor;
 
 use crate::gpu_types::GpuSdfGrid;
-
-/// Shared modules by asset path, each after the modules it imports.
-const SHARED_MODULES: &[&str] = &[
-    "shaders/common_types.wgsl",
-    "shaders/distance_fns.wgsl",
-    "shaders/util_fns.wgsl",
-];
 
 fn read(path: &str) -> String {
     let full = format!("{}/assets/{path}", env!("CARGO_MANIFEST_DIR"));
     fs::read_to_string(&full).unwrap_or_else(|e| panic!("cannot read {full}: {e}"))
 }
 
-/// Composes and validates the shader at `path`, resolving imports the way Bevy does for
-/// asset paths: `#import "shaders/x.wgsl"` names the module `"shaders/x.wgsl"`, quotes
-/// included.
+/// Composes and validates the shader at `path`, resolving `distill::` imports from
+/// distill_gpu's shader library as the app does at runtime.
 fn compose(path: &str) -> Module {
-    let mut composer = Composer::default();
-    for module in SHARED_MODULES {
-        let source = read(module);
-        let added = composer.add_composable_module(ComposableModuleDescriptor {
-            source: &source,
-            file_path: module,
-            as_name: Some(format!("\"{module}\"")),
-            ..Default::default()
-        });
-        if let Err(e) = added {
-            panic!("{}", e.emit_to_string(&composer));
-        }
-    }
-
+    let mut composer = distill_gpu::shaders::composer().unwrap_or_else(|e| panic!("{e}"));
     let source = read(path);
     let module = composer.make_naga_module(NagaModuleDescriptor {
         source: &source,

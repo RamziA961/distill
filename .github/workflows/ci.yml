@@ -19,11 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Bevy's Linux dependencies
+      - name: Install Bevy's Linux dependencies and a software Vulkan driver
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libvulkan1 mesa-vulkan-drivers
 
       - uses: jdx/mise-action@v5
 
@@ -31,3 +32,6 @@ jobs:
 
       - name: Lint and test
         run: mise run ci
+        env:
+          # GPU tests run on lavapipe and must not skip for lack of an adapter.
+          DISTILL_REQUIRE_GPU: "1"

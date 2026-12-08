@@ -12,10 +12,17 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.17. A Cargo workspace: the `distill` app crate and `crates/distill_core`, which holds
-the engine-independent geometry, BVH, grid, mesher and mesh writers and is unit tested. A test validates the
-voxelizer's WGSL with naga and checks its buffer layouts against the Rust types; the raymarcher
-is not validated outside the app.
+Bevy 0.17. A Cargo workspace of three crates:
+
+- `distill`: the Bevy app.
+- `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
+- `crates/distill_gpu`: GPU passes written against wgpu, and the shared WGSL modules
+  (`distill::common_types`, `distill::distance_fns`, `distill::util_fns`). Its voxelizer
+  writes into a 3D texture and is tested on a GPU against `distill_core`; the app does not
+  use it yet.
+
+The app registers the shared WGSL modules with Bevy, so its own shaders import them. Tests
+validate both voxelizers' WGSL with naga; the raymarcher is not validated outside the app.
 
 ```mermaid
 flowchart TD
@@ -26,6 +33,11 @@ flowchart TD
         grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>4-voxel margin"]
         nets["surface_nets<br/>one vertex per crossed cell<br/>not manifold where a cell holds two sheets"]
         writers["TriangleMesh::write_obj / write_stl"]
+    end
+
+    subgraph gpu_crate["distill_gpu (wgpu)"]
+        library["shared WGSL modules<br/>distill::common_types, distance_fns, util_fns"]
+        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>read_sdf for readback<br/>not used by the app yet"]
     end
 
     subgraph bvh_plugin["BvhPlugin"]
@@ -54,6 +66,9 @@ flowchart TD
     export --> nets
     nets --> writers
     writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
+    library -.->|"registered as Bevy shaders"| kernel
+    library -.-> frag
+    library -.-> gpu_vox
     spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
@@ -105,3 +120,4 @@ tested on CPU in CI.
 | 2026-12-07 | Added `SdfGrid` to `distill_core`: the voxelizer and the raymarcher now read the same grid uniform, so the SDF is drawn where it was sampled. Ray-triangle tolerances no longer depend on the mesh's scale. Added shader validation tests. |
 | 2026-12-08 | Rewrote the raymarcher: it draws the cuboid's back faces so it works from inside, discards misses, writes the surface's depth and transforms normals correctly. It reads the camera from Bevy's view uniform, and its matrices update only when the entity moves. Fixed the fly camera's speed and multi-key movement. |
 | 2026-12-08 | Closed the loop: `distill_core` meshes an SDF with naive surface nets and writes OBJ and binary STL. The E key exports every computed SDF to `temp/`. A round-trip test meshes an analytic sphere and checks distance, closure, orientation and volume. |
+| 2026-12-08 | Added `distill_gpu`: a wgpu voxelizer that sizes buffers per mesh and writes a 3D storage texture, a blocking readback, and the shared WGSL modules, now imported as `distill::...`. GPU tests run it against the CPU reference, on lavapipe in CI. The app still voxelizes through `bevy_app_compute`. |

@@ -1,6 +1,6 @@
-#import "shaders/distance_fns.wgsl"::{distance_to_aabb, closest_point_on_triangle};
-#import "shaders/util_fns.wgsl"::{ray_aabb_intersect, ray_triangle_intersect};
-#import "shaders/common_types.wgsl"::{Box3, BvhNode, SdfGrid, Triangle};
+#import distill::distance_fns::{distance_to_aabb, closest_point_on_triangle};
+#import distill::util_fns::{ray_aabb_intersect, ray_triangle_intersect};
+#import distill::common_types::{Box3, BvhNode, SdfGrid, Triangle};
 
 @group(0) @binding(0)
 var<storage, read_write> voxel_texture: array<f32>;
@@ -57,13 +57,13 @@ fn closest_point_bvh(p_local: vec3<f32>) -> ClosestResult {
                 let tri = triangles[tri_idx];
 
                 // Compute closest point on triangle
-                let result = closest_point_on_triangle(p_local, tri.a, tri.b, tri.c);
-                let dist = length(result.point - p_local);
+                let point = closest_point_on_triangle(p_local, tri.a, tri.b, tri.c);
+                let dist = length(point - p_local);
 
                 // Update best result if closer
                 if (dist < best.dist) {
                     best.dist = dist;
-                    best.point = result.point;
+                    best.point = point;
                 }
             }
         } else {

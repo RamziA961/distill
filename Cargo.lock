@@ -2100,6 +2100,7 @@ dependencies = [
  "bevy_obj",
  "bytemuck",
  "distill_core",
+ "distill_gpu",
  "image",
  "naga",
  "naga_oil",
@@ -2112,6 +2113,19 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
+]
+
+[[package]]
+name = "distill_gpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "distill_core",
+ "futures-lite",
+ "glam",
+ "naga",
+ "naga_oil",
+ "wgpu",
 ]
 
 [[package]]

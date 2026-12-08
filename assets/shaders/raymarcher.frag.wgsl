@@ -3,8 +3,8 @@
 // with the camera both outside and inside the cuboid, and writes the depth of the surface
 // it finds rather than of the cuboid.
 
-#import "shaders/common_types.wgsl"::{Box3, SdfGrid}
-#import "shaders/util_fns.wgsl"::ray_aabb_intersect
+#import distill::common_types::{Box3, SdfGrid}
+#import distill::util_fns::ray_aabb_intersect
 
 #import bevy_pbr::{
     forward_io::VertexOutput,

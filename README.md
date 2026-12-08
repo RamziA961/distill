@@ -40,6 +40,10 @@ The app loads `assets/models/cow.obj` at startup.
 | `mise run test` | Run tests |
 | `mise run ci` | Everything CI runs |
 
+Some tests run the voxelizer on a GPU. Without one they print a note and pass; set
+`DISTILL_REQUIRE_GPU=1` to make a missing GPU fail them instead. CI does this, using Mesa's
+software Vulkan driver.
+
 ## Controls
 
 | Input | Action |

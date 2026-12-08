@@ -1,0 +1,12 @@
+//! GPU passes for distill, written against wgpu so they run inside Bevy's render world or
+//! on a bare wgpu device (tests, headless tools).
+//!
+//! The wgpu version must match Bevy's, so that Bevy's device, queue and textures can be
+//! passed straight in.
+
+mod readback;
+pub mod shaders;
+mod voxelize;
+
+pub use readback::{ReadbackError, read_sdf};
+pub use voxelize::{SDF_FORMAT, Voxelizer, sdf_texture_descriptor};

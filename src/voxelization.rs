@@ -14,6 +14,7 @@ pub struct VoxelizationPlugin;
 
 impl Plugin for VoxelizationPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library(app);
         app.add_plugins((
             compute::AppComputePlugin,
             compute::AppComputeWorkerPlugin::<voxelization_worker::VoxelizationWorker>::default(),
@@ -74,4 +75,18 @@ fn output_dir() -> std::io::Result<std::path::PathBuf> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("temp");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// Keeps distill_gpu's shared WGSL modules loaded, so `#import distill::...` resolves in
+/// this app's shaders.
+#[derive(Resource)]
+struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
+
+fn load_shader_library(app: &mut App) {
+    let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+    let handles = distill_gpu::shaders::LIBRARY
+        .iter()
+        .map(|file| shaders.add(Shader::from_wgsl(file.source, file.path)))
+        .collect();
+    app.insert_resource(ShaderLibrary(handles));
 }
