@@ -1,14 +1,14 @@
 use crate::voxelization::{raymarch_material::RaymarchMaterialExtension, snapshot::SnapshotType};
 use bevy::{pbr::ExtendedMaterial, prelude::*};
-use bevy_app_compute::prelude as compute;
 
 mod export;
+mod gpu_voxelize;
 mod raymarch;
 pub mod raymarch_material;
 mod raymarch_systems;
 mod snapshot;
-mod voxelization_systems;
-pub mod voxelization_worker;
+
+pub use gpu_voxelize::VoxelizationData;
 
 pub struct VoxelizationPlugin;
 
@@ -16,20 +16,11 @@ impl Plugin for VoxelizationPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library(app);
         app.add_plugins((
-            compute::AppComputePlugin,
-            compute::AppComputeWorkerPlugin::<voxelization_worker::VoxelizationWorker>::default(),
-            MaterialPlugin::<ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>>::default()
+            gpu_voxelize::GpuVoxelizePlugin,
+            MaterialPlugin::<ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>>::default(),
         ));
 
-        app.add_systems(
-            Update,
-            (
-                voxelization_systems::extract_voxelization_data,
-                voxelization_systems::queue_voxelization,
-                raymarch_systems::spawn_raymarch_render_targets,
-            )
-                .chain(),
-        );
+        app.add_systems(Update, raymarch_systems::spawn_raymarch_render_targets);
         app.add_systems(
             PostUpdate,
             raymarch_systems::update_raymarch_transforms.after(TransformSystems::Propagate),
@@ -49,26 +40,6 @@ impl Plugin for VoxelizationPlugin {
 
 #[derive(Debug, Clone, Component)]
 pub struct VoxelizeTargetMarker;
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub enum VoxelizationState {
-    #[default]
-    InProgress,
-    Computed,
-}
-
-#[derive(Debug, Clone)]
-pub struct SignedDistanceFieldData {
-    pub signed_distance_field: Handle<Image>,
-}
-
-#[derive(Debug, Clone, Component)]
-pub struct VoxelizationData {
-    state: VoxelizationState,
-    /// The region the SDF covers, in the mesh's space.
-    grid: distill_core::SdfGrid,
-    data: Option<SignedDistanceFieldData>,
-}
 
 /// The folder snapshots and exports are written to, created if missing.
 fn output_dir() -> std::io::Result<std::path::PathBuf> {

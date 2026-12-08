@@ -143,7 +143,7 @@ impl Bvh {
 
     /// Unsigned distance from `p` to the closest triangle.
     ///
-    /// CPU reference for `closest_point_bvh` in `assets/shaders/voxelizer.compute.wgsl`.
+    /// CPU reference for `closest_distance` in distill_gpu's `voxelize.wgsl`.
     pub fn closest_distance(&self, p: Vec3) -> f32 {
         let mut best = f32::INFINITY;
         let mut stack = vec![0u32];
