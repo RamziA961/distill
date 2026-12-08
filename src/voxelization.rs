@@ -25,9 +25,12 @@ impl Plugin for VoxelizationPlugin {
                 voxelization_systems::extract_voxelization_data,
                 voxelization_systems::queue_voxelization,
                 raymarch_systems::spawn_raymarch_render_targets,
-                raymarch_systems::update_raymarch_materials,
             )
                 .chain(),
+        );
+        app.add_systems(
+            PostUpdate,
+            raymarch_systems::update_raymarch_transforms.after(TransformSystems::Propagate),
         );
 
         app.init_state::<SnapshotType>();

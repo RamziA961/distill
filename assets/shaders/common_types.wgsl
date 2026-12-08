@@ -18,13 +18,6 @@ struct SdfGrid {
     resolution: u32,
 }
 
-struct Camera {
-    view_mat: mat4x4f,
-    inv_view_mat: mat4x4f,
-    projection_mat: mat4x4f,
-    inv_projection_mat: mat4x4f,
-}
-
 /// Struct representing the result of a ray-AABB intersection
 struct RayHit {
     tmin: f32,   // Distance along the ray to the entry point of the AABB

@@ -1,203 +1,139 @@
-#import "shaders/common_types.wgsl"::{Box3, Camera, SdfGrid}
+// Draws the SDF stored in a 3D texture by sphere tracing it inside a proxy cuboid that
+// covers the grid. Runs on the cuboid's back faces (front faces are culled), so it works
+// with the camera both outside and inside the cuboid, and writes the depth of the surface
+// it finds rather than of the cuboid.
+
+#import "shaders/common_types.wgsl"::{Box3, SdfGrid}
 #import "shaders/util_fns.wgsl"::ray_aabb_intersect
 
 #import bevy_pbr::{
+    forward_io::VertexOutput,
+    mesh_view_bindings::view,
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::alpha_discard,
-}
-
-
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{
-    prepass_io::{VertexOutput, FragmentOutput},
-    pbr_deferred_functions::deferred_output,
-}
-#else
-#import bevy_pbr::{
-    forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 }
-#endif
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100)
-var voxel_texture: texture_3d<f32>;
+var sdf_texture: texture_3d<f32>;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(101)
-var voxel_sampler: sampler;
+var sdf_sampler: sampler;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(102)
-var<uniform> camera: Camera;
-
-@group(#{MATERIAL_BIND_GROUP}) @binding(103)
 var<uniform> grid: SdfGrid;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(105)
+// Maps world space to the grid's space and back. Updated when the entity moves.
+@group(#{MATERIAL_BIND_GROUP}) @binding(103)
 var<uniform> local_from_world: mat4x4<f32>;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(106)
+@group(#{MATERIAL_BIND_GROUP}) @binding(104)
 var<uniform> world_from_local: mat4x4<f32>;
 
-const OUT_OF_BOUNDS_DIST: f32 = 1e30;
-const EPSILON: f32 = 0.5;
+// A ray hits the surface when the field is below this many voxels.
+const HIT_VOXELS: f32 = 0.5;
+// The smallest step, in voxels, so the march cannot stall near the surface.
+const MIN_STEP_VOXELS: f32 = 0.5;
+// Bisection steps once the march has stepped past the surface.
+const REFINE_STEPS: u32 = 6u;
+// Upper bound on steps; at the smallest step this crosses a 256-voxel diagonal.
+const MAX_STEPS: u32 = 1024u;
 
-fn grid_bounds() -> Box3 {
-    return Box3(grid.min, grid.min + vec3<f32>(grid.voxel_size * f32(grid.resolution)));
+struct Output {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
 }
 
-// Sample 3D SDF using hardware interpolation and mipmaps
-fn voxel_lookup(p: vec3<f32>, mip: f32) -> f32 {
-    let rel = (p - grid.min) / (grid.voxel_size * f32(grid.resolution));
-
-    return select(
-        textureSampleLevel(voxel_texture, voxel_sampler, rel, mip).r,
-        OUT_OF_BOUNDS_DIST,
-        any(rel < vec3<f32>(0.0)) || any(rel > vec3<f32>(1.0))
-    );
+fn grid_side() -> f32 {
+    return grid.voxel_size * f32(grid.resolution);
 }
 
-// Compute dynamic max steps based on ray length and voxel size
-fn compute_max_steps(dir: vec3<f32>, voxel_size: f32, max_dist: f32) -> u32 {
-    // Estimate the number of steps needed across the box
-    let ideal_steps = max_dist / voxel_size;
-    return clamp(u32(ideal_steps), 32u, 256u);
+// The field at `p`, in the grid's space. Outside the grid the sampler clamps to the edge.
+fn sdf(p: vec3<f32>) -> f32 {
+    let uvw = (p - grid.min) / grid_side();
+    return textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r;
 }
 
-// Raymarch loop with adaptive stepping and mipmap LOD heuristic
-fn raymarch(origin: vec3<f32>, dir: vec3<f32>, voxel_size: f32, max_dist: f32) -> f32 {
+// Distance along the ray to the surface, or a negative value if it misses. `origin` is on
+// the ray, `t_end` is where the ray leaves the grid.
+fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> f32 {
+    let hit = grid.voxel_size * HIT_VOXELS;
+    let min_step = grid.voxel_size * MIN_STEP_VOXELS;
+
+    var t_outside = 0.0; // last t known to be outside the surface
     var t = 0.0;
-
-    // Sample at start point
-    var p = origin;
-    var d = voxel_lookup(p, 0.0);
-
-    let max_steps = compute_max_steps(dir, voxel_size, max_dist);
-
-    for (var i = 0u; i < max_steps; i++) {
-        if (t > max_dist) {
-            break;
-        }
-
-        if (d >= OUT_OF_BOUNDS_DIST * 0.1) {
-            // skip large empty space faster
-            t += voxel_size * 2.0;
-            p = origin + dir * t;
-            d = voxel_lookup(p, 0.0);
-            continue;
-        }
-
-        if (d < voxel_size * EPSILON) {
-            // Hit detected – refine using binary search for precision
-            var t_back = t - voxel_size;
-            for (var j = 0u; j < 3u; j++) {
-                let t_mid = 0.5 * (t + t_back);
-                let p_mid = origin + dir * t_mid;
-                let d_mid = voxel_lookup(p_mid, 0.0);
-                if (d_mid < 0.0) {
-                    t = t_mid;
+    for (var i = 0u; i < MAX_STEPS && t <= t_end; i++) {
+        let d = sdf(origin + dir * t);
+        if (d < hit) {
+            if (d >= 0.0) {
+                return t;
+            }
+            if (i == 0u) {
+                // The ray starts inside the solid. Like a mesh, it is not drawn from inside.
+                return -1.0;
+            }
+            // Stepped inside: bisect between the last outside point and here.
+            var lo = t_outside;
+            var hi = t;
+            for (var j = 0u; j < REFINE_STEPS; j++) {
+                let mid = 0.5 * (lo + hi);
+                if (sdf(origin + dir * mid) < 0.0) {
+                    hi = mid;
                 } else {
-                    t_back = t_mid;
+                    lo = mid;
                 }
             }
-            return t;
+            return hi;
         }
-
-        // Adaptive mip-level: coarser far away, finer near surface
-        let mip = clamp(log2(d / voxel_size), 0.0, 4.0);
-
-        // Adaptive step size: larger far away, smaller near surface
-        let step = max(d, voxel_size * 0.5);
-
-        // Precompute next sample point and next distance (fused iteration)
-        t += step;
-        p = origin + dir * t;
-        d = voxel_lookup(p, mip);
+        t_outside = t;
+        t += max(d, min_step);
     }
-
     return -1.0;
 }
 
-@fragment
-fn fragment(
-    in: VertexOutput,
-    @builtin(front_facing) is_front: bool,
-) -> FragmentOutput {
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color); 
-
-    // Raymarching logic
-    let camera_world = camera.inv_view_mat[3].xyz;
-    let dir_world = normalize(in.world_position.xyz - camera_world);
-
-    // Transform ray into local sdf space
-    let origin_local = (local_from_world * vec4<f32>(camera_world, 1.0)).xyz;
-    let dir_local = normalize((local_from_world * vec4<f32>(dir_world, 0.0)).xyz);
-
-    // Intersect with the cube bounding the SDF
-    let result = ray_aabb_intersect(origin_local, dir_local, grid_bounds());
-    if (!result.hit) {
-        // Return background if the ray misses the volume
-#ifdef PREPASS_PIPELINE
-        return deferred_output(in, pbr_input);
-#else
-        var out: FragmentOutput;
-        out.color = vec4<f32>(0.0);
-        return out;
-#endif
-    }
-    
-    // Start and end distances inside the box
-    let start_t = max(result.tmin, 0.0);
-    let end_t = result.tmax;
-    let max_dist = end_t - start_t;
-
-    let start_local = origin_local + dir_local * start_t;
-
-    let voxel_size = grid.voxel_size;
-
-    let t = raymarch(start_local, dir_local, voxel_size, max_dist);
-    if (t < 0.0) {
-        // Miss inside bounds
-#ifdef PREPASS_PIPELINE
-        return deferred_output(in, pbr_input);
-#else
-        var out: FragmentOutput;
-        out.color = vec4<f32>(0.0);
-        return out;
-#endif
-    }
-
-    // Compute surface position and normal
-    let eps = voxel_size * 0.5;
-    let p_local = start_local + dir_local * t;
-    // Compute normal by fast central difference
-    let n_local = normalize(vec3<f32>(
-        voxel_lookup(p_local + vec3<f32>(eps, 0.0, 0.0), 0.0) - voxel_lookup(p_local - vec3<f32>(eps, 0.0, 0.0), 0.0),
-        voxel_lookup(p_local + vec3<f32>(0.0, eps, 0.0), 0.0) - voxel_lookup(p_local - vec3<f32>(0.0, eps, 0.0), 0.0),
-        voxel_lookup(p_local + vec3<f32>(0.0, 0.0, eps), 0.0) - voxel_lookup(p_local - vec3<f32>(0.0, 0.0, eps), 0.0)
+// Outward surface normal at `p` in the grid's space, from central differences.
+fn sdf_normal(p: vec3<f32>) -> vec3<f32> {
+    let e = vec2<f32>(grid.voxel_size * 0.5, 0.0);
+    return normalize(vec3<f32>(
+        sdf(p + e.xyy) - sdf(p - e.xyy),
+        sdf(p + e.yxy) - sdf(p - e.yxy),
+        sdf(p + e.yyx) - sdf(p - e.yyx),
     ));
+}
 
-    // Back to world space for lighting
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
+    // The ray from the camera through this fragment, in the grid's space.
+    let camera_local = (local_from_world * vec4<f32>(view.world_position, 1.0)).xyz;
+    let through_local = (local_from_world * in.world_position).xyz;
+    let dir = normalize(through_local - camera_local);
+
+    let bounds = Box3(grid.min, grid.min + vec3<f32>(grid_side()));
+    let span = ray_aabb_intersect(camera_local, dir, bounds);
+    if (!span.hit) {
+        discard;
+    }
+
+    let start = camera_local + dir * span.tmin;
+    let t = sphere_trace(start, dir, span.tmax - span.tmin);
+    if (t < 0.0) {
+        discard;
+    }
+
+    let p_local = start + dir * t;
     let p_world = (world_from_local * vec4<f32>(p_local, 1.0)).xyz;
-    let n_world = normalize((world_from_local * vec4<f32>(n_local, 0.0)).xyz);
+    // Normals transform by the inverse transpose of world_from_local, which is the
+    // transpose of local_from_world. With w = 0 the translation drops out.
+    let n_world = normalize((vec4<f32>(sdf_normal(p_local), 0.0) * local_from_world).xyz);
 
-    // Update PBR input with raymarched data
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.world_position = vec4<f32>(p_world, 1.0);
     pbr_input.world_normal = n_world;
     pbr_input.N = n_world;
+    pbr_input.V = normalize(view.world_position - p_world);
 
-    // View direction in world space
-    let v_world = normalize(camera_world - p_world);
-    pbr_input.V = v_world;
-
-#ifdef PREPASS_PIPELINE
-    let out = deferred_output(in, pbr_input);
-#else
-    var out: FragmentOutput;
-    // Apply Bevy's lighting
-    out.color = apply_pbr_lighting(pbr_input);
-    // Post-lighting (fog, tone mapping, etc.)
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-#endif
+    var out: Output;
+    out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    let clip = view.clip_from_world * vec4<f32>(p_world, 1.0);
+    out.depth = clip.z / clip.w;
     return out;
 }
-

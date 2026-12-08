@@ -34,7 +34,8 @@ flowchart TD
         queue["queue_voxelization<br/>fixed 8192-entry buffers<br/>one job slot shared by all meshes"]
         kernel["voxelizer.compute.wgsl<br/>128³ grid uniform<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
         extract["extract_voxelization_data<br/>staging readback to Image<br/>R32Float 3D, CPU + GPU copies"]
-        spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds"]
+        spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
+        sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         snap["snapshotter<br/>PNG slices to temp/"]
     end
 
@@ -46,8 +47,9 @@ flowchart TD
     kernel -->|"GPU to CPU readback"| extract
     extract -->|"VoxelizationData component"| spawn
     extract --> snap
-    spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>StandardMaterial extension, PBR lighting"]
-    cam["CameraPlugin<br/>fly camera"] -.->|"camera uniform, rewritten every frame"| frag
+    spawn -->|"CPU to GPU re-upload<br/>same SdfGrid uniform"| frag["raymarcher.frag.wgsl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    sync -.->|"local/world matrices"| frag
+    cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
 
 ## Target
@@ -94,3 +96,4 @@ tested on CPU in CI.
 | 2026-12-07 | Baseline recorded at `57c2a47`. Target set: mesh to SDF to script steps to mesh. |
 | 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially and rejects empty meshes. GPU triangles carry positions only. |
 | 2026-12-07 | Added `SdfGrid` to `distill_core`: the voxelizer and the raymarcher now read the same grid uniform, so the SDF is drawn where it was sampled. Ray-triangle tolerances no longer depend on the mesh's scale. Added shader validation tests. |
+| 2026-12-08 | Rewrote the raymarcher: it draws the cuboid's back faces so it works from inside, discards misses, writes the surface's depth and transforms normals correctly. It reads the camera from Bevy's view uniform, and its matrices update only when the entity moves. Fixed the fly camera's speed and multi-key movement. |
