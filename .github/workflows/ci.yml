@@ -11,27 +11,48 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Debug info makes builds slower and caches larger, and CI never needs it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
+# The jobs build different things (type checks with and without the developer overlays,
+# which change Bevy's features, and full test builds), so they run side by side.
 jobs:
-  ci:
-    name: Lint and test
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: mise run lint-dev
 
-      - name: Install Bevy's Linux dependencies and a software Vulkan driver
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libvulkan1 mesa-vulkan-drivers
+  lint-release:
+    name: Lint without developer overlays
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: mise run lint-release
 
-      - uses: jdx/mise-action@v5
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Lint and test
-        run: mise run ci
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          gpu: "true"
+      - run: mise run test
         env:
           # GPU tests run on lavapipe and must not skip for lack of an adapter.
           DISTILL_REQUIRE_GPU: "1"
+
+  # The one check the main branch requires, so the jobs above can change without touching
+  # the repository's rules. Passes only if every job above passed.
+  ci:
+    name: CI passed
+    needs: [lint, lint-release, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
