@@ -1,4 +1,4 @@
-use crate::gpu_types::{GpuBox3, GpuCamera};
+use crate::gpu_types::{GpuCamera, GpuSdfGrid};
 use bevy::shader::ShaderRef;
 use bevy::{pbr::MaterialExtension, prelude::*, render::render_resource::AsBindGroup};
 
@@ -12,11 +12,9 @@ pub struct RaymarchMaterialExtension {
     #[uniform(102)]
     pub camera: GpuCamera,
 
+    /// Where the SDF texture sits in the mesh's space.
     #[uniform(103)]
-    pub grid_size: u32,
-
-    #[uniform(104)]
-    pub mesh_bounds: GpuBox3,
+    pub grid: GpuSdfGrid,
 
     #[uniform(105)]
     pub local_from_world: Mat4,

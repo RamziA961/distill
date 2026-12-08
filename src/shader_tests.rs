@@ -6,8 +6,11 @@
 
 use std::fs;
 
+use bevy::render::render_resource::ShaderType;
 use naga::{Module, TypeInner, proc::Layouter};
 use naga_oil::compose::{ComposableModuleDescriptor, Composer, NagaModuleDescriptor};
+
+use crate::gpu_types::GpuSdfGrid;
 
 /// Shared modules by asset path, each after the modules it imports.
 const SHARED_MODULES: &[&str] = &[
@@ -76,5 +79,9 @@ fn voxelizer_validates_and_matches_uploaded_layouts() {
     assert_eq!(
         binding_size(&module, "bvh_nodes") as usize,
         size_of::<distill_core::GpuBvhNode>()
+    );
+    assert_eq!(
+        u64::from(binding_size(&module, "grid")),
+        GpuSdfGrid::min_size().get()
     );
 }

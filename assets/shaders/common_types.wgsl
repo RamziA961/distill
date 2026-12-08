@@ -10,6 +10,14 @@ struct Box3 {
     max: vec3<f32>,
 }
 
+/// A cube of `resolution`³ cubic voxels, each `voxel_size` wide, starting at `min`.
+/// Mirrors `distill_core::SdfGrid`.
+struct SdfGrid {
+    min: vec3<f32>,
+    voxel_size: f32,
+    resolution: u32,
+}
+
 struct Camera {
     view_mat: mat4x4f,
     inv_view_mat: mat4x4f,

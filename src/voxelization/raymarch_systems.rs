@@ -1,13 +1,12 @@
 use crate::{
     camera::marker::CameraMarkerPrimary,
-    gpu_types::{GpuBox3, GpuCamera},
+    gpu_types::{GpuCamera, GpuSdfGrid},
     voxelization::{
         VoxelizationData, VoxelizationState, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
-        raymarch_material::RaymarchMaterialExtension, voxelization_worker::SIZE,
+        raymarch_material::RaymarchMaterialExtension,
     },
 };
 use bevy::{
-    camera::primitives::MeshAabb,
     pbr::{ExtendedMaterial, wireframe::Wireframe},
     prelude::*,
 };
@@ -16,7 +15,7 @@ pub(super) fn spawn_raymarch_render_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>>>,
-    voxel_query: Query<(Entity, &Mesh3d, &VoxelizationData), With<VoxelizeTargetMarker>>,
+    voxel_query: Query<(Entity, &VoxelizationData), With<VoxelizeTargetMarker>>,
     camera_params: Single<(&Transform, &Projection), With<CameraMarkerPrimary>>,
     existing_targets: Query<&RaymarchRenderTarget>,
 ) {
@@ -27,7 +26,7 @@ pub(super) fn spawn_raymarch_render_targets(
     let (camera_transform, projection) = camera_params.into_inner();
     let camera = GpuCamera::from_transform_and_projection(camera_transform, projection);
 
-    for (entity, mesh_handle, voxel_data) in voxel_query.iter() {
+    for (entity, voxel_data) in voxel_query.iter() {
         // Only spawn for meshes that have finished voxelization
         if voxel_data.state != VoxelizationState::Computed {
             continue;
@@ -38,9 +37,7 @@ pub(super) fn spawn_raymarch_render_targets(
             continue;
         }
 
-        let mesh = meshes.get(mesh_handle).unwrap();
-        let mesh_bounds = mesh.compute_aabb().map(GpuBox3::from).unwrap();
-        let grid_size = SIZE;
+        let grid_bounds = voxel_data.grid.bounds();
 
         let Some(voxel_info) = &voxel_data.data else {
             error!(
@@ -64,7 +61,7 @@ pub(super) fn spawn_raymarch_render_targets(
             RaymarchRenderTarget {
                 source_entity: entity,
             },
-            Mesh3d(meshes.add(Cuboid::from_corners(mesh_bounds.min, mesh_bounds.max))),
+            Mesh3d(meshes.add(Cuboid::from_corners(grid_bounds.min, grid_bounds.max))),
             MeshMaterial3d(materials.add(ExtendedMaterial {
                 base: StandardMaterial {
                     base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
@@ -74,8 +71,7 @@ pub(super) fn spawn_raymarch_render_targets(
                 extension: RaymarchMaterialExtension {
                     voxel_texture: sdf_handle,
                     camera,
-                    grid_size,
-                    mesh_bounds,
+                    grid: GpuSdfGrid::from(voxel_data.grid),
                     local_from_world: mat.inverse(),
                     world_from_local: mat,
                 },

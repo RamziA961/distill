@@ -3,10 +3,12 @@ use bevy::prelude::*;
 use bevy_app_compute::prelude::{
     AppComputeWorker, AppComputeWorkerBuilder, ComputeShader, ComputeWorker, ShaderRef, ShaderType,
 };
-use bytemuck::{Pod, Zeroable};
 
 use distill_core::{GpuBvhNode, GpuTriangle};
 
+use crate::gpu_types::GpuSdfGrid;
+
+/// Voxels along each side of the grid.
 pub const SIZE: u32 = 128;
 const WORKGROUP_SIZE: u32 = 8;
 
@@ -16,13 +18,7 @@ pub enum VoxelVariables {
     VoxelTexture,
     Triangles,
     BvhNodes,
-    VoxelUniforms,
-}
-
-#[derive(Clone, Copy, Zeroable, Pod, ShaderType)]
-#[repr(C)]
-pub struct VoxelUniforms {
-    size: u32,
+    Grid,
 }
 
 #[derive(Default, TypePath)]
@@ -42,8 +38,6 @@ impl ComputeWorker for VoxelizationWorker {
         let workgroups = [SIZE.div_ceil(WORKGROUP_SIZE); 3];
         info!(workgroups = ?workgroups);
 
-        let voxel_uniforms = VoxelUniforms { size: SIZE };
-
         AppComputeWorkerBuilder::new(world)
             .add_empty_staging(
                 VoxelVariables::VoxelTexture.as_ref(),
@@ -57,14 +51,14 @@ impl ComputeWorker for VoxelizationWorker {
                 VoxelVariables::BvhNodes.as_ref(),
                 8192 * std::mem::size_of::<GpuBvhNode>() as u64,
             )
-            .add_uniform(VoxelVariables::VoxelUniforms.as_ref(), &voxel_uniforms)
+            .add_empty_uniform(VoxelVariables::Grid.as_ref(), GpuSdfGrid::min_size().get())
             .add_pass::<VoxelizationShader>(
                 workgroups,
                 &[
                     VoxelVariables::VoxelTexture.as_ref(),
                     VoxelVariables::Triangles.as_ref(),
                     VoxelVariables::BvhNodes.as_ref(),
-                    VoxelVariables::VoxelUniforms.as_ref(),
+                    VoxelVariables::Grid.as_ref(),
                 ],
             )
             .one_shot()

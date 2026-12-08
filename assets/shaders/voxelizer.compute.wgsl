@@ -1,10 +1,6 @@
 #import "shaders/distance_fns.wgsl"::{distance_to_aabb, closest_point_on_triangle};
 #import "shaders/util_fns.wgsl"::{ray_aabb_intersect, ray_triangle_intersect};
-#import "shaders/common_types.wgsl"::{Box3, BvhNode, Triangle};
-
-struct VoxelUniforms {
-    size: u32,
-}
+#import "shaders/common_types.wgsl"::{Box3, BvhNode, SdfGrid, Triangle};
 
 @group(0) @binding(0)
 var<storage, read_write> voxel_texture: array<f32>;
@@ -16,10 +12,9 @@ var<storage> triangles: array<Triangle>;
 var<storage> bvh_nodes: array<BvhNode>;
 
 @group(0) @binding(3)
-var<uniform> voxel_uniforms: VoxelUniforms;
+var<uniform> grid: SdfGrid;
 
 const STACK_SIZE: u32 = 128;
-const PADDING_RATIO: f32 = 0.05;
 
 struct ClosestResult {
     dist: f32,       // shortest distance found so far
@@ -151,27 +146,16 @@ fn is_inside(p: vec3<f32>) -> bool {
 
 @compute @workgroup_size(8, 8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = voxel_uniforms.size;
-    if (any(id >= vec3<u32>(size, size, size))) {
+    let n = grid.resolution;
+    if (any(id >= vec3<u32>(n))) {
         return;
     }
-    let root_aabb = bvh_nodes[0].aabb;
-    let mesh_extent = root_aabb.max - root_aabb.min;
 
-    let voxel_index = id.x + id.y * size + id.z * size * size;
+    let voxel_index = id.x + id.y * n + id.z * n * n;
+    // Mesh-space position of the voxel's center. Same as SdfGrid::voxel_center.
+    let p_local = grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
 
-    // Add padding around the mesh
-    let padding_vec = mesh_extent * PADDING_RATIO;
-    let padded_min = root_aabb.min - padding_vec;
-    let padded_max = root_aabb.max + padding_vec;
-    let padded_extent = padded_max - padded_min;
-
-    // World position of voxel center
-    let p_uv = (vec3<f32>(id) + 0.5) / vec3<f32>(size);
-    // World position of voxel center in padded grid
-    let p_local = p_uv * padded_extent + padded_min;
-    
-    // Get closest point & normal via BVH
+    // Get the closest point via the BVH
     let result = closest_point_bvh(p_local);
     let inside = is_inside(p_local);
     
