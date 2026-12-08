@@ -144,6 +144,26 @@ impl Triangle {
     pub fn distance_to(&self, p: Vec3) -> f32 {
         (self.closest_point(p) - p).length()
     }
+
+    /// The triangle's normal scaled by its area. It points to the side from which the
+    /// vertices wind counter-clockwise.
+    pub fn area_normal(&self) -> Vec3 {
+        0.5 * (self.b - self.a).cross(self.c - self.a)
+    }
+
+    /// The signed solid angle the triangle subtends at `p`, in steradians. Positive when
+    /// `p` is behind the triangle, on the side opposite [`Self::area_normal`], so the
+    /// angles of an outward-wound closed mesh sum to 4π inside it and 0 outside.
+    ///
+    /// Van Oosterom and Strackee, *The solid angle of a plane triangle* (1983). Mirrors
+    /// `solid_angle` in distill_gpu's `voxelize.wesl`.
+    pub fn solid_angle(&self, p: Vec3) -> f32 {
+        let (a, b, c) = (self.a - p, self.b - p, self.c - p);
+        let (la, lb, lc) = (a.length(), b.length(), c.length());
+        let det = a.dot(b.cross(c));
+        let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+        2.0 * det.atan2(den)
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +207,32 @@ mod tests {
         assert_eq!(b.distance_to(Vec3::splat(0.5)), 0.0);
         assert_eq!(b.distance_to(Vec3::new(3.0, 0.5, 0.5)), 2.0);
         assert!((b.distance_to(Vec3::new(2.0, 2.0, 0.5)) - 2f32.sqrt()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn solid_angle_of_a_face_seen_from_a_cube_center_is_a_sixth_of_the_sphere() {
+        // One face of the cube [-1, 1]^3, wound so its normal points out (+z).
+        let face = [
+            Triangle::new(
+                Vec3::new(-1.0, -1.0, 1.0),
+                Vec3::new(1.0, -1.0, 1.0),
+                Vec3::new(1.0, 1.0, 1.0),
+            ),
+            Triangle::new(
+                Vec3::new(-1.0, -1.0, 1.0),
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(-1.0, 1.0, 1.0),
+            ),
+        ];
+        let inside: f32 = face.iter().map(|t| t.solid_angle(Vec3::ZERO)).sum();
+        assert!((inside - 4.0 * std::f32::consts::PI / 6.0).abs() < 1e-5);
+        // Seen from in front, the same face subtends a negative angle.
+        let front: f32 = face
+            .iter()
+            .map(|t| t.solid_angle(Vec3::new(0.0, 0.0, 3.0)))
+            .sum();
+        assert!(front < 0.0);
+        assert!(face[0].area_normal().z > 0.0);
     }
 
     #[test]

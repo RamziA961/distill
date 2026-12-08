@@ -93,6 +93,7 @@ impl Voxelizer {
                 },
                 storage(1),
                 storage(2),
+                storage(4),
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
                     visibility: wgpu::ShaderStages::COMPUTE,
@@ -151,6 +152,11 @@ impl Voxelizer {
             bytemuck::cast_slice(bvh.nodes()),
             wgpu::BufferUsages::STORAGE,
         );
+        let dipoles = buffer(
+            "distill bvh dipoles",
+            bytemuck::cast_slice(bvh.dipoles()),
+            wgpu::BufferUsages::STORAGE,
+        );
         let uniform = buffer(
             "distill grid",
             bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
@@ -176,6 +182,10 @@ impl Voxelizer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: dipoles.as_entire_binding(),
                 },
             ],
         });
@@ -210,6 +220,10 @@ mod tests {
         assert_eq!(
             binding_size(&module, "grid") as usize,
             size_of::<GpuSdfGrid>()
+        );
+        assert_eq!(
+            binding_size(&module, "dipoles") as usize,
+            size_of::<distill_core::GpuDipole>()
         );
     }
 }

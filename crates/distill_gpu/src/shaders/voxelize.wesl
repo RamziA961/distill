@@ -1,10 +1,9 @@
 // Samples the signed distance to a triangle mesh at the center of every voxel of a grid and
 // writes it to a 3D texture. Distances come from a BVH closest-point query; the sign from
-// counting crossings along one ray (wrong where the mesh has holes).
+// the generalized winding number, which stays right where the mesh has holes.
 
-import package::common_types::{BvhNode, SdfGrid, Triangle};
+import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle};
 import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
-import package::util_fns::{ray_aabb_intersect, ray_triangle_intersect};
 
 @group(0) @binding(0)
 var sdf: texture_storage_3d<r32float, write>;
@@ -17,6 +16,14 @@ var<storage, read> bvh_nodes: array<BvhNode>;
 
 @group(0) @binding(3)
 var<uniform> grid: SdfGrid;
+
+// One per BVH node, at the node's index.
+@group(0) @binding(4)
+var<storage, read> dipoles: array<Dipole>;
+
+const PI: f32 = 3.14159265358979;
+// Same as distill_core::WINDING_FAR_FIELD.
+const WINDING_FAR_FIELD: f32 = 2.0;
 
 // distill_core's median split halves the triangles per level, so 2^32 triangles need at most
 // 31 levels. Depth-first traversal holds at most one pending sibling per level.
@@ -58,28 +65,40 @@ fn closest_distance(p: vec3<f32>) -> f32 {
     return best;
 }
 
-// True if a ray from `p` crosses the mesh an odd number of times.
-fn is_inside(p: vec3<f32>) -> bool {
-    // Not aligned with an axis, so it rarely runs exactly along edges of axis-aligned meshes.
-    let dir = vec3<f32>(1.0, 0.5, 0.3);
-    var crossings = 0u;
+// Signed solid angle the triangle subtends at `p`; positive when `p` is behind it.
+// Mirrors Triangle::solid_angle.
+fn solid_angle(p: vec3<f32>, tri: Triangle) -> f32 {
+    let a = tri.a - p;
+    let b = tri.b - p;
+    let c = tri.c - p;
+    let la = length(a);
+    let lb = length(b);
+    let lc = length(c);
+    let det = dot(a, cross(b, c));
+    let den = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
+    return 2.0 * atan2(det, den);
+}
+
+// Generalized winding number of the mesh at `p`, with far nodes summed through their
+// dipoles. Mirrors Bvh::winding_number.
+fn winding_number(p: vec3<f32>) -> f32 {
+    var total = 0.0;
     var stack: array<u32, STACK_SIZE>;
     var top = 1u;
     stack[0] = 0u;
 
     while (top > 0u) {
         top -= 1u;
-        let node = bvh_nodes[stack[top]];
-        if (!ray_aabb_intersect(p, dir, node.aabb).hit) {
-            continue;
-        }
-
-        if (node.triangle_count > 0u) {
+        let index = stack[top];
+        let node = bvh_nodes[index];
+        let dipole = dipoles[index];
+        let to_center = dipole.center - p;
+        let distance = length(to_center);
+        if (distance > WINDING_FAR_FIELD * dipole.radius) {
+            total += dot(to_center, dipole.area_normal) / (distance * distance * distance);
+        } else if (node.triangle_count > 0u) {
             for (var i = 0u; i < node.triangle_count; i++) {
-                let tri = triangles[node.left_index + i];
-                if (ray_triangle_intersect(p, dir, tri.a, tri.b, tri.c).hit) {
-                    crossings += 1u;
-                }
+                total += solid_angle(p, triangles[node.left_index + i]);
             }
         } else if (top + 2u <= STACK_SIZE) {
             stack[top] = node.left_index;
@@ -87,7 +106,7 @@ fn is_inside(p: vec3<f32>) -> bool {
             top += 2u;
         }
     }
-    return crossings % 2u == 1u;
+    return total / (4.0 * PI);
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -98,5 +117,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Same as SdfGrid::voxel_center.
     let p = grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
     let distance = closest_distance(p);
-    textureStore(sdf, id, vec4<f32>(select(distance, -distance, is_inside(p)), 0.0, 0.0, 0.0));
+    // Inside where |w| > 0.5, so meshes wound inward work too.
+    let inside = abs(winding_number(p)) > 0.5;
+    textureStore(sdf, id, vec4<f32>(select(distance, -distance, inside), 0.0, 0.0, 0.0));
 }
