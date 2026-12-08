@@ -76,6 +76,86 @@ impl From<&Triangle> for GpuTriangle {
     }
 }
 
+/// A summary of a node's triangles for fast winding numbers, in the layout of `Dipole` in
+/// distill_gpu's `common_types.wesl`.
+///
+/// Seen from far enough away, a node's triangles act like one surface element: their
+/// summed [`Triangle::area_normal`] placed at their area-weighted centroid. `radius` bounds
+/// the distance from `center` to any of their vertices.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GpuDipole {
+    center: [f32; 3],
+    radius: f32,
+    area_normal: [f32; 3],
+    area: f32,
+}
+
+impl GpuDipole {
+    pub fn center(&self) -> Vec3 {
+        Vec3::from(self.center)
+    }
+
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub fn area_normal(&self) -> Vec3 {
+        Vec3::from(self.area_normal)
+    }
+
+    fn of_triangles(triangles: &[Triangle], bounds: Aabb) -> Self {
+        let area: f32 = triangles.iter().map(|t| t.area_normal().length()).sum();
+        let center = if area > 0.0 {
+            triangles
+                .iter()
+                .map(|t| t.area_normal().length() * t.centroid())
+                .sum::<Vec3>()
+                / area
+        } else {
+            bounds.center()
+        };
+        let radius = triangles
+            .iter()
+            .flat_map(|t| [t.a, t.b, t.c])
+            .map(|v| v.distance(center))
+            .fold(0.0, f32::max);
+        Self {
+            center: center.to_array(),
+            radius,
+            area_normal: triangles
+                .iter()
+                .map(Triangle::area_normal)
+                .sum::<Vec3>()
+                .to_array(),
+            area,
+        }
+    }
+
+    fn merge(left: &Self, right: &Self, bounds: Aabb) -> Self {
+        let area = left.area + right.area;
+        let center = if area > 0.0 {
+            (left.area * left.center() + right.area * right.center()) / area
+        } else {
+            bounds.center()
+        };
+        let radius = (left.center().distance(center) + left.radius)
+            .max(right.center().distance(center) + right.radius);
+        Self {
+            center: center.to_array(),
+            radius,
+            area_normal: (left.area_normal() + right.area_normal()).to_array(),
+            area,
+        }
+    }
+}
+
+/// How far from a node, in multiples of its dipole's radius, a point must be for the
+/// dipole to stand in for the node's triangles in [`Bvh::winding_number`]. With dipoles
+/// alone (no second-order terms), 2 keeps the error near 0.03 on a dense sphere, far below
+/// the 0.5 that tells inside from outside; 4 halves the error again at three times the cost.
+pub const WINDING_FAR_FIELD: f32 = 2.0;
+
 /// Why a [`Bvh`] could not be built.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BvhError {
@@ -89,6 +169,8 @@ pub enum BvhError {
 #[derive(Clone, Debug)]
 pub struct Bvh {
     nodes: Vec<GpuBvhNode>,
+    /// One per node, at the node's index.
+    dipoles: Vec<GpuDipole>,
     triangles: Vec<Triangle>,
 }
 
@@ -108,22 +190,33 @@ impl Bvh {
         let centroids: Vec<Vec3> = triangles.iter().map(Triangle::centroid).collect();
         let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
         let mut nodes = Vec::with_capacity(2 * triangles.len().div_ceil(leaf_size));
+        let mut dipoles = Vec::with_capacity(nodes.capacity());
 
         let mut builder = Builder {
             triangles,
             centroids: &centroids,
             leaf_size,
             nodes: &mut nodes,
+            dipoles: &mut dipoles,
         };
         builder.node(&mut order, 0);
 
         let triangles = order.iter().map(|&i| triangles[i as usize]).collect();
-        Ok(Self { nodes, triangles })
+        Ok(Self {
+            nodes,
+            dipoles,
+            triangles,
+        })
     }
 
     /// The nodes in depth-first order; the root is at index 0.
     pub fn nodes(&self) -> &[GpuBvhNode] {
         &self.nodes
+    }
+
+    /// Each node's dipole, at the node's index.
+    pub fn dipoles(&self) -> &[GpuDipole] {
+        &self.dipoles
     }
 
     /// The triangles in leaf order.
@@ -173,6 +266,39 @@ impl Bvh {
 
         best
     }
+
+    /// The generalized winding number of the mesh at `p`: the solid angle the mesh
+    /// subtends at `p`, over 4π. About 1 inside a closed mesh wound outward, -1 inside one
+    /// wound inward, 0 outside, and in between near holes, so `|w| > 0.5` tells inside from
+    /// outside even when the mesh is not closed.
+    ///
+    /// Nodes farther than [`WINDING_FAR_FIELD`] radii are summed through their dipoles
+    /// (Barill et al., *Fast Winding Numbers for Soups and Clouds*, 2018), so the cost
+    /// grows with the log of the triangle count. CPU reference for `winding_number` in
+    /// distill_gpu's `voxelize.wesl`.
+    pub fn winding_number(&self, p: Vec3) -> f32 {
+        let mut solid_angle = 0.0;
+        let mut stack = vec![0u32];
+
+        while let Some(index) = stack.pop() {
+            let node = &self.nodes[index as usize];
+            let dipole = &self.dipoles[index as usize];
+            let to_center = dipole.center() - p;
+            let distance = to_center.length();
+            if distance > WINDING_FAR_FIELD * dipole.radius() {
+                solid_angle += to_center.dot(dipole.area_normal()) / distance.powi(3);
+            } else if node.is_leaf() {
+                let first = node.left as usize;
+                for triangle in &self.triangles[first..first + node.count as usize] {
+                    solid_angle += triangle.solid_angle(p);
+                }
+            } else {
+                stack.extend([node.left, node.right]);
+            }
+        }
+
+        solid_angle / (4.0 * std::f32::consts::PI)
+    }
 }
 
 struct Builder<'a> {
@@ -180,6 +306,7 @@ struct Builder<'a> {
     centroids: &'a [Vec3],
     leaf_size: usize,
     nodes: &'a mut Vec<GpuBvhNode>,
+    dipoles: &'a mut Vec<GpuDipole>,
 }
 
 impl Builder<'_> {
@@ -198,10 +325,15 @@ impl Builder<'_> {
                 LEAF,
                 order.len() as u32,
             ));
+            let triangles: Vec<Triangle> =
+                order.iter().map(|&i| self.triangles[i as usize]).collect();
+            self.dipoles
+                .push(GpuDipole::of_triangles(&triangles, bounds));
             return index as u32;
         }
-        // Reserve the slot so children land after their parent.
+        // Reserve the slots so children land after their parent.
         self.nodes.push(GpuBvhNode::new(bounds, 0, 0, 0));
+        self.dipoles.push(GpuDipole::zeroed());
 
         let centroid_bounds = order
             .iter()
@@ -217,6 +349,11 @@ impl Builder<'_> {
         let left = self.node(left_order, first);
         let right = self.node(right_order, first + mid);
         self.nodes[index] = GpuBvhNode::new(bounds, left, right, 0);
+        self.dipoles[index] = GpuDipole::merge(
+            &self.dipoles[left as usize],
+            &self.dipoles[right as usize],
+            bounds,
+        );
         index as u32
     }
 }
@@ -270,6 +407,78 @@ mod tests {
             .collect()
     }
 
+    /// The cube [-half, half]^3, wound outward.
+    fn cube(half: f32) -> Vec<Triangle> {
+        let corner = |i: u32| {
+            half * Vec3::new(
+                if i & 1 == 0 { -1.0 } else { 1.0 },
+                if i & 2 == 0 { -1.0 } else { 1.0 },
+                if i & 4 == 0 { -1.0 } else { 1.0 },
+            )
+        };
+        let faces = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        faces
+            .iter()
+            .flat_map(|&[a, b, c, d]| {
+                [
+                    Triangle::new(corner(a), corner(b), corner(c)),
+                    Triangle::new(corner(a), corner(c), corner(d)),
+                ]
+            })
+            .collect()
+    }
+
+    /// A unit UV sphere wound outward, without its first `open_rings` rings around +y.
+    fn sphere(segments: u32, rings: u32, open_rings: u32) -> Vec<Triangle> {
+        use std::f32::consts::PI;
+        let point = |ring: u32, segment: u32| {
+            let theta = PI * ring as f32 / rings as f32;
+            let phi = 2.0 * PI * segment as f32 / segments as f32;
+            Vec3::new(
+                theta.sin() * phi.cos(),
+                theta.cos(),
+                theta.sin() * phi.sin(),
+            )
+        };
+        let mut triangles = Vec::new();
+        for ring in open_rings..rings {
+            for segment in 0..segments {
+                let (a, b) = (point(ring, segment), point(ring, segment + 1));
+                let (c, d) = (point(ring + 1, segment + 1), point(ring + 1, segment));
+                if ring > 0 {
+                    triangles.push(Triangle::new(a, b, d));
+                }
+                if ring < rings - 1 {
+                    triangles.push(Triangle::new(b, c, d));
+                }
+            }
+        }
+        triangles
+    }
+
+    /// Points spread over the sphere of `radius` around the origin.
+    fn shell(radius: f32, count: usize) -> impl Iterator<Item = Vec3> {
+        // A Fibonacci lattice: evenly spread without randomness.
+        let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+        (0..count).map(move |i| {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
+            let r = (1.0 - y * y).sqrt();
+            let phi = golden * i as f32;
+            radius * Vec3::new(r * phi.cos(), y, r * phi.sin())
+        })
+    }
+
+    fn exact_winding_number(triangles: &[Triangle], p: Vec3) -> f32 {
+        triangles.iter().map(|t| t.solid_angle(p)).sum::<f32>() / (4.0 * std::f32::consts::PI)
+    }
+
     fn leaves(bvh: &Bvh) -> impl Iterator<Item = &GpuBvhNode> {
         bvh.nodes().iter().filter(|n| n.is_leaf())
     }
@@ -278,6 +487,7 @@ mod tests {
     fn gpu_layouts_match_wgsl() {
         assert_eq!(size_of::<GpuBvhNode>(), 48);
         assert_eq!(size_of::<GpuTriangle>(), 48);
+        assert_eq!(size_of::<GpuDipole>(), 32);
     }
 
     #[test]
@@ -381,5 +591,86 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn winding_number_is_one_inside_and_zero_outside_at_any_scale() {
+        for scale in [1e-3, 1.0, 1e3] {
+            let bvh = Bvh::build(&cube(scale), 4).unwrap();
+            for p in shell(0.8 * scale, 200) {
+                let w = bvh.winding_number(p);
+                assert!((w - 1.0).abs() < 1e-3, "scale {scale}: w = {w} at {p}");
+            }
+            for p in shell(2.0 * scale, 200) {
+                let w = bvh.winding_number(p);
+                assert!(w.abs() < 1e-3, "scale {scale}: w = {w} at {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn inward_winding_gives_minus_one_inside() {
+        let inverted: Vec<Triangle> = cube(1.0)
+            .iter()
+            .map(|t| Triangle::new(t.a, t.c, t.b))
+            .collect();
+        let bvh = Bvh::build(&inverted, 4).unwrap();
+        assert!((bvh.winding_number(Vec3::splat(0.1)) + 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn dipoles_match_the_exact_sum() {
+        let triangles = sphere(64, 32, 0);
+        let bvh = Bvh::build(&triangles, 4).unwrap();
+        let mut worst: f32 = 0.0;
+        for radius in [0.5, 0.9, 0.99, 1.01, 1.1, 2.0, 10.0] {
+            for p in shell(radius, 100) {
+                let error = (bvh.winding_number(p) - exact_winding_number(&triangles, p)).abs();
+                worst = worst.max(error);
+            }
+        }
+        // Only the sign is used, decided at 0.5, so an error this size changes no voxel.
+        assert!(worst < 0.05, "worst error {worst}");
+    }
+
+    #[test]
+    fn a_hole_does_not_turn_the_mesh_inside_out() {
+        // A sphere missing the cap within 2 of its 32 rings of the pole: a hole about 0.4
+        // across. Counting ray crossings fails for every ray through the hole.
+        let bvh = Bvh::build(&sphere(64, 32, 2), 4).unwrap();
+        for p in shell(0.8, 500) {
+            let w = bvh.winding_number(p);
+            assert!(w > 0.5, "w = {w} inside at {p}");
+        }
+        for p in shell(1.2, 500) {
+            let w = bvh.winding_number(p);
+            assert!(w.abs() < 0.5, "w = {w} outside at {p}");
+        }
+    }
+
+    #[test]
+    fn dipoles_cover_their_triangles() {
+        let bvh = Bvh::build(&scattered(1000), 4).unwrap();
+        for (node, dipole) in bvh.nodes().iter().zip(bvh.dipoles()) {
+            if node.is_leaf() {
+                let first = node.left as usize;
+                for t in &bvh.triangles()[first..first + node.count as usize] {
+                    for v in [t.a, t.b, t.c] {
+                        assert!(v.distance(dipole.center()) <= dipole.radius() * (1.0 + 1e-5));
+                    }
+                }
+            } else {
+                // A parent's sphere holds its children's.
+                for child in [node.left, node.right] {
+                    let c = &bvh.dipoles()[child as usize];
+                    assert!(
+                        c.center().distance(dipole.center()) + c.radius()
+                            <= dipole.radius() * (1.0 + 1e-5)
+                    );
+                }
+            }
+        }
+        let total: Vec3 = bvh.triangles().iter().map(Triangle::area_normal).sum();
+        assert!((bvh.dipoles()[0].area_normal() - total).length() <= 1e-4 * total.length());
     }
 }

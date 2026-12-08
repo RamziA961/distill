@@ -78,6 +78,11 @@ fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
 
 /// A UV sphere with `segments` around and `rings` from pole to pole.
 fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
+    open_uv_sphere(radius, segments, rings, 0)
+}
+
+/// [`uv_sphere`] without its first `open_rings` rings around +y, leaving a hole.
+fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Vec<Triangle> {
     let point = |ring: u32, segment: u32| {
         let (theta, phi) = (
             PI * ring as f32 / rings as f32,
@@ -91,7 +96,7 @@ fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
             )
     };
     let mut triangles = Vec::new();
-    for ring in 0..rings {
+    for ring in open_rings..rings {
         for segment in 0..segments {
             let (a, b) = (point(ring, segment), point(ring, segment + 1));
             let (c, d) = (point(ring + 1, segment + 1), point(ring + 1, segment));
@@ -110,31 +115,60 @@ fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
 fn cube_matches_the_cpu_reference() {
     let Some((device, queue)) = gpu() else { return };
     let (center, half) = (Vec3::new(0.5, -2.0, 1.0), 0.75);
-    // The sign comes from counting crossings along one ray, which miscounts where the ray
-    // passes exactly through an edge. Axis-aligned, this cube on this grid gets 38 of 50,653
-    // voxels wrong that way; rotated, its edges are almost never hit exactly.
-    let rotation = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
-    let bvh = Bvh::build(&cube(center, half, rotation), 4).unwrap();
-    // Not a multiple of the workgroup size, and rows need padding on readback.
-    let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
+    // Axis-aligned, rays along the grid used to pass exactly through the cube's edges and
+    // miscount crossings; the winding number has no rays.
+    for rotation in [
+        Quat::IDENTITY,
+        Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
+    ] {
+        let bvh = Bvh::build(&cube(center, half, rotation), 4).unwrap();
+        // Not a multiple of the workgroup size, and rows need padding on readback.
+        let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
+        let values = voxelize(&device, &queue, &bvh, &grid);
+
+        for index in voxels(&grid) {
+            let p = grid.voxel_center(index);
+            let value = values[grid.linear_index(index)];
+            let expected = bvh.closest_distance(p);
+            assert!(
+                (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected),
+                "voxel {index}: GPU {value}, CPU {expected}"
+            );
+            let local = rotation.inverse() * (p - center);
+            let inside = (local.abs() - half).max_element() < 0.0;
+            if expected > 1e-3 {
+                assert_eq!(
+                    value < 0.0,
+                    inside,
+                    "voxel {index} at {p} has the wrong sign ({rotation})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hole_keeps_the_sign() {
+    let Some((device, queue)) = gpu() else { return };
+    // Missing the cap within 3 of 32 rings of the pole: a hole about 0.55 across. Counting
+    // crossings along a ray flipped every voxel whose ray left through it.
+    let bvh = Bvh::build(&open_uv_sphere(1.0, 64, 32, 3), 4).unwrap();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 40, 4).unwrap();
     let values = voxelize(&device, &queue, &bvh, &grid);
 
     for index in voxels(&grid) {
         let p = grid.voxel_center(index);
         let value = values[grid.linear_index(index)];
-        let expected = bvh.closest_distance(p);
-        assert!(
-            (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected),
-            "voxel {index}: GPU {value}, CPU {expected}"
-        );
-        let local = rotation.inverse() * (p - center);
-        let inside = (local.abs() - half).max_element() < 0.0;
-        if expected > 1e-3 {
-            assert_eq!(
-                value < 0.0,
-                inside,
-                "voxel {index} at {p} has the wrong sign"
-            );
+        // The CPU reference decides the same way; skip voxels near the 0.5 crossing, where
+        // rounding may tip either way.
+        let w = bvh.winding_number(p);
+        if (w.abs() - 0.5).abs() > 0.05 {
+            assert_eq!(value < 0.0, w.abs() > 0.5, "voxel {index} at {p}: w = {w}");
+        }
+        // Away from the hole and the surface, inside is inside.
+        let r = p.length();
+        if p.y < 0.5 && (r - 1.0).abs() > 2.0 * grid.voxel_size {
+            assert_eq!(value < 0.0, r < 1.0, "voxel {index} at {p}");
         }
     }
 }
@@ -149,15 +183,6 @@ fn large_sphere_round_trips() {
     let bvh = Bvh::build(&triangles, 4).unwrap();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-radius), Vec3::splat(radius)), 48, 4).unwrap();
     let values = voxelize(&device, &queue, &bvh, &grid);
-
-    // Tolerated until the sign comes from generalized winding numbers. The kernel counts
-    // crossings along one ray, and a ray that lands exactly on an edge shared by two
-    // triangles counts that crossing twice or not at all, flipping the voxel's sign. With
-    // this many edges, drivers that round differently hit a few: Mesa's llvmpipe does, a
-    // Radeon GPU does not. Each wrongly signed voxel adds a small stray patch of surface.
-    // Winding numbers remove the cause; tighten both limits to zero when they land.
-    const MAX_WRONG_SIGN_VOXELS: f32 = 0.0005;
-    const MAX_STRAY_VERTICES: f32 = 0.01;
 
     let wrong_signs = voxels(&grid)
         .filter(|&index| {
@@ -175,19 +200,8 @@ fn large_sphere_round_trips() {
         .filter(|p| (p.length() - radius).abs() >= grid.voxel_size)
         .count();
 
-    eprintln!(
-        "{wrong_signs} of {} voxels have the wrong sign; {stray} of {} vertices are more than a voxel off",
-        grid.voxel_count(),
-        mesh.positions.len()
-    );
-    assert!(
-        wrong_signs as f32 <= MAX_WRONG_SIGN_VOXELS * grid.voxel_count() as f32,
-        "{wrong_signs} voxels have the wrong sign"
-    );
-    assert!(
-        stray as f32 <= MAX_STRAY_VERTICES * mesh.positions.len() as f32,
-        "{stray} vertices are more than a voxel off the sphere"
-    );
+    assert_eq!(wrong_signs, 0, "voxels with the wrong sign");
+    assert_eq!(stray, 0, "vertices more than a voxel off the sphere");
 
     let volume = mesh.signed_volume();
     let expected = 4.0 / 3.0 * PI * radius.powi(3);

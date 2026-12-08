@@ -24,6 +24,16 @@ struct RayHit {
     hit: bool,   // True if the ray intersects the AABB, false otherwise
 }
 
+/// A BVH node's triangles summed for fast winding numbers: their summed area-weighted
+/// normal at their area-weighted centroid, and a radius around it that holds them.
+/// Mirrors `distill_core::GpuDipole`.
+struct Dipole {
+    center: vec3<f32>,
+    radius: f32,
+    area_normal: vec3<f32>,
+    area: f32,
+}
+
 struct BvhNode {
     aabb: Box3,
     left_index: u32,

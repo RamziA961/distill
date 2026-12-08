@@ -33,7 +33,7 @@ flowchart TD
     obj["assets/models/*.obj"] -->|bevy_obj| mesh["Mesh asset"]
 
     subgraph core_crate["distill_core (plain Rust)"]
-        bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf"]
+        bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf<br/>a dipole per node for winding numbers"]
         grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>4-voxel margin"]
         nets["surface_nets<br/>one vertex per crossed cell<br/>not manifold where a cell holds two sheets"]
         writers["TriangleMesh::write_obj / write_stl"]
@@ -41,7 +41,7 @@ flowchart TD
 
     subgraph gpu_crate["distill_gpu (wgpu)"]
         library["shared WESL modules (package distill)<br/>distill::common_types, distance_fns, util_fns"]
-        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point, 1-ray parity sign, wrong on meshes with holes"]
+        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point for the distance<br/>generalized winding number for the sign:<br/>right on open and self-overlapping meshes"]
         readback["read_sdf<br/>blocking texture to CPU copy"]
     end
 
@@ -130,3 +130,4 @@ tested on CPU in CI.
 | 2026-12-08 | Added `distill_gpu`: a wgpu voxelizer that sizes buffers per mesh and writes a 3D storage texture, a blocking readback, and the shared WGSL modules, now imported as `distill::...`. GPU tests run it against the CPU reference, on lavapipe in CI. The app still voxelizes through `bevy_app_compute`. |
 | 2026-12-08 | The app voxelizes with `distill_gpu` in Bevy's render world, into the texture the raymarcher samples, so the SDF no longer goes to the CPU and back. Buffers fit each mesh and every waiting mesh is voxelized in the same frame. Export and snapshots read the texture back on demand. Removed `bevy_app_compute`, the app's copy of the voxelizer and `strum`. |
 | 2026-12-08 | Upgraded Bevy from 0.17 to 0.20 (wgpu 30, naga 30, glam 0.33). Bevy 0.20 composes shaders with WESL instead of naga_oil, so the shared modules, the voxelize kernel and the raymarcher are now `.wesl` modules; `distill_gpu` compiles with the `wesl` crate, with visibility off as Bevy does. |
+| 2026-12-08 | The voxelizer takes the sign from generalized winding numbers instead of counting crossings along one ray. Each BVH node carries a dipole (summed area normal, centroid, radius) that stands in for its triangles when the voxel is more than two radii away. Signs are now right on meshes with holes, on self-overlapping regions, and where rays used to pass through shared edges. |

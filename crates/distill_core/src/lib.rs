@@ -10,7 +10,7 @@ pub mod grid;
 pub mod mesh;
 pub mod surface_nets;
 
-pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuTriangle};
+pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuDipole, GpuTriangle, WINDING_FAR_FIELD};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, SdfGrid};
 pub use mesh::TriangleMesh;
