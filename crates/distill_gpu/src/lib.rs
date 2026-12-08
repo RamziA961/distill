@@ -11,4 +11,5 @@ mod voxelize;
 
 pub use readback::{ReadbackError, read_sdf};
 pub use script::{ENTRY_FUNCTION, Parameter, ParameterType, Script, ScriptError, ScriptStep};
+pub use shaders::{ShaderError, SourceLocation};
 pub use voxelize::{SDF_FORMAT, Voxelizer, sdf_texture_descriptor};
