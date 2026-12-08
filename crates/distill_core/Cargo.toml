@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 bytemuck = { workspace = true }
 glam = { workspace = true }
+thiserror = { workspace = true }

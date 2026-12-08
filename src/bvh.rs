@@ -1,9 +1,9 @@
 use bevy::prelude::*;
-use distill_core::Bvh;
+use distill_core::{Bvh, BvhError};
 
 mod mesh_triangles;
 
-use mesh_triangles::mesh_triangles;
+use mesh_triangles::{MeshTrianglesError, mesh_triangles};
 
 /// Triangles per BVH leaf.
 const LEAF_SIZE: usize = 4;
@@ -19,6 +19,19 @@ impl Plugin for BvhPlugin {
 /// The BVH built for an entity's mesh.
 #[derive(Component, Debug)]
 pub struct BvhData(pub Bvh);
+
+/// Why a mesh got no BVH.
+#[derive(Debug, thiserror::Error)]
+enum BuildError {
+    #[error(transparent)]
+    Triangles(#[from] MeshTrianglesError),
+    #[error(transparent)]
+    Bvh(#[from] BvhError),
+}
+
+fn build_bvh(mesh: &Mesh) -> Result<Bvh, BuildError> {
+    Ok(Bvh::build(&mesh_triangles(mesh)?, LEAF_SIZE)?)
+}
 
 /// Marks an entity whose mesh needs a BVH.
 #[derive(Debug, Clone, Component)]
@@ -36,11 +49,7 @@ fn bvh_system(
             continue;
         };
 
-        let bvh = mesh_triangles(mesh)
-            .map_err(|e| e.to_string())
-            .and_then(|triangles| Bvh::build(&triangles, LEAF_SIZE).map_err(|e| e.to_string()));
-
-        match bvh {
+        match build_bvh(mesh) {
             Ok(bvh) => {
                 info!(
                     triangles = bvh.triangles().len(),

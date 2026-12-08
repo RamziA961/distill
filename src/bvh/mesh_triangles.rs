@@ -1,5 +1,3 @@
-use std::fmt;
-
 use bevy::{
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
@@ -7,36 +5,17 @@ use bevy::{
 use distill_core::Triangle;
 
 /// Why a mesh's triangles could not be read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MeshTrianglesError {
+    #[error("only triangle lists are supported, not {0:?}")]
     UnsupportedTopology(PrimitiveTopology),
+    #[error("the mesh has no vertex positions")]
     MissingPositions,
+    #[error("vertex positions must be Float32x3")]
     UnsupportedPositionFormat,
+    #[error("index {index} is out of range for {vertex_count} vertices")]
     IndexOutOfRange { index: usize, vertex_count: usize },
 }
-
-impl fmt::Display for MeshTrianglesError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsupportedTopology(topology) => {
-                write!(f, "only triangle lists are supported, not {topology:?}")
-            }
-            Self::MissingPositions => write!(f, "the mesh has no vertex positions"),
-            Self::UnsupportedPositionFormat => {
-                write!(f, "vertex positions must be Float32x3")
-            }
-            Self::IndexOutOfRange {
-                index,
-                vertex_count,
-            } => write!(
-                f,
-                "index {index} is out of range for {vertex_count} vertices"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for MeshTrianglesError {}
 
 /// Reads the triangles of a triangle-list mesh, indexed or not.
 pub fn mesh_triangles(mesh: &Mesh) -> Result<Vec<Triangle>, MeshTrianglesError> {

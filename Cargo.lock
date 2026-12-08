@@ -2105,6 +2105,7 @@ dependencies = [
  "naga",
  "naga_oil",
  "strum",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -2113,6 +2114,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
+ "thiserror 2.0.17",
 ]
 
 [[package]]

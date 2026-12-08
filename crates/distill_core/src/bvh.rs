@@ -1,8 +1,6 @@
 //! Bounding volume hierarchy over a triangle mesh, built on the CPU and traversed by
 //! the GPU voxelizer.
 
-use std::fmt;
-
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
@@ -79,26 +77,13 @@ impl From<&Triangle> for GpuTriangle {
 }
 
 /// Why a [`Bvh`] could not be built.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BvhError {
-    /// The mesh has no triangles.
+    #[error("the mesh has no triangles")]
     NoTriangles,
-    /// A vertex of this triangle is NaN or infinite.
+    #[error("triangle {triangle} has a NaN or infinite vertex")]
     NonFiniteVertex { triangle: usize },
 }
-
-impl fmt::Display for BvhError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoTriangles => write!(f, "the mesh has no triangles"),
-            Self::NonFiniteVertex { triangle } => {
-                write!(f, "triangle {triangle} has a NaN or infinite vertex")
-            }
-        }
-    }
-}
-
-impl std::error::Error for BvhError {}
 
 /// A BVH and the triangles it indexes, reordered so each leaf covers a contiguous range.
 #[derive(Clone, Debug)]
