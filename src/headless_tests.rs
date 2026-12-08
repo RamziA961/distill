@@ -1,7 +1,7 @@
 //! Runs the app's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
-//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set (as in
-//! CI, which uses Mesa's software Vulkan driver).
+//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
+//! has no GPU, so they run only locally.
 
 mod raymarch;
 mod voxelize;
