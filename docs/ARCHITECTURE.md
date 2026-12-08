@@ -20,8 +20,12 @@ Bevy 0.20. A Cargo workspace of four crates:
   render world, and the raymarched preview, whose shader is embedded in the crate.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
-  (`distill::common_types`, `distill::distance_fns`, `distill::util_fns`). Its voxelizer
-  writes into a 3D texture and is tested on a GPU against `distill_core`.
+  (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf` and
+  `noise`). Its voxelizer writes into a 3D texture and is tested on a GPU against
+  `distill_core`. Its script runner compiles a user script, a WESL `fn sdf(p, d) -> f32`,
+  and runs it once per voxel from one SDF texture into another; the script's `override`
+  declarations are its parameters, set by name. The app does not run scripts yet; example
+  scripts are in `assets/scripts`.
 
 `distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
 texture the raymarcher samples. The SDF reaches the CPU only when export or snapshots read
@@ -49,6 +53,7 @@ flowchart TD
         library["shared WESL modules (package distill)<br/>distill::common_types, distance_fns, util_fns"]
         gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point for the distance<br/>generalized winding number for the sign:<br/>right on open and self-overlapping meshes"]
         readback["read_sdf<br/>blocking texture to CPU copy"]
+        script["Script + ScriptStep<br/>user fn sdf(p, d), overrides as parameters<br/>one texture in, one out, chained by ping-pong"]
     end
 
     subgraph bevy_crate["distill_bevy (Bevy plugins)"]
@@ -145,3 +150,4 @@ tested on CPU in CI.
 | 2026-12-08 | Added headless app tests that run the app's plugins on a GPU without a window. They check the render-world voxelization and readback against analytic spheres, several meshes voxelized in the same frame included. From outside, from inside its box and turned and stretched, they check the raymarcher's outline against the sphere, its depth with cubes just in front of and behind the surface, and its shading against the source mesh drawn by Bevy, so its shader is now compiled and exercised in CI. |
 | 2026-12-08 | CI no longer runs the GPU tests: on Mesa's software Vulkan driver the headless app tests crashed intermittently, in a way that did not reproduce on the same driver locally. They skip in CI and run locally. |
 | 2026-12-08 | Added `distill_bevy` and moved the BVH and voxelization plugins, the raymarch material and its shader into it; the shader is now embedded in the crate instead of loaded from the app's assets. The app keeps the window, camera and scene, and writes meshes and slices through its own `OutputPlugin`. The headless tests are now `distill_bevy` integration tests. |
+| 2026-12-08 | Added a script runner to `distill_gpu`. A script is a WESL module defining `fn sdf(p: vec3<f32>, d: f32) -> f32`, run once per voxel to turn one SDF texture into another; it may import `distill::script` (grid, trilinear `sample_sdf`), `distill::sdf` (primitives and smooth combinators) and `distill::noise` (value noise, fbm). Its `override` declarations are its parameters (f32, i32, u32 or bool), listed with their types and defaults and set by name. Scripts are checked for the `sdf` signature, and values for unknown or missing parameters and for whether they suit the type, before reaching the GPU; anything wgpu still refuses comes back as an error rather than a broken pipeline. Example scripts are in `assets/scripts`, and GPU tests run each of them. The GPU tests are now split by subject under `tests/gpu`. |

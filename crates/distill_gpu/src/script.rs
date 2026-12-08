@@ -1,0 +1,585 @@
+//! User scripts: a WESL function run once per voxel, reading one SDF texture and writing
+//! another.
+//!
+//! A script defines
+//!
+//! ```wgsl
+//! fn sdf(p: vec3<f32>, d: f32) -> f32
+//! ```
+//!
+//! returning the new field at `p` (a voxel centre, in model units) given the input field
+//! `d` there. It may import `distill::script` for `sample_sdf` and the grid, and
+//! `distill::sdf` and `distill::noise` for primitives, combinators and noise. Its parameters
+//! are WGSL `override` declarations, set by name when the step is built.
+
+use distill_core::SdfGrid;
+use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
+
+use crate::{
+    shaders::{self, ShaderError},
+    voxelize::{GpuSdfGrid, SDF_FORMAT},
+};
+use wgpu::util::DeviceExt;
+
+/// The function every script defines.
+pub const ENTRY_FUNCTION: &str = "sdf";
+
+/// Must match `@workgroup_size` in [`HOST_ENTRY`].
+const WORKGROUP_SIZE: u32 = 4;
+
+/// Appended to every script: runs its `sdf` once per voxel. Appended rather than prepended
+/// so errors in the script keep its own line numbers.
+const HOST_ENTRY: &str = "
+
+@compute @workgroup_size(4, 4, 4)
+fn distill_script_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (!distill::script::in_grid(id)) {
+        return;
+    }
+    let value = sdf(distill::script::voxel_center(id), distill::script::input_at(id));
+    distill::script::write_output(id, value);
+}
+";
+
+/// Why a script cannot run.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum ScriptError {
+    #[error(transparent)]
+    Shader(#[from] ShaderError),
+    #[error(
+        "a script must define `fn {ENTRY_FUNCTION}(p: vec3<f32>, d: f32) -> f32`{}",
+        .0.as_deref().map(|found| format!("; found `{found}`")).unwrap_or_default()
+    )]
+    MissingEntry(Option<String>),
+    #[error("the script has no parameter named `{0}`")]
+    UnknownParameter(String),
+    #[error("parameter `{0}` has no default, so it needs a value")]
+    MissingParameter(String),
+    #[error("parameter `{name}` is {ty}, which {value} is not")]
+    InvalidValue {
+        name: String,
+        ty: ParameterType,
+        value: f64,
+    },
+    #[error("parameter `{0}` has an `@id`; scripts set parameters by name, so leave the `@id` out")]
+    ParameterId(String),
+    #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
+    UnsupportedParameter { name: String, ty: String },
+    /// The GPU refused the step. Checks before it should have caught any mistake in the
+    /// script or its values, so this is a bug in distill or the driver.
+    #[error("the GPU refused the script: {0}")]
+    Pipeline(String),
+}
+
+/// The type of a script parameter, which decides the values it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterType {
+    F32,
+    I32,
+    U32,
+    Bool,
+}
+
+impl ParameterType {
+    /// Whether `value` can be given for a parameter of this type: integers must be whole and
+    /// in range, booleans 0 or 1, and floats finite in f32.
+    pub fn accepts(self, value: f64) -> bool {
+        match self {
+            Self::F32 => (value as f32).is_finite(),
+            Self::I32 => {
+                value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value)
+            }
+            Self::U32 => value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value),
+            Self::Bool => value == 0.0 || value == 1.0,
+        }
+    }
+}
+
+impl std::fmt::Display for ParameterType {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::F32 => "f32",
+            Self::I32 => "i32",
+            Self::U32 => "u32",
+            Self::Bool => "bool",
+        })
+    }
+}
+
+/// A script parameter: an `override` declaration in the script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parameter {
+    pub name: String,
+    pub ty: ParameterType,
+    /// The value it takes when none is given, if it has one written as a plain number.
+    pub default: Option<f64>,
+    /// Whether it has no default, so a value must be given.
+    pub required: bool,
+}
+
+/// A script that compiled and validated, ready to build steps from.
+#[derive(Clone, Debug)]
+pub struct Script {
+    module: Module,
+    parameters: Vec<Parameter>,
+}
+
+impl Script {
+    /// Compiles and validates `source`. Nothing runs on the GPU, so this is cheap enough to
+    /// do on every edit.
+    ///
+    /// Known limit: syntax errors point at the script's own lines, but type and name errors
+    /// come from naga, which reports positions in WESL's compiled output, where comments and
+    /// blank lines are gone. Their line numbers can be off. Map them back to the script
+    /// before errors are shown in an editor.
+    pub fn compile(source: &str) -> Result<Self, ScriptError> {
+        // Compile the script alone first, so a missing or misshapen `sdf` is reported as
+        // such rather than as an error in the host's entry point.
+        let alone = shaders::compile_source(source)?;
+        check_entry(&alone)?;
+
+        let module = shaders::compile_source(&format!("{source}{HOST_ENTRY}"))?;
+        let parameters = parameters(&module)?;
+        Ok(Self { module, parameters })
+    }
+
+    pub fn parameters(&self) -> &[Parameter] {
+        &self.parameters
+    }
+
+    /// Checks that `values` name only this script's parameters, suit their types and cover
+    /// those without a default.
+    pub fn check_values(&self, values: &[(&str, f64)]) -> Result<(), ScriptError> {
+        for &(name, value) in values {
+            let Some(parameter) = self.parameters.iter().find(|p| p.name == name) else {
+                return Err(ScriptError::UnknownParameter(name.to_string()));
+            };
+            if !parameter.ty.accepts(value) {
+                return Err(ScriptError::InvalidValue {
+                    name: name.to_string(),
+                    ty: parameter.ty,
+                    value,
+                });
+            }
+        }
+        match self
+            .parameters
+            .iter()
+            .find(|p| p.required && !values.iter().any(|(name, _)| *name == p.name))
+        {
+            Some(missing) => Err(ScriptError::MissingParameter(missing.name.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Checks that the script's `sdf` takes a point and a distance and returns a distance.
+fn check_entry(module: &Module) -> Result<(), ScriptError> {
+    let Some((_, function)) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_deref() == Some(ENTRY_FUNCTION))
+    else {
+        return Err(ScriptError::MissingEntry(None));
+    };
+
+    let is = |ty, size: Option<naga::VectorSize>| match module.types[ty].inner {
+        TypeInner::Scalar(s) => size.is_none() && s.kind == ScalarKind::Float && s.width == 4,
+        TypeInner::Vector { size: v, scalar } => {
+            Some(v) == size && scalar.kind == ScalarKind::Float && scalar.width == 4
+        }
+        _ => false,
+    };
+    let fits = function.arguments.len() == 2
+        && is(function.arguments[0].ty, Some(naga::VectorSize::Tri))
+        && is(function.arguments[1].ty, None)
+        && function.result.as_ref().is_some_and(|r| is(r.ty, None));
+    if fits {
+        return Ok(());
+    }
+
+    let type_name = |ty| wgsl_type_name(module, ty);
+    let arguments: Vec<_> = function.arguments.iter().map(|a| type_name(a.ty)).collect();
+    let result = function
+        .result
+        .as_ref()
+        .map(|r| format!(" -> {}", type_name(r.ty)))
+        .unwrap_or_default();
+    Err(ScriptError::MissingEntry(Some(format!(
+        "fn {ENTRY_FUNCTION}({}){result}",
+        arguments.join(", ")
+    ))))
+}
+
+/// How `ty` is written in WGSL, for messages.
+fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> String {
+    let scalar = |s: naga::Scalar| match (s.kind, s.width) {
+        (ScalarKind::Bool, _) => "bool".to_string(),
+        (ScalarKind::Float, width) => format!("f{}", width * 8),
+        (ScalarKind::Sint, width) => format!("i{}", width * 8),
+        (ScalarKind::Uint, width) => format!("u{}", width * 8),
+        (kind, _) => format!("{kind:?}").to_lowercase(),
+    };
+    let ty = &module.types[ty];
+    match ty.inner {
+        TypeInner::Scalar(s) => scalar(s),
+        TypeInner::Vector { size, scalar: s } => format!("vec{}<{}>", size as u8, scalar(s)),
+        TypeInner::Matrix {
+            columns,
+            rows,
+            scalar: s,
+        } => format!("mat{}x{}<{}>", columns as u8, rows as u8, scalar(s)),
+        _ => ty
+            .name
+            .clone()
+            .unwrap_or_else(|| "another type".to_string()),
+    }
+}
+
+/// The script's `override` declarations. The library modules declare none, so every
+/// override in the compiled module is the script's own.
+fn parameters(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
+    module
+        .overrides
+        .iter()
+        .filter_map(|(_, o)| Some((o.name.clone()?, o)))
+        .map(|(name, o)| {
+            if o.id.is_some() {
+                return Err(ScriptError::ParameterId(name));
+            }
+            let ty = match module.types[o.ty].inner {
+                TypeInner::Scalar(s) => match (s.kind, s.width) {
+                    (ScalarKind::Float, 4) => Some(ParameterType::F32),
+                    (ScalarKind::Sint, 4) => Some(ParameterType::I32),
+                    (ScalarKind::Uint, 4) => Some(ParameterType::U32),
+                    (ScalarKind::Bool, _) => Some(ParameterType::Bool),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(ty) = ty else {
+                return Err(ScriptError::UnsupportedParameter {
+                    name,
+                    ty: wgsl_type_name(module, o.ty),
+                });
+            };
+            let default = o
+                .init
+                .and_then(|init| match module.global_expressions[init] {
+                    Expression::Literal(literal) => literal_value(literal),
+                    _ => None,
+                });
+            Ok(Parameter {
+                name,
+                ty,
+                default,
+                required: o.init.is_none(),
+            })
+        })
+        .collect()
+}
+
+fn literal_value(literal: Literal) -> Option<f64> {
+    Some(match literal {
+        Literal::F64(v) => v,
+        Literal::F32(v) => v.into(),
+        Literal::U32(v) => v.into(),
+        Literal::I32(v) => v.into(),
+        Literal::Bool(v) => f64::from(u8::from(v)),
+        Literal::AbstractFloat(v) => v,
+        Literal::AbstractInt(v) => v as f64,
+        _ => return None,
+    })
+}
+
+/// A script built for the GPU with its parameter values, ready to run on any grid.
+pub struct ScriptStep {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl ScriptStep {
+    /// Builds `script` with `values` for its parameters. Parameters left out take their
+    /// defaults.
+    pub fn new(
+        device: &wgpu::Device,
+        script: &Script,
+        values: &[(&str, f64)],
+    ) -> Result<Self, ScriptError> {
+        script.check_values(values)?;
+        // The checks above should leave nothing for wgpu to refuse, but if it does, report
+        // it here rather than leave a broken pipeline to fail when it runs.
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("distill script"),
+            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("distill script"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        // Read with textureLoad and interpolated in the shader, so R32Float
+                        // needs no filtering support.
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: SDF_FORMAT,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("distill script"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("distill script"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("distill_script_main"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: values,
+                ..Default::default()
+            },
+            cache: None,
+        });
+        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+            return Err(ScriptError::Pipeline(error.to_string()));
+        }
+        Ok(Self { pipeline, layout })
+    }
+
+    /// Records a pass that runs the script on every voxel of `grid`, reading `input` and
+    /// writing `output`. Both must view textures made from [`crate::sdf_texture_descriptor`]
+    /// for the same grid, and must not be the same texture.
+    pub fn run(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        grid: &SdfGrid,
+        input: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+    ) {
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill script grid"),
+            contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill script"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(input),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(output),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill script"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        let groups = grid.resolution.div_ceil(WORKGROUP_SIZE);
+        pass.dispatch_workgroups(groups, groups, groups);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compile(source: &str) -> Result<Script, ScriptError> {
+        Script::compile(source)
+    }
+
+    #[test]
+    fn a_script_compiles_with_the_library() {
+        compile(
+            "import distill::script::sample_sdf;
+             import distill::sdf::{sphere, op_smooth_union};
+             import distill::noise::fbm;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 let s = sphere(p - vec3<f32>(1.0, 0.0, 0.0), 0.5);
+                 return op_smooth_union(sample_sdf(p), s, 0.1) + 0.01 * fbm(p * 4.0, 3u);
+             }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[test]
+    fn parameters_are_listed_with_their_defaults() {
+        let script = compile(
+            "override amount: f32 = 0.25;
+             override count: u32;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * f32(count); }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            script.parameters(),
+            [
+                Parameter {
+                    name: "amount".into(),
+                    ty: ParameterType::F32,
+                    default: Some(0.25),
+                    required: false
+                },
+                Parameter {
+                    name: "count".into(),
+                    ty: ParameterType::U32,
+                    default: None,
+                    required: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn values_must_name_parameters_and_cover_required_ones() {
+        let script = compile(
+            "override amount: f32 = 0.25;
+             override count: u32;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * f32(count); }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(script.check_values(&[("count", 2.0)]).is_ok());
+        assert!(matches!(
+            script.check_values(&[("amount", 1.0)]),
+            Err(ScriptError::MissingParameter(name)) if name == "count"
+        ));
+        assert!(matches!(
+            script.check_values(&[("count", 2.0), ("amout", 1.0)]),
+            Err(ScriptError::UnknownParameter(name)) if name == "amout"
+        ));
+        for value in [-1.0, 2.5, f64::NAN, 5e9] {
+            assert!(
+                matches!(
+                    script.check_values(&[("count", value)]),
+                    Err(ScriptError::InvalidValue { .. })
+                ),
+                "count = {value}"
+            );
+        }
+        for value in [f64::INFINITY, 1e39] {
+            assert!(
+                script
+                    .check_values(&[("count", 1.0), ("amount", value)])
+                    .is_err(),
+                "amount = {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn values_must_suit_the_type() {
+        use ParameterType::*;
+        assert!(F32.accepts(-0.5) && !F32.accepts(f64::NAN) && !F32.accepts(1e39));
+        assert!(I32.accepts(-3.0) && !I32.accepts(0.5) && !I32.accepts(3e9));
+        assert!(U32.accepts(3e9) && !U32.accepts(-1.0) && !U32.accepts(5e9));
+        assert!(Bool.accepts(0.0) && Bool.accepts(1.0) && !Bool.accepts(2.0));
+    }
+
+    #[test]
+    fn parameters_have_their_types() {
+        let script = compile(
+            "override a: f32 = 1.0;
+             override b: i32 = -2;
+             override c: u32 = 3u;
+             override e: bool = true;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 return select(d, d * a + f32(b) + f32(c), e);
+             }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let types: Vec<_> = script
+            .parameters()
+            .iter()
+            .map(|p| (p.ty, p.default))
+            .collect();
+        use ParameterType::*;
+        assert_eq!(
+            types,
+            [
+                (F32, Some(1.0)),
+                (I32, Some(-2.0)),
+                (U32, Some(3.0)),
+                (Bool, Some(1.0))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_parameter_with_an_id_is_refused() {
+        let error = compile(
+            "@id(3) override amount: f32 = 1.0;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * amount; }",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&error, ScriptError::ParameterId(name) if name == "amount"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_script_without_sdf_is_refused() {
+        let error = compile("fn shape(p: vec3<f32>) -> f32 { return 0.0; }").unwrap_err();
+        assert!(matches!(error, ScriptError::MissingEntry(None)), "{error}");
+    }
+
+    #[test]
+    fn a_misshapen_sdf_is_refused_with_what_was_found() {
+        let error = compile("fn sdf(p: vec3<f32>) -> f32 { return 0.0; }").unwrap_err();
+        let message = error.to_string();
+        assert!(
+            matches!(error, ScriptError::MissingEntry(Some(_))),
+            "{message}"
+        );
+        assert!(
+            message.contains("found `fn sdf(vec3<f32>) -> f32`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_syntax_error_names_the_line() {
+        let error = compile("fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d +;\n}")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(":2:"), "{error}");
+    }
+}
