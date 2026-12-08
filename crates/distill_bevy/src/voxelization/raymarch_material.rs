@@ -31,7 +31,7 @@ pub struct RaymarchMaterialExtension {
 
 impl MaterialExtension for RaymarchMaterialExtension {
     fn fragment_shader() -> ShaderRef {
-        "shaders/raymarcher.frag.wesl".into()
+        "embedded://distill_bevy/shaders/raymarcher.frag.wesl".into()
     }
 
     fn specialize(

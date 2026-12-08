@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use distill_core::surface_nets;
 
 use super::{has_gpu, headless_app, is_computed, read_back, spawn_sphere, update_until};
-use crate::voxelization::VoxelizationData;
+use distill_bevy::VoxelizationData;
 
 /// Checks an entity's SDF against a sphere: every voxel within one voxel of the true
 /// distance, negative inside, and the surface nets mesh within one voxel of the surface.

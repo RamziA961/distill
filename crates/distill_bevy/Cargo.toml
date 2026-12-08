@@ -1,0 +1,17 @@
+[package]
+name = "distill_bevy"
+version = "0.1.0"
+edition = "2024"
+description = "Bevy plugins for distill: BVHs, voxelization in the render world and the raymarched preview"
+license = "MIT"
+publish = false
+
+[dependencies]
+bevy = { workspace = true }
+distill_core = { path = "../distill_core" }
+distill_gpu = { path = "../distill_gpu" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+naga = { workspace = true }
+wgpu = { workspace = true }

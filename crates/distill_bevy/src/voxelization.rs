@@ -1,23 +1,28 @@
-use crate::voxelization::{raymarch_material::RaymarchMaterialExtension, snapshot::SnapshotType};
-use bevy::{pbr::ExtendedMaterial, prelude::*};
+use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 
-mod export;
+use crate::voxelization::raymarch_material::RaymarchMaterialExtension;
+
 mod gpu_voxelize;
-pub(crate) mod raymarch;
+pub mod raymarch;
 pub mod raymarch_material;
 mod raymarch_systems;
-mod snapshot;
 
 pub use gpu_voxelize::VoxelizationData;
 
+/// The material that draws an SDF by raymarching it.
+pub type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
+
+/// Computes an SDF on the GPU for every mesh marked with [`VoxelizeTargetMarker`] once it
+/// has a BVH, and draws it with the raymarcher beside the mesh.
 pub struct VoxelizationPlugin;
 
 impl Plugin for VoxelizationPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library(app);
+        embedded_asset!(app, "shaders/raymarcher.frag.wesl");
         app.add_plugins((
             gpu_voxelize::GpuVoxelizePlugin,
-            MaterialPlugin::<ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>>::default(),
+            MaterialPlugin::<RaymarchMaterial>::default(),
         ));
 
         app.add_systems(Update, raymarch_systems::spawn_raymarch_render_targets);
@@ -25,31 +30,15 @@ impl Plugin for VoxelizationPlugin {
             PostUpdate,
             raymarch_systems::update_raymarch_transforms.after(TransformSystems::Propagate),
         );
-
-        app.init_state::<SnapshotType>();
-        app.add_systems(
-            Update,
-            (
-                snapshot::snapshotter,
-                snapshot::cycle_snapshot_type,
-                export::export_meshes,
-            ),
-        );
     }
 }
 
+/// Marks an entity whose mesh should get an SDF. It also needs a [`crate::BvhTargetMarker`].
 #[derive(Debug, Clone, Component)]
 pub struct VoxelizeTargetMarker;
 
-/// The folder snapshots and exports are written to, created if missing.
-fn output_dir() -> std::io::Result<std::path::PathBuf> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("temp");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 /// Keeps distill_gpu's shared WESL modules loaded, so `import distill::...` resolves in
-/// this app's shaders.
+/// the raymarcher and in any other shader the app loads.
 #[derive(Resource)]
 struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
 

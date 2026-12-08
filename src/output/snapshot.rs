@@ -1,11 +1,9 @@
-use crate::{
-    utils::input_utils::is_modifier,
-    voxelization::{VoxelizationData, output_dir},
-};
+use crate::{output::output_dir, utils::input_utils::is_modifier};
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
+use distill_bevy::VoxelizationData;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -2516,9 +2516,18 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_obj",
+ "distill_bevy",
+ "distill_core",
+ "image",
+]
+
+[[package]]
+name = "distill_bevy"
+version = "0.1.0"
+dependencies = [
+ "bevy",
  "distill_core",
  "distill_gpu",
- "image",
  "naga",
  "thiserror 2.0.21",
  "wgpu",

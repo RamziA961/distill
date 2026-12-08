@@ -13,7 +13,6 @@ use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     core_pipeline::tonemapping::Tonemapping,
     math::Affine3A,
-    pbr::ExtendedMaterial,
     prelude::*,
     render::{
         render_resource::TextureFormat,
@@ -22,11 +21,7 @@ use bevy::{
 };
 
 use super::{has_gpu, headless_app, spawn_sphere, update_until};
-use crate::voxelization::{
-    VoxelizationData, raymarch::RaymarchRenderTarget, raymarch_material::RaymarchMaterialExtension,
-};
-
-type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
+use distill_bevy::{RaymarchMaterial, RaymarchRenderTarget, VoxelizationData};
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -408,7 +403,7 @@ fn draws_the_sdf_from_inside_its_box() {
         fov: 100f32.to_radians(),
         ..default()
     };
-    // The app's grid has a margin of a few voxels, so its box reaches past 1.03 radii.
+    // The plugin's grid has a margin of a few voxels, so its box reaches past 1.03 radii.
     assert!(setup.camera_offset.max_element() < 1.03 * RADIUS);
     assert!(setup.camera_offset.length() > RADIUS);
     assert_drawn_like_the_mesh(&setup);

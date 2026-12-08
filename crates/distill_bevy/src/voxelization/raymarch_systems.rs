@@ -1,7 +1,7 @@
 use crate::{
     gpu_types::GpuSdfGrid,
     voxelization::{
-        VoxelizationData, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
+        RaymarchMaterial, VoxelizationData, VoxelizeTargetMarker, raymarch::RaymarchRenderTarget,
         raymarch_material::RaymarchMaterialExtension,
     },
 };
@@ -11,7 +11,6 @@ use bevy::{
     prelude::*,
 };
 
-type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 
 pub(super) fn spawn_raymarch_render_targets(

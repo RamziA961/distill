@@ -1,4 +1,4 @@
-//! Runs the app's plugins in a headless Bevy app on a real GPU, frame by frame.
+//! Runs distill_bevy's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
 //! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
 //! has no GPU, so they run only locally.
@@ -17,9 +17,8 @@ use bevy::{
     winit::WinitPlugin,
 };
 
-use crate::{
-    bvh::{BvhPlugin, BvhTargetMarker},
-    voxelization::{VoxelizationData, VoxelizationPlugin, VoxelizeTargetMarker},
+use distill_bevy::{
+    BvhPlugin, BvhTargetMarker, VoxelizationData, VoxelizationPlugin, VoxelizeTargetMarker,
 };
 
 /// Frames to wait for each stage before giving up.
@@ -40,7 +39,7 @@ fn has_gpu() -> bool {
     }
 }
 
-/// The app's voxelization plugins, without a window, logging or pipelined rendering, so
+/// distill_bevy's plugins, without a window, logging or pipelined rendering, so
 /// each `update` runs one main-world and one render-world frame.
 fn headless_app() -> App {
     let mut app = App::new();
