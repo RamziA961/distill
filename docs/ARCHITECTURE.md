@@ -12,21 +12,24 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.20. A Cargo workspace of three crates:
+Bevy 0.20. A Cargo workspace of four crates:
 
-- `distill`: the Bevy app.
+- `distill`: the Bevy app. Window, fly camera, the scene, and writing SDFs out as meshes
+  and PNG slices.
+- `crates/distill_bevy`: the Bevy plugins. A BVH per marked mesh, voxelization in the
+  render world, and the raymarched preview, whose shader is embedded in the crate.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distill::distance_fns`, `distill::util_fns`). Its voxelizer
   writes into a 3D texture and is tested on a GPU against `distill_core`.
 
-The app runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
+`distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, writing straight into the
 texture the raymarcher samples. The SDF reaches the CPU only when export or snapshots read
 it back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
-crate and validates it with naga, and the app registers the shared modules with Bevy as
-embedded `distill::...` modules, so its own shaders import them. Tests compile the library
-and the kernel and check the app's grid uniform against the shared struct. Headless app tests
-run the app's plugins on a GPU without a window: spheres go through the BVH, the
+crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
+as embedded `distill::...` modules, so the raymarcher imports them. Tests compile the library
+and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
+tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
 render-world voxelizer and the readback, and the raymarcher draws one into an image from
 outside, from inside its box, and turned and stretched. Each image is checked for its
 outline, its depth and its shading against the mesh drawn by Bevy.
@@ -48,17 +51,22 @@ flowchart TD
         readback["read_sdf<br/>blocking texture to CPU copy"]
     end
 
-    subgraph bvh_plugin["BvhPlugin"]
-        build["bvh_system<br/>reads mesh triangles<br/>logs and skips unusable meshes"]
+    subgraph bevy_crate["distill_bevy (Bevy plugins)"]
+        subgraph bvh_plugin["BvhPlugin"]
+            build["bvh_system<br/>reads mesh triangles<br/>logs and skips unusable meshes"]
+        end
+
+        subgraph vox_plugin["VoxelizationPlugin"]
+            queue["queue_voxelization<br/>128³ grid, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
+            jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
+            receive["receive_voxelized<br/>channel back to the main world"]
+            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
+            sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
+        end
     end
 
-    subgraph vox_plugin["VoxelizationPlugin"]
-        queue["queue_voxelization<br/>128³ grid, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
-        jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
-        receive["receive_voxelized<br/>channel back to the main world"]
-        spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
-        sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
-        snap["snapshotter<br/>PNG slices to temp/"]
+    subgraph output_plugin["OutputPlugin (app)"]
+        snap["snapshotter<br/>PNG slices to temp/, C key"]
         export["export_meshes<br/>E key"]
     end
 
@@ -79,7 +87,7 @@ flowchart TD
     writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
@@ -136,3 +144,4 @@ tested on CPU in CI.
 | 2026-12-08 | The voxelizer takes the sign from generalized winding numbers instead of counting crossings along one ray. Each BVH node carries a dipole (summed area normal, centroid, radius) that stands in for its triangles when the voxel is more than two radii away. Signs are now right on meshes with holes, on self-overlapping regions, and where rays used to pass through shared edges. |
 | 2026-12-08 | Added headless app tests that run the app's plugins on a GPU without a window. They check the render-world voxelization and readback against analytic spheres, several meshes voxelized in the same frame included. From outside, from inside its box and turned and stretched, they check the raymarcher's outline against the sphere, its depth with cubes just in front of and behind the surface, and its shading against the source mesh drawn by Bevy, so its shader is now compiled and exercised in CI. |
 | 2026-12-08 | CI no longer runs the GPU tests: on Mesa's software Vulkan driver the headless app tests crashed intermittently, in a way that did not reproduce on the same driver locally. They skip in CI and run locally. |
+| 2026-12-08 | Added `distill_bevy` and moved the BVH and voxelization plugins, the raymarch material and its shader into it; the shader is now embedded in the crate instead of loaded from the app's assets. The app keeps the window, camera and scene, and writes meshes and slices through its own `OutputPlugin`. The headless tests are now `distill_bevy` integration tests. |

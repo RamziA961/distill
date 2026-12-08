@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/distill_core", "crates/distill_gpu"]
+members = ["crates/distill_bevy", "crates/distill_core", "crates/distill_gpu"]
 
 [workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
 glam = "0.33"
 thiserror = "2"
@@ -16,16 +17,11 @@ wesl = { version = "0.6", features = ["naga-ext"] }
 wgpu = { version = "30", default-features = false, features = ["naga-ir"] }
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
+bevy = { workspace = true }
 bevy_obj = { version = "0.20.0", default-features = false, features = ["mesh"] }
+distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
-distill_gpu = { path = "crates/distill_gpu" }
 image = { version = "0.25.8", default-features = false, features = ["png"] }
-thiserror = { workspace = true }
-
-[dev-dependencies]
-naga = { workspace = true }
-wgpu = { workspace = true }
 
 [profile.dev]
 opt-level = 1

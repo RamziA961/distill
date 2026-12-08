@@ -8,6 +8,7 @@ use mesh_triangles::{MeshTrianglesError, mesh_triangles};
 /// Triangles per BVH leaf.
 const LEAF_SIZE: usize = 4;
 
+/// Builds a BVH for every mesh marked with [`BvhTargetMarker`].
 pub struct BvhPlugin;
 
 impl Plugin for BvhPlugin {

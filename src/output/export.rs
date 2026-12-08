@@ -4,12 +4,10 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
+use distill_bevy::VoxelizationData;
 use distill_core::{TriangleMesh, surface_nets};
 
-use crate::{
-    utils::input_utils::is_modifier,
-    voxelization::{VoxelizationData, output_dir},
-};
+use crate::{output::output_dir, utils::input_utils::is_modifier};
 
 /// On E, meshes every computed SDF and writes it to `temp/` as OBJ and STL, in the source
 /// mesh's local space.

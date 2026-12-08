@@ -1,22 +1,16 @@
 use crate::{
-    bvh::{BvhPlugin, BvhTargetMarker},
     camera::{
         configuration::CameraConfiguration, marker::CameraMarkerPrimary, plugin::CameraPlugin,
     },
-    voxelization::{VoxelizationPlugin, VoxelizeTargetMarker},
+    output::OutputPlugin,
 };
 use bevy::{pbr::wireframe::Wireframe, prelude::*};
 use bevy_obj::ObjPlugin;
+use distill_bevy::{BvhPlugin, BvhTargetMarker, VoxelizationPlugin, VoxelizeTargetMarker};
 
-pub(crate) mod bvh;
 mod camera;
-pub(crate) mod gpu_types;
-#[cfg(test)]
-mod headless_tests;
-#[cfg(test)]
-mod shader_tests;
+mod output;
 pub(crate) mod utils;
-pub(crate) mod voxelization;
 mod window;
 
 fn main() {
@@ -41,7 +35,7 @@ fn main() {
     app.add_plugins(CameraPlugin::<CameraMarkerPrimary> {
         configuration: CameraConfiguration::<CameraMarkerPrimary>::default(),
     });
-    app.add_plugins((BvhPlugin, VoxelizationPlugin));
+    app.add_plugins((BvhPlugin, VoxelizationPlugin, OutputPlugin));
 
     app.add_systems(Startup, (camera_system, light_system));
 
