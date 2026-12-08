@@ -9,6 +9,8 @@ use distill_core::SdfGrid;
 pub enum ReadbackError {
     #[error("cannot map the readback buffer: {0}")]
     Map(#[source] wgpu::BufferAsyncError),
+    #[error("cannot view the mapped readback buffer: {0}")]
+    View(#[source] wgpu::MapRangeError),
     // PollError implements neither Display nor Error.
     #[error("waiting for the GPU failed: {0:?}")]
     Poll(wgpu::PollError),
@@ -67,7 +69,10 @@ pub fn read_sdf(
         .expect("the map callback runs during the poll")
         .map_err(ReadbackError::Map)?;
 
-    let mapped = buffer.slice(..).get_mapped_range();
+    let mapped = buffer
+        .slice(..)
+        .get_mapped_range()
+        .map_err(ReadbackError::View)?;
     let mut values = Vec::with_capacity(grid.voxel_count());
     for row in mapped.chunks_exact(padded_row_bytes as usize) {
         values.extend_from_slice(bytemuck::cast_slice(&row[..row_bytes as usize]));

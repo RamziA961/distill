@@ -1,5 +1,3 @@
-#define_import_path distill::distance_fns
-
 /// The point on triangle abc closest to p. Ericson, Real-Time Collision Detection, 5.1.5.
 /// Mirrors Triangle::closest_point in distill_core.
 fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {

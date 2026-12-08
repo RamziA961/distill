@@ -2,9 +2,9 @@
 // writes it to a 3D texture. Distances come from a BVH closest-point query; the sign from
 // counting crossings along one ray (wrong where the mesh has holes).
 
-#import distill::common_types::{BvhNode, SdfGrid, Triangle}
-#import distill::distance_fns::{closest_point_on_triangle, distance_to_aabb}
-#import distill::util_fns::{ray_aabb_intersect, ray_triangle_intersect}
+import package::common_types::{BvhNode, SdfGrid, Triangle};
+import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
+import package::util_fns::{ray_aabb_intersect, ray_triangle_intersect};
 
 @group(0) @binding(0)
 var sdf: texture_storage_3d<r32float, write>;

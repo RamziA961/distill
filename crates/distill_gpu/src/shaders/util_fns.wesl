@@ -1,6 +1,4 @@
-#define_import_path distill::util_fns
-
-#import distill::common_types::{Box3, RayHit}
+import package::common_types::{Box3, RayHit};
 
 // Rays closer than this to parallel with a triangle's plane, measured as the cosine of the
 // angle between the ray and the triangle's normal, miss it. Independent of the mesh's scale.

@@ -6,20 +6,13 @@
 
 use bevy::render::render_resource::ShaderType;
 use naga::{Module, TypeInner, proc::Layouter};
-use naga_oil::compose::NagaModuleDescriptor;
 
 use crate::gpu_types::GpuSdfGrid;
 
-/// Composes and validates `source`, resolving `distill::` imports from distill_gpu's shader
-/// library as the app does at runtime.
+/// Compiles and validates `source`, resolving `distill::` imports from distill_gpu's shader
+/// library as Bevy does at runtime.
 fn compose(source: &str) -> Module {
-    let mut composer = distill_gpu::shaders::composer().unwrap_or_else(|e| panic!("{e}"));
-    let module = composer.make_naga_module(NagaModuleDescriptor {
-        source,
-        file_path: "shader_tests.wgsl",
-        ..Default::default()
-    });
-    module.unwrap_or_else(|e| panic!("{}", e.emit_to_string(&composer)))
+    distill_gpu::shaders::compile_source(source).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Size in bytes of the global variable `name`, or of one element if it is an array.
@@ -42,7 +35,7 @@ fn binding_size(module: &Module, name: &str) -> u32 {
 #[test]
 fn raymarcher_grid_uniform_matches_the_shared_struct() {
     let module = compose(
-        "#import distill::common_types::SdfGrid\n\
+        "import distill::common_types::SdfGrid;\n\
          @group(0) @binding(0) var<uniform> grid: SdfGrid;\n",
     );
     assert_eq!(

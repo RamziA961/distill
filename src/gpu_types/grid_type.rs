@@ -1,7 +1,7 @@
 use bevy::{prelude::*, render::render_resource::ShaderType};
 use distill_core::SdfGrid;
 
-/// An [`SdfGrid`] passed to shaders as `SdfGrid` (see `assets/shaders/common_types.wgsl`).
+/// An [`SdfGrid`] passed to shaders as `SdfGrid` (see distill_gpu's `common_types.wesl`).
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct GpuSdfGrid {
     pub min: Vec3,
