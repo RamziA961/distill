@@ -29,24 +29,24 @@ mise install       # Rust toolchain with clippy and rustfmt
 mise run run       # build and run with developer overlays
 ```
 
-The app loads `assets/models/cow.obj` at startup and runs the pipeline
-`assets/pipelines/grow_and_ripple.pipeline.ron` on its SDF. A pipeline is a list of steps,
-each a script with its values, run in order: each step reads what the one before wrote. A
-script is a WESL function `fn sdf(p: vec3<f32>, d: f32) -> f32` that returns the new
-distance at `p` given the old one, `d`; its `override` declarations are its parameters, and
-each step sets its own values for them. Changing a step reruns the pipeline from that step.
+The app loads `assets/models/cow.obj` at startup and runs a pipeline on its SDF, starting
+with none. A pipeline is a list of steps, each a script, run in order: each step reads what
+the one before wrote. A script is a WESL function `fn sdf(p: vec3<f32>, d: f32) -> f32`
+that returns the new distance at `p` given the old one, `d`; its `override` declarations
+are its parameters. Changing a step reruns the pipeline from that step.
 
-The editor panel lists the pipeline's steps. Selecting one opens its script, to swap for
-another from `assets/scripts`, edit, or set the step's values. Values the step sets are in
-bold and win over the script's defaults; ↺ returns one to its default. Adding, removing and
-reordering steps, and saving the pipeline, are still to come; values set in the panel last
-until the app closes.
+Build the pipeline in the Pipeline window: add a step to get a new blank script, select a
+step to edit its script or rename it, and switch steps off, move them, remove them, or
+preview the model as any step leaves it (👁). New scripts live in memory only, for now, and are lost
+when the app closes; saving the pipeline with its scripts is still to come. The examples in
+`assets/scripts` show what scripts can do, and pipeline files such as
+`assets/pipelines/grow_and_ripple.pipeline.ron` can set values per step.
 
-Script edits run a moment after you stop typing; the script's file changes only when you
-save (Ctrl + S or Save). If a script does not compile, its error is shown with its line
-marked, and the last version that did keeps running. Files saved from another editor are
-picked up too. The buttons at the end of the script's row dock the panel on the left or
-right, beside the 3D view, or float it as a window to drag anywhere over the scene. Script files end in `.distill.wesl`, as Bevy loads plain `.wesl` files as shaders.
+Script edits run a moment after you stop typing. If a script does not compile, its error is
+shown with its line marked, and the last version that did keeps running. The buttons at the
+end of the script's row dock the panel on the left or right, beside the 3D view, or float
+it as a window to drag anywhere over the scene. Script files end in `.distill.wesl`, as
+Bevy loads plain `.wesl` files as shaders.
 
 | Task | What it does |
 | --- | --- |
@@ -70,7 +70,6 @@ locally before opening a pull request that touches GPU code.
 | Mouse | Look around (while the cursor is captured) |
 | W A S D | Move |
 | Shift + L | Capture the cursor to fly, or release it to use the panel |
-| Ctrl + S | Save the script, while the panel has the keyboard |
 | C | Save the SDF as PNG slices in `temp/` |
 | Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
 | E | Mesh the SDF and save it as OBJ and STL in `temp/` |
