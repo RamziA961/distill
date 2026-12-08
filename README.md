@@ -36,7 +36,9 @@ The app loads `assets/models/cow.obj` at startup.
 | `mise run run` | Run with developer overlays (FPS counter, wireframes, axis gizmos) |
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run fmt` | Format all code |
-| `mise run lint` | Check formatting and run clippy with `-D warnings` |
+| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
+| `mise run lint-dev` | Check formatting and run clippy with every feature |
+| `mise run lint-release` | Run clippy without developer overlays |
 | `mise run test` | Run tests |
 | `mise run ci` | Everything CI runs |
 

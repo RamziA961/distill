@@ -18,11 +18,18 @@ run = "cargo fmt --all"
 
 [tasks.lint]
 description = "Check formatting and run clippy in both feature configurations"
+depends = ["lint-dev", "lint-release"]
+
+[tasks.lint-dev]
+description = "Check formatting and run clippy with every feature"
 run = [
   "cargo fmt --all -- --check",
   "cargo clippy --workspace --all-targets --all-features -- -D warnings",
-  "cargo clippy --workspace --all-targets --no-default-features -- -D warnings",
 ]
+
+[tasks.lint-release]
+description = "Run clippy without developer overlays, which changes Bevy's features"
+run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnings"
 
 [tasks.test]
 description = "Run tests"
