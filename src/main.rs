@@ -9,6 +9,7 @@ use bevy_obj::ObjPlugin;
 use distill_bevy::{BvhTargetMarker, DistillPlugins, SdfScript, VoxelizeTargetMarker};
 
 mod camera;
+mod editor;
 mod output;
 pub(crate) mod utils;
 mod window;
@@ -35,7 +36,7 @@ fn main() {
     app.add_plugins(CameraPlugin::<CameraMarkerPrimary> {
         configuration: CameraConfiguration::<CameraMarkerPrimary>::default(),
     });
-    app.add_plugins((DistillPlugins, OutputPlugin));
+    app.add_plugins((DistillPlugins, OutputPlugin, editor::EditorPlugin));
 
     app.add_systems(Startup, (camera_system, light_system));
 
@@ -49,11 +50,18 @@ fn main() {
 }
 
 fn camera_system(mut commands: Commands) {
-    commands.spawn((
+    let _camera = commands.spawn((
         Camera3d::default(),
         CameraMarkerPrimary,
         Transform::from_xyz(-10.0, 5.0, 0.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    // Overlays such as the FPS counter go in the 3D view, beside a docked editor rather
+    // than under it on the editor's camera.
+    #[cfg(feature = "distill-dev")]
+    {
+        let mut camera = _camera;
+        camera.insert(bevy::ui::IsDefaultUiCamera);
+    }
 }
 
 fn light_system(mut commands: Commands) {
@@ -65,7 +73,7 @@ fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
 }
 
-/// The script run on the model's SDF.
+/// The script the model starts with; the editor panel picks others.
 const SCRIPT: &str = "scripts/offset.distill.wesl";
 
 fn spawn_target_mesh_obj(
@@ -77,7 +85,6 @@ fn spawn_target_mesh_obj(
 
     commands.spawn((
         VoxelizeTargetMarker,
-        // Edit and save the file to see the change; other examples are beside it.
         SdfScript::new(asset_server.load(SCRIPT)),
         BvhTargetMarker,
         Wireframe,

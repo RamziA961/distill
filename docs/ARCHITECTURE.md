@@ -14,8 +14,10 @@ This file holds two views:
 
 Bevy 0.20. A Cargo workspace of four crates:
 
-- `distill`: the Bevy app. Window, fly camera, the scene, and writing SDFs out as meshes
-  and PNG slices.
+- `distill`: the Bevy app. Window, fly camera, the scene, writing SDFs out as meshes
+  and PNG slices, and the script editor: an egui side panel (`bevy_egui`, used by the app
+  only) that picks the model's script, edits its asset live, sets its parameters and saves
+  the file.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world), `ScriptPlugin` the `SdfData` everything downstream reads (with a
@@ -90,6 +92,10 @@ flowchart TD
         end
     end
 
+    subgraph editor_plugin["EditorPlugin (app)"]
+        panel["egui side panel<br/>pick, edit, parameters, errors, save"]
+    end
+
     subgraph output_plugin["OutputPlugin (app)"]
         snap["snapshotter<br/>PNG slices to temp/, C key"]
         export["export_meshes<br/>E key"]
@@ -105,6 +111,10 @@ flowchart TD
     receive --> steps
     scripts_dir["assets/scripts/*.distill.wesl"] -->|"ScriptSource asset"| compile
     compile -->|"Scripts resource"| steps
+    compile -->|"errors, parameters"| panel
+    panel -->|"settled edits into the ScriptSource asset"| compile
+    panel -->|"SdfScript script and values"| steps
+    panel -->|"save"| scripts_dir
     steps --> script
     script -->|"writes the SDF Image's texture"| spawn
     steps -->|"SdfData computed"| snap
@@ -177,3 +187,4 @@ tested on CPU in CI.
 | 2026-12-08 | Added a script runner to `distill_gpu`. A script is a WESL module defining `fn sdf(p: vec3<f32>, d: f32) -> f32`, run once per voxel to turn one SDF texture into another; it may import `distill::script` (grid, trilinear `sample_sdf`), `distill::sdf` (primitives and smooth combinators) and `distill::noise` (value noise, fbm). Its `override` declarations are its parameters (f32, i32, u32 or bool), listed with their types and defaults and set by name. Scripts are checked for the `sdf` signature, and values for unknown or missing parameters and for whether they suit the type, before reaching the GPU; anything wgpu still refuses comes back as an error rather than a broken pipeline. Example scripts are in `assets/scripts`, and GPU tests run each of them. The GPU tests are now split by subject under `tests/gpu`. |
 | 2026-12-08 | The app runs a script on each mesh's SDF. `distill_bevy` now has a plugin and a component per stage: `VoxelizationPlugin` gives a `VoxelizedSdf`, the new `ScriptPlugin` the `SdfData` that is drawn and exported (the entity's `SdfScript`, or a copy) with a `ScriptStatus`, and the new `PreviewPlugin` takes the raymarcher; `DistillPlugins` adds them all. `VoxelizationData` is gone. Scripts are `.distill.wesl` assets, loaded as text and compiled on load and change, keeping the last version that compiled; steps rerun when the script compiles anew or its values change, without voxelizing again. Developer builds reload changed files. Grids now leave 10% of the mesh's size on each side for growth. The examples are renamed to `.distill.wesl`. |
 | 2026-12-08 | Script compile errors carry their line and column in the script (`ShaderError::location`, `ScriptError::location`), with a one-line message beside the compiler's full report. `wesl` errors give the position directly; naga's positions are in the WGSL `wesl` prints, so they are mapped back by finding the enclosing declaration in the script and the same text within it. |
+| 2026-12-08 | Added the script editor to the app: an egui side panel (`bevy_egui`, in the app crate only) to pick the model's script from `assets/scripts`, edit it, coloured by `wgsl-parse` (the lexer `wesl` compiles with) and with its error line marked, set its parameters, and save it. Edits go into the script's asset once the text rests for 0.2 s, so compiling and keeping the last good version stay in `distill_bevy`; the file changes on save, and files changed elsewhere are taken in unless there are unsaved edits. While the panel has the keyboard the app's keys are off, and with the cursor captured the panel is off. The panel docks on the left or right, with the 3D view beside it, or floats as a window over the scene; it draws through its own camera over the whole window, as the 3D camera's viewport shrinks for a docked panel. |
