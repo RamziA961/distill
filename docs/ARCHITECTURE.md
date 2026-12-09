@@ -15,7 +15,9 @@ This file holds two views:
 Bevy 0.20. A Cargo workspace of four crates:
 
 - `distill`: the Bevy app. Window, fly camera, the scene, writing SDFs out as meshes
-  and PNG slices, and the editor (`bevy_egui`, used by the app only): a pipeline window
+  and PNG slices, the open object (a mesh and its pipeline, opened from and saved to one
+  `.distill.ron` file, or imported from an OBJ mesh, through native file dialogs), and the
+  editor (`bevy_egui`, used by the app only): a pipeline window
   that builds the model's pipeline from none, adding steps with new blank scripts that
   live in memory, removing, moving, renaming, switching off and previewing them; and a
   script panel that edits the selected step's script asset live.
@@ -43,11 +45,26 @@ compiled revision, values), and a change reruns from the first step whose key di
 one command encoder, never voxelizing again. A step switched off, or one that cannot run
 (values its script refuses, a script that never compiled, failed to load or was removed),
 passes its input through and its error is on the entity's `PipelineStatus`. The preview
-draws `SdfData::preview`, the result or any chosen step's output. Scripts are Bevy assets,
+draws `SdfData::preview`, the result or any chosen step's output, on a proxy cuboid that is
+a child of the mesh's entity, a grid's width beside it along +Z: it moves, turns and scales
+with the mesh and is despawned with it. Scripts are Bevy assets,
 `.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and
 compiled whenever they load or change; the last version that compiled keeps running past a
 broken edit, and its error is kept in the `Scripts` resource. The app reloads changed files
-in developer builds. Grids leave 10% of the mesh's size on each side
+in developer builds.
+
+The app works on one object at a time, held in its `OpenObject` resource: the model entity,
+its pipeline and the source mesh. An object file is RON text holding a format version, the
+pipeline's steps (name, switch, values and the script's whole source) and the source OBJ,
+with strings written unescaped so scripts and the mesh read line by line. Opening one, or
+importing a mesh, spawns a new model in place of the old, its mesh parsed by `bevy_obj`, its
+transform scaled so its longest side is 2 units on screen whatever the mesh's units (the
+grid, scripts and exports keep the mesh's units), and
+each step given a `ScriptSource` asset of its own that lives only in memory; saving writes
+the steps back from those assets, after putting in edits still settling in the editor.
+Changes are unsaved while the steps differ from those last opened or saved; then opening,
+importing and closing the window ask first. File dialogs run on the IO task pool and are
+polled each frame. Grids leave 10% of the mesh's size on each side
 for scripts that grow it. The SDF reaches the CPU only when export or snapshots read it
 back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
 crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
@@ -66,7 +83,10 @@ tests voxelize at 128, the resolution their limits were measured at.
 
 ```mermaid
 flowchart TD
-    obj["assets/models/*.obj"] -->|bevy_obj| mesh["Mesh asset"]
+    object_file["*.distill.ron object file<br/>or an OBJ mesh to import"] -->|"file buttons, file dialogs"| object["ObjectPlugin (app)<br/>OpenObject: model, pipeline, source mesh<br/>model scaled to 2 units, mesh units kept<br/>unsaved mark, asks before discarding"]
+    object -->|"bevy_obj parses the mesh"| mesh["Mesh asset"]
+    object -->|"a ScriptSource per step<br/>a Pipeline asset"| steps
+    steps -.->|"saved: steps with their scripts' source"| object_file
 
     subgraph core_crate["distill_core (plain Rust)"]
         bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf<br/>a dipole per node for winding numbers"]
@@ -102,13 +122,13 @@ flowchart TD
         end
 
         subgraph preview_plugin["PreviewPlugin"]
-            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>no shadow"]
+            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>a child of its mesh, a grid's width beside it<br/>no shadow"]
             sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         end
     end
 
     subgraph editor_plugin["EditorPlugin (app)"]
-        window["pipeline window<br/>add, remove, move, switch off, preview"]
+        window["pipeline window<br/>open, import mesh, save<br/>add, remove, move, switch off, preview"]
         panel["script panel<br/>step name, edit, errors"]
     end
 
@@ -126,7 +146,7 @@ flowchart TD
     gpu_vox -->|"writes the voxelized texture"| receive
     receive --> steps
     scripts_dir["assets/scripts/*.distill.wesl"] -->|"ScriptSource asset"| compile
-    pipelines_dir["assets/pipelines/*.pipeline.ron"] -->|"Pipeline asset, loads its scripts"| steps
+    pipelines_dir["assets/pipelines/*.pipeline.ron<br/>examples, read only"] -->|"Pipeline asset, loads its scripts"| steps
     compile -->|"Scripts resource"| steps
     compile -->|"errors, parameters"| panel
     panel -->|"settled edits into the ScriptSource asset"| compile
@@ -209,3 +229,4 @@ tested on CPU in CI.
 | 2026-12-08 | The app builds its pipeline from none: it starts with an empty `Pipeline` instead of the example file. The steps move to a pipeline window of their own, apart from the script panel: add a step (with a new blank script, held only as an asset in memory), remove, move up and down, rename, switch off, and preview any step through `SdfPipeline::preview`. `PipelineStep` gains an optional `name` (also in pipeline files), which no step key includes, so renaming reruns nothing. Step edits are plain functions over the list that keep the selected and previewed steps on the same steps. The panel no longer sets values, swaps a step's script or saves scripts to files: steps run their scripts' defaults, and saving the pipeline with its scripts waits for project files. |
 | 2026-12-08 | The raymarcher finds the surface where the field crosses zero: it steps 0.9 of the field's value (between voxels the interpolated field can overstate the distance), then refines the step that went inside by regula falsi, where it used to stop half a voxel short. Normals come from central differences of a tricubic B-spline of the field, eight linear samples each, so shading has no facets at voxel boundaries. The headless raymarcher tests are tightened to match, and a new one draws a thin slab at a grazing angle. |
 | 2026-12-09 | Grids are 256 voxels a side by default instead of 128, set by the new `VoxelResolution` resource; the headless tests keep 128. At 128 the example cow's ears are about a voxel thick, and a field sampled at voxel centres can stay above zero all the way through such a part, so a march that draws only zero crossings breaks them up. Drawing a ray's closest approach as a hit was tried and rejected: it hid the break-up at 128 but added a dark fringe at 256, as it thickens every silhouette, so it fixed the march for one resolution rather than the field. Thin parts are left to the field's resolution, a stopgap until it is chosen per mesh. A texture is now 64 MB, and every pipeline step keeps one. |
+| 2026-12-09 | Objects are files. The app opens one object at a time from a `.distill.ron` file, or imports an OBJ mesh as a new object with an empty pipeline, and saves it through native file dialogs (`rfd`), from buttons atop the pipeline window or Ctrl+O, Ctrl+S and Ctrl+Shift+S. One RON text file holds the source mesh, the steps and each script's whole source, so an object opens anywhere with nothing else; strings are unescaped so it reads and diffs line by line, and a format version guards later changes. Scripts and pipelines are saved only inside objects: there are no script or pipeline files to save on their own, and `.pipeline.ron` files are read-only examples. The window title marks unsaved changes, and opening, importing or closing the window with unsaved changes asks first. The app starts with nothing open, or on the file named on the command line; the example meshes stay in `assets/models` to import. New steps are named after the ones already there, so names stay unique in an opened object. The raymarched preview becomes a child of its mesh, a grid's width beside it, instead of a separate entity at a fixed (0, 0, 6): replacing the model no longer leaves the old preview behind, and the preview follows the mesh's transform. Each model is scaled on screen to 2 units along its longest side, so a mesh 0.15 units across (the bunny) and one 1.7 across (the cow) both fill the view; only the transform changes. The preview's proxy box is moved onto its grid: Bevy's `Cuboid` is centred on the origin, so a mesh whose middle is away from its own origin (the bunny's is 0.11 units above it) had the top of its field cut off by the box. |

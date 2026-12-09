@@ -1,0 +1,464 @@
+//! The open object: a model and its pipeline, opened from an object file or imported from a
+//! mesh, and saved as an object file. One object is open at a time. Its scripts and pipeline
+//! live only in memory until the object is saved; there are no script or pipeline files to
+//! save on their own.
+
+use std::path::{Path, PathBuf};
+
+use bevy::{
+    ecs::system::SystemParam,
+    pbr::wireframe::Wireframe,
+    prelude::*,
+    tasks::{IoTaskPool, Task, block_on, futures_lite::FutureExt, poll_once},
+    window::{PrimaryWindow, WindowCloseRequested},
+};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use distill_bevy::{BvhTargetMarker, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker};
+
+use crate::editor::Editor;
+use file::{MeshFile, OBJECT_EXTENSION, ObjectError, ObjectFile, StepFile};
+
+mod file;
+
+pub struct ObjectPlugin;
+
+impl Plugin for ObjectPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<FileRequest>()
+            .init_resource::<Prompts>()
+            .add_systems(Startup, open_first)
+            .add_systems(
+                Update,
+                (ask_to_quit, handle_requests, finish_dialog, show_title).chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, draw_prompts);
+    }
+}
+
+/// What can be done with the object, from the editor's menu, its keys or closing the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileCommand {
+    Open,
+    ImportMesh,
+    Save,
+    SaveAs,
+    Quit,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct FileRequest {
+    command: FileCommand,
+    /// Go ahead even though the object has unsaved changes, which would otherwise be
+    /// asked about first.
+    discard_unsaved: bool,
+}
+
+impl FileRequest {
+    pub fn new(command: FileCommand) -> Self {
+        Self {
+            command,
+            discard_unsaved: false,
+        }
+    }
+}
+
+/// The object being edited.
+#[derive(Resource)]
+pub struct OpenObject {
+    /// Where the object is saved; `None` until it is.
+    path: Option<PathBuf>,
+    /// What the window's title calls it: its file name.
+    name: String,
+    mesh: MeshFile,
+    pipeline: Handle<Pipeline>,
+    /// The steps as last opened or saved, to tell whether there is anything to save.
+    saved: Vec<StepFile>,
+    model: Entity,
+}
+
+impl OpenObject {
+    fn steps(
+        &self,
+        pipelines: &Assets<Pipeline>,
+        sources: &Assets<ScriptSource>,
+    ) -> Result<Vec<StepFile>, ObjectError> {
+        match pipelines.get(&self.pipeline) {
+            Some(pipeline) => file::steps_of(pipeline, sources),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
+        self.steps(pipelines, sources)
+            .map_or(true, |steps| steps != self.saved)
+    }
+
+    fn save(
+        &mut self,
+        path: PathBuf,
+        pipelines: &Assets<Pipeline>,
+        sources: &Assets<ScriptSource>,
+    ) -> Result<(), ObjectError> {
+        let steps = self.steps(pipelines, sources)?;
+        let text = ObjectFile::new(self.mesh.clone(), steps.clone()).write();
+        // Written beside and then moved over the old file, so a failed write leaves it whole.
+        let partial = path.with_extension("ron.partial");
+        std::fs::write(&partial, text)?;
+        std::fs::rename(&partial, &path)?;
+        self.name = file_name(&path);
+        self.path = Some(path);
+        self.saved = steps;
+        Ok(())
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into(),
+    )
+}
+
+/// A file dialog that is open, and the dialog that is waiting for an answer.
+#[derive(Resource, Default)]
+struct Prompts {
+    dialog: Option<Dialog>,
+    /// What waits on unsaved changes being saved or discarded.
+    confirm: Option<FileCommand>,
+    error: Option<String>,
+}
+
+struct Dialog {
+    /// Open, ImportMesh or SaveAs.
+    command: FileCommand,
+    task: Task<Option<PathBuf>>,
+}
+
+/// What replacing the open object and saving it touch.
+#[derive(SystemParam)]
+struct Models<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    pipelines: ResMut<'w, Assets<Pipeline>>,
+    sources: ResMut<'w, Assets<ScriptSource>>,
+    editor: ResMut<'w, Editor>,
+}
+
+impl Models<'_, '_> {
+    /// Opens the object file or imports the mesh at `path`, in place of `old`.
+    fn load(
+        &mut self,
+        command: FileCommand,
+        path: &Path,
+        old: Option<&OpenObject>,
+    ) -> Result<(), ObjectError> {
+        let bytes = std::fs::read(path)?;
+        let (object_path, file) = if command == FileCommand::Open {
+            let text = String::from_utf8(bytes).map_err(|_| ObjectError::NotText)?;
+            (Some(path.to_path_buf()), ObjectFile::read(&text)?)
+        } else {
+            (None, ObjectFile::new(MeshFile::obj(bytes)?, Vec::new()))
+        };
+        let mesh = file.mesh.to_mesh()?;
+        let placement = place(&mesh);
+
+        if let Some(old) = old {
+            self.commands.entity(old.model).despawn();
+        }
+        let pipeline = self
+            .pipelines
+            .add(file::pipeline_of(&file.steps, &mut self.sources));
+        let model = self
+            .commands
+            .spawn((
+                VoxelizeTargetMarker,
+                SdfPipeline::new(pipeline.clone()),
+                BvhTargetMarker,
+                Wireframe,
+                Mesh3d(self.meshes.add(mesh)),
+                MeshMaterial3d(self.materials.add(StandardMaterial {
+                    base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
+                    ..default()
+                })),
+                placement,
+            ))
+            .id();
+        self.editor.object_replaced();
+        self.commands.insert_resource(OpenObject {
+            path: object_path,
+            name: file_name(path),
+            mesh: file.mesh,
+            pipeline,
+            saved: file.steps,
+            model,
+        });
+        Ok(())
+    }
+}
+
+/// How large a model is shown, in world units along its longest side, whatever its own
+/// units. Only its transform is scaled: its grid, its scripts and its exports keep the
+/// mesh's units.
+const SHOWN_SIZE: f32 = 2.0;
+
+/// Scales `mesh` to [`SHOWN_SIZE`] and puts its middle on the -Z side of the origin, so it
+/// and its preview, beside it on the +Z side, sit either side of the origin.
+fn place(mesh: &Mesh) -> Transform {
+    let Some(positions) = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .and_then(|positions| positions.as_float3())
+        .filter(|positions| !positions.is_empty())
+    else {
+        return Transform::default();
+    };
+    let (min, max) = positions
+        .iter()
+        .map(|&p| Vec3::from(p))
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), p| {
+            (min.min(p), max.max(p))
+        });
+    let longest = (max - min).max_element();
+    let scale = if longest > 0.0 {
+        SHOWN_SIZE / longest
+    } else {
+        1.0
+    };
+    let middle = (min + max) / 2.0 * scale;
+    Transform::from_translation(Vec3::new(0.0, 0.0, -0.75 * SHOWN_SIZE) - middle)
+        .with_scale(Vec3::splat(scale))
+}
+
+/// Opens the file named on the command line, an object or a mesh. Without one the app
+/// starts with nothing open.
+fn open_first(mut models: Models, mut prompts: ResMut<Prompts>) {
+    let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) else {
+        return;
+    };
+    let command = if is_object_file(&path) {
+        FileCommand::Open
+    } else {
+        FileCommand::ImportMesh
+    };
+    if let Err(error) = models.load(command, &path, None) {
+        prompts.error = Some(failure(command, &path, &error));
+    }
+}
+
+fn is_object_file(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(OBJECT_EXTENSION)
+}
+
+fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
+    let verb = match command {
+        FileCommand::Open => "open",
+        FileCommand::ImportMesh => "import",
+        _ => "save",
+    };
+    format!("Could not {verb} {}: {error}", path.display())
+}
+
+/// Closing the window asks to quit, so unsaved changes are not lost.
+fn ask_to_quit(
+    mut closing: MessageReader<WindowCloseRequested>,
+    mut requests: MessageWriter<FileRequest>,
+) {
+    if closing.read().count() > 0 {
+        requests.write(FileRequest::new(FileCommand::Quit));
+    }
+}
+
+fn handle_requests(
+    mut requests: MessageReader<FileRequest>,
+    mut prompts: ResMut<Prompts>,
+    mut object: Option<ResMut<OpenObject>>,
+    mut models: Models,
+    mut exit: MessageWriter<AppExit>,
+) {
+    for request in requests.read() {
+        if prompts.dialog.is_some() {
+            continue;
+        }
+        // Edits still settling in the editor are part of what is saved, or lost.
+        models.editor.flush(&mut models.sources);
+        let command = request.command;
+        let object = object.as_deref_mut();
+        match command {
+            FileCommand::Save | FileCommand::SaveAs => {
+                let Some(object) = object else {
+                    continue;
+                };
+                let path = object.path.clone().filter(|_| command == FileCommand::Save);
+                match path {
+                    Some(path) => {
+                        let saved = object.save(path.clone(), &models.pipelines, &models.sources);
+                        if let Err(error) = saved {
+                            prompts.error = Some(failure(command, &path, &error));
+                            // Whatever was to follow the save waits.
+                            return;
+                        }
+                    }
+                    None => prompts.dialog = Some(open_dialog(FileCommand::SaveAs, Some(object))),
+                }
+            }
+            FileCommand::Open | FileCommand::ImportMesh | FileCommand::Quit => {
+                let unsaved = object
+                    .as_deref()
+                    .is_some_and(|object| object.unsaved(&models.pipelines, &models.sources));
+                if unsaved && !request.discard_unsaved {
+                    prompts.confirm = Some(command);
+                } else if command == FileCommand::Quit {
+                    exit.write(AppExit::Success);
+                } else {
+                    prompts.dialog = Some(open_dialog(command, object.as_deref()));
+                }
+            }
+        }
+    }
+}
+
+/// Opens the native file dialog for `command` (Open, ImportMesh or SaveAs), in the open
+/// object's folder.
+fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
+    let mut dialog = rfd::AsyncFileDialog::new();
+    if let Some(folder) = object
+        .and_then(|object| object.path.as_deref())
+        .and_then(Path::parent)
+    {
+        dialog = dialog.set_directory(folder);
+    }
+    let objects = |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &["ron"]);
+    let picked = match command {
+        FileCommand::Open => objects(dialog).pick_file().boxed(),
+        FileCommand::ImportMesh => dialog.add_filter("OBJ mesh", &["obj"]).pick_file().boxed(),
+        _ => {
+            let stem = object.map_or("untitled", |object| {
+                object
+                    .name
+                    .strip_suffix(&format!(".{OBJECT_EXTENSION}"))
+                    .or_else(|| Path::new(&object.name).file_stem().and_then(|s| s.to_str()))
+                    .unwrap_or(&object.name)
+            });
+            objects(dialog)
+                .set_file_name(format!("{stem}.{OBJECT_EXTENSION}"))
+                .save_file()
+                .boxed()
+        }
+    };
+    let task = IoTaskPool::get()
+        .spawn(async move { picked.await.map(|handle| handle.path().to_path_buf()) });
+    Dialog { command, task }
+}
+
+/// Does what the file dialog was opened for, once it is answered.
+fn finish_dialog(
+    mut prompts: ResMut<Prompts>,
+    mut object: Option<ResMut<OpenObject>>,
+    mut models: Models,
+) {
+    let Some(dialog) = prompts.dialog.as_mut() else {
+        return;
+    };
+    let Some(answer) = block_on(poll_once(&mut dialog.task)) else {
+        return;
+    };
+    let command = dialog.command;
+    prompts.dialog = None;
+    let Some(mut path) = answer else {
+        return;
+    };
+    let result = if command == FileCommand::SaveAs {
+        if !is_object_file(&path) {
+            path.as_mut_os_string().push(format!(".{OBJECT_EXTENSION}"));
+        }
+        match object.as_deref_mut() {
+            Some(object) => object.save(path.clone(), &models.pipelines, &models.sources),
+            None => Ok(()),
+        }
+    } else {
+        models.load(command, &path, object.as_deref())
+    };
+    if let Err(error) = result {
+        prompts.error = Some(failure(command, &path, &error));
+    }
+}
+
+/// "cow.obj * — distill", the star while there are unsaved changes.
+fn show_title(
+    object: Option<Res<OpenObject>>,
+    mut pipeline_events: MessageReader<AssetEvent<Pipeline>>,
+    mut script_events: MessageReader<AssetEvent<ScriptSource>>,
+    pipelines: Res<Assets<Pipeline>>,
+    sources: Res<Assets<ScriptSource>>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+) {
+    let edited = pipeline_events.read().count() + script_events.read().count() > 0;
+    let replaced = object.as_ref().is_some_and(|object| object.is_changed());
+    if !edited && !replaced {
+        return;
+    }
+    let title = match object {
+        Some(object) => {
+            let star = if object.unsaved(&pipelines, &sources) {
+                " *"
+            } else {
+                ""
+            };
+            format!("{}{star} — distill", object.name)
+        }
+        None => "distill".to_string(),
+    };
+    if window.title != title {
+        window.title = title;
+    }
+}
+
+/// Asks what to do with unsaved changes, and shows what went wrong opening or saving.
+fn draw_prompts(
+    mut contexts: EguiContexts,
+    mut prompts: ResMut<Prompts>,
+    object: Option<Res<OpenObject>>,
+    mut requests: MessageWriter<FileRequest>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?.clone();
+    if let Some(command) = prompts.confirm {
+        let name = object.as_ref().map_or("The object", |object| &object.name);
+        let can_save = object.as_ref().is_some_and(|object| object.path.is_some());
+        let mut answered = false;
+        egui::Modal::new(egui::Id::new("unsaved changes")).show(&ctx, |ui| {
+            ui.label(format!("{name} has unsaved changes."));
+            ui.horizontal(|ui| {
+                if can_save && ui.button("Save").clicked() {
+                    requests.write(FileRequest::new(FileCommand::Save));
+                    requests.write(FileRequest {
+                        command,
+                        discard_unsaved: true,
+                    });
+                    answered = true;
+                }
+                if ui.button("Discard changes").clicked() {
+                    requests.write(FileRequest {
+                        command,
+                        discard_unsaved: true,
+                    });
+                    answered = true;
+                }
+                answered |= ui.button("Cancel").clicked();
+            });
+        });
+        if answered {
+            prompts.confirm = None;
+        }
+    }
+    if let Some(error) = prompts.error.clone() {
+        let mut closed = false;
+        egui::Modal::new(egui::Id::new("file error")).show(&ctx, |ui| {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            closed = ui.button("OK").clicked();
+        });
+        if closed {
+            prompts.error = None;
+        }
+    }
+    Ok(())
+}

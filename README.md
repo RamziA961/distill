@@ -29,18 +29,27 @@ mise install       # Rust toolchain with clippy and rustfmt
 mise run run       # build and run with developer overlays
 ```
 
-The app loads `assets/models/cow.obj` at startup and runs a pipeline on its SDF, starting
-with none. A pipeline is a list of steps, each a script, run in order: each step reads what
+The app works on one object at a time: a mesh and the pipeline run on its SDF. It starts
+with nothing open: import a mesh, such as the examples in `assets/models`, or open an object
+with the buttons at the top of the Pipeline window. A file named on the command line, an
+object or an OBJ mesh, opens at startup: `mise run run -- assets/models/cow.obj`.
+
+A pipeline is a list of steps, each a script, run in order: each step reads what
 the one before wrote. A script is a WESL function `fn sdf(p: vec3<f32>, d: f32) -> f32`
 that returns the new distance at `p` given the old one, `d`; its `override` declarations
 are its parameters. Changing a step reruns the pipeline from that step.
 
 Build the pipeline in the Pipeline window: add a step to get a new blank script, select a
 step to edit its script or rename it, and switch steps off, move them, remove them, or
-preview the model as any step leaves it (👁). New scripts live in memory only, for now, and are lost
-when the app closes; saving the pipeline with its scripts is still to come. The examples in
-`assets/scripts` show what scripts can do, and pipeline files such as
-`assets/pipelines/grow_and_ripple.pipeline.ron` can set values per step.
+preview the model as any step leaves it (👁). The examples in `assets/scripts` show what
+scripts can do.
+
+The buttons at the top of the Pipeline window open an object, imports an OBJ mesh as a new object with an
+empty pipeline, and saves. An object file (`.distill.ron`) holds the mesh, the pipeline and
+the source of every script it runs, so it opens anywhere with nothing else; it is RON text,
+with the scripts and the mesh written line by line. Scripts and pipelines are saved only
+inside objects. The window's title marks unsaved changes with `*`, and opening another
+object, importing or closing the window with unsaved changes asks first.
 
 Script edits run a moment after you stop typing. If a script does not compile, its error is
 shown with its line marked, and the last version that did keeps running. The buttons at the
@@ -70,6 +79,8 @@ locally before opening a pull request that touches GPU code.
 | Mouse | Look around (while the cursor is captured) |
 | W A S D | Move |
 | Shift + L | Capture the cursor to fly, or release it to use the panel |
+| Ctrl + O | Open an object |
+| Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
 | C | Save the SDF as PNG slices in `temp/` |
 | Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
 | E | Mesh the SDF and save it as OBJ and STL in `temp/` |

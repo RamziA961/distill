@@ -9,6 +9,9 @@ use bevy::{
     prelude::*,
 };
 
+/// How far the preview sits from its mesh, in widths of the mesh's grid.
+const BESIDE: f32 = 1.1;
+
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 
 pub(super) fn spawn_raymarch_render_targets(
@@ -29,15 +32,24 @@ pub(super) fn spawn_raymarch_render_targets(
         }
 
         let grid_bounds = sdf.grid.bounds();
-        // Shown beside the source mesh for comparison.
-        let transform = Transform::from_xyz(0.0, 0.0, 6.0);
+        // Shown beside the source mesh for comparison, as a child so it moves, turns and
+        // scales with the mesh and goes when it does. A grid's width away along +Z, so the
+        // two never overlap. The matrices are set again once the transform propagates.
+        let transform = Transform::from_translation(Vec3::Z * sdf.grid.side() * BESIDE);
         let world_from_local = transform.to_matrix();
 
         commands.spawn((
+            ChildOf(entity),
             RaymarchRenderTarget {
                 source_entity: entity,
             },
-            Mesh3d(meshes.add(Cuboid::from_corners(grid_bounds.min, grid_bounds.max))),
+            // A `Cuboid` is centred on the origin, so it is moved onto the grid.
+            Mesh3d(
+                meshes.add(
+                    Mesh::from(Cuboid::from_corners(grid_bounds.min, grid_bounds.max))
+                        .translated_by(grid_bounds.center()),
+                ),
+            ),
             MeshMaterial3d(materials.add(ExtendedMaterial {
                 base: StandardMaterial {
                     base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),

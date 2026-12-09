@@ -6,11 +6,11 @@ RUST_LOG = "info,wgpu=warn,naga=warn"
 
 [tasks.run]
 description = "Run the app with developer overlays"
-run = "cargo run"
+run = "cargo run --"
 
 [tasks.run-release]
 description = "Run an optimized build without developer overlays"
-run = "cargo run --release --no-default-features"
+run = "cargo run --release --no-default-features --"
 
 [tasks.fmt]
 description = "Format all code"

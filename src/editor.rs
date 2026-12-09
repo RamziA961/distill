@@ -3,8 +3,8 @@
 //! same path a changed file takes, so compiling, errors and keeping the last version that
 //! compiled are `distill_bevy`'s.
 //!
-//! A step added here gets a new script that lives only in memory, until a project file can
-//! keep the pipeline with its scripts.
+//! A step added here gets a new script that lives only in memory; saving the object keeps
+//! it, with the pipeline, in the object file.
 
 use std::path::Path;
 
@@ -82,8 +82,6 @@ const UNNAMED: &str = "(unnamed)";
 
 #[derive(Resource, Debug, Default)]
 pub struct Editor {
-    /// How many steps have been added here, to number the next one's name.
-    added: usize,
     /// Set when the script panel moves, so the pipeline window moves out of its way.
     place_pipeline_window: bool,
     open: Option<OpenScript>,
@@ -105,12 +103,28 @@ struct OpenScript {
 }
 
 impl Editor {
-    /// A new, numbered step whose script is blank and held in memory only.
-    fn new_step(&mut self, sources: &mut Assets<ScriptSource>) -> PipelineStep {
-        self.added += 1;
-        PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT)))
-            .named(format!("step {}", self.added))
+    /// Puts in edits that are still settling, for the object to be saved with them.
+    pub fn flush(&mut self, sources: &mut Assets<ScriptSource>) {
+        if let Some(open) = self.open.as_mut() {
+            put_settled_edit(open, f64::INFINITY, sources);
+        }
     }
+
+    /// Starts again on the first step of an object just opened.
+    pub fn object_replaced(&mut self) {
+        self.selected = 0;
+    }
+}
+
+/// A new step to add after `steps`, whose script is blank and held in memory only. It is
+/// numbered after the steps, skipping names already taken.
+fn new_step(steps: &[PipelineStep], sources: &mut Assets<ScriptSource>) -> PipelineStep {
+    let taken = |name: &str| steps.iter().any(|step| step.name.as_deref() == Some(name));
+    let name = (steps.len() + 1..)
+        .map(|number| format!("step {number}"))
+        .find(|name| !taken(name))
+        .expect("some number is free");
+    PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT))).named(name)
 }
 
 /// What `step` is listed as: its name, or else its script's file name.
@@ -191,9 +205,7 @@ fn follow_target(
     let script = steps.get(selected).map(|step| &step.script);
     if editor.open.as_ref().map(|open| open.handle.id()) != script.map(Handle::id) {
         // Edits that have not settled yet go in now, so switching steps loses none.
-        if let Some(mut open) = editor.open.take() {
-            put_settled_edit(&mut open, f64::INFINITY, &mut sources);
-        }
+        editor.flush(&mut sources);
         editor.open = script.cloned().map(OpenScript::new);
     }
     if let Some(open) = editor.open.as_mut()
@@ -215,7 +227,7 @@ fn apply_settled_edit(
 
 /// Puts `open`'s edit into its asset if it has settled by `now`. Only then is the asset
 /// marked changed, as that recompiles the script and reruns the pipeline.
-fn put_settled_edit(open: &mut OpenScript, now: f64, sources: &mut ResMut<Assets<ScriptSource>>) {
+fn put_settled_edit(open: &mut OpenScript, now: f64, sources: &mut Assets<ScriptSource>) {
     if let Some(text) = open.settled_edit(now)
         && let Some(mut source) = sources.get_mut(&open.handle)
     {
@@ -299,13 +311,20 @@ mod tests {
 
     #[test]
     fn new_steps_are_blank_and_numbered() {
-        let mut editor = Editor::default();
         let mut sources = Assets::<ScriptSource>::default();
-        let first = editor.new_step(&mut sources);
-        let second = editor.new_step(&mut sources);
+        let first = new_step(&[], &mut sources);
+        let second = new_step(std::slice::from_ref(&first), &mut sources);
         assert_eq!(sources.get(&first.script).unwrap().text, BLANK_SCRIPT);
         assert_eq!(first.name.as_deref(), Some("step 1"));
         assert_eq!(second.name.as_deref(), Some("step 2"));
+    }
+
+    #[test]
+    fn a_new_step_skips_names_taken() {
+        let mut sources = Assets::<ScriptSource>::default();
+        let step = |name: &str| PipelineStep::new(Handle::default()).named(name);
+        let new = new_step(&[step("step 2"), step("step 3")], &mut sources);
+        assert_eq!(new.name.as_deref(), Some("step 4"));
     }
 
     #[test]

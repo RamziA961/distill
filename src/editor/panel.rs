@@ -1,4 +1,5 @@
-//! Draws the pipeline window and the script panel, and applies what is done in them.
+//! Draws the pipeline window, with the object's file buttons, and the script panel, and
+//! applies what is done in them.
 
 use bevy::{
     camera::Viewport,
@@ -14,10 +15,13 @@ use distill_bevy::{
 };
 
 use super::{
-    Editor, OpenScript, highlight, step_name,
+    Editor, OpenScript, highlight, new_step, step_name,
     steps::{StepEdit, StepList},
 };
-use crate::camera::marker::CameraMarkerPrimary;
+use crate::{
+    camera::marker::CameraMarkerPrimary,
+    object::{FileCommand, FileRequest},
+};
 
 /// The script panel's starting width, in logical pixels.
 const PANEL_WIDTH: f32 = 460.0;
@@ -59,6 +63,7 @@ pub(super) fn draw_panel(
     window: Single<(&Window, &CursorOptions), With<PrimaryWindow>>,
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
+    mut files: MessageWriter<FileRequest>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let (window, cursor) = *window;
@@ -66,6 +71,11 @@ pub(super) fn draw_panel(
     let captured = cursor.grab_mode == CursorGrabMode::Locked;
     if captured && let Some(focused) = ctx.memory(|memory| memory.focused()) {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    if !captured {
+        for command in shortcuts(&ctx) {
+            files.write(FileRequest::new(command));
+        }
     }
 
     let target = targets.iter().next();
@@ -92,8 +102,9 @@ pub(super) fn draw_panel(
         if captured {
             ui.disable();
         }
+        file_buttons(ui, target.is_some(), &mut files);
         let Some((target, status)) = target else {
-            ui.label("No model runs a pipeline.");
+            ui.label("Import a mesh or open an object to begin.");
             return;
         };
         match pipeline {
@@ -121,7 +132,11 @@ pub(super) fn draw_panel(
         let status = target.and_then(|(_, status)| status);
         let selected = editor.selected;
         let Some(step) = pipeline.and_then(|pipeline| pipeline.steps.get(selected)) else {
-            ui.label("Add a step in the Pipeline window to write its script.");
+            ui.label(if target.is_some() {
+                "Add a step in the Pipeline window to write its script."
+            } else {
+                "Import a mesh or open an object to begin."
+            });
             return;
         };
         header(ui, &editor, selected, step, &asset_server, &mut actions);
@@ -175,6 +190,66 @@ pub(super) fn draw_panel(
     apply(&mut editor, actions, &mut sources, &mut pipelines, target);
     fit_camera(&mut camera, window, covered);
     Ok(())
+}
+
+/// The object's file actions: what each does, its button's label and its keys.
+const FILE_ACTIONS: [(FileCommand, &str, Option<egui::KeyboardShortcut>); 4] = {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    [
+        (
+            FileCommand::Open,
+            "Open…",
+            Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
+        ),
+        (FileCommand::ImportMesh, "Import mesh…", None),
+        (
+            FileCommand::Save,
+            "Save",
+            Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::S)),
+        ),
+        (
+            FileCommand::SaveAs,
+            "Save as…",
+            Some(KeyboardShortcut::new(
+                Modifiers::COMMAND.plus(Modifiers::SHIFT),
+                Key::S,
+            )),
+        ),
+    ]
+};
+
+/// The file actions' keys pressed this frame. Save as is checked before Save, whose keys it
+/// includes.
+fn shortcuts(ctx: &egui::Context) -> Vec<FileCommand> {
+    let mut pressed = Vec::new();
+    ctx.input_mut(|input| {
+        for (command, _, shortcut) in FILE_ACTIONS.iter().rev() {
+            if let Some(shortcut) = shortcut
+                && input.consume_shortcut(shortcut)
+            {
+                pressed.push(*command);
+            }
+        }
+    });
+    pressed
+}
+
+/// Buttons to open, import and save the object, their keys shown on hover. Saving waits
+/// for an object to be open.
+fn file_buttons(ui: &mut egui::Ui, open: bool, files: &mut MessageWriter<FileRequest>) {
+    ui.horizontal_wrapped(|ui| {
+        for (command, label, shortcut) in FILE_ACTIONS {
+            let saves = matches!(command, FileCommand::Save | FileCommand::SaveAs);
+            let mut button = ui.add_enabled(open || !saves, egui::Button::new(label).small());
+            if let Some(shortcut) = shortcut {
+                button = button.on_hover_text(ui.ctx().format_shortcut(&shortcut));
+            }
+            if button.clicked() {
+                files.write(FileRequest::new(command));
+            }
+        }
+    });
+    ui.separator();
 }
 
 /// The pipeline's steps, in order, each with its switch, preview, moves and removal; and a
@@ -389,13 +464,15 @@ fn apply(
         editor.placement = placement;
         editor.place_pipeline_window = placement != Placement::Floating;
     }
-    let mut edits = actions.edits;
-    if actions.add {
-        edits.push(StepEdit::Add(editor.new_step(sources)));
-    }
     let Some(mut target) = target else {
         return;
     };
+    let mut edits = actions.edits;
+    if actions.add
+        && let Some(pipeline) = pipelines.get(&target.pipeline)
+    {
+        edits.push(StepEdit::Add(new_step(&pipeline.steps, sources)));
+    }
     let mut preview = actions.preview.unwrap_or(target.preview);
     // Only an edit marks the pipeline changed. A rename reruns nothing, as no step's key
     // changes.
