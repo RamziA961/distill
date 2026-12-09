@@ -2,17 +2,20 @@
 // covers the grid. Runs on the cuboid's back faces (front faces are culled), so it works
 // with the camera both outside and inside the cuboid, and writes the depth of the surface
 // it finds rather than of the cuboid. In the step-count view it draws every ray that
-// crosses the grid, hit or not, coloured by how many times it sampled the field.
+// crosses the grid, hit or not, coloured by how many times it sampled the field. With the
+// section on, it marches only the part of each ray the section keeps.
 //
 // This module only puts the pieces together: the field and its sampling are in
-// `raymarch::field`, the march in `raymarch::march`, and the colours of views that show
-// what the march did in `raymarch::views`.
+// `raymarch::field`, the march in `raymarch::march`, the section's clip in
+// `raymarch::section`, and the colours of views that show what the march did in
+// `raymarch::views`.
 
 import distill::common_types::Box3;
 import distill::util_fns::ray_aabb_intersect;
 import distill_bevy::raymarch::{
     field::{grid, grid_side, sdf_normal},
-    march::sphere_trace,
+    march::{Trace, sphere_trace},
+    section::clip_to_section,
     views::step_count_color,
 };
 
@@ -55,8 +58,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
         discard;
     }
 
-    let start = camera_local + dir * span.tmin;
-    let trace = sphere_trace(start, dir, span.tmax - span.tmin);
+    let kept = clip_to_section(camera_local, dir, span.tmin, span.tmax);
+    let start = camera_local + dir * kept.t_start;
+    var trace = Trace(-1.0, 0u);
+    if (kept.t_start <= kept.t_end) {
+        trace = sphere_trace(start, dir, kept.t_end - kept.t_start);
+    }
     if (view_mode == VIEW_STEP_COUNT) {
         // Every ray through the grid costs something, so misses are drawn too, at the
         // cuboid's far side, which is where this fragment is.

@@ -55,7 +55,14 @@ draws `SdfData::preview`, the result or any chosen step's output, shaded or, as 
 `PreviewView` resource says, as a step-count view that colours every ray through the grid
 by its samples of the field, misses included, on a proxy cuboid that is
 a child of the mesh's entity, a grid's width beside it along +Z: it moves, turns and scales
-with the mesh and is despawned with it. Scripts are Bevy assets,
+with the mesh and is despawned with it. The `SectionView` resource puts a section through
+every preview: a plane square to an axis of the model's space, at a position across the
+grid, cutting away one side. The raymarcher learns only the half-space, as a uniform, and
+marches the part of each ray it keeps. The plane is a `SectionPlane`, a child of the
+preview's cuboid whose transform follows `SectionView`, with its own alpha-blended
+material and shader: it samples the same texture through `raymarch::field` and draws the
+field where it crosses the grid, opaque inside the solid and partly see-through outside,
+with contour lines and a white line on the surface. Scripts are Bevy assets,
 `.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and
 compiled whenever they load or change; the last version that compiled keeps running past a
 broken edit, and its error is kept in the `Scripts` resource. The app reloads changed files
@@ -79,8 +86,8 @@ crate and validates it with naga, and `distill_bevy` registers the shared module
 as embedded `distill::...` modules, so the raymarcher imports them. The raymarcher's own
 modules are registered the same way, as `distill_bevy::raymarch::...`: `field` (the field's
 texture and grid, sampling and normals), `march` (sphere tracing to the surface, counting
-samples) and `views` (colours for views that show what the march did), so
-`raymarcher.frag.wesl` only puts them together. Tests compile the library
+samples), `section` (the half-space the section keeps) and `views` (colours for views that
+show what the march did), so `raymarcher.frag.wesl` only puts them together. Tests compile the library
 and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
 tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
 render-world voxelizer and the readback, scripts run on them as one-step pipelines (from
@@ -89,7 +96,9 @@ chain steps (rerunning from the changed step, skipping, passing through, adding 
 removing steps, choosing the preview, loading from a file), and the raymarcher draws one
 into an image from outside, from inside its box, and turned and stretched. Each image is
 checked for its outline (to half a voxel), its depth (probes half a voxel from the surface)
-and its shading against the mesh drawn by Bevy. A slab two voxels thick, seen about 1°
+and its shading against the mesh drawn by Bevy. A section through the sphere's middle,
+seen from the side cut away, shows the plane opaque inside the solid; seen from the side
+kept, the near half hides it; around the sphere it is see-through on both. A slab two voxels thick, seen about 1°
 from edge-on, must show no holes and not reach a quarter of a voxel past its faces. The
 tests voxelize at 128, the resolution their limits were measured at.
 
@@ -136,12 +145,13 @@ flowchart TD
         subgraph preview_plugin["PreviewPlugin"]
             spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>shaded or step-count view (PreviewView)<br/>a child of its mesh, a grid's width beside it<br/>no shadow"]
             sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
+            plane["spawn_section_planes + update_section_planes<br/>SectionPlane, a child of each cuboid<br/>transform and visibility from SectionView<br/>alpha blended, no shadow"]
         end
     end
 
     subgraph editor_plugin["EditorPlugin (app)"]
         window["pipeline window<br/>open, import mesh, save<br/>add, remove, move, switch off, preview"]
-        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count"]
+        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count<br/>section: on, axis, flip, position"]
         panel["script panel<br/>step name, edit, errors"]
     end
 
@@ -166,6 +176,9 @@ flowchart TD
     window -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
     window -->|"SdfPipeline::preview"| steps
     toolbar -->|"PreviewView resource"| spawn
+    toolbar -->|"SectionView resource"| spawn
+    toolbar -->|"SectionView resource"| plane
+    spawn --> plane
     steps --> script
     script -->|"each step writes its own texture<br/>SdfData: result and preview"| spawn
     steps -->|"SdfData computed"| snap
@@ -177,8 +190,9 @@ flowchart TD
     writers -->|"one OBJ and one STL per entity in a new temp/export-NNN"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>imports raymarch::field, march, views<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>imports raymarch::field, march, section, views<br/>marches only the part of each ray the section keeps<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
+    plane -->|"same Image, SdfGrid, local_from_world"| plane_frag["section_plane.frag.wesl<br/>imports raymarch::field<br/>blue inside, orange outside, contours every 8 voxels<br/>white surface line"]
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
 
@@ -249,3 +263,4 @@ tested on CPU in CI.
 | 2026-12-09 | The raymarcher counts each ray's samples of the field (its march steps and the eight steps refining a hit), and a step-count view draws every ray through the grid, hit or not, unlit, on a fixed ramp from blue (none) through green to red (128 or more). The `PreviewView` resource picks the view for every preview, as a uniform, so switching rebuilds no pipeline; it is picked from a dropdown of icons, named in tooltips, in a toolbar centred at the top of the 3D view. It measures where the raymarcher spends its time before speeding it up. A headless test draws the sphere in the view: misses are drawn, a ray meeting it head on takes about 12 samples and rays grazing it about 23. |
 | 2026-12-09 | wgpu is built with its `std` feature, which keeps error scopes per thread. Without it there was one stack of scopes for every thread: Bevy compiling pipelines on its task threads and a script being built in the render world pushed and popped on it at once, out of order, and wgpu panicked, in about half the runs that opened an object with steps. A GPU test pops a scope while another thread has pushed one since. |
 | 2026-12-09 | The raymarcher's shader is split into WESL modules registered as `distill_bevy::raymarch::...`: `field` holds the field's bindings, sampling and normals, `march` the sphere trace and the zero crossing, and `views` the step-count colour. `raymarcher.frag.wesl` only puts them together, so new ways of looking at the field go in modules of their own or in materials of their own rather than in the fragment shader. Nothing it draws changed. |
+| 2026-12-09 | Added a section view. The `SectionView` resource (on, axis, which side is cut away, position across the grid) cuts every preview: the raymarcher marches only the part of each ray the half-space keeps, from a uniform and the new `raymarch::section` module, and draws nothing else of it. The plane is an entity of its own, a `SectionPlane` child of each preview's cuboid whose transform follows `SectionView`, so a gizmo can move it later. Its alpha-blended material samples the same texture through `raymarch::field`: blue inside the solid and opaque, orange outside and half see-through, darker away from the surface, with a line every 8 voxels of distance and a white line on the surface. The toolbar switches it on and picks the axis, the side and the position. Headless tests look at a section through a sphere from both sides of the cut. |

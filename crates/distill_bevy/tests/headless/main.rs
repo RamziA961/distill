@@ -6,14 +6,19 @@
 mod pipelines;
 mod raymarch;
 mod scripts;
+mod section;
 mod voxelize;
 
+use std::sync::{Arc, Mutex};
+
 use bevy::{
+    asset::RenderAssetUsages,
     prelude::*,
     render::{
         RenderPlugin,
-        render_resource::PollType,
+        render_resource::{PollType, TextureFormat},
         renderer::{RenderDevice, RenderQueue},
+        view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     window::ExitCondition,
     winit::WinitPlugin,
@@ -113,6 +118,26 @@ fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
     app.world_mut()
         .spawn((VoxelizeTargetMarker, BvhTargetMarker, Mesh3d(mesh)))
         .id()
+}
+
+/// A square image for a camera to draw into, `size` pixels a side.
+fn new_image(world: &mut World, size: u32) -> Handle<Image> {
+    let mut image = Image::new_target_texture(size, size, TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    world.resource_mut::<Assets<Image>>().add(image)
+}
+
+/// Where [`capture`] delivers an image.
+type Slot = Arc<Mutex<Option<Image>>>;
+
+/// Asks for a copy of `image` once this frame is drawn, delivered into `slot`.
+fn capture(world: &mut World, image: &Handle<Image>, slot: &Slot) {
+    let slot = slot.clone();
+    world
+        .spawn(Screenshot::image(image.clone()))
+        .observe(move |event: On<ScreenshotCaptured>| {
+            *slot.lock().unwrap() = Some(event.image.clone());
+        });
 }
 
 fn is_computed(world: &World, entity: Entity) -> bool {
