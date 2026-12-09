@@ -14,7 +14,7 @@ This file holds two views:
 
 Bevy 0.20. A Cargo workspace of four crates:
 
-- `distill`: the Bevy app. Window, fly camera, the scene, writing SDFs out as meshes
+- `distill`: the Bevy app. Window, orbit camera, the scene, writing SDFs out as meshes
   and PNG slices, the open object (a mesh and its pipeline, opened from and saved to one
   `.distill.ron` file, or imported from an OBJ mesh, through native file dialogs), and the
   editor (`bevy_egui`, used by the app only): a pipeline window
@@ -193,7 +193,7 @@ flowchart TD
     spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>imports raymarch::field, march, section, views<br/>marches only the part of each ray the section keeps<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     plane -->|"same Image, SdfGrid, local_from_world"| plane_frag["section_plane.frag.wesl<br/>imports raymarch::field<br/>blue inside, orange outside, contours every 8 voxels<br/>white surface line"]
-    cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
+    cam["CameraPlugin<br/>orbit camera: left-drag orbits, right/middle-drag pans, wheel zooms to the cursor"] -.->|"Bevy view uniform"| frag
 ```
 
 ## Target
@@ -264,3 +264,4 @@ tested on CPU in CI.
 | 2026-12-09 | wgpu is built with its `std` feature, which keeps error scopes per thread. Without it there was one stack of scopes for every thread: Bevy compiling pipelines on its task threads and a script being built in the render world pushed and popped on it at once, out of order, and wgpu panicked, in about half the runs that opened an object with steps. A GPU test pops a scope while another thread has pushed one since. |
 | 2026-12-09 | The raymarcher's shader is split into WESL modules registered as `distill_bevy::raymarch::...`: `field` holds the field's bindings, sampling and normals, `march` the sphere trace and the zero crossing, and `views` the step-count colour. `raymarcher.frag.wesl` only puts them together, so new ways of looking at the field go in modules of their own or in materials of their own rather than in the fragment shader. Nothing it draws changed. |
 | 2026-12-09 | Added a section view. The `SectionView` resource (on, axis, which side is cut away, position across the grid) cuts every preview: the raymarcher marches only the part of each ray the half-space keeps, from a uniform and the new `raymarch::section` module, and draws nothing else of it. The plane is an entity of its own, a `SectionPlane` child of each preview's cuboid whose transform follows `SectionView`, so a gizmo can move it later. Its alpha-blended material samples the same texture through `raymarch::field`: blue inside the solid and opaque, orange outside and half see-through, darker away from the surface, with a line every 8 voxels of distance and a white line on the surface. The toolbar switches it on and picks the axis, the side and the position. The toolbar is now one row of controls, and the step-count ramp moved out of it to a key centred at the bottom of the 3D view, which also shows the section's colours, so the toolbar keeps its width as views change. Headless tests look at a section through a sphere from both sides of the cut. |
+| 2026-12-09 | The camera orbits the model with the mouse instead of flying with a captured cursor. `OrbitCamera` (target, distance, yaw, pitch) sets the camera's transform: left-drag orbits, right-, middle- or Shift + left-drag pans so the grabbed point follows the cursor, and the wheel zooms about the point under the cursor on the plane through the target. The cursor is always free: no capture, Shift + L or W A S D. A drag or zoom starts only over the camera's viewport and where `EguiWantsInput` says egui does not want the pointer, and a drag goes on over a window until its button is let go. `bevy_egui` no longer absorbs Bevy's input, which would have ended such drags; the export and snapshot keys run only while egui does not want the keyboard instead. |

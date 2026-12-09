@@ -42,10 +42,10 @@ pub struct EditorPlugin;
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(EguiPlugin::default())
-            // While the editor has the keyboard, the app's keys (moving, export, snapshot,
-            // cursor) see nothing.
+            // Input is not taken from the rest of the app while the editor wants it: the
+            // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
+            // a camera drag as soon as it passed over a window.
             .insert_resource(EguiGlobalSettings {
-                enable_absorb_bevy_input_system: true,
                 // The editor draws through its own camera; see `spawn_ui_camera`.
                 auto_create_primary_context: false,
                 ..default()

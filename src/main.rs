@@ -1,6 +1,7 @@
 use crate::{
     camera::{
-        configuration::CameraConfiguration, marker::CameraMarkerPrimary, plugin::CameraPlugin,
+        configuration::CameraConfiguration, marker::CameraMarkerPrimary, orbit::OrbitCamera,
+        plugin::CameraPlugin,
     },
     output::OutputPlugin,
 };
@@ -12,7 +13,6 @@ mod editor;
 mod object;
 mod output;
 pub(crate) mod utils;
-mod window;
 
 fn main() {
     let mut app = App::new();
@@ -53,10 +53,6 @@ fn main() {
 
     app.add_systems(Startup, (camera_system, light_system));
 
-    // window and cursor controls
-    app.add_systems(Startup, (window::grab_cursor, window::hide_cursor));
-    app.add_systems(Update, window::toggle_cursor);
-
     app.run();
 }
 
@@ -70,11 +66,15 @@ fn present_mode() -> bevy::window::PresentMode {
     }
 }
 
+/// The camera starts on the -X side, looking at the origin, between the model and its
+/// preview.
 fn camera_system(mut commands: Commands) {
+    let orbit = OrbitCamera::looking_from(Vec3::new(-10.0, 5.0, 0.0), Vec3::ZERO);
     let _camera = commands.spawn((
         Camera3d::default(),
         CameraMarkerPrimary,
-        Transform::from_xyz(-10.0, 5.0, 0.0).looking_at(Vec3::ZERO, Vec3::Y),
+        orbit,
+        orbit.transform(),
     ));
     // Overlays such as the FPS counter go in the 3D view, beside a docked editor rather
     // than under it on the editor's camera.

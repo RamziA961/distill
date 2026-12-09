@@ -89,9 +89,9 @@ be drawn.
 
 | Input | Action |
 | --- | --- |
-| Mouse | Look around (while the cursor is captured) |
-| W A S D | Move |
-| Shift + L | Capture the cursor to fly, or release it to use the panel |
+| Left-drag | Orbit around the model |
+| Right-drag, middle-drag or Shift + left-drag | Pan |
+| Wheel | Zoom towards the point under the cursor |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
 | C | Save the SDF as PNG slices in a new folder, `temp/snapshot-NNN` |
@@ -100,8 +100,9 @@ be drawn.
 
 `temp/` is in the folder the app runs from, the repository when started with `mise run run`.
 
-While a field in the panel has the keyboard, keys go to it, not to the app; click outside
-the panel to give them back.
+The mouse moves the camera only over the 3D view, away from the editor's windows; a drag
+that starts there goes on over a window. While a field in the panel has the keyboard, keys
+go to it, not to the app; click outside the panel to give them back.
 
 ## Cargo features
 
