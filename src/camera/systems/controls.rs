@@ -26,6 +26,16 @@ pub struct Drag {
     last: Vec2,
 }
 
+/// Whether the pointer is over `camera`'s viewport, away from any editor window or widget.
+pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput) -> bool {
+    !egui.wants_any_pointer_input()
+        && window.cursor_position().is_some_and(|cursor| {
+            camera
+                .logical_viewport_rect()
+                .is_some_and(|rect| rect.contains(cursor))
+        })
+}
+
 /// Orbits, pans and zooms the camera with the mouse. Drags and the wheel start only over
 /// the camera's viewport and away from any editor window or widget.
 #[allow(clippy::too_many_arguments)]
@@ -43,12 +53,7 @@ pub fn orbit_camera_system<C>(
 {
     let (mut orbit, mut transform, camera) = camera.into_inner();
     let cursor = window.cursor_position();
-    let over_view = !egui.wants_any_pointer_input()
-        && cursor.is_some_and(|cursor| {
-            camera
-                .logical_viewport_rect()
-                .is_some_and(|rect| rect.contains(cursor))
-        });
+    let over_view = pointer_over_view(&window, camera, &egui);
 
     if drag.is_some_and(|drag| !buttons.pressed(drag.button)) {
         *drag = None;

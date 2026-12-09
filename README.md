@@ -94,15 +94,21 @@ be drawn.
 | Wheel | Zoom towards the point under the cursor |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
-| C | Save the SDF as PNG slices in a new folder, `temp/snapshot-NNN` |
-| Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
-| E | Mesh the SDF and save it as OBJ and STL in a new folder, `temp/export-NNN` |
+| Ctrl + E | Mesh the SDF and save it as OBJ and STL in a new folder, `temp/export-NNN` |
+| Ctrl + Shift + E | Save the SDF as PNG slices in a new folder, `temp/snapshot-NNN`, showing the type picked beside the Export slices button |
+| F | Frame everything shown |
+| Numpad 1, 3, 7 | Front, side and top views |
+| ? | Show or hide the list of controls |
+
+Every action also has a button: the file and export actions in the Pipeline window, the
+views and the list of controls in the toolbar. Ctrl is ⌘ on a Mac.
 
 `temp/` is in the folder the app runs from, the repository when started with `mise run run`.
 
 The mouse moves the camera only over the 3D view, away from the editor's windows; a drag
-that starts there goes on over a window. While a field in the panel has the keyboard, keys
-go to it, not to the app; click outside the panel to give them back.
+that starts there goes on over a window. Single keys (F, the numpad) also work only over
+the 3D view. While a field in the panel has the keyboard, single keys and ? go to it, not
+to the app; click outside the panel to give them back.
 
 ## Cargo features
 

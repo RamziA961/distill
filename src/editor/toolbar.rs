@@ -1,7 +1,8 @@
 //! The toolbar centred at the top of the 3D view, one row of controls: how the raymarched
-//! preview is shown, and the section through it. The legends of what is shown are in a
+//! preview is shown, the section through it, the camera's views, and the list of controls. The legends of what is shown are in a
 //! key centred at the bottom of the 3D view, so the toolbar keeps its width as views change.
 
+use crate::keymap::Action;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::{
@@ -37,12 +38,14 @@ fn icon(view: PreviewView) -> egui::RichText {
 }
 
 /// Draws the toolbar centred over `view`, the part of the window the 3D view covers, and
-/// switches `preview` when a mode is picked and `section` when it is changed.
+/// switches `preview` when a mode is picked and `section` when it is changed. The camera's
+/// views and the list of controls are sent as actions.
 pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
     preview: &mut ResMut<PreviewView>,
     section: &mut ResMut<SectionView>,
+    requests: &mut MessageWriter<Action>,
 ) {
     let mut chosen = **preview;
     let mut cut = **section;
@@ -67,6 +70,15 @@ pub(super) fn draw_toolbar(
                         .on_hover_text("View mode");
                     ui.separator();
                     section_controls(ui, &mut cut);
+                    ui.separator();
+                    camera_menu(ui, requests);
+                    if ui
+                        .button(egui::RichText::new("?").size(ICON_SIZE))
+                        .on_hover_text(Action::Help.hint())
+                        .clicked()
+                    {
+                        requests.write(Action::Help);
+                    }
                 });
             });
         });
@@ -98,6 +110,26 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
         .on_hover_text("Cut away the other side");
     ui.add(egui::Slider::new(&mut section.position, 0.0..=1.0).show_value(false))
         .on_hover_text("Where the section crosses the grid");
+}
+
+/// A menu of the camera's views, each with its key.
+fn camera_menu(ui: &mut egui::Ui, requests: &mut MessageWriter<Action>) {
+    ui.menu_button(egui::RichText::new("📷").size(ICON_SIZE), |ui| {
+        for action in [
+            Action::FrameAll,
+            Action::ViewFront,
+            Action::ViewSide,
+            Action::ViewTop,
+        ] {
+            let button =
+                egui::Button::new(action.name()).shortcut_text(action.keys().unwrap_or_default());
+            if ui.add(button).clicked() {
+                requests.write(action);
+            }
+        }
+    })
+    .response
+    .on_hover_text("Camera");
 }
 
 /// Draws the key centred at the bottom of `view`, the part of the window the 3D view

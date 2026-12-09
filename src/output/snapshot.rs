@@ -1,4 +1,4 @@
-use crate::{output::new_output_dir, utils::input_utils::is_modifier};
+use crate::{keymap::Action, output::new_output_dir};
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
@@ -6,7 +6,8 @@ use bevy::{
 use distill_bevy::SdfData;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
-#[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// What the slices show, picked beside the button that writes them.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SnapshotType {
     #[default]
     Occupancy,
@@ -16,6 +17,23 @@ pub enum SnapshotType {
 }
 
 impl SnapshotType {
+    pub const ALL: [Self; 4] = [
+        Self::Occupancy,
+        Self::SignedDistance,
+        Self::AbsoluteDistance,
+        Self::MaximumSurfaceProjection,
+    ];
+
+    /// The name the slice-type picker shows.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Occupancy => "Occupancy",
+            Self::SignedDistance => "Signed distance",
+            Self::AbsoluteDistance => "Absolute distance",
+            Self::MaximumSurfaceProjection => "Max surface projection",
+        }
+    }
+
     /// The short name snapshot files carry.
     fn file_tag(self) -> &'static str {
         match self {
@@ -29,36 +47,16 @@ impl SnapshotType {
 
 struct SliceStack(Vec<DynamicImage>);
 
-pub fn cycle_snapshot_type(
-    input: Res<ButtonInput<KeyCode>>,
-    snapshot_type: Res<State<SnapshotType>>,
-    mut next_snapshot_type: ResMut<NextState<SnapshotType>>,
-) {
-    let shift_held = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
-
-    if !(input.just_pressed(KeyCode::KeyC) && shift_held) {
-        return;
-    }
-
-    let next_state = match snapshot_type.get() {
-        SnapshotType::Occupancy => SnapshotType::SignedDistance,
-        SnapshotType::SignedDistance => SnapshotType::AbsoluteDistance,
-        SnapshotType::AbsoluteDistance => SnapshotType::MaximumSurfaceProjection,
-        SnapshotType::MaximumSurfaceProjection => SnapshotType::Occupancy,
-    };
-
-    info!("Switched snapshot type to {next_state:?}");
-    next_snapshot_type.set(next_state);
-}
-
+/// On [`Action::ExportSlices`], writes every computed SDF as PNG slices of the picked
+/// [`SnapshotType`] into a new folder in `temp/`.
 pub fn snapshotter(
-    input: Res<ButtonInput<KeyCode>>,
-    snapshot_type: Res<State<SnapshotType>>,
+    mut actions: MessageReader<Action>,
+    snapshot_type: Res<SnapshotType>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    if !input.just_pressed(KeyCode::KeyC) || input.get_pressed().any(|key| is_modifier(*key)) {
+    if !actions.read().any(|action| *action == Action::ExportSlices) {
         return;
     }
 
@@ -87,7 +85,7 @@ pub fn snapshotter(
         let voxels = voxels.as_slice();
         let n = sdf.grid.resolution;
 
-        let SliceStack(slices) = match snapshot_type.get() {
+        let SliceStack(slices) = match *snapshot_type {
             SnapshotType::Occupancy => occupancy_visualization(voxels, n),
             SnapshotType::SignedDistance => signed_distance_visualization(voxels, n),
             SnapshotType::AbsoluteDistance => absolute_distance_visualization(voxels, n),
@@ -95,10 +93,8 @@ pub fn snapshotter(
         };
 
         for (i, slice) in slices.iter().enumerate() {
-            let slice_path = temp_path.join(format!(
-                "{entity}_{}_{i:03}.png",
-                snapshot_type.get().file_tag()
-            ));
+            let slice_path =
+                temp_path.join(format!("{entity}_{}_{i:03}.png", snapshot_type.file_tag()));
             _ = slice.save(slice_path).map_err(|e| {
                 error!(
                     "Failed to save snapshot for entity {:?} slice {}: {}",
