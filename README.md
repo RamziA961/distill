@@ -81,6 +81,10 @@ Some tests run on a GPU. Without one they print a note and pass; set
 `DISTILL_REQUIRE_GPU=1` to make a missing GPU fail them instead. CI has no GPU, so run them
 locally before opening a pull request that touches GPU code.
 
+The FPS overlay waits for the display's refresh like every frame does. To see what a
+frame really costs, run with `DISTILL_NO_VSYNC=1`, which draws frames as fast as they can
+be drawn.
+
 ## Controls
 
 | Input | Action |

@@ -17,6 +17,10 @@ mod window;
 fn main() {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            present_mode: present_mode(),
+            ..default()
+        }),
         // Closing the window asks about unsaved changes first; see `object`.
         close_when_requested: false,
         ..default()
@@ -54,6 +58,16 @@ fn main() {
     app.add_systems(Update, window::toggle_cursor);
 
     app.run();
+}
+
+/// Frames wait for the display's refresh, unless `DISTILL_NO_VSYNC` is set: then they are
+/// drawn as fast as they can be, so the frame time shows what drawing really costs.
+fn present_mode() -> bevy::window::PresentMode {
+    if std::env::var_os("DISTILL_NO_VSYNC").is_some() {
+        bevy::window::PresentMode::AutoNoVsync
+    } else {
+        bevy::window::PresentMode::AutoVsync
+    }
 }
 
 fn camera_system(mut commands: Commands) {
