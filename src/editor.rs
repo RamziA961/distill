@@ -19,6 +19,7 @@ use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPi
 mod highlight;
 mod panel;
 mod steps;
+mod toolbar;
 
 /// What a new step's script starts as.
 const BLANK_SCRIPT: &str = "\

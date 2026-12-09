@@ -8,7 +8,7 @@ mod raymarch_material;
 mod raymarch_systems;
 
 pub use raymarch::RaymarchRenderTarget;
-pub use raymarch_material::RaymarchMaterialExtension;
+pub use raymarch_material::{PreviewView, RaymarchMaterialExtension, STEP_COUNT_SCALE};
 
 /// The material that draws an SDF by raymarching it.
 pub type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
@@ -20,13 +20,15 @@ impl Plugin for PreviewPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library(app);
         embedded_asset!(app, "shaders/raymarcher.frag.wesl");
-        app.add_plugins(MaterialPlugin::<RaymarchMaterial>::default());
+        app.add_plugins(MaterialPlugin::<RaymarchMaterial>::default())
+            .init_resource::<PreviewView>();
 
         app.add_systems(
             Update,
             (
                 raymarch_systems::spawn_raymarch_render_targets,
                 raymarch_systems::update_raymarch_textures,
+                raymarch_systems::update_raymarch_view.run_if(resource_changed::<PreviewView>),
             ),
         );
         app.add_systems(

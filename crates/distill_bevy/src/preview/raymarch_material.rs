@@ -27,6 +27,34 @@ pub struct RaymarchMaterialExtension {
 
     #[uniform(104)]
     pub world_from_local: Mat4,
+
+    /// What the raymarcher draws: a [`PreviewView`] as the shader numbers it.
+    #[uniform(105)]
+    pub view: u32,
+}
+
+/// What the raymarched preview shows. One setting for every preview.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewView {
+    /// The surface, lit like the mesh.
+    #[default]
+    Shaded,
+    /// Every ray through the grid, coloured by how many times it sampled the field: blue for
+    /// none, through green, to red at [`STEP_COUNT_SCALE`] or more. Misses are drawn too.
+    StepCount,
+}
+
+/// Samples of the field at which the step-count view is fully red.
+pub const STEP_COUNT_SCALE: u32 = 128;
+
+impl PreviewView {
+    /// The number the shader knows the view by.
+    pub(crate) fn shader_value(self) -> u32 {
+        match self {
+            Self::Shaded => 0,
+            Self::StepCount => 1,
+        }
+    }
 }
 
 impl MaterialExtension for RaymarchMaterialExtension {

@@ -1,6 +1,6 @@
 use crate::{
     gpu_types::GpuSdfGrid,
-    preview::{RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget},
+    preview::{PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget},
     sdf::SdfData,
 };
 use bevy::{
@@ -20,6 +20,7 @@ pub(super) fn spawn_raymarch_render_targets(
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     sdfs: Query<(Entity, &SdfData)>,
     existing_targets: Query<&RaymarchRenderTarget>,
+    view: Res<PreviewView>,
 ) {
     for (entity, sdf) in sdfs.iter() {
         if !sdf.is_computed() {
@@ -60,6 +61,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     grid: GpuSdfGrid::from(sdf.grid),
                     local_from_world: world_from_local.inverse(),
                     world_from_local,
+                    view: view.shader_value(),
                 },
             })),
             transform,
@@ -103,6 +105,24 @@ pub(super) fn update_raymarch_textures(
             && let Some(mut material) = materials.get_mut(material_handle)
         {
             material.extension.sdf_texture = sdf.preview.clone();
+        }
+    }
+}
+
+/// Shows every preview the way [`PreviewView`] now says.
+pub(super) fn update_raymarch_view(
+    view: Res<PreviewView>,
+    mut materials: ResMut<Assets<RaymarchMaterial>>,
+    targets: Query<&MeshMaterial3d<RaymarchMaterial>, With<RaymarchRenderTarget>>,
+) {
+    let value = view.shader_value();
+    for handle in targets.iter() {
+        if materials
+            .get(handle)
+            .is_some_and(|material| material.extension.view != value)
+            && let Some(mut material) = materials.get_mut(handle)
+        {
+            material.extension.view = value;
         }
     }
 }
