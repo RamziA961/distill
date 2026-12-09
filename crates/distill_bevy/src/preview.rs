@@ -6,9 +6,14 @@ use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 mod raymarch;
 mod raymarch_material;
 mod raymarch_systems;
+mod section_plane;
 
 pub use raymarch::RaymarchRenderTarget;
-pub use raymarch_material::{PreviewView, RaymarchMaterialExtension, STEP_COUNT_SCALE};
+pub use raymarch_material::{
+    PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR,
+    SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView,
+};
+pub use section_plane::{SectionPlane, SectionPlaneMaterial};
 
 /// The material that draws an SDF by raymarching it.
 pub type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
@@ -20,34 +25,74 @@ impl Plugin for PreviewPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library(app);
         embedded_asset!(app, "shaders/raymarcher.frag.wesl");
-        app.add_plugins(MaterialPlugin::<RaymarchMaterial>::default())
-            .init_resource::<PreviewView>();
+        embedded_asset!(app, "shaders/section_plane.frag.wesl");
+        app.add_plugins((
+            MaterialPlugin::<RaymarchMaterial>::default(),
+            MaterialPlugin::<SectionPlaneMaterial>::default(),
+        ))
+        .init_resource::<PreviewView>()
+        .init_resource::<SectionView>();
 
         app.add_systems(
             Update,
             (
-                raymarch_systems::spawn_raymarch_render_targets,
+                // The plane is spawned in the same frame as its preview, so it sees the
+                // preview's first move into place.
+                (
+                    raymarch_systems::spawn_raymarch_render_targets,
+                    section_plane::spawn_section_planes,
+                )
+                    .chain(),
                 raymarch_systems::update_raymarch_textures,
-                raymarch_systems::update_raymarch_view.run_if(resource_changed::<PreviewView>),
+                section_plane::update_section_plane_textures,
+                raymarch_systems::update_raymarch_settings.run_if(
+                    |view: Res<PreviewView>, section: Res<SectionView>| {
+                        view.is_changed() || section.is_changed()
+                    },
+                ),
+                section_plane::update_section_planes.run_if(resource_changed::<SectionView>),
             ),
         );
         app.add_systems(
             PostUpdate,
-            raymarch_systems::update_raymarch_transforms.after(TransformSystems::Propagate),
+            (
+                raymarch_systems::update_raymarch_transforms,
+                section_plane::update_section_plane_transforms,
+            )
+                .after(TransformSystems::Propagate),
         );
     }
 }
 
-/// Keeps distill_gpu's shared WESL modules loaded, so `import distill::...` resolves in
-/// the raymarcher and in any other shader the app loads.
+/// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
+/// name and source.
+const RAYMARCH_MODULES: [(&str, &str); 4] = [
+    ("field", include_str!("shaders/raymarch/field.wesl")),
+    ("march", include_str!("shaders/raymarch/march.wesl")),
+    ("section", include_str!("shaders/raymarch/section.wesl")),
+    ("views", include_str!("shaders/raymarch/views.wesl")),
+];
+
+/// Keeps distill_gpu's shared WESL modules and the raymarcher's own modules loaded, so
+/// `import distill::...` resolves in the raymarcher and in any other shader the app loads,
+/// and `import distill_bevy::raymarch::...` in the raymarcher.
 #[derive(Resource)]
 struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
 
 fn load_shader_library(app: &mut App) {
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
-    let handles = distill_gpu::shaders::LIBRARY
+    let library = distill_gpu::shaders::LIBRARY
         .iter()
-        .map(|file| shaders.add(Shader::from_wesl(file.source, file.embedded_path())))
+        .map(|file| Shader::from_wesl(file.source, file.embedded_path()));
+    let raymarch = RAYMARCH_MODULES.iter().map(|(name, source)| {
+        Shader::from_wesl(
+            *source,
+            format!("embedded://distill_bevy/raymarch/{name}.wesl"),
+        )
+    });
+    let handles = library
+        .chain(raymarch)
+        .map(|shader| shaders.add(shader))
         .collect();
     app.insert_resource(ShaderLibrary(handles));
 }

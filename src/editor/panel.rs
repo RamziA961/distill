@@ -12,13 +12,13 @@ use bevy_egui::{
 };
 use distill_bevy::{
     Pipeline, PipelineStatus, PipelineStep, PreviewView, ScriptSource, Scripts, SdfPipeline,
-    StepError,
+    SectionView, StepError,
 };
 
 use super::{
     Editor, OpenScript, highlight, new_step, step_name,
     steps::{StepEdit, StepList},
-    toolbar::draw_toolbar,
+    toolbar::{draw_legends, draw_toolbar},
 };
 use crate::{
     camera::marker::CameraMarkerPrimary,
@@ -67,6 +67,7 @@ pub(super) fn draw_panel(
     time: Res<Time<Real>>,
     mut files: MessageWriter<FileRequest>,
     mut view: ResMut<PreviewView>,
+    mut section: ResMut<SectionView>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let (window, cursor) = *window;
@@ -196,7 +197,8 @@ pub(super) fn draw_panel(
         Some((_, width)) => view_rect.max.x -= width,
         None => {}
     }
-    draw_toolbar(&ctx, view_rect, captured, &mut view);
+    draw_toolbar(&ctx, view_rect, captured, &mut view, &mut section);
+    draw_legends(&ctx, view_rect, *view, &section);
 
     let target = targets.iter_mut().next().map(|(target, _)| target);
     apply(&mut editor, actions, &mut sources, &mut pipelines, target);

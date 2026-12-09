@@ -1,0 +1,87 @@
+// Sphere tracing the field along a ray: where it first crosses the surface, and how many
+// samples of the field it took to find out.
+
+import distill_bevy::raymarch::field::{grid, sdf};
+
+// Each step goes this share of the field's value. Between voxels the trilinear field can
+// overstate the distance, so stepping all of it could cross a thin feature unseen.
+const STEP_SCALE: f32 = 0.9;
+// The smallest step, in voxels, so the march cannot stall near the surface.
+const MIN_STEP_VOXELS: f32 = 0.25;
+// Steps of the search for the zero crossing once the march has stepped inside.
+const REFINE_STEPS: u32 = 8u;
+// Upper bound on steps; at the smallest step this crosses a 256-voxel diagonal.
+const MAX_STEPS: u32 = 2048u;
+
+// Where a ray met the surface, as a distance along it, or a negative value if it did not;
+// and how many times it sampled the field to find out.
+struct Trace {
+    t: f32,
+    samples: u32,
+}
+
+// Distance along the ray to where the field crosses zero, or a negative value if it does
+// not before `t_end`, where the ray leaves the grid. A feature thinner than about a voxel
+// may leave the field above zero all the way through, and is not drawn: the grid is too
+// coarse to hold it, which is for its resolution to fix, not the march.
+fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Trace {
+    let min_step = grid.voxel_size * MIN_STEP_VOXELS;
+
+    var d_outside = sdf(origin);
+    var samples = 1u;
+    if (d_outside < 0.0) {
+        // The ray starts inside the solid. Like a mesh, it is not drawn from inside.
+        return Trace(-1.0, samples);
+    }
+    var t_outside = 0.0; // the last t known to be outside the surface
+    for (var i = 0u; i < MAX_STEPS && t_outside < t_end; i++) {
+        let t = min(t_outside + max(d_outside * STEP_SCALE, min_step), t_end);
+        let d = sdf(origin + dir * t);
+        samples += 1u;
+        if (d < 0.0) {
+            let hit = zero_crossing(origin, dir, t_outside, d_outside, t, d);
+            return Trace(hit, samples + REFINE_STEPS);
+        }
+        t_outside = t;
+        d_outside = d;
+    }
+    return Trace(-1.0, samples);
+}
+
+// Where the field crosses zero between `lo`, outside, and `hi`, inside: regula falsi,
+// halving the value kept at an end that stays put twice (the Illinois rule) so neither end
+// stalls.
+fn zero_crossing(
+    origin: vec3<f32>,
+    dir: vec3<f32>,
+    lo_start: f32,
+    d_lo_start: f32,
+    hi_start: f32,
+    d_hi_start: f32,
+) -> f32 {
+    var lo = lo_start;
+    var d_lo = d_lo_start;
+    var hi = hi_start;
+    var d_hi = d_hi_start;
+    var last_side = 0;
+    for (var j = 0u; j < REFINE_STEPS; j++) {
+        let t = lo + (hi - lo) * d_lo / (d_lo - d_hi);
+        let d = sdf(origin + dir * t);
+        if (d < 0.0) {
+            hi = t;
+            d_hi = d;
+            if (last_side < 0) {
+                d_lo *= 0.5;
+            }
+            last_side = -1;
+        } else {
+            lo = t;
+            d_lo = d;
+            if (last_side > 0) {
+                d_hi *= 0.5;
+            }
+            last_side = 1;
+        }
+    }
+    return lo + (hi - lo) * d_lo / (d_lo - d_hi);
+}

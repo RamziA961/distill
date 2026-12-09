@@ -6,21 +6,14 @@
 //! depth with cubes just in front of and behind the surface, and its shading against the
 //! reference.
 
-use std::sync::{Arc, Mutex};
-
 use bevy::{
-    asset::RenderAssetUsages,
     camera::{RenderTarget, visibility::RenderLayers},
     core_pipeline::tonemapping::Tonemapping,
     math::Affine3A,
     prelude::*,
-    render::{
-        render_resource::TextureFormat,
-        view::screenshot::{Screenshot, ScreenshotCaptured},
-    },
 };
 
-use super::{has_gpu, headless_app, spawn_sphere, update_until};
+use super::{Slot, capture, has_gpu, headless_app, new_image, spawn_sphere, update_until};
 use distill_bevy::{
     BvhTargetMarker, PreviewView, RaymarchMaterial, RaymarchRenderTarget, STEP_COUNT_SCALE,
     SdfData, VoxelizeTargetMarker,
@@ -187,8 +180,8 @@ fn render(setup: &Setup) -> Rendered {
     let view = View::new(setup, &raymarched_object);
     let reference_view = View::new(setup, &reference_object);
 
-    let raymarched = new_image(world);
-    let reference = new_image(world);
+    let raymarched = new_image(world, IMAGE_SIZE);
+    let reference = new_image(world, IMAGE_SIZE);
     world.spawn((
         view.spawn_camera(setup, &raymarched),
         RenderLayers::layer(0),
@@ -270,25 +263,6 @@ fn render(setup: &Setup) -> Rendered {
         raymarched,
         reference,
     }
-}
-
-fn new_image(world: &mut World) -> Handle<Image> {
-    let mut image =
-        Image::new_target_texture(IMAGE_SIZE, IMAGE_SIZE, TextureFormat::Rgba8UnormSrgb, None);
-    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    world.resource_mut::<Assets<Image>>().add(image)
-}
-
-type Slot = Arc<Mutex<Option<Image>>>;
-
-/// Asks for a copy of `image` once this frame is drawn, delivered into `slot`.
-fn capture(world: &mut World, image: &Handle<Image>, slot: &Slot) {
-    let slot = slot.clone();
-    world
-        .spawn(Screenshot::image(image.clone()))
-        .observe(move |event: On<ScreenshotCaptured>| {
-            *slot.lock().unwrap() = Some(event.image.clone());
-        });
 }
 
 fn color(image: &Image, (x, y): (u32, u32)) -> Srgba {
@@ -488,7 +462,7 @@ fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset
     };
     let object = *world.get::<Transform>(target.unwrap()).unwrap();
     let view = View::new(&setup, &object);
-    let image = new_image(world);
+    let image = new_image(world, IMAGE_SIZE);
     world.spawn(view.spawn_camera(&setup, &image));
 
     // The first frames may not have the material ready. Take the first frame that shows

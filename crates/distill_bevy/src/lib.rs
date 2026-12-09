@@ -26,7 +26,8 @@ pub use pipeline::{
 };
 pub use preview::{
     PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
-    STEP_COUNT_SCALE,
+    SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE,
+    SectionAxis, SectionPlane, SectionPlaneMaterial, SectionView,
 };
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,

@@ -1,6 +1,9 @@
 use crate::{
     gpu_types::GpuSdfGrid,
-    preview::{PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget},
+    preview::{
+        PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
+        SectionView, raymarch_material::GpuSection,
+    },
     sdf::SdfData,
 };
 use bevy::{
@@ -21,6 +24,7 @@ pub(super) fn spawn_raymarch_render_targets(
     sdfs: Query<(Entity, &SdfData)>,
     existing_targets: Query<&RaymarchRenderTarget>,
     view: Res<PreviewView>,
+    section: Res<SectionView>,
 ) {
     for (entity, sdf) in sdfs.iter() {
         if !sdf.is_computed() {
@@ -62,6 +66,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     local_from_world: world_from_local.inverse(),
                     world_from_local,
                     view: view.shader_value(),
+                    section: GpuSection::from(*section),
                 },
             })),
             transform,
@@ -109,20 +114,19 @@ pub(super) fn update_raymarch_textures(
     }
 }
 
-/// Shows every preview the way [`PreviewView`] now says.
-pub(super) fn update_raymarch_view(
+/// Shows every preview the way [`PreviewView`] and [`SectionView`] now say.
+pub(super) fn update_raymarch_settings(
     view: Res<PreviewView>,
+    section: Res<SectionView>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     targets: Query<&MeshMaterial3d<RaymarchMaterial>, With<RaymarchRenderTarget>>,
 ) {
-    let value = view.shader_value();
+    let view = view.shader_value();
+    let section = GpuSection::from(*section);
     for handle in targets.iter() {
-        if materials
-            .get(handle)
-            .is_some_and(|material| material.extension.view != value)
-            && let Some(mut material) = materials.get_mut(handle)
-        {
-            material.extension.view = value;
+        if let Some(mut material) = materials.get_mut(handle) {
+            material.extension.view = view;
+            material.extension.section = section;
         }
     }
 }
