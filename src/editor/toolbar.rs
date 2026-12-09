@@ -37,12 +37,10 @@ fn icon(view: PreviewView) -> egui::RichText {
 }
 
 /// Draws the toolbar centred over `view`, the part of the window the 3D view covers, and
-/// switches `preview` when a mode is picked and `section` when it is changed. Greyed out
-/// while the cursor flies the camera.
+/// switches `preview` when a mode is picked and `section` when it is changed.
 pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
-    disabled: bool,
     preview: &mut ResMut<PreviewView>,
     section: &mut ResMut<SectionView>,
 ) {
@@ -53,9 +51,6 @@ pub(super) fn draw_toolbar(
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
         .show(ctx, |ui| {
             egui::Frame::window(ui.style()).show(ui, |ui| {
-                if disabled {
-                    ui.disable();
-                }
                 ui.horizontal(|ui| {
                     // Icons only: the closed dropdown and each mode name themselves in
                     // tooltips.

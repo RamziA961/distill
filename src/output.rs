@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
+use bevy_egui::input::egui_wants_any_keyboard_input;
 
 mod export;
 mod snapshot;
@@ -21,7 +22,9 @@ impl Plugin for OutputPlugin {
                 snapshot::snapshotter,
                 snapshot::cycle_snapshot_type,
                 export::export_meshes,
-            ),
+            )
+                // Typing in the editor presses none of these keys.
+                .run_if(not(egui_wants_any_keyboard_input)),
         );
     }
 }

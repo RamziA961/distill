@@ -1,11 +1,7 @@
 //! Draws the pipeline window, with the object's file buttons, and the script panel, and
 //! applies what is done in them.
 
-use bevy::{
-    camera::Viewport,
-    prelude::*,
-    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
-};
+use bevy::{camera::Viewport, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
     EguiContexts,
     egui::{self, LayerId, UiBuilder},
@@ -62,7 +58,7 @@ pub(super) fn draw_panel(
     asset_server: Res<AssetServer>,
     mut targets: Query<(&mut SdfPipeline, Option<&PipelineStatus>)>,
     mut pipelines: ResMut<Assets<Pipeline>>,
-    window: Single<(&Window, &CursorOptions), With<PrimaryWindow>>,
+    window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
     mut files: MessageWriter<FileRequest>,
@@ -70,16 +66,8 @@ pub(super) fn draw_panel(
     mut section: ResMut<SectionView>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
-    let (window, cursor) = *window;
-    // With the cursor captured the mouse turns the camera, so the editor takes no input.
-    let captured = cursor.grab_mode == CursorGrabMode::Locked;
-    if captured && let Some(focused) = ctx.memory(|memory| memory.focused()) {
-        ctx.memory_mut(|memory| memory.surrender_focus(focused));
-    }
-    if !captured {
-        for command in shortcuts(&ctx) {
-            files.write(FileRequest::new(command));
-        }
+    for command in shortcuts(&ctx) {
+        files.write(FileRequest::new(command));
     }
 
     let target = targets.iter().next();
@@ -103,9 +91,6 @@ pub(super) fn draw_panel(
         pipeline_window = pipeline_window.current_pos(pipeline_pos);
     }
     pipeline_window.show(&ctx, |ui| {
-        if captured {
-            ui.disable();
-        }
         file_buttons(ui, target.is_some(), &mut files);
         let Some((target, status)) = target else {
             ui.label("Import a mesh or open an object to begin.");
@@ -129,10 +114,6 @@ pub(super) fn draw_panel(
     });
 
     let contents = |ui: &mut egui::Ui| {
-        if captured {
-            ui.disable();
-            ui.label("Shift + L releases the cursor to edit.");
-        }
         let status = target.and_then(|(_, status)| status);
         let selected = editor.selected;
         let Some(step) = pipeline.and_then(|pipeline| pipeline.steps.get(selected)) else {
@@ -197,12 +178,12 @@ pub(super) fn draw_panel(
         Some((_, width)) => view_rect.max.x -= width,
         None => {}
     }
-    draw_toolbar(&ctx, view_rect, captured, &mut view, &mut section);
+    draw_toolbar(&ctx, view_rect, &mut view, &mut section);
     draw_legends(&ctx, view_rect, *view, &section);
 
     let target = targets.iter_mut().next().map(|(target, _)| target);
     apply(&mut editor, actions, &mut sources, &mut pipelines, target);
-    fit_camera(&mut camera, window, covered);
+    fit_camera(&mut camera, &window, covered);
     Ok(())
 }
 
