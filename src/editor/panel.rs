@@ -18,7 +18,7 @@ use distill_bevy::{
 use super::{
     Editor, OpenScript, highlight, new_step, step_name,
     steps::{StepEdit, StepList},
-    toolbar::draw_toolbar,
+    toolbar::{draw_legends, draw_toolbar},
 };
 use crate::{
     camera::marker::CameraMarkerPrimary,
@@ -198,6 +198,7 @@ pub(super) fn draw_panel(
         None => {}
     }
     draw_toolbar(&ctx, view_rect, captured, &mut view, &mut section);
+    draw_legends(&ctx, view_rect, *view, &section);
 
     let target = targets.iter_mut().next().map(|(target, _)| target);
     apply(&mut editor, actions, &mut sources, &mut pipelines, target);

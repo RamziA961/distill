@@ -10,8 +10,8 @@ mod section_plane;
 
 pub use raymarch::RaymarchRenderTarget;
 pub use raymarch_material::{
-    PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS, STEP_COUNT_SCALE, SectionAxis,
-    SectionView,
+    PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR,
+    SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView,
 };
 pub use section_plane::{SectionPlane, SectionPlaneMaterial};
 

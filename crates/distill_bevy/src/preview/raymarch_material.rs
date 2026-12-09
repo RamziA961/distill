@@ -109,6 +109,13 @@ impl SectionAxis {
 /// Distance between the lines drawn on the section plane, in voxels.
 pub const SECTION_CONTOUR_VOXELS: u32 = 8;
 
+/// The section plane's colour inside the solid at the surface, in linear light. It darkens
+/// away from the surface.
+pub const SECTION_INSIDE_COLOR: [f32; 3] = [0.10, 0.30, 0.90];
+
+/// The section plane's colour outside the solid at the surface, in linear light.
+pub const SECTION_OUTSIDE_COLOR: [f32; 3] = [0.95, 0.45, 0.10];
+
 /// [`SectionView`] as the raymarcher reads it.
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct GpuSection {

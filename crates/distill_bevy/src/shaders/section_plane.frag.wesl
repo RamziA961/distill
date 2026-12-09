@@ -16,6 +16,7 @@ const SECTION_CONTOUR_VOXELS: f32 = 8.0;
 // How opaque the plane is outside the solid.
 const OUTSIDE_ALPHA: f32 = 0.5;
 
+// Kept in step with `SECTION_INSIDE_COLOR` and `SECTION_OUTSIDE_COLOR` in Rust.
 const INSIDE_COLOR: vec3<f32> = vec3<f32>(0.10, 0.30, 0.90);
 const OUTSIDE_COLOR: vec3<f32> = vec3<f32>(0.95, 0.45, 0.10);
 
