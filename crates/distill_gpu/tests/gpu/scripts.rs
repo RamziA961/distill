@@ -339,3 +339,33 @@ fn bad_values_are_refused() {
         );
     }
 }
+
+/// Building a script pops an error scope while Bevy may have pushed one since, on another
+/// thread, as it does while compiling a pipeline on a task thread. That is sound only if
+/// wgpu keeps a stack of scopes per thread, which takes its "std" feature: with one stack
+/// for every thread, the first scope here is no longer on top when it is popped, and wgpu
+/// panics.
+#[test]
+fn error_scopes_on_different_threads_are_apart() {
+    let Some((device, _queue)) = gpu() else {
+        return;
+    };
+    let pushed = std::sync::Barrier::new(2);
+    let popped = std::sync::Barrier::new(2);
+    std::thread::scope(|threads| {
+        let ours = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        threads.spawn(|| {
+            let theirs = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            pushed.wait();
+            popped.wait();
+            assert!(futures_lite::future::block_on(theirs.pop()).is_none());
+        });
+        pushed.wait();
+        // Let the other thread go on even if this pop panics, so the test fails, not hangs.
+        let ours = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            futures_lite::future::block_on(ours.pop())
+        }));
+        popped.wait();
+        assert!(ours.expect("popping a scope panicked").is_none());
+    });
+}
