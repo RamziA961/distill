@@ -12,7 +12,7 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.20. A Cargo workspace of four crates:
+Bevy 0.20. A Cargo workspace of five crates:
 
 - `distill`: the Bevy app. Window, orbit camera, the scene, writing SDFs out as meshes
   and PNG slices, the open object (a mesh and its pipeline, opened from and saved to one
@@ -38,6 +38,10 @@ Bevy 0.20. A Cargo workspace of four crates:
   `PipelineStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
   the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
   adds them all.
+- `crates/distill_mcp`: an MCP server over stdio for driving the running app from an MCP
+  client. It holds no state: each tool (`status`, `screenshot`, `command`, `camera`) is a
+  call to the control server, over a few lines of HTTP client, and screenshots come back
+  as images. Its only dependency is `serde_json`; `.mcp.json` registers it.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf` and
@@ -284,3 +288,4 @@ tested on CPU in CI.
 | 2026-12-09 | One keymap, `keymap::KEYMAP`, lists every action with its name and keys, and keys and buttons both send an `Action` message, which the object, output and camera read. App actions hold Ctrl and go through egui's shortcuts: open, save and save as as before, export mesh on Ctrl+E and export slices on Ctrl+Shift+E instead of E and C. View keys are single keys read from Bevy, as egui does not tell the numpad from the number row, and act only over the 3D view while no text field has the keyboard: F frames everything shown and Numpad 1, 3 and 7 turn the camera to the front (from -X), side (from +Z) and top. ? shows a list of the controls, built from the table, with the mouse's. The pipeline window gains Export mesh and Export slices buttons and a picker for what the slices show, which replaces Shift+C; the toolbar gains a camera menu and a ? button; tooltips name each action's keys. |
 | 2026-12-09 | Added a control server, behind the `remote` feature (off by default, `mise run run-remote`): Bevy's remote protocol on localhost:15702, with distill's own methods beside Bevy's. `distill/screenshot` writes the window to a PNG, through a file renamed into place so a reader never sees half of it; `distill/action` sends any keymap `Action` by name; `distill/camera` moves the orbit camera and returns where it is; `distill/status` returns the open object, whether it is unsaved, its steps with their compile and step errors, and the frame time. `scripts/brp` calls a method from the shell and waits for a screenshot's file. |
 | 2026-12-09 | Added `Command`: everything done to the object as data, carried out in one place, `command::run`, which answers with an `Outcome` or a `CommandError`. Each kind is a system run with its fields as input: open, import and save in the object module, the step edits (add, remove, move, switch, rename, set script, set value, preview) in its new `steps` module, mesh and slice export in the output module, which now return the files they wrote. The pipeline window sends step edits as command messages instead of editing the pipeline itself; export keys and buttons send export commands; a failure is shown as an error. File dialogs and the unsaved-changes question stay with the editor and the object, before a command, and save through the same function as the save command. Moving a step now takes it to any place, the steps between shifting along, and a blank name clears a step's name. The control server's `distill/command` runs any command and answers with its outcome; opening over unsaved changes is refused unless asked to discard them. |
+| 2026-12-09 | Added `crates/distill_mcp`, an MCP server over stdio registered in `.mcp.json`. Its tools are `status`, `screenshot` (an image), `command` and `camera` (with front, side, top and frame-all views); each calls the running app's control server and does nothing itself, so a gap it shows is filled in the app. It depends only on `serde_json`: HTTP to localhost and base64 are written out. |
