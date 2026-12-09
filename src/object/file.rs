@@ -248,6 +248,26 @@ mod tests {
         assert_eq!(steps_of(&pipeline, &sources).unwrap(), steps);
     }
 
+    /// Example objects must keep opening as the format and the scripts' library change.
+    #[test]
+    fn the_example_objects_open() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/objects");
+        let mut opened = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let object =
+                ObjectFile::read(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            object.mesh.to_mesh().unwrap();
+            for step in &object.steps {
+                distill_gpu::Script::compile(&step.script)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+            opened += 1;
+        }
+        assert!(opened > 0, "no example objects in {dir}");
+    }
+
     #[test]
     fn every_step_gets_a_script_of_its_own() {
         let mut sources = Assets::<ScriptSource>::default();

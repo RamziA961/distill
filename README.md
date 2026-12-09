@@ -12,6 +12,9 @@ architecture.
 
 - [mise](https://mise.jdx.dev) for the pinned Rust toolchain and dev tasks. Without mise, use
   the Rust version named in `mise.toml` with rustup.
+- [Git LFS](https://git-lfs.com), which stores the example meshes and objects. Install it,
+  run `git lfs install` once, and clone as usual; in a clone made without it, run
+  `git lfs pull`.
 - A GPU with Vulkan, Metal or DirectX 12 support.
 - On Linux, Bevy's system libraries. On Debian or Ubuntu:
 
@@ -32,7 +35,8 @@ mise run run       # build and run with developer overlays
 The app works on one object at a time: a mesh and the pipeline run on its SDF. It starts
 with nothing open: import a mesh, such as the examples in `assets/models`, or open an object
 with the buttons at the top of the Pipeline window. A file named on the command line, an
-object or an OBJ mesh, opens at startup: `mise run run -- assets/models/cow.obj`.
+object or an OBJ mesh, opens at startup: `mise run run -- assets/models/cow.obj`. `assets/objects/cow.distill.ron` is an example
+object: the cow with two steps, grow and ripple.
 
 A pipeline is a list of steps, each a script, run in order: each step reads what
 the one before wrote. A script is a WESL function `fn sdf(p: vec3<f32>, d: f32) -> f32`

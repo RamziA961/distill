@@ -1,0 +1,7 @@
+# Meshes and object files are stored in Git LFS. Object files hold a mesh, so they grow
+# with it; they stay RON text, readable once checked out, but show no line diffs.
+*.obj filter=lfs diff=lfs merge=lfs -text
+*.stl filter=lfs diff=lfs merge=lfs -text
+*.glb filter=lfs diff=lfs merge=lfs -text
+*.gltf filter=lfs diff=lfs merge=lfs -text
+*.distill.ron filter=lfs diff=lfs merge=lfs -text
