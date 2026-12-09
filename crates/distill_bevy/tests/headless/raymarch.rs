@@ -170,16 +170,16 @@ fn render(setup: &Setup) -> Rendered {
     let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let world = app.world_mut();
 
-    // Turn and stretch the raymarched sphere where the app put it, and the mesh likewise at
-    // the origin. Each camera sees only its own sphere.
-    let mut transform = world.get_mut::<Transform>(target).unwrap();
-    transform.rotation = setup.rotation;
-    transform.scale = setup.scale;
-    let raymarched_object = *transform;
+    // Turn and stretch the mesh at the origin, as the app places a model. The raymarched
+    // sphere is its child, beside it, so it turns and stretches with it: its place in the
+    // world is the mesh's transform applied to its own. Each camera sees only its own sphere.
     let reference_object = Transform {
-        translation: Vec3::ZERO,
-        ..raymarched_object
+        rotation: setup.rotation,
+        scale: setup.scale,
+        ..default()
     };
+    let raymarched_object =
+        reference_object.mul_transform(*world.get::<Transform>(target).unwrap());
     let view = View::new(setup, &raymarched_object);
     let reference_view = View::new(setup, &reference_object);
 
@@ -521,4 +521,48 @@ fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset
     }
     assert!(holes.is_empty(), "holes in the slab at {holes:?}");
     assert!(extra.is_empty(), "drawn past the slab's faces at {extra:?}");
+}
+
+/// The raymarcher only sees the field inside its proxy box, so the box must cover the grid
+/// wherever the mesh sits, not just around the mesh's origin.
+#[test]
+fn the_proxy_box_covers_the_grid_of_a_mesh_away_from_its_origin() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let sphere = spawn_sphere(&mut app, Vec3::new(0.5, 2.0, -1.0), RADIUS);
+
+    let mut mesh = None;
+    update_until(&mut app, "the raymarch target", |world| {
+        let mut targets = world.query::<(&RaymarchRenderTarget, &Mesh3d)>();
+        mesh = targets
+            .iter(world)
+            .find(|(t, _)| t.source_entity == sphere)
+            .map(|(_, mesh)| mesh.0.clone());
+        mesh.is_some()
+    });
+    let world = app.world();
+    let grid = world.get::<SdfData>(sphere).unwrap().grid.bounds();
+    let mesh = world
+        .resource::<Assets<Mesh>>()
+        .get(&mesh.unwrap())
+        .unwrap();
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .and_then(|positions| positions.as_float3())
+        .unwrap();
+    let (min, max) = positions
+        .iter()
+        .map(|&p| Vec3::from(p))
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), p| {
+            (min.min(p), max.max(p))
+        });
+    let tolerance = 1e-4 * grid.extent().max_element();
+    assert!(
+        min.abs_diff_eq(grid.min, tolerance) && max.abs_diff_eq(grid.max, tolerance),
+        "the box spans {min}..{max}, the grid {}..{}",
+        grid.min,
+        grid.max
+    );
 }

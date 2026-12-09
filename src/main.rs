@@ -4,19 +4,23 @@ use crate::{
     },
     output::OutputPlugin,
 };
-use bevy::{pbr::wireframe::Wireframe, prelude::*};
-use bevy_obj::ObjPlugin;
-use distill_bevy::{BvhTargetMarker, DistillPlugins, Pipeline, SdfPipeline, VoxelizeTargetMarker};
+use bevy::prelude::*;
+use distill_bevy::DistillPlugins;
 
 mod camera;
 mod editor;
+mod object;
 mod output;
 pub(crate) mod utils;
 mod window;
 
 fn main() {
     let mut app = App::new();
-    app.add_plugins((DefaultPlugins, ObjPlugin));
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        // Closing the window asks about unsaved changes first; see `object`.
+        close_when_requested: false,
+        ..default()
+    }));
 
     #[cfg(feature = "distill-dev")]
     {
@@ -36,15 +40,18 @@ fn main() {
     app.add_plugins(CameraPlugin::<CameraMarkerPrimary> {
         configuration: CameraConfiguration::<CameraMarkerPrimary>::default(),
     });
-    app.add_plugins((DistillPlugins, OutputPlugin, editor::EditorPlugin));
+    app.add_plugins((
+        DistillPlugins,
+        OutputPlugin,
+        editor::EditorPlugin,
+        object::ObjectPlugin,
+    ));
 
     app.add_systems(Startup, (camera_system, light_system));
 
     // window and cursor controls
     app.add_systems(Startup, (window::grab_cursor, window::hide_cursor));
     app.add_systems(Update, window::toggle_cursor);
-
-    app.add_systems(PostStartup, spawn_target_mesh_obj);
 
     app.run();
 }
@@ -71,31 +78,4 @@ fn light_system(mut commands: Commands) {
 #[cfg(feature = "distill-dev")]
 fn debug_gyzmos(mut gizmos: Gizmos) {
     gizmos.axes(Transform::IDENTITY, 3.0);
-}
-
-fn spawn_target_mesh_obj(
-    mut commands: Commands,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut pipelines: ResMut<Assets<Pipeline>>,
-    asset_server: Res<AssetServer>,
-) {
-    let mesh_handle = asset_server.load::<Mesh>("models/cow.obj");
-
-    commands.spawn((
-        VoxelizeTargetMarker,
-        // Built up in the editor, from no steps.
-        SdfPipeline::new(pipelines.add(Pipeline::default())),
-        BvhTargetMarker,
-        Wireframe,
-        Mesh3d(mesh_handle),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
-            ..default()
-        })),
-        Transform::from_matrix(Mat4::from_scale_rotation_translation(
-            Vec3::splat(1.0),
-            Quat::IDENTITY,
-            Vec3::new(0.0, 0.0, -3.0),
-        )),
-    ));
 }
