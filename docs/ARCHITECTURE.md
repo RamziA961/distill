@@ -139,7 +139,7 @@ flowchart TD
     end
 
     subgraph output_plugin["OutputPlugin (app)"]
-        snap["snapshotter<br/>PNG slices to temp/, C key"]
+        snap["snapshotter<br/>PNG slices to a new temp/snapshot-NNN, C key"]
         export["export_meshes<br/>E key"]
     end
 
@@ -166,7 +166,7 @@ flowchart TD
     export --> readback
     export --> nets
     nets --> writers
-    writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
+    writers -->|"one OBJ and one STL per entity in a new temp/export-NNN"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
     spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
@@ -237,3 +237,4 @@ tested on CPU in CI.
 | 2026-12-09 | Grids are 256 voxels a side by default instead of 128, set by the new `VoxelResolution` resource; the headless tests keep 128. At 128 the example cow's ears are about a voxel thick, and a field sampled at voxel centres can stay above zero all the way through such a part, so a march that draws only zero crossings breaks them up. Drawing a ray's closest approach as a hit was tried and rejected: it hid the break-up at 128 but added a dark fringe at 256, as it thickens every silhouette, so it fixed the march for one resolution rather than the field. Thin parts are left to the field's resolution, a stopgap until it is chosen per mesh. A texture is now 64 MB, and every pipeline step keeps one. |
 | 2026-12-09 | Objects are files. The app opens one object at a time from a `.distill.ron` file, or imports an OBJ mesh as a new object with an empty pipeline, and saves it through native file dialogs (`rfd`), from buttons atop the pipeline window or Ctrl+O, Ctrl+S and Ctrl+Shift+S. One RON text file holds the source mesh, the steps and each script's whole source, so an object opens anywhere with nothing else; strings are unescaped so it reads and diffs line by line, and a format version guards later changes. Scripts and pipelines are saved only inside objects: there are no script or pipeline files to save on their own, and `.pipeline.ron` files are read-only examples. The window title marks unsaved changes, and opening, importing or closing the window with unsaved changes asks first. The app starts with nothing open, or on the file named on the command line; the example meshes stay in `assets/models` to import. New steps are named after the ones already there, so names stay unique in an opened object. The raymarched preview becomes a child of its mesh, a grid's width beside it, instead of a separate entity at a fixed (0, 0, 6): replacing the model no longer leaves the old preview behind, and the preview follows the mesh's transform. Each model is scaled on screen to 2 units along its longest side, so a mesh 0.15 units across (the bunny) and one 1.7 across (the cow) both fill the view; only the transform changes. The preview's proxy box is moved onto its grid: Bevy's `Cuboid` is centred on the origin, so a mesh whose middle is away from its own origin (the bunny's is 0.11 units above it) had the top of its field cut off by the box. |
 | 2026-12-09 | Voxelizing and pipeline runs share one way of doing work for entities in the render world, `render_jobs`, instead of each keeping its own channel, queues, extraction, recording and receiving. Each implements `RenderJob`: its request, a key telling a request from the one replacing it, the job copied into the render world, how it is recorded and what comes back. Behaviour is unchanged; a new kind of GPU work, such as a coarse distance grid for the raymarcher, needs only its own implementation. |
+| 2026-12-09 | Snapshots and exports go to `temp/` in the folder the app runs from, not a path fixed when the app was compiled, and each press writes into a new numbered folder (`temp/snapshot-NNN`, `temp/export-NNN`), so a second snapshot or export no longer overwrites the first. The signed-distance snapshot's comments named negative values outside; negative is inside. Removed code nothing used: three spare camera markers (one misspelt), a camera spawner, the camera configuration's setters, two cursor helpers, and the allowances that hid them. |

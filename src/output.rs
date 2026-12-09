@@ -1,5 +1,8 @@
 //! Writes computed SDFs out of the app: meshes on E, PNG slices on C (Shift+C cycles what
-//! the slices show), both into `temp/`.
+//! the slices show). Each press writes into a new numbered folder in `temp/`, under the
+//! folder the app runs in, so nothing written before is overwritten.
+
+use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 
@@ -23,9 +26,40 @@ impl Plugin for OutputPlugin {
     }
 }
 
-/// The folder snapshots and exports are written to, created if missing.
-fn output_dir() -> std::io::Result<std::path::PathBuf> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("temp");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+/// A new folder for one press's output, such as `temp/snapshot-003`: the first number not
+/// yet taken by `kind`. `temp/` is in the folder the app runs in.
+fn new_output_dir(kind: &str) -> std::io::Result<PathBuf> {
+    new_numbered_dir(Path::new("temp"), kind)
+}
+
+fn new_numbered_dir(parent: &Path, kind: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(parent)?;
+    for number in 1.. {
+        let dir = parent.join(format!("{kind}-{number:03}"));
+        // Creating it, rather than checking first, also claims it.
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("some number is free")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_press_gets_a_folder_of_its_own() {
+        let parent = std::env::temp_dir().join(format!("distill-output-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&parent);
+        let first = new_numbered_dir(&parent, "snapshot").unwrap();
+        let second = new_numbered_dir(&parent, "snapshot").unwrap();
+        let export = new_numbered_dir(&parent, "export").unwrap();
+        assert_eq!(first, parent.join("snapshot-001"));
+        assert_eq!(second, parent.join("snapshot-002"));
+        assert_eq!(export, parent.join("export-001"));
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
 }

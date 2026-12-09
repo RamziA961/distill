@@ -7,10 +7,10 @@ use bevy::{
 use distill_bevy::SdfData;
 use distill_core::{TriangleMesh, surface_nets};
 
-use crate::{output::output_dir, utils::input_utils::is_modifier};
+use crate::{output::new_output_dir, utils::input_utils::is_modifier};
 
-/// On E, meshes every computed SDF and writes it to `temp/` as OBJ and STL, in the source
-/// mesh's local space.
+/// On E, meshes every computed SDF and writes it as OBJ and STL into a new folder in
+/// `temp/`, in the source mesh's local space.
 pub fn export_meshes(
     input: Res<ButtonInput<KeyCode>>,
     sdfs: Query<(Entity, &SdfData)>,
@@ -21,7 +21,7 @@ pub fn export_meshes(
         return;
     }
 
-    let dir = match output_dir() {
+    let dir = match new_output_dir("export") {
         Ok(dir) => dir,
         Err(error) => {
             error!("Cannot create the export folder: {error}");
