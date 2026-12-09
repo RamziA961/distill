@@ -25,7 +25,8 @@ pub use pipeline::{
     StepError,
 };
 pub use preview::{
-    PreviewPlugin, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
+    PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
+    STEP_COUNT_SCALE,
 };
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,

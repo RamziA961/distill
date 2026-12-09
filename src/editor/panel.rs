@@ -11,12 +11,14 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline, StepError,
+    Pipeline, PipelineStatus, PipelineStep, PreviewView, ScriptSource, Scripts, SdfPipeline,
+    StepError,
 };
 
 use super::{
     Editor, OpenScript, highlight, new_step, step_name,
     steps::{StepEdit, StepList},
+    toolbar::draw_toolbar,
 };
 use crate::{
     camera::marker::CameraMarkerPrimary,
@@ -64,6 +66,7 @@ pub(super) fn draw_panel(
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
     mut files: MessageWriter<FileRequest>,
+    mut view: ResMut<PreviewView>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let (window, cursor) = *window;
@@ -185,6 +188,15 @@ pub(super) fn draw_panel(
             None
         }
     };
+
+    // The toolbar is centred over the 3D view, beside a docked panel.
+    let mut view_rect = ctx.viewport_rect();
+    match covered {
+        Some((Placement::Left, width)) => view_rect.min.x += width,
+        Some((_, width)) => view_rect.max.x -= width,
+        None => {}
+    }
+    draw_toolbar(&ctx, view_rect, captured, &mut view);
 
     let target = targets.iter_mut().next().map(|(target, _)| target);
     apply(&mut editor, actions, &mut sources, &mut pipelines, target);

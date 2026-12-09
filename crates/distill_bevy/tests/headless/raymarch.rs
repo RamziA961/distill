@@ -22,7 +22,8 @@ use bevy::{
 
 use super::{has_gpu, headless_app, spawn_sphere, update_until};
 use distill_bevy::{
-    BvhTargetMarker, RaymarchMaterial, RaymarchRenderTarget, SdfData, VoxelizeTargetMarker,
+    BvhTargetMarker, PreviewView, RaymarchMaterial, RaymarchRenderTarget, STEP_COUNT_SCALE,
+    SdfData, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -52,6 +53,7 @@ struct Setup {
     fov: f32,
     rotation: Quat,
     scale: Vec3,
+    view: PreviewView,
 }
 
 impl Default for Setup {
@@ -61,6 +63,7 @@ impl Default for Setup {
             fov: std::f32::consts::FRAC_PI_4,
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
+            view: PreviewView::Shaded,
         }
     }
 }
@@ -150,7 +153,8 @@ struct Rendered {
 fn render(setup: &Setup) -> Rendered {
     let mut app = headless_app();
     app.insert_resource(ClearColor(CLEAR))
-        .insert_resource(GlobalAmbientLight::NONE);
+        .insert_resource(GlobalAmbientLight::NONE)
+        .insert_resource(setup.view);
     let sphere = spawn_sphere(&mut app, Vec3::ZERO, RADIUS);
 
     let mut target = None;
@@ -564,5 +568,54 @@ fn the_proxy_box_covers_the_grid_of_a_mesh_away_from_its_origin() {
         "the box spans {min}..{max}, the grid {}..{}",
         grid.min,
         grid.max
+    );
+}
+
+/// The step-count view draws every ray through the grid, hit or not, coloured by how many
+/// times it sampled the field. Rays that graze the sphere creep along it in small steps,
+/// so they sample more than rays that meet it head on.
+#[test]
+fn the_step_count_view_shows_where_rays_work_hardest() {
+    if !has_gpu() {
+        return;
+    }
+    let rendered = render(&Setup {
+        view: PreviewView::StepCount,
+        ..default()
+    });
+    let view = &rendered.view;
+    let voxel = rendered.voxel;
+    // The ramp's red minus blue rises steadily from -1 to 1 with the count.
+    let samples = |(x, y): (u32, u32)| {
+        let c = rendered.raymarched.get_color_at(x, y).unwrap().to_linear();
+        (c.red - c.blue + 1.0) / 2.0 * STEP_COUNT_SCALE as f32
+    };
+    let mean = |pixels: &[(u32, u32)]| {
+        pixels.iter().map(|&p| samples(p)).sum::<f32>() / pixels.len() as f32
+    };
+    let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
+
+    let misses: Vec<_> = away_from_probes()
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 4.0 * voxel)
+        .filter(|&p| is_drawn(&rendered.raymarched, p))
+        .collect();
+    assert!(!misses.is_empty(), "no ray that misses the sphere is drawn");
+
+    let grazing: Vec<_> = away_from_probes()
+        .filter(|&(x, y)| {
+            let miss = view.miss_distance(x, y);
+            miss > RADIUS + voxel && miss < RADIUS + 3.0 * voxel
+        })
+        .collect();
+    let head_on = samples(MIDDLE);
+    let grazing = mean(&grazing);
+    assert!(
+        head_on < STEP_COUNT_SCALE as f32 / 4.0,
+        "a ray meeting the sphere head on took {head_on} samples"
+    );
+    assert!(
+        grazing > head_on,
+        "rays grazing the sphere took {grazing} samples on average, no more than one \
+         meeting it head on, {head_on}"
     );
 }

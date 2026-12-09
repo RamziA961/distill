@@ -48,6 +48,11 @@ step to edit its script or rename it, and switch steps off, move them, remove th
 preview the model as any step leaves it (👁). The examples in `assets/scripts` show what
 scripts can do.
 
+The view-mode dropdown in the toolbar at the top of the 3D view picks how the raymarched
+model is shown: its shaded surface (☀ Shaded), or a step-count view (🔥 Step count) of
+every ray through the model's grid, hit or not, coloured by how many times it sampled the
+field, from blue for few to red for 128 or more.
+
 The buttons at the top of the Pipeline window open an object, imports an OBJ mesh as a new object with an
 empty pipeline, and saves. An object file (`.distill.ron`) holds the mesh, the pipeline and
 the source of every script it runs, so it opens anywhere with nothing else; it is RON text,

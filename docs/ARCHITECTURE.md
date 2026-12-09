@@ -51,7 +51,9 @@ compiled revision, values), and a change reruns from the first step whose key di
 one command encoder, never voxelizing again. A step switched off, or one that cannot run
 (values its script refuses, a script that never compiled, failed to load or was removed),
 passes its input through and its error is on the entity's `PipelineStatus`. The preview
-draws `SdfData::preview`, the result or any chosen step's output, on a proxy cuboid that is
+draws `SdfData::preview`, the result or any chosen step's output, shaded or, as the
+`PreviewView` resource says, as a step-count view that colours every ray through the grid
+by its samples of the field, misses included, on a proxy cuboid that is
 a child of the mesh's entity, a grid's width beside it along +Z: it moves, turns and scales
 with the mesh and is despawned with it. Scripts are Bevy assets,
 `.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and
@@ -128,13 +130,14 @@ flowchart TD
         end
 
         subgraph preview_plugin["PreviewPlugin"]
-            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>a child of its mesh, a grid's width beside it<br/>no shadow"]
+            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>shaded or step-count view (PreviewView)<br/>a child of its mesh, a grid's width beside it<br/>no shadow"]
             sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
         end
     end
 
     subgraph editor_plugin["EditorPlugin (app)"]
         window["pipeline window<br/>open, import mesh, save<br/>add, remove, move, switch off, preview"]
+        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count"]
         panel["script panel<br/>step name, edit, errors"]
     end
 
@@ -158,6 +161,7 @@ flowchart TD
     panel -->|"settled edits into the ScriptSource asset"| compile
     window -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
     window -->|"SdfPipeline::preview"| steps
+    toolbar -->|"PreviewView resource"| spawn
     steps --> script
     script -->|"each step writes its own texture<br/>SdfData: result and preview"| spawn
     steps -->|"SdfData computed"| snap
@@ -238,3 +242,4 @@ tested on CPU in CI.
 | 2026-12-09 | Objects are files. The app opens one object at a time from a `.distill.ron` file, or imports an OBJ mesh as a new object with an empty pipeline, and saves it through native file dialogs (`rfd`), from buttons atop the pipeline window or Ctrl+O, Ctrl+S and Ctrl+Shift+S. One RON text file holds the source mesh, the steps and each script's whole source, so an object opens anywhere with nothing else; strings are unescaped so it reads and diffs line by line, and a format version guards later changes. Scripts and pipelines are saved only inside objects: there are no script or pipeline files to save on their own, and `.pipeline.ron` files are read-only examples. The window title marks unsaved changes, and opening, importing or closing the window with unsaved changes asks first. The app starts with nothing open, or on the file named on the command line; the example meshes stay in `assets/models` to import. New steps are named after the ones already there, so names stay unique in an opened object. The raymarched preview becomes a child of its mesh, a grid's width beside it, instead of a separate entity at a fixed (0, 0, 6): replacing the model no longer leaves the old preview behind, and the preview follows the mesh's transform. Each model is scaled on screen to 2 units along its longest side, so a mesh 0.15 units across (the bunny) and one 1.7 across (the cow) both fill the view; only the transform changes. The preview's proxy box is moved onto its grid: Bevy's `Cuboid` is centred on the origin, so a mesh whose middle is away from its own origin (the bunny's is 0.11 units above it) had the top of its field cut off by the box. |
 | 2026-12-09 | Voxelizing and pipeline runs share one way of doing work for entities in the render world, `render_jobs`, instead of each keeping its own channel, queues, extraction, recording and receiving. Each implements `RenderJob`: its request, a key telling a request from the one replacing it, the job copied into the render world, how it is recorded and what comes back. Behaviour is unchanged; a new kind of GPU work, such as a coarse distance grid for the raymarcher, needs only its own implementation. |
 | 2026-12-09 | Snapshots and exports go to `temp/` in the folder the app runs from, not a path fixed when the app was compiled, and each press writes into a new numbered folder (`temp/snapshot-NNN`, `temp/export-NNN`), so a second snapshot or export no longer overwrites the first. The signed-distance snapshot's comments named negative values outside; negative is inside. Removed code nothing used: three spare camera markers (one misspelt), a camera spawner, the camera configuration's setters, two cursor helpers, and the allowances that hid them. |
+| 2026-12-09 | The raymarcher counts each ray's samples of the field (its march steps and the eight steps refining a hit), and a step-count view draws every ray through the grid, hit or not, unlit, on a fixed ramp from blue (none) through green to red (128 or more). The `PreviewView` resource picks the view for every preview, as a uniform, so switching rebuilds no pipeline; it is picked from a dropdown of icons, named in tooltips, in a toolbar centred at the top of the 3D view. It measures where the raymarcher spends its time before speeding it up. A headless test draws the sphere in the view: misses are drawn, a ray meeting it head on takes about 12 samples and rays grazing it about 23. |
