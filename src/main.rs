@@ -13,6 +13,8 @@ mod editor;
 mod keymap;
 mod object;
 mod output;
+#[cfg(feature = "remote")]
+mod remote;
 pub(crate) mod utils;
 
 fn main() {
@@ -52,6 +54,9 @@ fn main() {
         keymap::KeymapPlugin,
         object::ObjectPlugin,
     ));
+
+    #[cfg(feature = "remote")]
+    app.add_plugins(remote::DistillRemotePlugin);
 
     app.add_systems(Startup, (camera_system, light_system));
 

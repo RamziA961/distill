@@ -116,6 +116,23 @@ to the app; click outside the panel to give them back.
 | --- | --- | --- |
 | `distill-dev` | Yes | FPS overlay, wireframes, axis gizmos, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
+| `remote` | No | A control server on localhost:15702 for driving the app from outside; see below |
+
+## Control server
+
+Built with the `remote` feature (`mise run run-remote`), the app answers Bevy's remote
+protocol, JSON-RPC over HTTP on localhost:15702, so a script or a coding agent can drive
+it. Anything on the machine can then change the app, so it is never on by default.
+`scripts/brp` calls a method and prints its result (it needs `curl` and `jq`):
+
+```sh
+scripts/brp distill/status                           # the object, its steps and their errors
+scripts/brp distill/action '{"action": "FrameAll"}'  # any keymap action, by name
+scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
+scripts/brp distill/screenshot                       # the window as a PNG in temp/
+```
+
+Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 
 ## License
 

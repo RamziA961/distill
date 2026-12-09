@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Calls a method on the app's control server, built with the `remote` feature
+# (`mise run run-remote`), and prints the result as JSON.
+#
+#   scripts/brp distill/status
+#   scripts/brp distill/action '{"action": "FrameAll"}'
+#   scripts/brp distill/screenshot
+#
+# For distill/screenshot it waits until the PNG is written, up to 10 seconds.
+# Set BRP_PORT to use another port than 15702.
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+fi
+
+method=$1
+params=${2:-null}
+port=${BRP_PORT:-15702}
+
+request=$(printf '{"jsonrpc": "2.0", "id": 1, "method": "%s", "params": %s}' "$method" "$params")
+response=$(curl --silent --show-error --fail-with-body \
+  --header 'Content-Type: application/json' \
+  --data "$request" "http://127.0.0.1:$port")
+
+if ! jq --exit-status 'has("result")' <<<"$response" >/dev/null 2>&1; then
+  jq '.error // .' <<<"$response" >&2 2>/dev/null || echo "$response" >&2
+  exit 1
+fi
+result=$(jq '.result' <<<"$response")
+echo "$result"
+
+if [[ $method == distill/screenshot ]]; then
+  path=$(jq --raw-output '.path' <<<"$result")
+  for _ in $(seq 100); do
+    [[ -f $path ]] && exit 0
+    sleep 0.1
+  done
+  echo "The screenshot was not written to $path" >&2
+  exit 1
+fi

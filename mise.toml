@@ -8,6 +8,10 @@ RUST_LOG = "info,wgpu=warn,naga=warn"
 description = "Run the app with developer overlays"
 run = "cargo run --"
 
+[tasks.run-remote]
+description = "Run the app with developer overlays and its control server (scripts/brp)"
+run = "cargo run --features remote --"
+
 [tasks.run-release]
 description = "Run an optimized build without developer overlays"
 run = "cargo run --release --no-default-features --"
