@@ -38,6 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Meshes and object files are in Git LFS, and tests read them.
+          lfs: true
       - uses: ./.github/actions/setup
       - run: mise run test
         env:
