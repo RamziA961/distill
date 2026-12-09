@@ -5,16 +5,18 @@
 //! key or any key before it changes. A step switched off, or one that cannot run, passes
 //! its input through without a pass of its own. The mesh is not voxelized again.
 
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
 
 use bevy::{
-    platform::collections::HashMap,
+    ecs::system::{
+        SystemParamItem,
+        lifetimeless::{Read, SRes},
+    },
     prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
         render_asset::RenderAssets,
-        render_resource::{CommandEncoderDescriptor, Texture, TextureUsages},
-        renderer::{RenderDevice, RenderQueue},
+        render_resource::{Texture, TextureUsages},
+        renderer::RenderDevice,
         texture::GpuImage,
     },
 };
@@ -24,6 +26,7 @@ use distill_gpu::{Script, ScriptError, ScriptStep};
 use super::{Pipeline, SdfPipeline};
 use crate::{
     ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
+    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{SdfData, sdf_image},
 };
 
@@ -137,21 +140,16 @@ struct Pass {
     target: AssetId<Image>,
 }
 
-/// Sent from the render world once a run has been submitted.
+/// Running an entity's [`PendingRun`]: its passes, in order, into one encoder.
+struct Run;
+
+/// What the main world hears once a run is submitted.
 struct RunDone {
-    entity: Entity,
     keys: Vec<StepKey>,
-    /// The result's texture.
     texture: Texture,
-    /// Steps the GPU refused; each copied its input through instead.
+    /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
 }
-
-#[derive(Resource)]
-struct RunDoneReceiver(Mutex<mpsc::Receiver<RunDone>>);
-
-#[derive(Resource)]
-struct RunDoneSender(mpsc::Sender<RunDone>);
 
 struct RunJob {
     keys: Vec<StepKey>,
@@ -160,43 +158,86 @@ struct RunJob {
     result: AssetId<Image>,
 }
 
-/// Render-world work queue, keyed by the main-world entity.
-#[derive(Resource, Default)]
-struct RunJobs {
-    /// Extracted and waiting for their images to reach the GPU.
-    pending: HashMap<Entity, RunJob>,
-    /// Submitted, until the main world hears about it; kept so they are not run again.
-    submitted: HashMap<Entity, Vec<StepKey>>,
+impl RenderJob for Run {
+    type Request = (Read<PendingRun>, Read<SdfData>);
+    type Filter = ();
+    /// A run asked for later replaces one not yet extracted.
+    type Key = Vec<StepKey>;
+    type Job = RunJob;
+    type Done = RunDone;
+    type Param = SRes<RenderAssets<GpuImage>>;
+
+    const LABEL: &'static str = "distill pipeline";
+
+    fn key((run, _): &(&PendingRun, &SdfData)) -> Vec<StepKey> {
+        run.keys.clone()
+    }
+
+    fn job((run, sdf): (&PendingRun, &SdfData)) -> RunJob {
+        RunJob {
+            keys: run.keys.clone(),
+            passes: run.passes.clone(),
+            grid: sdf.grid,
+            result: run.result.id(),
+        }
+    }
+
+    fn record(
+        job: &RunJob,
+        images: &mut SystemParamItem<Self::Param>,
+        device: &RenderDevice,
+        encoder: &mut Encoder,
+    ) -> Option<RunDone> {
+        let pass_images: Vec<_> = job
+            .passes
+            .iter()
+            .map(|pass| Some((images.get(pass.source)?, images.get(pass.target)?)))
+            .collect::<Option<_>>()?;
+        let result = images.get(job.result)?;
+        let mut errors = Vec::new();
+        for (pass, (source, target)) in job.passes.iter().zip(pass_images) {
+            let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+            match ScriptStep::new(device.wgpu_device(), &pass.script, &values) {
+                Ok(step) => step.run(
+                    device.wgpu_device(),
+                    encoder.get(),
+                    &job.grid,
+                    &source.texture_view,
+                    &target.texture_view,
+                ),
+                Err(error) => {
+                    // Checked before it got here, so this is the GPU refusing the script.
+                    // Pass the input through, as a step that cannot run does.
+                    encoder.get().copy_texture_to_texture(
+                        source.texture.as_image_copy(),
+                        target.texture.as_image_copy(),
+                        source.texture.size(),
+                    );
+                    errors.push((pass.step, error));
+                }
+            }
+        }
+        Some(RunDone {
+            keys: job.keys.clone(),
+            texture: result.texture.clone(),
+            errors,
+        })
+    }
 }
 
 pub(super) struct RunPlugin;
 
 impl Plugin for RunPlugin {
     fn build(&self, app: &mut App) {
-        let (sender, receiver) = mpsc::channel();
-        app.insert_resource(RunDoneReceiver(Mutex::new(receiver)))
-            .add_systems(
-                Update,
-                (add_sdf, queue_runs, receive_runs, update_preview)
-                    .chain()
-                    .after(ScriptSystems)
-                    // In the same frame as a mesh is voxelized.
-                    .after(VoxelizationSystems),
-            );
-
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .insert_resource(RunDoneSender(sender))
-            .init_resource::<RunJobs>()
-            .add_systems(ExtractSchedule, extract_runs)
-            .add_systems(
-                Render,
-                run_passes
-                    .after(RenderSystems::PrepareAssets)
-                    .before(RenderSystems::Render),
-            );
+        add_render_jobs::<Run>(app);
+        app.add_systems(
+            Update,
+            (add_sdf, queue_runs, receive_runs, update_preview)
+                .chain()
+                .after(ScriptSystems)
+                // In the same frame as a mesh is voxelized.
+                .after(VoxelizationSystems),
+        );
     }
 }
 
@@ -376,98 +417,9 @@ fn queue_runs(
     }
 }
 
-fn extract_runs(mut jobs: ResMut<RunJobs>, runs: Extract<Query<(Entity, &PendingRun, &SdfData)>>) {
-    let RunJobs { pending, submitted } = &mut *jobs;
-    // Forget entities that were despawned or whose run is done or replaced.
-    pending.retain(|&entity, job| runs.get(entity).is_ok_and(|(_, r, _)| r.keys == job.keys));
-    submitted.retain(|&entity, keys| runs.get(entity).is_ok_and(|(_, r, _)| r.keys == *keys));
-    for (entity, run, sdf) in runs.iter() {
-        if pending.contains_key(&entity) || submitted.contains_key(&entity) {
-            continue;
-        }
-        pending.insert(
-            entity,
-            RunJob {
-                keys: run.keys.clone(),
-                passes: run.passes.clone(),
-                grid: sdf.grid,
-                result: run.result.id(),
-            },
-        );
-    }
-}
-
-/// Records every run whose images are on the GPU into one encoder, before this frame
-/// draws, so the preview shows the result in the same frame.
-fn run_passes(
-    mut jobs: ResMut<RunJobs>,
-    images: Res<RenderAssets<GpuImage>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
-    sender: Res<RunDoneSender>,
-) {
-    let RunJobs { pending, submitted } = &mut *jobs;
-    let mut encoder = None;
-    let mut done = Vec::new();
-    pending.retain(|&entity, job| {
-        let pass_images: Option<Vec<_>> = job
-            .passes
-            .iter()
-            .map(|pass| Some((images.get(pass.source)?, images.get(pass.target)?)))
-            .collect();
-        let (Some(pass_images), Some(result)) = (pass_images, images.get(job.result)) else {
-            return true;
-        };
-        let encoder = encoder.get_or_insert_with(|| {
-            device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("distill pipeline"),
-            })
-        });
-        let mut errors = Vec::new();
-        for (pass, (source, target)) in job.passes.iter().zip(pass_images) {
-            let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-            match ScriptStep::new(device.wgpu_device(), &pass.script, &values) {
-                Ok(step) => step.run(
-                    device.wgpu_device(),
-                    encoder,
-                    &job.grid,
-                    &source.texture_view,
-                    &target.texture_view,
-                ),
-                Err(error) => {
-                    // Checked before it got here, so this is the GPU refusing the script.
-                    // Pass the input through, as a step that cannot run does.
-                    encoder.copy_texture_to_texture(
-                        source.texture.as_image_copy(),
-                        target.texture.as_image_copy(),
-                        source.texture.size(),
-                    );
-                    errors.push((pass.step, error));
-                }
-            }
-        }
-        done.push(RunDone {
-            entity,
-            keys: job.keys.clone(),
-            texture: result.texture.clone(),
-            errors,
-        });
-        false
-    });
-
-    if let Some(encoder) = encoder {
-        queue.submit([encoder.finish()]);
-    }
-    for run in done {
-        submitted.insert(run.entity, run.keys.clone());
-        // The receiver lives as long as the app.
-        _ = sender.0.send(run);
-    }
-}
-
 fn receive_runs(
     mut commands: Commands,
-    receiver: Res<RunDoneReceiver>,
+    done: Res<JobsDone<Run>>,
     mut query: Query<(
         &mut SdfData,
         &mut PipelineStatus,
@@ -475,13 +427,14 @@ fn receive_runs(
         Option<&PendingRun>,
     )>,
 ) {
-    let receiver = receiver.0.lock().unwrap_or_else(|e| e.into_inner());
-    for RunDone {
+    for (
         entity,
-        keys,
-        texture,
-        errors,
-    } in receiver.try_iter()
+        RunDone {
+            keys,
+            texture,
+            errors,
+        },
+    ) in done.take()
     {
         // The entity may have been despawned meanwhile.
         let Ok((mut sdf, mut status, mut outputs, pending)) = query.get_mut(entity) else {

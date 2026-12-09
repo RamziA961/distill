@@ -1,18 +1,15 @@
 //! Voxelizes meshes with distill_gpu inside Bevy's render world, into a texture of their
 //! own that script steps then read. Nothing here comes back to the CPU.
 
-use std::sync::{Mutex, mpsc};
-
 use bevy::{
-    ecs::entity::EntityHashSet,
-    platform::collections::HashMap,
+    ecs::system::{
+        SystemParamItem,
+        lifetimeless::{Read, SRes},
+    },
     prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
-        render_asset::RenderAssets,
-        render_resource::{CommandEncoderDescriptor, TextureUsages},
-        renderer::{RenderDevice, RenderQueue},
-        texture::GpuImage,
+        RenderApp, render_asset::RenderAssets, render_resource::TextureUsages,
+        renderer::RenderDevice, texture::GpuImage,
     },
 };
 use distill_core::{Bvh, SdfGrid};
@@ -20,6 +17,7 @@ use distill_gpu::Voxelizer;
 
 use crate::{
     bvh::BvhData,
+    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::sdf_image,
     voxelization::{VoxelResolution, VoxelizationSystems, VoxelizeTargetMarker},
 };
@@ -60,17 +58,6 @@ impl VoxelizedSdf {
 #[derive(Component)]
 struct AwaitingSdf;
 
-/// Sent from the render world once an entity's mesh has been submitted to the GPU.
-struct Voxelized {
-    entity: Entity,
-}
-
-#[derive(Resource)]
-struct VoxelizedReceiver(Mutex<mpsc::Receiver<Voxelized>>);
-
-#[derive(Resource)]
-struct VoxelizedSender(mpsc::Sender<Voxelized>);
-
 #[derive(Resource)]
 struct GpuVoxelizer(Voxelizer);
 
@@ -78,46 +65,65 @@ struct GpuVoxelizer(Voxelizer);
 #[derive(Resource)]
 struct VoxelizerUnavailable;
 
+/// Voxelizing an entity's mesh into its [`VoxelizedSdf`]'s image, while it awaits it.
+struct Voxelize;
+
 struct Job {
     bvh: Bvh,
     grid: SdfGrid,
     image: AssetId<Image>,
 }
 
-/// Render-world work queue, keyed by the main-world entity.
-#[derive(Resource, Default)]
-struct Jobs {
-    /// Extracted and waiting for their image to reach the GPU.
-    pending: HashMap<Entity, Job>,
-    /// Submitted, until the main world hears about it; kept so they are not extracted again.
-    submitted: EntityHashSet,
+impl RenderJob for Voxelize {
+    type Request = (Read<BvhData>, Read<VoxelizedSdf>);
+    type Filter = With<AwaitingSdf>;
+    /// A mesh is voxelized once.
+    type Key = ();
+    type Job = Job;
+    type Done = ();
+    type Param = (Option<SRes<GpuVoxelizer>>, SRes<RenderAssets<GpuImage>>);
+
+    const LABEL: &'static str = "distill voxelize";
+
+    fn key(_: &(&BvhData, &VoxelizedSdf)) {}
+
+    fn job((BvhData(bvh), data): (&BvhData, &VoxelizedSdf)) -> Job {
+        Job {
+            bvh: bvh.clone(),
+            grid: data.grid,
+            image: data.image.id(),
+        }
+    }
+
+    fn record(
+        job: &Job,
+        (voxelizer, images): &mut SystemParamItem<Self::Param>,
+        device: &RenderDevice,
+        encoder: &mut Encoder,
+    ) -> Option<()> {
+        // Without a voxelizer the main world never asks; see `queue_voxelization`.
+        let voxelizer = voxelizer.as_ref()?;
+        let image = images.get(job.image)?;
+        voxelizer.0.voxelize(
+            device.wgpu_device(),
+            encoder.get(),
+            &job.bvh,
+            &job.grid,
+            &image.texture_view,
+        );
+        Some(())
+    }
 }
 
 pub struct GpuVoxelizePlugin;
 
 impl Plugin for GpuVoxelizePlugin {
     fn build(&self, app: &mut App) {
-        let (sender, receiver) = mpsc::channel();
-        app.insert_resource(VoxelizedReceiver(Mutex::new(receiver)))
-            .add_systems(
-                Update,
-                (queue_voxelization, receive_voxelized).in_set(VoxelizationSystems),
-            );
-
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .insert_resource(VoxelizedSender(sender))
-            .init_resource::<Jobs>()
-            .add_systems(ExtractSchedule, extract_jobs)
-            .add_systems(
-                Render,
-                run_jobs
-                    .after(RenderSystems::PrepareAssets)
-                    .before(RenderSystems::Render)
-                    .run_if(resource_exists::<GpuVoxelizer>),
-            );
+        add_render_jobs::<Voxelize>(app);
+        app.add_systems(
+            Update,
+            (queue_voxelization, receive_voxelized).in_set(VoxelizationSystems),
+        );
     }
 
     fn finish(&self, app: &mut App) {
@@ -180,77 +186,12 @@ fn queue_voxelization(
     }
 }
 
-type Awaiting<'w, 's> =
-    Query<'w, 's, (Entity, &'static BvhData, &'static VoxelizedSdf), With<AwaitingSdf>>;
-
-fn extract_jobs(mut jobs: ResMut<Jobs>, awaiting: Extract<Awaiting>) {
-    let Jobs { pending, submitted } = &mut *jobs;
-    // Forget meshes that were despawned or are done.
-    pending.retain(|entity, _| awaiting.contains(*entity));
-    submitted.retain(|entity| awaiting.contains(*entity));
-    for (entity, BvhData(bvh), data) in awaiting.iter() {
-        if pending.contains_key(&entity) || submitted.contains(&entity) {
-            continue;
-        }
-        pending.insert(
-            entity,
-            Job {
-                bvh: bvh.clone(),
-                grid: data.grid,
-                image: data.image.id(),
-            },
-        );
-    }
-}
-
-/// Records every job whose image is on the GPU into one encoder, before this frame draws.
-fn run_jobs(
-    mut jobs: ResMut<Jobs>,
-    voxelizer: Res<GpuVoxelizer>,
-    images: Res<RenderAssets<GpuImage>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
-    sender: Res<VoxelizedSender>,
-) {
-    let Jobs { pending, submitted } = &mut *jobs;
-    let mut encoder = None;
-    let mut done = Vec::new();
-    pending.retain(|&entity, job| {
-        let Some(image) = images.get(job.image) else {
-            return true;
-        };
-        let encoder = encoder.get_or_insert_with(|| {
-            device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("distill voxelize"),
-            })
-        });
-        voxelizer.0.voxelize(
-            device.wgpu_device(),
-            encoder,
-            &job.bvh,
-            &job.grid,
-            &image.texture_view,
-        );
-        done.push(Voxelized { entity });
-        false
-    });
-
-    let Some(encoder) = encoder else { return };
-    queue.submit([encoder.finish()]);
-    for voxelized in done {
-        submitted.insert(voxelized.entity);
-        // The receiver lives as long as the app.
-        _ = sender.0.send(voxelized);
-    }
-}
-
 fn receive_voxelized(
     mut commands: Commands,
-    receiver: Res<VoxelizedReceiver>,
+    done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
-    let receiver = receiver.0.lock().unwrap_or_else(|e| e.into_inner());
-    for Voxelized { entity } in receiver.try_iter() {
+    for (entity, ()) in done.take() {
         // The entity may have been despawned meanwhile.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
