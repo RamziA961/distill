@@ -21,11 +21,9 @@ use distill_gpu::Voxelizer;
 use crate::{
     bvh::BvhData,
     sdf::sdf_image,
-    voxelization::{VoxelizationSystems, VoxelizeTargetMarker},
+    voxelization::{VoxelResolution, VoxelizationSystems, VoxelizeTargetMarker},
 };
 
-/// Voxels along each side of the grid.
-const RESOLUTION: u32 = 128;
 /// Room around the mesh for scripts that grow it, as a fraction of its longest side on each
 /// side. Until steps can say how far they reach, every grid gets the same.
 const GROWTH_MARGIN: f32 = 0.1;
@@ -147,7 +145,9 @@ fn queue_voxelization(
     mut images: ResMut<Assets<Image>>,
     meshes: Query<(Entity, &BvhData), (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
     unavailable: Option<Res<VoxelizerUnavailable>>,
+    resolution: Res<VoxelResolution>,
 ) {
+    let VoxelResolution(resolution) = *resolution;
     for (entity, BvhData(bvh)) in meshes.iter() {
         if unavailable.is_some() {
             warn!("Cannot voxelize entity {entity:?}: the voxelizer is unavailable.");
@@ -155,7 +155,7 @@ fn queue_voxelization(
             continue;
         }
 
-        let grid = match SdfGrid::fit(&bvh.bounds(), RESOLUTION, grid_margin(RESOLUTION)) {
+        let grid = match SdfGrid::fit(&bvh.bounds(), resolution, grid_margin(resolution)) {
             Ok(grid) => grid,
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");

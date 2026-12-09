@@ -3,7 +3,7 @@
 distill turns triangle meshes into signed distance fields (SDFs) on the GPU, with the goal of
 modifying them with user-written shader scripts and turning the result back into a mesh.
 
-**Status:** early development. Today it loads an OBJ mesh, voxelizes it into a 128³ SDF with a
+**Status:** early development. Today it loads an OBJ mesh, voxelizes it into a 256³ SDF with a
 compute shader, renders the SDF by raymarching inside Bevy, and exports it as an OBJ or STL
 mesh. A user script runs on the SDF before it is drawn and exported. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current and target
 architecture.

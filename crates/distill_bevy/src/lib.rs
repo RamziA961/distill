@@ -31,7 +31,7 @@ pub use script::{
 };
 pub use sdf::SdfData;
 pub use voxelization::{
-    VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
+    VoxelResolution, VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };
 
 /// Every distill plugin: BVHs, voxelization, scripts, pipelines and the preview.

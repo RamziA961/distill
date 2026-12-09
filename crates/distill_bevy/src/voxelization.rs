@@ -11,7 +11,23 @@ pub struct VoxelizationPlugin;
 
 impl Plugin for VoxelizationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(gpu_voxelize::GpuVoxelizePlugin);
+        app.init_resource::<VoxelResolution>()
+            .add_plugins(gpu_voxelize::GpuVoxelizePlugin);
+    }
+}
+
+/// Voxels along each side of every mesh's grid. Changing it affects meshes voxelized
+/// afterwards.
+///
+/// One size for every mesh until it is chosen per mesh, from its size and finest features.
+/// The default is 256 rather than 128 so that thin parts, such as the example cow's ears,
+/// about a voxel thick at 128, hold their shape; a texture is then 64 MB.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoxelResolution(pub u32);
+
+impl Default for VoxelResolution {
+    fn default() -> Self {
+        Self(256)
     }
 }
 
@@ -23,3 +39,13 @@ pub struct VoxelizeTargetMarker;
 /// Systems that react to a mesh being voxelized run after them to do so in the same frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoxelizationSystems;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meshes_are_voxelized_at_256_unless_set() {
+        assert_eq!(VoxelResolution::default(), VoxelResolution(256));
+    }
+}
