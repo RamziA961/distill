@@ -19,7 +19,10 @@ naga = "30"
 wesl = { version = "0.6", features = ["naga-ext"] }
 # The lexer wesl parses with; the editor colours scripts with it.
 wgsl-parse = "0.6"
-wgpu = { version = "30", default-features = false, features = ["naga-ir"] }
+# "std" makes wgpu's error scopes per thread. Without it there is one stack for every
+# thread, and Bevy compiling pipelines on its task threads pops scopes out of order with
+# ours, which wgpu treats as a panic.
+wgpu = { version = "30", default-features = false, features = ["naga-ir", "std"] }
 
 [dependencies]
 bevy = { workspace = true }
