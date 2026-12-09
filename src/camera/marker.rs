@@ -2,22 +2,8 @@ use bevy::prelude::*;
 
 pub trait CameraMarker {}
 
-#[macro_export]
-macro_rules! generate_camera_markers {
-    ($($marker_name:ident),*) => {
-        $(
-            #[allow(dead_code)]
-            #[derive(Component, Clone, Default)]
-            pub struct $marker_name;
+/// The camera the fly controls move, and the 3D view is drawn through.
+#[derive(Component, Clone, Default)]
+pub struct CameraMarkerPrimary;
 
-            impl CameraMarker for $marker_name {}
-        )*
-    }
-}
-
-generate_camera_markers!(
-    CameraMarkerPrimary,
-    CameraMarkerSeconday,
-    CameraMarkerTertiary,
-    CameraMarkerSupporting
-);
+impl CameraMarker for CameraMarkerPrimary {}

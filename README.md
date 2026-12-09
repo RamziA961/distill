@@ -85,9 +85,11 @@ locally before opening a pull request that touches GPU code.
 | Shift + L | Capture the cursor to fly, or release it to use the panel |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
-| C | Save the SDF as PNG slices in `temp/` |
+| C | Save the SDF as PNG slices in a new folder, `temp/snapshot-NNN` |
 | Shift + C | Cycle the snapshot type: occupancy, signed distance, absolute distance, max surface projection |
-| E | Mesh the SDF and save it as OBJ and STL in `temp/` |
+| E | Mesh the SDF and save it as OBJ and STL in a new folder, `temp/export-NNN` |
+
+`temp/` is in the folder the app runs from, the repository when started with `mise run run`.
 
 While a field in the panel has the keyboard, keys go to it, not to the app; click outside
 the panel to give them back.

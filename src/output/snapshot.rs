@@ -1,4 +1,4 @@
-use crate::{output::output_dir, utils::input_utils::is_modifier};
+use crate::{output::new_output_dir, utils::input_utils::is_modifier};
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
@@ -62,7 +62,7 @@ pub fn snapshotter(
         return;
     }
 
-    let temp_path = match output_dir() {
+    let temp_path = match new_output_dir("snapshot") {
         Ok(dir) => dir,
         Err(error) => {
             error!("Cannot create the snapshot folder: {error}");
@@ -131,11 +131,11 @@ fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
                 // Normalize value to [-1.0, 1.0]
                 let normalized = (value / abs_max).clamp(-1.0, 1.0);
 
-                // Map negative -> blue, positive -> red, near surface -> green
+                // Negative is inside: blue. Positive is outside: red. Near the surface: green.
                 let (r, g, b) = if normalized < -0.01 {
-                    (0, 0, 255) // outside
+                    (0, 0, 255) // inside
                 } else if normalized > 0.01 {
-                    (255, 0, 0) // inside
+                    (255, 0, 0) // outside
                 } else {
                     (0, 255, 0) // near surface
                 };

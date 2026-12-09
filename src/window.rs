@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
@@ -9,19 +8,8 @@ pub fn grab_cursor(window_query: Single<(&mut Window, &mut CursorOptions), With<
     set_cursor_grab_mode(&mut window, &mut cursor_options, CursorGrabMode::Locked);
 }
 
-pub fn release_cursor(
-    window_query: Single<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
-) {
-    let (mut window, mut cursor_options) = window_query.into_inner();
-    set_cursor_grab_mode(&mut window, &mut cursor_options, CursorGrabMode::None);
-}
-
 pub fn hide_cursor(cursor_options: Single<&mut CursorOptions, With<PrimaryWindow>>) {
     set_cursor_visibility(&mut cursor_options.into_inner(), false);
-}
-
-pub fn show_cursor(cursor_options: Single<&mut CursorOptions, With<PrimaryWindow>>) {
-    set_cursor_visibility(&mut cursor_options.into_inner(), true);
 }
 
 pub fn toggle_cursor(
