@@ -12,6 +12,7 @@ mod bvh;
 mod gpu_types;
 mod pipeline;
 mod preview;
+mod render_jobs;
 mod script;
 mod sdf;
 #[cfg(test)]

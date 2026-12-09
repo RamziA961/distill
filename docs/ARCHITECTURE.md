@@ -36,7 +36,13 @@ Bevy 0.20. A Cargo workspace of four crates:
   declarations are its parameters, set by name. Example scripts are in `assets/scripts`.
 
 `distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, into the
-`VoxelizedSdf`'s texture. The mesh's `SdfPipeline` then runs on it to give the `SdfData`
+`VoxelizedSdf`'s texture. Work done for entities in the render world goes through one
+mechanism, `render_jobs`: a kind of work implements `RenderJob`, saying which component
+asks for it, what key tells a request from the one replacing it, how to copy it into the
+render world and how to record it. Shared systems extract each request once, record every
+job whose inputs are on the GPU into one command encoder before the frame draws, and send
+what was submitted back to the main world, which takes it from `JobsDone`. Voxelizing and
+pipeline runs are its two kinds. The mesh's `SdfPipeline` then runs on it to give the `SdfData`
 export and snapshots read: its steps in order, each a script with its own values, reading
 what the step before wrote. Without a pipeline, or without steps, the SDF is the voxelized
 texture itself. Pipelines are `.pipeline.ron` assets whose loader loads their scripts.
@@ -109,7 +115,7 @@ flowchart TD
 
         subgraph vox_plugin["VoxelizationPlugin"]
             queue["queue_voxelization<br/>VoxelResolution³ grid, 256 by default, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
-            jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
+            jobs["Voxelize render job (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
             receive["receive_voxelized<br/>channel back to the main world"]
         end
 
@@ -118,7 +124,7 @@ flowchart TD
         end
 
         subgraph pipeline_plugin["PipelinePlugin"]
-            steps["add_sdf + queue_runs + run_passes (render world)<br/>SdfPipeline steps in order, each kept<br/>reruns from the first changed step"]
+            steps["add_sdf + queue_runs, then the Run render job<br/>SdfPipeline steps in order, each kept<br/>reruns from the first changed step"]
         end
 
         subgraph preview_plugin["PreviewPlugin"]
@@ -230,3 +236,4 @@ tested on CPU in CI.
 | 2026-12-08 | The raymarcher finds the surface where the field crosses zero: it steps 0.9 of the field's value (between voxels the interpolated field can overstate the distance), then refines the step that went inside by regula falsi, where it used to stop half a voxel short. Normals come from central differences of a tricubic B-spline of the field, eight linear samples each, so shading has no facets at voxel boundaries. The headless raymarcher tests are tightened to match, and a new one draws a thin slab at a grazing angle. |
 | 2026-12-09 | Grids are 256 voxels a side by default instead of 128, set by the new `VoxelResolution` resource; the headless tests keep 128. At 128 the example cow's ears are about a voxel thick, and a field sampled at voxel centres can stay above zero all the way through such a part, so a march that draws only zero crossings breaks them up. Drawing a ray's closest approach as a hit was tried and rejected: it hid the break-up at 128 but added a dark fringe at 256, as it thickens every silhouette, so it fixed the march for one resolution rather than the field. Thin parts are left to the field's resolution, a stopgap until it is chosen per mesh. A texture is now 64 MB, and every pipeline step keeps one. |
 | 2026-12-09 | Objects are files. The app opens one object at a time from a `.distill.ron` file, or imports an OBJ mesh as a new object with an empty pipeline, and saves it through native file dialogs (`rfd`), from buttons atop the pipeline window or Ctrl+O, Ctrl+S and Ctrl+Shift+S. One RON text file holds the source mesh, the steps and each script's whole source, so an object opens anywhere with nothing else; strings are unescaped so it reads and diffs line by line, and a format version guards later changes. Scripts and pipelines are saved only inside objects: there are no script or pipeline files to save on their own, and `.pipeline.ron` files are read-only examples. The window title marks unsaved changes, and opening, importing or closing the window with unsaved changes asks first. The app starts with nothing open, or on the file named on the command line; the example meshes stay in `assets/models` to import. New steps are named after the ones already there, so names stay unique in an opened object. The raymarched preview becomes a child of its mesh, a grid's width beside it, instead of a separate entity at a fixed (0, 0, 6): replacing the model no longer leaves the old preview behind, and the preview follows the mesh's transform. Each model is scaled on screen to 2 units along its longest side, so a mesh 0.15 units across (the bunny) and one 1.7 across (the cow) both fill the view; only the transform changes. The preview's proxy box is moved onto its grid: Bevy's `Cuboid` is centred on the origin, so a mesh whose middle is away from its own origin (the bunny's is 0.11 units above it) had the top of its field cut off by the box. |
+| 2026-12-09 | Voxelizing and pipeline runs share one way of doing work for entities in the render world, `render_jobs`, instead of each keeping its own channel, queues, extraction, recording and receiving. Each implements `RenderJob`: its request, a key telling a request from the one replacing it, the job copied into the render world, how it is recorded and what comes back. Behaviour is unchanged; a new kind of GPU work, such as a coarse distance grid for the raymarcher, needs only its own implementation. |
