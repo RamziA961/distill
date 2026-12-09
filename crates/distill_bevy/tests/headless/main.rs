@@ -21,7 +21,7 @@ use bevy::{
 
 use distill_bevy::{
     BvhTargetMarker, DistillPlugins, Pipeline, PipelineStep, ScriptSource, SdfData, SdfPipeline,
-    VoxelizeTargetMarker,
+    VoxelResolution, VoxelizeTargetMarker,
 };
 
 /// Frames to wait for each stage before giving up.
@@ -67,6 +67,9 @@ fn headless_app() -> App {
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
         DistillPlugins,
     ));
+    // The resolution the tests' limits were measured at: their probes and the facets of
+    // their spheres are sized in voxels of it.
+    app.insert_resource(VoxelResolution(128));
     app.finish();
     app.cleanup();
     app
@@ -101,7 +104,9 @@ fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> b
 fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
     let mesh = Sphere::new(radius)
         .mesh()
-        .ico(5)
+        // Fine enough that its facets, which the field follows and the reference mesh's
+        // smooth normals do not, are smaller than a voxel.
+        .ico(7)
         .unwrap()
         .translated_by(center);
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);

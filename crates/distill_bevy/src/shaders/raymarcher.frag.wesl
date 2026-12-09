@@ -29,14 +29,15 @@ var<uniform> local_from_world: mat4x4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var<uniform> world_from_local: mat4x4<f32>;
 
-// A ray hits the surface when the field is below this many voxels.
-const HIT_VOXELS: f32 = 0.5;
+// Each step goes this share of the field's value. Between voxels the trilinear field can
+// overstate the distance, so stepping all of it could cross a thin feature unseen.
+const STEP_SCALE: f32 = 0.9;
 // The smallest step, in voxels, so the march cannot stall near the surface.
-const MIN_STEP_VOXELS: f32 = 0.5;
-// Bisection steps once the march has stepped past the surface.
-const REFINE_STEPS: u32 = 6u;
+const MIN_STEP_VOXELS: f32 = 0.25;
+// Steps of the search for the zero crossing once the march has stepped inside.
+const REFINE_STEPS: u32 = 8u;
 // Upper bound on steps; at the smallest step this crosses a 256-voxel diagonal.
-const MAX_STEPS: u32 = 1024u;
+const MAX_STEPS: u32 = 2048u;
 
 struct Output {
     @location(0) color: vec4<f32>,
@@ -53,50 +54,111 @@ fn sdf(p: vec3<f32>) -> f32 {
     return textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r;
 }
 
-// Distance along the ray to the surface, or a negative value if it misses. `origin` is on
-// the ray, `t_end` is where the ray leaves the grid.
+// The field at `p` filtered with a cubic B-spline rather than linearly: smooth, so its
+// gradient has no facets at voxel boundaries. Eight linear samples, each placed between two
+// voxels so the hardware blends them in the right proportion.
+fn sdf_smooth(p: vec3<f32>) -> f32 {
+    let resolution = f32(grid.resolution);
+    // In voxels, with voxel k's centre at k.
+    let coord = (p - grid.min) / grid.voxel_size - 0.5;
+    let i = floor(coord);
+    let f = coord - i;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    // The B-spline's weights for voxels i - 1 to i + 2.
+    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    let w3 = f3 / 6.0;
+    let g0 = w0 + w1;
+    let g1 = w2 + w3;
+    // Where to sample between voxels i - 1 and i, and between i + 1 and i + 2, in texture
+    // coordinates.
+    let c0 = (i - 0.5 + w1 / g0) / resolution;
+    let c1 = (i + 1.5 + w3 / g1) / resolution;
+
+    var total = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let high = vec3<bool>((corner & 1u) != 0u, (corner & 2u) != 0u, (corner & 4u) != 0u);
+        let uvw = select(c0, c1, high);
+        let weight = select(g0, g1, high);
+        total += weight.x * weight.y * weight.z
+            * textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r;
+    }
+    return total;
+}
+
+// Distance along the ray to where the field crosses zero, or a negative value if it does
+// not before `t_end`, where the ray leaves the grid. A feature thinner than about a voxel
+// may leave the field above zero all the way through, and is not drawn: the grid is too
+// coarse to hold it, which is for its resolution to fix, not the march.
 fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> f32 {
-    let hit = grid.voxel_size * HIT_VOXELS;
     let min_step = grid.voxel_size * MIN_STEP_VOXELS;
 
-    var t_outside = 0.0; // last t known to be outside the surface
-    var t = 0.0;
-    for (var i = 0u; i < MAX_STEPS && t <= t_end; i++) {
+    var d_outside = sdf(origin);
+    if (d_outside < 0.0) {
+        // The ray starts inside the solid. Like a mesh, it is not drawn from inside.
+        return -1.0;
+    }
+    var t_outside = 0.0; // the last t known to be outside the surface
+    for (var i = 0u; i < MAX_STEPS && t_outside < t_end; i++) {
+        let t = min(t_outside + max(d_outside * STEP_SCALE, min_step), t_end);
         let d = sdf(origin + dir * t);
-        if (d < hit) {
-            if (d >= 0.0) {
-                return t;
-            }
-            if (i == 0u) {
-                // The ray starts inside the solid. Like a mesh, it is not drawn from inside.
-                return -1.0;
-            }
-            // Stepped inside: bisect between the last outside point and here.
-            var lo = t_outside;
-            var hi = t;
-            for (var j = 0u; j < REFINE_STEPS; j++) {
-                let mid = 0.5 * (lo + hi);
-                if (sdf(origin + dir * mid) < 0.0) {
-                    hi = mid;
-                } else {
-                    lo = mid;
-                }
-            }
-            return hi;
+        if (d < 0.0) {
+            return zero_crossing(origin, dir, t_outside, d_outside, t, d);
         }
         t_outside = t;
-        t += max(d, min_step);
+        d_outside = d;
     }
     return -1.0;
 }
 
-// Outward surface normal at `p` in the grid's space, from central differences.
+// Where the field crosses zero between `lo`, outside, and `hi`, inside: regula falsi,
+// halving the value kept at an end that stays put twice (the Illinois rule) so neither end
+// stalls.
+fn zero_crossing(
+    origin: vec3<f32>,
+    dir: vec3<f32>,
+    lo_start: f32,
+    d_lo_start: f32,
+    hi_start: f32,
+    d_hi_start: f32,
+) -> f32 {
+    var lo = lo_start;
+    var d_lo = d_lo_start;
+    var hi = hi_start;
+    var d_hi = d_hi_start;
+    var last_side = 0;
+    for (var j = 0u; j < REFINE_STEPS; j++) {
+        let t = lo + (hi - lo) * d_lo / (d_lo - d_hi);
+        let d = sdf(origin + dir * t);
+        if (d < 0.0) {
+            hi = t;
+            d_hi = d;
+            if (last_side < 0) {
+                d_lo *= 0.5;
+            }
+            last_side = -1;
+        } else {
+            lo = t;
+            d_lo = d;
+            if (last_side > 0) {
+                d_hi *= 0.5;
+            }
+            last_side = 1;
+        }
+    }
+    return lo + (hi - lo) * d_lo / (d_lo - d_hi);
+}
+
+// Outward surface normal at `p` in the grid's space, from central differences of the
+// smooth field.
 fn sdf_normal(p: vec3<f32>) -> vec3<f32> {
     let e = vec2<f32>(grid.voxel_size * 0.5, 0.0);
     return normalize(vec3<f32>(
-        sdf(p + e.xyy) - sdf(p - e.xyy),
-        sdf(p + e.yxy) - sdf(p - e.yxy),
-        sdf(p + e.yyx) - sdf(p - e.yyx),
+        sdf_smooth(p + e.xyy) - sdf_smooth(p - e.xyy),
+        sdf_smooth(p + e.yxy) - sdf_smooth(p - e.yxy),
+        sdf_smooth(p + e.yyx) - sdf_smooth(p - e.yyx),
     ));
 }
 

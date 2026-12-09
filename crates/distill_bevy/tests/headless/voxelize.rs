@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use distill_core::surface_nets;
 
 use super::{has_gpu, headless_app, is_computed, read_back, spawn_sphere, update_until};
-use distill_bevy::SdfData;
+use distill_bevy::{SdfData, VoxelResolution};
 
 /// Checks an entity's SDF against a sphere: every voxel within one voxel of the true
 /// distance, negative inside, and the surface nets mesh within one voxel of the surface.
@@ -72,4 +72,21 @@ fn several_meshes_are_voxelized_together() {
         );
         assert_sphere_sdf(app.world(), entity, center, radius);
     }
+}
+
+/// The grid takes the resolution set when the mesh is voxelized.
+#[test]
+fn a_mesh_is_voxelized_at_the_resolution_set() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    app.insert_resource(VoxelResolution(64));
+    let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    update_until(&mut app, "the SDF", |world| is_computed(world, sphere));
+    assert_eq!(
+        app.world().get::<SdfData>(sphere).unwrap().grid.resolution,
+        64
+    );
+    assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
 }

@@ -21,7 +21,9 @@ use bevy::{
 };
 
 use super::{has_gpu, headless_app, spawn_sphere, update_until};
-use distill_bevy::{RaymarchMaterial, RaymarchRenderTarget, SdfData};
+use distill_bevy::{
+    BvhTargetMarker, RaymarchMaterial, RaymarchRenderTarget, SdfData, VoxelizeTargetMarker,
+};
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -31,14 +33,11 @@ const CLEAR: Color = Color::srgb(0.0, 0.0, 1.0);
 /// Bright enough to see the shading, dim enough not to saturate it.
 const LIGHT_LUX: f32 = 2_000.0;
 /// How far the raymarched shading may stray from the mesh's, in linear light where the lit
-/// side of the sphere is about 0.9. On a Radeon GPU the error is at most 0.013 mean and 0.06
-/// worst across the tests.
-///
-/// Known limit: the raymarcher takes normals from central differences of the trilinear
-/// field, which are visibly faceted, and that is most of this error. Lower both limits once
-/// it has smoother normals (tricubic sampling or analytic gradients).
-const MEAN_SHADING_ERROR: f32 = 0.02;
-const MAX_SHADING_ERROR: f32 = 0.08;
+/// side of the sphere is about 0.9. On a Radeon GPU the error is at most 0.008 mean and
+/// 0.032 worst across the tests. Much of what is left comes from the source mesh: the field
+/// is the distance to its flat facets, where the reference shades with smooth normals.
+const MEAN_SHADING_ERROR: f32 = 0.01;
+const MAX_SHADING_ERROR: f32 = 0.04;
 /// The source mesh and its camera, kept apart from the raymarched scene.
 const REFERENCE_LAYER: RenderLayers = RenderLayers::layer(1);
 /// Pixels where a probe cube is put just in front of and just behind the surface.
@@ -218,13 +217,10 @@ fn render(setup: &Setup) -> Rendered {
         RenderLayers::from_layers(&[0, 1]),
     ));
 
-    // The raymarcher writes the depth of the surface it finds. A cube a few voxels in front
-    // of the surface shows; one a few voxels behind it is hidden. Offsets are scaled so
-    // they span at least four voxels in the sphere's space.
-    //
-    // Known limit: the march stops up to half a voxel short of the surface, and the
-    // trilinear field is off by a fraction of a voxel. Bring the probes closer to the
-    // surface once hits are refined to the field's zero crossing.
+    // The raymarcher writes the depth of the surface it finds. A cube whose near face is
+    // half a voxel in front of the surface shows; one whose near face is half a voxel
+    // behind it is hidden. Offsets are scaled so they span at least that in the sphere's
+    // space.
     let probe_mesh = world
         .resource_mut::<Assets<Mesh>>()
         .add(Cuboid::from_length(2.0 * grid.voxel_size));
@@ -235,7 +231,7 @@ fn render(setup: &Setup) -> Rendered {
             unlit: true,
             ..default()
         });
-    let offset = 4.0 * grid.voxel_size * setup.scale.max_element();
+    let offset = 1.5 * grid.voxel_size * setup.scale.max_element();
     for ((x, y), side) in [(FRONT_PROBE, -1.0), (BACK_PROBE, 1.0)] {
         let position = view.hit(x, y) + view.ray(x, y) * side * offset;
         world.spawn((
@@ -322,17 +318,14 @@ fn pixels() -> impl Iterator<Item = (u32, u32)> {
 }
 
 /// Away from the probes, a pixel shows the sphere exactly when its ray meets it. Rays that
-/// pass within a voxel and a half of the outline may go either way: the march stops half a
-/// voxel short of the surface and the field between voxels is interpolated.
-///
-/// Known limit: the stopping distance is a raymarcher shortcut, not a property of the SDF.
-/// Narrow this band once hits are refined to the field's zero crossing.
+/// pass within half a voxel of the outline may go either way, as the field between voxels
+/// is interpolated.
 fn assert_outline(rendered: &Rendered) {
     let wrong: Vec<_> = pixels()
         .filter(|&(x, y)| {
             let miss = rendered.view.miss_distance(x, y);
             !near_probe(x, y)
-                && (miss - RADIUS).abs() >= 1.5 * rendered.voxel
+                && (miss - RADIUS).abs() >= 0.5 * rendered.voxel
                 && is_drawn(&rendered.raymarched, (x, y)) != (miss < RADIUS)
         })
         .collect();
@@ -422,4 +415,110 @@ fn draws_a_turned_and_stretched_sdf() {
         scale: Vec3::new(1.0, 1.4, 0.7),
         ..default()
     });
+}
+
+/// Whether the ray from `origin` along `dir` passes through the box centred on the origin
+/// with half extents `half`.
+fn ray_meets_box(origin: Vec3, dir: Vec3, half: Vec3) -> bool {
+    let inverse = dir.recip();
+    let a = (-half - origin) * inverse;
+    let b = (half - origin) * inverse;
+    let near = a.min(b).max_element();
+    let far = a.max(b).min_element();
+    near <= far && far > 0.0
+}
+
+/// A slab two voxels thick, seen nearly edge-on. Sphere tracing that steps the whole value
+/// of the interpolated field can cross it between two samples, leaving holes.
+#[test]
+fn draws_a_thin_slab_at_a_grazing_angle() {
+    if !has_gpu() {
+        return;
+    }
+    // About 1° above the slab's plane.
+    assert_slab_drawn(0.02, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
+}
+
+/// Draws a slab `2 * half_y` thick, which must be `thickness` voxels, seen from
+/// `camera_offset`, and checks it has no holes and is not drawn far past its faces.
+fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset: Vec3) {
+    let half = Vec3::new(1.0, half_y, 1.0);
+    let mut app = headless_app();
+    app.insert_resource(ClearColor(CLEAR));
+    let world = app.world_mut();
+    let mesh = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Cuboid::from_size(2.0 * half));
+    // The source mesh is drawn only for cameras that look at its layer, which none does.
+    let slab = world
+        .spawn((
+            VoxelizeTargetMarker,
+            BvhTargetMarker,
+            Mesh3d(mesh),
+            REFERENCE_LAYER,
+        ))
+        .id();
+
+    let mut target = None;
+    update_until(&mut app, "the raymarch target", |world| {
+        let mut targets = world.query::<(Entity, &RaymarchRenderTarget)>();
+        target = targets
+            .iter(world)
+            .find(|(_, t)| t.source_entity == slab)
+            .map(|(entity, _)| entity);
+        target.is_some()
+    });
+    let world = app.world_mut();
+    let voxel = world.get::<SdfData>(slab).unwrap().grid.voxel_size;
+    let voxels = 2.0 * half.y / voxel;
+    assert!(
+        thickness.contains(&voxels),
+        "the slab should be {thickness:?} voxels thick, not {voxels}"
+    );
+
+    // Looking at the slab's middle.
+    let setup = Setup {
+        camera_offset,
+        fov: 30f32.to_radians(),
+        ..default()
+    };
+    let object = *world.get::<Transform>(target.unwrap()).unwrap();
+    let view = View::new(&setup, &object);
+    let image = new_image(world);
+    world.spawn(view.spawn_camera(&setup, &image));
+
+    // The first frames may not have the material ready. Take the first frame that shows
+    // the slab, or the last of a few, so a slab never drawn fails as holes.
+    let slot = Slot::default();
+    let mut drawn = None;
+    let mut frames = 0;
+    update_until(&mut app, "a frame of the slab", |world| {
+        if let Some(frame) = slot.lock().unwrap().take() {
+            frames += 1;
+            if is_drawn(&frame, MIDDLE) || frames == 30 {
+                drawn = Some(frame);
+                return true;
+            }
+        }
+        capture(world, &image, &slot);
+        false
+    });
+    let drawn = drawn.unwrap();
+
+    // Rays that pass inside the slab must show it, and rays that pass clear of it must not;
+    // within a quarter of a voxel of its faces either may happen.
+    let margin = Vec3::splat(0.25 * voxel);
+    let (mut holes, mut extra) = (Vec::new(), Vec::new());
+    for (x, y) in pixels() {
+        let (origin, dir) = view.local_ray(x, y);
+        let shown = is_drawn(&drawn, (x, y));
+        if !shown && ray_meets_box(origin, dir, half - margin) {
+            holes.push((x, y));
+        }
+        if shown && !ray_meets_box(origin, dir, half + margin) {
+            extra.push((x, y));
+        }
+    }
+    assert!(holes.is_empty(), "holes in the slab at {holes:?}");
+    assert!(extra.is_empty(), "drawn past the slab's faces at {extra:?}");
 }

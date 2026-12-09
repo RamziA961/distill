@@ -21,7 +21,7 @@ Bevy 0.20. A Cargo workspace of four crates:
   script panel that edits the selected step's script asset live.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
-  the render world), `PipelinePlugin` the `SdfData` everything downstream reads (with a
+  the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
   `PipelineStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
   the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
   adds them all.
@@ -57,9 +57,12 @@ tests in `distill_bevy` run its plugins on a GPU without a window: spheres go th
 render-world voxelizer and the readback, scripts run on them as one-step pipelines (from
 memory and from an example file; edited, broken, with bad values and removed), pipelines
 chain steps (rerunning from the changed step, skipping, passing through, adding and
-removing steps, choosing the preview, loading from a file), and the raymarcher draws one into an image from
-outside, from inside its box, and turned and stretched. Each image is checked for its
-outline, its depth and its shading against the mesh drawn by Bevy.
+removing steps, choosing the preview, loading from a file), and the raymarcher draws one
+into an image from outside, from inside its box, and turned and stretched. Each image is
+checked for its outline (to half a voxel), its depth (probes half a voxel from the surface)
+and its shading against the mesh drawn by Bevy. A slab two voxels thick, seen about 1°
+from edge-on, must show no holes and not reach a quarter of a voxel past its faces. The
+tests voxelize at 128, the resolution their limits were measured at.
 
 ```mermaid
 flowchart TD
@@ -85,7 +88,7 @@ flowchart TD
         end
 
         subgraph vox_plugin["VoxelizationPlugin"]
-            queue["queue_voxelization<br/>128³ grid, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
+            queue["queue_voxelization<br/>VoxelResolution³ grid, 256 by default, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
             jobs["extract_jobs + run_jobs (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
             receive["receive_voxelized<br/>channel back to the main world"]
         end
@@ -140,7 +143,7 @@ flowchart TD
     writers -->|"one OBJ and one STL per entity in temp/"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>sphere trace on the cuboid's back faces<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
@@ -204,3 +207,5 @@ tested on CPU in CI.
 | 2026-12-08 | Added the script editor to the app: an egui side panel (`bevy_egui`, in the app crate only) to pick the model's script from `assets/scripts`, edit it, coloured by `wgsl-parse` (the lexer `wesl` compiles with) and with its error line marked, set its parameters, and save it. Edits go into the script's asset once the text rests for 0.2 s, so compiling and keeping the last good version stay in `distill_bevy`; the file changes on save, and files changed elsewhere are taken in unless there are unsaved edits. While the panel has the keyboard the app's keys are off, and with the cursor captured the panel is off. The panel docks on the left or right, with the 3D view beside it, or floats as a window over the scene; it draws through its own camera over the whole window, as the 3D camera's viewport shrinks for a docked panel. |
 | 2026-12-08 | Pipelines: an entity's `SdfPipeline` names a `Pipeline` asset (`.pipeline.ron`, whose loader loads its scripts) of steps, each a script with its own values, run in order on the voxelized mesh. It replaces `SdfScript`; `ScriptStatus` becomes `PipelineStatus`, with errors per step. Each running step keeps its own texture, and a change reruns from the first step whose key differs. Steps switched off, or that cannot run, pass their input through, where a script with bad values used to keep its last result. Without steps the SDF is the voxelized texture itself, no longer a copy. `SdfData` gains `preview`, the image the raymarcher draws: the result or a chosen step's output. `PipelinePlugin` runs pipelines; `ScriptPlugin` only loads and compiles scripts. The editor lists the steps and edits the selected one's script and values. |
 | 2026-12-08 | The app builds its pipeline from none: it starts with an empty `Pipeline` instead of the example file. The steps move to a pipeline window of their own, apart from the script panel: add a step (with a new blank script, held only as an asset in memory), remove, move up and down, rename, switch off, and preview any step through `SdfPipeline::preview`. `PipelineStep` gains an optional `name` (also in pipeline files), which no step key includes, so renaming reruns nothing. Step edits are plain functions over the list that keep the selected and previewed steps on the same steps. The panel no longer sets values, swaps a step's script or saves scripts to files: steps run their scripts' defaults, and saving the pipeline with its scripts waits for project files. |
+| 2026-12-08 | The raymarcher finds the surface where the field crosses zero: it steps 0.9 of the field's value (between voxels the interpolated field can overstate the distance), then refines the step that went inside by regula falsi, where it used to stop half a voxel short. Normals come from central differences of a tricubic B-spline of the field, eight linear samples each, so shading has no facets at voxel boundaries. The headless raymarcher tests are tightened to match, and a new one draws a thin slab at a grazing angle. |
+| 2026-12-09 | Grids are 256 voxels a side by default instead of 128, set by the new `VoxelResolution` resource; the headless tests keep 128. At 128 the example cow's ears are about a voxel thick, and a field sampled at voxel centres can stay above zero all the way through such a part, so a march that draws only zero crossings breaks them up. Drawing a ray's closest approach as a hit was tried and rejected: it hid the break-up at 128 but added a dark fringe at 256, as it thickens every silhouette, so it fixed the march for one resolution rather than the field. Thin parts are left to the field's resolution, a stopgap until it is chosen per mesh. A texture is now 64 MB, and every pipeline step keeps one. |
