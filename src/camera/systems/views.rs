@@ -1,0 +1,118 @@
+use std::f32::consts::FRAC_PI_2;
+
+use bevy::{camera::primitives::Aabb, prelude::*};
+
+use crate::{
+    camera::{configuration::CameraConfiguration, marker::CameraMarker, orbit::OrbitCamera},
+    keymap::Action,
+};
+
+/// The front view looks from -X, where the camera starts, with the model and its preview
+/// side by side; the side view looks from +Z, the front view's right.
+const FRONT_YAW: f32 = -FRAC_PI_2;
+const SIDE_YAW: f32 = 0.0;
+
+/// How much room to leave around what is framed, as a share of its size.
+const FRAME_MARGIN: f32 = 1.1;
+
+/// Turns the camera to the front, side and top views, and frames everything shown.
+pub fn camera_view_system<C>(
+    mut actions: MessageReader<Action>,
+    camera: Single<(&mut OrbitCamera, &Projection), With<C>>,
+    shown: Query<(&Aabb, &GlobalTransform, &ViewVisibility), With<Mesh3d>>,
+    config: Res<CameraConfiguration<C>>,
+) where
+    C: CameraMarker + Component + Clone,
+{
+    let (mut orbit, projection) = camera.into_inner();
+    for action in actions.read() {
+        match action {
+            Action::ViewFront => (orbit.yaw, orbit.pitch) = (FRONT_YAW, 0.0),
+            Action::ViewSide => (orbit.yaw, orbit.pitch) = (SIDE_YAW, 0.0),
+            Action::ViewTop => (orbit.yaw, orbit.pitch) = (FRONT_YAW, -config.pitch_limit),
+            Action::FrameAll => {
+                let boxes = shown
+                    .iter()
+                    .filter(|(.., visibility)| visibility.get())
+                    .map(|(aabb, transform, _)| world_box(aabb, transform));
+                let Some((min, max)) = boxes
+                    .reduce(|(a_min, a_max), (b_min, b_max)| (a_min.min(b_min), a_max.max(b_max)))
+                else {
+                    continue;
+                };
+                let radius = (max - min).length() / 2.0 * FRAME_MARGIN;
+                orbit.target = (min + max) / 2.0;
+                orbit.distance = fit_distance(radius, projection)
+                    .clamp(config.min_distance, config.max_distance);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The world-space box around `aabb`, a box in the space of `transform`.
+fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
+    let center = Vec3::from(aabb.center);
+    let half = Vec3::from(aabb.half_extents);
+    (0..8)
+        .map(|corner| {
+            let sign = Vec3::new(
+                if corner & 1 == 0 { -1.0 } else { 1.0 },
+                if corner & 2 == 0 { -1.0 } else { 1.0 },
+                if corner & 4 == 0 { -1.0 } else { 1.0 },
+            );
+            transform.transform_point(center + sign * half)
+        })
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), p| {
+            (min.min(p), max.max(p))
+        })
+}
+
+/// How far from a sphere of `radius` the camera must be for all of it to be in view, both
+/// across and up and down.
+fn fit_distance(radius: f32, projection: &Projection) -> f32 {
+    match projection {
+        Projection::Perspective(perspective) => {
+            let half_tall = perspective.fov / 2.0;
+            let half_wide = (half_tall.tan() * perspective.aspect_ratio).atan();
+            radius / half_tall.min(half_wide).sin()
+        }
+        _ => radius * 3.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn perspective(fov: f32, aspect_ratio: f32) -> Projection {
+        Projection::Perspective(PerspectiveProjection {
+            fov,
+            aspect_ratio,
+            ..default()
+        })
+    }
+
+    #[test]
+    fn a_framed_sphere_touches_the_narrower_edges() {
+        let fov = FRAC_PI_2;
+        let wide = fit_distance(1.0, &perspective(fov, 2.0));
+        assert!((1.0 / wide - (fov / 2.0).sin()).abs() < 1e-5);
+
+        // A tall, narrow view must back off further, to fit the sphere across.
+        let narrow = fit_distance(1.0, &perspective(fov, 0.5));
+        let half_wide = ((fov / 2.0).tan() * 0.5).atan();
+        assert!((1.0 / narrow - half_wide.sin()).abs() < 1e-5);
+        assert!(narrow > wide);
+    }
+
+    #[test]
+    fn the_world_box_follows_the_transform() {
+        let aabb = Aabb::from_min_max(Vec3::ZERO, Vec3::ONE);
+        let transform =
+            GlobalTransform::from(Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(2.0)));
+        let (min, max) = world_box(&aabb, &transform);
+        assert!(min.abs_diff_eq(Vec3::new(10.0, 0.0, 0.0), 1e-5));
+        assert!(max.abs_diff_eq(Vec3::new(12.0, 2.0, 2.0), 1e-5));
+    }
+}

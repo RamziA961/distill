@@ -10,6 +10,7 @@ use distill_bevy::DistillPlugins;
 
 mod camera;
 mod editor;
+mod keymap;
 mod object;
 mod output;
 pub(crate) mod utils;
@@ -48,6 +49,7 @@ fn main() {
         DistillPlugins,
         OutputPlugin,
         editor::EditorPlugin,
+        keymap::KeymapPlugin,
         object::ObjectPlugin,
     ));
 

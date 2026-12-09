@@ -7,17 +7,17 @@ use bevy::{
 use distill_bevy::SdfData;
 use distill_core::{TriangleMesh, surface_nets};
 
-use crate::{output::new_output_dir, utils::input_utils::is_modifier};
+use crate::{keymap::Action, output::new_output_dir};
 
-/// On E, meshes every computed SDF and writes it as OBJ and STL into a new folder in
-/// `temp/`, in the source mesh's local space.
+/// On [`Action::ExportMesh`], meshes every computed SDF and writes it as OBJ and STL into a
+/// new folder in `temp/`, in the source mesh's local space.
 pub fn export_meshes(
-    input: Res<ButtonInput<KeyCode>>,
+    mut actions: MessageReader<Action>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    if !input.just_pressed(KeyCode::KeyE) || input.get_pressed().any(|key| is_modifier(*key)) {
+    if !actions.read().any(|action| *action == Action::ExportMesh) {
         return;
     }
 

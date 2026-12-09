@@ -20,7 +20,8 @@ Bevy 0.20. A Cargo workspace of four crates:
   editor (`bevy_egui`, used by the app only): a pipeline window
   that builds the model's pipeline from none, adding steps with new blank scripts that
   live in memory, removing, moving, renaming, switching off and previewing them; and a
-  script panel that edits the selected step's script asset live.
+  script panel that edits the selected step's script asset live. The keymap is one table of
+  the app's actions and their keys; keys and buttons both send an `Action` message.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
@@ -150,14 +151,14 @@ flowchart TD
     end
 
     subgraph editor_plugin["EditorPlugin (app)"]
-        window["pipeline window<br/>open, import mesh, save<br/>add, remove, move, switch off, preview"]
-        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count<br/>section: on, axis, flip, position<br/>one row; legends in a key at the bottom of the 3D view"]
+        window["pipeline window<br/>open, import mesh, save, export mesh, export slices<br/>add, remove, move, switch off, preview"]
+        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count<br/>section: on, axis, flip, position<br/>camera views, list of controls<br/>one row; legends in a key at the bottom of the 3D view"]
         panel["script panel<br/>step name, edit, errors"]
     end
 
     subgraph output_plugin["OutputPlugin (app)"]
-        snap["snapshotter<br/>PNG slices to a new temp/snapshot-NNN, C key"]
-        export["export_meshes<br/>E key"]
+        snap["snapshotter<br/>PNG slices to a new temp/snapshot-NNN, Action::ExportSlices"]
+        export["export_meshes<br/>Action::ExportMesh"]
     end
 
     mesh --> build
@@ -265,3 +266,4 @@ tested on CPU in CI.
 | 2026-12-09 | The raymarcher's shader is split into WESL modules registered as `distill_bevy::raymarch::...`: `field` holds the field's bindings, sampling and normals, `march` the sphere trace and the zero crossing, and `views` the step-count colour. `raymarcher.frag.wesl` only puts them together, so new ways of looking at the field go in modules of their own or in materials of their own rather than in the fragment shader. Nothing it draws changed. |
 | 2026-12-09 | Added a section view. The `SectionView` resource (on, axis, which side is cut away, position across the grid) cuts every preview: the raymarcher marches only the part of each ray the half-space keeps, from a uniform and the new `raymarch::section` module, and draws nothing else of it. The plane is an entity of its own, a `SectionPlane` child of each preview's cuboid whose transform follows `SectionView`, so a gizmo can move it later. Its alpha-blended material samples the same texture through `raymarch::field`: blue inside the solid and opaque, orange outside and half see-through, darker away from the surface, with a line every 8 voxels of distance and a white line on the surface. The toolbar switches it on and picks the axis, the side and the position. The toolbar is now one row of controls, and the step-count ramp moved out of it to a key centred at the bottom of the 3D view, which also shows the section's colours, so the toolbar keeps its width as views change. Headless tests look at a section through a sphere from both sides of the cut. |
 | 2026-12-09 | The camera orbits the model with the mouse instead of flying with a captured cursor. `OrbitCamera` (target, distance, yaw, pitch) sets the camera's transform: left-drag orbits, right-, middle- or Shift + left-drag pans so the grabbed point follows the cursor, and the wheel zooms about the point under the cursor on the plane through the target. The cursor is always free: no capture, Shift + L or W A S D. A drag or zoom starts only over the camera's viewport and where `EguiWantsInput` says egui does not want the pointer, and a drag goes on over a window until its button is let go. `bevy_egui` no longer absorbs Bevy's input, which would have ended such drags; the export and snapshot keys run only while egui does not want the keyboard instead. |
+| 2026-12-09 | One keymap, `keymap::KEYMAP`, lists every action with its name and keys, and keys and buttons both send an `Action` message, which the object, output and camera read. App actions hold Ctrl and go through egui's shortcuts: open, save and save as as before, export mesh on Ctrl+E and export slices on Ctrl+Shift+E instead of E and C. View keys are single keys read from Bevy, as egui does not tell the numpad from the number row, and act only over the 3D view while no text field has the keyboard: F frames everything shown and Numpad 1, 3 and 7 turn the camera to the front (from -X), side (from +Z) and top. ? shows a list of the controls, built from the table, with the mouse's. The pipeline window gains Export mesh and Export slices buttons and a picker for what the slices show, which replaces Shift+C; the toolbar gains a camera menu and a ? button; tooltips name each action's keys. |

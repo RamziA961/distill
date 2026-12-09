@@ -1,31 +1,23 @@
-//! Writes computed SDFs out of the app: meshes on E, PNG slices on C (Shift+C cycles what
-//! the slices show). Each press writes into a new numbered folder in `temp/`, under the
-//! folder the app runs in, so nothing written before is overwritten.
+//! Writes computed SDFs out of the app: meshes, and PNG slices for a resin 3D printer, each
+//! asked for by its [`Action`](crate::keymap::Action). Each request writes into a new
+//! numbered folder in `temp/`, under the folder the app runs in, so nothing written before
+//! is overwritten.
 
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use bevy_egui::input::egui_wants_any_keyboard_input;
 
 mod export;
 mod snapshot;
 
-use snapshot::SnapshotType;
+pub use snapshot::SnapshotType;
 
 pub struct OutputPlugin;
 
 impl Plugin for OutputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_state::<SnapshotType>().add_systems(
-            Update,
-            (
-                snapshot::snapshotter,
-                snapshot::cycle_snapshot_type,
-                export::export_meshes,
-            )
-                // Typing in the editor presses none of these keys.
-                .run_if(not(egui_wants_any_keyboard_input)),
-        );
+        app.init_resource::<SnapshotType>()
+            .add_systems(Update, (snapshot::snapshotter, export::export_meshes));
     }
 }
 

@@ -1,5 +1,5 @@
-//! Draws the pipeline window, with the object's file buttons, and the script panel, and
-//! applies what is done in them.
+//! Draws the pipeline window, with the object's file and export buttons, and the script
+//! panel, and applies what is done in them.
 
 use bevy::{camera::Viewport, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -16,10 +16,7 @@ use super::{
     steps::{StepEdit, StepList},
     toolbar::{draw_legends, draw_toolbar},
 };
-use crate::{
-    camera::marker::CameraMarkerPrimary,
-    object::{FileCommand, FileRequest},
-};
+use crate::{camera::marker::CameraMarkerPrimary, keymap::Action, output::SnapshotType};
 
 /// The script panel's starting width, in logical pixels.
 const PANEL_WIDTH: f32 = 460.0;
@@ -61,15 +58,12 @@ pub(super) fn draw_panel(
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
-    mut files: MessageWriter<FileRequest>,
+    mut requests: MessageWriter<Action>,
+    mut snapshot_type: ResMut<SnapshotType>,
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
-    for command in shortcuts(&ctx) {
-        files.write(FileRequest::new(command));
-    }
-
     let target = targets.iter().next();
     let pipeline = target.and_then(|(target, _)| pipelines.get(&target.pipeline));
     let mut actions = Actions::default();
@@ -91,7 +85,8 @@ pub(super) fn draw_panel(
         pipeline_window = pipeline_window.current_pos(pipeline_pos);
     }
     pipeline_window.show(&ctx, |ui| {
-        file_buttons(ui, target.is_some(), &mut files);
+        file_buttons(ui, target.is_some(), &mut requests);
+        export_buttons(ui, target.is_some(), &mut snapshot_type, &mut requests);
         let Some((target, status)) = target else {
             ui.label("Import a mesh or open an object to begin.");
             return;
@@ -178,7 +173,7 @@ pub(super) fn draw_panel(
         Some((_, width)) => view_rect.max.x -= width,
         None => {}
     }
-    draw_toolbar(&ctx, view_rect, &mut view, &mut section);
+    draw_toolbar(&ctx, view_rect, &mut view, &mut section, &mut requests);
     draw_legends(&ctx, view_rect, *view, &section);
 
     let target = targets.iter_mut().next().map(|(target, _)| target);
@@ -187,64 +182,64 @@ pub(super) fn draw_panel(
     Ok(())
 }
 
-/// The object's file actions: what each does, its button's label and its keys.
-const FILE_ACTIONS: [(FileCommand, &str, Option<egui::KeyboardShortcut>); 4] = {
-    use egui::{Key, KeyboardShortcut, Modifiers};
-    [
-        (
-            FileCommand::Open,
-            "Open…",
-            Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
-        ),
-        (FileCommand::ImportMesh, "Import mesh…", None),
-        (
-            FileCommand::Save,
-            "Save",
-            Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::S)),
-        ),
-        (
-            FileCommand::SaveAs,
-            "Save as…",
-            Some(KeyboardShortcut::new(
-                Modifiers::COMMAND.plus(Modifiers::SHIFT),
-                Key::S,
-            )),
-        ),
-    ]
-};
-
-/// The file actions' keys pressed this frame. Save as is checked before Save, whose keys it
-/// includes.
-fn shortcuts(ctx: &egui::Context) -> Vec<FileCommand> {
-    let mut pressed = Vec::new();
-    ctx.input_mut(|input| {
-        for (command, _, shortcut) in FILE_ACTIONS.iter().rev() {
-            if let Some(shortcut) = shortcut
-                && input.consume_shortcut(shortcut)
-            {
-                pressed.push(*command);
-            }
-        }
-    });
-    pressed
-}
-
 /// Buttons to open, import and save the object, their keys shown on hover. Saving waits
 /// for an object to be open.
-fn file_buttons(ui: &mut egui::Ui, open: bool, files: &mut MessageWriter<FileRequest>) {
+fn file_buttons(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>) {
     ui.horizontal_wrapped(|ui| {
-        for (command, label, shortcut) in FILE_ACTIONS {
-            let saves = matches!(command, FileCommand::Save | FileCommand::SaveAs);
-            let mut button = ui.add_enabled(open || !saves, egui::Button::new(label).small());
-            if let Some(shortcut) = shortcut {
-                button = button.on_hover_text(ui.ctx().format_shortcut(&shortcut));
-            }
-            if button.clicked() {
-                files.write(FileRequest::new(command));
-            }
+        for action in [
+            Action::Open,
+            Action::ImportMesh,
+            Action::Save,
+            Action::SaveAs,
+        ] {
+            let saves = matches!(action, Action::Save | Action::SaveAs);
+            action_button(ui, action, open || !saves, requests);
         }
     });
     ui.separator();
+}
+
+/// Buttons to export the object as a mesh or as PNG slices, with what the slices show.
+/// Both wait for an object to be open.
+fn export_buttons(
+    ui: &mut egui::Ui,
+    open: bool,
+    snapshot_type: &mut ResMut<SnapshotType>,
+    requests: &mut MessageWriter<Action>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        action_button(ui, Action::ExportMesh, open, requests);
+        action_button(ui, Action::ExportSlices, open, requests);
+        let mut picked = **snapshot_type;
+        egui::ComboBox::from_id_salt("slice type")
+            .selected_text(picked.name())
+            .show_ui(ui, |ui| {
+                for kind in SnapshotType::ALL {
+                    ui.selectable_value(&mut picked, kind, kind.name());
+                }
+            })
+            .response
+            .on_hover_text("What the slices show");
+        if picked != **snapshot_type {
+            **snapshot_type = picked;
+        }
+    });
+    ui.separator();
+}
+
+/// A small button that sends `action`, named by it and with its keys on hover.
+fn action_button(
+    ui: &mut egui::Ui,
+    action: Action,
+    enabled: bool,
+    requests: &mut MessageWriter<Action>,
+) {
+    let button = ui
+        .add_enabled(enabled, egui::Button::new(action.name()).small())
+        .on_hover_text(action.hint());
+    if button.clicked() {
+        requests.write(action);
+    }
 }
 
 /// The pipeline's steps, in order, each with its switch, preview, moves and removal; and a
