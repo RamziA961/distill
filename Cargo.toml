@@ -40,6 +40,10 @@ serde_json = { version = "1", optional = true }
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 
+[dev-dependencies]
+# Commands are read from JSON in tests whatever the features.
+serde_json = "1"
+
 [profile.dev]
 opt-level = 1
 

@@ -132,6 +132,32 @@ scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
 scripts/brp distill/screenshot                       # the window as a PNG in temp/
 ```
 
+`distill/command` does what the pipeline window and the file buttons do, with nothing left
+to ask: every path is given and nothing unsaved is lost unless asked. It answers with what
+it did, or with why it could not as an error. Steps are counted from 0.
+
+```sh
+scripts/brp distill/command '{"command": "open", "path": "assets/objects/cow.distill.ron"}'
+scripts/brp distill/command '{"command": "add_step", "name": "twist", "script": "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }"}'
+scripts/brp distill/command '{"command": "set_value", "step": 0, "name": "amount", "value": 0.1}'
+scripts/brp distill/command '{"command": "export_mesh", "dir": "out"}'  # answers with the files written
+```
+
+| Command | Fields |
+| --- | --- |
+| `open`, `import` | `path`; `discard_unsaved` to open over unsaved changes |
+| `save` | `path`, or where it was last saved |
+| `export_mesh` | `dir`, or a new folder in `temp/` |
+| `export_slices` | `dir`; `kind`: `occupancy`, `signed_distance`, `absolute_distance` or `maximum_surface_projection` |
+| `add_step` | `name`, `script`: both optional |
+| `remove_step` | `step` |
+| `move_step` | `step`, `to` |
+| `set_enabled` | `step`, `enabled` |
+| `rename_step` | `step`, `name` |
+| `set_script` | `step`, `script`; its compile errors show in `distill/status` |
+| `set_value` | `step`, `name`, `value`; without `value`, the parameter's default |
+| `preview` | `step`, or the result without it |
+
 Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 
 ## License

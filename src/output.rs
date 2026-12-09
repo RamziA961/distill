@@ -1,24 +1,71 @@
-//! Writes computed SDFs out of the app: meshes, and PNG slices for a resin 3D printer, each
-//! asked for by its [`Action`](crate::keymap::Action). Each request writes into a new
-//! numbered folder in `temp/`, under the folder the app runs in, so nothing written before
-//! is overwritten.
+//! Writes computed SDFs out of the app: meshes, and PNG slices for a resin 3D printer, for
+//! the export commands. Unless given a folder, each export writes into a new numbered
+//! folder in `temp/`, under the folder the app runs in, so nothing written before is
+//! overwritten.
 
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::renderer::{RenderDevice, RenderQueue},
+};
+use distill_bevy::SdfData;
+
+use crate::command::CommandError;
 
 mod export;
 mod snapshot;
 
-pub use snapshot::SnapshotType;
+pub use export::export_mesh;
+pub use snapshot::{SnapshotType, export_slices};
 
 pub struct OutputPlugin;
 
 impl Plugin for OutputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SnapshotType>()
-            .add_systems(Update, (snapshot::snapshotter, export::export_meshes));
+        app.init_resource::<SnapshotType>();
     }
+}
+
+/// A computed SDF and its values, read back from the GPU.
+type ReadBack<'a> = (Entity, &'a SdfData, Vec<f32>);
+
+/// Every computed SDF's values, read back from the GPU. Refused if none can be read.
+fn read_back<'a>(
+    sdfs: &'a Query<(Entity, &SdfData)>,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+) -> Result<Vec<ReadBack<'a>>, CommandError> {
+    let mut read = Vec::new();
+    let mut problems = Vec::new();
+    for (entity, sdf) in sdfs.iter() {
+        match sdf.read_back(device, queue) {
+            None => problems.push(format!("{entity} is not computed yet.")),
+            Some(Err(error)) => problems.push(format!("Cannot read the SDF of {entity}: {error}")),
+            Some(Ok(values)) => read.push((entity, sdf, values)),
+        }
+    }
+    if read.is_empty() {
+        let why = if problems.is_empty() {
+            "Nothing to export: no object is open.".to_string()
+        } else {
+            format!("Nothing to export. {}", problems.join(" "))
+        };
+        return Err(CommandError::new(why));
+    }
+    for problem in problems {
+        warn!("{problem}");
+    }
+    Ok(read)
+}
+
+/// `dir`, made if it is not there, or else a new folder in `temp/` for `kind`.
+fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<PathBuf, CommandError> {
+    let made = match dir {
+        Some(dir) => std::fs::create_dir_all(&dir).map(|()| dir.clone()),
+        None => new_output_dir(kind),
+    };
+    made.map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
 }
 
 /// A new folder for one press's output, such as `temp/snapshot-003`: the first number not

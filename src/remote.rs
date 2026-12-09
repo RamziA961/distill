@@ -6,8 +6,12 @@
 //! - `distill/screenshot` `{"path"?}`: writes the window, editor included, to a PNG, by
 //!   default in a new `temp/screenshot-NNN` folder, and returns its path. The file appears a
 //!   frame or two later, whole: it is written beside and renamed into place.
+//! - `distill/command` `{"command", ...}`: carries out a [`Command`], such as
+//!   `{"command": "add_step", "script": "..."}`, and answers with its outcome: the step
+//!   added, the path saved at or the files written. A command that cannot be carried out
+//!   answers with why, as an error.
 //! - `distill/action` `{"action"}`: takes a keymap action, as its key or button would, such
-//!   as `"FrameAll"` or `"ExportMesh"`.
+//!   as `"FrameAll"` or `"Help"`. Actions that ask for a path open their dialog.
 //! - `distill/camera` `{"target"?, "distance"?, "yaw"?, "pitch"?}`: moves the orbit camera
 //!   by whichever are given (angles in radians) and returns where it is.
 //! - `distill/status`: the open object, its pipeline's steps with their errors, and the
@@ -27,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::{
     camera::{marker::CameraMarkerPrimary, orbit::OrbitCamera},
+    command::{self, Command},
     keymap::Action,
     object::OpenObject,
     output::new_output_dir,
@@ -39,6 +44,7 @@ impl Plugin for DistillRemotePlugin {
         app.add_plugins((
             RemotePlugin::default()
                 .with_method_main("distill/screenshot", screenshot)
+                .with_method_main("distill/command", command)
                 .with_method_main("distill/action", action)
                 .with_method_main("distill/camera", camera)
                 .with_method_main("distill/status", status),
@@ -88,6 +94,19 @@ fn save_png(image: &Image, path: &Path) -> Result<(), Box<dyn std::error::Error>
     rgb.save_with_format(&part, image::ImageFormat::Png)?;
     std::fs::rename(&part, path)?;
     Ok(())
+}
+
+/// The error code of a command that could not be carried out.
+const COMMAND_FAILED: i16 = 1;
+
+fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let command: Command = parse(params)?;
+    let outcome = command::run(world, command).map_err(|error| BrpError {
+        code: COMMAND_FAILED,
+        message: error.to_string(),
+        data: None,
+    })?;
+    serde_json::to_value(outcome).map_err(BrpError::internal)
 }
 
 #[derive(Deserialize)]

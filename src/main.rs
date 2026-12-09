@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use distill_bevy::DistillPlugins;
 
 mod camera;
+mod command;
 mod editor;
 mod keymap;
 mod object;
@@ -49,6 +50,7 @@ fn main() {
     });
     app.add_plugins((
         DistillPlugins,
+        command::CommandPlugin,
         OutputPlugin,
         editor::EditorPlugin,
         keymap::KeymapPlugin,

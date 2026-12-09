@@ -1,4 +1,8 @@
-use std::{fs::File, io::BufWriter, path::Path};
+use std::{
+    fs::File,
+    io::BufWriter,
+    path::{Path, PathBuf},
+};
 
 use bevy::{
     prelude::*,
@@ -7,63 +11,56 @@ use bevy::{
 use distill_bevy::SdfData;
 use distill_core::{TriangleMesh, surface_nets};
 
-use crate::{keymap::Action, output::new_output_dir};
+use super::{output_dir, read_back};
+use crate::command::{CommandError, Outcome};
 
-/// On [`Action::ExportMesh`], meshes every computed SDF and writes it as OBJ and STL into a
-/// new folder in `temp/`, in the source mesh's local space.
-pub fn export_meshes(
-    mut actions: MessageReader<Action>,
+/// Meshes every computed SDF and writes it as OBJ and STL into `dir`, or a new folder in
+/// `temp/`, in the source mesh's local space.
+pub fn export_mesh(
+    In(dir): In<Option<PathBuf>>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-) {
-    if !actions.read().any(|action| *action == Action::ExportMesh) {
-        return;
-    }
-
-    let dir = match new_output_dir("export") {
-        Ok(dir) => dir,
-        Err(error) => {
-            error!("Cannot create the export folder: {error}");
-            return;
-        }
-    };
-
-    for (entity, sdf) in sdfs.iter() {
-        let values = match sdf.read_back(&device, &queue) {
-            None => {
-                warn!("Entity {entity:?} is not voxelized yet. Skipping export.");
-                continue;
-            }
-            Some(Err(error)) => {
-                error!("Cannot read the SDF of entity {entity:?}: {error}");
-                continue;
-            }
-            Some(Ok(values)) => values,
-        };
-
+) -> Result<Outcome, CommandError> {
+    let read = read_back(&sdfs, &device, &queue)?;
+    let dir = output_dir(dir, "export")?;
+    let mut files = Vec::new();
+    let mut problems = Vec::new();
+    for (entity, sdf, values) in read {
         let mesh = surface_nets(&sdf.grid, &values);
         if mesh.is_empty() {
-            warn!("The SDF of entity {entity:?} has no surface. Nothing exported.");
+            problems.push(format!("The SDF of {entity} has no surface."));
             continue;
         }
-
         for (extension, write) in [
             ("obj", TriangleMesh::write_obj as fn(&TriangleMesh, _) -> _),
             ("stl", TriangleMesh::write_stl),
         ] {
             let path = dir.join(format!("{entity}.{extension}"));
             match write_file(&path, &mesh, write) {
-                Ok(()) => info!(
-                    vertices = mesh.positions.len(),
-                    triangles = mesh.triangles.len(),
-                    "Exported entity {entity:?} to {}",
-                    path.display()
-                ),
-                Err(error) => error!("Cannot write {}: {error}", path.display()),
+                Ok(()) => {
+                    info!(
+                        vertices = mesh.positions.len(),
+                        triangles = mesh.triangles.len(),
+                        "Exported entity {entity:?} to {}",
+                        path.display()
+                    );
+                    files.push(path);
+                }
+                Err(error) => problems.push(format!("Cannot write {}: {error}", path.display())),
             }
         }
     }
+    if files.is_empty() {
+        return Err(CommandError::new(format!(
+            "Nothing was exported. {}",
+            problems.join(" ")
+        )));
+    }
+    for problem in problems {
+        warn!("{problem}");
+    }
+    Ok(Outcome::Written { dir, files })
 }
 
 fn write_file(
