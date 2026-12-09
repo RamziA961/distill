@@ -38,16 +38,34 @@ impl Plugin for PreviewPlugin {
     }
 }
 
-/// Keeps distill_gpu's shared WESL modules loaded, so `import distill::...` resolves in
-/// the raymarcher and in any other shader the app loads.
+/// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
+/// name and source.
+const RAYMARCH_MODULES: [(&str, &str); 3] = [
+    ("field", include_str!("shaders/raymarch/field.wesl")),
+    ("march", include_str!("shaders/raymarch/march.wesl")),
+    ("views", include_str!("shaders/raymarch/views.wesl")),
+];
+
+/// Keeps distill_gpu's shared WESL modules and the raymarcher's own modules loaded, so
+/// `import distill::...` resolves in the raymarcher and in any other shader the app loads,
+/// and `import distill_bevy::raymarch::...` in the raymarcher.
 #[derive(Resource)]
 struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
 
 fn load_shader_library(app: &mut App) {
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
-    let handles = distill_gpu::shaders::LIBRARY
+    let library = distill_gpu::shaders::LIBRARY
         .iter()
-        .map(|file| shaders.add(Shader::from_wesl(file.source, file.embedded_path())))
+        .map(|file| Shader::from_wesl(file.source, file.embedded_path()));
+    let raymarch = RAYMARCH_MODULES.iter().map(|(name, source)| {
+        Shader::from_wesl(
+            *source,
+            format!("embedded://distill_bevy/raymarch/{name}.wesl"),
+        )
+    });
+    let handles = library
+        .chain(raymarch)
+        .map(|shader| shaders.add(shader))
         .collect();
     app.insert_resource(ShaderLibrary(handles));
 }

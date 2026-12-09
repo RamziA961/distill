@@ -76,7 +76,11 @@ polled each frame. Grids leave 10% of the mesh's size on each side
 for scripts that grow it. The SDF reaches the CPU only when export or snapshots read it
 back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
 crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
-as embedded `distill::...` modules, so the raymarcher imports them. Tests compile the library
+as embedded `distill::...` modules, so the raymarcher imports them. The raymarcher's own
+modules are registered the same way, as `distill_bevy::raymarch::...`: `field` (the field's
+texture and grid, sampling and normals), `march` (sphere tracing to the surface, counting
+samples) and `views` (colours for views that show what the march did), so
+`raymarcher.frag.wesl` only puts them together. Tests compile the library
 and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
 tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
 render-world voxelizer and the readback, scripts run on them as one-step pipelines (from
@@ -173,7 +177,7 @@ flowchart TD
     writers -->|"one OBJ and one STL per entity in a new temp/export-NNN"| out["mesh files"]
     library -.->|"registered as Bevy shaders"| frag
     library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
+    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>imports raymarch::field, march, views<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
     sync -.->|"local/world matrices"| frag
     cam["CameraPlugin<br/>fly camera"] -.->|"Bevy view uniform"| frag
 ```
@@ -244,3 +248,4 @@ tested on CPU in CI.
 | 2026-12-09 | Snapshots and exports go to `temp/` in the folder the app runs from, not a path fixed when the app was compiled, and each press writes into a new numbered folder (`temp/snapshot-NNN`, `temp/export-NNN`), so a second snapshot or export no longer overwrites the first. The signed-distance snapshot's comments named negative values outside; negative is inside. Removed code nothing used: three spare camera markers (one misspelt), a camera spawner, the camera configuration's setters, two cursor helpers, and the allowances that hid them. |
 | 2026-12-09 | The raymarcher counts each ray's samples of the field (its march steps and the eight steps refining a hit), and a step-count view draws every ray through the grid, hit or not, unlit, on a fixed ramp from blue (none) through green to red (128 or more). The `PreviewView` resource picks the view for every preview, as a uniform, so switching rebuilds no pipeline; it is picked from a dropdown of icons, named in tooltips, in a toolbar centred at the top of the 3D view. It measures where the raymarcher spends its time before speeding it up. A headless test draws the sphere in the view: misses are drawn, a ray meeting it head on takes about 12 samples and rays grazing it about 23. |
 | 2026-12-09 | wgpu is built with its `std` feature, which keeps error scopes per thread. Without it there was one stack of scopes for every thread: Bevy compiling pipelines on its task threads and a script being built in the render world pushed and popped on it at once, out of order, and wgpu panicked, in about half the runs that opened an object with steps. A GPU test pops a scope while another thread has pushed one since. |
+| 2026-12-09 | The raymarcher's shader is split into WESL modules registered as `distill_bevy::raymarch::...`: `field` holds the field's bindings, sampling and normals, `march` the sphere trace and the zero crossing, and `views` the step-count colour. `raymarcher.frag.wesl` only puts them together, so new ways of looking at the field go in modules of their own or in materials of their own rather than in the fragment shader. Nothing it draws changed. |
