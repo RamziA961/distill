@@ -1,0 +1,114 @@
+# Modelling with distill
+
+distill turns a mesh into a signed distance field (SDF) on a grid of voxels, runs a pipeline
+of steps over it in order, and turns the result back into a mesh. Each step is a small WESL
+script, `fn sdf(p, d) -> f32`: at every point `p` it receives the distance `d` the steps
+before left there and returns a new one, negative inside. Modelling here means deciding which
+steps to run, in what order, with what parameters.
+
+The tools give you the hands and the facts: `status` gives sizes, steps, parameters and
+errors; the `distill://library/*` resources give every function a script can import, with
+how to call it; `render` and `view` let you look. This guide is the judgement around them.
+
+## The loop
+
+1. **Orient.** Read `status` (open or import first if nothing is open). Note:
+   - the model's bounds and size, and what units they are probably in: a bunny 0.155 tall
+     is in metres, one 155 tall in millimetres. Convert any size the user gives you. If the
+     units are not clear from the size and the object, ask rather than guess, because every
+     distance you choose depends on it.
+   - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
+     slot or detail you plan against it.
+   - the grid's box against the bounds: the margin between them is all the room the model
+     has to grow or move into.
+2. **Look at the source.** `render` with `subject: source` from the views you need (front,
+   side, top: `pitch` near -1.5 looks straight down) to learn where its features are. The
+   mesh has no labels: "the back", "the ears", "the base" are found by relating renders to
+   bounds. A section (`view`) at a known position shows the model's outline at that height,
+   which pins features down to coordinates: position runs from 0 at the grid's low side to 1
+   at its high side, so a coordinate `c` is at `(c - grid.min) / (grid.max - grid.min)`.
+3. **Plan the pipeline before writing code.** List the steps, one job each, named for the
+   job ("flat base", "hollow", "coin slot"), in the order they must run (see *Order*
+   below). Tell the user the plan in a line or two when the task is more than one step.
+4. **Read the library modules you need**, then build one step at a time: `add_step`, read
+   its answer (it comes back once the step has run, with the status beside it, so compile
+   errors with their line and step errors are right there), and fix it before going on.
+5. **Make the knobs parameters.** Anything the user might want to change (a thickness, a
+   position, a size, a strength) is an `override` with a sensible default derived from the
+   bounds, and a comment saying what it is and in what units. Tune with `set_value` rather
+   than rewriting the script, so the user can see and change the same knob.
+6. **Check the result** after each step that changes shape, not only at the end: `render`
+   the result, from the side that shows the change, and turn a section on to see inside
+   anything hollow or cut. `subject: both` compares with the source. Turn the section off
+   when you are done with it, as it stays on for the user too.
+7. **Report** what each step does and which parameters tune it.
+
+Why steps rather than one script: each step can be previewed (`preview`), switched off
+(`set_enabled`), moved and tuned on its own in the user's Pipeline window, and its errors
+point at it. Each step reads the field the one before left, so small steps lose nothing.
+
+## Two ways to change a model
+
+- **Add or remove shapes**: build a shape from `distill::sdf` at coordinates read from the
+  bounds and combine it with `d` (`op_union`, `op_difference`, their smooth versions).
+  Moving and turning the shape uses `distill::space` on the point you evaluate it at:
+  `box(rotate(p - centre, axis, angle), size)`.
+- **Change the model itself**: read the input field at a moved point with
+  `sample_sdf(...)` from `distill::script`, which mirrors, twists, bends or repeats the
+  model rather than a shape. `d` is only the field at `p`; `sample_sdf` reads it anywhere.
+
+Positions in a script are absolute model coordinates. Write them as parameters with their
+derivation in a comment (`// just above the lowest point: bounds.min.y + 0.004`), so a
+later change of mind is a `set_value`.
+
+## Order, and keeping distances true
+
+Several functions need `d` to be a true distance (its value is the real distance to the
+surface): `shell`, offsets, and anything sized in model units near the surface. Some steps
+keep it true, others bend it:
+
+- **Keep it** (exact enough): shapes other than `ellipsoid`; `op_intersection` and
+  `op_difference`, which are exact inside the solid, where `shell` reads; `op_union`, exact
+  outside, though inside, where two parts meet, a later wall comes out a little thick;
+  `rotate`, `mirror`.
+- **Bend it**: displacement (noise, ripples), `twist`, `bend`, the smooth `op_*` near their
+  seams, `ellipsoid`, `blur`. After these the field is steeper or shallower than a distance,
+  so a later `shell` gives uneven walls and a later offset uneven growth.
+
+So: shapes and booleans first, then hollowing, then distortions and surface detail last.
+
+Cuts are the exception that needs thought, because a cut's place around `shell` decides
+what it does. A cut before hollowing gets a wall of its own, so it stays closed: a flat
+base cut first gives a floor. A cut after hollowing opens the cavity: a coin slot, a vase's
+open top, a drain. Decide for each cut which you want.
+
+## Sizes
+
+- Choose sizes from the model's bounds and voxel size, never from habit: a 0.1 offset is
+  nothing on a 10-unit cow and swallows a 0.15-unit bunny.
+- Features smaller than about two voxels vanish or break up; if the user wants something
+  finer, say the grid cannot hold it.
+- Smooth unions and differences take a blend width `k` in model units; a few percent of
+  the smaller part's size reads as a fillet, much more melts the parts together.
+- Growing the model or moving it past the grid's margin clips it at the grid's edge.
+
+## When something looks wrong
+
+- **Compile error**: the answer gives the line; the usual causes are a missing import, a
+  misspelt name, or mixing integers and floats (`let n = 3;` is an `i32`, so `n * p.x`
+  fails: write `3.0`).
+- **Step error naming a parameter**: a `set_value` name that is not an `override` in the
+  script (the status lists each step's parameters).
+- **The result vanished or is everything**: a sign is flipped, usually an `op_difference`
+  with its arguments swapped or a plane whose normal points the wrong way.
+- **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
+- **Uneven wall or offset**: a distortion runs before it; move the step earlier.
+- **Cut off flat at a side**: the model left the grid; move or grow it less.
+- To find which step is to blame, `preview` the steps one by one or switch one off.
+
+## Recipes
+
+`distill://skill/recipes` works through common objects as pipelines: a piggy bank or other
+closed hollow, a vase or bowl, a model on a plinth, a symmetric model, a twisted sculpture,
+a pattern of holes, a hanging loop. Read it when the task resembles one of them; adapt the
+steps rather than copying them, since every model's sizes and features differ.
