@@ -131,7 +131,14 @@ scripts/brp distill/status '{"scripts": true}'       # with each step's script
 scripts/brp distill/action '{"action": "FrameAll"}'  # any keymap action, by name
 scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
 scripts/brp distill/screenshot                       # the window as a PNG in temp/
+scripts/brp distill/render '{"subject": "both"}'     # the models alone, framed, as a PNG in temp/
+scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
 ```
+
+A render draws the result, the source mesh or both from a camera of its own, framed on
+them, without the editor, gizmos or the other model; the app's camera does not move.
+`distill/view` sets how the preview draws the result, and the section that shows its
+inside, which a render shows too.
 
 `distill/command` does what the pipeline window and the file buttons do, with nothing left
 to ask: every path is given and nothing unsaved is lost unless asked. It answers with what
@@ -154,11 +161,11 @@ Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 ### MCP server
 
 `crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
-for an MCP client: `status`, `screenshot` (sent as an image), `camera`, and one tool per
-command, described by the schemas `distill_protocol` generates from the app's own types. A
+for an MCP client: `status`, `render` and `screenshot` (sent as images), `view`, `camera`,
+and one tool per command, described by the schemas `distill_protocol` generates from the app's own types. A
 command that changes the object answers once the change has run, with the status beside
-its outcome, and an export first waits for every change before it; the status tool can wait
-too. It holds no state and does nothing the app does not: each tool is a call to the running app,
+its outcome, and an export or a render first waits for every change before it; the status
+tool can wait too. It holds no state and does nothing the app does not: each tool is a call to the running app,
 which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
 in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
 

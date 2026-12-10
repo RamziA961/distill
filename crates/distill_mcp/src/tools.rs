@@ -6,7 +6,8 @@
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 use distill_protocol::{
-    CameraParams, CommandSchema, StatusParams, command_schemas, method, schema,
+    CameraParams, CommandSchema, RenderParams, StatusParams, ViewParams, command_schemas, method,
+    schema,
 };
 use serde_json::{Map, Value, json};
 
@@ -43,11 +44,28 @@ pub fn list() -> Value {
         json!({
             "name": "screenshot",
             "title": "Screenshot",
-            "description": "An image of the app's window: the editor, the source mesh on the \
-                left of the 3D view and the result on the right. A change shows once its \
-                steps have run, a frame or more after it is made.",
+            "description": "An image of the app's whole window, editor included, as it is \
+                now. To look at the model, use `render`.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": "render",
+            "title": "Render",
+            "description": "An image of the result, the source mesh or both, alone and framed \
+                on it, once every change made has run. The preview's mode and section show \
+                as `view` set them; with a section on, it shows the model's inside. The \
+                result is drawn inside its grid's outline. The app's camera does not move.",
+            "inputSchema": render_schema(),
+            "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": "view",
+            "title": "View",
+            "description": "Sets how the preview draws the result: its mode, and a section \
+                through it to see inside. Answers with how it is drawn; with nothing given, \
+                it only answers.",
+            "inputSchema": schema::<ViewParams>(),
         }),
         json!({
             "name": "camera",
@@ -107,7 +125,9 @@ pub fn call(name: &str, arguments: Value) -> Value {
     let arguments = without_nulls(arguments);
     let result = match name {
         "status" => status(arguments).map(structured),
-        "screenshot" => screenshot(),
+        "screenshot" => image_of(method::SCREENSHOT, Map::new()),
+        "render" => render(arguments),
+        "view" => brp::call(method::VIEW, arguments).map(text),
         "camera" => camera(arguments),
         _ if commands().iter().any(|command| command.name == name) => command(name, arguments),
         _ => return error(format!("There is no tool {name}.")),
@@ -197,7 +217,27 @@ fn without_nulls(arguments: Value) -> Value {
 
 /// Has the app write the window to a file of this server's, waits for it and sends it as
 /// an image.
-fn screenshot() -> Result<Value, brp::CallError> {
+/// The render's parameters, but for its path: the tool answers with the image.
+fn render_schema() -> Value {
+    let mut schema = schema::<RenderParams>();
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.remove("path");
+    }
+    schema
+}
+
+fn render(arguments: Value) -> Result<Value, brp::CallError> {
+    let mut params = match arguments {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+    params.remove("path");
+    settled()?;
+    image_of(method::RENDER, params)
+}
+
+/// The image the app writes for `method`, called with `params` and a temporary path.
+fn image_of(method: &str, mut params: Map<String, Value>) -> Result<Value, brp::CallError> {
     let path = std::env::temp_dir().join(format!(
         "distill-mcp-{}-{}.png",
         std::process::id(),
@@ -205,7 +245,8 @@ fn screenshot() -> Result<Value, brp::CallError> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos())
     ));
-    brp::call(method::SCREENSHOT, json!({ "path": path }))?;
+    params.insert("path".into(), json!(path));
+    brp::call(method, Value::Object(params))?;
     let bytes = wait_for(&path)?;
     _ = std::fs::remove_file(&path);
     Ok(json!({

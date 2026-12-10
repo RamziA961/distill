@@ -40,18 +40,24 @@ pub fn camera_view_system<C>(
                 else {
                     continue;
                 };
-                let radius = (max - min).length() / 2.0 * FRAME_MARGIN;
-                orbit.target = (min + max) / 2.0;
-                orbit.distance = fit_distance(radius, projection)
-                    .clamp(config.min_distance, config.max_distance);
+                let (target, distance) = framing(min, max, projection);
+                orbit.target = target;
+                orbit.distance = distance.clamp(config.min_distance, config.max_distance);
             }
             _ => {}
         }
     }
 }
 
+/// Where to aim and how far back to stand for the world-space box from `min` to `max` to
+/// fill the view, with a margin.
+pub(crate) fn framing(min: Vec3, max: Vec3, projection: &Projection) -> (Vec3, f32) {
+    let radius = (max - min).length() / 2.0 * FRAME_MARGIN;
+    ((min + max) / 2.0, fit_distance(radius, projection))
+}
+
 /// The world-space box around `aabb`, a box in the space of `transform`.
-fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
+pub(crate) fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
     let center = Vec3::from(aabb.center);
     let half = Vec3::from(aabb.half_extents);
     (0..8)

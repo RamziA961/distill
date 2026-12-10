@@ -6,12 +6,13 @@
 #   scripts/brp distill/action '{"action": "FrameAll"}'
 #   scripts/brp distill/screenshot
 #
-# For distill/screenshot it waits until the PNG is written, up to 10 seconds.
+# For distill/screenshot and distill/render it waits until the PNG is written, up
+# to 10 seconds.
 # Set BRP_PORT to use another port than 15702.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 
@@ -31,12 +32,12 @@ fi
 result=$(jq '.result' <<<"$response")
 echo "$result"
 
-if [[ $method == distill/screenshot ]]; then
+if [[ $method == distill/screenshot || $method == distill/render ]]; then
   path=$(jq --raw-output '.path' <<<"$result")
   for _ in $(seq 100); do
     [[ -f $path ]] && exit 0
     sleep 0.1
   done
-  echo "The screenshot was not written to $path" >&2
+  echo "The image was not written to $path" >&2
   exit 1
 fi

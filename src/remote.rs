@@ -46,6 +46,8 @@ use crate::{
     output::new_output_dir,
 };
 
+mod render;
+
 pub struct DistillRemotePlugin;
 
 impl Plugin for DistillRemotePlugin {
@@ -56,19 +58,27 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::COMMAND, command)
                 .with_method_main(method::ACTION, action)
                 .with_method_main(method::CAMERA, camera)
+                .with_method_main(method::RENDER, render::render)
+                .with_method_main(method::VIEW, render::view)
                 .with_method_main(method::STATUS, status),
             RemoteHttpPlugin::default(),
-        ));
+        ))
+        .add_systems(Update, (render::layer_subjects, render::capture_renders));
     }
 }
 
 /// `params` read as `T`, with no params read as `{}`.
 fn parse<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {
-    serde_json::from_value(params.unwrap_or_else(|| json!({}))).map_err(|error| BrpError {
+    serde_json::from_value(params.unwrap_or_else(|| json!({})))
+        .map_err(|error| invalid(error.to_string()))
+}
+
+fn invalid(message: String) -> BrpError {
+    BrpError {
         code: bevy::remote::error_codes::INVALID_PARAMS,
-        message: error.to_string(),
+        message,
         data: None,
-    })
+    }
 }
 
 fn answer(result: impl Serialize) -> BrpResult {
