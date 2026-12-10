@@ -47,8 +47,9 @@ Build the pipeline in the Pipeline window: add a step to get a new blank script,
 step to edit its script or rename it, and switch steps off, move them, remove them, or
 preview the model as any step leaves it (👁). The examples in `assets/scripts` show what
 scripts can do. Scripts import what they need from the `distill` library: shapes and ways
-to combine, hollow and cut them (`distill::sdf`), noise (`distill::noise`), and reading and
-smoothing the field (`distill::script`, whose opening comment shows a whole script).
+to combine, hollow and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and
+bend shapes or the model itself (`distill::space`), noise (`distill::noise`), and reading
+and smoothing the field (`distill::script`, whose opening comment shows a whole script).
 
 The view-mode dropdown in the toolbar at the top of the 3D view picks how the raymarched
 model is shown: its shaded surface (☀ Shaded), or a step-count view (🔥 Step count) of

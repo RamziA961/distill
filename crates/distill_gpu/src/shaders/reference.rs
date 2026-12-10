@@ -1,7 +1,7 @@
 //! What a script author reads about a module: its opening comment and its documented items.
 
 /// The library modules a script may import, as `distill::<name>`.
-pub const SCRIPT_MODULES: [&str; 3] = ["sdf", "noise", "script"];
+pub const SCRIPT_MODULES: [&str; 4] = ["sdf", "space", "noise", "script"];
 
 /// The first paragraph of `source`'s opening comment, as one line: what the module or
 /// script is for. `None` when it opens with none.
