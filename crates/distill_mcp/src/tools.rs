@@ -3,12 +3,17 @@
 //! so the tools cannot drift from the app. The app checks what it is sent and says what is
 //! wrong.
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use distill_protocol::{
     CameraParams, CommandSchema, RenderParams, StatusParams, ViewParams, command_schemas, method,
     schema,
 };
+use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
 use crate::{base64, brp};
@@ -27,63 +32,71 @@ const VIEWS: [(&str, &str); 4] = [
     ("frame_all", "FrameAll"),
 ];
 
-pub fn list() -> Value {
+pub fn list() -> Vec<Tool> {
+    let read_only = ToolAnnotations::new().read_only(true);
     let mut tools = vec![
-        json!({
-            "name": "status",
-            "title": "Status",
-            "description": "The open object (name, path, unsaved changes); its model's \
-                bounds and the grid its SDF is sampled on, in model units; its pipeline's \
-                steps in order with each one's parameters and values, compile error \
-                (message and line) and step error; whether the pipeline has settled; the \
-                step previewed; and the frame time.",
-            "inputSchema": status_schema(),
-            "outputSchema": schema::<distill_protocol::Status>(),
-            "annotations": { "readOnlyHint": true },
-        }),
-        json!({
-            "name": "screenshot",
-            "title": "Screenshot",
-            "description": "An image of the app's whole window, editor included, as it is \
-                now. To look at the model, use `render`.",
-            "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true },
-        }),
-        json!({
-            "name": "render",
-            "title": "Render",
-            "description": "An image of the result, the source mesh or both, alone and framed \
-                on it, once every change made has run. The preview's mode and section show \
-                as `view` set them; with a section on, it shows the model's inside. The \
-                result is drawn inside its grid's outline. The app's camera does not move.",
-            "inputSchema": render_schema(),
-            "annotations": { "readOnlyHint": true },
-        }),
-        json!({
-            "name": "view",
-            "title": "View",
-            "description": "Sets how the preview draws the result: its mode, and a section \
-                through it to see inside. Answers with how it is drawn; with nothing given, \
-                it only answers.",
-            "inputSchema": schema::<ViewParams>(),
-        }),
-        json!({
-            "name": "camera",
-            "title": "Camera",
-            "description": "Moves the orbit camera and answers with where it is. `view` \
-                turns it to a fixed view or frames everything shown; the other fields set \
-                the orbit directly. With nothing given, it only answers.",
-            "inputSchema": camera_schema(),
-        }),
+        Tool::new(
+            "status",
+            "The open object (name, path, unsaved changes); its model's bounds and the grid \
+                its SDF is sampled on, in model units; its pipeline's steps in order with \
+                each one's parameters and values, compile error (message and line) and step \
+                error; whether the pipeline has settled; the step previewed; and the frame \
+                time.",
+            object(status_schema()),
+        )
+        .with_title("Status")
+        .with_raw_output_schema(object(schema::<distill_protocol::Status>()))
+        .with_annotations(read_only.clone()),
+        Tool::new(
+            "screenshot",
+            "An image of the app's whole window, editor included, as it is now. To look at \
+                the model, use `render`.",
+            object(json!({ "type": "object", "properties": {} })),
+        )
+        .with_title("Screenshot")
+        .with_annotations(read_only.clone()),
+        Tool::new(
+            "render",
+            "An image of the result, the source mesh or both, alone and framed on it, once \
+                every change made has run. The preview's mode and section show as `view` set \
+                them; with a section on, it shows the model's inside. The result is drawn \
+                inside its grid's outline. The app's camera does not move.",
+            object(render_schema()),
+        )
+        .with_title("Render")
+        .with_annotations(read_only),
+        Tool::new(
+            "view",
+            "Sets how the preview draws the result: its mode, and a section through it to \
+                see inside. Answers with how it is drawn; with nothing given, it only answers.",
+            object(schema::<ViewParams>()),
+        )
+        .with_title("View"),
+        Tool::new(
+            "camera",
+            "Moves the orbit camera and answers with where it is. `view` turns it to a fixed \
+                view or frames everything shown; the other fields set the orbit directly. \
+                With nothing given, it only answers.",
+            object(camera_schema()),
+        )
+        .with_title("Camera"),
     ];
     tools.extend(commands().iter().map(|command| {
-        json!({
-            "name": command.name,
-            "description": command.description,
-            "inputSchema": command.fields,
-        })
+        Tool::new(
+            command.name.clone(),
+            command.description.clone(),
+            object(command.fields.clone()),
+        )
     }));
-    Value::Array(tools)
+    tools
+}
+
+/// A schema as the object a tool holds; a schema is always an object.
+fn object(schema: Value) -> Arc<JsonObject> {
+    match schema {
+        Value::Object(fields) => Arc::new(fields),
+        _ => Arc::default(),
+    }
 }
 
 /// The status's parameters, with waiting beside them.
@@ -121,10 +134,10 @@ fn camera_schema() -> Value {
 }
 
 /// The result of calling the tool `name`: its content, marked as an error if it failed.
-pub fn call(name: &str, arguments: Value) -> Value {
+pub fn call(name: &str, arguments: Value) -> CallToolResult {
     let arguments = without_nulls(arguments);
     let result = match name {
-        "status" => status(arguments).map(structured),
+        "status" => status(arguments).map(CallToolResult::structured),
         "screenshot" => image_of(method::SCREENSHOT, Map::new()),
         "render" => render(arguments),
         "view" => brp::call(method::VIEW, arguments).map(text),
@@ -166,7 +179,7 @@ fn settled() -> Result<Value, brp::CallError> {
 /// Runs the command `name`. An export first waits for the pipeline to settle, so it writes
 /// the result of every change made before it. A command that changes the object answers
 /// once the change has run, with the status beside its outcome, so its errors are there.
-fn command(name: &str, arguments: Value) -> Result<Value, brp::CallError> {
+fn command(name: &str, arguments: Value) -> Result<CallToolResult, brp::CallError> {
     let mut command = match arguments {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -183,22 +196,14 @@ fn command(name: &str, arguments: Value) -> Result<Value, brp::CallError> {
     Ok(text(json!({ "outcome": outcome, "status": settled()? })))
 }
 
-/// `value` as text, and as structured content for a tool with an output schema.
-fn structured(value: Value) -> Value {
-    let mut result = text(value.clone());
-    result["structuredContent"] = value;
-    result
-}
-
 /// `value` as compact JSON text: a model reads it as well without the layout, which
 /// would double its length.
-fn text(value: Value) -> Value {
-    let text = value.to_string();
-    json!({ "content": [{ "type": "text", "text": text }] })
+fn text(value: Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
 }
 
-fn error(message: String) -> Value {
-    json!({ "content": [{ "type": "text", "text": message }], "isError": true })
+fn error(message: String) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
 /// `arguments` without fields set to null, which some clients send for fields left out
@@ -215,8 +220,6 @@ fn without_nulls(arguments: Value) -> Value {
     }
 }
 
-/// Has the app write the window to a file of this server's, waits for it and sends it as
-/// an image.
 /// The render's parameters, but for its path: the tool answers with the image.
 fn render_schema() -> Value {
     let mut schema = schema::<RenderParams>();
@@ -226,7 +229,7 @@ fn render_schema() -> Value {
     schema
 }
 
-fn render(arguments: Value) -> Result<Value, brp::CallError> {
+fn render(arguments: Value) -> Result<CallToolResult, brp::CallError> {
     let mut params = match arguments {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -236,8 +239,12 @@ fn render(arguments: Value) -> Result<Value, brp::CallError> {
     image_of(method::RENDER, params)
 }
 
-/// The image the app writes for `method`, called with `params` and a temporary path.
-fn image_of(method: &str, mut params: Map<String, Value>) -> Result<Value, brp::CallError> {
+/// The image the app writes for `method`, called with `params` and a path of this
+/// server's: waits for the file and sends it as an image.
+fn image_of(
+    method: &str,
+    mut params: Map<String, Value>,
+) -> Result<CallToolResult, brp::CallError> {
     let path = std::env::temp_dir().join(format!(
         "distill-mcp-{}-{}.png",
         std::process::id(),
@@ -249,9 +256,10 @@ fn image_of(method: &str, mut params: Map<String, Value>) -> Result<Value, brp::
     brp::call(method, Value::Object(params))?;
     let bytes = wait_for(&path)?;
     _ = std::fs::remove_file(&path);
-    Ok(json!({
-        "content": [{ "type": "image", "data": base64::encode(&bytes), "mimeType": "image/png" }]
-    }))
+    Ok(CallToolResult::success(vec![ContentBlock::image(
+        base64::encode(&bytes),
+        "image/png",
+    )]))
 }
 
 /// The file at `path` once the app has written it, a frame or two after it is asked to.
@@ -263,12 +271,12 @@ fn wait_for(path: &PathBuf) -> Result<Vec<u8>, brp::CallError> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Err(brp::CallError::Broken(format!(
-        "the screenshot was not written to {} within 10 seconds",
+        "the image was not written to {} within 10 seconds",
         path.display()
     )))
 }
 
-fn camera(mut arguments: Value) -> Result<Value, brp::CallError> {
+fn camera(mut arguments: Value) -> Result<CallToolResult, brp::CallError> {
     if let Some(view) = arguments
         .as_object_mut()
         .and_then(|fields| fields.remove("view"))
