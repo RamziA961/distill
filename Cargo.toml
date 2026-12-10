@@ -54,7 +54,7 @@ opt-level = 1
 opt-level = 3
 
 [features]
-# Developer overlays (FPS counter, wireframes and axis gizmos) and asset hot reload.
+# Developer overlays (FPS counter and wireframes) and asset hot reload.
 distill-dev = [
     "bevy/bevy_dev_tools",
     "bevy/render_dev_tools",

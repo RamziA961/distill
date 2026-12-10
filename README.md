@@ -71,7 +71,7 @@ Bevy loads plain `.wesl` files as shaders.
 
 | Task | What it does |
 | --- | --- |
-| `mise run run` | Run with developer overlays (FPS counter, wireframes, axis gizmos) |
+| `mise run run` | Run with developer overlays (FPS counter, wireframes) |
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
@@ -117,7 +117,7 @@ to the app; click outside the panel to give them back.
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | FPS overlay, wireframes, axis gizmos, and reloading files changed outside the app |
+| `distill-dev` | Yes | FPS overlay, wireframes, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
 | `remote` | No | A control server on localhost:15702 for driving the app from outside; see below |
 

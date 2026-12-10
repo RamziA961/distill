@@ -117,12 +117,18 @@ pub enum PreviewMode {
 pub struct SectionParams {
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Turns the plane square to an axis.
     #[serde(default)]
     pub axis: Option<Axis>,
+    /// Turns the plane to face this way, tilted any way, in the model's space; it need not
+    /// be a unit vector. Given with `axis`, this wins.
+    #[serde(default)]
+    pub direction: Option<[f32; 3]>,
     #[serde(default)]
     pub flipped: Option<bool>,
-    /// Where the plane crosses the grid along its axis: 0 at the grid's low side, 1 at its
-    /// high side.
+    /// Where the plane crosses the grid along the way it faces, from 0 where it first
+    /// touches the grid to 1 where it last does: along an axis, 0 at the grid's low side
+    /// and 1 at its high side.
     #[serde(default)]
     pub position: Option<f32>,
 }
@@ -144,15 +150,18 @@ pub struct ViewState {
     pub section: SectionState,
 }
 
-/// A section: a plane square to an axis of the model's space that cuts the result, the
-/// side the axis points to cut away unless flipped. The plane shows the field where it
-/// crosses: opaque blue inside the solid, half see-through orange outside, with a line
-/// every 8 voxels of distance and a white line on the surface.
+/// A section: a plane through the model's space that cuts the result, the side its
+/// direction points to cut away unless flipped. The plane shows the field where it crosses:
+/// opaque blue inside the solid, half see-through orange outside, with a line every 8
+/// voxels of distance and a white line on the surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SectionState {
     pub enabled: bool,
-    pub axis: Axis,
+    /// The axis the plane is square to, or none when it is tilted.
+    pub axis: Option<Axis>,
+    /// The way the plane faces, a unit vector in the model's space.
+    pub direction: [f32; 3],
     pub flipped: bool,
-    /// Where the plane crosses the grid along its axis, from 0 to 1.
+    /// Where the plane crosses the grid along its direction, from 0 to 1.
     pub position: f32,
 }

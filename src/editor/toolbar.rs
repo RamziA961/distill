@@ -103,8 +103,13 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
         return;
     }
     for (axis, label) in AXES {
-        ui.selectable_value(&mut section.axis, axis, label)
-            .on_hover_text(format!("Cut square to {label}"));
+        if ui
+            .selectable_label(section.axis() == Some(axis), label)
+            .on_hover_text(format!("Cut square to {label}"))
+            .clicked()
+        {
+            section.direction = axis.unit();
+        }
     }
     ui.toggle_value(&mut section.flipped, "↔")
         .on_hover_text("Cut away the other side");

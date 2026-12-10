@@ -217,6 +217,7 @@ pub(super) fn view(
     if let Some(SectionParams {
         enabled,
         axis,
+        direction,
         flipped,
         position,
     }) = new_section
@@ -226,16 +227,26 @@ pub(super) fn view(
                 "A section's position is from 0 to 1 across the grid.".into(),
             ));
         }
+        let direction = match direction.map(Vec3::from_array) {
+            Some(direction) => Some(direction.try_normalize().ok_or_else(|| {
+                invalid("A section's direction must be a vector that is not zero.".into())
+            })?),
+            None => None,
+        };
         let mut changed = *section;
         changed.enabled = enabled.unwrap_or(changed.enabled);
         changed.flipped = flipped.unwrap_or(changed.flipped);
         changed.position = position.unwrap_or(changed.position);
         if let Some(axis) = axis {
-            changed.axis = match axis {
+            changed.direction = match axis {
                 Axis::X => SectionAxis::X,
                 Axis::Y => SectionAxis::Y,
                 Axis::Z => SectionAxis::Z,
-            };
+            }
+            .unit();
+        }
+        if let Some(direction) = direction {
+            changed.direction = direction;
         }
         if *section != changed {
             *section = changed;
@@ -248,11 +259,12 @@ pub(super) fn view(
         },
         section: SectionState {
             enabled: section.enabled,
-            axis: match section.axis {
+            axis: section.axis().map(|axis| match axis {
                 SectionAxis::X => Axis::X,
                 SectionAxis::Y => Axis::Y,
                 SectionAxis::Z => Axis::Z,
-            },
+            }),
+            direction: section.direction.to_array(),
             flipped: section.flipped,
             position: section.position,
         },

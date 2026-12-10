@@ -23,6 +23,11 @@ const OUTSIDE_COLOR: vec3<f32> = vec3<f32>(0.95, 0.45, 0.10);
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = (local_from_world * in.world_position).xyz;
+    // The plane is made big enough to cross the grid however it is tilted; only the part
+    // inside the grid is drawn.
+    if (any(p < grid.min) || any(p > grid.min + vec3<f32>(grid_side()))) {
+        discard;
+    }
     let d = sdf(p);
     // How much the field changes across a pixel here, so lines stay about a pixel wide
     // however far and however slanted the plane is.
