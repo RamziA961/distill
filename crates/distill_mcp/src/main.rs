@@ -43,6 +43,11 @@ combine, hollow and cut them; distill://library/space turns, mirrors, repeats, t
 bends shapes or the model itself; distill://library/noise roughens. Each says how to call \
 it. Import and reuse them rather than writing your own.
 
+Build the pipeline from small steps, one job each, named for it (\"flat base\", \"hollow\", \
+\"coin slot\"), rather than one script doing everything: each can then be previewed, \
+switched off, moved and tuned on its own. Each step reads the field the step before left, \
+so their order is the order things happen in.
+
 Work in a loop: read `status`, change the object with a command tool (`add_step`, \
 `set_script`, `set_value`, `open` and the rest), and look with `render`; turn a section on \
 with `view` to see inside, such as a shell's wall. A command that changes the object \

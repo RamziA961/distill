@@ -13,20 +13,22 @@
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
 //
-//     import distill::sdf::{shell, plane, op_difference};
+//     import distill::sdf::{plane, op_difference};
 //
-//     // The wall's thickness, in model units.
-//     override thickness: f32 = 0.2;
-//     // Where the base is cut flat, on y.
-//     override base: f32 = 0.0;
+//     // Where the base is cut flat, on y, in model units.
+//     override height: f32 = 0.0;
 //
 //     fn sdf(p: vec3<f32>, d: f32) -> f32 {
-//         let flat = op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), base));
-//         return shell(flat, thickness);
+//         return op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), height));
 //     }
 //
-// Order matters: cut, then hollow, and the cut face gets a wall too, a closed floor.
-// Hollow, then cut, and the base is left open.
+// Give each step one job, and name it for that job: a step can then be previewed, switched
+// off, moved and tuned on its own, and its errors point at it. Each step reads the field
+// the step before it left, so a pipeline of small steps gives what one script doing it all
+// would. A piggy bank is three steps, in this order: "flat base" cuts the base, "hollow"
+// hollows with `shell`, and "coin slot" cuts a slot with `box` and `op_difference`. Order
+// matters: the base is cut before hollowing so the cut face gets a wall, a closed floor;
+// hollowed first, the base is left open.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.
