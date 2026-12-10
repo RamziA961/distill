@@ -63,6 +63,19 @@ impl<'a> Field<'a> {
         lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
     }
 
+    /// The direction the field rises fastest at `p`, by central differences a voxel apart:
+    /// out of the solid, square to the surface near it. `None` where the field is flat.
+    pub fn normal(&self, p: Vec3) -> Option<Vec3> {
+        let h = self.grid.voxel_size;
+        let difference = |axis: Vec3| self.sample(p + axis * h) - self.sample(p - axis * h);
+        Vec3::new(
+            difference(Vec3::X),
+            difference(Vec3::Y),
+            difference(Vec3::Z),
+        )
+        .try_normalize()
+    }
+
     /// The box around the solid within `region`: every voxel centre inside it, and every
     /// point where the surface crosses between such a voxel and an outside neighbour, found
     /// by interpolating between the two. `None` when no voxel centre in `region` is inside.
@@ -195,6 +208,16 @@ mod tests {
 
     fn everywhere() -> Aabb {
         Aabb::new(Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY))
+    }
+
+    #[test]
+    fn the_normal_points_out_of_the_solid() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        let point = Vec3::new(0.3, -0.5, 0.6).normalize();
+        let normal = field.normal(point).unwrap();
+        assert!(normal.abs_diff_eq(point, 0.02), "{normal}");
     }
 
     #[test]
