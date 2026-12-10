@@ -352,8 +352,8 @@ impl Steps<'_> {
     }
 }
 
-/// Notes a change made by `by`'s command, just run.
-pub fn note_command(In(by): In<Actor>, mut steps: Steps) {
+/// Notes any change to the steps since they were last noted as `by`'s: around each command.
+pub fn note_changes(In(by): In<Actor>, mut steps: Steps) {
     steps.note(by);
 }
 
@@ -530,6 +530,68 @@ mod tests {
         }
         assert_eq!(history.entries().count(), 1);
         assert_eq!(history.to_undo().unwrap().change, "Renamed grow to swell");
+    }
+
+    /// A world with an object of `steps()` open, noted, and its pipeline's handle.
+    fn world_with_object() -> (World, Handle<Pipeline>) {
+        let mut world = World::new();
+        world.init_resource::<History>();
+        world.init_resource::<Time<Real>>();
+        let mut sources = Assets::<ScriptSource>::default();
+        let mut pipelines = Assets::<Pipeline>::default();
+        let pipeline = pipelines.add(super::super::file::pipeline_of(&steps(), &mut sources));
+        world.insert_resource(sources);
+        world.insert_resource(pipelines);
+        let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
+        world.insert_resource(OpenObject {
+            path: None,
+            name: "test".into(),
+            mesh: super::super::file::MeshFile::Obj(String::new()),
+            pipeline: pipeline.clone(),
+            saved: steps(),
+            model,
+        });
+        world
+            .run_system_cached_with(note_changes, Actor::You)
+            .unwrap();
+        (world, pipeline)
+    }
+
+    #[test]
+    fn a_change_made_before_a_command_is_not_taken_for_the_commands() {
+        let (mut world, pipeline) = world_with_object();
+        // An edit settling in the script editor, in the same frame as the agent's command.
+        let script = world
+            .resource::<Assets<Pipeline>>()
+            .get(&pipeline)
+            .unwrap()
+            .steps[1]
+            .script
+            .clone();
+        world
+            .resource_mut::<Assets<ScriptSource>>()
+            .get_mut(&script)
+            .unwrap()
+            .text = "b2".into();
+        let command = crate::command::Command::SetValue {
+            step: 0,
+            name: "amount".into(),
+            value: Some(0.5),
+        };
+        crate::command::run_by(&mut world, command, Actor::Agent).unwrap();
+
+        let history = world.resource::<History>();
+        let changes: Vec<_> = history
+            .entries()
+            .map(|(entry, _)| (entry.change.as_str(), entry.by))
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("Edited ripple's script", Actor::You),
+                ("Set amount on grow to 0.5", Actor::Agent)
+            ]
+        );
     }
 
     #[test]

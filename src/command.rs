@@ -55,12 +55,19 @@ pub fn run(world: &mut World, command: Command) -> Result<Outcome, CommandError>
 }
 
 /// Carries out `command` for `by`, and notes any change it made to the steps as theirs.
+/// A change already made, such as an edit that settled in the script editor this frame, is
+/// noted first as the user's, so it is not taken for the command's.
 pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome, CommandError> {
+    note(world, Actor::You);
     let outcome = carry_out(world, command);
-    if let Err(error) = world.run_system_cached_with(object::note_command, by) {
+    note(world, by);
+    outcome
+}
+
+fn note(world: &mut World, by: Actor) {
+    if let Err(error) = world.run_system_cached_with(object::note_changes, by) {
         error!("The change could not be noted: {error}");
     }
-    outcome
 }
 
 fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandError> {

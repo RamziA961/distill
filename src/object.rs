@@ -20,7 +20,7 @@ use crate::{
     editor::Editor,
 };
 use file::{MeshFile, OBJECT_EXTENSION, ObjectError, ObjectFile, StepFile};
-pub use history::{Actor, History, Move, move_history, note_command};
+pub use history::{Actor, History, Move, move_history, note_changes};
 pub use steps::edit_steps;
 
 mod file;
