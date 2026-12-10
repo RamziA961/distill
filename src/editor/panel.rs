@@ -64,6 +64,7 @@ pub(super) fn draw_panel(
     mut slice_kind: ResMut<PickedSliceKind>,
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
+    mut ruler: ResMut<super::ruler::Ruler>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let target = targets.iter().next();
@@ -175,7 +176,14 @@ pub(super) fn draw_panel(
         Some((_, width)) => view_rect.max.x -= width,
         None => {}
     }
-    draw_toolbar(&ctx, view_rect, &mut view, &mut section, &mut requests);
+    draw_toolbar(
+        &ctx,
+        view_rect,
+        &mut view,
+        &mut section,
+        &mut ruler,
+        &mut requests,
+    );
     draw_legends(&ctx, view_rect, *view, &section);
 
     apply(&mut editor, actions, &mut commands);

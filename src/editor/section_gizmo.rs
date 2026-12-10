@@ -39,13 +39,20 @@ pub struct SectionGizmos;
 
 pub struct SectionGizmoPlugin;
 
+/// The system that moves the section with its handles. What else takes the pointer in the
+/// view runs after, and gives way to it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SectionHandles;
+
 impl Plugin for SectionGizmoPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<SectionGizmos>()
             .add_systems(Startup, configure)
             .add_systems(
                 Update,
-                drag_section.before(crate::camera::plugin::CameraControls),
+                drag_section
+                    .in_set(SectionHandles)
+                    .before(crate::camera::plugin::CameraControls),
             );
     }
 }
