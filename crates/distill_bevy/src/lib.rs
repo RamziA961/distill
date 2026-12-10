@@ -20,6 +20,7 @@ mod shader_tests;
 mod voxelization;
 
 pub use bvh::{BvhData, BvhPlugin, BvhTargetMarker};
+pub use distill_gpu::{PendingRead, ReadbackError};
 pub use pipeline::{
     PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline,
     StepError,

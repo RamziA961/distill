@@ -2,7 +2,7 @@
 //! preview is shown, the section through it, the camera's views, and the list of controls. The legends of what is shown are in a
 //! key centred at the bottom of the 3D view, so the toolbar keeps its width as views change.
 
-use super::measure::{Measure, Tool};
+use super::measure::{Measure, ModelTotals, Tool, decimals, number};
 use crate::keymap::Action;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -246,9 +246,10 @@ pub(super) fn draw_legends(
     view: egui::Rect,
     preview: PreviewView,
     section: &SectionView,
+    totals: &ModelTotals,
 ) {
     let step_count = preview == PreviewView::StepCount;
-    if !step_count && !section.enabled {
+    if !step_count && !section.enabled && totals.totals.is_none() {
         return;
     }
     egui::Area::new(egui::Id::new("legends"))
@@ -263,7 +264,41 @@ pub(super) fn draw_legends(
                 if section.enabled {
                     section_legend(ui);
                 }
+                totals_legend(ui, totals);
             });
+        });
+}
+
+/// The model's size and volume, in model units: the size's three numbers to the decimals
+/// that give the largest four significant figures. The numbers are dimmed while they are
+/// worked out again.
+fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
+    let Some(found) = totals.totals else {
+        return;
+    };
+    let value = |text: String| {
+        let text = egui::RichText::new(text);
+        if totals.updating { text.weak() } else { text }
+    };
+    egui::Grid::new("model totals")
+        .num_columns(2)
+        .spacing(egui::vec2(12.0, 2.0))
+        .show(ui, |ui| {
+            ui.weak("Size");
+            ui.label(value(match found.size {
+                Some(size) => {
+                    let places = decimals(size.max_element());
+                    format!(
+                        "{:.places$} × {:.places$} × {:.places$}",
+                        size.x, size.y, size.z
+                    )
+                }
+                None => "no solid".to_string(),
+            }));
+            ui.end_row();
+            ui.weak("Volume");
+            ui.label(value(number(found.volume)));
+            ui.end_row();
         });
 }
 

@@ -65,6 +65,7 @@ pub(super) fn draw_panel(
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
     mut measure: ResMut<super::measure::Measure>,
+    totals: Res<super::measure::ModelTotals>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let target = targets.iter().next();
@@ -184,7 +185,7 @@ pub(super) fn draw_panel(
         &mut measure,
         &mut requests,
     );
-    draw_legends(&ctx, view_rect, *view, &section);
+    draw_legends(&ctx, view_rect, *view, &section, &totals);
 
     apply(&mut editor, actions, &mut commands);
     fit_camera(&mut camera, &window, covered);
