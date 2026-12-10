@@ -93,12 +93,16 @@ struct ModelField {
     /// Whether the last read failed: it is tried again only once the field changes.
     failed: bool,
     reading: Option<Reading>,
+    /// How many copies have been taken, which numbers each.
+    copies: u64,
 }
 
 struct FieldCopy {
     model: Entity,
     grid: SdfGrid,
     values: Arc<[f32]>,
+    /// Which copy this is, to tell it from the one before.
+    number: u64,
 }
 
 /// A read of the field, which neither waits for the GPU nor works through the values on
@@ -204,10 +208,13 @@ fn read_field(
             None => field.reading = Some(Reading::Totalling(task)),
             Some(Ok((values, found))) => {
                 totals.totals = Some(found);
+                field.copies += 1;
+                let number = field.copies;
                 field.copy = tool_on.then_some(FieldCopy {
                     model,
                     grid: sdf.grid,
                     values,
+                    number,
                 });
             }
             Some(Err(error)) => fail(field, &error),
@@ -250,7 +257,7 @@ struct SectionExtent {
 }
 
 /// The section and the copy of the field a rectangle is found for.
-type ExtentKey = (SectionView, usize);
+type ExtentKey = (SectionView, u64);
 
 /// While the section is on, keeps the rectangle around the solid it cuts, found again on
 /// another thread when the section or the field changes, draws it on the plane and gives
@@ -278,7 +285,7 @@ fn section_extent(
         extent.corners = corners;
         extent.finding = None;
     }
-    let wanted = (*section, Arc::as_ptr(&copy.values).cast::<f32>() as usize);
+    let wanted = (*section, copy.number);
     if extent.finding.is_none() && extent.found_for != Some(wanted) {
         let (values, grid) = (Arc::clone(&copy.values), copy.grid);
         let point = section.point(&grid);

@@ -396,7 +396,8 @@ fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
             ui.painter()
                 .rect_filled(slice, 0.0, egui::Rgba::from_rgb(1.0, 0.85 * h, 0.0));
         }
-        ui.small(format!("{}: walls thinner are marked", number(threshold)));
+        ui.small(number(threshold));
+        ui.weak(egui::RichText::new("· walls under this are marked").small());
     });
 }
 
