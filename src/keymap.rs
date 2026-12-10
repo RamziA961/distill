@@ -247,13 +247,17 @@ fn file_actions(
             Action::Save => FileCommand::Save,
             Action::SaveAs => FileCommand::SaveAs,
             Action::ExportMesh => {
-                commands.write(RunCommand(Command::ExportMesh { dir: None }));
+                commands.write(RunCommand(Command::ExportMesh {
+                    dir: None,
+                    name: None,
+                }));
                 continue;
             }
             Action::ExportSlices => {
                 commands.write(RunCommand(Command::ExportSlices {
                     dir: None,
                     kind: None,
+                    name: None,
                 }));
                 continue;
             }

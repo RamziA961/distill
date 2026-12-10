@@ -11,7 +11,7 @@ use bevy::{
 };
 use distill_bevy::SdfData;
 
-use crate::command::CommandError;
+use crate::{command::CommandError, object::OpenObject};
 
 mod export;
 mod snapshot;
@@ -31,6 +31,33 @@ impl Plugin for OutputPlugin {
 /// them.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PickedSliceKind(pub distill_protocol::SliceKind);
+
+/// What to name an export's files: `name` if given, else the open object's name, checked to
+/// be a file name and not a path. With several SDFs, each after the first is numbered.
+fn export_names(
+    name: Option<String>,
+    object: Option<&OpenObject>,
+    count: usize,
+) -> Result<Vec<String>, CommandError> {
+    let name = match name {
+        Some(name) => {
+            let name = name.trim().to_string();
+            if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+                return Err(CommandError::new(format!(
+                    "\"{name}\" is not a file name: the name is the files' name without a folder."
+                )));
+            }
+            name
+        }
+        None => object.map_or("model", OpenObject::export_name).to_string(),
+    };
+    Ok((0..count)
+        .map(|index| match index {
+            0 => name.clone(),
+            _ => format!("{name}-{}", index + 1),
+        })
+        .collect())
+}
 
 /// A computed SDF and its values, read back from the GPU.
 type ReadBack<'a> = (Entity, &'a SdfData, Vec<f32>);
@@ -96,6 +123,18 @@ fn new_numbered_dir(parent: &Path, kind: &str) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_takes_the_name_given_or_the_objects_numbering_any_after_the_first() {
+        assert_eq!(export_names(None, None, 1).unwrap(), ["model"]);
+        assert_eq!(
+            export_names(Some(" bust ".into()), None, 2).unwrap(),
+            ["bust", "bust-2"]
+        );
+        for name in ["", " ", ".", "..", "out/bust", "out\\bust"] {
+            assert!(export_names(Some(name.into()), None, 1).is_err(), "{name}");
+        }
+    }
 
     #[test]
     fn each_press_gets_a_folder_of_its_own() {

@@ -11,32 +11,37 @@ use bevy::{
 use distill_bevy::SdfData;
 use distill_core::{TriangleMesh, surface_nets};
 
-use super::{output_dir, read_back};
-use crate::command::{CommandError, Outcome};
+use super::{export_names, output_dir, read_back};
+use crate::{
+    command::{CommandError, Outcome},
+    object::OpenObject,
+};
 
 /// Meshes every computed SDF and writes it as OBJ and STL into `dir`, or a new folder in
-/// `temp/`, in the source mesh's local space.
+/// `temp/`, in the source mesh's local space, named `name` or after the object.
 pub fn export_mesh(
-    In(dir): In<Option<PathBuf>>,
+    In((dir, name)): In<(Option<PathBuf>, Option<String>)>,
+    object: Option<Res<OpenObject>>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Outcome, CommandError> {
     let read = read_back(&sdfs, &device, &queue)?;
+    let names = export_names(name, object.as_deref(), read.len())?;
     let dir = output_dir(dir, "export")?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
-    for (entity, sdf, values) in read {
+    for ((entity, sdf, values), name) in read.into_iter().zip(names) {
         let mesh = surface_nets(&sdf.grid, &values);
         if mesh.is_empty() {
-            problems.push(format!("The SDF of {entity} has no surface."));
+            problems.push(format!("The result has no surface to write as {name}."));
             continue;
         }
         for (extension, write) in [
             ("obj", TriangleMesh::write_obj as fn(&TriangleMesh, _) -> _),
             ("stl", TriangleMesh::write_stl),
         ] {
-            let path = dir.join(format!("{entity}.{extension}"));
+            let path = dir.join(format!("{name}.{extension}"));
             match write_file(&path, &mesh, write) {
                 Ok(()) => {
                     info!(

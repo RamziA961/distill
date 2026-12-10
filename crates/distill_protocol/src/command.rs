@@ -42,6 +42,10 @@ pub enum Command {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
+        /// What to call the files, without an extension: `name.obj` and `name.stl`. By
+        /// default the object's file name without its extension, such as `cow`.
+        #[serde(default)]
+        name: Option<String>,
     },
     /// Writes the result as a stack of PNG slices, one per layer of the grid. Answers with
     /// the folder and how many slices it holds.
@@ -52,6 +56,10 @@ pub enum Command {
         /// What the slices show. By default, the kind picked in the pipeline window.
         #[serde(default)]
         kind: Option<SliceKind>,
+        /// What to start the slices' names with: `name_<kind>_<layer>.png`. By default the
+        /// object's file name without its extension, such as `cow`.
+        #[serde(default)]
+        name: Option<String>,
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
@@ -133,7 +141,7 @@ pub enum Outcome {
     Saved { path: PathBuf },
     /// The files written, and the folder they are in.
     Written { dir: PathBuf, files: Vec<PathBuf> },
-    /// The folder slices were written into, named `<entity>_<kind>_<layer>.png`, and how
+    /// The folder slices were written into, named `<name>_<kind>_<layer>.png`, and how
     /// many.
     Slices { dir: PathBuf, count: usize },
     /// The change undo took back.
@@ -243,7 +251,15 @@ mod tests {
             read(r#"{"command": "export_slices", "kind": "signed_distance"}"#),
             Command::ExportSlices {
                 dir: None,
-                kind: Some(SliceKind::SignedDistance)
+                kind: Some(SliceKind::SignedDistance),
+                name: None,
+            }
+        );
+        assert_eq!(
+            read(r#"{"command": "export_mesh", "name": "bust"}"#),
+            Command::ExportMesh {
+                dir: None,
+                name: Some("bust".into()),
             }
         );
         assert_eq!(

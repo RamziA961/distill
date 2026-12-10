@@ -84,9 +84,11 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
         Command::Open { .. } | Command::Import { .. } | Command::Save { .. } => {
             ran(world.run_system_cached_with(object::run_file_command, command))
         }
-        Command::ExportMesh { dir } => ran(world.run_system_cached_with(output::export_mesh, dir)),
-        Command::ExportSlices { dir, kind } => {
-            ran(world.run_system_cached_with(output::export_slices, (dir, kind)))
+        Command::ExportMesh { dir, name } => {
+            ran(world.run_system_cached_with(output::export_mesh, (dir, name)))
+        }
+        Command::ExportSlices { dir, kind, name } => {
+            ran(world.run_system_cached_with(output::export_slices, (dir, kind, name)))
         }
         Command::AddStep { .. }
         | Command::RemoveStep { .. }

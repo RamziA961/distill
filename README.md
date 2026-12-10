@@ -108,7 +108,7 @@ Export mesh (Ctrl + E) writes the result as OBJ and STL. Export slices (Ctrl + S
 writes it as a stack of PNG images, one per layer of voxels, showing what is picked beside
 the button: inside and outside, the signed or absolute distance, or one image of the
 surface seen from above. Each export goes in a new numbered folder in `temp/`, in the
-folder the app runs from.
+folder the app runs from, its files named after the object: `cow.obj`, `cow_occ_000.png`.
 
 ### Without a window
 
@@ -120,9 +120,10 @@ mise run headless assets/objects/cow.distill.ron --export out
 mise run headless assets/objects/cow.distill.ron --export out --slices occupancy
 ```
 
-It prints each mesh file written, and the slices' folder, one a line. If a step does not
-compile or run, it says which on stderr, writes nothing and exits with 1. `distill --help`
-lists the options.
+Files are named after the object unless `--name` gives another name, such as
+`--name bust` for `bust.obj`. It prints each mesh file written, and the slices' folder, one
+a line. If a step does not compile or run, it says which on stderr, writes nothing and
+exits with 1. `distill --help` lists the options.
 
 ## Controls
 

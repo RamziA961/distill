@@ -75,7 +75,12 @@ enum Stage {
 fn drive(world: &mut World) {
     let stage = std::mem::replace(&mut world.resource_mut::<Run>().stage, Stage::Done);
     let args = &world.resource::<Run>().args;
-    let (file, export, slices) = (args.file.clone(), args.export.clone(), args.slices);
+    let (file, export, name, slices) = (
+        args.file.clone(),
+        args.export.clone(),
+        args.name.clone(),
+        args.slices,
+    );
     let next = match stage {
         Stage::Open => match open(world, &file) {
             Ok(()) => Stage::Settle(Instant::now()),
@@ -96,7 +101,7 @@ fn drive(world: &mut World) {
                 if !problems.is_empty() {
                     return fail(world, &problems.join("\n"));
                 }
-                match write(world, export, slices.map(Into::into)) {
+                match write(world, export, name, slices.map(Into::into)) {
                     Ok(()) => {
                         world.write_message(AppExit::Success);
                         Stage::Done
@@ -175,19 +180,23 @@ fn problems(world: &mut World) -> Vec<String> {
     problems
 }
 
-/// Writes the mesh, and the slices if asked for, into `dir`, printing each file written.
+/// Writes the mesh, and the slices if asked for, into `dir`, named `name` or after the
+/// object, printing each file written.
 fn write(
     world: &mut World,
     dir: PathBuf,
+    name: Option<String>,
     slices: Option<distill_protocol::SliceKind>,
 ) -> Result<(), String> {
     let mut commands = vec![Command::ExportMesh {
         dir: Some(dir.clone()),
+        name: name.clone(),
     }];
     if let Some(kind) = slices {
         commands.push(Command::ExportSlices {
             dir: Some(dir),
             kind: Some(kind),
+            name,
         });
     }
     for command in commands {

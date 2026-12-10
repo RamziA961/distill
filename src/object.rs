@@ -135,6 +135,12 @@ impl OpenObject {
         self.path.as_deref()
     }
 
+    /// What exports are named by default: the object's file name without its extension,
+    /// `cow` for `cow.distill.ron` or `cow.obj`.
+    pub fn export_name(&self) -> &str {
+        stem(&self.name)
+    }
+
     pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
         self.steps(pipelines, sources)
             .map_or(true, |steps| steps != self.saved)
@@ -157,6 +163,14 @@ impl OpenObject {
         self.saved = steps;
         Ok(())
     }
+}
+
+/// `name` without its extension: `cow` for `cow.distill.ron` or `cow.obj`.
+fn stem(name: &str) -> &str {
+    name.strip_suffix(&format!(".{OBJECT_EXTENSION}"))
+        .or_else(|| name.rsplit_once('.').map(|(stem, _)| stem))
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(name)
 }
 
 fn file_name(path: &Path) -> String {
@@ -575,4 +589,18 @@ fn draw_prompts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_are_named_after_the_file_without_its_extension() {
+        assert_eq!(stem("cow.distill.ron"), "cow");
+        assert_eq!(stem("cow.obj"), "cow");
+        assert_eq!(stem("my.cow.obj"), "my.cow");
+        assert_eq!(stem("cow"), "cow");
+        assert_eq!(stem(".obj"), ".obj");
+    }
 }

@@ -64,11 +64,8 @@ fn an_object_runs_and_its_result_is_written() {
         .map(PathBuf::from)
         .collect();
     let mesh: Vec<_> = printed.iter().filter(|path| path.is_file()).collect();
-    let extensions: Vec<_> = mesh
-        .iter()
-        .map(|path| path.extension().unwrap().to_str().unwrap())
-        .collect();
-    assert_eq!(extensions, ["obj", "stl"], "{printed:?}");
+    // Named after the object.
+    assert_eq!(mesh, [&export.join("cow.obj"), &export.join("cow.stl")]);
     let obj = std::fs::read_to_string(mesh[0]).unwrap();
     assert!(obj.lines().filter(|line| line.starts_with("f ")).count() > 1000);
     // The slices' folder, a PNG for each layer.
@@ -78,6 +75,25 @@ fn an_object_runs_and_its_result_is_written() {
         .filter(|entry| entry.as_ref().unwrap().path().extension() == Some("png".as_ref()))
         .count();
     assert!(slices >= 128, "{slices} slices");
+    assert!(export.join("cow_occ_000.png").is_file());
+}
+
+#[test]
+fn the_files_take_the_name_given() {
+    if !has_gpu() {
+        return;
+    }
+    let export = folder("run_named").join("out");
+    let output = run(&cow(), &export, &["--name", "bust"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(export.join("bust.obj").is_file());
+    assert!(export.join("bust.stl").is_file());
+    let refused = run(&cow(), &export, &["--name", "out/bust"]);
+    assert_eq!(refused.status.code(), Some(1));
 }
 
 #[test]

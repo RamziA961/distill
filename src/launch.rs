@@ -34,6 +34,10 @@ pub struct RunArgs {
     /// The folder to write into, made if missing.
     #[arg(long, value_name = "DIR")]
     pub export: PathBuf,
+    /// What to name the files written, without an extension. By default the object's file
+    /// name without its extension, such as `cow`.
+    #[arg(long)]
+    pub name: Option<String>,
     /// Writes a PNG for each layer of the grid too, showing this.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
@@ -104,6 +108,7 @@ mod tests {
             Some(LaunchCommand::Run(RunArgs {
                 file: "cow.obj".into(),
                 export: "out".into(),
+                name: None,
                 slices: Some(Slices::SignedDistance),
             }))
         );
