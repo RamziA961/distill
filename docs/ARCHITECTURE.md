@@ -217,13 +217,20 @@ from its texture on the GPU; nothing is meshed to draw it.
   from its centre towards the side cut away, which a drag slides along the way the plane
   faces, and two rings about the plane's own axes, which a drag turns to tilt it about
   its centre. The toolbar's axis buttons turn it square to an axis again.
+- **Ruler**: while it is on, the editor marks the point on the surface under the cursor,
+  with its coordinates; a click places a point, and two are joined by a line labelled with
+  their distance and its X, Y and Z parts, in model units. The surface is the one the
+  preview draws, past the part the section cuts away: points are found on the CPU, by
+  `Field`'s rays through a copy of the previewed field read back from the GPU when the
+  ruler first needs it after the pipeline has run and settled.
 - **Camera**: an orbit camera; left-drag orbits, right- or middle-drag pans, the wheel
   zooms to the cursor. It starts no drag while something in the view has the pointer
-  (`ViewPointerTaken`), as the section's handles do when the pointer is on one. The
+  (`ViewPointerTaken`), as the section's handles and the ruler's ends do when the pointer
+  is on one. The
   editor's toolbar sets the view, the section and fixed camera views.
 
 Code: `crates/distill_bevy/src/preview.rs`, its WESL in `crates/distill_bevy/src/shaders/`;
-the section's handles in `src/editor/section_gizmo.rs`; the camera in `src/camera.rs`.
+the section's handles in `src/editor/section_gizmo.rs`; the ruler in `src/editor/ruler.rs`; the camera in `src/camera.rs`.
 
 ### The open object and commands
 
@@ -443,3 +450,4 @@ tested on CPU in CI.
 | 2026-12-10 | The Current architecture is split by part under a diagram of the whole system (who drives it, the app, the GPU, files in and out) and one of the crates: from mesh to model, pipelines and scripts, the preview, the open object and commands, the control server and MCP, and tests. A part gets a diagram only where it shows how pieces connect, with boxes that only name a thing and its job; features (the section, view modes) and which function does what are in the text, in place of one diagram of every plugin with implementation details in its boxes. The details are in the text under each diagram. |
 | 2026-12-10 | The rules the code keeps are written out in one place. Beside this file: `EXTENDING.md`, how to add a command, a control-server method, a library function, a guide or an eval; `GLOSSARY.md`, the terms. Each part of the Current architecture ends with where its code is, and every top-level module says what it holds in its `//!` comment. A test fails when a path the docs name no longer exists, and the MCP server's tests fail when an eval does not allow one of its tools or its case and grader differ. |
 | 2026-12-10 | The section plane can face any direction, not only square to an axis: `SectionView` holds a direction, the raymarcher and the plane's shader find the plane in each grid from it, and the plane's square covers the grid however it is tilted, drawn only inside it. The editor draws handles on the plane over the model: an arrow that a drag slides along the way the plane faces, and two rings that a drag turns to tilt it about its centre. The camera starts no drag while something in the view has the pointer, so grabbing a handle does not orbit. `distill/view` and the MCP server's `view` take a direction beside an axis, and answer with the direction, and the axis only when the plane is square to one. |
+| 2026-12-10 | The editor has a ruler. While it is on, the point on the surface under the cursor is marked with its coordinates, a click places a point, and two points are joined by a line labelled with how far apart they are, in model units; an end can be dragged. Points are found on the CPU by `Field`'s rays, past the part the section cuts away, through a copy of the field the preview draws, read back when the ruler first needs it after the pipeline has run and settled. The camera menu's icon is a movie camera, from egui's emoji-icon-font. |

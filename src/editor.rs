@@ -18,6 +18,7 @@ use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPi
 
 mod highlight;
 mod panel;
+mod ruler;
 mod section_gizmo;
 mod toolbar;
 
@@ -29,19 +30,31 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((EguiPlugin::default(), section_gizmo::SectionGizmoPlugin))
-            // Input is not taken from the rest of the app while the editor wants it: the
-            // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
-            // a camera drag as soon as it passed over a window.
-            .insert_resource(EguiGlobalSettings {
-                // The editor draws through its own camera; see `spawn_ui_camera`.
-                auto_create_primary_context: false,
-                ..default()
-            })
-            .add_systems(Startup, spawn_ui_camera)
-            .insert_resource(Editor::default())
-            .add_systems(Update, (follow_target, apply_settled_edit).chain())
-            .add_systems(EguiPrimaryContextPass, panel::draw_panel);
+        app.add_plugins((
+            EguiPlugin::default(),
+            section_gizmo::SectionGizmoPlugin,
+            ruler::RulerPlugin,
+        ))
+        // Input is not taken from the rest of the app while the editor wants it: the
+        // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
+        // a camera drag as soon as it passed over a window.
+        .insert_resource(EguiGlobalSettings {
+            // The editor draws through its own camera; see `spawn_ui_camera`.
+            auto_create_primary_context: false,
+            ..default()
+        })
+        .add_systems(Startup, spawn_ui_camera)
+        .insert_resource(Editor::default())
+        .add_systems(Update, (follow_target, apply_settled_edit).chain())
+        .add_systems(
+            EguiPrimaryContextPass,
+            (
+                toolbar::add_icon_font,
+                panel::draw_panel,
+                ruler::draw_labels,
+            )
+                .chain(),
+        );
     }
 }
 
