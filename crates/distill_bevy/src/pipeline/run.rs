@@ -87,11 +87,13 @@ impl PipelineStatus {
     pub fn is_settled(&self) -> bool {
         self.settled
     }
+}
 
-    fn settle(&mut self, settled: bool) {
-        if self.settled != settled {
-            self.settled = settled;
-        }
+/// Sets whether `status` is settled, marking it changed only if that changes, as it is
+/// asked every frame.
+fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
+    if status.settled != settled {
+        status.settled = settled;
     }
 }
 
@@ -416,13 +418,13 @@ fn queue_runs(
 ) {
     for (entity, voxelized, mut status, mut outputs, pipeline, pending) in query.iter_mut() {
         if !voxelized.is_voxelized() {
-            status.settle(false);
+            settle(&mut status, false);
             continue;
         }
         let Some(Wanted { error, steps }) =
             wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
         else {
-            status.settle(false);
+            settle(&mut status, false);
             continue;
         };
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
@@ -433,12 +435,12 @@ fn queue_runs(
                 None => {
                     let compiled =
                         scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
-                    status.settle(pending.is_none() && compiled);
+                    settle(&mut status, pending.is_none() && compiled);
                     continue;
                 }
             },
         };
-        status.settle(false);
+        settle(&mut status, false);
         // A run asked for but not yet done must still happen from where it started.
         let from = pending.map_or(from, |pending| pending.from.min(from));
 
@@ -548,6 +550,24 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settling_as_before_leaves_the_status_unchanged() {
+        let mut world = World::new();
+        let entity = world.spawn(PipelineStatus::default()).id();
+        let settle_it = world.register_system(|mut statuses: Query<&mut PipelineStatus>| {
+            settle(&mut statuses.single_mut().unwrap(), true);
+        });
+        // Whether the status changed since this last ran.
+        let changed = world
+            .register_system(|statuses: Query<(), Changed<PipelineStatus>>| !statuses.is_empty());
+        world.run_system(settle_it).unwrap();
+        assert!(world.run_system(changed).unwrap());
+        // Settled again, as every frame asks, it is not changed.
+        world.run_system(settle_it).unwrap();
+        assert!(!world.run_system(changed).unwrap());
+        assert!(world.get::<PipelineStatus>(entity).unwrap().is_settled());
+    }
 
     fn script(values: &[(&str, f64)]) -> StepKey {
         StepKey::Script {

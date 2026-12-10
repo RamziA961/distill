@@ -93,7 +93,7 @@ struct ReadField {
     at: FieldAt,
     grid: SdfGrid,
     values: Vec<f32>,
-    /// Set when the pipeline has run since: read again once it settles.
+    /// Set when the field has changed since: read again once the pipeline settles.
     stale: bool,
 }
 
@@ -102,7 +102,7 @@ struct ReadField {
 fn measure(
     mut ruler: ResMut<Ruler>,
     models: Query<(Entity, &SdfData, &SdfPipeline, Option<&PipelineStatus>)>,
-    changed: Query<(), Changed<PipelineStatus>>,
+    changed: Query<(), Changed<SdfData>>,
     targets: Query<(&RaymarchRenderTarget, &GlobalTransform)>,
     section: Res<SectionView>,
     camera: Single<(&Camera, &GlobalTransform), With<CameraMarkerPrimary>>,
@@ -114,6 +114,7 @@ fn measure(
     queue: Res<RenderQueue>,
     mut gizmos: Gizmos<RulerGizmos>,
     mut read: Local<Option<ReadField>>,
+    mut failed: Local<bool>,
 ) {
     let ruler = ruler.as_mut();
     ruler.hovered = None;
@@ -125,16 +126,19 @@ fn measure(
         ruler.pressed = None;
         ruler.model = model.map(|(entity, ..)| entity);
     }
-    // The status changes on every run.
-    if !changed.is_empty()
-        && let Some(read) = read.as_mut()
-    {
-        read.stale = true;
+    // A run landing, or another step previewed, changes it.
+    if !changed.is_empty() {
+        *failed = false;
+        if let Some(read) = read.as_mut() {
+            read.stale = true;
+        }
     }
     let Some((entity, sdf, pipeline, status)) = model else {
+        *read = None;
         return;
     };
     if !ruler.enabled {
+        *read = None;
         return;
     }
     let Some((_, world_from_grid)) = targets
@@ -153,14 +157,24 @@ fn measure(
     let current = read
         .as_ref()
         .is_some_and(|read| read.model == entity && read.at == at && (!read.stale || !settled));
-    if !current && let Some(Ok(values)) = sdf.read_back_at(at, &device, &queue) {
-        *read = Some(ReadField {
-            model: entity,
-            at,
-            grid: sdf.grid,
-            values,
-            stale: false,
-        });
+    // A copy that failed is tried again only once the field changes.
+    if !current && !*failed {
+        match sdf.read_back_at(at, &device, &queue) {
+            Some(Ok(values)) => {
+                *read = Some(ReadField {
+                    model: entity,
+                    at,
+                    grid: sdf.grid,
+                    values,
+                    stale: false,
+                });
+            }
+            Some(Err(error)) => {
+                error!("The ruler cannot read the model's field back: {error}");
+                *failed = true;
+            }
+            None => {}
+        }
     }
     let Some(read) = read.as_ref() else {
         return;
@@ -181,7 +195,7 @@ fn measure(
 
     // The point on the surface under the cursor.
     if let Some(cursor) = cursor
-        && (over_view || ruler.dragging.is_some())
+        && ((over_view && !handles_have_it) || ruler.dragging.is_some())
         && let Ok(ray) = camera.viewport_to_world(camera_transform, cursor)
     {
         let kept = section
