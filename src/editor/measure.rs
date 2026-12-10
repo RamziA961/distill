@@ -1,22 +1,27 @@
 //! Measuring the model in the 3D view, with one tool at a time, picked in the toolbar: the
 //! ruler measures between two points on the surface, and the gauge measures the wall at a
 //! point on it and the gaps either side. Both work on the surface the preview draws, past
-//! the part a section cuts away, in model units, from a copy of the field the preview draws
-//! read back from the GPU when it changes.
+//! the part a section cuts away, in model units. The model's size and volume are worked out
+//! too, for the key. All of it comes from a copy of the field the preview draws, read back
+//! from the GPU when it changes and the pipeline settles.
 
 mod gauge;
 mod ruler;
+
+use std::sync::Arc;
 
 use bevy::{
     ecs::system::SystemParam,
     math::Affine3A,
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
+    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
     window::PrimaryWindow,
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui, input::EguiWantsInput};
 use distill_bevy::{
-    FieldAt, PipelineStatus, RaymarchRenderTarget, SdfData, SdfPipeline, SectionView,
+    FieldAt, PendingRead, PipelineStatus, RaymarchRenderTarget, ReadbackError, SdfData,
+    SdfPipeline, SectionView,
 };
 use distill_core::{Field, SdfGrid};
 
@@ -54,6 +59,7 @@ impl Plugin for MeasurePlugin {
         app.init_gizmo_group::<MeasureGizmos>()
             .init_resource::<Measure>()
             .init_resource::<ModelField>()
+            .init_resource::<ModelTotals>()
             .init_resource::<Labels>()
             .init_resource::<ruler::Ruler>()
             .init_resource::<gauge::Gauge>()
@@ -75,29 +81,73 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 2.0;
 }
 
-/// A copy of the field the preview draws, while a tool is on.
+/// What was last read of the field the preview draws: which model and step, a copy of it
+/// while a tool is on, and whether it has changed since; and a read on its way.
 #[derive(Resource, Default)]
 struct ModelField {
+    read: Option<(Entity, FieldAt)>,
     copy: Option<FieldCopy>,
-    /// Whether the last copy failed: it is tried again only once the field changes.
+    /// Set when the field has changed since it was last asked for: asked for again once
+    /// the pipeline settles.
+    stale: bool,
+    /// Whether the last read failed: it is tried again only once the field changes.
     failed: bool,
+    reading: Option<Reading>,
 }
 
 struct FieldCopy {
     model: Entity,
-    at: FieldAt,
     grid: SdfGrid,
-    values: Vec<f32>,
-    /// Set when the field has changed since: read again once the pipeline settles.
-    stale: bool,
+    values: Arc<[f32]>,
+}
+
+/// A read of the field, which neither waits for the GPU nor works through the values on
+/// this thread: the copy is checked for each frame, and once it arrives another thread takes
+/// the values out of it and works out their [`Totals`].
+enum Reading {
+    Copying(PendingRead),
+    Totalling(Task<Result<ReadField, ReadbackError>>),
+}
+
+/// The values of a field read back, and its totals.
+type ReadField = (Arc<[f32]>, Totals);
+
+/// The size and volume of the model as the preview draws it, which the key shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Totals {
+    /// The size of the box around the solid, `None` when there is no solid.
+    pub size: Option<Vec3>,
+    pub volume: f32,
+}
+
+impl Totals {
+    fn of(field: Option<Field>) -> Self {
+        Self {
+            size: field
+                .and_then(|field| field.extent(&field.grid.bounds()))
+                .map(|bounds| bounds.extent()),
+            volume: field.map_or(0.0, |field| field.volume()),
+        }
+    }
+}
+
+/// The [`Totals`] of the open model.
+#[derive(Resource, Default)]
+pub struct ModelTotals {
+    /// `None` until they are first worked out, and while no model is open.
+    pub totals: Option<Totals>,
+    /// Whether they are being worked out again, for a field that has changed.
+    pub updating: bool,
 }
 
 /// The labels the tools put beside what they draw this frame, in window space.
 #[derive(Resource, Default)]
 struct Labels(Vec<(Vec2, String)>);
 
-/// Keeps [`ModelField`] a copy of the field the preview draws while a tool is on, and
-/// clears the frame's labels.
+/// Reads the field the preview draws back from the GPU when it has changed and the
+/// pipeline has settled, to work out its [`Totals`] and, while a tool is on, keep a copy
+/// in [`ModelField`]; and clears the frame's labels.
+#[allow(clippy::too_many_arguments)]
 fn read_field(
     measure: Res<Measure>,
     models: Query<(Entity, &SdfData, &SdfPipeline, Option<&PipelineStatus>)>,
@@ -105,47 +155,81 @@ fn read_field(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut field: ResMut<ModelField>,
+    mut totals: ResMut<ModelTotals>,
     mut labels: ResMut<Labels>,
 ) {
     labels.0.clear();
     let field = field.as_mut();
     // A run landing, or another step previewed, changes it.
     if !changed.is_empty() {
+        field.stale = true;
         field.failed = false;
-        if let Some(copy) = field.copy.as_mut() {
-            copy.stale = true;
-        }
     }
-    let Some((model, sdf, pipeline, status)) = models.iter().next().filter(|_| measure.0.is_some())
-    else {
+    let tool_on = measure.0.is_some();
+    if !tool_on {
         field.copy = None;
+    }
+    let Some((model, sdf, pipeline, status)) = models.iter().next() else {
+        *field = ModelField::default();
+        *totals = ModelTotals::default();
         return;
     };
     let at = pipeline.preview.map_or(FieldAt::Result, FieldAt::Step);
-    let settled = status.is_none_or(PipelineStatus::is_settled);
-    let current = field
-        .copy
-        .as_ref()
-        .is_some_and(|copy| copy.model == model && copy.at == at && (!copy.stale || !settled));
-    if current || field.failed {
-        return;
+    // Another model or step is asked for at once, dropping a read of the last one.
+    if field.read != Some((model, at)) {
+        *field = ModelField::default();
+        *totals = ModelTotals::default();
     }
-    match sdf.read_back_at(at, &device, &queue) {
-        Some(Ok(values)) => {
-            field.copy = Some(FieldCopy {
-                model,
-                at,
-                grid: sdf.grid,
-                values,
-                stale: false,
-            });
-        }
-        Some(Err(error)) => {
-            error!("Cannot read the model's field back to measure it: {error}");
-            field.failed = true;
-        }
+
+    match field.reading.take() {
+        Some(Reading::Copying(pending)) => match pending.is_ready(device.wgpu_device()) {
+            Ok(false) => field.reading = Some(Reading::Copying(pending)),
+            Ok(true) => {
+                let grid = sdf.grid;
+                field.reading = Some(Reading::Totalling(AsyncComputeTaskPool::get().spawn(
+                    async move {
+                        let values: Arc<[f32]> = pending.finish()?.into();
+                        let totals = Totals::of(Field::new(grid, &values));
+                        Ok((values, totals))
+                    },
+                )));
+            }
+            Err(error) => fail(field, &error),
+        },
+        Some(Reading::Totalling(mut task)) => match block_on(poll_once(&mut task)) {
+            None => field.reading = Some(Reading::Totalling(task)),
+            Some(Ok((values, found))) => {
+                totals.totals = Some(found);
+                field.copy = tool_on.then_some(FieldCopy {
+                    model,
+                    grid: sdf.grid,
+                    values,
+                });
+            }
+            Some(Err(error)) => fail(field, &error),
+        },
         None => {}
     }
+
+    let settled = status.is_none_or(PipelineStatus::is_settled);
+    let wanted =
+        field.read.is_none() || (field.stale && settled) || (tool_on && field.copy.is_none());
+    if field.reading.is_none()
+        && wanted
+        && !field.failed
+        && let Some(pending) = sdf.start_read_back_at(at, &device, &queue)
+    {
+        field.reading = Some(Reading::Copying(pending));
+        field.read = Some((model, at));
+        // A change from here on is after this read.
+        field.stale = false;
+    }
+    totals.updating = field.reading.is_some();
+}
+
+fn fail(field: &mut ModelField, error: &ReadbackError) {
+    error!("Cannot read the model's field back to measure it: {error}");
+    field.failed = true;
 }
 
 /// What the tools read of the 3D view.
@@ -323,12 +407,20 @@ fn draw_labels(mut contexts: EguiContexts, labels: Res<Labels>) -> Result {
 }
 
 /// `value` to four significant figures, without an exponent.
-fn number(value: f32) -> String {
+pub(super) fn number(value: f32) -> String {
     if value == 0.0 || !value.is_finite() {
         return format!("{value}");
     }
-    let decimals = (3 - value.abs().log10().floor() as i32).clamp(0, 6) as usize;
+    let decimals = decimals(value);
     format!("{value:.decimals$}")
+}
+
+/// The decimals that give `value` four significant figures, from none to six.
+pub(super) fn decimals(value: f32) -> usize {
+    if value == 0.0 || !value.is_finite() {
+        return 0;
+    }
+    (3 - value.abs().log10().floor() as i32).clamp(0, 6) as usize
 }
 
 /// A point on the surface the preview draws.

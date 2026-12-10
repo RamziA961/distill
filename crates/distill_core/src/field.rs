@@ -76,6 +76,19 @@ impl<'a> Field<'a> {
         .try_normalize()
     }
 
+    /// The solid's volume: each voxel counts in full when its centre is half a voxel or
+    /// more inside, not at all half a voxel or more outside, and in part between, as the
+    /// surface crosses it. Exact for a flat surface through a voxel square to an axis.
+    pub fn volume(&self) -> f32 {
+        let h = self.grid.voxel_size;
+        let filled: f64 = self
+            .values
+            .iter()
+            .map(|&value| f64::from((0.5 - value / h).clamp(0.0, 1.0)))
+            .sum();
+        (filled * f64::from(h).powi(3)) as f32
+    }
+
     /// The box around the solid within `region`: every voxel centre inside it, and every
     /// point where the surface crosses between such a voxel and an outside neighbour, found
     /// by interpolating between the two. `None` when no voxel centre in `region` is inside.
@@ -208,6 +221,19 @@ mod tests {
 
     fn everywhere() -> Aabb {
         Aabb::new(Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY))
+    }
+
+    #[test]
+    fn a_sphere_has_its_volume() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        let exact = 4.0 / 3.0 * std::f32::consts::PI;
+        let volume = field.volume();
+        assert!(
+            (volume - exact).abs() < exact * 0.005,
+            "{volume} against {exact}"
+        );
     }
 
     #[test]

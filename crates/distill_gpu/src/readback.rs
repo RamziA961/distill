@@ -1,6 +1,6 @@
 //! Copying an SDF texture back to the CPU.
 
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock};
 
 use distill_core::SdfGrid;
 
@@ -25,6 +25,82 @@ pub fn read_sdf(
     texture: &wgpu::Texture,
     grid: &SdfGrid,
 ) -> Result<Vec<f32>, ReadbackError> {
+    let (pending, submission) = start(device, queue, texture, grid);
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
+        .map_err(ReadbackError::Poll)?;
+    pending.finish()
+}
+
+/// Starts copying an SDF texture made from [`crate::sdf_texture_descriptor`] for `grid`
+/// to the CPU, after all work submitted to `queue` so far, without waiting for it: see
+/// [`PendingRead`].
+pub fn start_read_sdf(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    grid: &SdfGrid,
+) -> PendingRead {
+    start(device, queue, texture, grid).0
+}
+
+/// An SDF on its way back from the GPU, from [`start_read_sdf`]. Once
+/// [`Self::is_ready`], [`Self::finish`] gives its values without waiting; it can be sent
+/// to another thread to do so, as copying them out takes a while on a large grid.
+pub struct PendingRead {
+    buffer: wgpu::Buffer,
+    grid: SdfGrid,
+    row_bytes: u32,
+    padded_row_bytes: u32,
+    /// Set by wgpu once the buffer is mapped, or has failed to be.
+    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
+}
+
+impl PendingRead {
+    /// Whether the copy has arrived, or failed to: checks `device` without waiting.
+    pub fn is_ready(&self, device: &wgpu::Device) -> Result<bool, ReadbackError> {
+        if self.mapped.get().is_none() {
+            device
+                .poll(wgpu::PollType::Poll)
+                .map_err(ReadbackError::Poll)?;
+        }
+        Ok(self.mapped.get().is_some())
+    }
+
+    /// The values, in [`SdfGrid::linear_index`] order.
+    ///
+    /// # Panics
+    ///
+    /// Before [`Self::is_ready`] says so.
+    pub fn finish(self) -> Result<Vec<f32>, ReadbackError> {
+        self.mapped
+            .get()
+            .expect("the copy has arrived")
+            .clone()
+            .map_err(ReadbackError::Map)?;
+        let mapped = self
+            .buffer
+            .slice(..)
+            .get_mapped_range()
+            .map_err(ReadbackError::View)?;
+        let mut values = Vec::with_capacity(self.grid.voxel_count());
+        for row in mapped.chunks_exact(self.padded_row_bytes as usize) {
+            values.extend_from_slice(bytemuck::cast_slice(&row[..self.row_bytes as usize]));
+        }
+        Ok(values)
+    }
+}
+
+/// Starts the copy, giving it with the submission that makes it.
+fn start(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    grid: &SdfGrid,
+) -> (PendingRead, wgpu::SubmissionIndex) {
     let n = grid.resolution;
     let row_bytes = n * size_of::<f32>() as u32;
     // Buffer rows must start at multiples of 256 bytes.
@@ -54,28 +130,17 @@ pub fn read_sdf(
     );
     let submission = queue.submit([encoder.finish()]);
 
-    let (sender, receiver) = mpsc::channel();
+    let mapped = Arc::new(OnceLock::new());
+    let set = Arc::clone(&mapped);
     buffer
         .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| _ = sender.send(result));
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(ReadbackError::Poll)?;
-    receiver
-        .recv()
-        .expect("the map callback runs during the poll")
-        .map_err(ReadbackError::Map)?;
-
-    let mapped = buffer
-        .slice(..)
-        .get_mapped_range()
-        .map_err(ReadbackError::View)?;
-    let mut values = Vec::with_capacity(grid.voxel_count());
-    for row in mapped.chunks_exact(padded_row_bytes as usize) {
-        values.extend_from_slice(bytemuck::cast_slice(&row[..row_bytes as usize]));
-    }
-    Ok(values)
+        .map_async(wgpu::MapMode::Read, move |result| _ = set.set(result));
+    let pending = PendingRead {
+        buffer,
+        grid: *grid,
+        row_bytes,
+        padded_row_bytes,
+        mapped,
+    };
+    (pending, submission)
 }

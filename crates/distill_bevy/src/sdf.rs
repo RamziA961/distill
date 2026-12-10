@@ -10,7 +10,7 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::ReadbackError;
+use distill_gpu::{PendingRead, ReadbackError};
 
 /// An entity's SDF: the grid it covers, in the mesh's space, and the image holding it. It is
 /// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
@@ -70,17 +70,36 @@ impl SdfData {
         device: &RenderDevice,
         queue: &RenderQueue,
     ) -> Option<Result<Vec<f32>, ReadbackError>> {
-        let texture = match at {
-            FieldAt::Source => self.source_texture.as_ref()?,
-            FieldAt::Step(step) => self.step_textures.get(step)?,
-            FieldAt::Result => self.texture.as_ref()?,
-        };
         Some(distill_gpu::read_sdf(
             device.wgpu_device(),
             queue,
-            texture,
+            self.texture_at(at)?,
             &self.grid,
         ))
+    }
+
+    /// Starts copying the field `at` back to the CPU, without waiting for the GPU: see
+    /// [`PendingRead`]. `None` until the SDF is computed, or for a step there is not.
+    pub fn start_read_back_at(
+        &self,
+        at: FieldAt,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<PendingRead> {
+        Some(distill_gpu::start_read_sdf(
+            device.wgpu_device(),
+            queue,
+            self.texture_at(at)?,
+            &self.grid,
+        ))
+    }
+
+    fn texture_at(&self, at: FieldAt) -> Option<&Texture> {
+        match at {
+            FieldAt::Source => self.source_texture.as_ref(),
+            FieldAt::Step(step) => self.step_textures.get(step),
+            FieldAt::Result => self.texture.as_ref(),
+        }
     }
 }
 

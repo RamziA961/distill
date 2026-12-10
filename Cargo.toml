@@ -53,6 +53,11 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# Loops over every voxel of a field, such as the model's size and volume, take seconds at
+# opt-level 1.
+[profile.dev.package.distill_core]
+opt-level = 3
+
 [features]
 # Developer overlays (FPS counter and wireframes) and asset hot reload.
 distill-dev = [

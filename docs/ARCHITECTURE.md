@@ -121,8 +121,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   exists only on the GPU.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without a pipeline or without steps, the SDF is the voxelized texture.
-- **Reading back**: the SDF reaches the CPU only when something reads it back
-  (`distill_gpu::read_sdf`, blocking): exports, and measuring. `SdfData` reads back the
+- **Reading back**: the SDF reaches the CPU only when something reads it back: exports
+  and the control server's measuring with `distill_gpu::read_sdf`, which waits for the GPU,
+  and the editor's measuring with `start_read_sdf`, which does not. `SdfData` reads back the
   result, the voxelized mesh or any step's result, as the last run left them.
 - **Export**: `distill_core` meshes the SDF with naive surface nets (one vertex per cell
   the surface crosses; not manifold where a cell holds two sheets) and writes OBJ and
@@ -226,8 +227,11 @@ from its texture on the GPU; nothing is meshed to draw it.
   keeps it, read again as the model changes. On a section's cut face its line lies in the
   plane, across the wall the cut shows. Both work in model units on the surface the preview
   draws, past the part the section cuts away, on the CPU: `Field`'s rays and normals
-  through a copy of the previewed field, read back from the GPU while a tool is on, again
-  each time the field changes and the pipeline settles.
+  through a copy of the previewed field. The key below the view shows the model's size and
+  volume, worked out from the same copy. The field is read back each time it changes and the
+  pipeline settles, without waiting for the GPU: the copy is checked for each frame, and
+  another thread takes the values out of it and works out the size and volume. The copy is
+  kept only while a tool is on.
 - **Camera**: an orbit camera; left-drag orbits, right- or middle-drag pans, the wheel
   zooms to the cursor. It starts no drag while something in the view has the pointer
   (`ViewPointerTaken`), as the section's handles and the ruler's ends do when the pointer
@@ -457,3 +461,4 @@ tested on CPU in CI.
 | 2026-12-10 | The section plane can face any direction, not only square to an axis: `SectionView` holds a direction, the raymarcher and the plane's shader find the plane in each grid from it, and the plane's square covers the grid however it is tilted, drawn only inside it. The editor draws handles on the plane over the model: an arrow that a drag slides along the way the plane faces, and two rings that a drag turns to tilt it about its centre. The camera starts no drag while something in the view has the pointer, so grabbing a handle does not orbit. `distill/view` and the MCP server's `view` take a direction beside an axis, and answer with the direction, and the axis only when the plane is square to one. |
 | 2026-12-10 | The editor has a ruler. While it is on, the point on the surface under the cursor is marked with its coordinates, a click places a point, and two points are joined by a line labelled with how far apart they are, in model units; an end can be dragged. Points are found on the CPU by `Field`'s rays, past the part the section cuts away, through a copy of the field the preview draws, read back when the ruler first needs it after the pipeline has run and settled. The camera menu's icon is a movie camera, from egui's emoji-icon-font. |
 | 2026-12-10 | The editor has a thickness gauge beside the ruler, one measuring tool on at a time. At the surface under the cursor it reads the wall's thickness along the surface's normal, and the gaps out to the next solid and beyond the wall; on a cut face, across the wall in the plane. `Field` gives the field's normal. The tools share one copy of the field and one way of finding the surface under the cursor. |
+| 2026-12-10 | The key shows the size and volume of the model as the preview draws it, in model units. Each time the field changes and the pipeline settles it is read back without waiting for the GPU (`distill_gpu::start_read_sdf`), and `Field` works out the box around the solid and its volume on another thread; the measuring tools share the copy, kept only while one is on. A voxel counts towards the volume in part where the surface crosses it. |
