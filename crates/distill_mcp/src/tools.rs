@@ -1,24 +1,42 @@
-//! The tools, each one or two calls to the app's control server. Their schemas restate the
-//! app's methods and commands; the app checks what it is sent and says what is wrong.
+//! The tools, each one or two calls to the app's control server. Every command is a tool
+//! of its own, described by `distill_protocol`'s schema of it, the same types the app reads,
+//! so the tools cannot drift from the app. The app checks what it is sent and says what is
+//! wrong.
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
+use distill_protocol::{CameraParams, CommandSchema, command_schemas, method, schema};
 use serde_json::{Map, Value, json};
 
 use crate::{base64, brp};
 
+/// The commands, each offered as a tool.
+fn commands() -> &'static [CommandSchema] {
+    static COMMANDS: OnceLock<Vec<CommandSchema>> = OnceLock::new();
+    COMMANDS.get_or_init(command_schemas)
+}
+
+/// The fixed views the camera tool turns to, and the keymap action that turns to each.
+const VIEWS: [(&str, &str); 4] = [
+    ("front", "ViewFront"),
+    ("side", "ViewSide"),
+    ("top", "ViewTop"),
+    ("frame_all", "FrameAll"),
+];
+
 pub fn list() -> Value {
-    json!([
-        {
+    let mut tools = vec![
+        json!({
             "name": "status",
             "title": "Status",
             "description": "The open object (name, path, unsaved changes), its pipeline's \
                 steps in order with each one's compile error (message and line) and step \
                 error, the step previewed, and the frame time.",
             "inputSchema": { "type": "object", "properties": {} },
+            "outputSchema": schema::<distill_protocol::Status>(),
             "annotations": { "readOnlyHint": true },
-        },
-        {
+        }),
+        json!({
             "name": "screenshot",
             "title": "Screenshot",
             "description": "An image of the app's window: the editor, the source mesh on the \
@@ -26,97 +44,69 @@ pub fn list() -> Value {
                 steps have run, a frame or more after it is made.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true },
-        },
-        {
-            "name": "command",
-            "title": "Command",
-            "description": "Does one thing to the open object and answers with what it did, \
-                or why it could not. Fields per command (steps counted from 0):\n\
-                - open {path, discard_unsaved?}: opens a .distill.ron object file.\n\
-                - import {path, discard_unsaved?}: a new object from an OBJ mesh, no steps.\n\
-                - save {path?}: saves, by default where it was last saved.\n\
-                - export_mesh {dir?}: writes the result as OBJ and STL; answers with the files.\n\
-                - export_slices {dir?, kind?}: writes PNG slices; answers with the files.\n\
-                - add_step {name?, script?}: adds a step at the end; answers with its index. \
-                  Without a script it gets a blank one that passes the distance through.\n\
-                - remove_step {step}\n\
-                - move_step {step, to}\n\
-                - set_enabled {step, enabled}: a step off passes its input through.\n\
-                - rename_step {step, name}\n\
-                - set_script {step, script}: replaces the step's script; read status for \
-                  its compile error.\n\
-                - set_value {step, name, value?}: sets an override parameter, or puts it \
-                  back to its default without a value.\n\
-                - preview {step?}: shows a step's output instead of the result.\n\
-                Opening or importing over unsaved changes is refused unless discard_unsaved \
-                is true. Relative paths are from the folder the app runs in.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                        "enum": [
-                            "open", "import", "save", "export_mesh", "export_slices",
-                            "add_step", "remove_step", "move_step", "set_enabled",
-                            "rename_step", "set_script", "set_value", "preview"
-                        ]
-                    },
-                    "path": { "type": "string" },
-                    "discard_unsaved": { "type": "boolean" },
-                    "dir": { "type": "string" },
-                    "kind": {
-                        "type": "string",
-                        "enum": [
-                            "occupancy", "signed_distance", "absolute_distance",
-                            "maximum_surface_projection"
-                        ]
-                    },
-                    "step": { "type": "integer", "minimum": 0 },
-                    "to": { "type": "integer", "minimum": 0 },
-                    "enabled": { "type": "boolean" },
-                    "name": { "type": "string" },
-                    "script": { "type": "string" },
-                    "value": { "type": "number" }
-                },
-                "required": ["command"]
-            },
-        },
-        {
+        }),
+        json!({
             "name": "camera",
             "title": "Camera",
             "description": "Moves the orbit camera and answers with where it is. `view` \
                 turns it to a fixed view or frames everything shown; the other fields set \
-                the orbit directly: the point looked at, the distance from it, and yaw and \
-                pitch in radians. With nothing given, it only answers.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "view": { "type": "string", "enum": ["front", "side", "top", "frame_all"] },
-                    "target": {
-                        "type": "array",
-                        "items": { "type": "number" },
-                        "minItems": 3,
-                        "maxItems": 3
-                    },
-                    "distance": { "type": "number", "exclusiveMinimum": 0 },
-                    "yaw": { "type": "number" },
-                    "pitch": { "type": "number" }
-                }
-            },
-        },
-    ])
+                the orbit directly. With nothing given, it only answers.",
+            "inputSchema": camera_schema(),
+        }),
+    ];
+    tools.extend(commands().iter().map(|command| {
+        json!({
+            "name": command.name,
+            "description": command.description,
+            "inputSchema": command.fields,
+        })
+    }));
+    Value::Array(tools)
+}
+
+/// The camera's parameters, with the fixed views beside them.
+fn camera_schema() -> Value {
+    let mut schema = schema::<CameraParams>();
+    let views: Vec<&str> = VIEWS.iter().map(|(view, _)| *view).collect();
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.insert(
+            "view".into(),
+            json!({
+                "type": "string",
+                "enum": views,
+                "description": "A fixed view to turn to, or frame_all to fit everything \
+                    shown. Applied before the other fields.",
+            }),
+        );
+    }
+    schema
 }
 
 /// The result of calling the tool `name`: its content, marked as an error if it failed.
 pub fn call(name: &str, arguments: Value) -> Value {
+    let arguments = without_nulls(arguments);
     let result = match name {
-        "status" => brp::call("distill/status", json!({})).map(text),
+        "status" => brp::call(method::STATUS, json!({})).map(structured),
         "screenshot" => screenshot(),
-        "command" => brp::call("distill/command", without_nulls(arguments)).map(text),
-        "camera" => camera(without_nulls(arguments)),
+        "camera" => camera(arguments),
+        _ if commands().iter().any(|command| command.name == name) => {
+            let mut command = match arguments {
+                Value::Object(fields) => fields,
+                _ => Map::new(),
+            };
+            command.insert("command".into(), name.into());
+            brp::call(method::COMMAND, Value::Object(command)).map(text)
+        }
         _ => return error(format!("There is no tool {name}.")),
     };
     result.unwrap_or_else(|failure| error(failure.to_string()))
+}
+
+/// `value` as text, and as structured content for a tool with an output schema.
+fn structured(value: Value) -> Value {
+    let mut result = text(value.clone());
+    result["structuredContent"] = value;
+    result
 }
 
 fn text(value: Value) -> Value {
@@ -152,7 +142,7 @@ fn screenshot() -> Result<Value, brp::CallError> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos())
     ));
-    brp::call("distill/screenshot", json!({ "path": path }))?;
+    brp::call(method::SCREENSHOT, json!({ "path": path }))?;
     let bytes = wait_for(&path)?;
     _ = std::fs::remove_file(&path);
     Ok(json!({
@@ -179,16 +169,12 @@ fn camera(mut arguments: Value) -> Result<Value, brp::CallError> {
         .as_object_mut()
         .and_then(|fields| fields.remove("view"))
     {
-        let action = match view.as_str() {
-            Some("front") => "ViewFront",
-            Some("side") => "ViewSide",
-            Some("top") => "ViewTop",
-            Some("frame_all") => "FrameAll",
-            _ => return Ok(error(format!("There is no view {view}."))),
+        let Some((_, action)) = VIEWS.iter().find(|(name, _)| view == *name) else {
+            return Ok(error(format!("There is no view {view}.")));
         };
-        brp::call("distill/action", json!({ "action": action }))?;
+        brp::call(method::ACTION, json!({ "action": action }))?;
         // The camera turns in the app's next frame.
         std::thread::sleep(Duration::from_millis(100));
     }
-    brp::call("distill/camera", arguments).map(text)
+    brp::call(method::CAMERA, arguments).map(text)
 }

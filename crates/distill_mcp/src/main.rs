@@ -1,7 +1,7 @@
 //! An MCP server for distill: it lets an MCP client, such as Claude Code or Claude Desktop,
 //! drive the running app. It holds no state and does nothing itself: each tool is one call
-//! to the app's control server (the `remote` feature, localhost:15702 or `BRP_PORT`), and
-//! what the app cannot do, no tool can.
+//! to the app's control server (the `remote` feature, localhost:15702 or `BRP_PORT`),
+//! described by `distill_protocol`'s types, and what the app cannot do, no tool can.
 //!
 //! MCP over stdio: one JSON-RPC message per line on stdin and stdout. Logs go to stderr.
 
@@ -28,7 +28,8 @@ Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at ea
 returning the new distance (negative inside). Its parameters are `override` declarations \
 with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value.
 
-Work in a loop: read `status`, change the pipeline with `command`, read `status` again for \
+Work in a loop: read `status`, change the object with a command tool (`add_step`, \
+`set_script`, `set_value`, `open`, `export_mesh` and the rest), read `status` again for \
 compile and step errors (scripts compile over the next frames), and look with \
 `screenshot`. The source mesh is on the left, the result on the right. Steps are counted \
 from 0.";

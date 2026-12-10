@@ -10,13 +10,17 @@ use distill_bevy::{
     Pipeline, PipelineStatus, PipelineStep, PreviewView, Scripts, SdfPipeline, SectionView,
     StepError,
 };
+use distill_protocol::SliceKind;
 
 use super::{
     Editor, OpenScript, highlight, step_name,
     toolbar::{draw_legends, draw_toolbar},
 };
 use crate::{
-    camera::marker::CameraMarkerPrimary, command::Command, keymap::Action, output::SnapshotType,
+    camera::marker::CameraMarkerPrimary,
+    command::{Command, RunCommand},
+    keymap::Action,
+    output::PickedSliceKind,
 };
 
 /// The script panel's starting width, in logical pixels.
@@ -56,8 +60,8 @@ pub(super) fn draw_panel(
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
-    mut commands: MessageWriter<Command>,
-    mut snapshot_type: ResMut<SnapshotType>,
+    mut commands: MessageWriter<RunCommand>,
+    mut slice_kind: ResMut<PickedSliceKind>,
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
 ) -> Result {
@@ -84,7 +88,7 @@ pub(super) fn draw_panel(
     }
     pipeline_window.show(&ctx, |ui| {
         file_buttons(ui, target.is_some(), &mut requests);
-        export_buttons(ui, target.is_some(), &mut snapshot_type, &mut requests);
+        export_buttons(ui, target.is_some(), &mut slice_kind, &mut requests);
         let Some((target, status)) = target else {
             ui.label("Import a mesh or open an object to begin.");
             return;
@@ -201,24 +205,24 @@ fn file_buttons(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Acti
 fn export_buttons(
     ui: &mut egui::Ui,
     open: bool,
-    snapshot_type: &mut ResMut<SnapshotType>,
+    slice_kind: &mut ResMut<PickedSliceKind>,
     requests: &mut MessageWriter<Action>,
 ) {
     ui.horizontal_wrapped(|ui| {
         action_button(ui, Action::ExportMesh, open, requests);
         action_button(ui, Action::ExportSlices, open, requests);
-        let mut picked = **snapshot_type;
+        let mut picked = slice_kind.0;
         egui::ComboBox::from_id_salt("slice type")
             .selected_text(picked.name())
             .show_ui(ui, |ui| {
-                for kind in SnapshotType::ALL {
+                for kind in SliceKind::ALL {
                     ui.selectable_value(&mut picked, kind, kind.name());
                 }
             })
             .response
             .on_hover_text("What the slices show");
-        if picked != **snapshot_type {
-            **snapshot_type = picked;
+        if picked != slice_kind.0 {
+            slice_kind.0 = picked;
         }
     });
     ui.separator();
@@ -457,7 +461,7 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: 
 
 /// Applies what was done in the window and the panel to the editor, and sends the edits
 /// to the pipeline.
-fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<Command>) {
+fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
     if let Some(step) = actions.select {
         editor.selected = step;
     }
@@ -465,7 +469,7 @@ fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<Com
         editor.placement = placement;
         editor.place_pipeline_window = placement != Placement::Floating;
     }
-    commands.write_batch(actions.commands);
+    commands.write_batch(actions.commands.into_iter().map(RunCommand));
 }
 
 /// Keeps the 3D view beside a docked editor, or on the whole window under a floating one.

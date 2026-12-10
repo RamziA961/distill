@@ -5,77 +5,47 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::SdfData;
+use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
-use serde::Deserialize;
 
-use super::{output_dir, read_back};
+use super::{PickedSliceKind, output_dir, read_back};
 use crate::command::{CommandError, Outcome};
 
-/// What the slices show, picked beside the button that writes them.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SnapshotType {
-    #[default]
-    Occupancy,
-    SignedDistance,
-    AbsoluteDistance,
-    MaximumSurfaceProjection,
-}
-
-impl SnapshotType {
-    pub const ALL: [Self; 4] = [
-        Self::Occupancy,
-        Self::SignedDistance,
-        Self::AbsoluteDistance,
-        Self::MaximumSurfaceProjection,
-    ];
-
-    /// The name the slice-type picker shows.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Occupancy => "Occupancy",
-            Self::SignedDistance => "Signed distance",
-            Self::AbsoluteDistance => "Absolute distance",
-            Self::MaximumSurfaceProjection => "Max surface projection",
-        }
-    }
-
-    /// The short name snapshot files carry.
-    fn file_tag(self) -> &'static str {
-        match self {
-            Self::Occupancy => "occ",
-            Self::SignedDistance => "sd",
-            Self::AbsoluteDistance => "ad",
-            Self::MaximumSurfaceProjection => "msp",
-        }
+/// The short name slice files carry for `kind`.
+fn file_tag(kind: SliceKind) -> &'static str {
+    match kind {
+        SliceKind::Occupancy => "occ",
+        SliceKind::SignedDistance => "sd",
+        SliceKind::AbsoluteDistance => "ad",
+        SliceKind::MaximumSurfaceProjection => "msp",
     }
 }
 
 struct SliceStack(Vec<DynamicImage>);
 
-/// Writes every computed SDF as PNG slices of `kind`, or the picked [`SnapshotType`], into
+/// Writes every computed SDF as PNG slices of `kind`, or the picked kind, into
 /// `dir` or a new folder in `temp/`.
 pub fn export_slices(
-    In((dir, kind)): In<(Option<PathBuf>, Option<SnapshotType>)>,
-    picked: Res<SnapshotType>,
+    In((dir, kind)): In<(Option<PathBuf>, Option<SliceKind>)>,
+    picked: Res<PickedSliceKind>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Outcome, CommandError> {
-    let kind = kind.unwrap_or(*picked);
+    let kind = kind.unwrap_or(picked.0);
     let read = read_back(&sdfs, &device, &queue)?;
     let dir = output_dir(dir, "snapshot")?;
     let mut files = Vec::new();
     for (entity, sdf, voxels) in read {
         let n = sdf.grid.resolution;
         let SliceStack(slices) = match kind {
-            SnapshotType::Occupancy => occupancy_visualization(&voxels, n),
-            SnapshotType::SignedDistance => signed_distance_visualization(&voxels, n),
-            SnapshotType::AbsoluteDistance => absolute_distance_visualization(&voxels, n),
-            SnapshotType::MaximumSurfaceProjection => max_surface_projection(&voxels, n),
+            SliceKind::Occupancy => occupancy_visualization(&voxels, n),
+            SliceKind::SignedDistance => signed_distance_visualization(&voxels, n),
+            SliceKind::AbsoluteDistance => absolute_distance_visualization(&voxels, n),
+            SliceKind::MaximumSurfaceProjection => max_surface_projection(&voxels, n),
         };
         for (i, slice) in slices.iter().enumerate() {
-            let path = dir.join(format!("{entity}_{}_{i:03}.png", kind.file_tag()));
+            let path = dir.join(format!("{entity}_{}_{i:03}.png", file_tag(kind)));
             slice.save(&path).map_err(|error| {
                 CommandError::new(format!("Cannot write {}: {error}", path.display()))
             })?;
