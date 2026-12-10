@@ -18,7 +18,10 @@ pub use status::{
     Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Status,
     StatusParams, StepStatus,
 };
-pub use view::{CameraParams, CameraState, Screenshot, ScreenshotParams};
+pub use view::{
+    Axis, CameraParams, CameraState, PreviewMode, RenderParams, Screenshot, ScreenshotParams,
+    SectionParams, SectionState, Subject, ViewParams, ViewState,
+};
 
 /// The control server's methods.
 pub mod method {
@@ -28,6 +31,12 @@ pub mod method {
     pub const COMMAND: &str = "distill/command";
     /// Writes the window to a PNG: [`crate::ScreenshotParams`] to [`crate::Screenshot`].
     pub const SCREENSHOT: &str = "distill/screenshot";
+    /// Renders the 3D scene alone from a camera of its own, framed on a subject:
+    /// [`crate::RenderParams`] to [`crate::Screenshot`].
+    pub const RENDER: &str = "distill/render";
+    /// How the preview draws the result, and its section: [`crate::ViewParams`] to
+    /// [`crate::ViewState`].
+    pub const VIEW: &str = "distill/view";
     /// Moves the orbit camera: [`crate::CameraParams`] to [`crate::CameraState`].
     pub const CAMERA: &str = "distill/camera";
     /// Takes a keymap action by name, as its key or button would; answers nothing.
@@ -36,6 +45,10 @@ pub mod method {
 
 /// The error code of a command the app could not carry out; its message says why.
 pub const COMMAND_FAILED: i16 = 1;
+
+/// The error code of a request the app cannot do as things stand, such as a render with no
+/// object open; its message says why.
+pub const REFUSED: i16 = 2;
 
 /// The JSON schema of `T` with every type it uses written out in place, for clients that
 /// take a schema whole.

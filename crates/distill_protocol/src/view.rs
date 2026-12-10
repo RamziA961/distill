@@ -1,4 +1,4 @@
-//! Looking at the app: the camera and screenshots.
+//! Looking at the app: the camera, renders, screenshots, and how the preview is drawn.
 
 use std::path::PathBuf;
 
@@ -44,4 +44,115 @@ pub struct ScreenshotParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Screenshot {
     pub path: PathBuf,
+}
+
+/// Renders `subject` alone, without the editor, the gizmos or the other model, into a PNG:
+/// from a camera of its own, turned as the app's camera is unless told otherwise, and
+/// framed on the subject. The preview's mode and section show as they are set. The app's
+/// own camera and window do not change.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderParams {
+    /// Where to write the PNG. By default `render.png` in a new folder in `temp/`.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// What to frame. By default the result.
+    #[serde(default)]
+    pub subject: Subject,
+    /// The turn around the vertical axis, in radians. By default the app's camera's.
+    #[serde(default)]
+    pub yaw: Option<f32>,
+    /// The tilt, in radians; negative looks down. By default the app's camera's.
+    #[serde(default)]
+    pub pitch: Option<f32>,
+    /// The image's width in pixels, at most 4096. By default 1024.
+    #[serde(default)]
+    pub width: Option<u32>,
+    /// The image's height in pixels, at most 4096. By default 768.
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// What a render frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Subject {
+    /// The pipeline's result, framed on the source mesh's bounds: steps that grow the
+    /// model past them can reach the edge.
+    #[default]
+    Result,
+    /// The source mesh.
+    Source,
+    /// Both, side by side.
+    Both,
+}
+
+/// Changes how the preview draws the result by whichever fields are given, and answers
+/// with how it is drawn. With none, it only answers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewParams {
+    #[serde(default)]
+    pub mode: Option<PreviewMode>,
+    /// A section through the result, to see inside it.
+    #[serde(default)]
+    pub section: Option<SectionParams>,
+}
+
+/// How the preview draws the result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewMode {
+    /// The surface, lit.
+    #[default]
+    Shaded,
+    /// Every ray through the grid coloured by how many samples of the field it took: blue
+    /// for few, through green, to red for many. Shows where the field is costly to draw.
+    StepCount,
+}
+
+/// Changes the section by whichever fields are given.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SectionParams {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub axis: Option<Axis>,
+    #[serde(default)]
+    pub flipped: Option<bool>,
+    /// Where the plane crosses the grid along its axis: 0 at the grid's low side, 1 at its
+    /// high side.
+    #[serde(default)]
+    pub position: Option<f32>,
+}
+
+/// An axis of the model's own space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Axis {
+    #[default]
+    X,
+    Y,
+    Z,
+}
+
+/// How the preview draws the result.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ViewState {
+    pub mode: PreviewMode,
+    pub section: SectionState,
+}
+
+/// A section: a plane square to an axis of the model's space that cuts the result, the
+/// side the axis points to cut away unless flipped. The plane shows the field where it
+/// crosses: opaque blue inside the solid, half see-through orange outside, with a line
+/// every 8 voxels of distance and a white line on the surface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SectionState {
+    pub enabled: bool,
+    pub axis: Axis,
+    pub flipped: bool,
+    /// Where the plane crosses the grid along its axis, from 0 to 1.
+    pub position: f32,
 }
