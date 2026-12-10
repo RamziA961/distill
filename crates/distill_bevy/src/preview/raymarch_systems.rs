@@ -2,7 +2,7 @@ use crate::{
     gpu_types::GpuSdfGrid,
     preview::{
         PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
-        SectionView, raymarch_material::GpuSection,
+        SectionView, THIN_WALL_DEFAULT_VOXELS, ThinWalls, raymarch_material::GpuSection,
     },
     sdf::SdfData,
 };
@@ -17,6 +17,7 @@ const BESIDE: f32 = 1.1;
 
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_raymarch_render_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -25,6 +26,7 @@ pub(super) fn spawn_raymarch_render_targets(
     existing_targets: Query<&RaymarchRenderTarget>,
     view: Res<PreviewView>,
     section: Res<SectionView>,
+    thin: Res<ThinWalls>,
 ) {
     for (entity, sdf) in sdfs.iter() {
         if !sdf.is_computed() {
@@ -67,6 +69,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     world_from_local,
                     view: view.shader_value(),
                     section: GpuSection::from(*section),
+                    thin_wall: thin.threshold.unwrap_or(0.0),
                 },
             })),
             transform,
@@ -114,19 +117,33 @@ pub(super) fn update_raymarch_textures(
     }
 }
 
-/// Shows every preview the way [`PreviewView`] and [`SectionView`] now say.
+/// Shows every preview the way [`PreviewView`], [`SectionView`] and [`ThinWalls`] now say.
 pub(super) fn update_raymarch_settings(
     view: Res<PreviewView>,
     section: Res<SectionView>,
+    thin: Res<ThinWalls>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     targets: Query<&MeshMaterial3d<RaymarchMaterial>, With<RaymarchRenderTarget>>,
 ) {
     let view = view.shader_value();
     let section = GpuSection::from(*section);
+    let thin_wall = thin.threshold.unwrap_or(0.0);
     for handle in targets.iter() {
         if let Some(mut material) = materials.get_mut(handle) {
             material.extension.view = view;
             material.extension.section = section;
+            material.extension.thin_wall = thin_wall;
         }
+    }
+}
+
+/// Sets the thin-wall threshold to [`THIN_WALL_DEFAULT_VOXELS`] voxels of a model that
+/// opens, as each model has its own units.
+pub(super) fn reset_thin_walls(
+    opened: Query<&SdfData, Added<SdfData>>,
+    mut thin: ResMut<ThinWalls>,
+) {
+    if let Some(sdf) = opened.iter().next() {
+        thin.threshold = Some(sdf.grid.voxel_size * THIN_WALL_DEFAULT_VOXELS);
     }
 }

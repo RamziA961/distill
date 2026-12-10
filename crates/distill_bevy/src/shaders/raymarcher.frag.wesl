@@ -2,8 +2,9 @@
 // covers the grid. Runs on the cuboid's back faces (front faces are culled), so it works
 // with the camera both outside and inside the cuboid, and writes the depth of the surface
 // it finds rather than of the cuboid. In the step-count view it draws every ray that
-// crosses the grid, hit or not, coloured by how many times it sampled the field. With the
-// section on, it marches only the part of each ray the section keeps.
+// crosses the grid, hit or not, coloured by how many times it sampled the field. In the
+// thin-wall view it colours the surface where the wall behind it is thin. With the section
+// on, it marches only the part of each ray the section keeps.
 //
 // This module only puts the pieces together: the field and its sampling are in
 // `raymarch::field`, the march in `raymarch::march`, the section's clip in
@@ -14,9 +15,9 @@ import distill::common_types::Box3;
 import distill::util_fns::ray_aabb_intersect;
 import distill_bevy::raymarch::{
     field::{grid, grid_side, sdf_normal},
-    march::{Trace, sphere_trace},
+    march::{Trace, sphere_trace, wall_thickness},
     section::clip_to_section,
-    views::step_count_color,
+    views::{step_count_color, thin_wall_color},
 };
 
 import bevy_pbr::{
@@ -33,12 +34,18 @@ var<uniform> local_from_world: mat4x4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var<uniform> world_from_local: mat4x4<f32>;
 
-// What to draw: VIEW_SHADED or VIEW_STEP_COUNT.
+// What to draw: VIEW_SHADED, VIEW_STEP_COUNT or VIEW_THIN_WALLS.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105)
 var<uniform> view_mode: u32;
 
 const VIEW_SHADED: u32 = 0u;
 const VIEW_STEP_COUNT: u32 = 1u;
+const VIEW_THIN_WALLS: u32 = 2u;
+
+// The thickness under which the thin-wall view marks a wall, in the grid's units; none is
+// marked at 0, before a model has set it.
+@group(constants::MATERIAL_BIND_GROUP) @binding(107)
+var<uniform> thin_wall: f32;
 
 struct Output {
     @location(0) color: vec4<f32>,
@@ -86,9 +93,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
     let p_world = (world_from_local * vec4<f32>(p_local, 1.0)).xyz;
     // Normals transform by the inverse transpose of world_from_local, which is the
     // transpose of local_from_world. With w = 0 the translation drops out.
-    let n_world = normalize((vec4<f32>(sdf_normal(p_local), 0.0) * local_from_world).xyz);
+    let n_local = sdf_normal(p_local);
+    let n_world = normalize((vec4<f32>(n_local, 0.0) * local_from_world).xyz);
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    if (view_mode == VIEW_THIN_WALLS && thin_wall > 0.0) {
+        let thickness = wall_thickness(p_local, n_local, thin_wall);
+        pbr_input.material.base_color =
+            thin_wall_color(thickness, thin_wall, pbr_input.material.base_color);
+    }
     pbr_input.world_position = vec4<f32>(p_world, 1.0);
     pbr_input.world_normal = n_world;
     pbr_input.N = n_world;

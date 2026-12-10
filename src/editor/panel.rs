@@ -8,7 +8,7 @@ use bevy_egui::{
 };
 use distill_bevy::{
     Pipeline, PipelineStatus, PipelineStep, PreviewView, Scripts, SdfPipeline, SectionView,
-    StepError,
+    StepError, ThinWalls,
 };
 use distill_protocol::SliceKind;
 
@@ -62,7 +62,7 @@ pub(super) fn draw_panel(
     mut requests: MessageWriter<Action>,
     mut commands: MessageWriter<RunCommand>,
     mut slice_kind: ResMut<PickedSliceKind>,
-    mut view: ResMut<PreviewView>,
+    (mut view, mut thin): (ResMut<PreviewView>, ResMut<ThinWalls>),
     mut section: ResMut<SectionView>,
     mut measure: ResMut<super::measure::Measure>,
     totals: Res<super::measure::ModelTotals>,
@@ -181,11 +181,12 @@ pub(super) fn draw_panel(
         &ctx,
         view_rect,
         &mut view,
+        &mut thin,
         &mut section,
         &mut measure,
         &mut requests,
     );
-    draw_legends(&ctx, view_rect, *view, &section, &totals);
+    draw_legends(&ctx, view_rect, *view, &section, &thin, &totals);
 
     apply(&mut editor, actions, &mut commands);
     fit_camera(&mut camera, &window, covered);

@@ -79,21 +79,24 @@ running. The script panel docks on either side of the 3D view or floats over it.
 
 The toolbar at the top of the 3D view holds the tools for inspecting the result:
 
-- **View mode** (☀): the shaded surface, or a step-count view (🔥) colouring each ray by
-  how many times it sampled the field, to see where drawing is costly.
+- **View mode** (☀): the shaded surface; a thin-wall view (⚠) marking walls thinner than
+  the thickness set beside it, such as a printer's thinnest wall, red where thinnest; or a
+  step-count view (🔥) colouring each ray by how many times it sampled the field, to see
+  where drawing is costly.
 - **Section** (✂): cuts the model with a plane to show inside it, such as a hollow's wall.
   The buttons set it square to X, Y or Z, flip which side is cut away and move it. In the
-  3D view, drag its arrow to move it and its rings to tilt it.
+  3D view, drag its arrow to move it and its rings to tilt it. A rectangle on the plane
+  marks the solid it cuts, and the key gives its size.
 - **Ruler** (📏): click two points on the surface for the distance between them and its X,
   Y and Z parts. Hovering shows the coordinates of the point under the cursor; drag an end
-  to move it.
+  to move it. Hold Shift to keep the line along X, Y or Z.
 - **Thickness** (|↔|): hover the surface to see the wall there and the gaps either side of
   it, along the surface's normal; click to keep it, read again as the model changes. On a
   section's cut face it measures across the wall the cut shows.
 - **Camera** (🎥): front, side and top views, and framing the model.
 
-The key below the 3D view shows the model's size and volume, and explains the view mode and
-section colours when they are on.
+The key below the 3D view shows the model's size and volume, the size of the solid the
+section cuts, and the colours of the view mode and section when they are on.
 
 ### Exporting
 

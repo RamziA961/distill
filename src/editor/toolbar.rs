@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use distill_bevy::{
     PreviewView, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR,
-    STEP_COUNT_SCALE, SectionAxis, SectionView,
+    STEP_COUNT_SCALE, SectionAxis, SectionView, ThinWalls,
 };
 
 /// Space between the toolbar and the top of the 3D view, in logical pixels.
@@ -26,9 +26,10 @@ const ICON_FAMILY: &str = "icons";
 const CAMERA_ICON: &str = "🎥";
 
 /// The view modes: each one's icon in the dropdown, and its name, shown as a tooltip.
-const VIEWS: [(PreviewView, &str, &str); 2] = [
+const VIEWS: [(PreviewView, &str, &str); 3] = [
     (PreviewView::Shaded, "☀", "Shaded"),
     (PreviewView::StepCount, "🔥", "Step count"),
+    (PreviewView::ThinWalls, "⚠", "Thin walls"),
 ];
 
 /// The axes the section can be square to, with their labels.
@@ -53,11 +54,13 @@ pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
     preview: &mut ResMut<PreviewView>,
+    thin: &mut ResMut<ThinWalls>,
     section: &mut ResMut<SectionView>,
     measure: &mut ResMut<Measure>,
     requests: &mut MessageWriter<Action>,
 ) {
     let mut chosen = **preview;
+    let mut threshold = thin.threshold;
     let mut cut = **section;
     let mut tool = measure.0;
     egui::Area::new(egui::Id::new("toolbar"))
@@ -79,6 +82,11 @@ pub(super) fn draw_toolbar(
                         })
                         .response
                         .on_hover_text("View mode");
+                    if chosen == PreviewView::ThinWalls
+                        && let Some(threshold) = threshold.as_mut()
+                    {
+                        thin_wall_threshold(ui, threshold);
+                    }
                     ui.separator();
                     section_controls(ui, &mut cut);
                     ui.separator();
@@ -105,6 +113,22 @@ pub(super) fn draw_toolbar(
     if tool != measure.0 {
         measure.0 = tool;
     }
+    if threshold != thin.threshold {
+        thin.threshold = threshold;
+    }
+}
+
+/// The thickness under which the thin-wall view marks a wall, in model units: dragged by a
+/// hundredth of itself a pixel, as models come in any units.
+fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
+    let speed = *threshold * 0.01;
+    ui.add(
+        egui::DragValue::new(threshold)
+            .speed(speed)
+            .range(1e-6..=f32::MAX)
+            .max_decimals(4),
+    )
+    .on_hover_text("Mark walls thinner than this, in model units");
 }
 
 /// Turns the section on and off and, while it is on, picks its axis, which side is cut
@@ -246,10 +270,14 @@ pub(super) fn draw_legends(
     view: egui::Rect,
     preview: PreviewView,
     section: &SectionView,
+    thin: &ThinWalls,
     totals: &ModelTotals,
 ) {
     let step_count = preview == PreviewView::StepCount;
-    if !step_count && !section.enabled && totals.totals.is_none() {
+    let thin_walls = (preview == PreviewView::ThinWalls)
+        .then_some(thin.threshold)
+        .flatten();
+    if !step_count && thin_walls.is_none() && !section.enabled && totals.totals.is_none() {
         return;
     }
     egui::Area::new(egui::Id::new("legends"))
@@ -260,6 +288,9 @@ pub(super) fn draw_legends(
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 if step_count {
                     step_count_legend(ui);
+                }
+                if let Some(threshold) = thin_walls {
+                    thin_walls_legend(ui, threshold);
                 }
                 if section.enabled {
                     section_legend(ui);
@@ -346,6 +377,26 @@ fn step_count_legend(ui: &mut egui::Ui) {
             ui.painter().rect_filled(slice, 0.0, ramp(h));
         }
         ui.small(format!("{STEP_COUNT_SCALE}+ samples"));
+    });
+}
+
+/// The thin-wall ramp, from red for the thinnest to yellow near the threshold.
+fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
+    ui.horizontal(|ui| {
+        ui.small("0");
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
+        let steps = 24;
+        for i in 0..steps {
+            let h = (i as f32 + 0.5) / steps as f32;
+            let left = rect.left() + rect.width() * i as f32 / steps as f32;
+            let slice = egui::Rect::from_min_max(
+                egui::pos2(left, rect.top()),
+                egui::pos2(left + rect.width() / steps as f32 + 0.5, rect.bottom()),
+            );
+            ui.painter()
+                .rect_filled(slice, 0.0, egui::Rgba::from_rgb(1.0, 0.85 * h, 0.0));
+        }
+        ui.small(format!("{}: walls thinner are marked", number(threshold)));
     });
 }
 

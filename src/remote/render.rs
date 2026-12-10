@@ -13,6 +13,7 @@ use bevy::{
 };
 use distill_bevy::{
     PreviewView, RaymarchRenderTarget, SdfPipeline, SectionAxis, SectionPlane, SectionView,
+    ThinWalls,
 };
 use distill_protocol::{
     Axis, PreviewMode, RenderParams, Screenshot, SectionParams, SectionState, Subject, ViewParams,
@@ -200,15 +201,26 @@ pub(super) fn view(
     In(params): In<Option<Value>>,
     mut mode: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
+    mut thin: ResMut<ThinWalls>,
 ) -> BrpResult {
     let ViewParams {
         mode: new_mode,
         section: new_section,
+        thin_wall,
     } = parse(params)?;
+    if let Some(threshold) = thin_wall {
+        if !(threshold.is_finite() && threshold > 0.0) {
+            return Err(invalid(
+                "A thin wall's thickness is more than zero, in model units.".into(),
+            ));
+        }
+        thin.threshold = Some(threshold);
+    }
     if let Some(new_mode) = new_mode {
         let new_mode = match new_mode {
             PreviewMode::Shaded => PreviewView::Shaded,
             PreviewMode::StepCount => PreviewView::StepCount,
+            PreviewMode::ThinWalls => PreviewView::ThinWalls,
         };
         if *mode != new_mode {
             *mode = new_mode;
@@ -256,6 +268,7 @@ pub(super) fn view(
         mode: match *mode {
             PreviewView::Shaded => PreviewMode::Shaded,
             PreviewView::StepCount => PreviewMode::StepCount,
+            PreviewView::ThinWalls => PreviewMode::ThinWalls,
         },
         section: SectionState {
             enabled: section.enabled,
@@ -268,5 +281,6 @@ pub(super) fn view(
             flipped: section.flipped,
             position: section.position,
         },
+        thin_wall: thin.threshold,
     })
 }

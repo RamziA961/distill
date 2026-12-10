@@ -1,5 +1,5 @@
 // Sphere tracing the field along a ray: where it first crosses the surface, and how many
-// samples of the field it took to find out.
+// samples of the field it took to find out; and how thick a wall is from its surface.
 
 import distill_bevy::raymarch::field::{grid, sdf};
 
@@ -84,4 +84,28 @@ fn zero_crossing(
         }
     }
     return lo + (hi - lo) * d_lo / (d_lo - d_hi);
+}
+
+// Steps of the walk into a wall that `wall_thickness` takes at most.
+const WALL_STEPS: u32 = 64u;
+
+// How far the solid reaches from `p`, on its surface, straight in along `-normal`, to within
+// a quarter of a voxel: `limit` if it reaches that far. Inside the solid the field is at
+// most the distance to the surface, so each step goes most of it, and at least a quarter of
+// a voxel.
+fn wall_thickness(p: vec3<f32>, normal: vec3<f32>, limit: f32) -> f32 {
+    let min_step = grid.voxel_size * MIN_STEP_VOXELS;
+    var t = min_step;
+    for (var i = 0u; i < WALL_STEPS; i++) {
+        if (t >= limit) {
+            return limit;
+        }
+        let d = sdf(p - normal * t);
+        if (d >= 0.0) {
+            // Out of the far side.
+            return t;
+        }
+        t += max(-d * STEP_SCALE, min_step);
+    }
+    return limit;
 }

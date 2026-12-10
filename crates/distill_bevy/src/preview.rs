@@ -11,7 +11,8 @@ mod section_plane;
 pub use raymarch::RaymarchRenderTarget;
 pub use raymarch_material::{
     PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR,
-    SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView,
+    SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView, THIN_WALL_DEFAULT_VOXELS,
+    ThinWalls,
 };
 pub use section_plane::{SectionPlane, SectionPlaneMaterial};
 
@@ -31,6 +32,7 @@ impl Plugin for PreviewPlugin {
             MaterialPlugin::<SectionPlaneMaterial>::default(),
         ))
         .init_resource::<PreviewView>()
+        .init_resource::<ThinWalls>()
         .init_resource::<SectionView>();
 
         app.add_systems(
@@ -45,9 +47,10 @@ impl Plugin for PreviewPlugin {
                     .chain(),
                 raymarch_systems::update_raymarch_textures,
                 section_plane::update_section_plane_textures,
+                raymarch_systems::reset_thin_walls,
                 raymarch_systems::update_raymarch_settings.run_if(
-                    |view: Res<PreviewView>, section: Res<SectionView>| {
-                        view.is_changed() || section.is_changed()
+                    |view: Res<PreviewView>, section: Res<SectionView>, thin: Res<ThinWalls>| {
+                        view.is_changed() || section.is_changed() || thin.is_changed()
                     },
                 ),
                 section_plane::update_section_planes.run_if(resource_changed::<SectionView>),

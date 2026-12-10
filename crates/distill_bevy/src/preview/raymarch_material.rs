@@ -37,6 +37,11 @@ pub struct RaymarchMaterialExtension {
     /// The section plane, from [`SectionView`].
     #[uniform(106)]
     pub section: GpuSection,
+
+    /// The thickness under which the thin-wall view marks a wall, from [`ThinWalls`], in
+    /// the grid's units.
+    #[uniform(107)]
+    pub thin_wall: f32,
 }
 
 /// What the raymarched preview shows. One setting for every preview.
@@ -48,7 +53,23 @@ pub enum PreviewView {
     /// Every ray through the grid, coloured by how many times it sampled the field: blue for
     /// none, through green, to red at [`STEP_COUNT_SCALE`] or more. Misses are drawn too.
     StepCount,
+    /// The surface, lit, with walls thinner than [`ThinWalls::threshold`] marked: red where
+    /// thinnest, through orange to yellow near the threshold. A wall's thickness is how far
+    /// it reaches straight in from the surface, along the surface's normal.
+    ThinWalls,
 }
+
+/// The thickness under which [`PreviewView::ThinWalls`] marks a wall, in model units: a
+/// printer's thinnest wall. It is set to [`THIN_WALL_DEFAULT_VOXELS`] voxels when a model
+/// opens, as models come in any units.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThinWalls {
+    /// `None` until a model has opened.
+    pub threshold: Option<f32>,
+}
+
+/// The thin-wall threshold a model opens with, in its grid's voxels.
+pub const THIN_WALL_DEFAULT_VOXELS: f32 = 4.0;
 
 /// Samples of the field at which the step-count view is fully red.
 pub const STEP_COUNT_SCALE: u32 = 128;
@@ -182,6 +203,7 @@ impl PreviewView {
         match self {
             Self::Shaded => 0,
             Self::StepCount => 1,
+            Self::ThinWalls => 2,
         }
     }
 }
