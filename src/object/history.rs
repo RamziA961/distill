@@ -339,9 +339,14 @@ pub struct Steps<'w> {
 }
 
 impl Steps<'_> {
-    /// Notes the open object's steps as `by`'s, if they have loaded.
+    /// Notes the open object's steps as `by`'s, if they have loaded: its pipeline and every
+    /// script. A pipeline not there is not one with no steps.
     fn note(&mut self, by: Actor) {
-        let Some(object) = self.object.as_deref() else {
+        let Some(object) = self
+            .object
+            .as_deref()
+            .filter(|object| self.pipelines.contains(&object.pipeline))
+        else {
             return;
         };
         let Ok(steps) = object.steps(&self.pipelines, &self.sources) else {
@@ -379,16 +384,17 @@ pub fn move_history(
         .as_deref()
         .map(|object| (object.pipeline.clone(), object.model))
         .ok_or_else(|| CommandError::new("No object is open."))?;
+    // Before moving through the history, which must not move without the steps.
+    if steps.pipelines.get(&pipeline).is_none() {
+        return Err(CommandError::new("The pipeline has not loaded yet."));
+    }
     let (change, restored) = steps.history.step(to).ok_or_else(|| {
         CommandError::new(match to {
             Move::Undo => "There is nothing to undo.",
             Move::Redo => "There is nothing to redo.",
         })
     })?;
-    let mut pipeline = steps
-        .pipelines
-        .get_mut(&pipeline)
-        .ok_or_else(|| CommandError::new("The pipeline has not loaded yet."))?;
+    let mut pipeline = steps.pipelines.get_mut(&pipeline).expect("found above");
     restore(&restored, &mut pipeline, &mut steps.sources);
     if let Ok(mut target) = targets.get_mut(model)
         && target.preview.is_some_and(|step| step >= restored.len())
@@ -592,6 +598,22 @@ mod tests {
                 ("Set amount on grow to 0.5", Actor::Agent)
             ]
         );
+    }
+
+    #[test]
+    fn undo_without_the_pipeline_leaves_the_history_where_it_was() {
+        let (mut world, pipeline) = world_with_object();
+        let command = crate::command::Command::RemoveStep { step: 2 };
+        crate::command::run_by(&mut world, command, Actor::You).unwrap();
+        world.resource_mut::<Assets<Pipeline>>().remove(&pipeline);
+
+        let result = world
+            .run_system_cached_with(move_history, Move::Undo)
+            .unwrap();
+        assert!(result.is_err());
+        let history = world.resource::<History>();
+        assert_eq!(history.to_undo().unwrap().change, "Removed hollow");
+        assert!(history.to_redo().is_none());
     }
 
     #[test]
