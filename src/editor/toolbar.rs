@@ -276,6 +276,10 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
     let Some(found) = totals.totals else {
         return;
     };
+    let pair = |size: Vec2| {
+        let places = decimals(size.max_element());
+        format!("{:.places$} × {:.places$}", size.x, size.y)
+    };
     let value = |text: String| {
         let text = egui::RichText::new(text);
         if totals.updating { text.weak() } else { text }
@@ -299,6 +303,11 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
             ui.weak("Volume");
             ui.label(value(number(found.volume)));
             ui.end_row();
+            if let Some(section) = totals.section {
+                ui.weak("Section");
+                ui.label(pair(section));
+                ui.end_row();
+            }
         });
 }
 
