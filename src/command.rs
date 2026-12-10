@@ -14,7 +14,10 @@ use bevy::{
 };
 pub use distill_protocol::{Command, Outcome};
 
-use crate::{object, output};
+use crate::{
+    object::{self, Actor, Move},
+    output,
+};
 
 pub struct CommandPlugin;
 
@@ -45,8 +48,22 @@ impl CommandError {
 #[derive(Message, Clone, Debug)]
 pub struct CommandFailed(pub CommandError);
 
-/// Carries out `command`.
+/// Carries out `command`, sent from the app, and notes any change it made to the steps as
+/// the user's.
 pub fn run(world: &mut World, command: Command) -> Result<Outcome, CommandError> {
+    run_by(world, command, Actor::You)
+}
+
+/// Carries out `command` for `by`, and notes any change it made to the steps as theirs.
+pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome, CommandError> {
+    let outcome = carry_out(world, command);
+    if let Err(error) = world.run_system_cached_with(object::note_command, by) {
+        error!("The change could not be noted: {error}");
+    }
+    outcome
+}
+
+fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandError> {
     // Each kind of command is a system of its own, given what the command says.
     fn ran<I: SystemInput>(
         result: Result<
@@ -72,6 +89,8 @@ pub fn run(world: &mut World, command: Command) -> Result<Outcome, CommandError>
         | Command::SetScript { .. }
         | Command::SetValue { .. }
         | Command::Preview { .. } => ran(world.run_system_cached_with(object::edit_steps, command)),
+        Command::Undo => ran(world.run_system_cached_with(object::move_history, Move::Undo)),
+        Command::Redo => ran(world.run_system_cached_with(object::move_history, Move::Redo)),
     }
 }
 

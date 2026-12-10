@@ -45,7 +45,7 @@ use crate::{
     camera::{marker::CameraMarkerPrimary, orbit::OrbitCamera},
     command::{self, Command},
     keymap::Action,
-    object::OpenObject,
+    object::{Actor, History, OpenObject},
     output::new_output_dir,
 };
 
@@ -134,7 +134,7 @@ fn save_png(image: &Image, path: &Path) -> Result<(), Box<dyn std::error::Error>
 
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let command: Command = parse(params)?;
-    let outcome = command::run(world, command).map_err(|error| BrpError {
+    let outcome = command::run_by(world, command, Actor::Agent).map_err(|error| BrpError {
         code: COMMAND_FAILED,
         message: error.to_string(),
         data: None,
@@ -193,7 +193,7 @@ type Model = (
 
 fn status(
     In(params): In<Option<Value>>,
-    object: Option<Res<OpenObject>>,
+    (object, history): (Option<Res<OpenObject>>, Res<History>),
     targets: Query<Model>,
     pipelines: Res<Assets<Pipeline>>,
     sources: Res<Assets<ScriptSource>>,
@@ -207,6 +207,8 @@ fn status(
         name: object.name().to_string(),
         path: object.path().map(Path::to_path_buf),
         unsaved: object.unsaved(&pipelines, &sources),
+        undo: history.to_undo().map(|entry| entry.change.clone()),
+        redo: history.to_redo().map(|entry| entry.change.clone()),
     });
     let target = targets.iter().next();
     let model = target.and_then(|(_, _, aabb, sdf)| {

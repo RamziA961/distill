@@ -68,6 +68,11 @@ Positions in a script are absolute model coordinates. Write them as parameters w
 derivation in a comment (`// just above the lowest point: bounds.min.y + 0.004`), so a
 later change of mind is a `set_value`.
 
+To try something you may not keep, make the change and look; if it does not work out,
+`undo` takes it back, one change at a time, the user's as well as yours, so stop at what
+you did: `status` names the change `undo` would take back next. Quick changes to one value
+or script count as one.
+
 ## Order, and keeping distances true
 
 Several functions need `d` to be a true distance (its value is the real distance to the

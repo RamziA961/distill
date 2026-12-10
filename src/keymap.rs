@@ -5,7 +5,8 @@
 //! Keys come in two kinds, so that typing in the editor never takes an action:
 //!
 //! - App actions hold Ctrl (⌘ on a Mac) and go through egui's shortcuts, which a text field
-//!   leaves alone.
+//!   leaves alone. Undo and redo act only while no text field has the keyboard, as a text
+//!   field undoes its own typing with the same keys.
 //! - View keys are single keys. They act only while the pointer is over the 3D view and no
 //!   text field has the keyboard. They are read from Bevy's keys, as egui does not tell the
 //!   numpad from the number row.
@@ -31,6 +32,10 @@ pub enum Action {
     ImportMesh,
     Save,
     SaveAs,
+    /// Takes back the last change to the steps.
+    Undo,
+    /// Puts back the last change undone.
+    Redo,
     /// Meshes every computed SDF and writes OBJ and STL files.
     ExportMesh,
     /// Writes every computed SDF as a stack of PNG slices.
@@ -56,7 +61,7 @@ pub enum Keys {
 }
 
 /// Each action, its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 11] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 13] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
@@ -67,6 +72,8 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 11] = {
         (Action::ImportMesh, "Import mesh…", None),
         (Action::Save, "Save", app(CTRL, Key::S)),
         (Action::SaveAs, "Save as…", app(CTRL_SHIFT, Key::S)),
+        (Action::Undo, "Undo", app(CTRL, Key::Z)),
+        (Action::Redo, "Redo", app(CTRL_SHIFT, Key::Z)),
         (Action::ExportMesh, "Export mesh", app(CTRL, Key::E)),
         (
             Action::ExportSlices,
@@ -184,8 +191,12 @@ impl Plugin for KeymapPlugin {
 fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> Result {
     let ctx = contexts.ctx_mut()?;
     let shortcuts = app_shortcuts();
+    let typing = ctx.egui_wants_keyboard_input();
     ctx.input_mut(|input| {
         for (action, shortcut) in &shortcuts {
+            if typing && matches!(action, Action::Undo | Action::Redo) {
+                continue;
+            }
             if input.consume_shortcut(shortcut) {
                 actions.write(*action);
             }
@@ -244,6 +255,14 @@ fn file_actions(
                     dir: None,
                     kind: None,
                 }));
+                continue;
+            }
+            Action::Undo => {
+                commands.write(RunCommand(Command::Undo));
+                continue;
+            }
+            Action::Redo => {
+                commands.write(RunCommand(Command::Redo));
                 continue;
             }
             _ => continue,
