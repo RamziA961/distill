@@ -17,8 +17,8 @@ use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryE
 use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
 mod highlight;
+mod measure;
 mod panel;
-mod ruler;
 mod section_gizmo;
 mod toolbar;
 
@@ -33,7 +33,7 @@ impl Plugin for EditorPlugin {
         app.add_plugins((
             EguiPlugin::default(),
             section_gizmo::SectionGizmoPlugin,
-            ruler::RulerPlugin,
+            measure::MeasurePlugin,
         ))
         // Input is not taken from the rest of the app while the editor wants it: the
         // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
@@ -48,12 +48,7 @@ impl Plugin for EditorPlugin {
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
         .add_systems(
             EguiPrimaryContextPass,
-            (
-                toolbar::add_icon_font,
-                panel::draw_panel,
-                ruler::draw_labels,
-            )
-                .chain(),
+            (toolbar::add_icon_font, panel::draw_panel).chain(),
         );
     }
 }

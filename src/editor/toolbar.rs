@@ -2,7 +2,7 @@
 //! preview is shown, the section through it, the camera's views, and the list of controls. The legends of what is shown are in a
 //! key centred at the bottom of the 3D view, so the toolbar keeps its width as views change.
 
-use super::ruler::Ruler;
+use super::measure::{Measure, Tool};
 use crate::keymap::Action;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -54,12 +54,12 @@ pub(super) fn draw_toolbar(
     view: egui::Rect,
     preview: &mut ResMut<PreviewView>,
     section: &mut ResMut<SectionView>,
-    ruler: &mut ResMut<Ruler>,
+    measure: &mut ResMut<Measure>,
     requests: &mut MessageWriter<Action>,
 ) {
     let mut chosen = **preview;
     let mut cut = **section;
-    let mut measuring = ruler.enabled;
+    let mut tool = measure.0;
     egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
@@ -82,8 +82,7 @@ pub(super) fn draw_toolbar(
                     ui.separator();
                     section_controls(ui, &mut cut);
                     ui.separator();
-                    ui.toggle_value(&mut measuring, egui::RichText::new("📏").size(ICON_SIZE))
-                        .on_hover_text("Ruler: click two points on the model");
+                    measure_tools(ui, &mut tool);
                     ui.separator();
                     camera_menu(ui, requests);
                     if ui
@@ -103,8 +102,8 @@ pub(super) fn draw_toolbar(
     if cut != **section {
         **section = cut;
     }
-    if measuring != ruler.enabled {
-        ruler.enabled = measuring;
+    if tool != measure.0 {
+        measure.0 = tool;
     }
 }
 
@@ -132,6 +131,66 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
         .on_hover_text("Cut away the other side");
     ui.add(egui::Slider::new(&mut section.position, 0.0..=1.0).show_value(false))
         .on_hover_text("Where the section crosses the grid");
+}
+
+/// Turns the measuring tools on and off, one at a time.
+fn measure_tools(ui: &mut egui::Ui, tool: &mut Option<Tool>) {
+    let current = *tool;
+    let ruler = ui
+        .selectable_label(
+            current == Some(Tool::Ruler),
+            egui::RichText::new("📏").size(ICON_SIZE),
+        )
+        .on_hover_text("Ruler: click two points on the model");
+    let gauge = gauge_button(ui, current == Some(Tool::Gauge)).on_hover_text(
+        "Thickness: the wall under the cursor and the gaps either side; click to keep it",
+    );
+    for (which, response) in [(Tool::Ruler, ruler), (Tool::Gauge, gauge)] {
+        if response.clicked() {
+            *tool = (current != Some(which)).then_some(which);
+        }
+    }
+}
+
+/// A button showing a thickness gauge, two walls with an arrow between them, which no
+/// bundled font has. It is the size of the toolbar's other icons: an icon drawn
+/// transparent sizes it.
+fn gauge_button(ui: &mut egui::Ui, selected: bool) -> egui::Response {
+    let response = ui.selectable_label(
+        selected,
+        egui::RichText::new("📏")
+            .size(ICON_SIZE)
+            .color(egui::Color32::TRANSPARENT),
+    );
+    let color = ui
+        .style()
+        .interact_selectable(&response, selected)
+        .fg_stroke
+        .color;
+    let stroke = egui::Stroke::new(1.5, color);
+    let icon = egui::Rect::from_center_size(
+        response.rect.center(),
+        egui::vec2(ICON_SIZE * 0.85, ICON_SIZE * 0.7),
+    );
+    let painter = ui.painter();
+    // The walls.
+    for x in [icon.left(), icon.right()] {
+        painter.line_segment(
+            [egui::pos2(x, icon.top()), egui::pos2(x, icon.bottom())],
+            stroke,
+        );
+    }
+    // The arrow between them, its heads touching the walls.
+    let (left, right) = (icon.left() + 2.5, icon.right() - 2.5);
+    let y = icon.center().y;
+    let head = ICON_SIZE * 0.18;
+    painter.line_segment([egui::pos2(left, y), egui::pos2(right, y)], stroke);
+    for (tip, back) in [(left, left + head), (right, right - head)] {
+        for side in [-head, head] {
+            painter.line_segment([egui::pos2(tip, y), egui::pos2(back, y + side)], stroke);
+        }
+    }
+    response
 }
 
 /// Adds [`ICON_FAMILY`] to the editor's fonts. They take effect from egui's next frame.

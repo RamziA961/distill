@@ -64,7 +64,7 @@ pub(super) fn draw_panel(
     mut slice_kind: ResMut<PickedSliceKind>,
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
-    mut ruler: ResMut<super::ruler::Ruler>,
+    mut measure: ResMut<super::measure::Measure>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let target = targets.iter().next();
@@ -181,7 +181,7 @@ pub(super) fn draw_panel(
         view_rect,
         &mut view,
         &mut section,
-        &mut ruler,
+        &mut measure,
         &mut requests,
     );
     draw_legends(&ctx, view_rect, *view, &section);
