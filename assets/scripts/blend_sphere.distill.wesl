@@ -1,4 +1,8 @@
 // Blends a sphere into the shape, rounding the seam where they meet.
+//
+// The centre is in model units, the mesh's own: place it from the model's bounds. The same
+// pattern adds any shape from `distill::sdf`: move the point by the shape's centre, then
+// combine the shape's distance with `d`.
 
 import distill::sdf::{sphere, op_smooth_union};
 

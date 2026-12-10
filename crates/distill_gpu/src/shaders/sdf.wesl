@@ -1,5 +1,5 @@
-// Signed distance primitives and ways to combine fields. Primitives are centred on the
-// origin; move them by passing `p - center`. Formulas from Inigo Quilez.
+// Shapes, ways to combine fields, and ways to hollow and cut them. Shapes are centred on
+// the origin; move them by passing `p - center`. Formulas from Inigo Quilez.
 
 /// A sphere of radius `r`.
 fn sphere(p: vec3<f32>, r: f32) -> f32 {
@@ -16,6 +16,21 @@ fn box(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
 fn torus(p: vec3<f32>, radii: vec2<f32>) -> f32 {
     let q = vec2<f32>(length(p.xz) - radii.x, p.y);
     return length(q) - radii.y;
+}
+
+/// The half-space below a plane: negative where `dot(p, normal) < offset`, so `normal`, a
+/// unit vector, points out of it. To cut a shape flat at height `h` on y, removing what is
+/// below: `op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), h))`.
+fn plane(p: vec3<f32>, normal: vec3<f32>, offset: f32) -> f32 {
+    return dot(p, normal) - offset;
+}
+
+/// The shape `d` hollowed: a wall `thickness` model units thick just inside its surface,
+/// so its outside stays where it was. Exact only while `d` is a true distance; a wall
+/// thinner than a few voxels breaks up. `return shell(d, 0.2);`. Cut a shape before
+/// hollowing it to give the cut face a wall; cut after, and the cut is left open.
+fn shell(d: f32, thickness: f32) -> f32 {
+    return max(d, -d - thickness);
 }
 
 /// Inside either.

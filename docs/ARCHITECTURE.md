@@ -33,7 +33,8 @@ Bevy 0.20. A Cargo workspace of six crates:
   file dialogs save through the same function. With the `remote` feature, a control server
   (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, renders,
   the preview's view, actions, the camera and status, reading and answering with
-  `distill_protocol`'s types. A render draws the result, the source or both from a camera
+  `distill_protocol`'s types. `distill/library` serves the script modules' references,
+  made from `distill_gpu`'s own sources. A render draws the result, the source or both from a camera
   of its own into an image, framed on them; the source and the result are each drawn on a
   render layer of their own as well as the default one, so it sees only its subject. The status
   holds the model's bounds and the grid in model units, each step's parameters with their
@@ -59,7 +60,8 @@ Bevy 0.20. A Cargo workspace of six crates:
   back as images. Its tool schemas are `distill_protocol`'s, so they cannot drift from
   what the app reads. A command that changes the object answers once the pipeline has
   settled, with the status beside its outcome; exports and renders wait for it first. It
-  polls the status for that, as the control server answers each call at once.
+  polls the status for that, as the control server answers each call at once. The
+  library's modules are its resources, at `distill://library/<module>`, read from the app.
   `.mcp.json` registers it.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
@@ -68,6 +70,10 @@ Bevy 0.20. A Cargo workspace of six crates:
   `distill_core`. Its script runner compiles a user script, a WESL `fn sdf(p, d) -> f32`,
   and runs it once per voxel from one SDF texture into another; the script's `override`
   declarations are its parameters, set by name. Example scripts are in `assets/scripts`.
+  `SCRIPT_MODULES` names the modules meant for scripts, and `reference` makes what a
+  script author reads of one: its opening comment and each item documented with `///`,
+  docs and signature, without bodies. `///` marks what a script may use; the host's
+  bindings and helpers carry plain comments.
 
 `distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, into the
 `VoxelizedSdf`'s texture. Work done for entities in the render world goes through one
@@ -274,7 +280,7 @@ flowchart LR
     protocol -.->|"types and schemas"| mcp
     skill["distill skill<br/>technique and judgement"] -.->|"guides the model using"| mcp
     run["command::run<br/>Command in, Outcome or CommandError out<br/>undo history and command log"] --> object["Open object<br/>mesh, pipeline, exports"]
-    server -->|"library, examples"| mcp
+    server -->|"library"| mcp
 ```
 
 - Everything done to the object is a `Command` carried out by `command::run`. A new
@@ -285,8 +291,11 @@ flowchart LR
 - Facts a model needs are never copied by hand into the MCP server or the skill. What the
   app can be asked and what it answers are `distill_protocol`'s types, which the app and
   the MCP server both compile, so the tool schemas come from them. What changes as the app
-  runs, or lives in files (the script library's signatures, example scripts, the object's
-  sizes and steps), is served by the app from its source.
+  runs, or lives in files (the script library's signatures and docs, the object's sizes
+  and steps), is served by the app from its source.
+- A model reuses rather than copies: what scripts share is a library function, documented
+  with how to call it, and a script imports it. A change to a library function changes
+  every object that uses it, so functions are added freely and changed with care.
 
 ### Crates
 
@@ -346,3 +355,4 @@ tested on CPU in CI.
 | 2026-12-10 | `PipelineStatus::is_settled` says whether the SDF is what the pipeline now asks for: the mesh voxelized, every enabled step's script compiled as it stands (or failed to), and the last run asked for done. The control server's status gains the model's bounds and the grid (min, max, resolution, voxel size) in model units, the pipeline's `settled`, each step's parameters with type, default, whether required and the value given, values that name no parameter, and each step's script when asked. Slice exports answer with their folder and count instead of every path. The MCP server answers a command that changes the object once the pipeline has settled, with the status beside its outcome, waits before exports, lets the status wait, and writes answers as compact JSON. |
 | 2026-12-10 | The control server renders without the editor: `distill/render` draws the result, the source mesh or both from a camera of its own into an image, framed on its subject (the result on the source's bounds where the preview draws them, not the padded grid), turned as the app's camera is unless told otherwise, and captured a few frames later, once the camera has drawn. The source and the result each also draw on a render layer of their own, and the lights light every layer, so a render sees only its subject, without gizmos. `distill/view` sets the preview's mode and its section. Frame-all and renders share their fitting. The MCP server gains `render`, which waits for the pipeline to settle and answers with the image, and `view`. |
 | 2026-12-10 | The MCP server runs on `rmcp` and tokio in place of its own JSON-RPC loop: `rmcp` negotiates the protocol version (2024-11-05 to 2026-07-28, where it answered with whatever the client asked for) and handles the handshake, and the tools are built as its `Tool`s and answer as its `CallToolResult`s. The tools and what they do are unchanged. Each call to the app still blocks, run on tokio's blocking threads, so a slow tool no longer holds up the others. Resources, prompts, progress and cancellation can now be added on `rmcp`. |
+| 2026-12-10 | The script library grows for reuse: `distill::sdf` gains `plane` (a half-space, for cutting flat) and `shell` (hollowing inward, keeping the outside), `distill::script` gains `blur` (the field averaged around a point), and each documents how to call it. The `script` module's opening comment shows a whole script and the rules a field follows. `distill_gpu`'s `reference` makes what a script author reads of a module from its source: its opening comment and its `///`-documented items without bodies, so `///` marks what scripts may use. The control server's `distill/library` serves the references of `SCRIPT_MODULES` (`sdf`, `noise`, `script`), and the MCP server offers them as resources at `distill://library/<module>`; its instructions say to read and reuse them. The ripple example says how it makes the field steeper. |

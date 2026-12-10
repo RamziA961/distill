@@ -46,7 +46,9 @@ are its parameters. Changing a step reruns the pipeline from that step.
 Build the pipeline in the Pipeline window: add a step to get a new blank script, select a
 step to edit its script or rename it, and switch steps off, move them, remove them, or
 preview the model as any step leaves it (👁). The examples in `assets/scripts` show what
-scripts can do.
+scripts can do. Scripts import what they need from the `distill` library: shapes and ways
+to combine, hollow and cut them (`distill::sdf`), noise (`distill::noise`), and reading and
+smoothing the field (`distill::script`, whose opening comment shows a whole script).
 
 The view-mode dropdown in the toolbar at the top of the 3D view picks how the raymarched
 model is shown: its shaded surface (☀ Shaded), or a step-count view (🔥 Step count) of
@@ -165,7 +167,9 @@ for an MCP client: `status`, `render` and `screenshot` (sent as images), `view`,
 and one tool per command, described by the schemas `distill_protocol` generates from the app's own types. A
 command that changes the object answers once the change has run, with the status beside
 its outcome, and an export or a render first waits for every change before it; the status
-tool can wait too. It holds no state and does nothing the app does not: each tool is a call to the running app,
+tool can wait too. The library modules scripts import are its resources, at
+`distill://library/<module>`, each with its functions' signatures, docs and how to call
+them, so a model reuses them rather than writing its own. It holds no state and does nothing the app does not: each tool is a call to the running app,
 which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
 in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
 

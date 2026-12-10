@@ -1,12 +1,37 @@
-// What a script can use: the grid, the input field anywhere, and where each voxel is.
+// How to write a script, and what it can use: the grid, the input field anywhere, and
+// smoothing it.
 //
 // A script is a WESL module with a function
 //
 //     fn sdf(p: vec3<f32>, d: f32) -> f32
 //
-// that returns the new field at `p`, given the input field `d` there. `p` is the voxel's
-// centre in model units. The host runs it once per voxel, reading one texture and writing
-// another, so the result never depends on the order voxels run in.
+// that returns the new field at `p`, negative inside, given the input field `d` there.
+// `p` is the voxel's centre in model units, the mesh's own. The host runs it once per
+// voxel, reading one texture and writing another, so the result never depends on the
+// order voxels run in.
+//
+// A whole script: its parameters are `override` declarations with defaults, each set per
+// step, and it imports from the library what it uses.
+//
+//     import distill::sdf::{shell, plane, op_difference};
+//
+//     // The wall's thickness, in model units.
+//     override thickness: f32 = 0.2;
+//     // Where the base is cut flat, on y.
+//     override base: f32 = 0.0;
+//
+//     fn sdf(p: vec3<f32>, d: f32) -> f32 {
+//         let flat = op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), base));
+//         return shell(flat, thickness);
+//     }
+//
+// Order matters: cut, then hollow, and the cut face gets a wall too, a closed floor.
+// Hollow, then cut, and the base is left open.
+//
+// Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
+// voxel is lost. `d` is a true distance only while every step before kept it one.
+// Displacing the surface, by noise or waves, makes the field steeper, and functions that
+// rely on true distances, such as `shell`, then come out uneven: put them first.
 
 import package::common_types::SdfGrid;
 
@@ -55,12 +80,26 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
+/// The input field averaged over `p` and six points `radius` model units away along the
+/// axes: smooths sharp edges and details finer than about `radius`. Over a couple of
+/// voxels: `return blur(p, 2.0 * voxel_size());`
+fn blur(p: vec3<f32>, radius: f32) -> f32 {
+    var sum = sample_sdf(p);
+    sum += sample_sdf(p + vec3<f32>(radius, 0.0, 0.0));
+    sum += sample_sdf(p - vec3<f32>(radius, 0.0, 0.0));
+    sum += sample_sdf(p + vec3<f32>(0.0, radius, 0.0));
+    sum += sample_sdf(p - vec3<f32>(0.0, radius, 0.0));
+    sum += sample_sdf(p + vec3<f32>(0.0, 0.0, radius));
+    sum += sample_sdf(p - vec3<f32>(0.0, 0.0, radius));
+    return sum / 7.0;
+}
+
 /// The input field at voxel `id`, exactly as stored.
 fn input_at(id: vec3<u32>) -> f32 {
     return textureLoad(input, vec3<i32>(id), 0).r;
 }
 
-/// Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
+// Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
 fn in_grid(id: vec3<u32>) -> bool {
     return all(id < vec3<u32>(grid.resolution));
 }

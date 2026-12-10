@@ -240,6 +240,65 @@ fn the_library_matches_its_formulas() {
     });
 }
 
+/// Cut, then hollowed: the cut face gets a wall, a closed floor. Inside, the cut field is
+/// still an exact distance, so the floor is as thick as the walls.
+#[test]
+fn shell_and_plane_match_their_formulas() {
+    let grid = grid();
+    let Some(values) = run(
+        &grid,
+        &[(
+            "import distill::sdf::{shell, plane, op_difference};
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 let flat = op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), -0.4));
+                 return shell(flat, 0.2);
+             }",
+            &[],
+        )],
+    ) else {
+        return;
+    };
+    assert_field(&grid, &values, 1e-5, |_, p| {
+        let flat = sphere(p).max(-(p.y + 0.4));
+        Some(flat.max(-flat - 0.2))
+    });
+    // On the axis, just above the cut: inside the floor, which is 0.2 thick.
+    let floor = UVec3::new(18, ((-0.3 - grid.min.y) / grid.voxel_size) as u32, 18);
+    let value = values[grid.linear_index(floor)];
+    assert!(
+        value < 0.0,
+        "no floor at {}: {value}",
+        grid.voxel_center(floor)
+    );
+}
+
+/// Two voxels away along an axis is another voxel's centre, where the field is read as
+/// stored, so the blur is the mean of seven stored values away from the grid's edge.
+#[test]
+fn blur_averages_the_field_around_a_point() {
+    let grid = grid();
+    let Some(values) = run(
+        &grid,
+        &[(
+            "import distill::script::{blur, voxel_size};
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 2.0 * voxel_size()); }",
+            &[],
+        )],
+    ) else {
+        return;
+    };
+    let n = grid.resolution;
+    let step = 2.0 * grid.voxel_size;
+    assert_field(&grid, &values, 1e-5, |voxel, p| {
+        if voxel.min_element() < 2 || voxel.max_element() + 2 >= n {
+            return None;
+        }
+        let around = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
+        let sum = sphere(p) + around.iter().map(|a| sphere(p + *a * step)).sum::<f32>();
+        Some(sum / 7.0)
+    });
+}
+
 #[test]
 fn fbm_stays_in_range() {
     let grid = grid();
