@@ -1,3 +1,6 @@
+//! A BVH over each mesh's triangles, which voxelizing walks to find the closest triangle
+//! and the winding number.
+
 use bevy::prelude::*;
 use distill_core::{Bvh, BvhError};
 

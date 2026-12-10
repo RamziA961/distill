@@ -10,6 +10,39 @@ This file holds two views:
 - **Target:** what we are aiming for. It is a working hypothesis: change it when observation
   or progress shows a better design, and record why in the change log.
 
+Beside it: [EXTENDING.md](EXTENDING.md), how to add a command, a control-server method, a
+library function or a guide; [GLOSSARY.md](GLOSSARY.md), what the terms mean. Keep all three
+current in the same change as the code they describe. Each module says what it holds in its
+opening `//!` comment; each part below ends with where its code is.
+
+## Rules
+
+What the code keeps true. Each is a reason something is done the way it is; change one
+only on purpose, here and in the change log.
+
+- **Every change to the object goes through `command::run`**, as a `Command`, whoever sends
+  it. So the editor, the keys, the control server and the MCP server can all do the same
+  things, and a new capability is one new command.
+- **Clients hold no logic.** The editor only asks for paths and about unsaved changes
+  before sending a command; the MCP server only turns tools into control-server calls. A
+  gap found through a client is filled in the app.
+- **Facts are served, never copied.** What the app can be asked and answers are
+  `distill_protocol`'s types, which the app and its clients both compile; the library's
+  reference is made from its source. Nothing restates them by hand.
+- **The SDF stays on the GPU.** It is voxelized, run through the steps and drawn there,
+  and is read back to the CPU only to export or measure.
+- **A change reruns from the first step that changed**, never voxelizing again, and every
+  step's result is kept.
+- **Sizes are in model units**, the mesh's own, everywhere but the view, which scales the
+  model to fit.
+- **Steps are counted from 0** in every command, method and answer (their default names,
+  "step 1" and on, are for people).
+- **Scripts share library functions, not copies.** What steps have in common is a
+  documented function in the library that each imports.
+- **`distill_protocol` and `distill_mcp` use no Bevy**, and the MCP server reaches the app
+  only over HTTP, so a Bevy upgrade touches only `distill` and `distill_bevy`.
+- **`distill_core` uses no GPU**, so it is tested on the CPU in CI.
+
 ## Current
 
 ```mermaid
@@ -106,6 +139,11 @@ Shared systems extract each request once, record every job whose inputs are on t
 into one command encoder before the frame draws, and send what was submitted back to the
 main world, which takes it from `JobsDone`. Voxelizing and pipeline runs are its two kinds.
 
+Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
+`crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`
+and reading back in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
+in `crates/distill_core/src/`; exports in `src/output.rs`.
+
 ### Pipelines and scripts
 
 ```mermaid
@@ -144,6 +182,12 @@ flowchart LR
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
   step's script compiled as it stands and the last run asked for done.
 
+Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
+holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
+`crates/distill_gpu/src/script.rs` runs one step. The library is in
+`crates/distill_gpu/src/shaders/`, its references made by
+`crates/distill_gpu/src/shaders/reference.rs`.
+
 ### Preview
 
 The preview raymarches `SdfData::preview`, the result or a chosen step's output, straight
@@ -169,6 +213,9 @@ from its texture on the GPU; nothing is meshed to draw it.
 - **Camera**: an orbit camera; left-drag orbits, right- or middle-drag pans, the wheel
   zooms to the cursor. The editor's toolbar sets the view, the section and fixed camera
   views.
+
+Code: `crates/distill_bevy/src/preview.rs`, its WESL in `crates/distill_bevy/src/shaders/`;
+the camera in `src/camera.rs`.
 
 ### The open object and commands
 
@@ -205,6 +252,10 @@ flowchart LR
   before a command is sent; file dialogs run on the IO task pool and are polled each
   frame. The keymap is one table of the app's actions and their keys; keys and buttons
   both send an `Action` message.
+
+Code: `src/command.rs` carries out every command; `src/object.rs` holds the open object,
+`src/object/steps.rs` carries out the step commands and `src/object/file.rs` reads and
+writes the file; `src/editor.rs` and `src/keymap.rs` are the editor and the keys.
 
 ### Control server and MCP
 
@@ -248,6 +299,11 @@ flowchart LR
   recipes), written in `crates/distill_mcp/skill/` and built into the server, so any MCP
   client gets them with the app running or not. `skill/evals/` holds modelling tasks to
   test them with.
+
+Code: `src/remote.rs` and its `src/remote/` modules; the types in
+`crates/distill_protocol/src/`; the MCP server's tools in `crates/distill_mcp/src/tools.rs`,
+its resources in `crates/distill_mcp/src/resources.rs` and its guides in
+`crates/distill_mcp/skill/`.
 
 ### Tests
 
@@ -388,3 +444,4 @@ tested on CPU in CI.
 | 2026-12-10 | The MCP server serves modelling guides as resources, `distill://skill/modelling` and `distill://skill/recipes`: the working loop, planning a pipeline of small steps, the two ways to change a model, which steps keep true distances and where a cut goes around hollowing, choosing sizes, diagnosing results, and common objects as pipelines. They are written in `crates/distill_mcp/skill/` and built into the server, so every MCP client gets them, with or without the app running; the instructions say to read them before modelling. Three modelling tasks to test them with are in `skill/evals/`. |
 | 2026-12-10 | The model can be measured. `distill_core`'s `Field` answers questions about a field on its grid on the CPU: its value at any point (interpolated as the scripts' `sample_sdf` reads it), the box around the solid within a region (voxels inside, out to where the surface crosses towards a neighbour), and every place a ray crosses the surface, nearest first, so the thickness of each wall it passes (stepped half a voxel at a time, each crossing then halved down). A pipeline run sends back the texture of every step's result and of the voxelized mesh, so `SdfData` reads back any of them, not only the result. The control server's `distill/measure` reads the result's field, or a chosen step's, and answers a batch of extents, rays and points; the MCP server's `measure` tool waits for the pipeline to settle first. The modelling guide measures to place parts, rather than reading positions off renders or parsing the mesh file, which holds only the source. |
 | 2026-12-10 | The Current architecture is split by part under a diagram of the whole system (who drives it, the app, the GPU, files in and out) and one of the crates: from mesh to model, pipelines and scripts, the preview, the open object and commands, the control server and MCP, and tests. A part gets a diagram only where it shows how pieces connect, with boxes that only name a thing and its job; features (the section, view modes) and which function does what are in the text, in place of one diagram of every plugin with implementation details in its boxes. The details are in the text under each diagram. |
+| 2026-12-10 | The rules the code keeps are written out in one place. Beside this file: `EXTENDING.md`, how to add a command, a control-server method, a library function, a guide or an eval; `GLOSSARY.md`, the terms. Each part of the Current architecture ends with where its code is, and every top-level module says what it holds in its `//!` comment. A test fails when a path the docs name no longer exists, and the MCP server's tests fail when an eval does not allow one of its tools or its case and grader differ. |
