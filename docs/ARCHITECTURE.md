@@ -228,6 +228,7 @@ flowchart LR
     empty["Empty grid<br/>(later)"] -.-> s1
     grid --> s1["Script 1"] --> s2["Script 2"] --> sn["Script n"]
     sn --> mesher["Mesher<br/>surface nets"] --> out["OBJ / STL file"]
+    sn --> slicer["Slicer<br/>printer's layer height and pixel pitch<br/>in millimetres"] --> slices["PNG layer stack<br/>for a resin printer"]
     ron["pipeline.ron<br/>steps and parameters"] -.-> s1 & s2 & sn
     s1 & s2 & sn -.->|"any step"| preview["Raymarch preview"]
 ```
@@ -239,6 +240,30 @@ flowchart LR
 - Scripts work in model units, so the same chain runs at preview and export resolution.
 - A built-in re-distance step can be inserted where a script needs true distances.
 - Saving a script reruns the pipeline from that step (Bevy asset hot reload).
+- The slicer samples the result at the printer's layers and pixels, not at the grid's
+  voxels, so model units need a scale in millimetres.
+
+### Control
+
+```mermaid
+flowchart LR
+    ui["Editor<br/>panel and keys<br/>file dialogs, unsaved-changes question"] --> run
+    server["Control server<br/>distill/ methods on localhost"] --> run
+    headless["Headless run<br/>distill run file --export dir"] --> run
+    mcp["distill_mcp<br/>MCP over stdio"] -->|"HTTP"| server
+    skill["distill skill<br/>technique and judgement"] -.->|"guides the model using"| mcp
+    run["command::run<br/>Command in, Outcome or CommandError out<br/>undo history and command log"] --> object["Open object<br/>mesh, pipeline, exports"]
+    server -->|"library, examples, command list"| mcp
+```
+
+- Everything done to the object is a `Command` carried out by `command::run`. A new
+  capability is a new command, so the editor, the control server and the headless run all
+  get it; recording commands there gives undo and a log of who did what.
+- Clients hold no logic: the editor only asks for paths and about unsaved changes before
+  sending a command, and the MCP server only translates tools into control-server calls.
+- Facts a model needs (the script library's signatures, example scripts, the command list,
+  the object's sizes and steps) are served by the app from their source, never copied by
+  hand into the MCP server or the skill.
 
 ### Crates
 
@@ -248,9 +273,11 @@ flowchart TD
     plugin --> gpu["distill_gpu (wgpu only)<br/>voxelize kernel<br/>script runner, naga validation"]
     plugin --> core
     gpu --> core["distill_core (plain Rust)<br/>triangles, BVH, grid domain<br/>pipeline file, meshing, export"]
+    mcp["distill_mcp<br/>MCP server, no state<br/>serde_json only"] -.->|"HTTP to the control server,<br/>no code dependency"| app
 ```
 
-Only `distill` and `distill_bevy` should need changes on a Bevy upgrade. `distill_core` is
+Only `distill` and `distill_bevy` should need changes on a Bevy upgrade; `distill_mcp`
+depends on no other crate of ours. `distill_core` is
 tested on CPU in CI.
 
 ## Change log
@@ -289,3 +316,5 @@ tested on CPU in CI.
 | 2026-12-09 | Added a control server, behind the `remote` feature (off by default, `mise run run-remote`): Bevy's remote protocol on localhost:15702, with distill's own methods beside Bevy's. `distill/screenshot` writes the window to a PNG, through a file renamed into place so a reader never sees half of it; `distill/action` sends any keymap `Action` by name; `distill/camera` moves the orbit camera and returns where it is; `distill/status` returns the open object, whether it is unsaved, its steps with their compile and step errors, and the frame time. `scripts/brp` calls a method from the shell and waits for a screenshot's file. |
 | 2026-12-09 | Added `Command`: everything done to the object as data, carried out in one place, `command::run`, which answers with an `Outcome` or a `CommandError`. Each kind is a system run with its fields as input: open, import and save in the object module, the step edits (add, remove, move, switch, rename, set script, set value, preview) in its new `steps` module, mesh and slice export in the output module, which now return the files they wrote. The pipeline window sends step edits as command messages instead of editing the pipeline itself; export keys and buttons send export commands; a failure is shown as an error. File dialogs and the unsaved-changes question stay with the editor and the object, before a command, and save through the same function as the save command. Moving a step now takes it to any place, the steps between shifting along, and a blank name clears a step's name. The control server's `distill/command` runs any command and answers with its outcome; opening over unsaved changes is refused unless asked to discard them. |
 | 2026-12-09 | Added `crates/distill_mcp`, an MCP server over stdio registered in `.mcp.json`. Its tools are `status`, `screenshot` (an image), `command` and `camera` (with front, side, top and frame-all views); each calls the running app's control server and does nothing itself, so a gap it shows is filled in the app. It depends only on `serde_json`: HTTP to localhost and base64 are written out. |
+\n
+| 2026-12-10 | Target: the data flow gains the slicer, which samples the result at a resin printer's layers and pixels in millimetres, as slices are an output for printing rather than a debug view. A new Control view puts `command::run` at the centre, with the editor, the control server and a headless run as its clients, the MCP server and a skill on top, and undo and a command log recorded there; facts a model needs are served by the app rather than copied. The crates gain `distill_mcp`, which reaches the app over HTTP only. |
