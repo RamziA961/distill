@@ -23,6 +23,10 @@ pub struct MeasureParams {
     /// The distance to the surface at each point: negative inside.
     #[serde(default)]
     pub points: Vec<[f32; 3]>,
+    /// The solid's volume, in cubic model units: how much material it takes, or what a
+    /// hollow saves.
+    #[serde(default)]
+    pub volume: bool,
 }
 
 /// A box of space, open on any side left out: `{}` is everywhere, and
@@ -56,6 +60,10 @@ pub struct Measurement {
     /// Per point, the distance to the surface, negative inside. Outside the grid it is the
     /// value at the grid's edge, so less than the true distance.
     pub distances: Vec<f32>,
+    /// The solid's volume, if asked for. A voxel the surface crosses counts in part, so it
+    /// is close even for a coarse grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

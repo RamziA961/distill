@@ -307,7 +307,7 @@ flowchart LR
   - `distill/view` sets the preview's view and section, square to an axis or facing any
     direction; `distill/camera` moves the camera.
   - `distill/measure` reads the result's field, or a chosen step's, back from the GPU and
-    answers a batch of extents, rays and points with `Field`.
+    answers a batch of extents, rays and points, and the solid's volume, with `Field`.
   - `distill/library` serves the script modules' references, made from `distill_gpu`'s own
     sources.
 - **The MCP server** runs over stdio on `rmcp` and tokio, registered in `.mcp.json`. Each
@@ -462,3 +462,4 @@ tested on CPU in CI.
 | 2026-12-10 | The editor has a ruler. While it is on, the point on the surface under the cursor is marked with its coordinates, a click places a point, and two points are joined by a line labelled with how far apart they are, in model units; an end can be dragged. Points are found on the CPU by `Field`'s rays, past the part the section cuts away, through a copy of the field the preview draws, read back when the ruler first needs it after the pipeline has run and settled. The camera menu's icon is a movie camera, from egui's emoji-icon-font. |
 | 2026-12-10 | The editor has a thickness gauge beside the ruler, one measuring tool on at a time. At the surface under the cursor it reads the wall's thickness along the surface's normal, and the gaps out to the next solid and beyond the wall; on a cut face, across the wall in the plane. `Field` gives the field's normal. The tools share one copy of the field and one way of finding the surface under the cursor. |
 | 2026-12-10 | The key shows the size and volume of the model as the preview draws it, in model units. Each time the field changes and the pipeline settles it is read back without waiting for the GPU (`distill_gpu::start_read_sdf`), and `Field` works out the box around the solid and its volume on another thread; the measuring tools share the copy, kept only while one is on. A voxel counts towards the volume in part where the surface crosses it. |
+| 2026-12-10 | `distill/measure`, and so the MCP `measure` tool, gives the solid's volume when asked, with the same `Field::volume` as the key. |

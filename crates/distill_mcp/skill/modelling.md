@@ -29,7 +29,9 @@ This guide is the judgement around them.
    below): where the ears start, the middle to mirror across, the top to sit a loop on.
    A section (`view`) at a known position shows the model's outline there: position runs
    from 0 at the grid's low side to 1 at its high side, so a coordinate `c` is at
-   `(c - grid.min) / (grid.max - grid.min)`.
+   `(c - grid.min) / (grid.max - grid.min)`. A section can also tilt to face any
+   `direction`, to look along a feature that is not square to an axis, such as a twisted
+   part or a slot cut at an angle; position then runs along that direction.
 3. **Plan the pipeline before writing code.** List the steps, one job each, named for the
    job ("flat base", "hollow", "coin slot"), in the order they must run (see *Order*
    below). Tell the user the plan in a line or two when the task is more than one step.
@@ -104,6 +106,9 @@ in one call.
   leaves the solid and does not enter it again.
 - **Points**: the distance to the surface, negative inside: whether a point is in the
   solid, how deep, how thick a wall is from its middle.
+- **Volume** (`volume: true`): the solid's volume in cubic model units, which is the
+  material a print takes. Measure it before and after a hollow step to see what the hollow
+  saves, or to check it hollowed at all.
 
 Measure rather than read the mesh file: the file is only the source, before any step,
 and parsing it costs far more than a call.
