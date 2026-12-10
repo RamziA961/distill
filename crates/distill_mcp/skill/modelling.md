@@ -44,8 +44,10 @@ This guide is the judgement around them.
    than rewriting the script, so the user can see and change the same knob.
 6. **Check the result** after each step that changes shape, not only at the end: `render`
    the result, from the side that shows the change, and turn a section on to see inside
-   anything hollow or cut. `subject: both` compares with the source. Turn the section off
-   when you are done with it, as it stays on for the user too.
+   anything hollow or cut. For a print, `view` with `mode: thin_walls` and `thin_wall` set
+   to the thinnest wall it can hold marks thinner walls red in renders. `subject: both` compares with the source. Turn the section off,
+   and the mode back to `shaded`, when you are done with them, as they stay on for the
+   user too.
 7. **Report** what each step does and which parameters tune it.
 
 Why steps rather than one script: each step can be previewed (`preview`), switched off

@@ -7,6 +7,7 @@ mod pipelines;
 mod raymarch;
 mod scripts;
 mod section;
+mod thin_walls;
 mod voxelize;
 
 use std::sync::{Arc, Mutex};

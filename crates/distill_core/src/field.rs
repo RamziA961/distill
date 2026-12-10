@@ -2,7 +2,7 @@
 //! meets the surface, and the field's value at a point. They answer measurements of a model
 //! as a pipeline leaves it, from the voxels alone.
 
-use glam::{UVec3, Vec3};
+use glam::{UVec3, Vec2, Vec3};
 
 use crate::{geometry::Aabb, grid::SdfGrid};
 
@@ -87,6 +87,44 @@ impl<'a> Field<'a> {
             .map(|&value| f64::from((0.5 - value / h).clamp(0.0, 1.0)))
             .sum();
         (filled * f64::from(h).powi(3)) as f32
+    }
+
+    /// The rectangle around the solid where the plane through `point` spanned by the unit,
+    /// square axes `u` and `v` crosses it, as its corners along them from `point`. The plane
+    /// is sampled a voxel apart within the grid, and the rectangle reaches to where the
+    /// surface crosses between a sample inside and one outside, found by interpolating
+    /// between the two. `None` when no sample is inside.
+    pub fn extent_in_plane(&self, point: Vec3, u: Vec3, v: Vec3) -> Option<(Vec2, Vec2)> {
+        let h = self.grid.voxel_size;
+        let bounds = self.grid.bounds();
+        // Far enough either way to cross the whole grid, whichever way the plane faces.
+        let reach = (bounds.max - bounds.min).length() / 2.0 + (point - bounds.center()).length();
+        let count = (reach / h).ceil() as i32;
+        let at = |i: i32, j: i32| Vec2::new(i as f32, j as f32) * h;
+        let value = |i: i32, j: i32| {
+            let p = point + u * (i as f32 * h) + v * (j as f32 * h);
+            (p.cmpge(bounds.min).all() && p.cmple(bounds.max).all()).then(|| self.sample(p))
+        };
+        let (mut min, mut max) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for j in -count..=count {
+            for i in -count..=count {
+                let Some(inside) = value(i, j).filter(|&value| value < 0.0) else {
+                    continue;
+                };
+                min = min.min(at(i, j));
+                max = max.max(at(i, j));
+                for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some(outside) = value(i + di, j + dj).filter(|&value| value >= 0.0) else {
+                        continue;
+                    };
+                    let t = inside / (inside - outside);
+                    let crossing = at(i, j) + Vec2::new(di as f32, dj as f32) * (t * h);
+                    min = min.min(crossing);
+                    max = max.max(crossing);
+                }
+            }
+        }
+        (min.x <= max.x).then_some((min, max))
     }
 
     /// The box around the solid within `region`: every voxel centre inside it, and every
@@ -221,6 +259,34 @@ mod tests {
 
     fn everywhere() -> Aabb {
         Aabb::new(Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY))
+    }
+
+    #[test]
+    fn a_plane_through_a_sphere_meets_it_in_a_circle() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        // Through the centre, a circle of radius 1; at 0.6 off it, of radius 0.8.
+        for (offset, radius) in [(0.0, 1.0), (0.6, 0.8)] {
+            let (min, max) = field
+                .extent_in_plane(Vec3::Z * offset, Vec3::X, Vec3::Y)
+                .unwrap();
+            assert!(
+                min.abs_diff_eq(Vec2::splat(-radius), 0.01),
+                "{min} at {offset}"
+            );
+            assert!(
+                max.abs_diff_eq(Vec2::splat(radius), 0.01),
+                "{max} at {offset}"
+            );
+        }
+        // Tilted, the same.
+        let (u, v) = (Vec3::new(1.0, 0.0, 1.0).normalize(), Vec3::Y);
+        let (min, max) = field.extent_in_plane(Vec3::ZERO, u, v).unwrap();
+        assert!(min.abs_diff_eq(Vec2::splat(-1.0), 0.02), "{min}");
+        assert!(max.abs_diff_eq(Vec2::splat(1.0), 0.02), "{max}");
+        // Past it, nothing.
+        assert_eq!(field.extent_in_plane(Vec3::Z * 1.2, Vec3::X, Vec3::Y), None);
     }
 
     #[test]

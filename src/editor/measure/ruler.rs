@@ -1,6 +1,8 @@
 //! The ruler: the point on the surface under the cursor is marked with its coordinates, a
 //! click places a point there, and two points are joined by a line labelled with how far
-//! apart they are. A drag still turns the camera; dragging an end moves it.
+//! apart they are. A drag still turns the camera; dragging an end moves it. Holding Shift
+//! while placing or dragging an end keeps the line along the axis nearest it, so the ruler
+//! measures straight along X, Y or Z.
 
 use bevy::prelude::*;
 
@@ -25,11 +27,13 @@ pub(super) struct Ruler {
 }
 
 /// Finds the point under the cursor, places and drags the ends, and draws the ruler.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn measure(
     measure: Res<Measure>,
     mut ruler: ResMut<Ruler>,
     view: View,
     buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut taken: ResMut<ViewPointerTaken>,
     mut gizmos: Gizmos<MeasureGizmos>,
     mut labels: ResMut<Labels>,
@@ -54,7 +58,18 @@ pub(super) fn measure(
     } else {
         frame.under_cursor()
     };
-    let hovered = hovered.map(|surface| surface.point);
+    let surface = hovered.map(|surface| surface.point);
+    // The end the one placed or moved is measured from.
+    let anchor = match (ruler.dragging, &ruler.ends[..]) {
+        (Some(end), [_, _]) => Some(ruler.ends[1 - end]),
+        (None, [first]) => Some(*first),
+        _ => None,
+    };
+    let locked = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let hovered = match (surface, anchor) {
+        (Some(point), Some(anchor)) if locked => Some(along_axis(anchor, point)),
+        _ => surface,
+    };
 
     // The end under the cursor, the nearest if both are.
     let near_end = frame
@@ -113,24 +128,77 @@ pub(super) fn measure(
             ),
         );
     }
+    // Locked to an axis, the point is off the surface: a thin line joins them.
+    if let (Some(point), Some(on_surface)) = (hovered, surface)
+        && point != on_surface
+    {
+        gizmos.line(frame.world(on_surface), frame.world(point), HOVER_COLOR);
+    }
     if let Some(hovered) = hovered
         && ruler.dragging.is_none()
+        && near_end.is_none()
     {
-        let color = if near_end.is_some() {
-            LINE_COLOR
-        } else {
-            HOVER_COLOR
-        };
-        frame.mark(&mut gizmos, hovered, color);
-        frame.label(
-            &mut labels,
-            hovered,
-            format!(
+        frame.mark(&mut gizmos, hovered, HOVER_COLOR);
+        // With one end placed, the line it would make and its length.
+        let text = match anchor {
+            Some(anchor) => {
+                gizmos.line(frame.world(anchor), frame.world(hovered), HOVER_COLOR);
+                let apart = hovered - anchor;
+                format!(
+                    "{}\nx {}  y {}  z {}",
+                    number(apart.length()),
+                    number(apart.x),
+                    number(apart.y),
+                    number(apart.z)
+                )
+            }
+            None => format!(
                 "x {}  y {}  z {}",
                 number(hovered.x),
                 number(hovered.y),
                 number(hovered.z)
             ),
+        };
+        frame.label(&mut labels, hovered, text);
+    }
+    if let Some(end) = near_end {
+        frame.mark(&mut gizmos, ruler.ends[end], HOVER_COLOR);
+    }
+}
+
+/// `point` moved onto the line through `anchor` along the axis it is furthest along from
+/// it, so the two are apart along that axis alone.
+fn along_axis(anchor: Vec3, point: Vec3) -> Vec3 {
+    let apart = point - anchor;
+    let magnitudes = apart.abs();
+    let axis = if magnitudes.x >= magnitudes.y && magnitudes.x >= magnitudes.z {
+        Vec3::X
+    } else if magnitudes.y >= magnitudes.z {
+        Vec3::Y
+    } else {
+        Vec3::Z
+    };
+    anchor + axis * apart.dot(axis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locking_keeps_the_axis_the_point_is_furthest_along() {
+        let anchor = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(
+            along_axis(anchor, Vec3::new(1.5, 7.0, 2.0)),
+            Vec3::new(1.0, 7.0, 3.0)
+        );
+        assert_eq!(
+            along_axis(anchor, Vec3::new(-4.0, 2.5, 3.5)),
+            Vec3::new(-4.0, 2.0, 3.0)
+        );
+        assert_eq!(
+            along_axis(anchor, Vec3::new(1.0, 2.0, -1.0)),
+            Vec3::new(1.0, 2.0, -1.0)
         );
     }
 }

@@ -97,6 +97,10 @@ pub struct ViewParams {
     /// A section through the result, to see inside it.
     #[serde(default)]
     pub section: Option<SectionParams>,
+    /// The thickness under which the `thin_walls` mode marks a wall, in model units: the
+    /// thinnest wall the print can hold. More than zero.
+    #[serde(default)]
+    pub thin_wall: Option<f32>,
 }
 
 /// How the preview draws the result.
@@ -109,6 +113,10 @@ pub enum PreviewMode {
     /// Every ray through the grid coloured by how many samples of the field it took: blue
     /// for few, through green, to red for many. Shows where the field is costly to draw.
     StepCount,
+    /// The surface, lit, with walls thinner than `thin_wall` marked: red where thinnest,
+    /// through orange to yellow near it. A wall's thickness is how far it reaches straight
+    /// in from the surface.
+    ThinWalls,
 }
 
 /// Changes the section by whichever fields are given.
@@ -148,6 +156,9 @@ pub enum Axis {
 pub struct ViewState {
     pub mode: PreviewMode,
     pub section: SectionState,
+    /// The thickness under which the `thin_walls` mode marks a wall, in model units; set
+    /// to four voxels when a model opens, none before.
+    pub thin_wall: Option<f32>,
 }
 
 /// A section: a plane through the model's space that cuts the result, the side its

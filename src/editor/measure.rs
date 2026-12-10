@@ -66,7 +66,7 @@ impl Plugin for MeasurePlugin {
             .add_systems(Startup, configure)
             .add_systems(
                 Update,
-                (read_field, ruler::measure, gauge::measure)
+                (read_field, section_extent, ruler::measure, gauge::measure)
                     .chain()
                     .after(super::section_gizmo::SectionHandles)
                     .before(crate::camera::plugin::CameraControls),
@@ -93,12 +93,16 @@ struct ModelField {
     /// Whether the last read failed: it is tried again only once the field changes.
     failed: bool,
     reading: Option<Reading>,
+    /// How many copies have been taken, which numbers each.
+    copies: u64,
 }
 
 struct FieldCopy {
     model: Entity,
     grid: SdfGrid,
     values: Arc<[f32]>,
+    /// Which copy this is, to tell it from the one before.
+    number: u64,
 }
 
 /// A read of the field, which neither waits for the GPU nor works through the values on
@@ -138,6 +142,8 @@ pub struct ModelTotals {
     pub totals: Option<Totals>,
     /// Whether they are being worked out again, for a field that has changed.
     pub updating: bool,
+    /// While the section is on, the size of the rectangle around the solid it cuts.
+    pub section: Option<Vec2>,
 }
 
 /// The labels the tools put beside what they draw this frame, in window space.
@@ -150,6 +156,7 @@ struct Labels(Vec<(Vec2, String)>);
 #[allow(clippy::too_many_arguments)]
 fn read_field(
     measure: Res<Measure>,
+    section: Res<SectionView>,
     models: Query<(Entity, &SdfData, &SdfPipeline, Option<&PipelineStatus>)>,
     changed: Query<(), Changed<SdfData>>,
     device: Res<RenderDevice>,
@@ -165,7 +172,8 @@ fn read_field(
         field.stale = true;
         field.failed = false;
     }
-    let tool_on = measure.0.is_some();
+    // The copy is for the tools, and for the section's extent.
+    let tool_on = measure.0.is_some() || section.enabled;
     if !tool_on {
         field.copy = None;
     }
@@ -200,10 +208,13 @@ fn read_field(
             None => field.reading = Some(Reading::Totalling(task)),
             Some(Ok((values, found))) => {
                 totals.totals = Some(found);
+                field.copies += 1;
+                let number = field.copies;
                 field.copy = tool_on.then_some(FieldCopy {
                     model,
                     grid: sdf.grid,
                     values,
+                    number,
                 });
             }
             Some(Err(error)) => fail(field, &error),
@@ -230,6 +241,98 @@ fn read_field(
 fn fail(field: &mut ModelField, error: &ReadbackError) {
     error!("Cannot read the model's field back to measure it: {error}");
     field.failed = true;
+}
+
+/// The colour of the rectangle around the solid the section cuts.
+const SECTION_EXTENT_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);
+
+/// The rectangle around the solid the section cuts, as its corners in the model's grid
+/// space, kept for the section and the copy of the field it was found for; and a search
+/// for it on another thread, as it takes several milliseconds on a large grid.
+#[derive(Default)]
+struct SectionExtent {
+    found_for: Option<ExtentKey>,
+    corners: Option<[Vec3; 4]>,
+    finding: Option<(ExtentKey, Task<Option<[Vec3; 4]>>)>,
+}
+
+/// The section and the copy of the field a rectangle is found for.
+type ExtentKey = (SectionView, u64);
+
+/// While the section is on, keeps the rectangle around the solid it cuts, found again on
+/// another thread when the section or the field changes, draws it on the plane and gives
+/// its size to the key. Until a search ends the last rectangle stays, and a new one starts
+/// only once the last has ended, so a drag does not pile them up.
+fn section_extent(
+    section: Res<SectionView>,
+    view: View,
+    mut totals: ResMut<ModelTotals>,
+    mut gizmos: Gizmos<MeasureGizmos>,
+    mut extent: Local<SectionExtent>,
+) {
+    totals.section = None;
+    let (Some(frame), Some(copy)) = (
+        view.frame().filter(|_| section.enabled),
+        view.field.copy.as_ref(),
+    ) else {
+        *extent = SectionExtent::default();
+        return;
+    };
+    if let Some((key, task)) = extent.finding.as_mut()
+        && let Some(corners) = block_on(poll_once(task))
+    {
+        extent.found_for = Some(*key);
+        extent.corners = corners;
+        extent.finding = None;
+    }
+    let wanted = (*section, copy.number);
+    if extent.finding.is_none() && extent.found_for != Some(wanted) {
+        let (values, grid) = (Arc::clone(&copy.values), copy.grid);
+        let point = section.point(&grid);
+        let (u, v) = plane_axes(section.direction);
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let field = Field::new(grid, &values)?;
+            let (min, max) = field.extent_in_plane(point, u, v)?;
+            Some(
+                [
+                    (min.x, min.y),
+                    (max.x, min.y),
+                    (max.x, max.y),
+                    (min.x, max.y),
+                ]
+                .map(|(a, b)| point + u * a + v * b),
+            )
+        });
+        extent.finding = Some((wanted, task));
+    }
+    let Some(corners) = extent.corners else {
+        return;
+    };
+    for i in 0..4 {
+        gizmos.line(
+            frame.world(corners[i]),
+            frame.world(corners[(i + 1) % 4]),
+            SECTION_EXTENT_COLOR,
+        );
+    }
+    totals.section = Some(Vec2::new(
+        corners[0].distance(corners[1]),
+        corners[1].distance(corners[2]),
+    ));
+}
+
+/// Two unit axes in the plane facing `direction`, square to each other: the model's other
+/// two axes when it faces along one, so the rectangle's sides follow them.
+fn plane_axes(direction: Vec3) -> (Vec3, Vec3) {
+    let normal = direction.normalize();
+    let along = |axis: Vec3| normal.dot(axis).abs();
+    // The axis least along the normal, the first of any tied.
+    let axis = [Vec3::X, Vec3::Y, Vec3::Z]
+        .into_iter()
+        .min_by(|a, b| along(*a).total_cmp(&along(*b)))
+        .unwrap_or(Vec3::X);
+    let u = (axis - normal * normal.dot(axis)).normalize();
+    (u, normal.cross(u))
 }
 
 /// What the tools read of the 3D view.
@@ -552,6 +655,19 @@ mod tests {
         let surface = hit(Vec3::new(0.0, 0.0, 5.0), Some((Vec3::ZERO, -Vec3::Z))).unwrap();
         assert!(surface.point.abs_diff_eq(Vec3::Z, 0.01), "{surface:?}");
         assert!(!surface.cut_face);
+    }
+
+    #[test]
+    fn a_plane_square_to_an_axis_lies_along_the_others() {
+        assert_eq!(plane_axes(Vec3::X), (Vec3::Y, Vec3::Z));
+        assert_eq!(plane_axes(Vec3::Z), (Vec3::X, Vec3::Y));
+        let (u, v) = plane_axes(-Vec3::Y);
+        assert_eq!((u, v.abs()), (Vec3::X, Vec3::Z));
+        let tilted = Vec3::new(1.0, 2.0, 3.0).normalize();
+        let (u, v) = plane_axes(tilted);
+        for dot in [u.dot(v), u.dot(tilted), v.dot(tilted)] {
+            assert!(dot.abs() < 1e-6);
+        }
     }
 
     #[test]
