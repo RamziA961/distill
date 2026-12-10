@@ -22,6 +22,8 @@ use serde_json::Value;
 
 mod base64;
 mod brp;
+#[cfg(test)]
+mod evals;
 mod resources;
 mod tools;
 
@@ -59,8 +61,8 @@ answers once its change has run, with the status beside its outcome, so its comp
 step errors are there. Exports wait for every change before them. Steps are counted from 0.
 
 Sizes are in model units, the mesh's own: read the model's bounds and the grid's voxel size \
-in `status` before choosing distances such as a wall's thickness. Details finer than a \
-voxel are lost.";
+in `status` before choosing distances such as a wall's thickness. Details thinner than \
+about two voxels are lost.";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {

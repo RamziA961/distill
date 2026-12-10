@@ -1,3 +1,6 @@
+//! The app: its plugins, window, camera and lights, and the modules that hold the open
+//! object, the editor, exports and the control server.
+
 use crate::{
     camera::{
         configuration::CameraConfiguration, marker::CameraMarkerPrimary, orbit::OrbitCamera,

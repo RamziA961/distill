@@ -1,0 +1,38 @@
+# Glossary
+
+The words distill uses with a meaning of their own. Add a term when one starts meaning
+something specific here, and change it when its meaning does.
+
+- **SDF**, or **field**: the signed distance field: at each point, the distance to the
+  nearest surface, negative inside the solid; the `d` a script receives. It is sampled on
+  the grid and held in a 3D texture on the GPU; `distill_core`'s `Field` is one read back to
+  the CPU, for measuring.
+- **Grid**: the cube of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the
+  mesh with room to grow. Everything outside it is unknown.
+- **Voxel**: one cell of the grid, holding the field's value at its centre. Detail finer
+  than about two voxels is lost.
+- **Resolution**: voxels along each side of the grid, 256 by default.
+- **Model units**: the mesh's own units, in which the grid, scripts, measurements and
+  exports all work. The view scales the model to fit, which changes none of them.
+- **Source**: the mesh an object starts from, before any step.
+- **Step**: one script with its own values, run over the whole field; it reads what the
+  step before left and writes the next. Steps are counted from 0.
+- **Script**: a WESL file defining `fn sdf(p, d) -> f32`, run at each point `p` with the
+  distance `d` the steps before left there. Its parameters are `override` declarations.
+- **Value**: a step's setting for one of its script's parameters.
+- **Pipeline**: a model's steps, in order.
+- **Result**: what the last step leaves: what is drawn, exported and measured, unless a
+  step's output is chosen instead to preview or to measure.
+- **Preview**: the raymarched drawing of the result, or of a chosen step's output.
+- **Section**: a plane square to an axis of the model, cutting the preview so its inside
+  shows, such as a shell's wall.
+- **Object**: a mesh and its pipeline, opened from and saved to one `.distill.ron` file,
+  scripts included. The app has one open at a time.
+- **Model**: the shape the pipeline makes of the source; in the app, the open object's
+  entity, holding its mesh, SDF and preview.
+- **Settled**: the pipeline is what was last asked for: every enabled step's script
+  compiled as it stands and the last run done. Look and measure once it is.
+- **Command**: one thing done to the object, as data (`Command`), carried out by
+  `command::run` whoever sends it.
+- **Control server**: the app's `distill/` methods on localhost (the `remote` feature).
+- **Library**: the WESL modules scripts import (`distill::sdf`, `space`, `noise`, `script`).

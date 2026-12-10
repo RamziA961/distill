@@ -1,3 +1,6 @@
+//! Voxelizing: the grid each mesh is sampled on, and the voxelizer run in the render
+//! world into a 3D texture.
+
 use bevy::prelude::*;
 
 mod gpu_voxelize;
