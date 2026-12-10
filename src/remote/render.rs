@@ -208,24 +208,13 @@ pub(super) fn view(
         section: new_section,
         thin_wall,
     } = parse(params)?;
-    if let Some(threshold) = thin_wall {
-        if !(threshold.is_finite() && threshold > 0.0) {
-            return Err(invalid(
-                "A thin wall's thickness is more than zero, in model units.".into(),
-            ));
-        }
-        thin.threshold = Some(threshold);
+    // Everything is checked before anything changes, so a call that fails changes nothing.
+    if thin_wall.is_some_and(|threshold| !(threshold.is_finite() && threshold > 0.0)) {
+        return Err(invalid(
+            "A thin wall's thickness is more than zero, in model units.".into(),
+        ));
     }
-    if let Some(new_mode) = new_mode {
-        let new_mode = match new_mode {
-            PreviewMode::Shaded => PreviewView::Shaded,
-            PreviewMode::StepCount => PreviewView::StepCount,
-            PreviewMode::ThinWalls => PreviewView::ThinWalls,
-        };
-        if *mode != new_mode {
-            *mode = new_mode;
-        }
-    }
+    let mut changed = *section;
     if let Some(SectionParams {
         enabled,
         axis,
@@ -245,7 +234,6 @@ pub(super) fn view(
             })?),
             None => None,
         };
-        let mut changed = *section;
         changed.enabled = enabled.unwrap_or(changed.enabled);
         changed.flipped = flipped.unwrap_or(changed.flipped);
         changed.position = position.unwrap_or(changed.position);
@@ -260,9 +248,23 @@ pub(super) fn view(
         if let Some(direction) = direction {
             changed.direction = direction;
         }
-        if *section != changed {
-            *section = changed;
+    }
+
+    if thin_wall.is_some() && thin.threshold != thin_wall {
+        thin.threshold = thin_wall;
+    }
+    if let Some(new_mode) = new_mode {
+        let new_mode = match new_mode {
+            PreviewMode::Shaded => PreviewView::Shaded,
+            PreviewMode::StepCount => PreviewView::StepCount,
+            PreviewMode::ThinWalls => PreviewView::ThinWalls,
+        };
+        if *mode != new_mode {
+            *mode = new_mode;
         }
+    }
+    if *section != changed {
+        *section = changed;
     }
     answer(ViewState {
         mode: match *mode {
@@ -283,4 +285,54 @@ pub(super) fn view(
         },
         thin_wall: thin.threshold,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use serde_json::json;
+
+    use super::*;
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<PreviewView>();
+        world.init_resource::<SectionView>();
+        world.insert_resource(ThinWalls {
+            threshold: Some(0.5),
+        });
+        world
+    }
+
+    #[test]
+    fn a_view_call_that_fails_changes_nothing() {
+        let mut world = world();
+        let params = json!({
+            "mode": "thin_walls",
+            "thin_wall": 2.0,
+            "section": {"enabled": true, "position": 1.5},
+        });
+        let result = world.run_system_once_with(view, Some(params)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(*world.resource::<PreviewView>(), PreviewView::default());
+        assert_eq!(*world.resource::<SectionView>(), SectionView::default());
+        assert_eq!(world.resource::<ThinWalls>().threshold, Some(0.5));
+    }
+
+    #[test]
+    fn a_view_call_that_succeeds_changes_everything_it_names() {
+        let mut world = world();
+        let params = json!({
+            "mode": "thin_walls",
+            "thin_wall": 2.0,
+            "section": {"enabled": true, "position": 0.25},
+        });
+        let result = world.run_system_once_with(view, Some(params)).unwrap();
+        assert!(result.is_ok());
+        assert_eq!(*world.resource::<PreviewView>(), PreviewView::ThinWalls);
+        let section = world.resource::<SectionView>();
+        assert!(section.enabled);
+        assert_eq!(section.position, 0.25);
+        assert_eq!(world.resource::<ThinWalls>().threshold, Some(2.0));
+    }
 }
