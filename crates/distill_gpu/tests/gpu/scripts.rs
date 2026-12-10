@@ -2,7 +2,7 @@
 
 use distill_core::{Aabb, SdfGrid};
 use distill_gpu::{Script, ScriptStep, read_sdf, sdf_texture_descriptor};
-use glam::{UVec3, Vec3};
+use glam::{UVec3, Vec3, Vec3Swizzles};
 
 use super::{gpu, voxels};
 
@@ -237,6 +237,217 @@ fn the_library_matches_its_formulas() {
         let ball = (p - Vec3::new(0.8, 0.0, 0.0)).length() - 0.5;
         let cut = cuboid(p - Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.3, 0.2, 0.4));
         Some(smooth_union(sphere(p), ball, 0.2).max(-cut))
+    });
+}
+
+/// Runs `script` on the sphere grid and checks every voxel against `expected`.
+fn check(script: &str, tolerance: f32, expected: impl Fn(Vec3) -> f32) {
+    let grid = grid();
+    let Some(values) = run(&grid, &[(script, &[])]) else {
+        return;
+    };
+    assert_field(&grid, &values, tolerance, |_, p| Some(expected(p)));
+}
+
+fn cuboid(p: Vec3, half: Vec3) -> f32 {
+    let q = p.abs() - half;
+    q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
+}
+
+/// `p` turned back by `angle` about `axis`, as `distill::space::rotate` gives it.
+fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    glam::Quat::from_axis_angle(axis, -angle) * p
+}
+
+#[test]
+fn the_shapes_match_their_formulas() {
+    check(
+        "import distill::sdf::{round_box, cylinder, capsule, op_union};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let rounded = round_box(p - vec3<f32>(0.4, 0.0, 0.0), vec3<f32>(0.3, 0.2, 0.25), 0.1);
+             let can = cylinder(p + vec3<f32>(0.4, 0.0, 0.0), 0.3, 0.5);
+             let rod = capsule(p, vec3<f32>(-0.6, 0.6, 0.0), vec3<f32>(0.6, 0.7, 0.2), 0.1);
+             return op_union(op_union(rounded, can), rod);
+         }",
+        1e-5,
+        |p| {
+            let rounded = cuboid(p - Vec3::new(0.4, 0.0, 0.0), Vec3::new(0.2, 0.1, 0.15)) - 0.1;
+            let q = p + Vec3::new(0.4, 0.0, 0.0);
+            let q = glam::Vec2::new(q.xz().length(), q.y).abs() - glam::Vec2::new(0.3, 0.5);
+            let can = q.max_element().min(0.0) + q.max(glam::Vec2::ZERO).length();
+            let (a, b) = (Vec3::new(-0.6, 0.6, 0.0), Vec3::new(0.6, 0.7, 0.2));
+            let h = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            let rod = (p - a - (b - a) * h).length() - 0.1;
+            rounded.min(can).min(rod)
+        },
+    );
+}
+
+/// The cone is checked where its distance is plain: on its axis, against its flat ends,
+/// and its sign everywhere against whether a point is inside.
+#[test]
+fn the_cone_is_inside_where_it_should_be() {
+    let grid = grid();
+    let Some(values) = run(
+        &grid,
+        &[(
+            "import distill::sdf::cone;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return cone(p, 0.5, 0.6, 0.2); }",
+            &[],
+        )],
+    ) else {
+        return;
+    };
+    for voxel in voxels(&grid) {
+        let p = grid.voxel_center(voxel);
+        let value = values[grid.linear_index(voxel)];
+        // The radius at height y, from 0.6 at the bottom to 0.2 at the top.
+        let radius = 0.6 + (0.2 - 0.6) * (p.y + 0.5);
+        let r = p.xz().length();
+        let margin = 0.02;
+        if p.y.abs() < 0.5 - margin && r < radius - margin {
+            assert!(value < 0.0, "{p} is inside the cone: {value}");
+        } else if p.y.abs() > 0.5 + margin || r > radius + margin {
+            assert!(value > 0.0, "{p} is outside the cone: {value}");
+        }
+        if r < 0.15 && p.y > 0.5 {
+            assert!(
+                (value - (p.y - 0.5)).abs() < 1e-4,
+                "above the top at {p}: {value}"
+            );
+        }
+    }
+}
+
+/// The ellipsoid matches its formula, which near the centre tends to a value that depends
+/// on the direction; there it must only be finite and inside.
+#[test]
+fn the_ellipsoid_matches_its_formula() {
+    let grid = grid();
+    let Some(values) = run(
+        &grid,
+        &[(
+            "import distill::sdf::ellipsoid;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return ellipsoid(p, vec3<f32>(0.8, 0.4, 0.6)); }",
+            &[],
+        )],
+    ) else {
+        return;
+    };
+    let radii = Vec3::new(0.8, 0.4, 0.6);
+    assert_field(&grid, &values, 1e-5, |_, p| {
+        let k0 = (p / radii).length();
+        let k1 = (p / (radii * radii)).length();
+        (p.length() > grid.voxel_size / 2.0).then(|| k0 * (k0 - 1.0) / k1)
+    });
+    let centre = values[grid.linear_index(UVec3::splat(grid.resolution / 2))];
+    assert!(centre.is_finite() && centre < 0.0, "the centre: {centre}");
+}
+
+#[test]
+fn rotate_and_mirror_move_a_shape_as_they_say() {
+    let axis = Vec3::new(1.0, 2.0, 0.5).normalize();
+    check(
+        "import distill::sdf::{box, op_union};
+         import distill::space::{rotate, mirror};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let axis = normalize(vec3<f32>(1.0, 2.0, 0.5));
+             let turned = box(rotate(p, axis, 0.7), vec3<f32>(0.5, 0.2, 0.3));
+             let q = mirror(p, vec3<f32>(1.0, 0.0, 0.0), 0.1);
+             let mirrored = box(q - vec3<f32>(0.5, 0.6, 0.0), vec3<f32>(0.15));
+             return op_union(turned, mirrored);
+         }",
+        1e-5,
+        |p| {
+            let turned = cuboid(turned_back(p, axis, 0.7), Vec3::new(0.5, 0.2, 0.3));
+            let behind = (p.x - 0.1).min(0.0);
+            let q = p - 2.0 * behind * Vec3::X;
+            let mirrored = cuboid(q - Vec3::new(0.5, 0.6, 0.0), Vec3::splat(0.15));
+            turned.min(mirrored)
+        },
+    );
+}
+
+/// A turned box is the box turned: a corner of the box turned by a quarter turn about z
+/// lands where the turn puts it.
+#[test]
+fn rotate_turns_counterclockwise_about_its_axis() {
+    // A box from x = 0.2 to 0.8, turned a quarter about z, reaches from y = 0.2 to 0.8.
+    check(
+        "import distill::sdf::box;
+         import distill::space::rotate;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let q = rotate(p, vec3<f32>(0.0, 0.0, 1.0), 1.5707963);
+             return box(q - vec3<f32>(0.5, 0.0, 0.0), vec3<f32>(0.3, 0.1, 0.1));
+         }",
+        1e-5,
+        |p| cuboid(p - Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.1, 0.3, 0.1)),
+    );
+}
+
+#[test]
+fn repeat_copies_a_shape_a_limited_number_of_times() {
+    check(
+        "import distill::sdf::sphere;
+         import distill::space::repeat;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let q = repeat(p, vec3<f32>(0.5, 1.0, 1.0), vec3<f32>(1.0, 0.0, 0.0));
+             return sphere(q, 0.15);
+         }",
+        1e-5,
+        |p| {
+            // Copies at x = -0.5, 0 and 0.5.
+            [-0.5, 0.0, 0.5]
+                .iter()
+                .map(|x| (p - Vec3::new(*x, 0.0, 0.0)).length() - 0.15)
+                .fold(f32::INFINITY, f32::min)
+        },
+    );
+}
+
+#[test]
+fn twist_and_bend_turn_each_slice() {
+    check(
+        "import distill::sdf::{box, op_union};
+         import distill::space::{twist, bend};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let twisted = box(twist(p, 1.5), vec3<f32>(0.6, 0.8, 0.2));
+             let bent = box(bend(p - vec3<f32>(0.0, 0.5, 0.0), 0.8), vec3<f32>(0.8, 0.1, 0.1));
+             return op_union(twisted, bent);
+         }",
+        1e-5,
+        |p| {
+            let twisted = cuboid(turned_back(p, Vec3::Y, 1.5 * p.y), Vec3::new(0.6, 0.8, 0.2));
+            let q = p - Vec3::new(0.0, 0.5, 0.0);
+            let bent = cuboid(turned_back(q, Vec3::Z, 0.8 * q.x), Vec3::new(0.8, 0.1, 0.1));
+            twisted.min(bent)
+        },
+    );
+}
+
+/// The model itself moved: its field read back at the moved point. A sphere mirrored is
+/// the same sphere, a sphere twisted about its centre too. Points whose turn would carry
+/// them out of the grid, where the field holds the edge's value, are skipped.
+#[test]
+fn the_model_can_be_moved_through_sample_sdf() {
+    let grid = grid();
+    let Some(values) = run(
+        &grid,
+        &[(
+            "import distill::script::sample_sdf;
+             import distill::space::{mirror, twist};
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 return sample_sdf(twist(mirror(p, vec3<f32>(1.0, 0.0, 0.0), 0.0), 0.5));
+             }",
+            &[],
+        )],
+    ) else {
+        return;
+    };
+    let reach = grid.side() / 2.0 - grid.voxel_size;
+    // Read between voxel centres, the sphere's field is interpolated.
+    assert_field(&grid, &values, 0.01, |_, p| {
+        (p.xz().length() < reach).then(|| sphere(p))
     });
 }
 
