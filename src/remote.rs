@@ -46,6 +46,7 @@ use crate::{
     output::new_output_dir,
 };
 
+mod library;
 mod render;
 
 pub struct DistillRemotePlugin;
@@ -60,6 +61,9 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::CAMERA, camera)
                 .with_method_main(method::RENDER, render::render)
                 .with_method_main(method::VIEW, render::view)
+                .with_method_main(method::LIBRARY, |In(_): In<Option<Value>>| {
+                    answer(library::library())
+                })
                 .with_method_main(method::STATUS, status),
             RemoteHttpPlugin::default(),
         ))

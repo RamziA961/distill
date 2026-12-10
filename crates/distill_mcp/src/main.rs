@@ -11,8 +11,9 @@ use std::process::ExitCode;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig,
+        CallToolRequestParams, CallToolResponse, Implementation, ListResourcesResult,
+        ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     transport::stdio,
@@ -21,6 +22,7 @@ use serde_json::Value;
 
 mod base64;
 mod brp;
+mod resources;
 mod tools;
 
 /// What the client is told about distill when it connects, for the model using the tools.
@@ -34,6 +36,11 @@ Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at ea
 `p` of the model in model units, given the distance `d` the steps before left there, \
 returning the new distance (negative inside). Its parameters are `override` declarations \
 with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value.
+
+Before writing a script, read the library's resources: distill://library/script shows a \
+whole script and the rules a field follows, and distill://library/sdf and \
+distill://library/noise hold shapes, ways to combine them, hollowing, cutting and noise, \
+each with how to call it. Import and reuse them rather than writing your own.
 
 Work in a loop: read `status`, change the object with a command tool (`add_step`, \
 `set_script`, `set_value`, `open` and the rest), and look with `render`; turn a section on \
@@ -68,7 +75,11 @@ struct Distill;
 
 impl ServerHandler for Distill {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("distill", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
@@ -92,5 +103,30 @@ impl ServerHandler for Distill {
             .await
             .map(Into::into)
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+    }
+
+    async fn list_resources(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        match tokio::task::spawn_blocking(resources::list).await {
+            Ok(Ok(resources)) => Ok(ListResourcesResult::with_all_items(resources)),
+            Ok(Err(error)) => Err(ErrorData::internal_error(error.to_string(), None)),
+            Err(error) => Err(ErrorData::internal_error(error.to_string(), None)),
+        }
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let uri = request.uri.clone();
+        match tokio::task::spawn_blocking(move || resources::read(&uri)).await {
+            Ok(Ok(contents)) => Ok(ReadResourceResult::new(vec![contents]).into()),
+            Ok(Err(message)) => Err(ErrorData::resource_not_found(message, None)),
+            Err(error) => Err(ErrorData::internal_error(error.to_string(), None)),
+        }
     }
 }

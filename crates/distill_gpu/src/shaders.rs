@@ -60,8 +60,10 @@ pub const LIBRARY: [ShaderFile; 6] = [
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 
 mod location;
+mod reference;
 
 pub use location::SourceLocation;
+pub use reference::{SCRIPT_MODULES, reference, summary};
 
 /// A shader that failed to compile or validate.
 #[derive(Clone, Debug)]

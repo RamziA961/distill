@@ -10,10 +10,12 @@ use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::Value;
 
 mod command;
+mod library;
 mod status;
 mod view;
 
 pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
+pub use library::{Library, LibraryModule};
 pub use status::{
     Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Status,
     StatusParams, StepStatus,
@@ -37,6 +39,9 @@ pub mod method {
     /// How the preview draws the result, and its section: [`crate::ViewParams`] to
     /// [`crate::ViewState`].
     pub const VIEW: &str = "distill/view";
+    /// The library modules scripts import, for a script author: nothing to
+    /// [`crate::Library`].
+    pub const LIBRARY: &str = "distill/library";
     /// Moves the orbit camera: [`crate::CameraParams`] to [`crate::CameraState`].
     pub const CAMERA: &str = "distill/camera";
     /// Takes a keymap action by name, as its key or button would; answers nothing.

@@ -35,7 +35,9 @@ fn value_noise(p: vec3<f32>) -> f32 {
 const MAX_OCTAVES: u32 = 8u;
 
 /// Value noise summed over `octaves` octaves (at most 8), each twice the frequency and half
-/// the amplitude of the last, scaled back to [-1, 1].
+/// the amplitude of the last, scaled back to [-1, 1]. To roughen a surface by up to 0.05
+/// model units, with bumps about half a unit apart: `return d - 0.05 * fbm(p * 2.0, 4u);`.
+/// Like any displacement, it makes the field steeper than a true distance.
 fn fbm(p: vec3<f32>, octaves: u32) -> f32 {
     var total = 0.0;
     var weight = 0.0;
