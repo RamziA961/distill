@@ -20,9 +20,11 @@ use crate::{
     editor::Editor,
 };
 use file::{MeshFile, OBJECT_EXTENSION, ObjectError, ObjectFile, StepFile};
+pub use history::{Actor, History, Move, move_history, note_changes};
 pub use steps::edit_steps;
 
 mod file;
+mod history;
 mod steps;
 
 pub struct ObjectPlugin;
@@ -31,7 +33,9 @@ impl Plugin for ObjectPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
             .init_resource::<Prompts>()
+            .init_resource::<History>()
             .add_systems(Startup, open_first)
+            .add_systems(PostUpdate, history::note_other_changes)
             .add_systems(
                 Update,
                 (

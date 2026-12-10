@@ -35,6 +35,10 @@ pub struct ObjectStatus {
     pub path: Option<PathBuf>,
     /// Whether its steps differ from those last opened or saved.
     pub unsaved: bool,
+    /// The change `undo` would take back, if there is one.
+    pub undo: Option<String>,
+    /// The change `redo` would put back, if there is one.
+    pub redo: Option<String>,
 }
 
 /// Sizes are in model units: the mesh's own, in which scripts work and meshes export. The

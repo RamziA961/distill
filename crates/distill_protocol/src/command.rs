@@ -112,6 +112,13 @@ pub enum Command {
         #[serde(default)]
         step: Option<usize>,
     },
+    /// Takes back the last change to the steps, whoever made it: added, removed, moved,
+    /// renamed or switched steps, scripts and values. Opening, saving, exporting and what is
+    /// previewed are not changes to undo. Answers with the change taken back.
+    Undo,
+    /// Puts back the last change undone. Any other change since clears what can be redone.
+    /// Answers with the change put back.
+    Redo,
 }
 
 /// What a command did.
@@ -129,6 +136,10 @@ pub enum Outcome {
     /// The folder slices were written into, named `<entity>_<kind>_<layer>.png`, and how
     /// many.
     Slices { dir: PathBuf, count: usize },
+    /// The change undo took back.
+    Undone { undone: String },
+    /// The change redo put back.
+    Redone { redone: String },
 }
 
 /// What PNG slices show, one image per layer of the grid.
@@ -239,6 +250,7 @@ mod tests {
             read(r#"{"command": "preview"}"#),
             Command::Preview { step: None }
         );
+        assert_eq!(read(r#"{"command": "undo"}"#), Command::Undo);
     }
 
     #[test]
@@ -254,6 +266,12 @@ mod tests {
         let json = |outcome| serde_json::to_string(&outcome).unwrap();
         assert_eq!(json(Outcome::Done), "null");
         assert_eq!(json(Outcome::Step { step: 2 }), r#"{"step":2}"#);
+        assert_eq!(
+            json(Outcome::Undone {
+                undone: "Added base".into()
+            }),
+            r#"{"undone":"Added base"}"#
+        );
     }
 
     fn schema_of(name: &str) -> CommandSchema {
@@ -266,7 +284,7 @@ mod tests {
     #[test]
     fn every_command_has_a_schema_of_its_own() {
         let names: Vec<_> = command_schemas().into_iter().map(|s| s.name).collect();
-        assert_eq!(names.len(), 13, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         assert!(names.contains(&"set_value".to_string()));
     }
 

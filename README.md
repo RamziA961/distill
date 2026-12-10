@@ -51,6 +51,10 @@ A pipeline is a list of steps run in order, each reading what the one before lef
 Pipeline window you add, rename, reorder, switch off and remove steps, and preview the model
 as any step leaves it (👁). Changing a step reruns the pipeline from that step.
 
+Undo and Redo, below the steps, take back and put back changes to the steps, their scripts
+and their values. History lists every change since the object was opened, marking those an
+agent made; click one to go back, or forward, to just after it.
+
 Sizes are in model units, the mesh's own. The grid is 256³ voxels over the mesh, so details
 thinner than about two voxels are lost.
 
@@ -115,6 +119,7 @@ folder the app runs from.
 | Wheel | Zoom towards the point under the cursor |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
+| Ctrl + Z | Undo a change to the steps; Ctrl + Shift + Z redoes it |
 | Ctrl + E | Export the result as a mesh |
 | Ctrl + Shift + E | Export the result as PNG slices |
 | F | Frame everything shown |
@@ -123,7 +128,7 @@ folder the app runs from.
 
 Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F,
 the numpad, ?) work only there and while no text field has the keyboard; click outside the
-panel to give them back.
+panel to give them back. Ctrl + Z in the script editor undoes typing there instead.
 
 ## Development
 

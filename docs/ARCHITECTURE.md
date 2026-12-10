@@ -273,6 +273,17 @@ flowchart LR
   `command::run` is the one place each is carried out, answering with an `Outcome` or a
   `CommandError`. Each kind is a system of its own, run with its fields as input: the file
   and step commands in the object module, the exports in the output module.
+- **History**: after each command `command::run` notes the steps, as `StepFile`s like the
+  unsaved check, with who sent it (the user, or a control-server client as the agent);
+  a change already made is noted as the user's before a command runs; and any other
+  change, such as a settled edit in the script editor, is noted at the end of a frame in
+  which the pipeline or a script changed, as the user's. Changes are found by comparing
+  with the steps last noted, and a run of changes to one name, value or script by the same
+  hand within two seconds is one change, described from where it started.
+  `Undo` and `Redo` are commands: they put the steps back in place, reusing the script
+  assets that already hold each text, so only scripts that differ compile again. Opening
+  or importing starts the record again. The pipeline window lists the changes, marking
+  the agent's, and goes back or forward to any of them.
 - **The editor** (`bevy_egui`, used by the app only): a pipeline window that adds steps
   with new blank scripts, removes, moves, renames, switches off and previews them, and
   holds the file buttons; a script panel that edits the selected step's script live; and
@@ -283,8 +294,8 @@ flowchart LR
   both send an `Action` message.
 
 Code: `src/command.rs` carries out every command; `src/object.rs` holds the open object,
-`src/object/steps.rs` carries out the step commands and `src/object/file.rs` reads and
-writes the file; `src/editor.rs` and `src/keymap.rs` are the editor and the keys.
+`src/object/steps.rs` carries out the step commands, `src/object/history.rs` keeps the
+changes for undo and `src/object/file.rs` reads and writes the file; `src/editor.rs` and `src/keymap.rs` are the editor and the keys.
 
 ### Control server and MCP
 
@@ -469,3 +480,4 @@ tested on CPU in CI.
 | 2026-12-10 | The key shows the size and volume of the model as the preview draws it, in model units. Each time the field changes and the pipeline settles it is read back without waiting for the GPU (`distill_gpu::start_read_sdf`), and `Field` works out the box around the solid and its volume on another thread; the measuring tools share the copy, kept only while one is on. A voxel counts towards the volume in part where the surface crosses it. |
 | 2026-12-10 | `distill/measure`, and so the MCP `measure` tool, gives the solid's volume when asked, with the same `Field::volume` as the key. |
 | 2026-12-10 | Measuring is finished for now. Holding Shift keeps the ruler's line along an axis. While the section is on, the rectangle around the solid it cuts is drawn on the plane and sized in the key, found by `Field::extent_in_plane`. A thin-wall view colours the surface where the wall behind it is thinner than a threshold (`ThinWalls`), measured in the raymarcher by walking in along the normal; `distill/view` sets both. |
+| 2026-12-10 | Added undo, redo and a history of changes to the steps. Each command's change is noted with who sent it, the user or an agent through the control server, and other changes, such as typing in the script editor, as the user's. `Undo` and `Redo` are commands, so the keys (Ctrl+Z, Ctrl+Shift+Z, left to a text field while it has the keyboard), the pipeline window and the MCP tools share them; the status names the next change each would make. |
