@@ -275,9 +275,11 @@ flowchart LR
   and step commands in the object module, the exports in the output module.
 - **History**: after each command `command::run` notes the steps, as `StepFile`s like the
   unsaved check, with who sent it (the user, or a control-server client as the agent);
-  any other change, such as a settled edit in the script editor, is noted at the end of the
-  frame as the user's. Changes are found by comparing with the steps last noted, and a run
-  of changes to one value or script by the same hand within two seconds is one change.
+  a change already made is noted as the user's before a command runs; and any other
+  change, such as a settled edit in the script editor, is noted at the end of a frame in
+  which the pipeline or a script changed, as the user's. Changes are found by comparing
+  with the steps last noted, and a run of changes to one name, value or script by the same
+  hand within two seconds is one change, described from where it started.
   `Undo` and `Redo` are commands: they put the steps back in place, reusing the script
   assets that already hold each text, so only scripts that differ compile again. Opening
   or importing starts the record again. The pipeline window lists the changes, marking
