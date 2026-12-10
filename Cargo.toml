@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/distill_bevy", "crates/distill_core", "crates/distill_gpu"]
+members = [
+    "crates/distill_bevy",
+    "crates/distill_core",
+    "crates/distill_gpu",
+    "crates/distill_mcp",
+]
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d"] }

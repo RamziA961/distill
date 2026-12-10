@@ -160,6 +160,14 @@ scripts/brp distill/command '{"command": "export_mesh", "dir": "out"}'  # answer
 
 Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 
+### MCP server
+
+`crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
+for an MCP client: `status`, `screenshot` (sent as an image), `command` and `camera`. It
+holds no state and does nothing the app does not: each tool is a call to the running app,
+which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
+in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
