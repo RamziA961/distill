@@ -240,6 +240,8 @@ fn the_library_matches_its_formulas() {
     });
 }
 
+/// Cut, then hollowed: the cut face gets a wall, a closed floor. Inside, the cut field is
+/// still an exact distance, so the floor is as thick as the walls.
 #[test]
 fn shell_and_plane_match_their_formulas() {
     let grid = grid();
@@ -248,8 +250,8 @@ fn shell_and_plane_match_their_formulas() {
         &[(
             "import distill::sdf::{shell, plane, op_difference};
              fn sdf(p: vec3<f32>, d: f32) -> f32 {
-                 let floor = plane(p, vec3<f32>(0.0, 1.0, 0.0), -0.4);
-                 return op_difference(shell(d, 0.2), floor);
+                 let flat = op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), -0.4));
+                 return shell(flat, 0.2);
              }",
             &[],
         )],
@@ -257,10 +259,17 @@ fn shell_and_plane_match_their_formulas() {
         return;
     };
     assert_field(&grid, &values, 1e-5, |_, p| {
-        let d = sphere(p);
-        let hollow = d.max(-d - 0.2);
-        Some(hollow.max(-(p.y + 0.4)))
+        let flat = sphere(p).max(-(p.y + 0.4));
+        Some(flat.max(-flat - 0.2))
     });
+    // On the axis, just above the cut: inside the floor, which is 0.2 thick.
+    let floor = UVec3::new(18, ((-0.3 - grid.min.y) / grid.voxel_size) as u32, 18);
+    let value = values[grid.linear_index(floor)];
+    assert!(
+        value < 0.0,
+        "no floor at {}: {value}",
+        grid.voxel_center(floor)
+    );
 }
 
 /// Two voxels away along an axis is another voxel's centre, where the field is read as

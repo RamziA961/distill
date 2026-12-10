@@ -27,7 +27,8 @@ fn plane(p: vec3<f32>, normal: vec3<f32>, offset: f32) -> f32 {
 
 /// The shape `d` hollowed: a wall `thickness` model units thick just inside its surface,
 /// so its outside stays where it was. Exact only while `d` is a true distance; a wall
-/// thinner than a few voxels breaks up. `return shell(d, 0.2);`
+/// thinner than a few voxels breaks up. `return shell(d, 0.2);`. Cut a shape before
+/// hollowing it to give the cut face a wall; cut after, and the cut is left open.
 fn shell(d: f32, thickness: f32) -> f32 {
     return max(d, -d - thickness);
 }

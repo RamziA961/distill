@@ -21,9 +21,12 @@
 //     override base: f32 = 0.0;
 //
 //     fn sdf(p: vec3<f32>, d: f32) -> f32 {
-//         let hollow = shell(d, thickness);
-//         return op_difference(hollow, plane(p, vec3<f32>(0.0, 1.0, 0.0), base));
+//         let flat = op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), base));
+//         return shell(flat, thickness);
 //     }
+//
+// Order matters: cut, then hollow, and the cut face gets a wall too, a closed floor.
+// Hollow, then cut, and the base is left open.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.
