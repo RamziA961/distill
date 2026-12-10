@@ -36,6 +36,7 @@ image = { version = "0.25.8", default-features = false, features = ["png"] }
 rfd = "0.18.0"
 ron = { workspace = true }
 serde = { workspace = true }
+serde_json = { version = "1", optional = true }
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 
@@ -54,6 +55,10 @@ distill-dev = [
     # Reloads assets, scripts included, when their files change.
     "bevy/file_watcher",
 ]
+# A control server for driving the app from outside, such as from a coding agent: Bevy's
+# remote protocol (JSON-RPC over HTTP on localhost:15702) with distill's own methods. It
+# lets anything on this machine change the app, so it is never on by default.
+remote = ["bevy/bevy_remote", "bevy/png", "dep:serde_json"]
 # Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
 trace = ["bevy/trace"]
 default = ["distill-dev"]

@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Something the user asks the app to do, by key or by button.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub enum Action {
     Open,
     ImportMesh,

@@ -88,7 +88,19 @@ impl OpenObject {
         }
     }
 
-    fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
+    /// What the window's title calls the object: its file name.
+    #[cfg(feature = "remote")]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Where the object is saved; `None` until it is.
+    #[cfg(feature = "remote")]
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
         self.steps(pipelines, sources)
             .map_or(true, |steps| steps != self.saved)
     }

@@ -23,7 +23,7 @@ impl Plugin for OutputPlugin {
 
 /// A new folder for one press's output, such as `temp/snapshot-003`: the first number not
 /// yet taken by `kind`. `temp/` is in the folder the app runs in.
-fn new_output_dir(kind: &str) -> std::io::Result<PathBuf> {
+pub(crate) fn new_output_dir(kind: &str) -> std::io::Result<PathBuf> {
     new_numbered_dir(Path::new("temp"), kind)
 }
 
