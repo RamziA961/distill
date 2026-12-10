@@ -110,6 +110,20 @@ the button: inside and outside, the signed or absolute distance, or one image of
 surface seen from above. Each export goes in a new numbered folder in `temp/`, in the
 folder the app runs from.
 
+### Without a window
+
+`distill run` runs an object's pipeline without opening a window and writes the result, for
+scripts and batch work. It needs a GPU, as the window does.
+
+```sh
+mise run headless assets/objects/cow.distill.ron --export out
+mise run headless assets/objects/cow.distill.ron --export out --slices occupancy
+```
+
+It prints each mesh file written, and the slices' folder, one a line. If a step does not
+compile or run, it says which on stderr, writes nothing and exits with 1. `distill --help`
+lists the options.
+
 ## Controls
 
 | Input | Action |
@@ -137,6 +151,7 @@ panel to give them back. Ctrl + Z in the script editor undoes typing there inste
 | `mise run run` | Run with developer overlays (FPS counter, wireframes) |
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
+| `mise run headless FILE --export DIR` | Run an object without a window and write the result |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
 | `mise run test` | Run tests |
