@@ -32,19 +32,22 @@ Bevy 0.20. A Cargo workspace of six crates:
   error; dialogs and asking about unsaved changes happen before a command is sent, and the
   file dialogs save through the same function. With the `remote` feature, a control server
   (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, renders,
-  the preview's view, actions, the camera and status, reading and answering with
+  the preview's view, measuring, actions, the camera and status, reading and answering with
   `distill_protocol`'s types. `distill/library` serves the script modules' references,
   made from `distill_gpu`'s own sources. A render draws the result, the source or both from a camera
   of its own into an image, framed on them; the source and the result are each drawn on a
   render layer of their own as well as the default one, so it sees only its subject. The status
   holds the model's bounds and the grid in model units, each step's parameters with their
   defaults and values (and its script when asked), its errors, and whether the pipeline
-  has settled.
+  has settled. `distill/measure` reads the field of the result, or of a chosen step, back
+  from the GPU and answers with `distill_core`'s `Field`: the solid's box within regions,
+  every place rays cross the surface, and the distance at points.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
   `PipelineStatus`, which also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands and the last run asked for done), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
+  step's script compiled as it stands and the last run asked for done; it reads back the
+  result, the voxelized mesh or any step's result, as the last run left them), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
   the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
   adds them all.
 - `crates/distill_protocol`: what can be asked of the running app and what it answers,
@@ -54,12 +57,13 @@ Bevy 0.20. A Cargo workspace of six crates:
   comments; `command_schemas` splits `Command`'s into one schema per command. No Bevy.
 - `crates/distill_mcp`: an MCP server over stdio for driving the running app from an MCP
   client, on `rmcp` (the protocol, its versions and its handshake) and tokio. It holds no
-  state: each tool (`status`, `render`, `screenshot`, `view`, `camera`, and one per
-  command) is a call to the control server, over a few lines of blocking HTTP client run
+  state: each tool (`status`, `render`, `screenshot`, `view`, `measure`, `camera`, and
+  one per command) is a call to the control server, over a few lines of blocking HTTP client run
   on tokio's blocking threads, so tools run side by side; renders and screenshots come
   back as images. Its tool schemas are `distill_protocol`'s, so they cannot drift from
   what the app reads. A command that changes the object answers once the pipeline has
-  settled, with the status beside its outcome; exports and renders wait for it first. It
+  settled, with the status beside its outcome; exports, renders and measuring wait for it
+  first. It
   polls the status for that, as the control server answers each call at once. The
   library's modules are its resources, at `distill://library/<module>`, read from the app,
   beside its modelling guides at `distill://skill/<name>`: the judgement no tool or
@@ -67,7 +71,9 @@ Bevy 0.20. A Cargo workspace of six crates:
   recipes), written in `crates/distill_mcp/skill/` and built into the server, so any MCP
   client gets them, with the app running or not. `skill/evals/` holds modelling tasks to
   test them with. `.mcp.json` registers it.
-- `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
+- `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers,
+  and `Field`, questions about a field on its grid (its value anywhere, the solid's box
+  within a region, where a ray crosses the surface) answered on the CPU.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf`,
   `space` and `noise`). Its voxelizer writes into a 3D texture and is tested on a GPU against
@@ -363,3 +369,4 @@ tested on CPU in CI.
 | 2026-12-10 | The script library grows. `distill::sdf` gains `round_box`, `cylinder`, `capsule`, `cone` (capped, with two radii) and `ellipsoid` (not exact, said so; its centre, where the formula is 0 / 0, answers the smallest radius). The new `distill::space` moves space: `rotate`, `mirror`, `repeat` (a limited number of copies), `twist` and `bend` each give the point to evaluate a field at, so they apply to a shape or, through `sample_sdf`, to the model itself. GPU tests check each against a formula on the CPU, and which way rotations and bends turn. |
 | 2026-12-10 | The script guide and the MCP server's instructions teach a pipeline of small steps, one job each and named for it, in place of one script doing everything: the guide's whole script is a single cut, and it works a piggy bank as three steps in order (flat base, hollow, coin slot). `shell`'s docs say to put the step that cuts before the step that hollows. |
 | 2026-12-10 | The MCP server serves modelling guides as resources, `distill://skill/modelling` and `distill://skill/recipes`: the working loop, planning a pipeline of small steps, the two ways to change a model, which steps keep true distances and where a cut goes around hollowing, choosing sizes, diagnosing results, and common objects as pipelines. They are written in `crates/distill_mcp/skill/` and built into the server, so every MCP client gets them, with or without the app running; the instructions say to read them before modelling. Three modelling tasks to test them with are in `skill/evals/`. |
+| 2026-12-10 | The model can be measured. `distill_core`'s `Field` answers questions about a field on its grid on the CPU: its value at any point (interpolated as the scripts' `sample_sdf` reads it), the box around the solid within a region (voxels inside, out to where the surface crosses towards a neighbour), and every place a ray crosses the surface, nearest first, so the thickness of each wall it passes (stepped half a voxel at a time, each crossing then halved down). A pipeline run sends back the texture of every step's result and of the voxelized mesh, so `SdfData` reads back any of them, not only the result. The control server's `distill/measure` reads the result's field, or a chosen step's, and answers a batch of extents, rays and points; the MCP server's `measure` tool waits for the pipeline to settle first. The modelling guide measures to place parts, rather than reading positions off renders or parsing the mesh file, which holds only the source. |

@@ -24,11 +24,32 @@ pub struct SdfData {
     pub preview: Handle<Image>,
     /// The texture behind `sdf`, set once the GPU has been asked to fill it.
     pub(crate) texture: Option<Texture>,
+    /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.
+    pub(crate) source_texture: Option<Texture>,
+    /// The texture holding each step's result, by step, as the last run left them; a step
+    /// that does not run holds its input's.
+    pub(crate) step_textures: Vec<Texture>,
+}
+
+/// Which of a pipeline's fields: the voxelized mesh it starts from, a step's result, or the
+/// pipeline's result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldAt {
+    Source,
+    /// As the step, counted from 0, leaves it.
+    Step(usize),
+    #[default]
+    Result,
 }
 
 impl SdfData {
     pub fn is_computed(&self) -> bool {
         self.texture.is_some()
+    }
+
+    /// How many steps' results there are to read back.
+    pub fn steps(&self) -> usize {
+        self.step_textures.len()
     }
 
     /// Copies the SDF back to the CPU, blocking until the GPU is done. `None` until the
@@ -38,7 +59,22 @@ impl SdfData {
         device: &RenderDevice,
         queue: &RenderQueue,
     ) -> Option<Result<Vec<f32>, ReadbackError>> {
-        let texture = self.texture.as_ref()?;
+        self.read_back_at(FieldAt::Result, device, queue)
+    }
+
+    /// Copies the field `at` back to the CPU, blocking until the GPU is done. `None` until
+    /// the SDF is computed, or for a step there is not.
+    pub fn read_back_at(
+        &self,
+        at: FieldAt,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<Result<Vec<f32>, ReadbackError>> {
+        let texture = match at {
+            FieldAt::Source => self.source_texture.as_ref()?,
+            FieldAt::Step(step) => self.step_textures.get(step)?,
+            FieldAt::Result => self.texture.as_ref()?,
+        };
         Some(distill_gpu::read_sdf(
             device.wgpu_device(),
             queue,

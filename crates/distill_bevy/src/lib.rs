@@ -32,7 +32,7 @@ pub use preview::{
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
-pub use sdf::SdfData;
+pub use sdf::{FieldAt, SdfData};
 pub use voxelization::{
     VoxelResolution, VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };

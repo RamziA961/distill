@@ -136,12 +136,17 @@ scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
 scripts/brp distill/screenshot                       # the window as a PNG in temp/
 scripts/brp distill/render '{"subject": "both"}'     # the models alone, framed, as a PNG in temp/
 scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
+scripts/brp distill/measure '{"extents": [{"min": [null, 0.12, null]}], "points": [[0, 0.1, 0]]}'
 ```
 
 A render draws the result, the source mesh or both from a camera of its own, framed on
 them, without the editor, gizmos or the other model; the app's camera does not move.
 `distill/view` sets how the preview draws the result, and the section that shows its
-inside, which a render shows too.
+inside, which a render shows too. `distill/measure` gives positions on the model as the
+pipeline, or a chosen `step`, leaves it, in model units: the box around the solid within
+each region (sides left out are open, so `{"min": [null, 0.12, null]}` is everything above
+y = 0.12), every place each ray crosses the surface (so the thickness of each wall it
+passes through), and the distance at points, negative inside.
 
 `distill/command` does what the pipeline window and the file buttons do, with nothing left
 to ask: every path is given and nothing unsaved is lost unless asked. It answers with what
@@ -164,10 +169,12 @@ Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 ### MCP server
 
 `crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
-for an MCP client: `status`, `render` and `screenshot` (sent as images), `view`, `camera`,
+for an MCP client: `status`, `render` and `screenshot` (sent as images), `view`,
+`measure`, `camera`,
 and one tool per command, described by the schemas `distill_protocol` generates from the app's own types. A
 command that changes the object answers once the change has run, with the status beside
-its outcome, and an export or a render first waits for every change before it; the status
+its outcome, and an export, a render or a measurement first waits for every change
+before it; the status
 tool can wait too. The library modules scripts import are its resources, at
 `distill://library/<module>`, each with its functions' signatures, docs and how to call
 them, so a model reuses them rather than writing its own. Beside them it serves modelling

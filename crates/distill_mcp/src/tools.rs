@@ -10,8 +10,8 @@ use std::{
 };
 
 use distill_protocol::{
-    CameraParams, CommandSchema, RenderParams, StatusParams, ViewParams, command_schemas, method,
-    schema,
+    CameraParams, CommandSchema, MeasureParams, RenderParams, StatusParams, ViewParams,
+    command_schemas, method, schema,
 };
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
@@ -64,6 +64,19 @@ pub fn list() -> Vec<Tool> {
             object(render_schema()),
         )
         .with_title("Render")
+        .with_annotations(read_only.clone()),
+        Tool::new(
+            "measure",
+            "Measures the model once every change made has run, in model units: the box \
+                around the solid within each region (open sides left out, so a slab or a \
+                half), every place each ray crosses the surface, nearest first (a height \
+                map, where to sit a part, the thickness of each wall it passes), and the distance to the surface at points (negative inside, \
+                so how deep). `step` measures the model as that step leaves it rather than \
+                the result. Ask many at once.",
+            object(schema::<MeasureParams>()),
+        )
+        .with_title("Measure")
+        .with_raw_output_schema(object(schema::<distill_protocol::Measurement>()))
         .with_annotations(read_only),
         Tool::new(
             "view",
@@ -141,6 +154,9 @@ pub fn call(name: &str, arguments: Value) -> CallToolResult {
         "screenshot" => image_of(method::SCREENSHOT, Map::new()),
         "render" => render(arguments),
         "view" => brp::call(method::VIEW, arguments).map(text),
+        "measure" => settled()
+            .and_then(|_| brp::call(method::MEASURE, arguments))
+            .map(CallToolResult::structured),
         "camera" => camera(arguments),
         _ if commands().iter().any(|command| command.name == name) => command(name, arguments),
         _ => return error(format!("There is no tool {name}.")),

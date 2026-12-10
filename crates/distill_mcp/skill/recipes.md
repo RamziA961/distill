@@ -60,8 +60,10 @@ into an empty field: a step returning just the shape replaces the model entirely
 ## Symmetric model
 
 **mirror** - `sample_sdf(mirror(p, normal, offset))` copies the side in front of the plane
-onto the side behind. Find the model's middle from its bounds, and check which side is the
-good one with a render: the normal points into the side that is kept.
+onto the side behind. The bounds' middle is only right for a model that sits square in
+them: measure the extent of the part that should be symmetric (a slab through the head,
+say) and mirror across its middle. Check which side is the good one with a render: the
+normal points into the side that is kept.
 
 ## Twisted or bent sculpture
 
@@ -83,8 +85,11 @@ are the same with `op_union`.
 ## Hanging loop or handle
 
 **loop** - `op_union(d, torus(rotate(p - where, axis, angle), radii))` with the torus
-overlapping the model so they join; or `op_smooth_union` to fillet the joint. A handle is a
-`capsule` from one point to another, both inside the surface.
+overlapping the model so they join; or `op_smooth_union` to fillet the joint. Find
+`where` with `measure`: a few rays straight down over the top give its height, and the
+torus sits a little below it so they overlap. A handle is a `capsule` from one point to
+another, both inside the surface: check them with `measure`'s points, which are negative
+inside.
 
 ## Rough or organic surface
 

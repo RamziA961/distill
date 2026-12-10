@@ -1,0 +1,302 @@
+//! Questions about a field sampled on a grid: how far the solid reaches, where a ray
+//! meets the surface, and the field's value at a point. They answer measurements of a model
+//! as a pipeline leaves it, from the voxels alone.
+
+use glam::{UVec3, Vec3};
+
+use crate::{geometry::Aabb, grid::SdfGrid};
+
+/// A field's values on a grid, one per voxel in the grid's storage order, negative inside.
+#[derive(Clone, Copy, Debug)]
+pub struct Field<'a> {
+    pub grid: SdfGrid,
+    values: &'a [f32],
+}
+
+/// Where a ray crosses the surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub point: Vec3,
+    /// How far along the ray, from its origin.
+    pub distance: f32,
+    /// Whether the ray passes from outside to inside there; false when it starts inside
+    /// and is leaving.
+    pub entering: bool,
+}
+
+/// How finely a ray is stepped along, in voxels: fine enough not to step over a wall two
+/// voxels thick.
+const RAY_STEP_VOXELS: f32 = 0.5;
+
+/// Halvings that place a crossing once a step has found it: far below a voxel.
+const BISECTIONS: u32 = 24;
+
+impl<'a> Field<'a> {
+    /// The field `values` holds on `grid`, or `None` if it does not hold one per voxel.
+    pub fn new(grid: SdfGrid, values: &'a [f32]) -> Option<Self> {
+        (values.len() == grid.voxel_count()).then_some(Self { grid, values })
+    }
+
+    fn at(&self, index: UVec3) -> f32 {
+        self.values[self.grid.linear_index(index)]
+    }
+
+    /// The field at `p`, interpolated between voxel centres; outside the grid, the value at
+    /// its nearest edge. The same as the scripts' `sample_sdf`.
+    pub fn sample(&self, p: Vec3) -> f32 {
+        let last = self.grid.resolution as i32 - 1;
+        let g = (p - self.grid.min) / self.grid.voxel_size - 0.5;
+        let base = g.floor();
+        let f = (g - base).clamp(Vec3::ZERO, Vec3::ONE);
+        let base = base.as_ivec3();
+        let index = |offset: glam::IVec3| {
+            (base + offset)
+                .clamp(glam::IVec3::ZERO, glam::IVec3::splat(last))
+                .as_uvec3()
+        };
+        let corner = |x: i32, y: i32, z: i32| self.at(index(glam::IVec3::new(x, y, z)));
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), f.x);
+        let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), f.x);
+        let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), f.x);
+        let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), f.x);
+        lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
+    }
+
+    /// The box around the solid within `region`: every voxel centre inside it, and every
+    /// point where the surface crosses between such a voxel and an outside neighbour, found
+    /// by interpolating between the two. `None` when no voxel centre in `region` is inside.
+    pub fn extent(&self, region: &Aabb) -> Option<Aabb> {
+        let grid = &self.grid;
+        let n = grid.resolution;
+        // The voxels whose centres lie in the region.
+        let first = ((region.min - grid.min) / grid.voxel_size - 0.5).ceil();
+        let last = ((region.max - grid.min) / grid.voxel_size - 0.5).floor();
+        let first = first.max(Vec3::ZERO);
+        let last = last.min(Vec3::splat((n - 1) as f32));
+        if first.cmpgt(last).any() {
+            return None;
+        }
+        let (first, last) = (first.as_uvec3(), last.as_uvec3());
+
+        let neighbours = [
+            glam::IVec3::X,
+            glam::IVec3::NEG_X,
+            glam::IVec3::Y,
+            glam::IVec3::NEG_Y,
+            glam::IVec3::Z,
+            glam::IVec3::NEG_Z,
+        ];
+        let mut found = Aabb::EMPTY;
+        for z in first.z..=last.z {
+            for y in first.y..=last.y {
+                for x in first.x..=last.x {
+                    let index = UVec3::new(x, y, z);
+                    let value = self.at(index);
+                    if value >= 0.0 {
+                        continue;
+                    }
+                    let centre = grid.voxel_center(index);
+                    found = found.grow(centre);
+                    for step in neighbours {
+                        let next = index.as_ivec3() + step;
+                        if next.cmplt(glam::IVec3::ZERO).any()
+                            || next.cmpge(glam::IVec3::splat(n as i32)).any()
+                        {
+                            continue;
+                        }
+                        let outside = self.at(next.as_uvec3());
+                        if outside < 0.0 {
+                            continue;
+                        }
+                        let t = value / (value - outside);
+                        let crossing = centre + step.as_vec3() * grid.voxel_size * t;
+                        found = found.grow(crossing.clamp(region.min, region.max));
+                    }
+                }
+            }
+        }
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// Every place the ray from `origin` along `direction` crosses the surface within the
+    /// grid, nearest first, so they alternate between entering and leaving the solid.
+    /// `direction` need not be a unit vector; a zero one meets nothing.
+    pub fn ray(&self, origin: Vec3, direction: Vec3) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        let Some(direction) = direction.try_normalize() else {
+            return hits;
+        };
+        let bounds = self.grid.bounds();
+        // Where the ray is within the grid, by the slab method.
+        let inverse = direction.recip();
+        let a = (bounds.min - origin) * inverse;
+        let b = (bounds.max - origin) * inverse;
+        let enter = a.min(b).max_element().max(0.0);
+        let exit = a.max(b).min_element();
+        if enter > exit {
+            return hits;
+        }
+
+        let step = self.grid.voxel_size * RAY_STEP_VOXELS;
+        let value = |t: f32| self.sample(origin + direction * t);
+        let mut t = enter;
+        let mut previous = value(t);
+        while t < exit {
+            let next = (t + step).min(exit);
+            let current = value(next);
+            if (previous < 0.0) != (current < 0.0) {
+                let entering = previous >= 0.0;
+                let (mut low, mut high) = (t, next);
+                for _ in 0..BISECTIONS {
+                    let middle = (low + high) / 2.0;
+                    if (value(middle) < 0.0) == entering {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                let distance = (low + high) / 2.0;
+                hits.push(Hit {
+                    point: origin + direction * distance,
+                    distance,
+                    entering,
+                });
+            }
+            previous = current;
+            t = next;
+        }
+        hits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit sphere's exact distance, on a grid reaching a little past it.
+    fn sphere_values(grid: &SdfGrid) -> Vec<f32> {
+        let n = grid.resolution;
+        let mut values = vec![0.0; grid.voxel_count()];
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let index = UVec3::new(x, y, z);
+                    values[grid.linear_index(index)] = grid.voxel_center(index).length() - 1.0;
+                }
+            }
+        }
+        values
+    }
+
+    fn grid() -> SdfGrid {
+        SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 48, 4).unwrap()
+    }
+
+    fn everywhere() -> Aabb {
+        Aabb::new(Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY))
+    }
+
+    #[test]
+    fn a_field_holds_one_value_per_voxel() {
+        assert!(Field::new(grid(), &[0.0; 3]).is_none());
+    }
+
+    #[test]
+    fn sampling_matches_the_field_between_voxels() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        // Exact on a voxel centre, close between them where the field is smooth (not at
+        // the sphere's centre, where the distance comes to a point), and held at the edge
+        // outside.
+        let centre = grid.voxel_center(UVec3::new(10, 20, 30));
+        assert!((field.sample(centre) - (centre.length() - 1.0)).abs() < 1e-6);
+        for p in [
+            Vec3::new(0.1, 0.2, -0.3),
+            Vec3::new(0.3, -0.7, 0.2),
+            Vec3::new(0.95, 0.0, 0.0),
+        ] {
+            assert!((field.sample(p) - (p.length() - 1.0)).abs() < 0.01, "{p}");
+        }
+        let edge = grid.voxel_center(UVec3::new(47, 24, 24));
+        let past = Vec3::new(10.0, edge.y, edge.z);
+        assert!((field.sample(past) - field.sample(edge)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_extent_reaches_the_surface_between_voxels() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        let extent = field.extent(&everywhere()).unwrap();
+        let tolerance = grid.voxel_size * 0.1;
+        assert!(
+            extent.min.abs_diff_eq(Vec3::splat(-1.0), tolerance),
+            "{extent:?}"
+        );
+        assert!(
+            extent.max.abs_diff_eq(Vec3::splat(1.0), tolerance),
+            "{extent:?}"
+        );
+    }
+
+    #[test]
+    fn the_extent_within_a_region_is_of_the_solid_there() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        // Above y = 0.5 the sphere is a cap, 0.866 in radius at its base.
+        let region = Aabb::new(
+            Vec3::new(f32::NEG_INFINITY, 0.5, f32::NEG_INFINITY),
+            Vec3::splat(f32::INFINITY),
+        );
+        let cap = field.extent(&region).unwrap();
+        let tolerance = grid.voxel_size;
+        assert!((cap.min.y - 0.5).abs() <= tolerance && (cap.max.y - 1.0).abs() <= tolerance);
+        assert!((cap.max.x - 0.75f32.sqrt()).abs() <= tolerance, "{cap:?}");
+        let nothing = Aabb::new(Vec3::splat(1.5), Vec3::splat(2.0));
+        assert!(field.extent(&nothing).is_none());
+    }
+
+    #[test]
+    fn a_ray_meets_the_surface_where_it_is() {
+        let grid = grid();
+        let values = sphere_values(&grid);
+        let field = Field::new(grid, &values).unwrap();
+        // From far above, straight down: through the grid's top, into the sphere and out.
+        let down = field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y);
+        assert_eq!(down.len(), 2, "{down:?}");
+        assert!(down[0].point.abs_diff_eq(Vec3::Y, 1e-3), "{down:?}");
+        assert!((down[0].distance - 4.0).abs() < 1e-3 && down[0].entering);
+        assert!(down[1].point.abs_diff_eq(Vec3::NEG_Y, 1e-3) && !down[1].entering);
+        // From inside, out: leaving, and nothing after.
+        let out = field.ray(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!((out[0].point.length() - 1.0).abs() < 1e-3 && !out[0].entering);
+        // Past it, and away from the grid: nothing.
+        assert!(field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::X).is_empty());
+        assert!(field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::Y).is_empty());
+        assert!(field.ray(Vec3::ZERO, Vec3::ZERO).is_empty());
+    }
+
+    /// Through a hollow sphere, a ray crosses both walls, so their thickness reads off the
+    /// distances.
+    #[test]
+    fn a_ray_through_a_hollow_crosses_each_wall_twice() {
+        let grid = grid();
+        let values: Vec<f32> = sphere_values(&grid)
+            .into_iter()
+            .map(|d| d.max(-d - 0.25))
+            .collect();
+        let field = Field::new(grid, &values).unwrap();
+        let hits = field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y);
+        let heights: Vec<f32> = hits.iter().map(|hit| hit.point.y).collect();
+        let entering: Vec<bool> = hits.iter().map(|hit| hit.entering).collect();
+        assert_eq!(entering, [true, false, true, false], "{hits:?}");
+        for (height, expected) in heights.iter().zip([1.0, 0.75, -0.75, -1.0]) {
+            assert!((height - expected).abs() < 1e-3, "{heights:?}");
+        }
+        assert!((hits[1].distance - hits[0].distance - 0.25).abs() < 1e-3);
+    }
+}

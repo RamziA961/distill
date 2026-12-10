@@ -5,12 +5,14 @@
 //! layout matches the shader structs they are read as.
 
 pub mod bvh;
+pub mod field;
 pub mod geometry;
 pub mod grid;
 pub mod mesh;
 pub mod surface_nets;
 
 pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuDipole, GpuTriangle, WINDING_FAR_FIELD};
+pub use field::{Field, Hit};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, SdfGrid};
 pub use mesh::TriangleMesh;
