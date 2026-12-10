@@ -15,10 +15,15 @@ use bevy::{
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_bevy::{BvhTargetMarker, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker};
 
-use crate::editor::Editor;
+use crate::{
+    command::{Command, CommandError, CommandFailed, Outcome},
+    editor::Editor,
+};
 use file::{MeshFile, OBJECT_EXTENSION, ObjectError, ObjectFile, StepFile};
+pub use steps::edit_steps;
 
 mod file;
+mod steps;
 
 pub struct ObjectPlugin;
 
@@ -29,13 +34,21 @@ impl Plugin for ObjectPlugin {
             .add_systems(Startup, open_first)
             .add_systems(
                 Update,
-                (ask_to_quit, handle_requests, finish_dialog, show_title).chain(),
+                (
+                    ask_to_quit,
+                    handle_requests,
+                    finish_dialog,
+                    show_failures,
+                    show_title,
+                )
+                    .chain(),
             )
             .add_systems(EguiPrimaryContextPass, draw_prompts);
     }
 }
 
-/// What can be done with the object, from the editor's menu, its keys or closing the window.
+/// What the editor's buttons, its keys or closing the window ask of the object, before the
+/// path is picked and unsaved changes are asked about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileCommand {
     Open,
@@ -148,16 +161,25 @@ struct Dialog {
 
 /// What replacing the open object and saving it touch.
 #[derive(SystemParam)]
-struct Models<'w, 's> {
+pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
-    editor: ResMut<'w, Editor>,
+    /// Absent without a window.
+    editor: Option<ResMut<'w, Editor>>,
 }
 
 impl Models<'_, '_> {
+    /// Puts in edits still settling in the editor, as they are part of what is saved, or
+    /// lost.
+    fn flush_editor(&mut self) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.flush(&mut self.sources);
+        }
+    }
+
     /// Opens the object file or imports the mesh at `path`, in place of `old`.
     fn load(
         &mut self,
@@ -196,7 +218,9 @@ impl Models<'_, '_> {
                 placement,
             ))
             .id();
-        self.editor.object_replaced();
+        if let Some(editor) = self.editor.as_mut() {
+            editor.object_replaced();
+        }
         self.commands.insert_resource(OpenObject {
             path: object_path,
             name: file_name(path),
@@ -291,8 +315,7 @@ fn handle_requests(
         if prompts.dialog.is_some() {
             continue;
         }
-        // Edits still settling in the editor are part of what is saved, or lost.
-        models.editor.flush(&mut models.sources);
+        models.flush_editor();
         let command = request.command;
         let object = object.as_deref_mut();
         match command {
@@ -300,17 +323,14 @@ fn handle_requests(
                 let Some(object) = object else {
                     continue;
                 };
-                let path = object.path.clone().filter(|_| command == FileCommand::Save);
-                match path {
-                    Some(path) => {
-                        let saved = object.save(path.clone(), &models.pipelines, &models.sources);
-                        if let Err(error) = saved {
-                            prompts.error = Some(failure(command, &path, &error));
-                            // Whatever was to follow the save waits.
-                            return;
-                        }
+                if command == FileCommand::Save && object.path.is_some() {
+                    if let Err(error) = save(Some(object), None, &models) {
+                        prompts.error = Some(error.to_string());
+                        // Whatever was to follow the save waits.
+                        return;
                     }
-                    None => prompts.dialog = Some(open_dialog(FileCommand::SaveAs, Some(object))),
+                } else {
+                    prompts.dialog = Some(open_dialog(FileCommand::SaveAs, Some(object)));
                 }
             }
             FileCommand::Open | FileCommand::ImportMesh | FileCommand::Quit => {
@@ -376,23 +396,83 @@ fn finish_dialog(
     };
     let command = dialog.command;
     prompts.dialog = None;
-    let Some(mut path) = answer else {
+    let Some(path) = answer else {
         return;
     };
     let result = if command == FileCommand::SaveAs {
-        if !is_object_file(&path) {
-            path.as_mut_os_string().push(format!(".{OBJECT_EXTENSION}"));
-        }
-        match object.as_deref_mut() {
-            Some(object) => object.save(path.clone(), &models.pipelines, &models.sources),
-            None => Ok(()),
-        }
+        save(object.as_deref_mut(), Some(path), &models).map(|_| ())
     } else {
-        models.load(command, &path, object.as_deref())
+        models
+            .load(command, &path, object.as_deref())
+            .map_err(|error| CommandError::new(failure(command, &path, &error)))
     };
     if let Err(error) = result {
-        prompts.error = Some(failure(command, &path, &error));
+        prompts.error = Some(error.to_string());
     }
+}
+
+/// Shows why a command sent from the editor or the keys could not be carried out.
+fn show_failures(mut failures: MessageReader<CommandFailed>, mut prompts: ResMut<Prompts>) {
+    if let Some(CommandFailed(error)) = failures.read().last() {
+        prompts.error = Some(error.to_string());
+    }
+}
+
+/// Carries out the open, import and save commands.
+pub fn run_file_command(
+    In(command): In<Command>,
+    mut object: Option<ResMut<OpenObject>>,
+    mut models: Models,
+) -> Result<Outcome, CommandError> {
+    models.flush_editor();
+    let (file_command, path, discard_unsaved) = match command {
+        Command::Open {
+            path,
+            discard_unsaved,
+        } => (FileCommand::Open, path, discard_unsaved),
+        Command::Import {
+            path,
+            discard_unsaved,
+        } => (FileCommand::ImportMesh, path, discard_unsaved),
+        Command::Save { path } => return save(object.as_deref_mut(), path, &models),
+        _ => return Err(CommandError::new("Not a file command.")),
+    };
+    if !discard_unsaved
+        && let Some(object) = object.as_deref()
+        && object.unsaved(&models.pipelines, &models.sources)
+    {
+        return Err(CommandError::new(format!(
+            "{} has unsaved changes: save it first, or discard them.",
+            object.name
+        )));
+    }
+    models
+        .load(file_command, &path, object.as_deref())
+        .map_err(|error| CommandError::new(failure(file_command, &path, &error)))?;
+    Ok(Outcome::Done)
+}
+
+/// Saves `object` at `path`, given the object file's extension if it lacks it, or where it
+/// was last saved.
+fn save(
+    object: Option<&mut OpenObject>,
+    path: Option<PathBuf>,
+    models: &Models,
+) -> Result<Outcome, CommandError> {
+    let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
+    let mut path = path.or_else(|| object.path.clone()).ok_or_else(|| {
+        CommandError::new(format!(
+            "{} has not been saved yet: give a path to save it at.",
+            object.name
+        ))
+    })?;
+    if !is_object_file(&path) {
+        path.as_mut_os_string().push(format!(".{OBJECT_EXTENSION}"));
+    }
+    object
+        .save(path.clone(), &models.pipelines, &models.sources)
+        .map_err(|error| CommandError::new(failure(FileCommand::Save, &path, &error)))?;
+    Ok(Outcome::Saved { path })
 }
 
 /// "cow.obj * — distill", the star while there are unsaved changes.

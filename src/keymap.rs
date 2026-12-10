@@ -19,6 +19,7 @@ use bevy_egui::{
 
 use crate::{
     camera::{marker::CameraMarkerPrimary, systems::controls::pointer_over_view},
+    command::Command,
     object::{FileCommand, FileRequest},
     utils::input_utils::is_modifier,
 };
@@ -221,17 +222,33 @@ fn view_keys(
     }
 }
 
-/// Passes the file actions on to the open object.
-fn file_actions(mut actions: MessageReader<Action>, mut files: MessageWriter<FileRequest>) {
+/// Passes the file actions on to the open object, to ask for a path or about unsaved
+/// changes, and sends the export commands.
+fn file_actions(
+    mut actions: MessageReader<Action>,
+    mut files: MessageWriter<FileRequest>,
+    mut commands: MessageWriter<Command>,
+) {
     for action in actions.read() {
-        let command = match action {
+        let file = match action {
             Action::Open => FileCommand::Open,
             Action::ImportMesh => FileCommand::ImportMesh,
             Action::Save => FileCommand::Save,
             Action::SaveAs => FileCommand::SaveAs,
+            Action::ExportMesh => {
+                commands.write(Command::ExportMesh { dir: None });
+                continue;
+            }
+            Action::ExportSlices => {
+                commands.write(Command::ExportSlices {
+                    dir: None,
+                    kind: None,
+                });
+                continue;
+            }
             _ => continue,
         };
-        files.write(FileRequest::new(command));
+        files.write(FileRequest::new(file));
     }
 }
 

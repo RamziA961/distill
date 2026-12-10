@@ -7,16 +7,17 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Pipeline, PipelineStatus, PipelineStep, PreviewView, ScriptSource, Scripts, SdfPipeline,
-    SectionView, StepError,
+    Pipeline, PipelineStatus, PipelineStep, PreviewView, Scripts, SdfPipeline, SectionView,
+    StepError,
 };
 
 use super::{
-    Editor, OpenScript, highlight, new_step, step_name,
-    steps::{StepEdit, StepList},
+    Editor, OpenScript, highlight, step_name,
     toolbar::{draw_legends, draw_toolbar},
 };
-use crate::{camera::marker::CameraMarkerPrimary, keymap::Action, output::SnapshotType};
+use crate::{
+    camera::marker::CameraMarkerPrimary, command::Command, keymap::Action, output::SnapshotType,
+};
 
 /// The script panel's starting width, in logical pixels.
 const PANEL_WIDTH: f32 = 460.0;
@@ -38,11 +39,8 @@ pub(super) enum Placement {
 #[derive(Default)]
 struct Actions {
     select: Option<usize>,
-    edits: Vec<StepEdit>,
-    /// Adds a step with a new script.
-    add: bool,
-    /// The step to preview, or `None` for the result.
-    preview: Option<Option<usize>>,
+    /// Edits to the pipeline, sent as commands.
+    commands: Vec<Command>,
     place: Option<Placement>,
 }
 
@@ -51,14 +49,14 @@ pub(super) fn draw_panel(
     mut contexts: EguiContexts,
     mut editor: ResMut<Editor>,
     scripts: Res<Scripts>,
-    mut sources: ResMut<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
-    mut targets: Query<(&mut SdfPipeline, Option<&PipelineStatus>)>,
-    mut pipelines: ResMut<Assets<Pipeline>>,
+    targets: Query<(&SdfPipeline, Option<&PipelineStatus>)>,
+    pipelines: Res<Assets<Pipeline>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
+    mut commands: MessageWriter<Command>,
     mut snapshot_type: ResMut<SnapshotType>,
     mut view: ResMut<PreviewView>,
     mut section: ResMut<SectionView>,
@@ -176,8 +174,7 @@ pub(super) fn draw_panel(
     draw_toolbar(&ctx, view_rect, &mut view, &mut section, &mut requests);
     draw_legends(&ctx, view_rect, *view, &section);
 
-    let target = targets.iter_mut().next().map(|(target, _)| target);
-    apply(&mut editor, actions, &mut sources, &mut pipelines, target);
+    apply(&mut editor, actions, &mut commands);
     fit_camera(&mut camera, &window, covered);
     Ok(())
 }
@@ -265,7 +262,10 @@ fn steps(
                 .on_hover_text("Run this step; when off, it passes its input through")
                 .changed()
             {
-                actions.edits.push(StepEdit::Toggle(index));
+                actions.commands.push(Command::SetEnabled {
+                    step: index,
+                    enabled,
+                });
             }
             let selected = index == editor.selected;
             if ui
@@ -282,21 +282,27 @@ fn steps(
                     .on_hover_text("Remove this step")
                     .clicked()
                 {
-                    actions.edits.push(StepEdit::Remove(index));
+                    actions.commands.push(Command::RemoveStep { step: index });
                 }
                 if ui
                     .add_enabled(index < last, egui::Button::new("⬇").small())
                     .on_hover_text("Move down")
                     .clicked()
                 {
-                    actions.edits.push(StepEdit::Move(index, 1));
+                    actions.commands.push(Command::MoveStep {
+                        step: index,
+                        to: index + 1,
+                    });
                 }
                 if ui
                     .add_enabled(index > 0, egui::Button::new("⬆").small())
                     .on_hover_text("Move up")
                     .clicked()
                 {
-                    actions.edits.push(StepEdit::Move(index, -1));
+                    actions.commands.push(Command::MoveStep {
+                        step: index,
+                        to: index - 1,
+                    });
                 }
                 let previewed = target.preview == Some(index);
                 if ui
@@ -308,15 +314,23 @@ fn steps(
                     })
                     .clicked()
                 {
-                    actions.preview = Some((!previewed).then_some(index));
+                    actions.commands.push(Command::Preview {
+                        step: (!previewed).then_some(index),
+                    });
                 }
             });
         });
     }
-    actions.add |= ui
+    if ui
         .button("+ Add step")
         .on_hover_text("A step with a new, blank script")
-        .clicked();
+        .clicked()
+    {
+        actions.commands.push(Command::AddStep {
+            name: None,
+            script: None,
+        });
+    }
 }
 
 /// "2. ripple", marked when the step is off or failing.
@@ -364,7 +378,9 @@ fn header(
             .on_hover_text("The step's name")
             .changed()
         {
-            actions.edits.push(StepEdit::Rename(index, name));
+            actions
+                .commands
+                .push(Command::RenameStep { step: index, name });
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (placement, label, hint) in [
@@ -439,14 +455,9 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: 
     }
 }
 
-/// Applies what was done in the window and the panel.
-fn apply(
-    editor: &mut Editor,
-    actions: Actions,
-    sources: &mut Assets<ScriptSource>,
-    pipelines: &mut Assets<Pipeline>,
-    target: Option<Mut<SdfPipeline>>,
-) {
+/// Applies what was done in the window and the panel to the editor, and sends the edits
+/// to the pipeline.
+fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<Command>) {
     if let Some(step) = actions.select {
         editor.selected = step;
     }
@@ -454,33 +465,7 @@ fn apply(
         editor.placement = placement;
         editor.place_pipeline_window = placement != Placement::Floating;
     }
-    let Some(mut target) = target else {
-        return;
-    };
-    let mut edits = actions.edits;
-    if actions.add
-        && let Some(pipeline) = pipelines.get(&target.pipeline)
-    {
-        edits.push(StepEdit::Add(new_step(&pipeline.steps, sources)));
-    }
-    let mut preview = actions.preview.unwrap_or(target.preview);
-    // Only an edit marks the pipeline changed. A rename reruns nothing, as no step's key
-    // changes.
-    if !edits.is_empty()
-        && let Some(mut pipeline) = pipelines.get_mut(&target.pipeline)
-    {
-        let mut list = StepList {
-            steps: &mut pipeline.steps,
-            selected: &mut editor.selected,
-            preview: &mut preview,
-        };
-        for edit in edits {
-            list.apply(edit);
-        }
-    }
-    if target.preview != preview {
-        target.preview = preview;
-    }
+    commands.write_batch(actions.commands);
 }
 
 /// Keeps the 3D view beside a docked editor, or on the whole window under a floating one.

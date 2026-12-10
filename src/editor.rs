@@ -3,8 +3,8 @@
 //! same path a changed file takes, so compiling, errors and keeping the last version that
 //! compiled are `distill_bevy`'s.
 //!
-//! A step added here gets a new script that lives only in memory; saving the object keeps
-//! it, with the pipeline, in the object file.
+//! Edits to the pipeline are sent as commands; a step added gets a new script that lives
+//! only in memory, and saving the object keeps it, with the pipeline, in the object file.
 
 use std::path::Path;
 
@@ -18,20 +18,7 @@ use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPi
 
 mod highlight;
 mod panel;
-mod steps;
 mod toolbar;
-
-/// What a new step's script starts as.
-const BLANK_SCRIPT: &str = "\
-// `sdf` is run at each point `p` of the model, in model units, with the distance `d` the
-// steps before gave it there, and returns the new distance. Parameters are `override`
-// declarations with a default, such as `override amount: f32 = 0.1;`: change the default
-// to change the step.
-
-fn sdf(p: vec3<f32>, d: f32) -> f32 {
-    return d;
-}
-";
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
 /// every half-typed word.
@@ -115,17 +102,12 @@ impl Editor {
     pub fn object_replaced(&mut self) {
         self.selected = 0;
     }
-}
 
-/// A new step to add after `steps`, whose script is blank and held in memory only. It is
-/// numbered after the steps, skipping names already taken.
-fn new_step(steps: &[PipelineStep], sources: &mut Assets<ScriptSource>) -> PipelineStep {
-    let taken = |name: &str| steps.iter().any(|step| step.name.as_deref() == Some(name));
-    let name = (steps.len() + 1..)
-        .map(|number| format!("step {number}"))
-        .find(|name| !taken(name))
-        .expect("some number is free");
-    PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT))).named(name)
+    /// The step whose script is open, counted from 0, for edits to the list of steps to
+    /// keep it open.
+    pub fn selected_mut(&mut self) -> &mut usize {
+        &mut self.selected
+    }
 }
 
 /// What `step` is listed as: its name, or else its script's file name.
@@ -308,29 +290,6 @@ mod tests {
         open.take_asset_text("from elsewhere");
         assert_eq!(open.text.as_deref(), Some("mine"));
         assert_eq!(open.settled_edit(2.0).as_deref(), Some("mine"));
-    }
-
-    #[test]
-    fn new_steps_are_blank_and_numbered() {
-        let mut sources = Assets::<ScriptSource>::default();
-        let first = new_step(&[], &mut sources);
-        let second = new_step(std::slice::from_ref(&first), &mut sources);
-        assert_eq!(sources.get(&first.script).unwrap().text, BLANK_SCRIPT);
-        assert_eq!(first.name.as_deref(), Some("step 1"));
-        assert_eq!(second.name.as_deref(), Some("step 2"));
-    }
-
-    #[test]
-    fn a_new_step_skips_names_taken() {
-        let mut sources = Assets::<ScriptSource>::default();
-        let step = |name: &str| PipelineStep::new(Handle::default()).named(name);
-        let new = new_step(&[step("step 2"), step("step 3")], &mut sources);
-        assert_eq!(new.name.as_deref(), Some("step 4"));
-    }
-
-    #[test]
-    fn the_blank_script_compiles() {
-        distill_gpu::Script::compile(BLANK_SCRIPT).unwrap();
     }
 
     #[test]

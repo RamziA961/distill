@@ -1,13 +1,19 @@
-use crate::{keymap::Action, output::new_output_dir};
+use std::path::PathBuf;
+
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::SdfData;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
+use serde::Deserialize;
+
+use super::{output_dir, read_back};
+use crate::command::{CommandError, Outcome};
 
 /// What the slices show, picked beside the button that writes them.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SnapshotType {
     #[default]
     Occupancy,
@@ -47,64 +53,37 @@ impl SnapshotType {
 
 struct SliceStack(Vec<DynamicImage>);
 
-/// On [`Action::ExportSlices`], writes every computed SDF as PNG slices of the picked
-/// [`SnapshotType`] into a new folder in `temp/`.
-pub fn snapshotter(
-    mut actions: MessageReader<Action>,
-    snapshot_type: Res<SnapshotType>,
+/// Writes every computed SDF as PNG slices of `kind`, or the picked [`SnapshotType`], into
+/// `dir` or a new folder in `temp/`.
+pub fn export_slices(
+    In((dir, kind)): In<(Option<PathBuf>, Option<SnapshotType>)>,
+    picked: Res<SnapshotType>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-) {
-    if !actions.read().any(|action| *action == Action::ExportSlices) {
-        return;
-    }
-
-    let temp_path = match new_output_dir("snapshot") {
-        Ok(dir) => dir,
-        Err(error) => {
-            error!("Cannot create the snapshot folder: {error}");
-            return;
-        }
-    };
-
-    info!("Processing snapshots for {} items.", sdfs.iter().count());
-
-    for (entity, sdf) in sdfs.iter() {
-        let voxels = match sdf.read_back(&device, &queue) {
-            None => {
-                warn!("Entity {entity:?} is not voxelized yet. Skipping snapshot.");
-                continue;
-            }
-            Some(Err(error)) => {
-                error!("Cannot read the SDF of entity {entity:?}: {error}");
-                continue;
-            }
-            Some(Ok(values)) => values,
-        };
-        let voxels = voxels.as_slice();
+) -> Result<Outcome, CommandError> {
+    let kind = kind.unwrap_or(*picked);
+    let read = read_back(&sdfs, &device, &queue)?;
+    let dir = output_dir(dir, "snapshot")?;
+    let mut files = Vec::new();
+    for (entity, sdf, voxels) in read {
         let n = sdf.grid.resolution;
-
-        let SliceStack(slices) = match *snapshot_type {
-            SnapshotType::Occupancy => occupancy_visualization(voxels, n),
-            SnapshotType::SignedDistance => signed_distance_visualization(voxels, n),
-            SnapshotType::AbsoluteDistance => absolute_distance_visualization(voxels, n),
-            SnapshotType::MaximumSurfaceProjection => max_surface_projection(voxels, n),
+        let SliceStack(slices) = match kind {
+            SnapshotType::Occupancy => occupancy_visualization(&voxels, n),
+            SnapshotType::SignedDistance => signed_distance_visualization(&voxels, n),
+            SnapshotType::AbsoluteDistance => absolute_distance_visualization(&voxels, n),
+            SnapshotType::MaximumSurfaceProjection => max_surface_projection(&voxels, n),
         };
-
         for (i, slice) in slices.iter().enumerate() {
-            let slice_path =
-                temp_path.join(format!("{entity}_{}_{i:03}.png", snapshot_type.file_tag()));
-            _ = slice.save(slice_path).map_err(|e| {
-                error!(
-                    "Failed to save snapshot for entity {:?} slice {}: {}",
-                    entity, i, e
-                )
-            });
+            let path = dir.join(format!("{entity}_{}_{i:03}.png", kind.file_tag()));
+            slice.save(&path).map_err(|error| {
+                CommandError::new(format!("Cannot write {}: {error}", path.display()))
+            })?;
+            files.push(path);
         }
-
-        info!("Snapshot(s) for entity {:?} completed.", entity);
+        info!("Slices for entity {entity:?} written to {}.", dir.display());
     }
+    Ok(Outcome::Written { dir, files })
 }
 
 fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {

@@ -21,9 +21,17 @@ Bevy 0.20. A Cargo workspace of four crates:
   that builds the model's pipeline from none, adding steps with new blank scripts that
   live in memory, removing, moving, renaming, switching off and previewing them; and a
   script panel that edits the selected step's script asset live. The keymap is one table of
-  the app's actions and their keys; keys and buttons both send an `Action` message. With
-  the `remote` feature, a control server (Bevy's remote protocol) takes `distill/` methods
-  for screenshots, actions, the camera and status.
+  the app's actions and their keys; keys and buttons both send an `Action` message.
+  Everything done to the object (open, import, save, export, and each edit to its
+  pipeline) is a `Command`, data that says all it needs, and `command::run` is the one
+  place each is carried out, answering with an `Outcome` or a `CommandError`. Each kind is
+  a system of its own, run with its fields as input: the file commands and the step
+  commands in the object module, the exports in the output module. The pipeline window
+  and the keys send commands as messages, run once a frame, with failures shown as an
+  error; dialogs and asking about unsaved changes happen before a command is sent, and the
+  file dialogs save through the same function. With the `remote` feature, a control server
+  (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, actions,
+  the camera and status.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
@@ -159,8 +167,8 @@ flowchart TD
     end
 
     subgraph output_plugin["OutputPlugin (app)"]
-        snap["snapshotter<br/>PNG slices to a new temp/snapshot-NNN, Action::ExportSlices"]
-        export["export_meshes<br/>Action::ExportMesh"]
+        snap["export_slices<br/>PNG slices to a folder or a new temp/snapshot-NNN<br/>answers with the files written"]
+        export["export_mesh<br/>answers with the files written"]
     end
 
     mesh --> build
@@ -176,8 +184,13 @@ flowchart TD
     compile -->|"Scripts resource"| steps
     compile -->|"errors, parameters"| panel
     panel -->|"settled edits into the ScriptSource asset"| compile
-    window -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
-    window -->|"SdfPipeline::preview"| steps
+    window -->|"Command messages: step edits, exports"| command["command::run<br/>Command: open, import, save, export, step edits<br/>answers with an Outcome or a CommandError"]
+    remote["control server, remote feature<br/>distill/command"] --> command
+    command -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
+    command -->|"SdfPipeline::preview"| steps
+    command -->|"open, import, save"| object
+    command --> snap
+    command --> export
     toolbar -->|"PreviewView resource"| spawn
     toolbar -->|"SectionView resource"| spawn
     toolbar -->|"SectionView resource"| plane
@@ -270,3 +283,4 @@ tested on CPU in CI.
 | 2026-12-09 | The camera orbits the model with the mouse instead of flying with a captured cursor. `OrbitCamera` (target, distance, yaw, pitch) sets the camera's transform: left-drag orbits, right-, middle- or Shift + left-drag pans so the grabbed point follows the cursor, and the wheel zooms about the point under the cursor on the plane through the target. The cursor is always free: no capture, Shift + L or W A S D. A drag or zoom starts only over the camera's viewport and where `EguiWantsInput` says egui does not want the pointer, and a drag goes on over a window until its button is let go. `bevy_egui` no longer absorbs Bevy's input, which would have ended such drags; the export and snapshot keys run only while egui does not want the keyboard instead. |
 | 2026-12-09 | One keymap, `keymap::KEYMAP`, lists every action with its name and keys, and keys and buttons both send an `Action` message, which the object, output and camera read. App actions hold Ctrl and go through egui's shortcuts: open, save and save as as before, export mesh on Ctrl+E and export slices on Ctrl+Shift+E instead of E and C. View keys are single keys read from Bevy, as egui does not tell the numpad from the number row, and act only over the 3D view while no text field has the keyboard: F frames everything shown and Numpad 1, 3 and 7 turn the camera to the front (from -X), side (from +Z) and top. ? shows a list of the controls, built from the table, with the mouse's. The pipeline window gains Export mesh and Export slices buttons and a picker for what the slices show, which replaces Shift+C; the toolbar gains a camera menu and a ? button; tooltips name each action's keys. |
 | 2026-12-09 | Added a control server, behind the `remote` feature (off by default, `mise run run-remote`): Bevy's remote protocol on localhost:15702, with distill's own methods beside Bevy's. `distill/screenshot` writes the window to a PNG, through a file renamed into place so a reader never sees half of it; `distill/action` sends any keymap `Action` by name; `distill/camera` moves the orbit camera and returns where it is; `distill/status` returns the open object, whether it is unsaved, its steps with their compile and step errors, and the frame time. `scripts/brp` calls a method from the shell and waits for a screenshot's file. |
+| 2026-12-09 | Added `Command`: everything done to the object as data, carried out in one place, `command::run`, which answers with an `Outcome` or a `CommandError`. Each kind is a system run with its fields as input: open, import and save in the object module, the step edits (add, remove, move, switch, rename, set script, set value, preview) in its new `steps` module, mesh and slice export in the output module, which now return the files they wrote. The pipeline window sends step edits as command messages instead of editing the pipeline itself; export keys and buttons send export commands; a failure is shown as an error. File dialogs and the unsaved-changes question stay with the editor and the object, before a command, and save through the same function as the save command. Moving a step now takes it to any place, the steps between shifting along, and a blank name clears a step's name. The control server's `distill/command` runs any command and answers with its outcome; opening over unsaved changes is refused unless asked to discard them. |
