@@ -24,8 +24,8 @@ something specific here, and change it when its meaning does.
 - **Result**: what the last step leaves: what is drawn, exported and measured, unless a
   step's output is chosen instead to preview or to measure.
 - **Preview**: the raymarched drawing of the result, or of a chosen step's output.
-- **Section**: a plane square to an axis of the model, cutting the preview so its inside
-  shows, such as a shell's wall.
+- **Section**: a plane through the model, square to an axis or tilted, cutting the preview
+  so its inside shows, such as a shell's wall.
 - **Object**: a mesh and its pipeline, opened from and saved to one `.distill.ron` file,
   scripts included. The app has one open at a time.
 - **Model**: the shape the pipeline makes of the source; in the app, the open object's

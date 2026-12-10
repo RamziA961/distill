@@ -31,16 +31,14 @@ pub struct SectionPlane {
 
 impl SectionPlane {
     /// Where [`SectionView`] puts this plane, in the grid's space: a 1 × 1 rectangle facing
-    /// +Z, turned to face the side cut away and stretched over the grid.
+    /// +Z, turned to face the side cut away and stretched over the grid's widest cross
+    /// section, the grid's diagonal across. Its shader draws only the part inside the grid.
     pub fn transform(&self, section: &SectionView) -> Transform {
-        let axis = section.axis.unit();
-        let side = self.grid.side();
-        let centre = self.grid.min + Vec3::splat(side / 2.0);
-        let along = self.grid.min.dot(axis) + section.position.clamp(0.0, 1.0) * side;
+        let reach = self.grid.side() * 3.0_f32.sqrt();
         Transform {
-            translation: centre + axis * (along - centre.dot(axis)),
+            translation: section.point(&self.grid),
             rotation: Quat::from_rotation_arc(Vec3::Z, section.cut_normal()),
-            scale: Vec3::new(side, side, 1.0),
+            scale: Vec3::new(reach, reach, 1.0),
         }
     }
 }

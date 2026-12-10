@@ -204,18 +204,26 @@ from its texture on the GPU; nothing is meshed to draw it.
   them together. The shared `distill::` modules are registered the same way.
 - **Views**: the `PreviewView` resource draws the model shaded or as a step-count view,
   colouring every ray through the grid by its samples of the field, misses included.
-- **Section**: the `SectionView` resource puts a plane square to an axis of the model's
-  space through every preview, cutting one side away. The raymarcher learns only the
-  half-space and marches the part of each ray it keeps. The plane is a `SectionPlane`, a
-  child of the cuboid, drawn by its own alpha-blended shader through `raymarch::field`:
-  the field where the plane crosses the grid, opaque inside the solid and see-through
-  outside, with contour lines and a line on the surface.
+- **Section**: the `SectionView` resource puts a plane through every preview, cutting one
+  side away. It faces any direction in the model's space, square to an axis or tilted,
+  and its position runs from 0 where it first touches the grid to 1 where it last does.
+  The raymarcher learns only the half-space and marches the part of each ray it keeps.
+  The plane is a `SectionPlane`, a child of the cuboid, drawn by its own alpha-blended
+  shader through `raymarch::field`: the field where the plane crosses the grid, opaque
+  inside the solid and see-through outside, with contour lines and a line on the surface.
+  The plane's square is the grid's diagonal across, so it covers the grid however it is
+  tilted, and the shader draws only the part inside the grid.
+- **Section handles**: the editor draws handles on each plane, over the model: an arrow
+  from its centre towards the side cut away, which a drag slides along the way the plane
+  faces, and two rings about the plane's own axes, which a drag turns to tilt it about
+  its centre. The toolbar's axis buttons turn it square to an axis again.
 - **Camera**: an orbit camera; left-drag orbits, right- or middle-drag pans, the wheel
-  zooms to the cursor. The editor's toolbar sets the view, the section and fixed camera
-  views.
+  zooms to the cursor. It starts no drag while something in the view has the pointer
+  (`ViewPointerTaken`), as the section's handles do when the pointer is on one. The
+  editor's toolbar sets the view, the section and fixed camera views.
 
 Code: `crates/distill_bevy/src/preview.rs`, its WESL in `crates/distill_bevy/src/shaders/`;
-the camera in `src/camera.rs`.
+the section's handles in `src/editor/section_gizmo.rs`; the camera in `src/camera.rs`.
 
 ### The open object and commands
 
@@ -280,7 +288,8 @@ flowchart LR
   - `distill/render` draws the result, the source or both from a camera of its own into an
     image, framed on them; the source and the result each also draw on a render layer of
     their own, so a render sees only its subject. `distill/screenshot` writes the window.
-  - `distill/view` sets the preview's view and section; `distill/camera` moves the camera.
+  - `distill/view` sets the preview's view and section, square to an axis or facing any
+    direction; `distill/camera` moves the camera.
   - `distill/measure` reads the result's field, or a chosen step's, back from the GPU and
     answers a batch of extents, rays and points with `Field`.
   - `distill/library` serves the script modules' references, made from `distill_gpu`'s own
@@ -307,22 +316,10 @@ its resources in `crates/distill_mcp/src/resources.rs` and its guides in
 
 ### Tests
 
-- `distill_core` and `distill_protocol` are tested on the CPU; `distill_gpu`'s tests compile
-  the library and the kernel, and on a GPU check the voxelizer against `distill_core` and
-  each library function against a formula on the CPU.
-- `distill_bevy`'s own tests compile the raymarcher's shaders and check its grid uniform
-  against the shared struct.
-- Headless tests in `distill_bevy` run its plugins on a GPU without a window: spheres go
-  through the BVH, the voxelizer and the readback; scripts run as one-step pipelines (from
-  memory and from an example file; edited, broken, with bad values and removed);
-  pipelines chain steps (rerunning from the changed step, passing through, adding and
-  removing steps, the preview, reading back each step, loading from a file).
-- The raymarcher draws a sphere into an image from outside, from inside its box, and
-  turned and stretched, checked for its outline (to half a voxel), its depth and its
-  shading against the mesh drawn by Bevy. A section through the sphere's middle must show
-  the plane opaque inside the solid and see-through around it. A slab two voxels thick,
-  seen about 1° from edge-on, must show no holes and not reach a quarter of a voxel past
-  its faces. The tests voxelize at 128, the resolution their limits were measured at.
+Each crate tests what it holds, beside its code or in its `tests/` folder. Tests that need a
+GPU (`distill_gpu`'s, and `distill_bevy`'s headless tests, which run its plugins without a
+window and draw into images) skip themselves where there is none, as in CI, so they run
+locally; the rest run in CI too.
 
 ## Target
 
@@ -445,3 +442,4 @@ tested on CPU in CI.
 | 2026-12-10 | The model can be measured. `distill_core`'s `Field` answers questions about a field on its grid on the CPU: its value at any point (interpolated as the scripts' `sample_sdf` reads it), the box around the solid within a region (voxels inside, out to where the surface crosses towards a neighbour), and every place a ray crosses the surface, nearest first, so the thickness of each wall it passes (stepped half a voxel at a time, each crossing then halved down). A pipeline run sends back the texture of every step's result and of the voxelized mesh, so `SdfData` reads back any of them, not only the result. The control server's `distill/measure` reads the result's field, or a chosen step's, and answers a batch of extents, rays and points; the MCP server's `measure` tool waits for the pipeline to settle first. The modelling guide measures to place parts, rather than reading positions off renders or parsing the mesh file, which holds only the source. |
 | 2026-12-10 | The Current architecture is split by part under a diagram of the whole system (who drives it, the app, the GPU, files in and out) and one of the crates: from mesh to model, pipelines and scripts, the preview, the open object and commands, the control server and MCP, and tests. A part gets a diagram only where it shows how pieces connect, with boxes that only name a thing and its job; features (the section, view modes) and which function does what are in the text, in place of one diagram of every plugin with implementation details in its boxes. The details are in the text under each diagram. |
 | 2026-12-10 | The rules the code keeps are written out in one place. Beside this file: `EXTENDING.md`, how to add a command, a control-server method, a library function, a guide or an eval; `GLOSSARY.md`, the terms. Each part of the Current architecture ends with where its code is, and every top-level module says what it holds in its `//!` comment. A test fails when a path the docs name no longer exists, and the MCP server's tests fail when an eval does not allow one of its tools or its case and grader differ. |
+| 2026-12-10 | The section plane can face any direction, not only square to an axis: `SectionView` holds a direction, the raymarcher and the plane's shader find the plane in each grid from it, and the plane's square covers the grid however it is tilted, drawn only inside it. The editor draws handles on the plane over the model: an arrow that a drag slides along the way the plane faces, and two rings that a drag turns to tilt it about its centre. The camera starts no drag while something in the view has the pointer, so grabbing a handle does not orbit. `distill/view` and the MCP server's `view` take a direction beside an axis, and answer with the direction, and the axis only when the plane is square to one. |

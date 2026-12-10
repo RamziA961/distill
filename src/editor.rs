@@ -18,6 +18,7 @@ use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPi
 
 mod highlight;
 mod panel;
+mod section_gizmo;
 mod toolbar;
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
@@ -28,7 +29,7 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(EguiPlugin::default())
+        app.add_plugins((EguiPlugin::default(), section_gizmo::SectionGizmoPlugin))
             // Input is not taken from the rest of the app while the editor wants it: the
             // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
             // a camera drag as soon as it passed over a window.

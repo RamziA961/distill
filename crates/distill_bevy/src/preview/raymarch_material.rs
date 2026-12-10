@@ -8,6 +8,8 @@ use bevy::{
     shader::ShaderRef,
 };
 
+use distill_core::SdfGrid;
+
 use crate::gpu_types::GpuSdfGrid;
 
 /// Draws an SDF by sphere tracing it inside the cuboid the material is put on.
@@ -54,16 +56,18 @@ pub const STEP_COUNT_SCALE: u32 = 128;
 /// A plane through every preview's grid. The part of the model on one side of it is cut
 /// away, and the plane shows the field where it crosses the grid: blue inside, orange
 /// outside, darker away from the surface, with a line every [`SECTION_CONTOUR_VOXELS`] voxels
-/// of distance and a white line on the surface itself. One setting for every preview.
+/// of distance and a white line on the surface. One setting for every preview.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SectionView {
     pub enabled: bool,
-    /// The axis the plane is square to, in the model's own space.
-    pub axis: SectionAxis,
-    /// Cuts away the side the axis points to, or the other side when set.
+    /// The way the plane faces, in the model's own space: a unit vector, along an axis or
+    /// tilted any way.
+    pub direction: Vec3,
+    /// Cuts away the side `direction` points to, or the other side when set.
     pub flipped: bool,
-    /// Where the plane crosses the grid along the axis, from 0 at its low side to 1 at its
-    /// high side.
+    /// Where the plane crosses the grid along `direction`, from 0 where the plane first
+    /// touches the grid to 1 where it last does. Along an axis, 0 is the grid's low side
+    /// and 1 its high side.
     pub position: f32,
 }
 
@@ -71,7 +75,7 @@ impl Default for SectionView {
     fn default() -> Self {
         Self {
             enabled: false,
-            axis: SectionAxis::X,
+            direction: Vec3::X,
             flipped: false,
             position: 0.5,
         }
@@ -90,9 +94,41 @@ pub enum SectionAxis {
 impl SectionView {
     /// The unit normal of the plane that points to the side cut away, in the model's space.
     pub fn cut_normal(&self) -> Vec3 {
-        let normal = self.axis.unit();
-        if self.flipped { -normal } else { normal }
+        if self.flipped {
+            -self.direction
+        } else {
+            self.direction
+        }
     }
+
+    /// The axis the plane is square to, if it is not tilted.
+    pub fn axis(&self) -> Option<SectionAxis> {
+        [SectionAxis::X, SectionAxis::Y, SectionAxis::Z]
+            .into_iter()
+            .find(|axis| self.direction.abs_diff_eq(axis.unit(), 1e-6))
+    }
+
+    /// A point on the plane, in the grid's space: the nearest to the grid's centre.
+    pub fn point(&self, grid: &SdfGrid) -> Vec3 {
+        let side = grid.side();
+        let centre = grid.min + Vec3::splat(side / 2.0);
+        centre
+            + self.direction * (self.position.clamp(0.0, 1.0) - 0.5) * extent(self.direction, side)
+    }
+
+    /// The position that puts the plane through `point`, in the grid's space, as it faces
+    /// now; clamped to the grid.
+    pub fn position_through(&self, grid: &SdfGrid, point: Vec3) -> f32 {
+        let side = grid.side();
+        let centre = grid.min + Vec3::splat(side / 2.0);
+        (0.5 + (point - centre).dot(self.direction) / extent(self.direction, side)).clamp(0.0, 1.0)
+    }
+}
+
+/// How far a plane facing the unit vector `direction` travels across a grid of side `side`,
+/// from first touching it to last.
+fn extent(direction: Vec3, side: f32) -> f32 {
+    side * direction.abs().element_sum()
 }
 
 impl SectionAxis {
@@ -116,22 +152,26 @@ pub const SECTION_INSIDE_COLOR: [f32; 3] = [0.10, 0.30, 0.90];
 /// The section plane's colour outside the solid at the surface, in linear light.
 pub const SECTION_OUTSIDE_COLOR: [f32; 3] = [0.95, 0.45, 0.10];
 
-/// [`SectionView`] as the raymarcher reads it.
+/// [`SectionView`] as the raymarcher reads it. The shader finds the plane in each
+/// preview's grid as [`SectionView::point`] does.
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct GpuSection {
-    /// Points to the side that is cut away.
-    normal: Vec3,
+    /// The way the plane faces.
+    direction: Vec3,
     /// 1 when the section is shown.
     enabled: u32,
     position: f32,
+    /// 1 when the side `direction` points away from is cut away.
+    flipped: u32,
 }
 
 impl From<SectionView> for GpuSection {
     fn from(section: SectionView) -> Self {
         Self {
-            normal: section.cut_normal(),
+            direction: section.direction,
             enabled: section.enabled.into(),
             position: section.position.clamp(0.0, 1.0),
+            flipped: section.flipped.into(),
         }
     }
 }
@@ -160,5 +200,68 @@ impl MaterialExtension for RaymarchMaterialExtension {
         // Shade the far side of the cuboid so the camera can also be inside it.
         descriptor.primitive.cull_mode = Some(Face::Front);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid() -> SdfGrid {
+        SdfGrid {
+            min: Vec3::new(-1.0, -2.0, -3.0),
+            voxel_size: 0.5,
+            resolution: 8,
+        }
+    }
+
+    fn facing(direction: Vec3, position: f32) -> SectionView {
+        SectionView {
+            enabled: true,
+            direction,
+            flipped: false,
+            position,
+        }
+    }
+
+    #[test]
+    fn along_an_axis_the_position_runs_from_the_low_side_to_the_high() {
+        let grid = grid();
+        assert_eq!(facing(Vec3::Y, 0.0).point(&grid).y, grid.min.y);
+        assert_eq!(facing(Vec3::Y, 0.25).point(&grid).y, grid.min.y + 1.0);
+        assert_eq!(
+            facing(Vec3::Y, 1.0).point(&grid).y,
+            grid.min.y + grid.side()
+        );
+    }
+
+    #[test]
+    fn a_tilted_plane_touches_the_grid_at_its_ends() {
+        let grid = grid();
+        let direction = Vec3::ONE.normalize();
+        // At 0 the plane touches the grid's lowest corner, at 1 its highest.
+        let low = facing(direction, 0.0).point(&grid);
+        let high = facing(direction, 1.0).point(&grid);
+        let far = grid.min + Vec3::splat(grid.side());
+        assert!((low - grid.min).dot(direction).abs() < 1e-5);
+        assert!((high - far).dot(direction).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_position_through_a_point_puts_the_plane_through_it() {
+        let grid = grid();
+        let section = facing(Vec3::new(1.0, 2.0, 0.5).normalize(), 0.0);
+        let point = Vec3::new(0.5, -0.5, -1.0);
+        let through = SectionView {
+            position: section.position_through(&grid, point),
+            ..section
+        };
+        assert!((through.point(&grid) - point).dot(section.direction).abs() < 1e-5);
+    }
+
+    #[test]
+    fn only_an_untilted_plane_has_an_axis() {
+        assert_eq!(facing(Vec3::Z, 0.5).axis(), Some(SectionAxis::Z));
+        assert_eq!(facing(Vec3::ONE.normalize(), 0.5).axis(), None);
     }
 }

@@ -3,12 +3,14 @@
 
 import distill_bevy::raymarch::field::{grid, grid_side};
 
-// A plane square to an axis of the grid's space, `position` of the way across the grid.
-// The side `normal` points to is cut away.
+// A plane facing `direction`, `position` of the way across the grid along it, from where
+// it first touches the grid to where it last does. The side `direction` points to is cut
+// away, or the other side when `flipped` is 1. Kept in step with `SectionView::point`.
 struct Section {
-    normal: vec3<f32>,
+    direction: vec3<f32>,
     enabled: u32,
     position: f32,
+    flipped: u32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(106)
@@ -29,10 +31,13 @@ fn clip_to_section(origin: vec3<f32>, dir: vec3<f32>, t_start: f32, t_end: f32) 
     }
     // How far past the plane, towards the side cut away, the ray is at its origin, and how
     // fast that changes along it.
-    let axis = abs(section.normal);
-    let plane = dot(axis, grid.min) + section.position * grid_side();
-    let past_origin = dot(section.normal, origin) - dot(section.normal, axis) * plane;
-    let past_rate = dot(section.normal, dir);
+    let side = grid_side();
+    let centre = grid.min + vec3<f32>(0.5 * side);
+    let extent = side * dot(abs(section.direction), vec3<f32>(1.0));
+    let point = centre + section.direction * (section.position - 0.5) * extent;
+    let normal = select(section.direction, -section.direction, section.flipped != 0u);
+    let past_origin = dot(normal, origin - point);
+    let past_rate = dot(normal, dir);
     if (abs(past_rate) < 1e-7) {
         // Parallel to the plane: all kept or all cut away.
         if (past_origin > 0.0) {

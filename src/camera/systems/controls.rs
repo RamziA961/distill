@@ -26,6 +26,11 @@ pub struct Drag {
     last: Vec2,
 }
 
+/// Set while something in the 3D view, such as the section's handle, has the pointer: the
+/// camera then starts no drag.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct ViewPointerTaken(pub bool);
+
 /// Whether the pointer is over `camera`'s viewport, away from any editor window or widget.
 pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput) -> bool {
     !egui.wants_any_pointer_input()
@@ -46,6 +51,7 @@ pub fn orbit_camera_system<C>(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     egui: Res<EguiWantsInput>,
+    taken: Res<ViewPointerTaken>,
     config: Res<CameraConfiguration<C>>,
     mut drag: Local<Option<Drag>>,
 ) where
@@ -60,6 +66,7 @@ pub fn orbit_camera_system<C>(
     }
     if drag.is_none()
         && over_view
+        && !taken.0
         && let Some(cursor) = cursor
     {
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
