@@ -5,7 +5,7 @@
 //! them is recorded alike: a command, from the pipeline window, the keys or the control
 //! server, is noted as soon as it has run, with who sent it; anything else, such as an edit
 //! typed into the script editor once it settles, is noted at the end of the frame as the
-//! user's. A run of changes to the same value or script, by the same hand and close
+//! user's. A run of changes to the same name, value or script, by the same hand and close
 //! together, is one change. Undoing puts the steps back as they were, reusing the scripts
 //! already there so that only those that differ compile again. Opening or importing an
 //! object starts the record again.
@@ -24,7 +24,8 @@ use crate::{
 /// How many changes are kept to undo; older ones are forgotten.
 const KEPT: usize = 200;
 
-/// How close together, in seconds, changes to the same value or script are taken as one.
+/// How close together, in seconds, changes to the same name, value or script are taken as
+/// one.
 const MERGE_SECONDS: f64 = 2.0;
 
 /// Who made a change.
@@ -50,9 +51,11 @@ pub struct Entry {
     at: f64,
 }
 
-/// What a run of changes taken as one is to: a value or a script of a step.
+/// What a run of changes taken as one is to: a step's name, a value or its script. The
+/// name field renames the step as each letter is typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Merge {
+    Name(usize),
     Value(usize, String),
     Script(usize),
 }
@@ -119,8 +122,9 @@ impl History {
                     && last.by == by
                     && now - last.at < MERGE_SECONDS =>
             {
+                // Described from where the run started: "Renamed grow to swell".
+                last.change = describe(&last.before, &steps).0;
                 last.after = steps.clone();
-                last.change = change;
                 last.at = now;
                 if last.before == last.after {
                     // Changed and changed back: nothing to undo.
@@ -205,7 +209,10 @@ fn describe(before: &[StepFile], after: &[StepFile]) -> (String, Option<Merge>) 
             name: new.name.clone(),
             ..old.clone()
         }) {
-            return (format!("Renamed {step} to {}", name(after, index)), None);
+            return (
+                format!("Renamed {step} to {}", name(after, index)),
+                Some(Merge::Name(index)),
+            );
         }
         if only(StepFile {
             enabled: new.enabled,
@@ -508,6 +515,21 @@ mod tests {
         // Changed back within the run: nothing left to undo of it.
         history.note(id, with(0.4), Actor::Agent, 10.0);
         assert_eq!(history.entries().count(), 2);
+    }
+
+    #[test]
+    fn a_name_typed_letter_by_letter_is_one_rename() {
+        let id = AssetId::<Pipeline>::default();
+        let mut history = History::default();
+        let first = steps();
+        history.note(id, first.clone(), Actor::You, 0.0);
+        for (typed, at) in [("s", 1.0), ("sw", 1.2), ("swe", 1.4), ("swell", 1.7)] {
+            let mut renamed = first.clone();
+            renamed[0].name = Some(typed.into());
+            history.note(id, renamed, Actor::You, at);
+        }
+        assert_eq!(history.entries().count(), 1);
+        assert_eq!(history.to_undo().unwrap().change, "Renamed grow to swell");
     }
 
     #[test]
