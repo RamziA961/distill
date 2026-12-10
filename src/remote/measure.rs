@@ -79,6 +79,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
             .iter()
             .map(|point| field.sample(Vec3::from(*point)))
             .collect(),
+        volume: params.volume.then(|| field.volume()),
     }
 }
 
@@ -90,4 +91,44 @@ fn aabb(region: &Region) -> Aabb {
         side(region.min, f32::NEG_INFINITY),
         side(region.max, f32::INFINITY),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use distill_core::SdfGrid;
+
+    use super::*;
+
+    /// A sphere of radius 1 at the origin, on a grid from -2 to 2.
+    fn sphere() -> (SdfGrid, Vec<f32>) {
+        let grid = SdfGrid {
+            min: Vec3::splat(-2.0),
+            voxel_size: 0.0625,
+            resolution: 64,
+        };
+        let mut values = vec![0.0; grid.voxel_count()];
+        for z in 0..64 {
+            for y in 0..64 {
+                for x in 0..64 {
+                    let index = UVec3::new(x, y, z);
+                    values[grid.linear_index(index)] = grid.voxel_center(index).length() - 1.0;
+                }
+            }
+        }
+        (grid, values)
+    }
+
+    #[test]
+    fn the_volume_is_given_only_when_asked_for() {
+        let (grid, values) = sphere();
+        let field = Field::new(grid, &values).unwrap();
+        assert_eq!(answer_with(&field, &MeasureParams::default()).volume, None);
+        let asked = MeasureParams {
+            volume: true,
+            ..default()
+        };
+        let volume = answer_with(&field, &asked).volume.unwrap();
+        let exact = 4.0 / 3.0 * std::f32::consts::PI;
+        assert!((volume - exact).abs() < exact * 0.01, "{volume}");
+    }
 }

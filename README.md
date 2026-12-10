@@ -1,12 +1,12 @@
 # distill
 
-distill turns triangle meshes into signed distance fields (SDFs) on the GPU, with the goal of
-modifying them with user-written shader scripts and turning the result back into a mesh.
+distill reshapes 3D models for printing. It turns a triangle mesh into a signed distance
+field (SDF) on the GPU, runs a pipeline of small shader scripts over it, each one a step
+such as growing, hollowing, cutting or adding a shape, and turns the result back into a
+mesh, or into PNG slices for a resin printer.
 
-**Status:** early development. Today it loads an OBJ mesh, voxelizes it into a 256³ SDF with a
-compute shader, renders the SDF by raymarching inside Bevy, and exports it as an OBJ or STL
-mesh. A user script runs on the SDF before it is drawn and exported. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current and target
-architecture.
+**Status:** early development. It opens OBJ meshes and exports OBJ and STL meshes and PNG
+slices; the slicer for resin printers is still to come.
 
 ## Requirements
 
@@ -28,65 +28,80 @@ architecture.
 ## Getting started
 
 ```sh
-mise install       # Rust toolchain with clippy and rustfmt
-mise run run       # build and run with developer overlays
+mise install                                      # Rust toolchain with clippy and rustfmt
+mise run run -- assets/objects/cow.distill.ron    # build and open the example object
 ```
 
-The app works on one object at a time: a mesh and the pipeline run on its SDF. It starts
-with nothing open: import a mesh, such as the examples in `assets/models`, or open an object
-with the buttons at the top of the Pipeline window. A file named on the command line, an
-object or an OBJ mesh, opens at startup: `mise run run -- assets/models/cow.obj`. `assets/objects/cow.distill.ron` is an example
-object: the cow with two steps, grow and ripple.
+The example is a cow with two steps, grow and ripple. The source mesh is drawn beside the
+result. Select a step in the Pipeline window to edit its script, which reruns a moment after
+you stop typing, and press Ctrl + E to export the result as a mesh.
 
-A pipeline is a list of steps, each a script, run in order: each step reads what
-the one before wrote. A script is a WESL function `fn sdf(p: vec3<f32>, d: f32) -> f32`
-that returns the new distance at `p` given the old one, `d`; its `override` declarations
-are its parameters. Changing a step reruns the pipeline from that step.
+Started with no file, the app opens empty: import a mesh, such as those in `assets/models`,
+or open an object, with the buttons at the top of the Pipeline window.
 
-Build the pipeline in the Pipeline window: add a step to get a new blank script, select a
-step to edit its script or rename it, and switch steps off, move them, remove them, or
-preview the model as any step leaves it (👁). The examples in `assets/scripts` show what
-scripts can do. Scripts import what they need from the `distill` library: shapes and ways
-to combine, hollow and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and
-bend shapes or the model itself (`distill::space`), noise (`distill::noise`), and reading
-and smoothing the field (`distill::script`, whose opening comment shows a whole script).
+## Using distill
 
-The view-mode dropdown in the toolbar at the top of the 3D view picks how the raymarched
-model is shown: its shaded surface (☀ Shaded), or a step-count view (🔥 Step count) of
-every ray through the model's grid, hit or not, coloured by how many times it sampled the
-field, from blue for few to red for 128 or more.
+### Objects and pipelines
 
-The buttons at the top of the Pipeline window open an object, imports an OBJ mesh as a new object with an
-empty pipeline, and saves. An object file (`.distill.ron`) holds the mesh, the pipeline and
-the source of every script it runs, so it opens anywhere with nothing else; it is RON text,
-with the scripts and the mesh written line by line. Scripts and pipelines are saved only
-inside objects. The window's title marks unsaved changes with `*`, and opening another
-object, importing or closing the window with unsaved changes asks first.
+The app works on one object at a time: a mesh and the pipeline run on it, saved together
+in a `.distill.ron` file with the source of every script, so it opens anywhere. The
+window's title marks unsaved changes with `*`, and the app asks before losing them.
 
-Script edits run a moment after you stop typing. If a script does not compile, its error is
-shown with its line marked, and the last version that did keeps running. The buttons at the
-end of the script's row dock the panel on the left or right, beside the 3D view, or float
-it as a window to drag anywhere over the scene. Script files end in `.distill.wesl`, as
-Bevy loads plain `.wesl` files as shaders.
+A pipeline is a list of steps run in order, each reading what the one before left. In the
+Pipeline window you add, rename, reorder, switch off and remove steps, and preview the model
+as any step leaves it (👁). Changing a step reruns the pipeline from that step.
 
-| Task | What it does |
-| --- | --- |
-| `mise run run` | Run with developer overlays (FPS counter, wireframes) |
-| `mise run run-release` | Optimized build without developer overlays |
-| `mise run fmt` | Format all code |
-| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
-| `mise run lint-dev` | Check formatting and run clippy with every feature |
-| `mise run lint-release` | Run clippy without developer overlays |
-| `mise run test` | Run tests |
-| `mise run ci` | Everything CI runs |
+Sizes are in model units, the mesh's own. The grid is 256³ voxels over the mesh, so details
+thinner than about two voxels are lost.
 
-Some tests run on a GPU. Without one they print a note and pass; set
-`DISTILL_REQUIRE_GPU=1` to make a missing GPU fail them instead. CI has no GPU, so run them
-locally before opening a pull request that touches GPU code.
+### Scripts
 
-The FPS overlay waits for the display's refresh like every frame does. To see what a
-frame really costs, run with `DISTILL_NO_VSYNC=1`, which draws frames as fast as they can
-be drawn.
+A step's script is a WESL function that returns the new distance at a point `p`, given the
+distance `d` the steps before left there, negative inside the solid. Its `override`
+declarations are its parameters:
+
+```wgsl
+override amount: f32 = 0.05;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return d - amount;  // grows the model by `amount`
+}
+```
+
+Scripts import what they need from the `distill` library: shapes and ways to combine,
+hollow and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and bend shapes or
+the model (`distill::space`), noise (`distill::noise`), and reading and smoothing the field
+(`distill::script`). The examples in `assets/scripts` show what they can do. A script that
+does not compile shows its error with the line marked, and its last version that did keeps
+running. The script panel docks on either side of the 3D view or floats over it.
+
+### Looking inside and measuring
+
+The toolbar at the top of the 3D view holds the tools for inspecting the result:
+
+- **View mode** (☀): the shaded surface, or a step-count view (🔥) colouring each ray by
+  how many times it sampled the field, to see where drawing is costly.
+- **Section** (✂): cuts the model with a plane to show inside it, such as a hollow's wall.
+  The buttons set it square to X, Y or Z, flip which side is cut away and move it. In the
+  3D view, drag its arrow to move it and its rings to tilt it.
+- **Ruler** (📏): click two points on the surface for the distance between them and its X,
+  Y and Z parts. Hovering shows the coordinates of the point under the cursor; drag an end
+  to move it.
+- **Thickness** (|↔|): hover the surface to see the wall there and the gaps either side of
+  it, along the surface's normal; click to keep it, read again as the model changes. On a
+  section's cut face it measures across the wall the cut shows.
+- **Camera** (🎥): front, side and top views, and framing the model.
+
+The key below the 3D view shows the model's size and volume, and explains the view mode and
+section colours when they are on.
+
+### Exporting
+
+Export mesh (Ctrl + E) writes the result as OBJ and STL. Export slices (Ctrl + Shift + E)
+writes it as a stack of PNG images, one per layer of voxels, showing what is picked beside
+the button: inside and outside, the signed or absolute distance, or one image of the
+surface seen from above. Each export goes in a new numbered folder in `temp/`, in the
+folder the app runs from.
 
 ## Controls
 
@@ -97,31 +112,49 @@ be drawn.
 | Wheel | Zoom towards the point under the cursor |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
-| Ctrl + E | Mesh the SDF and save it as OBJ and STL in a new folder, `temp/export-NNN` |
-| Ctrl + Shift + E | Save the SDF as PNG slices in a new folder, `temp/snapshot-NNN`, showing the type picked beside the Export slices button |
+| Ctrl + E | Export the result as a mesh |
+| Ctrl + Shift + E | Export the result as PNG slices |
 | F | Frame everything shown |
 | Numpad 1, 3, 7 | Front, side and top views |
 | ? | Show or hide the list of controls |
 
-Every action also has a button: the file and export actions in the Pipeline window, the
-views and the list of controls in the toolbar. Ctrl is ⌘ on a Mac.
+Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F,
+the numpad, ?) work only there and while no text field has the keyboard; click outside the
+panel to give them back.
 
-`temp/` is in the folder the app runs from, the repository when started with `mise run run`.
+## Development
 
-The mouse moves the camera only over the 3D view, away from the editor's windows; a drag
-that starts there goes on over a window. Single keys (F, the numpad) also work only over
-the 3D view. While a field in the panel has the keyboard, single keys and ? go to it, not
-to the app; click outside the panel to give them back.
+| Task | What it does |
+| --- | --- |
+| `mise run run` | Run with developer overlays (FPS counter, wireframes) |
+| `mise run run-remote` | Run with developer overlays and the control server |
+| `mise run run-release` | Optimized build without developer overlays |
+| `mise run fmt` | Format all code |
+| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
+| `mise run test` | Run tests |
+| `mise run ci` | Everything CI runs |
 
-## Cargo features
+Some tests run on a GPU. Without one they print a note and pass; set
+`DISTILL_REQUIRE_GPU=1` to make a missing GPU fail them instead. CI has no GPU, so run them
+locally before opening a pull request that touches GPU code.
 
-| Feature | Default | Effect |
+The FPS overlay waits for the display's refresh. To see what a frame really costs, run with
+`DISTILL_NO_VSYNC=1`.
+
+| Cargo feature | Default | Effect |
 | --- | --- | --- |
 | `distill-dev` | Yes | FPS overlay, wireframes, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
-| `remote` | No | A control server on localhost:15702 for driving the app from outside; see below |
+| `remote` | No | The control server, below |
 
-## Control server
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes how distill is built and the rules
+it follows, [docs/EXTENDING.md](docs/EXTENDING.md) how to add a command, a control-server
+method, a library function or a modelling guide, and [docs/GLOSSARY.md](docs/GLOSSARY.md)
+the words it uses.
+
+## Driving distill from outside
+
+### Control server
 
 Built with the `remote` feature (`mise run run-remote`), the app answers Bevy's remote
 protocol, JSON-RPC over HTTP on localhost:15702, so a script or a coding agent can drive
@@ -129,59 +162,27 @@ it. Anything on the machine can then change the app, so it is never on by defaul
 `scripts/brp` calls a method and prints its result (it needs `curl` and `jq`):
 
 ```sh
-scripts/brp distill/status                           # the object, its sizes, its steps and their errors
-scripts/brp distill/status '{"scripts": true}'       # with each step's script
-scripts/brp distill/action '{"action": "FrameAll"}'  # any keymap action, by name
-scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
-scripts/brp distill/screenshot                       # the window as a PNG in temp/
-scripts/brp distill/render '{"subject": "both"}'     # the models alone, framed, as a PNG in temp/
-scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
-scripts/brp distill/measure '{"extents": [{"min": [null, 0.12, null]}], "points": [[0, 0.1, 0]]}'
-```
-
-A render draws the result, the source mesh or both from a camera of its own, framed on
-them, without the editor, gizmos or the other model; the app's camera does not move.
-`distill/view` sets how the preview draws the result, and the section that shows its
-inside, which a render shows too. `distill/measure` gives positions on the model as the
-pipeline, or a chosen `step`, leaves it, in model units: the box around the solid within
-each region (sides left out are open, so `{"min": [null, 0.12, null]}` is everything above
-y = 0.12), every place each ray crosses the surface (so the thickness of each wall it
-passes through), and the distance at points, negative inside.
-
-`distill/command` does what the pipeline window and the file buttons do, with nothing left
-to ask: every path is given and nothing unsaved is lost unless asked. It answers with what
-it did, or with why it could not as an error. Steps are counted from 0.
-
-```sh
-scripts/brp distill/command '{"command": "open", "path": "assets/objects/cow.distill.ron"}'
-scripts/brp distill/command '{"command": "add_step", "name": "twist", "script": "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }"}'
+scripts/brp distill/status                                   # the object, its sizes, steps and errors
 scripts/brp distill/command '{"command": "set_value", "step": 0, "name": "amount", "value": 0.1}'
-scripts/brp distill/command '{"command": "export_mesh", "dir": "out"}'  # answers with the files written
+scripts/brp distill/render '{"subject": "both"}'             # the models as a PNG in temp/
+scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
+scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "direction": [0, 0, -1]}]}'
 ```
 
-The commands, their fields and what each does are defined, with their JSON schemas, in
-`crates/distill_protocol`, which the app and its clients share: see
-[its `Command`](crates/distill_protocol/src/command.rs). So are every method's parameters
-and answers.
-
-Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
+`distill/command` does what the Pipeline window and file buttons do, with every path given
+and nothing left to ask; steps are counted from 0. Every method's parameters and answers,
+and every command, are defined with their JSON schemas in
+[`crates/distill_protocol`](crates/distill_protocol/src), which the app and its clients
+share. Bevy's own methods, such as `world.query`, work too.
 
 ### MCP server
 
-`crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
-for an MCP client: `status`, `render` and `screenshot` (sent as images), `view`,
-`measure`, `camera`,
-and one tool per command, described by the schemas `distill_protocol` generates from the app's own types. A
-command that changes the object answers once the change has run, with the status beside
-its outcome, and an export, a render or a measurement first waits for every change
-before it; the status
-tool can wait too. The library modules scripts import are its resources, at
-`distill://library/<module>`, each with its functions' signatures, docs and how to call
-them, so a model reuses them rather than writing its own. Beside them it serves modelling
-guides, `distill://skill/modelling` and `distill://skill/recipes`: how to plan, build and
-check a model as a pipeline of steps, from `crates/distill_mcp/skill/`. It holds no state and does nothing the app does not: each tool is a call to the running app,
-which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
-in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
+`crates/distill_mcp` is an MCP server over stdio that gives an MCP client, such as Claude
+Code, the control server as tools: one per method and per command, with renders and
+screenshots sent as images. Its resources are the script library, with each function's
+signature and how to call it, and guides to modelling with distill. It holds no state, and
+needs the app running with the `remote` feature. `.mcp.json` registers it for Claude Code in
+this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
 
 ## License
 
