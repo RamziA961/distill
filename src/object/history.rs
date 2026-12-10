@@ -362,9 +362,23 @@ pub fn note_changes(In(by): In<Actor>, mut steps: Steps) {
     steps.note(by);
 }
 
-/// Notes a change made other than by a command, as the user's: at the end of each frame.
-pub fn note_other_changes(mut steps: Steps) {
-    steps.note(Actor::You);
+/// Notes a change made other than by a command, as the user's: at the end of a frame in
+/// which the pipeline or a script changed, or another object opened.
+pub fn note_other_changes(
+    mut steps: Steps,
+    mut pipeline_events: MessageReader<AssetEvent<Pipeline>>,
+    mut script_events: MessageReader<AssetEvent<ScriptSource>>,
+) {
+    // Both read through, so neither is left for the next frame.
+    let pipelines = pipeline_events.read().count();
+    let scripts = script_events.read().count();
+    let opened = steps
+        .object
+        .as_ref()
+        .is_some_and(|object| object.is_changed());
+    if pipelines + scripts > 0 || opened {
+        steps.note(Actor::You);
+    }
 }
 
 /// Undoes or redoes a change, for the undo and redo commands. Edits settling in the editor
@@ -614,6 +628,49 @@ mod tests {
         let history = world.resource::<History>();
         assert_eq!(history.to_undo().unwrap().change, "Removed hollow");
         assert!(history.to_redo().is_none());
+    }
+
+    #[test]
+    fn a_change_made_other_than_by_a_command_is_noted_once_the_frame_ends() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Pipeline>()
+            .init_asset::<ScriptSource>()
+            .init_resource::<History>()
+            .add_systems(PostUpdate, note_other_changes);
+        let world = app.world_mut();
+        let pipeline = {
+            let mut sources = world.resource_mut::<Assets<ScriptSource>>();
+            super::super::file::pipeline_of(&steps(), &mut sources)
+        };
+        let script = pipeline.steps[0].script.clone();
+        let pipeline = world.resource_mut::<Assets<Pipeline>>().add(pipeline);
+        let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
+        world.insert_resource(OpenObject {
+            path: None,
+            name: "test".into(),
+            mesh: super::super::file::MeshFile::Obj(String::new()),
+            pipeline,
+            saved: steps(),
+            model,
+        });
+        app.update();
+        app.update();
+        assert!(app.world().resource::<History>().to_undo().is_none());
+
+        // Typed into the script editor, settled.
+        app.world_mut()
+            .resource_mut::<Assets<ScriptSource>>()
+            .get_mut(&script)
+            .unwrap()
+            .text = "a2".into();
+        app.update();
+        app.update();
+        let history = app.world().resource::<History>();
+        let undo = history
+            .to_undo()
+            .map(|entry| (entry.change.as_str(), entry.by));
+        assert_eq!(undo, Some(("Edited grow's script", Actor::You)));
     }
 
     #[test]
