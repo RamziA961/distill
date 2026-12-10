@@ -12,7 +12,7 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.20. A Cargo workspace of five crates:
+Bevy 0.20. A Cargo workspace of six crates:
 
 - `distill`: the Bevy app. Window, orbit camera, the scene, writing SDFs out as meshes
   and PNG slices, the open object (a mesh and its pipeline, opened from and saved to one
@@ -23,7 +23,8 @@ Bevy 0.20. A Cargo workspace of five crates:
   script panel that edits the selected step's script asset live. The keymap is one table of
   the app's actions and their keys; keys and buttons both send an `Action` message.
   Everything done to the object (open, import, save, export, and each edit to its
-  pipeline) is a `Command`, data that says all it needs, and `command::run` is the one
+  pipeline) is a `Command` (from `distill_protocol`), data that says all it needs, and
+  `command::run` is the one
   place each is carried out, answering with an `Outcome` or a `CommandError`. Each kind is
   a system of its own, run with its fields as input: the file commands and the step
   commands in the object module, the exports in the output module. The pipeline window
@@ -31,17 +32,24 @@ Bevy 0.20. A Cargo workspace of five crates:
   error; dialogs and asking about unsaved changes happen before a command is sent, and the
   file dialogs save through the same function. With the `remote` feature, a control server
   (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, actions,
-  the camera and status.
+  the camera and status, reading and answering with `distill_protocol`'s types.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
   `PipelineStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
   the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
   adds them all.
+- `crates/distill_protocol`: what can be asked of the running app and what it answers,
+  shared by the app and its clients: the control server's method names, their parameters
+  and results (`Status`, `CameraParams`, `Screenshot`...), and `Command`, `Outcome` and
+  `SliceKind`. Every type derives a JSON schema (`schemars`) whose descriptions are its doc
+  comments; `command_schemas` splits `Command`'s into one schema per command. No Bevy.
 - `crates/distill_mcp`: an MCP server over stdio for driving the running app from an MCP
-  client. It holds no state: each tool (`status`, `screenshot`, `command`, `camera`) is a
-  call to the control server, over a few lines of HTTP client, and screenshots come back
-  as images. It depends only on `serde_json` and `thiserror`; `.mcp.json` registers it.
+  client. It holds no state: each tool (`status`, `screenshot`, `camera`, and one per
+  command) is a call to the control server, over a few lines of HTTP client, and
+  screenshots come back as images. Its tool schemas are `distill_protocol`'s, so they
+  cannot drift from what the app reads. Besides that crate it depends only on
+  `serde_json` and `thiserror`; `.mcp.json` registers it.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf` and
@@ -250,10 +258,12 @@ flowchart LR
     ui["Editor<br/>panel and keys<br/>file dialogs, unsaved-changes question"] --> run
     server["Control server<br/>distill/ methods on localhost"] --> run
     headless["Headless run<br/>distill run file --export dir"] --> run
-    mcp["distill_mcp<br/>MCP over stdio"] -->|"HTTP"| server
+    mcp["distill_mcp<br/>MCP over stdio<br/>a tool per command"] -->|"HTTP"| server
+    protocol["distill_protocol<br/>methods, commands, answers<br/>JSON schemas"] -.->|"types and schemas"| server
+    protocol -.->|"types and schemas"| mcp
     skill["distill skill<br/>technique and judgement"] -.->|"guides the model using"| mcp
     run["command::run<br/>Command in, Outcome or CommandError out<br/>undo history and command log"] --> object["Open object<br/>mesh, pipeline, exports"]
-    server -->|"library, examples, command list"| mcp
+    server -->|"library, examples"| mcp
 ```
 
 - Everything done to the object is a `Command` carried out by `command::run`. A new
@@ -261,9 +271,11 @@ flowchart LR
   get it; recording commands there gives undo and a log of who did what.
 - Clients hold no logic: the editor only asks for paths and about unsaved changes before
   sending a command, and the MCP server only translates tools into control-server calls.
-- Facts a model needs (the script library's signatures, example scripts, the command list,
-  the object's sizes and steps) are served by the app from their source, never copied by
-  hand into the MCP server or the skill.
+- Facts a model needs are never copied by hand into the MCP server or the skill. What the
+  app can be asked and what it answers are `distill_protocol`'s types, which the app and
+  the MCP server both compile, so the tool schemas come from them. What changes as the app
+  runs, or lives in files (the script library's signatures, example scripts, the object's
+  sizes and steps), is served by the app from its source.
 
 ### Crates
 
@@ -273,11 +285,13 @@ flowchart TD
     plugin --> gpu["distill_gpu (wgpu only)<br/>voxelize kernel<br/>script runner, naga validation"]
     plugin --> core
     gpu --> core["distill_core (plain Rust)<br/>triangles, BVH, grid domain<br/>pipeline file, meshing, export"]
-    mcp["distill_mcp<br/>MCP server, no state<br/>serde_json and thiserror only"] -.->|"HTTP to the control server,<br/>no code dependency"| app
+    app --> protocol["distill_protocol<br/>methods, commands, answers<br/>serde and schemars, no Bevy"]
+    mcp["distill_mcp<br/>MCP server, no state"] --> protocol
+    mcp -.->|"HTTP to the control server"| app
 ```
 
-Only `distill` and `distill_bevy` should need changes on a Bevy upgrade; `distill_mcp`
-depends on no other crate of ours. `distill_core` is
+Only `distill` and `distill_bevy` should need changes on a Bevy upgrade; `distill_protocol`
+and `distill_mcp` use no Bevy, and the MCP server reaches the app only over HTTP. `distill_core` is
 tested on CPU in CI.
 
 ## Change log
@@ -316,5 +330,5 @@ tested on CPU in CI.
 | 2026-12-09 | Added a control server, behind the `remote` feature (off by default, `mise run run-remote`): Bevy's remote protocol on localhost:15702, with distill's own methods beside Bevy's. `distill/screenshot` writes the window to a PNG, through a file renamed into place so a reader never sees half of it; `distill/action` sends any keymap `Action` by name; `distill/camera` moves the orbit camera and returns where it is; `distill/status` returns the open object, whether it is unsaved, its steps with their compile and step errors, and the frame time. `scripts/brp` calls a method from the shell and waits for a screenshot's file. |
 | 2026-12-09 | Added `Command`: everything done to the object as data, carried out in one place, `command::run`, which answers with an `Outcome` or a `CommandError`. Each kind is a system run with its fields as input: open, import and save in the object module, the step edits (add, remove, move, switch, rename, set script, set value, preview) in its new `steps` module, mesh and slice export in the output module, which now return the files they wrote. The pipeline window sends step edits as command messages instead of editing the pipeline itself; export keys and buttons send export commands; a failure is shown as an error. File dialogs and the unsaved-changes question stay with the editor and the object, before a command, and save through the same function as the save command. Moving a step now takes it to any place, the steps between shifting along, and a blank name clears a step's name. The control server's `distill/command` runs any command and answers with its outcome; opening over unsaved changes is refused unless asked to discard them. |
 | 2026-12-09 | Added `crates/distill_mcp`, an MCP server over stdio registered in `.mcp.json`. Its tools are `status`, `screenshot` (an image), `command` and `camera` (with front, side, top and frame-all views); each calls the running app's control server and does nothing itself, so a gap it shows is filled in the app. It depends only on `serde_json` and `thiserror`: HTTP to localhost and base64 are written out. |
-\n
 | 2026-12-10 | Target: the data flow gains the slicer, which samples the result at a resin printer's layers and pixels in millimetres, as slices are an output for printing rather than a debug view. A new Control view puts `command::run` at the centre, with the editor, the control server and a headless run as its clients, the MCP server and a skill on top, and undo and a command log recorded there; facts a model needs are served by the app rather than copied. The crates gain `distill_mcp`, which reaches the app over HTTP only. |
+| 2026-12-10 | Added `crates/distill_protocol`: the control server's method names, parameters and results, and `Command`, `Outcome` and `SliceKind` (which replaces the app's `SnapshotType`), as plain types with `serde` and `schemars`, shared by the app and the MCP server so the MCP server's schemas are generated rather than restated by hand. The app's `Command` messages are now `RunCommand`, as the protocol's types cannot carry Bevy derives; the picked slice kind is the `PickedSliceKind` resource. The status, camera and screenshot answers are typed, with the same JSON as before. The MCP server offers one tool per command in place of its one `command` tool, each described from the command's doc comments, and `status` declares its output schema. Target: the protocol crate joins the crates and the Control view. |

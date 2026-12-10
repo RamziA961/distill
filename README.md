@@ -143,27 +143,18 @@ scripts/brp distill/command '{"command": "set_value", "step": 0, "name": "amount
 scripts/brp distill/command '{"command": "export_mesh", "dir": "out"}'  # answers with the files written
 ```
 
-| Command | Fields |
-| --- | --- |
-| `open`, `import` | `path`; `discard_unsaved` to open over unsaved changes |
-| `save` | `path`, or where it was last saved |
-| `export_mesh` | `dir`, or a new folder in `temp/` |
-| `export_slices` | `dir`; `kind`: `occupancy`, `signed_distance`, `absolute_distance` or `maximum_surface_projection` |
-| `add_step` | `name`, `script`: both optional |
-| `remove_step` | `step` |
-| `move_step` | `step`, `to` |
-| `set_enabled` | `step`, `enabled` |
-| `rename_step` | `step`, `name` |
-| `set_script` | `step`, `script`; its compile errors show in `distill/status` |
-| `set_value` | `step`, `name`, `value`; without `value`, the parameter's default |
-| `preview` | `step`, or the result without it |
+The commands, their fields and what each does are defined, with their JSON schemas, in
+`crates/distill_protocol`, which the app and its clients share: see
+[its `Command`](crates/distill_protocol/src/command.rs). So are every method's parameters
+and answers.
 
 Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 
 ### MCP server
 
 `crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
-for an MCP client: `status`, `screenshot` (sent as an image), `command` and `camera`. It
+for an MCP client: `status`, `screenshot` (sent as an image), `camera`, and one tool per
+command, described by the schemas `distill_protocol` generates from the app's own types. It
 holds no state and does nothing the app does not: each tool is a call to the running app,
 which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
 in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.

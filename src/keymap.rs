@@ -19,7 +19,7 @@ use bevy_egui::{
 
 use crate::{
     camera::{marker::CameraMarkerPrimary, systems::controls::pointer_over_view},
-    command::Command,
+    command::{Command, RunCommand},
     object::{FileCommand, FileRequest},
     utils::input_utils::is_modifier,
 };
@@ -227,7 +227,7 @@ fn view_keys(
 fn file_actions(
     mut actions: MessageReader<Action>,
     mut files: MessageWriter<FileRequest>,
-    mut commands: MessageWriter<Command>,
+    mut commands: MessageWriter<RunCommand>,
 ) {
     for action in actions.read() {
         let file = match action {
@@ -236,14 +236,14 @@ fn file_actions(
             Action::Save => FileCommand::Save,
             Action::SaveAs => FileCommand::SaveAs,
             Action::ExportMesh => {
-                commands.write(Command::ExportMesh { dir: None });
+                commands.write(RunCommand(Command::ExportMesh { dir: None }));
                 continue;
             }
             Action::ExportSlices => {
-                commands.write(Command::ExportSlices {
+                commands.write(RunCommand(Command::ExportSlices {
                     dir: None,
                     kind: None,
-                });
+                }));
                 continue;
             }
             _ => continue,

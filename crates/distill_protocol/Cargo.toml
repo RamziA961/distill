@@ -1,0 +1,11 @@
+[package]
+name = "distill_protocol"
+version = "0.1.0"
+edition = "2024"
+description = "What can be asked of the running distill app and what it answers, shared by the app and its clients"
+
+[dependencies]
+schemars = "1.2"
+serde_json = "1"
+serde = { workspace = true }
+

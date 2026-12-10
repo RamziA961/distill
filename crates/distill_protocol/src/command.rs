@@ -1,0 +1,297 @@
+//! Commands: everything that can be done to the open object, as data, and what each did.
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One thing to do to the open object, with everything it needs: no dialog or question is
+/// left to ask. Written as JSON with its name in `command`, such as
+/// `{"command": "set_enabled", "step": 1, "enabled": false}`. Steps are counted from 0.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    /// Opens a .distill.ron object file in place of the open object. Refused while the open
+    /// object has unsaved changes, unless they are to be discarded.
+    Open {
+        /// The object file, relative to the folder the app runs in or absolute.
+        path: PathBuf,
+        /// Opens even though the open object has unsaved changes, losing them.
+        #[serde(default)]
+        discard_unsaved: bool,
+    },
+    /// Imports an OBJ mesh as a new object with no steps. Refused while the open object has
+    /// unsaved changes, unless they are to be discarded.
+    Import {
+        /// The OBJ file, relative to the folder the app runs in or absolute.
+        path: PathBuf,
+        /// Imports even though the open object has unsaved changes, losing them.
+        #[serde(default)]
+        discard_unsaved: bool,
+    },
+    /// Saves the object, with its pipeline and every script, as one .distill.ron file.
+    Save {
+        /// Where to save it, given the .distill.ron extension if it lacks it. By default,
+        /// where it was last saved.
+        #[serde(default)]
+        path: Option<PathBuf>,
+    },
+    /// Meshes the result and writes it as OBJ and STL files. Answers with the files.
+    ExportMesh {
+        /// The folder to write into, made if missing. By default a new folder in `temp/`.
+        #[serde(default)]
+        dir: Option<PathBuf>,
+    },
+    /// Writes the result as a stack of PNG slices. Answers with the files.
+    ExportSlices {
+        /// The folder to write into, made if missing. By default a new folder in `temp/`.
+        #[serde(default)]
+        dir: Option<PathBuf>,
+        /// What the slices show. By default, the kind picked in the pipeline window.
+        #[serde(default)]
+        kind: Option<SliceKind>,
+    },
+    /// Adds a step at the end of the pipeline. Answers with its index.
+    AddStep {
+        /// The step's name. By default "step N".
+        #[serde(default)]
+        name: Option<String>,
+        /// The step's WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
+        /// default a blank script that passes the distance through.
+        #[serde(default)]
+        script: Option<String>,
+    },
+    /// Removes a step.
+    RemoveStep {
+        /// The step, counted from 0.
+        step: usize,
+    },
+    /// Moves a step to another place, the steps between shifting along.
+    MoveStep {
+        /// The step, counted from 0.
+        step: usize,
+        /// Where it goes, counted from 0 in the list as it is now.
+        to: usize,
+    },
+    /// Switches a step on or off. A step off passes its input through.
+    SetEnabled {
+        /// The step, counted from 0.
+        step: usize,
+        enabled: bool,
+    },
+    /// Names a step.
+    RenameStep {
+        /// The step, counted from 0.
+        step: usize,
+        /// Its new name; an empty name leaves it going by its script's file.
+        name: String,
+    },
+    /// Replaces a step's script. It compiles over the next frames; its compile error, if
+    /// any, is in the status.
+    SetScript {
+        /// The step, counted from 0.
+        step: usize,
+        /// The WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`.
+        script: String,
+    },
+    /// Sets one of a step's parameters: an `override` declaration in its script.
+    SetValue {
+        /// The step, counted from 0.
+        step: usize,
+        /// The parameter's name.
+        name: String,
+        /// Its value. Left out, the parameter goes back to its default.
+        #[serde(default)]
+        value: Option<f64>,
+    },
+    /// Shows a step's output in the preview instead of the result.
+    Preview {
+        /// The step, counted from 0. Left out, the preview shows the result.
+        #[serde(default)]
+        step: Option<usize>,
+    },
+}
+
+/// What a command did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Outcome {
+    /// Done, with nothing more to say.
+    Done,
+    /// The step added.
+    Step { step: usize },
+    /// Where the object was saved.
+    Saved { path: PathBuf },
+    /// The files written, and the folder they are in.
+    Written { dir: PathBuf, files: Vec<PathBuf> },
+}
+
+/// What PNG slices show, one image per layer of the grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SliceKind {
+    /// White outside the surface, black inside.
+    #[default]
+    Occupancy,
+    /// Blue inside, red outside, green near the surface.
+    SignedDistance,
+    /// The distance to the surface, from black near it to white far away.
+    AbsoluteDistance,
+    /// One image looking down the grid, brightest where the surface is.
+    MaximumSurfaceProjection,
+}
+
+impl SliceKind {
+    pub const ALL: [Self; 4] = [
+        Self::Occupancy,
+        Self::SignedDistance,
+        Self::AbsoluteDistance,
+        Self::MaximumSurfaceProjection,
+    ];
+
+    /// What the kind is called where it is picked.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Occupancy => "Occupancy",
+            Self::SignedDistance => "Signed distance",
+            Self::AbsoluteDistance => "Absolute distance",
+            Self::MaximumSurfaceProjection => "Max surface projection",
+        }
+    }
+}
+
+/// One command's name, what it does and the schema of its fields, without `command`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandSchema {
+    pub name: String,
+    pub description: String,
+    pub fields: Value,
+}
+
+/// Every command, each described on its own from [`Command`]'s schema, so a client can
+/// offer each as a tool of its own.
+pub fn command_schemas() -> Vec<CommandSchema> {
+    let schema = crate::schema::<Command>();
+    let variants = schema
+        .get("oneOf")
+        .and_then(Value::as_array)
+        .expect("an enum tagged by `command` is a choice of objects");
+    variants
+        .iter()
+        .map(|variant| {
+            let mut fields = variant.clone();
+            let fields_map = fields.as_object_mut().expect("each command is an object");
+            let description = fields_map
+                .remove("description")
+                .and_then(|description| description.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let properties = fields_map
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+                .expect("each command has its tag among its properties");
+            let name = properties
+                .remove("command")
+                .and_then(|tag| tag.get("const").and_then(Value::as_str).map(str::to_string))
+                .expect("each command's tag is a constant");
+            if let Some(required) = fields_map.get_mut("required").and_then(Value::as_array_mut) {
+                required.retain(|field| field != "command");
+            }
+            CommandSchema {
+                name,
+                description,
+                fields,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(json: &str) -> Command {
+        serde_json::from_str(json).unwrap_or_else(|error| panic!("{json}: {error}"))
+    }
+
+    #[test]
+    fn commands_read_from_json() {
+        assert_eq!(
+            read(r#"{"command": "set_enabled", "step": 1, "enabled": false}"#),
+            Command::SetEnabled {
+                step: 1,
+                enabled: false
+            }
+        );
+        assert_eq!(read(r#"{"command": "save"}"#), Command::Save { path: None });
+        assert_eq!(
+            read(r#"{"command": "export_slices", "kind": "signed_distance"}"#),
+            Command::ExportSlices {
+                dir: None,
+                kind: Some(SliceKind::SignedDistance)
+            }
+        );
+        assert_eq!(
+            read(r#"{"command": "preview"}"#),
+            Command::Preview { step: None }
+        );
+    }
+
+    #[test]
+    fn unknown_commands_and_fields_are_refused() {
+        assert!(serde_json::from_str::<Command>(r#"{"command": "explode"}"#).is_err());
+        assert!(
+            serde_json::from_str::<Command>(r#"{"command": "remove_step", "stpe": 1}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn outcomes_write_as_plain_json() {
+        let json = |outcome| serde_json::to_string(&outcome).unwrap();
+        assert_eq!(json(Outcome::Done), "null");
+        assert_eq!(json(Outcome::Step { step: 2 }), r#"{"step":2}"#);
+    }
+
+    fn schema_of(name: &str) -> CommandSchema {
+        command_schemas()
+            .into_iter()
+            .find(|schema| schema.name == name)
+            .unwrap_or_else(|| panic!("no schema for {name}"))
+    }
+
+    #[test]
+    fn every_command_has_a_schema_of_its_own() {
+        let names: Vec<_> = command_schemas().into_iter().map(|s| s.name).collect();
+        assert_eq!(names.len(), 13, "{names:?}");
+        assert!(names.contains(&"set_value".to_string()));
+    }
+
+    #[test]
+    fn a_commands_schema_holds_its_fields_and_doc_without_its_tag() {
+        let schema = schema_of("move_step");
+        assert!(schema.description.starts_with("Moves a step"), "{schema:?}");
+        let properties = schema.fields["properties"].as_object().unwrap();
+        assert!(properties.contains_key("step") && properties.contains_key("to"));
+        assert!(!properties.contains_key("command"));
+        assert_eq!(schema.fields["type"], "object");
+        assert_eq!(schema.fields["required"], serde_json::json!(["step", "to"]));
+    }
+
+    #[test]
+    fn types_a_command_uses_are_written_out_in_place() {
+        let schema = schema_of("export_slices");
+        let text = schema.fields.to_string();
+        assert!(text.contains("signed_distance"), "{text}");
+        assert!(!text.contains("$ref"), "{text}");
+    }
+
+    /// Every command a schema describes reads back as that command.
+    #[test]
+    fn what_a_schema_describes_is_what_the_app_reads() {
+        let example = serde_json::json!({"command": "move_step", "step": 2, "to": 0});
+        assert_eq!(
+            serde_json::from_value::<Command>(example).unwrap(),
+            Command::MoveStep { step: 2, to: 0 }
+        );
+    }
+}

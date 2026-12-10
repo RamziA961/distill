@@ -1,0 +1,47 @@
+//! What can be asked of the running distill app and what it answers: the control server's
+//! methods, their parameters and results, and the commands that change the open object.
+//! The app reads and writes these types, and its clients use the same ones, so a client
+//! can never describe a method differently from how the app reads it.
+//!
+//! Every type has a JSON schema, from its doc comments, for clients that describe what
+//! they can send, such as an MCP server listing its tools.
+
+use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
+use serde_json::Value;
+
+mod command;
+mod status;
+mod view;
+
+pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
+pub use status::{CompileError, ObjectStatus, PipelineStatus, Status, StepStatus};
+pub use view::{CameraParams, CameraState, Screenshot, ScreenshotParams};
+
+/// The control server's methods.
+pub mod method {
+    /// [`crate::Status`] of the app; no parameters.
+    pub const STATUS: &str = "distill/status";
+    /// Carries out a [`crate::Command`] and answers with its [`crate::Outcome`].
+    pub const COMMAND: &str = "distill/command";
+    /// Writes the window to a PNG: [`crate::ScreenshotParams`] to [`crate::Screenshot`].
+    pub const SCREENSHOT: &str = "distill/screenshot";
+    /// Moves the orbit camera: [`crate::CameraParams`] to [`crate::CameraState`].
+    pub const CAMERA: &str = "distill/camera";
+    /// Takes a keymap action by name, as its key or button would; answers nothing.
+    pub const ACTION: &str = "distill/action";
+}
+
+/// The error code of a command the app could not carry out; its message says why.
+pub const COMMAND_FAILED: i16 = 1;
+
+/// The JSON schema of `T` with every type it uses written out in place, for clients that
+/// take a schema whole.
+pub fn schema<T: JsonSchema>() -> Value {
+    generator().into_root_schema_for::<T>().to_value()
+}
+
+fn generator() -> SchemaGenerator {
+    SchemaSettings::draft2020_12()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator()
+}

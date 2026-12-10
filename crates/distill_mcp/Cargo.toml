@@ -9,5 +9,6 @@ name = "distill-mcp"
 path = "src/main.rs"
 
 [dependencies]
+distill_protocol = { path = "../distill_protocol" }
 serde_json = "1"
 thiserror = { workspace = true }

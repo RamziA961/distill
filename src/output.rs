@@ -17,15 +17,20 @@ mod export;
 mod snapshot;
 
 pub use export::export_mesh;
-pub use snapshot::{SnapshotType, export_slices};
+pub use snapshot::export_slices;
 
 pub struct OutputPlugin;
 
 impl Plugin for OutputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SnapshotType>();
+        app.init_resource::<PickedSliceKind>();
     }
 }
+
+/// What the slices show when an export does not say, picked beside the button that writes
+/// them.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PickedSliceKind(pub distill_protocol::SliceKind);
 
 /// A computed SDF and its values, read back from the GPU.
 type ReadBack<'a> = (Entity, &'a SdfData, Vec<f32>);
