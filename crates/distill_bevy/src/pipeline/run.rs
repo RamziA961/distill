@@ -145,6 +145,8 @@ struct PendingRun {
     results: Vec<Handle<Image>>,
     /// The pipeline's result: the last step's, or the voxelized mesh without steps.
     result: Handle<Image>,
+    /// The voxelized mesh the pipeline starts from.
+    source: Handle<Image>,
 }
 
 #[derive(Clone)]
@@ -163,6 +165,9 @@ struct Run;
 struct RunDone {
     keys: Vec<StepKey>,
     texture: Texture,
+    /// The voxelized mesh's texture, and each step's result's, by step.
+    source: Texture,
+    steps: Vec<Texture>,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
 }
@@ -172,6 +177,8 @@ struct RunJob {
     passes: Vec<Pass>,
     grid: SdfGrid,
     result: AssetId<Image>,
+    source: AssetId<Image>,
+    results: Vec<AssetId<Image>>,
 }
 
 impl RenderJob for Run {
@@ -195,6 +202,8 @@ impl RenderJob for Run {
             passes: run.passes.clone(),
             grid: sdf.grid,
             result: run.result.id(),
+            source: run.source.id(),
+            results: run.results.iter().map(Handle::id).collect(),
         }
     }
 
@@ -210,6 +219,12 @@ impl RenderJob for Run {
             .map(|pass| Some((images.get(pass.source)?, images.get(pass.target)?)))
             .collect::<Option<_>>()?;
         let result = images.get(job.result)?;
+        let source = images.get(job.source)?.texture.clone();
+        let steps = job
+            .results
+            .iter()
+            .map(|id| Some(images.get(*id)?.texture.clone()))
+            .collect::<Option<_>>()?;
         let mut errors = Vec::new();
         for (pass, (source, target)) in job.passes.iter().zip(pass_images) {
             let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
@@ -236,6 +251,8 @@ impl RenderJob for Run {
         Some(RunDone {
             keys: job.keys.clone(),
             texture: result.texture.clone(),
+            source,
+            steps,
             errors,
         })
     }
@@ -361,6 +378,8 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 sdf: voxelized.image.clone(),
                 preview: voxelized.image.clone(),
                 texture: None,
+                source_texture: None,
+                step_textures: Vec::new(),
             },
             PipelineStatus::default(),
             StepOutputs::default(),
@@ -462,6 +481,7 @@ fn queue_runs(
             passes,
             results,
             result: input,
+            source: voxelized.image.clone(),
         });
     }
 }
@@ -481,6 +501,8 @@ fn receive_runs(
         RunDone {
             keys,
             texture,
+            source,
+            steps,
             errors,
         },
     ) in done.take()
@@ -496,6 +518,8 @@ fn receive_runs(
         };
         sdf.sdf = pending.result.clone();
         sdf.texture = Some(texture);
+        sdf.source_texture = Some(source);
+        sdf.step_textures = steps;
         outputs.results = pending.results.clone();
         status.last_run_from = Some(pending.from);
         for (step, error) in errors {

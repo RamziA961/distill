@@ -55,6 +55,16 @@ pub struct Bounds {
     pub size: [f32; 3],
 }
 
+impl Bounds {
+    pub fn new(min: [f32; 3], max: [f32; 3]) -> Self {
+        Self {
+            min,
+            max,
+            size: std::array::from_fn(|axis| max[axis] - min[axis]),
+        }
+    }
+}
+
 /// A cube of cubic voxels around the mesh, with room on each side for steps that grow it.
 /// Details finer than a voxel are lost, and a wall thinner than about two voxels may break
 /// up.

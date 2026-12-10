@@ -15,6 +15,9 @@
 //!   as `"FrameAll"` or `"Help"`. Actions that ask for a path open their dialog.
 //! - `distill/camera` `{"target"?, "distance"?, "yaw"?, "pitch"?}`: moves the orbit camera
 //!   by whichever are given (angles in radians) and returns where it is.
+//! - `distill/measure` `{"step"?, "extents"?, "rays"?, "points"?}`: measures the model as
+//!   the pipeline, or a step, leaves it, from its field read back from the GPU: the solid's
+//!   box within regions, where rays cross the surface, and the distance at points.
 //! - `distill/status`: the open object, its pipeline's steps with their errors, and the
 //!   frame time.
 
@@ -32,8 +35,8 @@ use distill_bevy::{
 };
 use distill_protocol::{
     Bounds, COMMAND_FAILED, CameraParams, CameraState, CompileError, Grid, ModelStatus,
-    ObjectStatus, Parameter, PipelineStatus, Screenshot, ScreenshotParams, Status, StatusParams,
-    StepStatus, method,
+    ObjectStatus, Parameter, PipelineStatus, REFUSED, Screenshot, ScreenshotParams, Status,
+    StatusParams, StepStatus, method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -47,6 +50,7 @@ use crate::{
 };
 
 mod library;
+mod measure;
 mod render;
 
 pub struct DistillRemotePlugin;
@@ -61,6 +65,7 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::CAMERA, camera)
                 .with_method_main(method::RENDER, render::render)
                 .with_method_main(method::VIEW, render::view)
+                .with_method_main(method::MEASURE, measure::measure)
                 .with_method_main(method::LIBRARY, |In(_): In<Option<Value>>| {
                     answer(library::library())
                 })
@@ -81,6 +86,15 @@ fn invalid(message: String) -> BrpError {
     BrpError {
         code: bevy::remote::error_codes::INVALID_PARAMS,
         message,
+        data: None,
+    }
+}
+
+/// A request the app cannot do as things stand.
+fn refused(message: &str) -> BrpError {
+    BrpError {
+        code: REFUSED,
+        message: message.to_string(),
         data: None,
     }
 }
@@ -200,11 +214,7 @@ fn status(
         let aabb = aabb?;
         let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
         Some(ModelStatus {
-            bounds: Bounds {
-                min: min.to_array(),
-                max: max.to_array(),
-                size: (max - min).to_array(),
-            },
+            bounds: Bounds::new(min.to_array(), max.to_array()),
             grid: sdf.map(|sdf| {
                 let grid = &sdf.grid;
                 let min = Vec3::from(grid.min.to_array());

@@ -15,12 +15,12 @@ use distill_bevy::{
     PreviewView, RaymarchRenderTarget, SdfPipeline, SectionAxis, SectionPlane, SectionView,
 };
 use distill_protocol::{
-    Axis, PreviewMode, REFUSED, RenderParams, Screenshot, SectionParams, SectionState, Subject,
-    ViewParams, ViewState,
+    Axis, PreviewMode, RenderParams, Screenshot, SectionParams, SectionState, Subject, ViewParams,
+    ViewState,
 };
 use serde_json::Value;
 
-use super::{answer, invalid, parse, save_png};
+use super::{answer, invalid, parse, refused, save_png};
 use crate::{
     camera::{
         marker::CameraMarkerPrimary,
@@ -194,14 +194,6 @@ pub(super) fn render(
         },
     ));
     answer(Screenshot { path })
-}
-
-fn refused(message: &str) -> BrpError {
-    BrpError {
-        code: REFUSED,
-        message: message.to_string(),
-        data: None,
-    }
 }
 
 pub(super) fn view(

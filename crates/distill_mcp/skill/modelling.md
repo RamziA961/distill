@@ -8,7 +8,8 @@ steps to run, in what order, with what parameters.
 
 The tools give you the hands and the facts: `status` gives sizes, steps, parameters and
 errors; the `distill://library/*` resources give every function a script can import, with
-how to call it; `render` and `view` let you look. This guide is the judgement around them.
+how to call it; `render` and `view` let you look; `measure` gives positions on the model.
+This guide is the judgement around them.
 
 ## The loop
 
@@ -24,9 +25,11 @@ how to call it; `render` and `view` let you look. This guide is the judgement ar
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,
    side, top: `pitch` near -1.5 looks straight down) to learn where its features are. The
    mesh has no labels: "the back", "the ears", "the base" are found by relating renders to
-   bounds. A section (`view`) at a known position shows the model's outline at that height,
-   which pins features down to coordinates: position runs from 0 at the grid's low side to 1
-   at its high side, so a coordinate `c` is at `(c - grid.min) / (grid.max - grid.min)`.
+   bounds. Then pin the features down to coordinates with `measure` (see *Measuring*
+   below): where the ears start, the middle to mirror across, the top to sit a loop on.
+   A section (`view`) at a known position shows the model's outline there: position runs
+   from 0 at the grid's low side to 1 at its high side, so a coordinate `c` is at
+   `(c - grid.min) / (grid.max - grid.min)`.
 3. **Plan the pipeline before writing code.** List the steps, one job each, named for the
    job ("flat base", "hollow", "coin slot"), in the order they must run (see *Order*
    below). Tell the user the plan in a line or two when the task is more than one step.
@@ -82,6 +85,29 @@ what it does. A cut before hollowing gets a wall of its own, so it stays closed:
 base cut first gives a floor. A cut after hollowing opens the cavity: a coin slot, a vase's
 open top, a drain. Decide for each cut which you want.
 
+## Measuring
+
+Renders say what a feature is; `measure` says where it is. It answers from the field as
+the pipeline leaves it, or as a chosen `step` leaves it, so it sees what earlier steps
+made: measure a mirrored model after the mirror step, not the source. Ask for many things
+in one call.
+
+- **Extents**: the box around the solid within a region. Leave sides out to make slabs:
+  `{"min": [null, 0.12, null]}` is everything above y = 0.12, so its box is the head and
+  ears; narrow slabs up the model find where a part starts, ends or is widest.
+- **Rays**: every place each ray crosses the surface, nearest first, alternating between
+  entering the solid and leaving it. The first crossing of a grid of rays straight down is
+  a height map, for sitting something on top; a ray from outside towards a feature finds
+  its surface to attach to. The distances between crossings are thicknesses: a ray through
+  a hollow model crosses four times (into the wall, into the cavity, into the far wall, out),
+  and two crossings mean it is solid there; a slot or hole goes through where the ray
+  leaves the solid and does not enter it again.
+- **Points**: the distance to the surface, negative inside: whether a point is in the
+  solid, how deep, how thick a wall is from its middle.
+
+Measure rather than read the mesh file: the file is only the source, before any step,
+and parsing it costs far more than a call.
+
 ## Sizes
 
 - Choose sizes from the model's bounds and voxel size, never from habit: a 0.1 offset is
@@ -104,7 +130,8 @@ open top, a drain. Decide for each cut which you want.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
 - **Uneven wall or offset**: a distortion runs before it; move the step earlier.
 - **Cut off flat at a side**: the model left the grid; move or grow it less.
-- To find which step is to blame, `preview` the steps one by one or switch one off.
+- To find which step is to blame, `preview` the steps one by one or switch one off, or
+  `measure` with `step` to compare what each one leaves.
 
 ## Recipes
 

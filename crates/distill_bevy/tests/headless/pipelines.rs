@@ -1,8 +1,13 @@
 //! Pipelines of several steps: chaining, rerunning from the step that changed, steps that
 //! pass their input through, the preview, and loading from a file.
 
-use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline};
+use bevy::{
+    prelude::*,
+    render::renderer::{RenderDevice, RenderQueue},
+};
+use distill_bevy::{
+    FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline,
+};
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
@@ -164,6 +169,46 @@ fn the_preview_shows_the_chosen_step() {
     update_until(&mut app, "the preview to return", |world| {
         sdf(world).1 == result
     });
+}
+
+/// Each step's result, and the voxelized mesh, can be read back as well as the pipeline's.
+#[test]
+fn each_steps_field_reads_back() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let (plain, piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    assert_offset(app.world(), plain, piped, 0.75);
+    let world = app.world();
+    let read = |at| {
+        world
+            .get::<SdfData>(piped)
+            .unwrap()
+            .read_back_at(
+                at,
+                world.resource::<RenderDevice>(),
+                world.resource::<RenderQueue>(),
+            )
+            .map(Result::unwrap)
+    };
+    assert_eq!(world.get::<SdfData>(piped).unwrap().steps(), 2);
+    let plain = read_back(world, plain);
+    for (at, amount) in [
+        (FieldAt::Source, 0.0),
+        (FieldAt::Step(0), 0.25),
+        (FieldAt::Step(1), 0.75),
+        (FieldAt::Result, 0.75),
+    ] {
+        let values = read(at).unwrap();
+        for (p, s) in plain.iter().zip(&values) {
+            assert!(
+                (p - amount - s).abs() <= 1e-5,
+                "{at:?}: {s}, expected {p} - {amount}"
+            );
+        }
+    }
+    assert!(read(FieldAt::Step(2)).is_none());
 }
 
 /// Without steps, the SDF is the voxelized mesh.

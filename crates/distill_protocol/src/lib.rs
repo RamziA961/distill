@@ -11,11 +11,13 @@ use serde_json::Value;
 
 mod command;
 mod library;
+mod measure;
 mod status;
 mod view;
 
 pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
 pub use library::{Library, LibraryModule};
+pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use status::{
     Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Status,
     StatusParams, StepStatus,
@@ -42,6 +44,10 @@ pub mod method {
     /// The library modules scripts import, for a script author: nothing to
     /// [`crate::Library`].
     pub const LIBRARY: &str = "distill/library";
+    /// Measures the model as the pipeline, or one of its steps, leaves it: the solid's
+    /// extent within regions, where rays meet its surface, and the distance at points.
+    /// [`crate::MeasureParams`] to [`crate::Measurement`].
+    pub const MEASURE: &str = "distill/measure";
     /// Moves the orbit camera: [`crate::CameraParams`] to [`crate::CameraState`].
     pub const CAMERA: &str = "distill/camera";
     /// Takes a keymap action by name, as its key or button would; answers nothing.
