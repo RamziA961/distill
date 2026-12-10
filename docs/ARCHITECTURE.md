@@ -12,244 +12,261 @@ This file holds two views:
 
 ## Current
 
-Bevy 0.20. A Cargo workspace of six crates:
+```mermaid
+flowchart LR
+    person["Person"] --> editor["Editor"]
+    agent["Agent<br/>in an MCP client"] --> mcp["distill_mcp"]
+    mcp -->|"HTTP"| server["Control server"]
+    subgraph app["distill"]
+        editor --> model["Mesh → SDF → steps → model"]
+        server --> model
+    end
+    model <-->|"voxelize, run steps, draw"| gpu["GPU<br/>the SDF lives here"]
+    in["OBJ mesh<br/>.distill.ron object"] --> model
+    model --> out[".distill.ron object<br/>OBJ, STL, PNG slices"]
+```
 
-- `distill`: the Bevy app. Window, orbit camera, the scene, writing SDFs out as meshes
-  and PNG slices, the open object (a mesh and its pipeline, opened from and saved to one
-  `.distill.ron` file, or imported from an OBJ mesh, through native file dialogs), and the
-  editor (`bevy_egui`, used by the app only): a pipeline window
-  that builds the model's pipeline from none, adding steps with new blank scripts that
-  live in memory, removing, moving, renaming, switching off and previewing them; and a
-  script panel that edits the selected step's script asset live. The keymap is one table of
-  the app's actions and their keys; keys and buttons both send an `Action` message.
-  Everything done to the object (open, import, save, export, and each edit to its
-  pipeline) is a `Command` (from `distill_protocol`), data that says all it needs, and
-  `command::run` is the one
-  place each is carried out, answering with an `Outcome` or a `CommandError`. Each kind is
-  a system of its own, run with its fields as input: the file commands and the step
-  commands in the object module, the exports in the output module. The pipeline window
-  and the keys send commands as messages, run once a frame, with failures shown as an
-  error; dialogs and asking about unsaved changes happen before a command is sent, and the
-  file dialogs save through the same function. With the `remote` feature, a control server
-  (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, renders,
-  the preview's view, measuring, actions, the camera and status, reading and answering with
-  `distill_protocol`'s types. `distill/library` serves the script modules' references,
-  made from `distill_gpu`'s own sources. A render draws the result, the source or both from a camera
-  of its own into an image, framed on them; the source and the result are each drawn on a
-  render layer of their own as well as the default one, so it sees only its subject. The status
-  holds the model's bounds and the grid in model units, each step's parameters with their
-  defaults and values (and its script when asked), its errors, and whether the pipeline
-  has settled. `distill/measure` reads the field of the result, or of a chosen step, back
-  from the GPU and answers with `distill_core`'s `Field`: the solid's box within regions,
-  every place rays cross the surface, and the distance at points.
-- `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
-  component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
-  the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
-  `PipelineStatus`, which also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands and the last run asked for done; it reads back the
-  result, the voxelized mesh or any step's result, as the last run left them), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
-  the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
-  adds them all.
-- `crates/distill_protocol`: what can be asked of the running app and what it answers,
-  shared by the app and its clients: the control server's method names, their parameters
-  and results (`Status`, `CameraParams`, `Screenshot`...), and `Command`, `Outcome` and
-  `SliceKind`. Every type derives a JSON schema (`schemars`) whose descriptions are its doc
-  comments; `command_schemas` splits `Command`'s into one schema per command. No Bevy.
-- `crates/distill_mcp`: an MCP server over stdio for driving the running app from an MCP
-  client, on `rmcp` (the protocol, its versions and its handshake) and tokio. It holds no
-  state: each tool (`status`, `render`, `screenshot`, `view`, `measure`, `camera`, and
-  one per command) is a call to the control server, over a few lines of blocking HTTP client run
-  on tokio's blocking threads, so tools run side by side; renders and screenshots come
-  back as images. Its tool schemas are `distill_protocol`'s, so they cannot drift from
-  what the app reads. A command that changes the object answers once the pipeline has
-  settled, with the status beside its outcome; exports, renders and measuring wait for it
-  first. It
-  polls the status for that, as the control server answers each call at once. The
-  library's modules are its resources, at `distill://library/<module>`, read from the app,
-  beside its modelling guides at `distill://skill/<name>`: the judgement no tool or
-  reference gives (planning a pipeline, which steps to run in which order, choosing sizes,
-  recipes), written in `crates/distill_mcp/skill/` and built into the server, so any MCP
-  client gets them, with the app running or not. `skill/evals/` holds modelling tasks to
-  test them with. `.mcp.json` registers it.
-- `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers,
-  and `Field`, questions about a field on its grid (its value anywhere, the solid's box
-  within a region, where a ray crosses the surface) answered on the CPU.
-- `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
-  (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf`,
-  `space` and `noise`). Its voxelizer writes into a 3D texture and is tested on a GPU against
-  `distill_core`. Its script runner compiles a user script, a WESL `fn sdf(p, d) -> f32`,
-  and runs it once per voxel from one SDF texture into another; the script's `override`
-  declarations are its parameters, set by name. Example scripts are in `assets/scripts`.
-  `SCRIPT_MODULES` names the modules meant for scripts, and `reference` makes what a
-  script author reads of one: its opening comment and each item documented with `///`,
-  docs and signature, without bodies. `///` marks what a script may use; the host's
-  bindings and helpers carry plain comments.
+A person works in the app's editor; an agent works through an MCP client, whose MCP server
+calls the app's control server. Both change the same open object: a mesh, turned into an
+SDF on the GPU, and the pipeline of steps run over it. The SDF stays on the GPU, where the
+preview draws it, and comes back to the CPU only to be exported or measured. Each part below
+zooms into one piece of this, with a small diagram of what talks to what and the details in
+the text under it.
 
-`distill_bevy` runs `distill_gpu`'s voxelizer in Bevy's render world, into the
-`VoxelizedSdf`'s texture. Work done for entities in the render world goes through one
-mechanism, `render_jobs`: a kind of work implements `RenderJob`, saying which component
-asks for it, what key tells a request from the one replacing it, how to copy it into the
-render world and how to record it. Shared systems extract each request once, record every
-job whose inputs are on the GPU into one command encoder before the frame draws, and send
-what was submitted back to the main world, which takes it from `JobsDone`. Voxelizing and
-pipeline runs are its two kinds. The mesh's `SdfPipeline` then runs on it to give the `SdfData`
-export and snapshots read: its steps in order, each a script with its own values, reading
-what the step before wrote. Without a pipeline, or without steps, the SDF is the voxelized
-texture itself. Pipelines are `.pipeline.ron` assets whose loader loads their scripts.
-Every step that runs writes its own texture and keeps it; each step has a key (script,
-compiled revision, values), and a change reruns from the first step whose key differs, in
-one command encoder, never voxelizing again. A step switched off, or one that cannot run
-(values its script refuses, a script that never compiled, failed to load or was removed),
-passes its input through and its error is on the entity's `PipelineStatus`. The preview
-draws `SdfData::preview`, the result or any chosen step's output, shaded or, as the
-`PreviewView` resource says, as a step-count view that colours every ray through the grid
-by its samples of the field, misses included, on a proxy cuboid that is
-a child of the mesh's entity, a grid's width beside it along +Z: it moves, turns and scales
-with the mesh and is despawned with it. The `SectionView` resource puts a section through
-every preview: a plane square to an axis of the model's space, at a position across the
-grid, cutting away one side. The raymarcher learns only the half-space, as a uniform, and
-marches the part of each ray it keeps. The plane is a `SectionPlane`, a child of the
-preview's cuboid whose transform follows `SectionView`, with its own alpha-blended
-material and shader: it samples the same texture through `raymarch::field` and draws the
-field where it crosses the grid, opaque inside the solid and partly see-through outside,
-with contour lines and a white line on the surface. Scripts are Bevy assets,
-`.distill.wesl` files loaded as text (Bevy's shader loader claims plain `.wesl`) and
-compiled whenever they load or change; the last version that compiled keeps running past a
-broken edit, and its error is kept in the `Scripts` resource. The app reloads changed files
-in developer builds.
-
-The app works on one object at a time, held in its `OpenObject` resource: the model entity,
-its pipeline and the source mesh. An object file is RON text holding a format version, the
-pipeline's steps (name, switch, values and the script's whole source) and the source OBJ,
-with strings written unescaped so scripts and the mesh read line by line. Opening one, or
-importing a mesh, spawns a new model in place of the old, its mesh parsed by `bevy_obj`, its
-transform scaled so its longest side is 2 units on screen whatever the mesh's units (the
-grid, scripts and exports keep the mesh's units), and
-each step given a `ScriptSource` asset of its own that lives only in memory; saving writes
-the steps back from those assets, after putting in edits still settling in the editor.
-Changes are unsaved while the steps differ from those last opened or saved; then opening,
-importing and closing the window ask first. File dialogs run on the IO task pool and are
-polled each frame. Grids leave 10% of the mesh's size on each side
-for scripts that grow it. The SDF reaches the CPU only when export or snapshots read it
-back. Shaders are WESL, as Bevy's are: `distill_gpu` compiles its kernel with the `wesl`
-crate and validates it with naga, and `distill_bevy` registers the shared modules with Bevy
-as embedded `distill::...` modules, so the raymarcher imports them. The raymarcher's own
-modules are registered the same way, as `distill_bevy::raymarch::...`: `field` (the field's
-texture and grid, sampling and normals), `march` (sphere tracing to the surface, counting
-samples), `section` (the half-space the section keeps) and `views` (colours for views that
-show what the march did), so `raymarcher.frag.wesl` only puts them together. Tests compile the library
-and the kernel and check the raymarcher's grid uniform against the shared struct. Headless
-tests in `distill_bevy` run its plugins on a GPU without a window: spheres go through the BVH, the
-render-world voxelizer and the readback, scripts run on them as one-step pipelines (from
-memory and from an example file; edited, broken, with bad values and removed), pipelines
-chain steps (rerunning from the changed step, skipping, passing through, adding and
-removing steps, choosing the preview, loading from a file), and the raymarcher draws one
-into an image from outside, from inside its box, and turned and stretched. Each image is
-checked for its outline (to half a voxel), its depth (probes half a voxel from the surface)
-and its shading against the mesh drawn by Bevy. A section through the sphere's middle,
-seen from the side cut away, shows the plane opaque inside the solid; seen from the side
-kept, the near half hides it; around the sphere it is see-through on both. A slab two voxels thick, seen about 1°
-from edge-on, must show no holes and not reach a quarter of a voxel past its faces. The
-tests voxelize at 128, the resolution their limits were measured at.
+The code is a Cargo workspace of six crates, on Bevy 0.20:
 
 ```mermaid
 flowchart TD
-    object_file["*.distill.ron object file<br/>or an OBJ mesh to import"] -->|"file buttons, file dialogs"| object["ObjectPlugin (app)<br/>OpenObject: model, pipeline, source mesh<br/>model scaled to 2 units, mesh units kept<br/>unsaved mark, asks before discarding"]
-    object -->|"bevy_obj parses the mesh"| mesh["Mesh asset"]
-    object -->|"a ScriptSource per step<br/>a Pipeline asset"| steps
-    steps -.->|"saved: steps with their scripts' source"| object_file
-
-    subgraph core_crate["distill_core (plain Rust)"]
-        bvh_build["Bvh::build<br/>median split on the longest centroid axis<br/>leaf size 4, triangles reordered per leaf<br/>a dipole per node for winding numbers"]
-        grid["SdfGrid::fit<br/>cube of cubic voxels around the mesh<br/>margin: 10% of the mesh for growth, plus 4 voxels"]
-        nets["surface_nets<br/>one vertex per crossed cell<br/>not manifold where a cell holds two sheets"]
-        writers["TriangleMesh::write_obj / write_stl"]
-    end
-
-    subgraph gpu_crate["distill_gpu (wgpu)"]
-        library["shared WESL modules (package distill)<br/>distill::common_types, distance_fns, util_fns"]
-        gpu_vox["Voxelizer<br/>per-mesh buffers, 3D storage texture<br/>BVH closest point for the distance<br/>generalized winding number for the sign:<br/>right on open and self-overlapping meshes"]
-        readback["read_sdf<br/>blocking texture to CPU copy"]
-        script["Script + ScriptStep<br/>user fn sdf(p, d), overrides as parameters<br/>one texture in, one out, chained by ping-pong"]
-    end
-
-    subgraph bevy_crate["distill_bevy (Bevy plugins)"]
-        subgraph bvh_plugin["BvhPlugin"]
-            build["bvh_system<br/>reads mesh triangles<br/>logs and skips unusable meshes"]
-        end
-
-        subgraph vox_plugin["VoxelizationPlugin"]
-            queue["queue_voxelization<br/>VoxelResolution³ grid, 256 by default, empty R32Float 3D Image<br/>GPU-only, no CPU copy"]
-            jobs["Voxelize render job (render world)<br/>after the Image reaches the GPU<br/>all pending meshes in one submit"]
-            receive["receive_voxelized<br/>channel back to the main world"]
-        end
-
-        subgraph script_plugin["ScriptPlugin"]
-            compile["compile_scripts<br/>.distill.wesl assets, when their text changes<br/>keeps the last version that compiled"]
-        end
-
-        subgraph pipeline_plugin["PipelinePlugin"]
-            steps["add_sdf + queue_runs, then the Run render job<br/>SdfPipeline steps in order, each kept<br/>reruns from the first changed step"]
-        end
-
-        subgraph preview_plugin["PreviewPlugin"]
-            spawn["spawn_raymarch_render_targets<br/>proxy cuboid over the grid bounds<br/>shaded or step-count view (PreviewView)<br/>a child of its mesh, a grid's width beside it<br/>no shadow"]
-            sync["update_raymarch_transforms<br/>PostUpdate, only when GlobalTransform changes"]
-            plane["spawn_section_planes + update_section_planes<br/>SectionPlane, a child of each cuboid<br/>transform and visibility from SectionView<br/>alpha blended, no shadow"]
-        end
-    end
-
-    subgraph editor_plugin["EditorPlugin (app)"]
-        window["pipeline window<br/>open, import mesh, save, export mesh, export slices<br/>add, remove, move, switch off, preview"]
-        toolbar["toolbar, top of the 3D view<br/>view dropdown: shaded, step count<br/>section: on, axis, flip, position<br/>camera views, list of controls<br/>one row; legends in a key at the bottom of the 3D view"]
-        panel["script panel<br/>step name, edit, errors"]
-    end
-
-    subgraph output_plugin["OutputPlugin (app)"]
-        snap["export_slices<br/>PNG slices to a folder or a new temp/snapshot-NNN<br/>answers with the files written"]
-        export["export_mesh<br/>answers with the files written"]
-    end
-
-    mesh --> build
-    build --> bvh_build
-    bvh_build -->|"BvhData component<br/>48-byte nodes and triangles"| queue
-    queue <-->|"fit to the BVH bounds"| grid
-    queue -->|"VoxelizedSdf + AwaitingSdf"| jobs
-    jobs --> gpu_vox
-    gpu_vox -->|"writes the voxelized texture"| receive
-    receive --> steps
-    scripts_dir["assets/scripts/*.distill.wesl"] -->|"ScriptSource asset"| compile
-    pipelines_dir["assets/pipelines/*.pipeline.ron<br/>examples, read only"] -->|"Pipeline asset, loads its scripts"| steps
-    compile -->|"Scripts resource"| steps
-    compile -->|"errors, parameters"| panel
-    panel -->|"settled edits into the ScriptSource asset"| compile
-    window -->|"Command messages: step edits, exports"| command["command::run<br/>Command: open, import, save, export, step edits<br/>answers with an Outcome or a CommandError"]
-    remote["control server, remote feature<br/>distill/command"] --> command
-    command -->|"steps, in the Pipeline asset<br/>new scripts as ScriptSource assets"| steps
-    command -->|"SdfPipeline::preview"| steps
-    command -->|"open, import, save"| object
-    command --> snap
-    command --> export
-    toolbar -->|"PreviewView resource"| spawn
-    toolbar -->|"SectionView resource"| spawn
-    toolbar -->|"SectionView resource"| plane
-    spawn --> plane
-    steps --> script
-    script -->|"each step writes its own texture<br/>SdfData: result and preview"| spawn
-    steps -->|"SdfData computed"| snap
-    steps --> export
-    snap --> readback
-    export --> readback
-    export --> nets
-    nets --> writers
-    writers -->|"one OBJ and one STL per entity in a new temp/export-NNN"| out["mesh files"]
-    library -.->|"registered as Bevy shaders"| frag
-    library -.-> gpu_vox
-    spawn -->|"same Image, same SdfGrid uniform"| frag["raymarcher.frag.wesl, embedded in distill_bevy<br/>imports raymarch::field, march, section, views<br/>marches only the part of each ray the section keeps<br/>sphere trace on the cuboid's back faces, 0.9 of each value<br/>hit refined to the field's zero crossing<br/>normals from a tricubic B-spline of the field<br/>discard on miss, writes surface depth<br/>StandardMaterial extension, PBR lighting"]
-    sync -.->|"local/world matrices"| frag
-    plane -->|"same Image, SdfGrid, local_from_world"| plane_frag["section_plane.frag.wesl<br/>imports raymarch::field<br/>blue inside, orange outside, contours every 8 voxels<br/>white surface line"]
-    cam["CameraPlugin<br/>orbit camera: left-drag orbits, right/middle-drag pans, wheel zooms to the cursor"] -.->|"Bevy view uniform"| frag
+    app["distill<br/>the app"] --> bevy["distill_bevy<br/>Bevy plugins"]
+    bevy --> gpu["distill_gpu<br/>GPU passes, WESL library"]
+    bevy --> core["distill_core<br/>geometry, no GPU"]
+    gpu --> core
+    app --> core
+    app --> protocol["distill_protocol<br/>methods and commands"]
+    mcp["distill_mcp<br/>MCP server"] --> protocol
+    mcp -.->|"HTTP"| app
 ```
+
+- `distill`: the app. The window, camera and scene, the open object, the editor, exports,
+  and with the `remote` feature the control server.
+- `crates/distill_bevy`: one Bevy plugin per stage of turning a mesh into a model, each
+  giving the model's entity a component; `DistillPlugins` adds them all.
+- `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, reading a
+  texture back) and the shared WESL modules.
+- `crates/distill_core`: plain Rust: geometry, the BVH, the grid, meshing, mesh writers and
+  questions about a field. Tested on the CPU in CI.
+- `crates/distill_protocol`: what the running app can be asked and what it answers, shared
+  with its clients, each type with a JSON schema. No Bevy.
+- `crates/distill_mcp`: an MCP server that turns the control server into tools. No state,
+  no Bevy.
+
+### From mesh to model
+
+```mermaid
+flowchart LR
+    mesh["Mesh"] --> vox["Voxelize<br/>into a grid"]
+    vox --> pipeline["Pipeline<br/>steps in order"]
+    pipeline --> sdf["SdfData<br/>on the GPU"]
+    sdf --> preview["Preview<br/>drawn on the GPU"]
+    sdf --> readback["Read back to the CPU<br/>when needed"]
+```
+
+Each stage is a plugin in `distill_bevy` that gives the model's entity a component:
+`BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf`, `PipelinePlugin` the
+`SdfData` everything downstream reads, and `PreviewPlugin` the preview.
+
+- **BVH**: voxelizing first builds a BVH over the mesh's triangles. `distill_core`'s
+  `Bvh::build` splits at the median of the longest axis and keeps
+  a dipole per node, for winding numbers. Meshes it cannot use are logged and skipped.
+- **Grid**: `SdfGrid::fit` puts a cube of cubic voxels around the mesh, at the
+  `VoxelResolution` resource's resolution (256 by default), leaving 10% of the mesh's size
+  and 4 voxels on each side for steps that grow it. The grid, scripts and exports work in
+  the mesh's own units.
+- **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
+  triangle, through the BVH, signed by the generalized winding number, which is right on
+  open and self-overlapping meshes. It runs in the render world into a 3D texture that
+  exists only on the GPU.
+- **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
+  Without a pipeline or without steps, the SDF is the voxelized texture.
+- **Reading back**: the SDF reaches the CPU only when something reads it back
+  (`distill_gpu::read_sdf`, blocking): exports, and measuring. `SdfData` reads back the
+  result, the voxelized mesh or any step's result, as the last run left them.
+- **Export**: `distill_core` meshes the SDF with naive surface nets (one vertex per cell
+  the surface crosses; not manifold where a cell holds two sheets) and writes OBJ and
+  binary STL, one of each per model in a new `temp/export-NNN`. Slices are PNGs, one per
+  layer of the grid.
+- **Measure**: `distill_core`'s `Field` answers questions about a field on its grid: its
+  value anywhere (interpolated as the scripts' `sample_sdf` reads it), the box around the
+  solid within a region, and every place a ray crosses the surface.
+
+Work done for an entity in the render world goes through one mechanism, `render_jobs`: a
+kind of work implements `RenderJob`, saying which component asks for it, what key tells a
+request from one replacing it, how to copy it into the render world and how to record it.
+Shared systems extract each request once, record every job whose inputs are on the GPU
+into one command encoder before the frame draws, and send what was submitted back to the
+main world, which takes it from `JobsDone`. Voxelizing and pipeline runs are its two kinds.
+
+### Pipelines and scripts
+
+```mermaid
+flowchart LR
+    object["Open object"] --> pipeline["Pipeline<br/>steps and values"]
+    object --> sources["Scripts<br/>one per step"]
+    sources --> compile["Compile<br/>keeps the last that worked"]
+    compile --> run["Run<br/>from the first changed step"]
+    pipeline --> run
+    run --> sdf["SdfData<br/>each step's result"]
+```
+
+- **Scripts** are Bevy assets: `.distill.wesl` files loaded as text (Bevy's shader loader
+  claims plain `.wesl`), compiled whenever they load or change. A script is a WESL
+  `fn sdf(p, d) -> f32`; its `override` declarations are its parameters, set by name. The
+  last version that compiled keeps running past a broken edit, and its error is kept in
+  the `Scripts` resource. The app reloads changed files in developer builds.
+- **The library**: scripts import the shared WESL modules of package `distill`; for
+  scripts, `script`, `sdf`, `space` and `noise` (`SCRIPT_MODULES`), beside the host's
+  `common_types`, `distance_fns` and `util_fns`. `reference` makes what a script author
+  reads of a module from its source: its opening comment and each item documented with
+  `///`, signature and docs without bodies, so `///` marks what a script may use. Example
+  scripts are in `assets/scripts`.
+- **Pipelines** are `Pipeline` assets: steps in order, each a script with its own values,
+  reading what the step before wrote. The open object holds its own, each step's script a
+  `ScriptSource` asset in memory (see *The open object and commands*). Example
+  `.pipeline.ron` files in `assets/pipelines`, whose loader loads their scripts, load the
+  same way.
+- **Runs**: `queue_runs` works out where a run starts, and the `Run` render job records one
+  pass per step from there. Each step has a key (script, compiled revision, values); a
+  change reruns from the first step whose key differs, in one command encoder, never
+  voxelizing again. Every step that runs writes its own texture and keeps it. A step
+  switched off, or one that cannot run (values its script refuses, a script that never
+  compiled, failed to load or was removed), passes its input through, and its error is on
+  the entity's `PipelineStatus`.
+- **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
+  step's script compiled as it stands and the last run asked for done.
+
+### Preview
+
+The preview raymarches `SdfData::preview`, the result or a chosen step's output, straight
+from its texture on the GPU; nothing is meshed to draw it.
+
+- **Where**: the preview draws on a proxy cuboid over the grid, a child of the mesh's
+  entity a grid's width beside it along +Z, so it moves, turns and scales with the mesh
+  and is despawned with it. It casts no shadow.
+- **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
+  to the field's zero crossing, takes normals from a tricubic B-spline of the field, writes
+  the surface's depth and lights it as a `StandardMaterial` extension. Its WESL modules
+  are registered with Bevy as `distill_bevy::raymarch::...`: `field` (the texture and grid,
+  sampling and normals), `march`, `section` and `views`; `raymarcher.frag.wesl` only puts
+  them together. The shared `distill::` modules are registered the same way.
+- **Views**: the `PreviewView` resource draws the model shaded or as a step-count view,
+  colouring every ray through the grid by its samples of the field, misses included.
+- **Section**: the `SectionView` resource puts a plane square to an axis of the model's
+  space through every preview, cutting one side away. The raymarcher learns only the
+  half-space and marches the part of each ray it keeps. The plane is a `SectionPlane`, a
+  child of the cuboid, drawn by its own alpha-blended shader through `raymarch::field`:
+  the field where the plane crosses the grid, opaque inside the solid and see-through
+  outside, with contour lines and a line on the surface.
+- **Camera**: an orbit camera; left-drag orbits, right- or middle-drag pans, the wheel
+  zooms to the cursor. The editor's toolbar sets the view, the section and fixed camera
+  views.
+
+### The open object and commands
+
+```mermaid
+flowchart LR
+    editor["Editor<br/>pipeline window, keys"] --> run["command::run"]
+    server["Control server<br/>distill/command"] --> run
+    run --> object["Open object<br/>model and pipeline"]
+    run --> output["Exports"]
+    object <--> file["*.distill.ron<br/>or an OBJ to import"]
+```
+
+- **The open object**: the app works on one object at a time, held in the `OpenObject`
+  resource: the model entity, its pipeline and the source mesh. An object file is RON text
+  holding a format version, the pipeline's steps (name, switch, values and the script's
+  whole source) and the source OBJ, with strings written unescaped so scripts and the mesh
+  read line by line.
+- **Opening or importing** spawns a new model in place of the old, its mesh parsed by
+  `bevy_obj` and scaled on screen so its longest side is 2 units, and gives each step a
+  `ScriptSource` asset of its own that lives only in memory. Saving writes the steps back
+  from those assets, after putting in edits still settling in the editor. Changes are
+  unsaved while the steps differ from those last opened or saved; opening, importing and
+  closing the window ask first.
+- **Commands**: everything done to the object (open, import, save, export, and each edit
+  to its pipeline) is a `Command` (from `distill_protocol`), data that says all it needs.
+  `command::run` is the one place each is carried out, answering with an `Outcome` or a
+  `CommandError`. Each kind is a system of its own, run with its fields as input: the file
+  and step commands in the object module, the exports in the output module.
+- **The editor** (`bevy_egui`, used by the app only): a pipeline window that adds steps
+  with new blank scripts, removes, moves, renames, switches off and previews them, and
+  holds the file buttons; a script panel that edits the selected step's script live; and
+  a toolbar over the 3D view. Its buttons and the keys send commands as messages, run once
+  a frame, with failures shown as an error. Dialogs and the unsaved-changes question come
+  before a command is sent; file dialogs run on the IO task pool and are polled each
+  frame. The keymap is one table of the app's actions and their keys; keys and buttons
+  both send an `Action` message.
+
+### Control server and MCP
+
+```mermaid
+flowchart LR
+    client["MCP client<br/>e.g. Claude Code"] -->|"stdio"| mcp["distill_mcp<br/>tools, resources"]
+    mcp -->|"HTTP"| server["Control server<br/>distill/ methods"]
+    server --> run["command::run"]
+    server --> reads["status, render, view,<br/>measure, library"]
+    guides["skill/*.md<br/>modelling guides"] -.->|"built in"| mcp
+    protocol["distill_protocol"] -.->|"types, schemas"| mcp
+    protocol -.-> server
+```
+
+- **The control server** (the `remote` feature) is Bevy's remote protocol on
+  localhost:15702 with `distill/` methods beside Bevy's, reading and answering with
+  `distill_protocol`'s types. `scripts/brp` calls one from the shell.
+  - `distill/command` carries out a `Command`; `distill/action` takes a keymap action.
+  - `distill/status`: the object, the model's bounds and grid in model units, each step's
+    parameters, defaults and values (and its script when asked), its errors, and whether
+    the pipeline has settled.
+  - `distill/render` draws the result, the source or both from a camera of its own into an
+    image, framed on them; the source and the result each also draw on a render layer of
+    their own, so a render sees only its subject. `distill/screenshot` writes the window.
+  - `distill/view` sets the preview's view and section; `distill/camera` moves the camera.
+  - `distill/measure` reads the result's field, or a chosen step's, back from the GPU and
+    answers a batch of extents, rays and points with `Field`.
+  - `distill/library` serves the script modules' references, made from `distill_gpu`'s own
+    sources.
+- **The MCP server** runs over stdio on `rmcp` and tokio, registered in `.mcp.json`. Each
+  tool (`status`, `render`, `screenshot`, `view`, `measure`, `camera`, and one per
+  command) is a call to the control server, over a few lines of blocking HTTP run on
+  tokio's blocking threads; renders and screenshots come back as images. Its tool schemas
+  are `distill_protocol`'s, so they cannot drift from what the app reads.
+- **Waiting**: a command that changes the object answers once the pipeline has settled,
+  with the status beside its outcome; exports, renders and measuring wait for it first.
+  The MCP server polls the status for that.
+- **Resources**: the library's modules at `distill://library/<module>`, read from the app,
+  and the modelling guides at `distill://skill/<name>`: the judgement no tool or
+  reference gives (planning a pipeline, ordering steps, choosing sizes, measuring,
+  recipes), written in `crates/distill_mcp/skill/` and built into the server, so any MCP
+  client gets them with the app running or not. `skill/evals/` holds modelling tasks to
+  test them with.
+
+### Tests
+
+- `distill_core` and `distill_protocol` are tested on the CPU; `distill_gpu`'s tests compile
+  the library and the kernel, and on a GPU check the voxelizer against `distill_core` and
+  each library function against a formula on the CPU.
+- `distill_bevy`'s own tests compile the raymarcher's shaders and check its grid uniform
+  against the shared struct.
+- Headless tests in `distill_bevy` run its plugins on a GPU without a window: spheres go
+  through the BVH, the voxelizer and the readback; scripts run as one-step pipelines (from
+  memory and from an example file; edited, broken, with bad values and removed);
+  pipelines chain steps (rerunning from the changed step, passing through, adding and
+  removing steps, the preview, reading back each step, loading from a file).
+- The raymarcher draws a sphere into an image from outside, from inside its box, and
+  turned and stretched, checked for its outline (to half a voxel), its depth and its
+  shading against the mesh drawn by Bevy. A section through the sphere's middle must show
+  the plane opaque inside the solid and see-through around it. A slab two voxels thick,
+  seen about 1° from edge-on, must show no holes and not reach a quarter of a voxel past
+  its faces. The tests voxelize at 128, the resolution their limits were measured at.
 
 ## Target
 
@@ -370,3 +387,4 @@ tested on CPU in CI.
 | 2026-12-10 | The script guide and the MCP server's instructions teach a pipeline of small steps, one job each and named for it, in place of one script doing everything: the guide's whole script is a single cut, and it works a piggy bank as three steps in order (flat base, hollow, coin slot). `shell`'s docs say to put the step that cuts before the step that hollows. |
 | 2026-12-10 | The MCP server serves modelling guides as resources, `distill://skill/modelling` and `distill://skill/recipes`: the working loop, planning a pipeline of small steps, the two ways to change a model, which steps keep true distances and where a cut goes around hollowing, choosing sizes, diagnosing results, and common objects as pipelines. They are written in `crates/distill_mcp/skill/` and built into the server, so every MCP client gets them, with or without the app running; the instructions say to read them before modelling. Three modelling tasks to test them with are in `skill/evals/`. |
 | 2026-12-10 | The model can be measured. `distill_core`'s `Field` answers questions about a field on its grid on the CPU: its value at any point (interpolated as the scripts' `sample_sdf` reads it), the box around the solid within a region (voxels inside, out to where the surface crosses towards a neighbour), and every place a ray crosses the surface, nearest first, so the thickness of each wall it passes (stepped half a voxel at a time, each crossing then halved down). A pipeline run sends back the texture of every step's result and of the voxelized mesh, so `SdfData` reads back any of them, not only the result. The control server's `distill/measure` reads the result's field, or a chosen step's, and answers a batch of extents, rays and points; the MCP server's `measure` tool waits for the pipeline to settle first. The modelling guide measures to place parts, rather than reading positions off renders or parsing the mesh file, which holds only the source. |
+| 2026-12-10 | The Current architecture is split by part under a diagram of the whole system (who drives it, the app, the GPU, files in and out) and one of the crates: from mesh to model, pipelines and scripts, the preview, the open object and commands, the control server and MCP, and tests. A part gets a diagram only where it shows how pieces connect, with boxes that only name a thing and its job; features (the section, view modes) and which function does what are in the text, in place of one diagram of every plugin with implementation details in its boxes. The details are in the text under each diagram. |
