@@ -56,6 +56,8 @@ pub struct PipelineStatus {
     steps: Vec<Option<StepError>>,
     /// The step the last run started from.
     last_run_from: Option<usize>,
+    /// Whether the SDF is what the pipeline now asks for; see [`Self::is_settled`].
+    settled: bool,
 }
 
 impl PipelineStatus {
@@ -76,6 +78,20 @@ impl PipelineStatus {
     /// before the first run.
     pub fn last_run_from(&self) -> Option<usize> {
         self.last_run_from
+    }
+
+    /// Whether the SDF is what the pipeline now asks for: the mesh is voxelized, every
+    /// enabled step's script has compiled its current text (or failed to), and the last
+    /// run asked for is done. A change to the pipeline, a script or a value unsettles it
+    /// until its run is done, a frame or more later.
+    pub fn is_settled(&self) -> bool {
+        self.settled
+    }
+
+    fn settle(&mut self, settled: bool) {
+        if self.settled != settled {
+            self.settled = settled;
+        }
     }
 }
 
@@ -311,6 +327,31 @@ fn wanted_steps(
     Some(Wanted { error: None, steps })
 }
 
+/// Whether every enabled step's script has compiled its current text, or failed to: a
+/// script edited this frame compiles in a later one, and until then the steps run its
+/// last version.
+fn scripts_compiled(
+    pipeline: Option<&SdfPipeline>,
+    pipelines: &Assets<Pipeline>,
+    scripts: &Scripts,
+    sources: &Assets<ScriptSource>,
+    asset_server: &AssetServer,
+) -> bool {
+    let Some(pipeline) = pipeline.and_then(|pipeline| pipelines.get(&pipeline.pipeline)) else {
+        return true;
+    };
+    pipeline
+        .steps
+        .iter()
+        .filter(|step| step.enabled)
+        .all(|step| match sources.get(&step.script) {
+            Some(source) => scripts
+                .get(&step.script)
+                .is_some_and(|compiled| compiled.text() == source.text),
+            None => !asset_server.load_state(&step.script).is_loading(),
+        })
+}
+
 /// Gives each voxelized mesh an SDF, at first the voxelized mesh itself.
 fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Without<SdfData>>) {
     for (entity, voxelized) in voxelized.iter() {
@@ -356,11 +397,13 @@ fn queue_runs(
 ) {
     for (entity, voxelized, mut status, mut outputs, pipeline, pending) in query.iter_mut() {
         if !voxelized.is_voxelized() {
+            status.settle(false);
             continue;
         }
         let Some(Wanted { error, steps }) =
             wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
         else {
+            status.settle(false);
             continue;
         };
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
@@ -368,9 +411,15 @@ fn queue_runs(
             None => 0,
             Some(requested) => match first_change(requested, &keys) {
                 Some(from) => from,
-                None => continue,
+                None => {
+                    let compiled =
+                        scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
+                    status.settle(pending.is_none() && compiled);
+                    continue;
+                }
             },
         };
+        status.settle(false);
         // A run asked for but not yet done must still happen from where it started.
         let from = pending.map_or(from, |pending| pending.from.min(from));
 

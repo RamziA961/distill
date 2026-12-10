@@ -2,11 +2,11 @@
 //! pass their input through, the preview, and loading from a file.
 
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, SdfData, SdfPipeline};
+use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline};
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
-    is_computed, is_offset, read_back, spawn_sphere, spheres, update_until,
+    is_computed, is_offset, read_back, spawn_sphere, spheres, update, update_until,
 };
 
 /// A sphere running two offset steps, by `first` then by `second`, beside a plain one.
@@ -219,4 +219,73 @@ fn an_example_pipeline_loads_from_its_file() {
     // Grown and rippled, so no longer the plain sphere.
     let (plain, piped) = (read_back(app.world(), plain), read_back(app.world(), piped));
     assert!(plain.iter().zip(&piped).any(|(p, s)| (p - s).abs() > 0.01));
+}
+
+fn is_settled(world: &mut World, entity: Entity) -> bool {
+    status(world, entity).is_settled()
+}
+
+/// A changed value unsettles the pipeline until its rerun is done; settled, the SDF is the
+/// new one.
+#[test]
+fn the_pipeline_settles_once_a_change_has_run() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    update_until(&mut app, "the pipeline to settle", |world| {
+        is_settled(world, piped)
+    });
+
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps[1].values = vec![("amount".into(), 0.1)];
+    });
+    update(&mut app);
+    assert!(
+        !is_settled(app.world_mut(), piped),
+        "settled before the change ran"
+    );
+    update_until(&mut app, "the change to settle", |world| {
+        is_settled(world, piped)
+    });
+    assert_offset(app.world(), plain, piped, 0.35);
+}
+
+/// An edited script runs its last version until the edit compiles, so the pipeline is not
+/// settled until the edit has compiled and run.
+#[test]
+fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    update_until(&mut app, "the pipeline to settle", |world| {
+        is_settled(world, piped)
+    });
+
+    let script = app
+        .world()
+        .resource::<Assets<Pipeline>>()
+        .get(&pipeline)
+        .unwrap()
+        .steps[0]
+        .script
+        .clone();
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = OFFSET.replace("d - amount", "d - 2.0 * amount");
+    update(&mut app);
+    assert!(
+        !is_settled(app.world_mut(), piped),
+        "settled before the edit compiled"
+    );
+    update_until(&mut app, "the edit to settle", |world| {
+        is_settled(world, piped)
+    });
+    // Both steps run the edited script: twice 0.25, then twice 0.5.
+    assert_offset(app.world(), plain, piped, 1.5);
 }

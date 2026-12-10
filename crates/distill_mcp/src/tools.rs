@@ -5,7 +5,9 @@
 
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
-use distill_protocol::{CameraParams, CommandSchema, command_schemas, method, schema};
+use distill_protocol::{
+    CameraParams, CommandSchema, StatusParams, command_schemas, method, schema,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{base64, brp};
@@ -29,10 +31,12 @@ pub fn list() -> Value {
         json!({
             "name": "status",
             "title": "Status",
-            "description": "The open object (name, path, unsaved changes), its pipeline's \
-                steps in order with each one's compile error (message and line) and step \
-                error, the step previewed, and the frame time.",
-            "inputSchema": { "type": "object", "properties": {} },
+            "description": "The open object (name, path, unsaved changes); its model's \
+                bounds and the grid its SDF is sampled on, in model units; its pipeline's \
+                steps in order with each one's parameters and values, compile error \
+                (message and line) and step error; whether the pipeline has settled; the \
+                step previewed; and the frame time.",
+            "inputSchema": status_schema(),
             "outputSchema": schema::<distill_protocol::Status>(),
             "annotations": { "readOnlyHint": true },
         }),
@@ -64,6 +68,22 @@ pub fn list() -> Value {
     Value::Array(tools)
 }
 
+/// The status's parameters, with waiting beside them.
+fn status_schema() -> Value {
+    let mut schema = schema::<StatusParams>();
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.insert(
+            "wait".into(),
+            json!({
+                "type": "boolean",
+                "description": "Waits until the pipeline has settled, up to 30 seconds, \
+                    before answering.",
+            }),
+        );
+    }
+    schema
+}
+
 /// The camera's parameters, with the fixed views beside them.
 fn camera_schema() -> Value {
     let mut schema = schema::<CameraParams>();
@@ -86,20 +106,61 @@ fn camera_schema() -> Value {
 pub fn call(name: &str, arguments: Value) -> Value {
     let arguments = without_nulls(arguments);
     let result = match name {
-        "status" => brp::call(method::STATUS, json!({})).map(structured),
+        "status" => status(arguments).map(structured),
         "screenshot" => screenshot(),
         "camera" => camera(arguments),
-        _ if commands().iter().any(|command| command.name == name) => {
-            let mut command = match arguments {
-                Value::Object(fields) => fields,
-                _ => Map::new(),
-            };
-            command.insert("command".into(), name.into());
-            brp::call(method::COMMAND, Value::Object(command)).map(text)
-        }
+        _ if commands().iter().any(|command| command.name == name) => command(name, arguments),
         _ => return error(format!("There is no tool {name}.")),
     };
     result.unwrap_or_else(|failure| error(failure.to_string()))
+}
+
+/// How long a tool waits for the pipeline to settle.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn status(mut arguments: Value) -> Result<Value, brp::CallError> {
+    let wait = arguments
+        .as_object_mut()
+        .and_then(|fields| fields.remove("wait"))
+        .is_some_and(|wait| wait == true);
+    if wait {
+        settled()?;
+    }
+    brp::call(method::STATUS, arguments)
+}
+
+/// The status once the pipeline has settled, or as it is after [`SETTLE_TIMEOUT`], when
+/// its `settled` is still false. Without an object open, at once.
+fn settled() -> Result<Value, brp::CallError> {
+    let start = std::time::Instant::now();
+    loop {
+        let status = brp::call(method::STATUS, json!({}))?;
+        let pipeline = &status["pipeline"];
+        if pipeline.is_null() || pipeline["settled"] == true || start.elapsed() > SETTLE_TIMEOUT {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Runs the command `name`. An export first waits for the pipeline to settle, so it writes
+/// the result of every change made before it. A command that changes the object answers
+/// once the change has run, with the status beside its outcome, so its errors are there.
+fn command(name: &str, arguments: Value) -> Result<Value, brp::CallError> {
+    let mut command = match arguments {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+    command.insert("command".into(), name.into());
+    let exports = name.starts_with("export_");
+    if exports {
+        settled()?;
+    }
+    let outcome = brp::call(method::COMMAND, Value::Object(command))?;
+    if exports || name == "save" {
+        return Ok(text(outcome));
+    }
+    Ok(text(json!({ "outcome": outcome, "status": settled()? })))
 }
 
 /// `value` as text, and as structured content for a tool with an output schema.
@@ -109,8 +170,10 @@ fn structured(value: Value) -> Value {
     result
 }
 
+/// `value` as compact JSON text: a model reads it as well without the layout, which
+/// would double its length.
 fn text(value: Value) -> Value {
-    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+    let text = value.to_string();
     json!({ "content": [{ "type": "text", "text": text }] })
 }
 

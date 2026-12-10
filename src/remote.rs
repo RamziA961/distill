@@ -21,15 +21,19 @@
 use std::path::Path;
 
 use bevy::{
+    camera::primitives::Aabb,
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
     remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin},
     render::view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
 };
-use distill_bevy::{Pipeline, PipelineStatus as RunStatus, ScriptSource, Scripts, SdfPipeline};
+use distill_bevy::{
+    Pipeline, PipelineStatus as RunStatus, ScriptSource, Scripts, SdfData, SdfPipeline,
+};
 use distill_protocol::{
-    COMMAND_FAILED, CameraParams, CameraState, CompileError, ObjectStatus, PipelineStatus,
-    Screenshot, ScreenshotParams, Status, StepStatus, method,
+    Bounds, COMMAND_FAILED, CameraParams, CameraState, CompileError, Grid, ModelStatus,
+    ObjectStatus, Parameter, PipelineStatus, Screenshot, ScreenshotParams, Status, StatusParams,
+    StepStatus, method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -151,21 +155,56 @@ fn camera(
     })
 }
 
+/// What the status reads of the model's entity.
+type Model = (
+    &'static SdfPipeline,
+    Option<&'static RunStatus>,
+    Option<&'static Aabb>,
+    Option<&'static SdfData>,
+);
+
 fn status(
-    In(_): In<Option<Value>>,
+    In(params): In<Option<Value>>,
     object: Option<Res<OpenObject>>,
-    targets: Query<(&SdfPipeline, Option<&RunStatus>)>,
+    targets: Query<Model>,
     pipelines: Res<Assets<Pipeline>>,
     sources: Res<Assets<ScriptSource>>,
     scripts: Res<Scripts>,
     diagnostics: Option<Res<DiagnosticsStore>>,
 ) -> BrpResult {
+    let StatusParams {
+        scripts: with_scripts,
+    } = parse(params)?;
     let object = object.map(|object| ObjectStatus {
         name: object.name().to_string(),
         path: object.path().map(Path::to_path_buf),
         unsaved: object.unsaved(&pipelines, &sources),
     });
-    let pipeline = targets.iter().next().map(|(target, run)| {
+    let target = targets.iter().next();
+    let model = target.and_then(|(_, _, aabb, sdf)| {
+        // The mesh's own bounds: its entity's transform only scales it for the view.
+        let aabb = aabb?;
+        let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
+        Some(ModelStatus {
+            bounds: Bounds {
+                min: min.to_array(),
+                max: max.to_array(),
+                size: (max - min).to_array(),
+            },
+            grid: sdf.map(|sdf| {
+                let grid = &sdf.grid;
+                let min = Vec3::from(grid.min.to_array());
+                let side = grid.voxel_size * grid.resolution as f32;
+                Grid {
+                    min: min.to_array(),
+                    max: (min + Vec3::splat(side)).to_array(),
+                    resolution: grid.resolution,
+                    voxel_size: grid.voxel_size,
+                }
+            }),
+        })
+    });
+    let pipeline = target.map(|(target, run, _, _)| {
         let steps = pipelines
             .get(&target.pipeline)
             .map_or(Vec::new(), |pipeline| {
@@ -173,23 +212,57 @@ fn status(
                     .steps
                     .iter()
                     .enumerate()
-                    .map(|(index, step)| StepStatus {
-                        name: step.name.clone(),
-                        enabled: step.enabled,
-                        compile_error: scripts
-                            .get(&step.script)
-                            .and_then(|compiled| compiled.error())
-                            .map(|error| CompileError {
-                                message: error.to_string(),
-                                line: error.location().map(|location| location.line),
-                            }),
-                        step_error: run
-                            .and_then(|run| run.step_error(index))
-                            .map(ToString::to_string),
+                    .map(|(index, step)| {
+                        let compiled = scripts.get(&step.script);
+                        let declared = compiled
+                            .and_then(|compiled| compiled.script())
+                            .map_or(&[][..], |script| script.parameters());
+                        let value = |name: &str| {
+                            step.values
+                                .iter()
+                                .find(|(given, _)| given == name)
+                                .map(|(_, value)| *value)
+                        };
+                        StepStatus {
+                            name: step.name.clone(),
+                            enabled: step.enabled,
+                            compile_error: compiled.and_then(|compiled| compiled.error()).map(
+                                |error| CompileError {
+                                    message: error.to_string(),
+                                    line: error.location().map(|location| location.line),
+                                },
+                            ),
+                            step_error: run
+                                .and_then(|run| run.step_error(index))
+                                .map(ToString::to_string),
+                            parameters: declared
+                                .iter()
+                                .map(|parameter| Parameter {
+                                    name: parameter.name.clone(),
+                                    ty: parameter.ty.to_string(),
+                                    default: parameter.default,
+                                    required: parameter.required,
+                                    value: value(&parameter.name),
+                                })
+                                .collect(),
+                            unknown_values: step
+                                .values
+                                .iter()
+                                .filter(|(name, _)| {
+                                    compiled.and_then(|c| c.script()).is_some()
+                                        && !declared.iter().any(|p| p.name == *name)
+                                })
+                                .cloned()
+                                .collect(),
+                            script: with_scripts
+                                .then(|| sources.get(&step.script).map(|s| s.text.clone()))
+                                .flatten(),
+                        }
                     })
                     .collect()
             });
         PipelineStatus {
+            settled: run.is_some_and(RunStatus::is_settled),
             steps,
             preview: target.preview,
             error: run.and_then(RunStatus::error).map(ToString::to_string),
@@ -202,6 +275,7 @@ fn status(
     });
     answer(Status {
         object,
+        model,
         pipeline,
         frame_time_ms,
     })

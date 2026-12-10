@@ -35,7 +35,7 @@ pub fn export_slices(
     let kind = kind.unwrap_or(picked.0);
     let read = read_back(&sdfs, &device, &queue)?;
     let dir = output_dir(dir, "snapshot")?;
-    let mut files = Vec::new();
+    let mut count = 0;
     for (entity, sdf, voxels) in read {
         let n = sdf.grid.resolution;
         let SliceStack(slices) = match kind {
@@ -49,11 +49,11 @@ pub fn export_slices(
             slice.save(&path).map_err(|error| {
                 CommandError::new(format!("Cannot write {}: {error}", path.display()))
             })?;
-            files.push(path);
+            count += 1;
         }
         info!("Slices for entity {entity:?} written to {}.", dir.display());
     }
-    Ok(Outcome::Written { dir, files })
+    Ok(Outcome::Slices { dir, count })
 }
 
 fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {

@@ -5,11 +5,22 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The open object, its pipeline and the frame time.
+/// What to put in the status beyond what it always holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusParams {
+    /// Each step's whole script, which can be long.
+    #[serde(default)]
+    pub scripts: bool,
+}
+
+/// The open object, its model's size, its pipeline and the frame time.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
     /// The open object, if one is open.
     pub object: Option<ObjectStatus>,
+    /// The open object's model and the grid its SDF is sampled on, once it is there.
+    pub model: Option<ModelStatus>,
     /// The open object's pipeline, once its model is there.
     pub pipeline: Option<PipelineStatus>,
     /// How long a frame takes, smoothed, in milliseconds.
@@ -26,8 +37,43 @@ pub struct ObjectStatus {
     pub unsaved: bool,
 }
 
+/// Sizes are in model units: the mesh's own, in which scripts work and meshes export. The
+/// view scales the model to fit, which changes none of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelStatus {
+    /// The source mesh's bounds.
+    pub bounds: Bounds,
+    /// The grid the SDF is sampled on, once the mesh is voxelized.
+    pub grid: Option<Grid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Bounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// `max - min`.
+    pub size: [f32; 3],
+}
+
+/// A cube of cubic voxels around the mesh, with room on each side for steps that grow it.
+/// Details finer than a voxel are lost, and a wall thinner than about two voxels may break
+/// up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Grid {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Voxels along each side.
+    pub resolution: u32,
+    /// A voxel's side.
+    pub voxel_size: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PipelineStatus {
+    /// Whether the SDF is what the pipeline now asks for: every script compiled as it
+    /// stands and every step run. After a change it is false for a frame or more; read
+    /// errors and look once it is true.
+    pub settled: bool,
     /// The steps, in the order they run, counted from 0.
     pub steps: Vec<StepStatus>,
     /// The step whose output the preview shows; none for the result.
@@ -46,6 +92,31 @@ pub struct StepStatus {
     pub compile_error: Option<CompileError>,
     /// Why it could not run with its values; it then passes its input through.
     pub step_error: Option<String>,
+    /// The parameters of the last version of its script that compiled, with the values
+    /// the step gives them.
+    pub parameters: Vec<Parameter>,
+    /// Values the step gives names that are not parameters of its script. The step cannot
+    /// run with them; its step error says so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_values: Vec<(String, f64)>,
+    /// Its script, when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+/// An `override` declaration in a step's script.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Parameter {
+    pub name: String,
+    /// Its WGSL type: `f32`, `i32`, `u32` or `bool` (0 or 1).
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// The value it takes when the step gives none, if written as a plain number.
+    pub default: Option<f64>,
+    /// Whether it has no default, so the step must give a value.
+    pub required: bool,
+    /// The value the step gives it, if any.
+    pub value: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

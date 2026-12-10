@@ -32,11 +32,15 @@ Bevy 0.20. A Cargo workspace of six crates:
   error; dialogs and asking about unsaved changes happen before a command is sent, and the
   file dialogs save through the same function. With the `remote` feature, a control server
   (Bevy's remote protocol) takes `distill/` methods for commands, screenshots, actions,
-  the camera and status, reading and answering with `distill_protocol`'s types.
+  the camera and status, reading and answering with `distill_protocol`'s types. The status
+  holds the model's bounds and the grid in model units, each step's parameters with their
+  defaults and values (and its script when asked), its errors, and whether the pipeline
+  has settled.
 - `crates/distill_bevy`: the Bevy plugins, one per stage, each giving the entity a
   component: `BvhPlugin` a `BvhData`, `VoxelizationPlugin` a `VoxelizedSdf` (voxelized in
   the render world, at the `VoxelResolution` resource's resolution, 256 by default), `PipelinePlugin` the `SdfData` everything downstream reads (with a
-  `PipelineStatus`), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
+  `PipelineStatus`, which also says whether the pipeline has settled: every enabled
+  step's script compiled as it stands and the last run asked for done), and `PreviewPlugin` the raymarched preview, whose shader is embedded in
   the crate. `ScriptPlugin` loads and compiles the scripts pipelines run. `DistillPlugins`
   adds them all.
 - `crates/distill_protocol`: what can be asked of the running app and what it answers,
@@ -48,7 +52,9 @@ Bevy 0.20. A Cargo workspace of six crates:
   client. It holds no state: each tool (`status`, `screenshot`, `camera`, and one per
   command) is a call to the control server, over a few lines of HTTP client, and
   screenshots come back as images. Its tool schemas are `distill_protocol`'s, so they
-  cannot drift from what the app reads. Besides that crate it depends only on
+  cannot drift from what the app reads. A command that changes the object answers once
+  the pipeline has settled, with the status beside its outcome; exports wait for it
+  first. It polls the status for that, as the control server answers each call at once. Besides that crate it depends only on
   `serde_json` and `thiserror`; `.mcp.json` registers it.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
@@ -332,3 +338,4 @@ tested on CPU in CI.
 | 2026-12-09 | Added `crates/distill_mcp`, an MCP server over stdio registered in `.mcp.json`. Its tools are `status`, `screenshot` (an image), `command` and `camera` (with front, side, top and frame-all views); each calls the running app's control server and does nothing itself, so a gap it shows is filled in the app. It depends only on `serde_json` and `thiserror`: HTTP to localhost and base64 are written out. |
 | 2026-12-10 | Target: the data flow gains the slicer, which samples the result at a resin printer's layers and pixels in millimetres, as slices are an output for printing rather than a debug view. A new Control view puts `command::run` at the centre, with the editor, the control server and a headless run as its clients, the MCP server and a skill on top, and undo and a command log recorded there; facts a model needs are served by the app rather than copied. The crates gain `distill_mcp`, which reaches the app over HTTP only. |
 | 2026-12-10 | Added `crates/distill_protocol`: the control server's method names, parameters and results, and `Command`, `Outcome` and `SliceKind` (which replaces the app's `SnapshotType`), as plain types with `serde` and `schemars`, shared by the app and the MCP server so the MCP server's schemas are generated rather than restated by hand. The app's `Command` messages are now `RunCommand`, as the protocol's types cannot carry Bevy derives; the picked slice kind is the `PickedSliceKind` resource. The status, camera and screenshot answers are typed, with the same JSON as before. The MCP server offers one tool per command in place of its one `command` tool, each described from the command's doc comments, and `status` declares its output schema. Target: the protocol crate joins the crates and the Control view. |
+| 2026-12-10 | `PipelineStatus::is_settled` says whether the SDF is what the pipeline now asks for: the mesh voxelized, every enabled step's script compiled as it stands (or failed to), and the last run asked for done. The control server's status gains the model's bounds and the grid (min, max, resolution, voxel size) in model units, the pipeline's `settled`, each step's parameters with type, default, whether required and the value given, values that name no parameter, and each step's script when asked. Slice exports answer with their folder and count instead of every path. The MCP server answers a command that changes the object once the pipeline has settled, with the status beside its outcome, waits before exports, lets the status wait, and writes answers as compact JSON. |
