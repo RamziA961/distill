@@ -51,6 +51,11 @@ impl CompiledScript {
         self.error.as_ref()
     }
 
+    /// The text last compiled, whether or not it compiled.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
     pub(crate) fn latest(&self) -> Option<(u64, &Arc<Script>)> {
         self.script.as_ref().map(|script| (self.revision, script))
     }

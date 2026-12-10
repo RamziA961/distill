@@ -14,12 +14,15 @@ mod status;
 mod view;
 
 pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
-pub use status::{CompileError, ObjectStatus, PipelineStatus, Status, StepStatus};
+pub use status::{
+    Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Status,
+    StatusParams, StepStatus,
+};
 pub use view::{CameraParams, CameraState, Screenshot, ScreenshotParams};
 
 /// The control server's methods.
 pub mod method {
-    /// [`crate::Status`] of the app; no parameters.
+    /// [`crate::Status`] of the app: [`crate::StatusParams`] to [`crate::Status`].
     pub const STATUS: &str = "distill/status";
     /// Carries out a [`crate::Command`] and answers with its [`crate::Outcome`].
     pub const COMMAND: &str = "distill/command";

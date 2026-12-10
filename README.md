@@ -126,7 +126,8 @@ it. Anything on the machine can then change the app, so it is never on by defaul
 `scripts/brp` calls a method and prints its result (it needs `curl` and `jq`):
 
 ```sh
-scripts/brp distill/status                           # the object, its steps and their errors
+scripts/brp distill/status                           # the object, its sizes, its steps and their errors
+scripts/brp distill/status '{"scripts": true}'       # with each step's script
 scripts/brp distill/action '{"action": "FrameAll"}'  # any keymap action, by name
 scripts/brp distill/camera '{"yaw": 0, "pitch": -0.5}'
 scripts/brp distill/screenshot                       # the window as a PNG in temp/
@@ -154,8 +155,10 @@ Bevy's own methods, such as `world.query` and `world.get_resources`, work too.
 
 `crates/distill_mcp` is an MCP server over stdio that turns the control server into tools
 for an MCP client: `status`, `screenshot` (sent as an image), `camera`, and one tool per
-command, described by the schemas `distill_protocol` generates from the app's own types. It
-holds no state and does nothing the app does not: each tool is a call to the running app,
+command, described by the schemas `distill_protocol` generates from the app's own types. A
+command that changes the object answers once the change has run, with the status beside
+its outcome, and an export first waits for every change before it; the status tool can wait
+too. It holds no state and does nothing the app does not: each tool is a call to the running app,
 which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
 in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
 

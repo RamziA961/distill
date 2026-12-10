@@ -43,7 +43,8 @@ pub enum Command {
         #[serde(default)]
         dir: Option<PathBuf>,
     },
-    /// Writes the result as a stack of PNG slices. Answers with the files.
+    /// Writes the result as a stack of PNG slices, one per layer of the grid. Answers with
+    /// the folder and how many slices it holds.
     ExportSlices {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
@@ -125,6 +126,9 @@ pub enum Outcome {
     Saved { path: PathBuf },
     /// The files written, and the folder they are in.
     Written { dir: PathBuf, files: Vec<PathBuf> },
+    /// The folder slices were written into, named `<entity>_<kind>_<layer>.png`, and how
+    /// many.
+    Slices { dir: PathBuf, count: usize },
 }
 
 /// What PNG slices show, one image per layer of the grid.
