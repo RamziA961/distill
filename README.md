@@ -170,7 +170,9 @@ command that changes the object answers once the change has run, with the status
 its outcome, and an export or a render first waits for every change before it; the status
 tool can wait too. The library modules scripts import are its resources, at
 `distill://library/<module>`, each with its functions' signatures, docs and how to call
-them, so a model reuses them rather than writing its own. It holds no state and does nothing the app does not: each tool is a call to the running app,
+them, so a model reuses them rather than writing its own. Beside them it serves modelling
+guides, `distill://skill/modelling` and `distill://skill/recipes`: how to plan, build and
+check a model as a pipeline of steps, from `crates/distill_mcp/skill/`. It holds no state and does nothing the app does not: each tool is a call to the running app,
 which must be started with the `remote` feature. `.mcp.json` registers it for Claude Code
 in this folder; other clients run `cargo run --quiet --package distill_mcp` from it.
 

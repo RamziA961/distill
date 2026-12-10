@@ -37,6 +37,10 @@ Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at ea
 returning the new distance (negative inside). Its parameters are `override` declarations \
 with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value.
 
+Before modelling, read distill://skill/modelling: how to plan, build and check a model, \
+and which steps to run in which order. distill://skill/recipes works common objects \
+through as pipelines.
+
 Before writing a script, read the library's resources: distill://library/script shows a \
 whole script and the rules a field follows; distill://library/sdf holds shapes and ways to \
 combine, hollow and cut them; distill://library/space turns, mirrors, repeats, twists and \

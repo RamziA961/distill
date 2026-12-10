@@ -61,8 +61,12 @@ Bevy 0.20. A Cargo workspace of six crates:
   what the app reads. A command that changes the object answers once the pipeline has
   settled, with the status beside its outcome; exports and renders wait for it first. It
   polls the status for that, as the control server answers each call at once. The
-  library's modules are its resources, at `distill://library/<module>`, read from the app.
-  `.mcp.json` registers it.
+  library's modules are its resources, at `distill://library/<module>`, read from the app,
+  beside its modelling guides at `distill://skill/<name>`: the judgement no tool or
+  reference gives (planning a pipeline, which steps to run in which order, choosing sizes,
+  recipes), written in `crates/distill_mcp/skill/` and built into the server, so any MCP
+  client gets them, with the app running or not. `skill/evals/` holds modelling tasks to
+  test them with. `.mcp.json` registers it.
 - `crates/distill_core`: engine-independent geometry, BVH, grid, mesher and mesh writers.
 - `crates/distill_gpu`: GPU passes written against wgpu, and the shared WESL modules
   (`distill::common_types`, `distance_fns`, `util_fns`, and for scripts `script`, `sdf`,
@@ -278,7 +282,7 @@ flowchart LR
     mcp["distill_mcp<br/>MCP over stdio<br/>a tool per command"] -->|"HTTP"| server
     protocol["distill_protocol<br/>methods, commands, answers<br/>JSON schemas"] -.->|"types and schemas"| server
     protocol -.->|"types and schemas"| mcp
-    skill["distill skill<br/>technique and judgement"] -.->|"guides the model using"| mcp
+    skill["modelling guides<br/>technique and judgement"] -.->|"built in, served as resources"| mcp
     run["command::run<br/>Command in, Outcome or CommandError out<br/>undo history and command log"] --> object["Open object<br/>mesh, pipeline, exports"]
     server -->|"library"| mcp
 ```
@@ -288,7 +292,7 @@ flowchart LR
   get it; recording commands there gives undo and a log of who did what.
 - Clients hold no logic: the editor only asks for paths and about unsaved changes before
   sending a command, and the MCP server only translates tools into control-server calls.
-- Facts a model needs are never copied by hand into the MCP server or the skill. What the
+- Facts a model needs are never copied by hand into the MCP server or its guides. What the
   app can be asked and what it answers are `distill_protocol`'s types, which the app and
   the MCP server both compile, so the tool schemas come from them. What changes as the app
   runs, or lives in files (the script library's signatures and docs, the object's sizes
@@ -358,3 +362,4 @@ tested on CPU in CI.
 | 2026-12-10 | The script library grows for reuse: `distill::sdf` gains `plane` (a half-space, for cutting flat) and `shell` (hollowing inward, keeping the outside), `distill::script` gains `blur` (the field averaged around a point), and each documents how to call it. The `script` module's opening comment shows a whole script and the rules a field follows. `distill_gpu`'s `reference` makes what a script author reads of a module from its source: its opening comment and its `///`-documented items without bodies, so `///` marks what scripts may use. The control server's `distill/library` serves the references of `SCRIPT_MODULES` (`sdf`, `noise`, `script`), and the MCP server offers them as resources at `distill://library/<module>`; its instructions say to read and reuse them. The ripple example says how it makes the field steeper. |
 | 2026-12-10 | The script library grows. `distill::sdf` gains `round_box`, `cylinder`, `capsule`, `cone` (capped, with two radii) and `ellipsoid` (not exact, said so; its centre, where the formula is 0 / 0, answers the smallest radius). The new `distill::space` moves space: `rotate`, `mirror`, `repeat` (a limited number of copies), `twist` and `bend` each give the point to evaluate a field at, so they apply to a shape or, through `sample_sdf`, to the model itself. GPU tests check each against a formula on the CPU, and which way rotations and bends turn. |
 | 2026-12-10 | The script guide and the MCP server's instructions teach a pipeline of small steps, one job each and named for it, in place of one script doing everything: the guide's whole script is a single cut, and it works a piggy bank as three steps in order (flat base, hollow, coin slot). `shell`'s docs say to put the step that cuts before the step that hollows. |
+| 2026-12-10 | The MCP server serves modelling guides as resources, `distill://skill/modelling` and `distill://skill/recipes`: the working loop, planning a pipeline of small steps, the two ways to change a model, which steps keep true distances and where a cut goes around hollowing, choosing sizes, diagnosing results, and common objects as pipelines. They are written in `crates/distill_mcp/skill/` and built into the server, so every MCP client gets them, with or without the app running; the instructions say to read them before modelling. Three modelling tasks to test them with are in `skill/evals/`. |
