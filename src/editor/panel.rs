@@ -434,6 +434,7 @@ fn errors(
 
 /// The script's text, coloured, with the line of its compile error marked.
 fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: f64) {
+    let id = script_id(open);
     let Some(text) = open.text.as_mut() else {
         ui.weak("Loading…");
         return;
@@ -448,6 +449,7 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: 
             ui.add_sized(
                 ui.available_size(),
                 egui::TextEdit::multiline(text)
+                    .id(id)
                     .code_editor()
                     .layouter(&mut layouter),
             )
@@ -457,6 +459,13 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, error_line: Option<u32>, now: 
     if changed {
         open.edited_at = Some(now);
     }
+}
+
+/// The script's text box's id, its own rather than one from its place in the panel: the
+/// errors above it come and go as the script is typed, and a text box whose id moved would
+/// lose its focus and cursor.
+fn script_id(open: &OpenScript) -> egui::Id {
+    egui::Id::new(("script", open.handle.id()))
 }
 
 /// Applies what was done in the window and the panel to the editor, and sends the edits
@@ -493,5 +502,68 @@ fn fit_camera(camera: &mut Camera, window: &Window, covered: Option<(Placement, 
     };
     if !unchanged {
         camera.viewport = viewport;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draws one frame of the script, with an error above it or without, after `events`.
+    fn draw(ctx: &egui::Context, open: &mut OpenScript, error: bool, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            events,
+            ..default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            if error {
+                ui.label("an error");
+            }
+            code(ui, open, None, 0.0);
+        });
+        // Nothing draws the frame, so its font textures are never uploaded.
+        output.textures_delta.clear();
+    }
+
+    /// The primary button pressed or released at `pos`.
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: default(),
+        }
+    }
+
+    #[test]
+    fn the_script_keeps_its_focus_as_an_error_comes_and_goes() {
+        let ctx = egui::Context::default();
+        let mut open = OpenScript::new(Handle::default());
+        open.take_asset_text("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+        // Click in the script, as a person does before typing.
+        let inside = egui::pos2(100.0, 100.0);
+        draw(
+            &ctx,
+            &mut open,
+            false,
+            vec![egui::Event::PointerMoved(inside)],
+        );
+        draw(&ctx, &mut open, false, vec![button(inside, true)]);
+        draw(&ctx, &mut open, false, vec![button(inside, false)]);
+        let focused = ctx.memory(|memory| memory.focused());
+        assert_eq!(
+            focused,
+            Some(script_id(&open)),
+            "the click focuses the script"
+        );
+        for error in [true, true, false, false] {
+            draw(&ctx, &mut open, error, Vec::new());
+            assert_eq!(
+                ctx.memory(|memory| memory.focused()),
+                focused,
+                "focus lost with the error {}",
+                if error { "shown" } else { "gone" }
+            );
+        }
     }
 }
