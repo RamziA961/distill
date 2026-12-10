@@ -10,29 +10,20 @@ use std::{
 use serde_json::{Value, json};
 
 /// Why a call did not give a result.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum CallError {
     /// Nothing answers on the port: the app is not running with its control server.
-    NotRunning,
+    #[error(
+        "The distill app is not running with its control server on port {port}. Start it with \
+         `mise run run-remote` or `cargo run --features remote -- <object or mesh>`."
+    )]
+    NotRunning { port: u16 },
     /// The app answered with an error, such as a command it could not carry out.
+    #[error("{0}")]
     App(String),
     /// The answer could not be read.
+    #[error("The app's answer could not be read: {0}")]
     Broken(String),
-}
-
-impl std::fmt::Display for CallError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotRunning => write!(
-                f,
-                "The distill app is not running with its control server on port {}. Start it \
-                 with `mise run run-remote` or `cargo run --features remote -- <object or mesh>`.",
-                port()
-            ),
-            Self::App(message) => write!(f, "{message}"),
-            Self::Broken(message) => write!(f, "The app's answer could not be read: {message}"),
-        }
-    }
 }
 
 fn port() -> u16 {
@@ -45,8 +36,9 @@ fn port() -> u16 {
 /// Calls `method` with `params` and gives its result.
 pub fn call(method: &str, params: Value) -> Result<Value, CallError> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
+    let port = port();
     let mut stream =
-        TcpStream::connect(("127.0.0.1", port())).map_err(|_| CallError::NotRunning)?;
+        TcpStream::connect(("127.0.0.1", port)).map_err(|_| CallError::NotRunning { port })?;
     // Exports read the field back from the GPU and write files before answering.
     let broken = |error: std::io::Error| CallError::Broken(error.to_string());
     stream
