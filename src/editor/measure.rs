@@ -240,15 +240,22 @@ fn fail(field: &mut ModelField, error: &ReadbackError) {
 const SECTION_EXTENT_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);
 
 /// The rectangle around the solid the section cuts, as its corners in the model's grid
-/// space, kept for the section and the copy of the field it was found for.
+/// space, kept for the section and the copy of the field it was found for; and a search
+/// for it on another thread, as it takes several milliseconds on a large grid.
 #[derive(Default)]
 struct SectionExtent {
-    found_for: Option<(SectionView, usize)>,
+    found_for: Option<ExtentKey>,
     corners: Option<[Vec3; 4]>,
+    finding: Option<(ExtentKey, Task<Option<[Vec3; 4]>>)>,
 }
 
-/// While the section is on, finds the rectangle around the solid it cuts when the section
-/// or the field changes, draws it on the plane and gives its size to the key.
+/// The section and the copy of the field a rectangle is found for.
+type ExtentKey = (SectionView, usize);
+
+/// While the section is on, keeps the rectangle around the solid it cuts, found again on
+/// another thread when the section or the field changes, draws it on the plane and gives
+/// its size to the key. Until a search ends the last rectangle stays, and a new one starts
+/// only once the last has ended, so a drag does not pile them up.
 fn section_extent(
     section: Res<SectionView>,
     view: View,
@@ -257,28 +264,39 @@ fn section_extent(
     mut extent: Local<SectionExtent>,
 ) {
     totals.section = None;
-    let Some(frame) = view.frame().filter(|_| section.enabled) else {
+    let (Some(frame), Some(copy)) = (
+        view.frame().filter(|_| section.enabled),
+        view.field.copy.as_ref(),
+    ) else {
+        *extent = SectionExtent::default();
         return;
     };
-    let copy = view
-        .field
-        .copy
-        .as_ref()
-        .map_or(0, |copy| Arc::as_ptr(&copy.values).cast::<f32>() as usize);
-    let found_for = Some((*section, copy));
-    if extent.found_for != found_for {
-        let point = section.point(&frame.field.grid);
+    if let Some((key, task)) = extent.finding.as_mut()
+        && let Some(corners) = block_on(poll_once(task))
+    {
+        extent.found_for = Some(*key);
+        extent.corners = corners;
+        extent.finding = None;
+    }
+    let wanted = (*section, Arc::as_ptr(&copy.values).cast::<f32>() as usize);
+    if extent.finding.is_none() && extent.found_for != Some(wanted) {
+        let (values, grid) = (Arc::clone(&copy.values), copy.grid);
+        let point = section.point(&grid);
         let (u, v) = plane_axes(section.direction);
-        extent.corners = frame.field.extent_in_plane(point, u, v).map(|(min, max)| {
-            [
-                (min.x, min.y),
-                (max.x, min.y),
-                (max.x, max.y),
-                (min.x, max.y),
-            ]
-            .map(|(a, b)| point + u * a + v * b)
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let field = Field::new(grid, &values)?;
+            let (min, max) = field.extent_in_plane(point, u, v)?;
+            Some(
+                [
+                    (min.x, min.y),
+                    (max.x, min.y),
+                    (max.x, max.y),
+                    (min.x, max.y),
+                ]
+                .map(|(a, b)| point + u * a + v * b),
+            )
         });
-        extent.found_for = found_for;
+        extent.finding = Some((wanted, task));
     }
     let Some(corners) = extent.corners else {
         return;
