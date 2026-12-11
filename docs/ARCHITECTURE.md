@@ -211,7 +211,8 @@ from its texture on the GPU; nothing is meshed to draw it.
   surface's normal, and colours the surface where the wall is thinner than `ThinWalls`'
   threshold, in model units, which a model opens with at four voxels. The sign view is an
   x-ray: it marches every ray through the grid in steps of the field's magnitude, within
-  which the sign cannot change, adds up the length inside the solid, and shades the ray by
+  which the sign cannot change, adds up the length inside the solid, splitting each step
+  that crosses the surface where the field interpolates to zero, and shades the ray by
   it, red if the field is inside where the ray enters or leaves the grid.
 - **Section**: the `SectionView` resource puts a plane through every preview, cutting one
   side away. It faces any direction in the model's space, square to an axis or tilted,
@@ -522,3 +523,4 @@ tested on CPU in CI.
 | 2026-12-11 | Added `distill measure`, which asks with flags what `distill/measure` answers, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature, and each ray crossing gives the surface's normal. |
 | 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid, red where the grid's edge is inside. |
 | 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |
+| 2026-12-11 | The headless raymarcher tests' sphere is fine enough that its facets no longer stand out, and their probes face their rays, so the shading, outline, depth and sign-view tolerances are several times tighter. The sign view splits each step that crosses the surface where the field crosses zero. |

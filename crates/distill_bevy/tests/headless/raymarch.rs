@@ -31,11 +31,21 @@ const CLEAR: Color = Color::srgb(0.0, 0.0, 1.0);
 /// Bright enough to see the shading, dim enough not to saturate it.
 const LIGHT_LUX: f32 = 2_000.0;
 /// How far the raymarched shading may stray from the mesh's, in linear light where the lit
-/// side of the sphere is about 0.9. On a Radeon GPU the error is at most 0.008 mean and
-/// 0.032 worst across the tests. Much of what is left comes from the source mesh: the field
-/// is the distance to its flat facets, where the reference shades with smooth normals.
-const MEAN_SHADING_ERROR: f32 = 0.01;
-const MAX_SHADING_ERROR: f32 = 0.04;
+/// side of the sphere is about 0.9. On a Radeon GPU the error is at most 0.0002 mean and
+/// 0.0073 worst across the tests; the worst is about two steps of the 8-bit image it is
+/// read back from.
+const MEAN_SHADING_ERROR: f32 = 0.001;
+const MAX_SHADING_ERROR: f32 = 0.015;
+/// How near the outline, in voxels, a ray may go either way. On a Radeon GPU none on the
+/// wrong side is further than 0.006 voxels.
+const OUTLINE_BAND_VOXELS: f32 = 0.1;
+/// How far in front of and behind the surface, in voxels, the depth probes' near faces are.
+/// On a Radeon GPU the depth is right to within 0.02 voxels.
+const PROBE_GAP_VOXELS: f32 = 0.1;
+/// How far from the sphere's, in voxels, the surface the sign view shows may be. On a
+/// Radeon GPU, where its colours can be read back well, the chords it shows put the surface
+/// within 0.015 voxels.
+const SIGN_RADIUS_VOXELS: f32 = 0.05;
 /// The source mesh and its camera, kept apart from the raymarched scene.
 const REFERENCE_LAYER: RenderLayers = RenderLayers::layer(1);
 /// Pixels where a probe cube is put just in front of and just behind the surface.
@@ -229,9 +239,9 @@ fn render(setup: &Setup) -> Rendered {
     ));
 
     // The raymarcher writes the depth of the surface it finds. A cube whose near face is
-    // half a voxel in front of the surface shows; one whose near face is half a voxel
-    // behind it is hidden. Offsets are scaled so they span at least that in the sphere's
-    // space.
+    // PROBE_GAP_VOXELS in front of the surface shows; one whose near face is as far behind
+    // it is hidden. Each faces along its ray, so its near face is square to it there.
+    // Offsets are scaled so they span at least that in the sphere's space.
     let probe_mesh = world
         .resource_mut::<Assets<Mesh>>()
         .add(Cuboid::from_length(2.0 * grid.voxel_size));
@@ -242,13 +252,13 @@ fn render(setup: &Setup) -> Rendered {
             unlit: true,
             ..default()
         });
-    let offset = 1.5 * grid.voxel_size * setup.scale.max_element();
+    let offset = (1.0 + PROBE_GAP_VOXELS) * grid.voxel_size * setup.scale.max_element();
     for ((x, y), side) in [(FRONT_PROBE, -1.0), (BACK_PROBE, 1.0)] {
         let position = view.hit(x, y) + view.ray(x, y) * side * offset;
         world.spawn((
             Mesh3d(probe_mesh.clone()),
             MeshMaterial3d(probe_material.clone()),
-            Transform::from_translation(position),
+            Transform::from_translation(position).looking_to(view.ray(x, y), Vec3::Y),
         ));
     }
 
@@ -310,14 +320,14 @@ fn pixels() -> impl Iterator<Item = (u32, u32)> {
 }
 
 /// Away from the probes, a pixel shows the sphere exactly when its ray meets it. Rays that
-/// pass within half a voxel of the outline may go either way, as the field between voxels
-/// is interpolated.
+/// pass within `OUTLINE_BAND_VOXELS` of the outline may go either way, as the field between
+/// voxels is interpolated.
 fn assert_outline(rendered: &Rendered) {
     let wrong: Vec<_> = pixels()
         .filter(|&(x, y)| {
             let miss = rendered.view.miss_distance(x, y);
             !near_probe(x, y)
-                && (miss - RADIUS).abs() >= 0.5 * rendered.voxel
+                && (miss - RADIUS).abs() >= OUTLINE_BAND_VOXELS * rendered.voxel
                 && is_drawn(&rendered.raymarched, (x, y)) != (miss < RADIUS)
         })
         .collect();
@@ -610,8 +620,30 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
 
 /// The length inside the solid, in voxels, that a pixel of the sign view shows, read back
 /// from its green channel, which rises steadily from the thin colour to the thick.
-fn sign_voxels(image: &Image, (x, y): (u32, u32)) -> f32 {
-    let green = image.get_color_at(x, y).unwrap().to_linear().green;
+fn sign_voxels(image: &Image, pixel: (u32, u32)) -> f32 {
+    let green = image
+        .get_color_at(pixel.0, pixel.1)
+        .unwrap()
+        .to_srgba()
+        .green;
+    voxels_of_green(green)
+}
+
+/// The lengths inside, in voxels, that the pixel's green could stand for before it was
+/// rounded to 8 bits: a range that widens as the ramp flattens towards its thick colour.
+fn sign_voxels_range(image: &Image, pixel: (u32, u32)) -> std::ops::Range<f32> {
+    let green = image
+        .get_color_at(pixel.0, pixel.1)
+        .unwrap()
+        .to_srgba()
+        .green;
+    let half_step = 0.5 / 255.0;
+    voxels_of_green(green - half_step)..voxels_of_green(green + half_step)
+}
+
+/// The length inside, in voxels, whose colour has this green, in sRGB.
+fn voxels_of_green(srgb_green: f32) -> f32 {
+    let green = LinearRgba::from(Srgba::new(0.0, srgb_green, 0.0, 1.0)).green;
     let h = (green - SIGN_THIN_COLOR[1]) / (SIGN_THICK_COLOR[1] - SIGN_THIN_COLOR[1]);
     -SIGN_SCALE_VOXELS * (1.0 - h.clamp(0.0, 0.999)).ln()
 }
@@ -651,11 +683,10 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
         );
     }
 
-    // The field's surface lies within about half a voxel of the sphere, and the march
-    // counts to within a quarter of a voxel at each crossing; near the outline the chord
-    // changes fast with the radius, so each pixel is checked against the chords of spheres
-    // half a voxel smaller and larger. Long chords are left out, where the ramp is too
-    // flat to read back.
+    // Near the outline the chord changes fast with the radius, so each pixel is checked
+    // against the chords of spheres SIGN_RADIUS_VOXELS smaller and larger: the lengths its
+    // colour could stand for must reach between them. Long chords are left out, where the
+    // ramp is too flat to read back.
     let chord = |radius: f32, miss: f32| 2.0 * (radius * radius - miss * miss).max(0.0).sqrt();
     let mut checked = 0;
     for (x, y) in away_from_probes() {
@@ -664,12 +695,12 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
         if !(2.0..3.0 * SIGN_SCALE_VOXELS).contains(&exact) {
             continue;
         }
-        let low = chord(RADIUS - 0.5 * voxel, miss) / voxel - 0.5;
-        let high = chord(RADIUS + 0.5 * voxel, miss) / voxel + 0.5;
-        let shown = sign_voxels(image, (x, y));
+        let low = chord(RADIUS - SIGN_RADIUS_VOXELS * voxel, miss) / voxel;
+        let high = chord(RADIUS + SIGN_RADIUS_VOXELS * voxel, miss) / voxel;
+        let shown = sign_voxels_range(image, (x, y));
         assert!(
-            (low..high).contains(&shown),
-            "({x}, {y}) shows {shown} voxels inside, the chord is {exact} ({low} to {high})"
+            shown.start <= high && shown.end >= low,
+            "({x}, {y}) shows {shown:?} voxels inside, the chord is {exact} ({low} to {high})"
         );
         checked += 1;
     }
