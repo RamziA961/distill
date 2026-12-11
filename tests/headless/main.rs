@@ -2,9 +2,11 @@
 //! would. Each test needs a GPU and is skipped without one, unless DISTILL_REQUIRE_GPU is
 //! set.
 
+mod benchmark;
 mod export;
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -47,4 +49,17 @@ fn asset(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets")
         .join(path)
+}
+
+/// Runs `distill measure` on `file` with `request`, and reads its answer.
+fn measure(file: &Path, request: &serde_json::Value) -> distill_protocol::Measurement {
+    let request = request.to_string();
+    let output = distill([
+        OsStr::new("measure"),
+        file.as_os_str(),
+        OsStr::new(&request),
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{}: {stderr}", file.display());
+    serde_json::from_slice(&output.stdout).unwrap()
 }

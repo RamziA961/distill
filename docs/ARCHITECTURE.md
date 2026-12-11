@@ -305,9 +305,12 @@ flowchart LR
     a hidden folder beside `DIR` and moves the files in once every export is done, so an
     export that fails partway leaves nothing; it prints each mesh file and the slices'
     folder on stdout.
+  - `distill measure FILE JSON` reads the request as `distill/measure` takes it and prints
+    the answer as one line of JSON, measured by the same `measure` system.
 
 Code: `src/command.rs` carries out every command; `src/launch.rs` reads the command line
-and `src/headless.rs` is the headless run; `src/object.rs` holds the open object,
+and `src/headless.rs` is the headless run; `src/measure.rs` measures the field, for the
+headless run and the control server; `src/object.rs` holds the open object,
 `src/object/steps.rs` carries out the step commands, `src/object/history.rs` keeps the
 changes for undo and `src/object/file.rs` reads and writes the file; `src/editor.rs` and `src/keymap.rs` are the editor and the keys.
 
@@ -337,7 +340,8 @@ flowchart LR
   - `distill/view` sets the preview's view and section, square to an axis or facing any
     direction; `distill/camera` moves the camera.
   - `distill/measure` reads the result's field, or a chosen step's, back from the GPU and
-    answers a batch of extents, rays and points, and the solid's volume, with `Field`.
+    answers a batch of extents, rays and points, and the solid's volume, with `Field`. It
+    is the `measure` system in `src/measure.rs`, which `distill measure` runs too.
   - `distill/library` serves the script modules' references, made from `distill_gpu`'s own
     sources.
 - **The MCP server** runs over stdio on `rmcp` and tokio, registered in `.mcp.json`. Each
@@ -366,6 +370,14 @@ Each crate tests what it holds, beside its code or in its `tests/` folder. Tests
 GPU (`distill_gpu`'s, and `distill_bevy`'s headless tests, which run its plugins without a
 window and draw into images) skip themselves where there is none, as in CI, so they run
 locally; the rest run in CI too.
+
+The app's `tests/headless/` runs its commands as a script would, as separate processes. Its
+benchmark runs a reference pipeline for each modelling task, the objects in
+`assets/benchmark/` (hollow the bunny with a given wall, a vase from a cylinder, a fillet
+between a post and a plate, studs embossed on a plate), with `distill measure`, and checks
+the field against what the task asks for: the wall's thickness along the surface's normal,
+volumes and surface positions worked out by hand, and the same pipeline with one value
+changed. A test on the CPU, in CI, checks that the objects open and their scripts compile.
 
 ## Target
 
@@ -498,3 +510,4 @@ tested on CPU in CI.
 | 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND] [--timeout SECONDS]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. It writes into a hidden folder beside the one asked for and moves the files in once every export is done, so a run that fails partway leaves nothing; `--timeout` sets how long the pipeline may take. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
 | 2026-12-10 | Exports are named after the object, its file name without the extension (`cow.obj`, `cow_occ_000.png`), where they were named after the model's entity, which changed from run to run. `ExportMesh` and `ExportSlices` take a `name` to use instead, refused if it holds a folder, and so do the MCP tools and the headless run's `--name`. |
 | 2026-12-11 | The headless run's command line is a subcommand per job: `distill run FILE --export DIR` became `distill export FILE DIR`, as `run` did nothing without `--export`. What every subcommand takes, the file and `--timeout`, is one argument group, and each subcommand adds its own options, so further jobs are subcommands beside `export`. The `mise run headless` task is gone: it was `mise run run-release` with a quieter log, which the headless run already keeps to warnings. |
+| 2026-12-11 | Added `distill measure FILE JSON`, which prints what `distill/measure` would answer, and a benchmark of modelling tasks run with it. The measuring system moved from the control server into `src/measure.rs`, so it is built without the `remote` feature, and `serde_json` is an ordinary dependency. The benchmark's objects are in `assets/benchmark/`: hollowing the bunny, a vase from a cylinder, a fillet, and embossed studs, each checked against what its task asks for. |

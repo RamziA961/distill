@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use distill_protocol::SliceKind;
+use distill_protocol::{MeasureParams, SliceKind};
 
 /// Turns a mesh into a signed distance field, runs shader steps over it, and exports the
 /// result as a mesh or PNG slices. With no command, opens the window; a command runs the
@@ -27,6 +27,9 @@ pub enum LaunchCommand {
     /// mesh file written and the slices' folder, one a line; writes nothing if anything
     /// fails.
     Export(ExportArgs),
+    /// Measures the result, as the control server's `distill/measure` does, and prints its
+    /// answer as one line of JSON.
+    Measure(MeasureArgs),
 }
 
 impl LaunchCommand {
@@ -34,6 +37,7 @@ impl LaunchCommand {
     pub fn object(&self) -> &ObjectArgs {
         match self {
             Self::Export(args) => &args.object,
+            Self::Measure(args) => &args.object,
         }
     }
 }
@@ -62,6 +66,21 @@ pub struct ExportArgs {
     /// Writes a PNG for each layer of the grid too, showing this.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
+}
+
+/// Measuring the result.
+#[derive(clap::Args, Debug, PartialEq)]
+pub struct MeasureArgs {
+    #[command(flatten)]
+    pub object: ObjectArgs,
+    /// What to measure, as JSON in the form `distill/measure` takes: extents, rays, points
+    /// and the volume, such as `{"volume": true}`.
+    #[arg(value_name = "JSON", value_parser = measure_params)]
+    pub request: MeasureParams,
+}
+
+fn measure_params(json: &str) -> Result<MeasureParams, String> {
+    serde_json::from_str(json).map_err(|error| error.to_string())
 }
 
 /// What slices show, named as the control server names them.
@@ -141,8 +160,38 @@ mod tests {
             .command
             .unwrap();
         assert_eq!(export.object().timeout, 300);
-        let LaunchCommand::Export(args) = export;
+        let LaunchCommand::Export(args) = export else {
+            panic!("not an export: {export:?}");
+        };
         assert_eq!(args.name.as_deref(), Some("bust"));
+    }
+
+    #[test]
+    fn measure_takes_a_file_and_a_request_as_the_control_server_reads_it() {
+        let line = [
+            "distill",
+            "measure",
+            "cow.obj",
+            r#"{"volume": true, "points": [[0, 1, 2]]}"#,
+        ];
+        let Some(LaunchCommand::Measure(args)) = Launch::try_parse_from(line).unwrap().command
+        else {
+            panic!("not a measurement");
+        };
+        assert_eq!(args.object.file, PathBuf::from("cow.obj"));
+        assert_eq!(
+            args.request,
+            MeasureParams {
+                volume: true,
+                points: vec![[0.0, 1.0, 2.0]],
+                ..MeasureParams::default()
+            }
+        );
+        for request in ["", "volume", r#"{"volume": "yes"}"#, r#"{"volumes": true}"#] {
+            let line = ["distill", "measure", "cow.obj", request];
+            assert!(Launch::try_parse_from(line).is_err(), "{request}");
+        }
+        assert!(read("measure cow.obj").is_err());
     }
 
     #[test]

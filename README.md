@@ -125,8 +125,17 @@ Files are named after the object unless `--name` gives another name, such as
 `--name bust` for `bust.obj`. It prints each mesh file written, and the slices' folder, one
 a line. If a step does not compile or run, or anything else goes wrong, it says what on
 stderr, writes nothing and exits with 1. It gives up if the pipeline takes longer than five
-minutes, or the seconds `--timeout` gives. `distill --help` lists the commands, and
-`distill export --help` its options.
+minutes, or the seconds `--timeout` gives.
+
+`distill measure` prints the measurements a JSON request asks for, in the form the control
+server's `distill/measure` takes, as one line of JSON:
+
+```sh
+mise run run-release measure assets/objects/cow.distill.ron '{"volume": true, "extents": [{}]}'
+```
+
+`distill --help` lists the commands, and `distill export --help` or `distill measure
+--help` their options.
 
 ## Controls
 

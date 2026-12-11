@@ -69,3 +69,7 @@ Something to ask the app that is not a change to the object: looking, measuring,
   task), `case.yaml` and `graders/`. `case.yaml`'s `expected_outcome` and the grader say the
   same thing; a test fails when they differ, or when `allowed_tools` misses one of the
   server's tools.
+- Benchmark tasks are objects in `assets/benchmark/`, each with a test in
+  `tests/headless/benchmark.rs` that measures its result with `distill measure` against
+  what the task asks for, worked out by hand. Give each value worth changing an `override`
+  the test can edit, to compare the pipeline with and without what it adds.
