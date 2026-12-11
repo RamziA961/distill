@@ -407,10 +407,6 @@ fn assert_shading_at(
         .copied()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
-    eprintln!(
-        "STAT {} px mean {mean} worst {worst} at {worst_pixel:?}",
-        errors.len()
-    );
     assert!(
         mean < mean_error && worst < max_error,
         "shading differs from the mesh's: mean {mean}, worst {worst} at {worst_pixel:?}"

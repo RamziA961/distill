@@ -199,8 +199,9 @@ from its texture on the GPU; nothing is meshed to draw it.
   entity a grid's width beside it along +Z, so it moves, turns and scales with the mesh
   and is despawned with it. It casts no shadow.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
-  to the field's zero crossing, takes normals from a tricubic B-spline of the field, writes
-  the surface's depth and lights it as a `StandardMaterial` extension. Its WESL modules
+  to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
+  of the field (24 linear samples), writes the surface's depth and lights it as a
+  `StandardMaterial` extension. Its WESL modules
   are registered with Bevy as `distill_bevy::raymarch::...`: `field` (the texture and grid,
   sampling and normals), `march`, `section`, `ray` (the fragment's ray and how a view
   writes its colour and depth) and `views`, one function per view; `raymarcher.frag.wesl`
