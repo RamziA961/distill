@@ -57,6 +57,13 @@ pub enum PreviewView {
     /// thinnest, through orange to yellow near the threshold. A wall's thickness is how far
     /// it reaches straight in from the surface, along the surface's normal.
     ThinWalls,
+    /// An x-ray of the field's sign: every ray through the grid shaded by how much of it is
+    /// inside the solid, from dark blue for a little to white past [`SIGN_SCALE_VOXELS`]
+    /// voxels, so cavities, walls and stray specks show without a section. Rays that meet
+    /// the inside where they enter or leave the grid are red: the grid has a margin, so
+    /// the field should be outside there, and inside is a sign error. Rays wholly outside
+    /// are not drawn.
+    Sign,
 }
 
 /// The thickness under which [`PreviewView::ThinWalls`] marks a wall, in model units: a
@@ -73,6 +80,19 @@ pub const THIN_WALL_DEFAULT_VOXELS: f32 = 4.0;
 
 /// Samples of the field at which the step-count view is fully red.
 pub const STEP_COUNT_SCALE: u32 = 128;
+
+/// The length inside the solid, in voxels, at which the sign view is two thirds of the way
+/// from [`SIGN_THIN_COLOR`] to [`SIGN_THICK_COLOR`]: light falls off through the solid as
+/// through tinted glass, so a wall a few voxels thick shows faintly and a solid part
+/// brightly.
+pub const SIGN_SCALE_VOXELS: f32 = 16.0;
+/// The sign view's colour where a ray is barely inside, in linear light. Kept in step with
+/// `raymarch::views`.
+pub const SIGN_THIN_COLOR: [f32; 3] = [0.02, 0.06, 0.25];
+/// The sign view's colour where a ray is long inside, in linear light.
+pub const SIGN_THICK_COLOR: [f32; 3] = [0.85, 0.95, 1.0];
+/// The sign view's colour where a ray meets the inside at the grid's edge, in linear light.
+pub const SIGN_EDGE_COLOR: [f32; 3] = [1.0, 0.1, 0.05];
 
 /// A plane through every preview's grid. The part of the model on one side of it is cut
 /// away, and the plane shows the field where it crosses the grid: blue inside, orange
@@ -204,6 +224,7 @@ impl PreviewView {
             Self::Shaded => 0,
             Self::StepCount => 1,
             Self::ThinWalls => 2,
+            Self::Sign => 3,
         }
     }
 }

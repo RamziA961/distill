@@ -45,7 +45,10 @@ This guide is the judgement around them.
 6. **Check the result** after each step that changes shape, not only at the end: `render`
    the result, from the side that shows the change, and turn a section on to see inside
    anything hollow or cut. For a print, `view` with `mode: thin_walls` and `thin_wall` set
-   to the thinnest wall it can hold marks thinner walls red in renders. `subject: both` compares with the source. Turn the section off,
+   to the thinnest wall it can hold marks thinner walls red in renders. `mode: sign`
+   x-rays the result: brighter where more of the solid is in the way, so a hollow shows
+   its cavity and an even wall shows as an even glow. `subject: both` compares with the
+   source. Turn the section off,
    and the mode back to `shaded`, when you are done with them, as they stay on for the
    user too.
 7. **Report** what each step does and which parameters tune it.
@@ -134,6 +137,11 @@ and parsing it costs far more than a call.
 - Growing the model or moving it past the grid's margin clips it at the grid's edge.
 
 ## When something looks wrong
+
+- **Inside-out or stray parts after importing**: render with `view` `mode: sign`. Red
+  marks rays that meet the inside at the grid's edge, which should be outside: the mesh
+  has holes the sign test could not close. Specks or slabs shown away from the model are
+  stray inside regions.
 
 - **Compile error**: the answer gives the line; the usual causes are a missing import, a
   misspelt name, or mixing integers and floats (`let n = 3;` is an `i32`, so `n * p.x`

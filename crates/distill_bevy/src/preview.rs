@@ -11,8 +11,8 @@ mod section_plane;
 pub use raymarch::RaymarchRenderTarget;
 pub use raymarch_material::{
     PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR,
-    SECTION_OUTSIDE_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView, THIN_WALL_DEFAULT_VOXELS,
-    ThinWalls,
+    SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
+    STEP_COUNT_SCALE, SectionAxis, SectionView, THIN_WALL_DEFAULT_VOXELS, ThinWalls,
 };
 pub use section_plane::{SectionPlane, SectionPlaneMaterial};
 
@@ -69,9 +69,10 @@ impl Plugin for PreviewPlugin {
 
 /// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
 /// name and source.
-const RAYMARCH_MODULES: [(&str, &str); 4] = [
+const RAYMARCH_MODULES: [(&str, &str); 5] = [
     ("field", include_str!("shaders/raymarch/field.wesl")),
     ("march", include_str!("shaders/raymarch/march.wesl")),
+    ("ray", include_str!("shaders/raymarch/ray.wesl")),
     ("section", include_str!("shaders/raymarch/section.wesl")),
     ("views", include_str!("shaders/raymarch/views.wesl")),
 ];
