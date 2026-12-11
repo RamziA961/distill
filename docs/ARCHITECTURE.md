@@ -295,12 +295,14 @@ flowchart LR
 - **Command line**: `clap` reads it. With no command the window opens, on the file named
   if any; the window adds `ObjectWindowPlugin`, which holds the file dialogs, the
   unsaved-changes question, the title and closing the window, beside `ObjectPlugin`.
-- **Headless run** (`distill run FILE --export DIR [--name NAME] [--slices KIND]`): the
-  app's plugins without winit, the editor or the window's object plugin, looped by Bevy's
-  schedule runner. It opens the file with a command, waits for every pipeline to settle, and fails
-  with exit code 1 if the pipeline or a step that is on did not compile or run; otherwise
-  it writes the mesh, and the slices if asked for, with the export commands, prints each
-  mesh file and the slices' folder on stdout, and exits with 0. Bad arguments exit with 2.
+- **Headless run** (`distill run FILE --export DIR [--name NAME] [--slices KIND]
+  [--timeout SECONDS]`): the app's plugins without winit, the editor or the window's object
+  plugin, looped by Bevy's schedule runner. It opens the file with a command, waits for
+  every pipeline to settle (300 s, or `--timeout`), and fails with exit code 1 if the
+  pipeline or a step that is on did not compile or run. Otherwise it runs the export
+  commands into a hidden folder beside the one asked for and moves the files in once every
+  export is done, so a run that fails partway leaves nothing; then it prints each mesh file
+  and the slices' folder on stdout and exits with 0. Bad arguments exit with 2.
 
 Code: `src/command.rs` carries out every command; `src/launch.rs` reads the command line
 and `src/headless.rs` is the headless run; `src/object.rs` holds the open object,
@@ -491,5 +493,5 @@ tested on CPU in CI.
 | 2026-12-10 | `distill/measure`, and so the MCP `measure` tool, gives the solid's volume when asked, with the same `Field::volume` as the key. |
 | 2026-12-10 | Measuring is finished for now. Holding Shift keeps the ruler's line along an axis. While the section is on, the rectangle around the solid it cuts is drawn on the plane and sized in the key, found by `Field::extent_in_plane`. A thin-wall view colours the surface where the wall behind it is thinner than a threshold (`ThinWalls`), measured in the raymarcher by walking in along the normal; `distill/view` sets both. |
 | 2026-12-10 | Added undo, redo and a history of changes to the steps. Each command's change is noted with who sent it, the user or an agent through the control server, and other changes, such as typing in the script editor, as the user's. `Undo` and `Redo` are commands, so the keys (Ctrl+Z, Ctrl+Shift+Z, left to a text field while it has the keyboard), the pipeline window and the MCP tools share them; the status names the next change each would make. |
-| 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
+| 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND] [--timeout SECONDS]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. It writes into a hidden folder beside the one asked for and moves the files in once every export is done, so a run that fails partway leaves nothing; `--timeout` sets how long the pipeline may take. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
 | 2026-12-10 | Exports are named after the object, its file name without the extension (`cow.obj`, `cow_occ_000.png`), where they were named after the model's entity, which changed from run to run. `ExportMesh` and `ExportSlices` take a `name` to use instead, refused if it holds a folder, and so do the MCP tools and the headless run's `--name`. |

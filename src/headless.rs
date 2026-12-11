@@ -4,6 +4,7 @@
 //! whether anything did.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -17,9 +18,6 @@ use crate::{
     object::{ObjectPlugin, is_object_file},
     output::OutputPlugin,
 };
-
-/// How long the pipeline may take to settle before the run gives up.
-const SETTLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Runs `args` and answers with how it went.
 pub fn run(args: RunArgs) -> AppExit {
@@ -75,11 +73,12 @@ enum Stage {
 fn drive(world: &mut World) {
     let stage = std::mem::replace(&mut world.resource_mut::<Run>().stage, Stage::Done);
     let args = &world.resource::<Run>().args;
-    let (file, export, name, slices) = (
+    let (file, export, name, slices, timeout) = (
         args.file.clone(),
         args.export.clone(),
         args.name.clone(),
         args.slices,
+        args.timeout,
     );
     let next = match stage {
         Stage::Open => match open(world, &file) {
@@ -88,11 +87,12 @@ fn drive(world: &mut World) {
         },
         Stage::Settle(since) => {
             if !settled(world) {
-                if since.elapsed() > SETTLE_TIMEOUT {
-                    let seconds = SETTLE_TIMEOUT.as_secs();
+                if since.elapsed() > Duration::from_secs(timeout) {
                     return fail(
                         world,
-                        &format!("The pipeline did not settle in {seconds} s."),
+                        &format!(
+                            "The pipeline did not finish in {timeout} s; --timeout gives it longer."
+                        ),
                     );
                 }
                 Stage::Settle(since)
@@ -181,34 +181,106 @@ fn problems(world: &mut World) -> Vec<String> {
 }
 
 /// Writes the mesh, and the slices if asked for, into `dir`, named `name` or after the
-/// object, printing each file written.
+/// object, printing each mesh file written and then the slices' folder. They are written
+/// into a folder beside `dir` and moved in once every one is, so a run that fails partway
+/// leaves nothing behind.
 fn write(
     world: &mut World,
     dir: PathBuf,
     name: Option<String>,
     slices: Option<distill_protocol::SliceKind>,
 ) -> Result<(), String> {
+    let staging = staging_dir(&dir);
+    let written = write_into(world, &staging, name, slices)
+        .and_then(|written| move_into(&staging, &dir).map(|()| written));
+    let _ = std::fs::remove_dir_all(&staging);
+    let (mesh, sliced) = written?;
+    for file in mesh {
+        println!("{}", dir.join(file).display());
+    }
+    if sliced {
+        println!("{}", dir.display());
+    }
+    Ok(())
+}
+
+/// Runs the export commands into `dir`: answers with the mesh files' names and whether
+/// slices were written.
+fn write_into(
+    world: &mut World,
+    dir: &Path,
+    name: Option<String>,
+    slices: Option<distill_protocol::SliceKind>,
+) -> Result<(Vec<OsString>, bool), String> {
     let mut commands = vec![Command::ExportMesh {
-        dir: Some(dir.clone()),
+        dir: Some(dir.to_path_buf()),
         name: name.clone(),
     }];
     if let Some(kind) = slices {
         commands.push(Command::ExportSlices {
-            dir: Some(dir),
+            dir: Some(dir.to_path_buf()),
             kind: Some(kind),
             name,
         });
     }
+    let (mut mesh, mut sliced) = (Vec::new(), false);
     for command in commands {
         match command::run(world, command).map_err(|error| error.to_string())? {
             Outcome::Written { files, .. } => {
-                for file in files {
-                    println!("{}", file.display());
-                }
+                mesh.extend(
+                    files
+                        .iter()
+                        .filter_map(|file| file.file_name())
+                        .map(Into::into),
+                );
             }
-            Outcome::Slices { dir, .. } => println!("{}", dir.display()),
+            Outcome::Slices { .. } => sliced = true,
             _ => {}
         }
     }
+    Ok((mesh, sliced))
+}
+
+/// Where a run writes before moving its files into `dir`: a hidden folder beside it, on
+/// the same disk so the move is a rename.
+fn staging_dir(dir: &Path) -> PathBuf {
+    let tag = format!(".distill-run-{}", std::process::id());
+    match (dir.parent(), dir.file_name()) {
+        (Some(parent), Some(name)) => parent.join(format!("{tag}-{}", name.to_string_lossy())),
+        _ => dir.join(tag),
+    }
+}
+
+/// Moves every file in `staging` into `dir`, made if missing.
+fn move_into(staging: &Path, dir: &Path) -> Result<(), String> {
+    let cannot =
+        |error: std::io::Error| format!("Cannot move the files into {}: {error}", dir.display());
+    std::fs::create_dir_all(dir).map_err(cannot)?;
+    for entry in std::fs::read_dir(staging).map_err(cannot)? {
+        let entry = entry.map_err(cannot)?;
+        std::fs::rename(entry.path(), dir.join(entry.file_name())).map_err(cannot)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_writes_beside_the_folder_it_was_given() {
+        let id = std::process::id();
+        assert_eq!(
+            staging_dir(Path::new("out")),
+            PathBuf::from(format!(".distill-run-{id}-out"))
+        );
+        assert_eq!(
+            staging_dir(Path::new("/tmp/out")),
+            PathBuf::from(format!("/tmp/.distill-run-{id}-out"))
+        );
+        assert_eq!(
+            staging_dir(Path::new(".")),
+            PathBuf::from(format!("./.distill-run-{id}"))
+        );
+    }
 }

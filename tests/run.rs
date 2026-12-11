@@ -119,3 +119,17 @@ fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
     assert!(output.stdout.is_empty());
     assert!(!export.exists());
 }
+
+#[test]
+fn a_run_out_of_time_fails_and_writes_nothing() {
+    if !has_gpu() {
+        return;
+    }
+    let export = folder("run_timeout").join("out");
+    let output = run(&cow(), &export, &["--timeout", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--timeout"), "{stderr}");
+    assert!(output.stdout.is_empty());
+    assert!(!export.exists());
+}

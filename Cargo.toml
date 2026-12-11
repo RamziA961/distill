@@ -49,6 +49,8 @@ thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 
 [dev-dependencies]
+# Reads the control server's names for slice kinds, to check the command line uses them.
+serde_json = "1"
 # Asks for a GPU before the tests that need one.
 wgpu = { workspace = true }
 

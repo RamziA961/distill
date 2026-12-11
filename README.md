@@ -122,8 +122,9 @@ mise run headless assets/objects/cow.distill.ron --export out --slices occupancy
 
 Files are named after the object unless `--name` gives another name, such as
 `--name bust` for `bust.obj`. It prints each mesh file written, and the slices' folder, one
-a line. If a step does not compile or run, it says which on stderr, writes nothing and
-exits with 1. `distill --help` lists the options.
+a line. If a step does not compile or run, or anything else goes wrong, it says what on
+stderr, writes nothing and exits with 1. It gives up if the pipeline takes longer than five
+minutes, or the seconds `--timeout` gives. `distill --help` lists the options.
 
 ## Controls
 

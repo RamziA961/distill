@@ -41,6 +41,9 @@ pub struct RunArgs {
     /// Writes a PNG for each layer of the grid too, showing this.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
+    /// How many seconds the pipeline may take to run before the run gives up.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+    pub timeout: u64,
 }
 
 /// What slices show, named as the control server names them.
@@ -110,6 +113,7 @@ mod tests {
                 export: "out".into(),
                 name: None,
                 slices: Some(Slices::SignedDistance),
+                timeout: 300,
             }))
         );
     }
@@ -122,6 +126,7 @@ mod tests {
             "run --export out",
             "run cow.obj --export out --slices sideways",
             "run cow.obj --export out --wait",
+            "run cow.obj --export out --timeout soon",
             "run cow.obj bunny.obj --export out",
         ] {
             assert!(read(line).is_err(), "{line}");
@@ -133,18 +138,7 @@ mod tests {
         for slices in Slices::value_variants() {
             let name = slices.to_possible_value().unwrap().get_name().to_string();
             let kind = SliceKind::from(*slices);
-            let json = format!("{kind:?}")
-                .chars()
-                .enumerate()
-                .flat_map(|(index, c)| {
-                    let lower = c.to_ascii_lowercase();
-                    if c.is_uppercase() && index > 0 {
-                        vec!['_', lower]
-                    } else {
-                        vec![lower]
-                    }
-                })
-                .collect::<String>();
+            let json = serde_json::to_value(kind).unwrap();
             assert_eq!(name, json);
         }
         assert_eq!(Slices::value_variants().len(), SliceKind::ALL.len());
