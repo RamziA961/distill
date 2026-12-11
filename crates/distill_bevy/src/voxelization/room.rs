@@ -166,22 +166,34 @@ impl GridRoom {
         self.probe.as_ref()
     }
 
-    /// Gives sides the result came close to more room, from `minimums`, the lowest value on
-    /// each face of `grid`, which the check on its way read; the mesh's longest side is
-    /// `longest`.
+    /// Gives sides the result came close to more room, and takes back grown room from
+    /// sides it stays well clear of, from `minimums`, the lowest value on each face of
+    /// `grid`, which the check on its way read; the mesh's longest side is `longest`.
+    ///
+    /// Room is taken back so that a result that once reached a side, such as a script
+    /// caught halfway through an edit, does not leave the grid large, and its voxels
+    /// coarse, for good. A face's lowest value is at most its distance to the surface for a
+    /// true distance, so only half the clearance it shows is taken back, in whole steps of
+    /// [`ROOM_STEP`], leaving room for fields up to twice as steep as a distance. It comes
+    /// back over a few runs, to within an eighth of the longest side.
     pub(crate) fn probed(&mut self, minimums: FaceMinimums, grid: &SdfGrid, longest: f32) {
         self.probe = None;
         let Some(applied) = self.applied else {
             return;
         };
         let most = MAX_ROOM * longest;
+        let (growth, step) = (GROWTH * longest, ROOM_STEP * longest);
         for (face, minimum) in minimums.into_iter().enumerate() {
-            let near = minimum < GROW_WITHIN_VOXELS * grid.voxel_size;
+            let clearance = minimum - GROW_WITHIN_VOXELS * grid.voxel_size;
+            let near = clearance < 0.0;
             let full = applied.face(face) >= most;
             self.cut[face] = near && full;
+            let grown = self.grown.face_mut(face);
             if near && !full {
-                let grown = self.grown.face_mut(face);
-                *grown = (*grown + GROWTH * longest).min(most);
+                *grown = (*grown + growth).min(most);
+            } else if !near {
+                let spare = (0.5 * clearance / step).floor() * step;
+                *grown = (*grown - spare).max(0.0);
             }
         }
     }
@@ -263,6 +275,24 @@ mod tests {
             faces(room.applied().unwrap()),
             [5.0, 1.0, 1.0, 5.0, 1.0, 1.0]
         );
+    }
+
+    #[test]
+    fn grown_room_the_result_stays_well_clear_of_is_taken_back() {
+        let mut room = GridRoom::default();
+        room.set_stated(0.0, 16.0);
+        for _ in 0..3 {
+            room.probed([-1.0; 6], &grid(0.5), 16.0);
+        }
+        assert_eq!(room.grown(), Sides::splat(12.0));
+        // Clear of each face by its value less a voxel: half of that comes back, in whole
+        // steps of 1. Inside: grown more.
+        room.probed(
+            [30.0, 2.0, 11.0, -1.0, 100.0, f32::INFINITY],
+            &grid(0.5),
+            16.0,
+        );
+        assert_eq!(faces(room.grown()), [0.0, 12.0, 7.0, 16.0, 0.0, 0.0]);
     }
 
     #[test]

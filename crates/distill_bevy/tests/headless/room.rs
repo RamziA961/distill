@@ -2,7 +2,9 @@
 //! any side their result comes close to.
 
 use bevy::prelude::*;
-use distill_bevy::{GridRoom, PipelineStatus, PipelineStep, SdfData, SdfPipeline, Sides};
+use distill_bevy::{
+    GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides,
+};
 
 use super::{
     OFFSET, add_pipeline, add_script, edit_pipeline, has_gpu, headless_app, is_offset,
@@ -132,4 +134,34 @@ fn a_result_that_fills_the_grid_grows_it_only_so_far() {
     assert_eq!(room.cut(), [true; 6]);
     // Twice the sphere's width on every side.
     assert_eq!(room.applied(), Some(Sides::splat(4.0)));
+}
+
+/// A script caught halfway through an edit that fills the grid grows every side; once the
+/// edit is done, the room it no longer needs is taken back.
+#[test]
+fn room_a_passing_edit_grew_is_taken_back() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, -1.0); }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    settle(&mut app, sphere, "the filled grid to settle");
+    assert_eq!(room(app.world(), sphere).grown(), Sides::splat(4.0));
+
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }".into();
+    // Back to within an eighth of the sphere's width.
+    update_until(&mut app, "the grown room to be taken back", |world| {
+        room(world, sphere).grown().high.max_element() <= 0.25
+    });
+    settle(&mut app, sphere, "the sphere to settle");
+    assert!(is_offset(app.world(), sphere, 0.0));
 }

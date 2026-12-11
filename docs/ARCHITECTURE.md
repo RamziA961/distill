@@ -125,7 +125,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   two steps more than needed, so a dragged value rarely voxelizes the mesh again. After
   each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of
   the grid; a side the result comes within two voxels of gets a quarter of the longest
-  side more, up to twice the longest side, past which the face is reported as cut. That
+  side more, up to twice the longest side, past which the face is reported as cut. Grown
+  room a result stays well clear of is taken back, half the clearance at a time, so a
+  script caught halfway through an edit does not leave the grid large. That
   catches steps that turn or move the model without saying how far. A new room voxelizes
   the mesh again on a new grid, and every step reruns.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
