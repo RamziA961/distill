@@ -14,7 +14,7 @@ use distill_bevy::{DistillPlugins, Pipeline, PipelineStatus, Scripts, SdfPipelin
 
 use crate::{
     command::{self, Command, CommandPlugin, Outcome},
-    launch::{ExportArgs, LaunchCommand, MeasureArgs},
+    launch::{ExportArgs, LaunchCommand},
     object::{ObjectPlugin, is_object_file},
     output::OutputPlugin,
 };
@@ -102,8 +102,8 @@ fn drive(world: &mut World) {
                         let (dir, name, slices) = (dir.clone(), name.clone(), *slices);
                         write(world, dir, name, slices.map(Into::into))
                     }
-                    LaunchCommand::Measure(MeasureArgs { request, .. }) => {
-                        let request = request.clone();
+                    LaunchCommand::Measure(args) => {
+                        let request = args.request();
                         measure(world, request)
                     }
                 };

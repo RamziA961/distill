@@ -127,12 +127,20 @@ a line. If a step does not compile or run, or anything else goes wrong, it says 
 stderr, writes nothing and exits with 1. It gives up if the pipeline takes longer than five
 minutes, or the seconds `--timeout` gives.
 
-`distill measure` prints the measurements a JSON request asks for, in the form the control
-server's `distill/measure` takes, as one line of JSON:
+`distill measure` measures the result and prints the answer as one line of JSON, as the
+control server's `distill/measure` gives it. Each flag asks one thing, and all but
+`--volume` and `--step` can be repeated:
 
 ```sh
-mise run run-release measure assets/objects/cow.distill.ron '{"volume": true, "extents": [{}]}'
+# The volume, and the box around the solid above y = 0.5.
+mise run run-release measure assets/objects/cow.distill.ron --volume --extent y=0.5..
+# Where a ray straight down crosses the surface, and the surface's normal there.
+mise run run-release measure assets/objects/cow.distill.ron --ray 0,10,0 0,-1,0
+# The distance to the surface at a point, negative inside, as step 0 leaves it.
+mise run run-release measure assets/objects/cow.distill.ron --step 0 --point 1,0,0
 ```
+
+A region is `all` or a range on any of the axes, either end left open: `x=-1..1,z=..0`.
 
 `distill --help` lists the commands, and `distill export --help` or `distill measure
 --help` their options.

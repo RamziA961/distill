@@ -9,7 +9,6 @@ use std::{f32::consts::PI, path::PathBuf};
 
 use bevy::math::Vec3;
 use distill_protocol::{Hit, Measurement};
-use serde_json::{Value, json};
 
 use super::{asset, folder, has_gpu, measure};
 
@@ -32,9 +31,24 @@ fn voxel(longest: f32) -> f32 {
     longest / 206.0
 }
 
-/// A ray from `origin` straight down.
-fn down(x: f32, z: f32, from: f32) -> Value {
-    json!({"origin": [x, from, z], "direction": [0.0, -1.0, 0.0]})
+/// A point or direction as `distill measure` reads it.
+fn vector([x, y, z]: [f32; 3]) -> String {
+    format!("{x},{y},{z}")
+}
+
+/// Flags asking for the solid's box and volume.
+fn box_and_volume() -> Vec<String> {
+    ["--extent", "all", "--volume"].map(String::from).to_vec()
+}
+
+/// Flags asking where a ray crosses the surface.
+fn ray(origin: [f32; 3], direction: [f32; 3]) -> Vec<String> {
+    vec!["--ray".into(), vector(origin), vector(direction)]
+}
+
+/// A ray from `(x, from, z)` straight down.
+fn down(x: f32, z: f32, from: f32) -> Vec<String> {
+    ray([x, from, z], [0.0, -1.0, 0.0])
 }
 
 /// Where a ray first meets the solid.
@@ -49,7 +63,7 @@ fn off_by(actual: f32, expected: f32) -> f32 {
     (actual - expected).abs() / expected
 }
 
-/// The solid's box, as `[{}]` asks for it, as its lowest and highest corners.
+/// The solid's box, as `--extent all` asks for it: its lowest and highest corners.
 fn extent(measurement: &Measurement) -> ([f32; 3], [f32; 3]) {
     let bounds = measurement.extents[0].as_ref().expect("no solid");
     (bounds.min, bounds.max)
@@ -73,24 +87,21 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let thickness = 0.004;
     let hollow = object("hollow", None);
     let solid = object("hollow", Some(("enabled: true", "enabled: false")));
-    let source = measure(&solid, &json!({"extents": [{}], "volume": true}));
+    let source = measure(&solid, &box_and_volume());
     let (min, max) = extent(&source);
     let voxel = voxel((0..3).map(|i| max[i] - min[i]).fold(0.0, f32::max));
 
     // Points on top of the bunny, and the way the surface faces there, from rays straight
     // down over it.
     let steps = 10;
-    let rays: Vec<Value> = (0..steps * steps)
-        .map(|i| {
-            let along = |n, axis: usize| {
-                min[axis] + (max[axis] - min[axis]) * (n as f32 + 0.5) / steps as f32
-            };
-            down(along(i % steps, 0), along(i / steps, 2), max[1] + 0.01)
-        })
-        .collect();
+    let rays = (0..steps * steps).flat_map(|i| {
+        let along =
+            |n, axis: usize| min[axis] + (max[axis] - min[axis]) * (n as f32 + 0.5) / steps as f32;
+        down(along(i % steps, 0), along(i / steps, 2), max[1] + 0.01)
+    });
     let looked = measure(
         &hollow,
-        &json!({"extents": [{}], "volume": true, "rays": rays}),
+        &box_and_volume().into_iter().chain(rays).collect::<Vec<_>>(),
     );
     let outside_moved = moved(extent(&looked), extent(&source));
     assert!(outside_moved < voxel, "the outside moved {outside_moved}");
@@ -108,11 +119,11 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
         .collect();
 
     // In along each normal from just outside: the wall is between the first two crossings.
-    let inward: Vec<Value> = surface
+    let inward: Vec<String> = surface
         .iter()
-        .map(|&(p, n)| json!({"origin": (p + 2.0 * voxel * n).to_array(), "direction": (-n).to_array()}))
+        .flat_map(|&(p, n)| ray((p + 2.0 * voxel * n).to_array(), (-n).to_array()))
         .collect();
-    let crossed = measure(&hollow, &json!({"rays": inward}));
+    let crossed = measure(&hollow, &inward);
     // Where each ray leaves the wall, and a voxel further on: inside the bunny before it
     // was hollowed, the ray has reached the cavity. Elsewhere it went through a part too
     // thin to hollow, such as an ear, and left the bunny.
@@ -126,8 +137,11 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
             (hits[1].distance - hits[0].distance, past)
         })
         .collect();
-    let past: Vec<[f32; 3]> = walls.iter().map(|(_, past)| past.to_array()).collect();
-    let before_hollowing = measure(&solid, &json!({"points": past}));
+    let past: Vec<String> = walls
+        .iter()
+        .flat_map(|(_, past)| ["--point".into(), vector(past.to_array())])
+        .collect();
+    let before_hollowing = measure(&solid, &past);
     let to_cavity: Vec<f32> = walls
         .iter()
         .zip(&before_hollowing.distances)
@@ -163,11 +177,10 @@ fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
     }
     let (radius, bottom, top, wall) = (30.0, -50.0, 40.0, 3.0);
     let voxel = voxel(100.0);
-    let across = json!({"origin": [-40.0, 0.0, 0.0], "direction": [1.0, 0.0, 0.0]});
-    let vase = measure(
-        &object("vase", None),
-        &json!({"extents": [{}], "volume": true, "rays": [down(0.0, 0.0, 60.0), across]}),
-    );
+    let mut asked = box_and_volume();
+    asked.extend(down(0.0, 0.0, 60.0));
+    asked.extend(ray([-40.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    let vase = measure(&object("vase", None), &asked);
 
     let expected = ([-radius, bottom, -radius], [radius, top, radius]);
     let off = moved(extent(&vase), expected);
@@ -215,18 +228,16 @@ fn a_fillet_is_the_shape_and_size_asked_for() {
     }
     let (k, post, plate_top) = (6.0, 10.0, -20.0);
     let voxel = voxel(80.0);
-    let request = json!({
-        "extents": [{}],
-        "volume": true,
-        "rays": [down(post + k / 4.0, 0.0, 40.0), down(post + k + 1.0, 0.0, 40.0)],
-    });
-    let filleted = measure(&object("fillet", None), &request);
+    let mut asked = box_and_volume();
+    asked.extend(down(post + k / 4.0, 0.0, 40.0));
+    asked.extend(down(post + k + 1.0, 0.0, 40.0));
+    let filleted = measure(&object("fillet", None), &asked);
     let sharp = measure(
         &object(
             "fillet",
             Some(("override k: f32 = 6.0;", "override k: f32 = 0.001;")),
         ),
-        &request,
+        &asked,
     );
 
     let off = moved(extent(&filleted), extent(&sharp));
@@ -272,18 +283,22 @@ fn embossed_studs_stand_where_and_as_high_as_asked_for() {
     let centres: Vec<(f32, f32)> = (-2..=2)
         .flat_map(|i| (-2..=2).map(move |j| (i as f32 * spacing, j as f32 * spacing)))
         .collect();
-    let mut rays: Vec<Value> = centres.iter().map(|&(x, z)| down(x, z, 20.0)).collect();
     let between = [(spacing / 2.0, spacing / 2.0), (3.0 * spacing, 0.0)];
-    rays.extend(between.iter().map(|&(x, z)| down(x, z, 20.0)));
-    let request = json!({"volume": true, "rays": rays});
+    let mut asked = vec!["--volume".to_string()];
+    asked.extend(
+        centres
+            .iter()
+            .chain(&between)
+            .flat_map(|&(x, z)| down(x, z, 20.0)),
+    );
 
-    let embossed = measure(&object("emboss", None), &request);
+    let embossed = measure(&object("emboss", None), &asked);
     let plain = measure(
         &object(
             "emboss",
             Some(("override height: f32 = 1.5;", "override height: f32 = 0.0;")),
         ),
-        &request,
+        &asked,
     );
 
     for (hits, centre) in embossed.rays.iter().zip(&centres) {

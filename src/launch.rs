@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use distill_protocol::{MeasureParams, SliceKind};
+use distill_protocol::{MeasureParams, Ray, Region, SliceKind};
 
 /// Turns a mesh into a signed distance field, runs shader steps over it, and exports the
 /// result as a mesh or PNG slices. With no command, opens the window; a command runs the
@@ -68,19 +68,102 @@ pub struct ExportArgs {
     pub slices: Option<Slices>,
 }
 
-/// Measuring the result.
+/// Measuring the result. Each flag asks one thing, and each but `--volume` and `--step`
+/// may be given again for more; the answer lists them in the order given.
 #[derive(clap::Args, Debug, PartialEq)]
 pub struct MeasureArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
-    /// What to measure, as JSON in the form `distill/measure` takes: extents, rays, points
-    /// and the volume, such as `{"volume": true}`.
-    #[arg(value_name = "JSON", value_parser = measure_params)]
-    pub request: MeasureParams,
+    /// Measures the model as this step, counted from 0, leaves it, rather than the
+    /// pipeline's result.
+    #[arg(long)]
+    pub step: Option<usize>,
+    /// The solid's volume, in cubic model units.
+    #[arg(long)]
+    pub volume: bool,
+    /// The distance to the surface at a point, negative inside.
+    #[arg(long = "point", value_name = "X,Y,Z", value_parser = vector, allow_hyphen_values = true)]
+    pub points: Vec<[f32; 3]>,
+    /// Every place a ray crosses the surface, nearest first, with the surface's normal
+    /// there. The direction need not be of unit length.
+    #[arg(
+        long = "ray",
+        num_args = 2,
+        value_names = ["ORIGIN", "DIRECTION"],
+        value_parser = vector,
+        allow_hyphen_values = true
+    )]
+    pub rays: Vec<[f32; 3]>,
+    /// The box around the solid within a region: `all`, or a range on each axis that
+    /// limits it, either end left open, such as `y=0.12..` (everything above 0.12) or
+    /// `x=-1..1,z=..0`.
+    #[arg(long = "extent", value_name = "REGION", value_parser = region, allow_hyphen_values = true)]
+    pub extents: Vec<Region>,
 }
 
-fn measure_params(json: &str) -> Result<MeasureParams, String> {
-    serde_json::from_str(json).map_err(|error| error.to_string())
+impl MeasureArgs {
+    /// The request, as the control server's `distill/measure` takes it.
+    pub fn request(&self) -> MeasureParams {
+        MeasureParams {
+            step: self.step,
+            extents: self.extents.clone(),
+            rays: self
+                .rays
+                .chunks(2)
+                .map(|ray| Ray {
+                    origin: ray[0],
+                    direction: ray[1],
+                })
+                .collect(),
+            points: self.points.clone(),
+            volume: self.volume,
+        }
+    }
+}
+
+/// `x,y,z`.
+fn vector(text: &str) -> Result<[f32; 3], String> {
+    let numbers: Vec<&str> = text.split(',').collect();
+    let [x, y, z] = numbers[..] else {
+        return Err(format!("{text:?} is not three numbers, x,y,z"));
+    };
+    let number = |n: &str| {
+        n.trim()
+            .parse::<f32>()
+            .map_err(|_| format!("{n:?} in {text:?} is not a number"))
+    };
+    Ok([number(x)?, number(y)?, number(z)?])
+}
+
+/// `all`, or `axis=low..high` for any of x, y and z, separated by commas, either end left
+/// open.
+fn region(text: &str) -> Result<Region, String> {
+    let mut region = Region::default();
+    if text == "all" {
+        return Ok(region);
+    }
+    let mut seen = [false; 3];
+    for limit in text.split(',') {
+        let refuse = || format!("{limit:?} is not a range on an axis, such as y=0.12..");
+        let (axis, range) = limit.split_once('=').ok_or_else(refuse)?;
+        let axis = match axis.trim() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => return Err(refuse()),
+        };
+        if std::mem::replace(&mut seen[axis], true) {
+            return Err(format!("{text:?} limits an axis twice"));
+        }
+        let (low, high) = range.split_once("..").ok_or_else(refuse)?;
+        let end = |end: &str| match end.trim() {
+            "" => Ok(None),
+            end => end.parse::<f32>().map(Some).map_err(|_| refuse()),
+        };
+        region.min[axis] = end(low)?;
+        region.max[axis] = end(high)?;
+    }
+    Ok(region)
 }
 
 /// What slices show, named as the control server names them.
@@ -167,31 +250,58 @@ mod tests {
     }
 
     #[test]
-    fn measure_takes_a_file_and_a_request_as_the_control_server_reads_it() {
-        let line = [
-            "distill",
-            "measure",
-            "cow.obj",
-            r#"{"volume": true, "points": [[0, 1, 2]]}"#,
-        ];
-        let Some(LaunchCommand::Measure(args)) = Launch::try_parse_from(line).unwrap().command
-        else {
+    fn measure_asks_for_what_its_flags_name_in_the_order_given() {
+        let line = "measure cow.obj --volume --step 1 --point 0,1,-2 --ray 0,10,0 0,-1,0 \
+                    --extent all --point -1.5,0,0 --extent y=0.12..,x=-1..1 --ray -5,0,0 1,0,0";
+        let Some(LaunchCommand::Measure(args)) = read(line).unwrap().command else {
             panic!("not a measurement");
         };
         assert_eq!(args.object.file, PathBuf::from("cow.obj"));
         assert_eq!(
-            args.request,
+            args.request(),
             MeasureParams {
+                step: Some(1),
                 volume: true,
-                points: vec![[0.0, 1.0, 2.0]],
-                ..MeasureParams::default()
+                points: vec![[0.0, 1.0, -2.0], [-1.5, 0.0, 0.0]],
+                rays: vec![
+                    Ray {
+                        origin: [0.0, 10.0, 0.0],
+                        direction: [0.0, -1.0, 0.0]
+                    },
+                    Ray {
+                        origin: [-5.0, 0.0, 0.0],
+                        direction: [1.0, 0.0, 0.0]
+                    },
+                ],
+                extents: vec![
+                    Region::default(),
+                    Region {
+                        min: [Some(-1.0), Some(0.12), None],
+                        max: [Some(1.0), None, None],
+                    },
+                ],
             }
         );
-        for request in ["", "volume", r#"{"volume": "yes"}"#, r#"{"volumes": true}"#] {
-            let line = ["distill", "measure", "cow.obj", request];
-            assert!(Launch::try_parse_from(line).is_err(), "{request}");
+    }
+
+    #[test]
+    fn a_region_limits_each_axis_at_most_once() {
+        assert_eq!(region("z=..0").unwrap().max, [None, None, Some(0.0)]);
+        assert_eq!(region("y=..").unwrap(), Region::default());
+        for text in [
+            "",
+            "everywhere",
+            "y=1",
+            "w=0..1",
+            "y=0..1,y=2..3",
+            "x=a..1",
+            "x=0..1,",
+        ] {
+            assert!(region(text).is_err(), "{text}");
         }
-        assert!(read("measure cow.obj").is_err());
+        for text in ["", "1,2", "1,2,3,4", "1,two,3"] {
+            assert!(vector(text).is_err(), "{text}");
+        }
     }
 
     #[test]
@@ -203,6 +313,9 @@ mod tests {
             "export cow.obj out --wait",
             "export cow.obj out --timeout soon",
             "export cow.obj bunny.obj out",
+            "measure cow.obj --ray 0,0,0",
+            "measure cow.obj --point 0,0",
+            "measure cow.obj {\"volume\":true}",
             "run cow.obj --export out",
             "cow.obj export out",
         ] {

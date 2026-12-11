@@ -51,14 +51,10 @@ fn asset(path: &str) -> PathBuf {
         .join(path)
 }
 
-/// Runs `distill measure` on `file` with `request`, and reads its answer.
-fn measure(file: &Path, request: &serde_json::Value) -> distill_protocol::Measurement {
-    let request = request.to_string();
-    let output = distill([
-        OsStr::new("measure"),
-        file.as_os_str(),
-        OsStr::new(&request),
-    ]);
+/// Runs `distill measure` on `file` with the flags `asked`, and reads its answer.
+fn measure(file: &Path, asked: &[String]) -> distill_protocol::Measurement {
+    let args = [OsStr::new("measure"), file.as_os_str()];
+    let output = distill(args.into_iter().chain(asked.iter().map(OsStr::new)));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{}: {stderr}", file.display());
     serde_json::from_slice(&output.stdout).unwrap()
