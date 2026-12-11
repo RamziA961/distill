@@ -11,7 +11,8 @@ This file holds two views:
   or progress shows a better design, and record why in the change log.
 
 Beside it: [EXTENDING.md](EXTENDING.md), how to add a command, a control-server method, a
-library function or a guide; [GLOSSARY.md](GLOSSARY.md), what the terms mean. Keep all three
+library function or a guide; [GLOSSARY.md](GLOSSARY.md), what the terms mean;
+[CLI.md](CLI.md), the command line, for those who use it. Keep them all
 current in the same change as the code they describe. Each module says what it holds in its
 opening `//!` comment; each part below ends with where its code is.
 
@@ -295,7 +296,8 @@ flowchart LR
 - **Command line**: `clap` reads it. With no command the window opens, on the file named
   if any; the window adds `ObjectWindowPlugin`, which holds the file dialogs, the
   unsaved-changes question, the title and closing the window, beside `ObjectPlugin`.
-- **Headless run** (`distill COMMAND FILE … [--timeout SECONDS]`): each subcommand is
+- **Headless run** (`distill COMMAND FILE … [--timeout SECONDS]`, used as
+  [CLI.md](CLI.md) describes): each subcommand is
   carried out without a window, by the app's plugins without winit, the editor or the
   window's object plugin, looped by Bevy's schedule runner. Every subcommand opens the file
   with a command, waits for every pipeline to settle (300 s, or `--timeout`), and fails
@@ -513,4 +515,4 @@ tested on CPU in CI.
 | 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND] [--timeout SECONDS]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. It writes into a hidden folder beside the one asked for and moves the files in once every export is done, so a run that fails partway leaves nothing; `--timeout` sets how long the pipeline may take. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
 | 2026-12-10 | Exports are named after the object, its file name without the extension (`cow.obj`, `cow_occ_000.png`), where they were named after the model's entity, which changed from run to run. `ExportMesh` and `ExportSlices` take a `name` to use instead, refused if it holds a folder, and so do the MCP tools and the headless run's `--name`. |
 | 2026-12-11 | The headless run's command line is a subcommand per job: `distill run FILE --export DIR` became `distill export FILE DIR`, as `run` did nothing without `--export`. What every subcommand takes, the file and `--timeout`, is one argument group, and each subcommand adds its own options, so further jobs are subcommands beside `export`. The `mise run headless` task is gone: it was `mise run run-release` with a quieter log, which the headless run already keeps to warnings. |
-| 2026-12-11 | Added `distill measure FILE`, whose flags (`--volume`, `--step`, and repeatable `--point`, `--ray` and `--extent`, a region given as ranges per axis) ask what `distill/measure` would and print its answer, and a benchmark of modelling tasks run with it. The measuring system moved from the control server into `src/measure.rs`, so it is built without the `remote` feature, and `serde_json` is an ordinary dependency. The benchmark's objects are in `assets/benchmark/`: hollowing the bunny, a vase from a cylinder, a fillet, and embossed studs, each checked against what its task asks for. Each ray crossing `distill/measure` answers carries the surface's normal there, from `Field::normal`, so a second ray can measure a wall square on, as the benchmark does and the modelling guide suggests. |
+| 2026-12-11 | Added `distill measure FILE`, whose flags (`--volume`, `--step`, and repeatable `--point`, `--ray` and `--extent`, a region given as ranges per axis) ask what `distill/measure` would and print its answer (`CLI.md` describes the command line in full), and a benchmark of modelling tasks run with it. The measuring system moved from the control server into `src/measure.rs`, so it is built without the `remote` feature, and `serde_json` is an ordinary dependency. The benchmark's objects are in `assets/benchmark/`: hollowing the bunny, a vase from a cylinder, a fillet, and embossed studs, each checked against what its task asks for. Each ray crossing `distill/measure` answers carries the surface's normal there, from `Field::normal`, so a second ray can measure a wall square on, as the benchmark does and the modelling guide suggests. |
