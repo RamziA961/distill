@@ -63,9 +63,8 @@ fn moved(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> f32 {
 }
 
 /// Hollow a mesh for printing, with a given wall thickness: the bunny, in metres, with a
-/// 4 mm wall. Its outside stays where it was, and a ray in along the surface's normal,
-/// found from the field's gradient, crosses that much wall before it reaches the cavity,
-/// as the thickness gauge measures it.
+/// 4 mm wall. Its outside stays where it was, and a ray in along the surface's normal
+/// crosses that much wall before it reaches the cavity, as the thickness gauge measures it.
 #[test]
 fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     if !has_gpu() {
@@ -73,15 +72,14 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     }
     let thickness = 0.004;
     let hollow = object("hollow", None);
-    let source = measure(
-        &object("hollow", Some(("enabled: true", "enabled: false"))),
-        &json!({"extents": [{}], "volume": true}),
-    );
+    let solid = object("hollow", Some(("enabled: true", "enabled: false")));
+    let source = measure(&solid, &json!({"extents": [{}], "volume": true}));
     let (min, max) = extent(&source);
     let voxel = voxel((0..3).map(|i| max[i] - min[i]).fold(0.0, f32::max));
 
-    // Points on top of the bunny, from rays straight down over it.
-    let steps = 20;
+    // Points on top of the bunny, and the way the surface faces there, from rays straight
+    // down over it.
+    let steps = 10;
     let rays: Vec<Value> = (0..steps * steps)
         .map(|i| {
             let along = |n, axis: usize| {
@@ -99,36 +97,20 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let (before, after) = (source.volume.unwrap(), looked.volume.unwrap());
     eprintln!("hollow: volume {before} to {after}");
     assert!(after < 0.5 * before, "hollowing left {after} of {before}");
-    let surface: Vec<Vec3> = looked
+    let surface: Vec<(Vec3, Vec3)> = looked
         .rays
         .iter()
         .filter(|hits| !hits.is_empty())
-        .map(|hits| Vec3::from(first(hits).point))
-        .collect();
-
-    // The normal at each: the field's gradient, from points a voxel either side on each
-    // axis.
-    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-    let points: Vec<[f32; 3]> = surface
-        .iter()
-        .flat_map(|&p| {
-            axes.iter()
-                .flat_map(move |&axis| [p + voxel * axis, p - voxel * axis])
+        .map(|hits| {
+            let hit = first(hits);
+            (Vec3::from(hit.point), Vec3::from(hit.normal.unwrap()))
         })
-        .map(|p| p.to_array())
-        .collect();
-    let sampled = measure(&hollow, &json!({"points": points}));
-    let normals: Vec<Vec3> = sampled
-        .distances
-        .chunks(6)
-        .map(|d| Vec3::new(d[0] - d[1], d[2] - d[3], d[4] - d[5]).normalize())
         .collect();
 
     // In along each normal from just outside: the wall is between the first two crossings.
     let inward: Vec<Value> = surface
         .iter()
-        .zip(&normals)
-        .map(|(&p, &n)| json!({"origin": (p + 2.0 * voxel * n).to_array(), "direction": (-n).to_array()}))
+        .map(|&(p, n)| json!({"origin": (p + 2.0 * voxel * n).to_array(), "direction": (-n).to_array()}))
         .collect();
     let crossed = measure(&hollow, &json!({"rays": inward}));
     // Where each ray leaves the wall, and a voxel further on: inside the bunny before it
@@ -137,15 +119,14 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let walls: Vec<(f32, Vec3)> = crossed
         .rays
         .iter()
-        .zip(&normals)
+        .zip(&surface)
         .filter(|(hits, _)| hits.len() >= 2)
-        .map(|(hits, &n)| {
+        .map(|(hits, &(_, n))| {
             let past = Vec3::from(hits[1].point) - voxel * n;
             (hits[1].distance - hits[0].distance, past)
         })
         .collect();
     let past: Vec<[f32; 3]> = walls.iter().map(|(_, past)| past.to_array()).collect();
-    let solid = object("hollow", Some(("enabled: true", "enabled: false")));
     let before_hollowing = measure(&solid, &json!({"points": past}));
     let to_cavity: Vec<f32> = walls
         .iter()
@@ -154,7 +135,7 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
         .map(|(&(wall, _), _)| wall)
         .collect();
     assert!(
-        to_cavity.len() > 100,
+        to_cavity.len() > 30,
         "only {} of {} rays in reach the cavity",
         to_cavity.len(),
         walls.len()

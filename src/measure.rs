@@ -81,6 +81,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
                         point: hit.point.to_array(),
                         distance: hit.distance,
                         entering: hit.entering,
+                        normal: field.normal(hit.point).map(|normal| normal.to_array()),
                     })
                     .collect()
             })
@@ -127,6 +128,27 @@ mod tests {
             }
         }
         (grid, values)
+    }
+
+    #[test]
+    fn each_crossing_gives_the_normal_out_of_the_solid() {
+        let (grid, values) = sphere();
+        let field = Field::new(grid, &values).unwrap();
+        let asked = MeasureParams {
+            rays: vec![Ray {
+                origin: [-1.5, 0.3, 0.0],
+                direction: [1.0, 0.0, 0.0],
+            }],
+            ..default()
+        };
+        let hits = &answer_with(&field, &asked).rays[0];
+        assert_eq!(hits.len(), 2);
+        for hit in hits {
+            // On a sphere at the origin, out is the way from the centre.
+            let out = Vec3::from(hit.point).normalize();
+            let normal = Vec3::from(hit.normal.unwrap());
+            assert!(normal.dot(out) > 0.999, "{normal} at {:?}", hit.point);
+        }
     }
 
     #[test]
