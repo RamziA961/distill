@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use bevy::{
     ecs::system::SystemParam,
-    pbr::wireframe::Wireframe,
     prelude::*,
     tasks::{IoTaskPool, Task, block_on, futures_lite::FutureExt, poll_once},
     window::{PrimaryWindow, WindowCloseRequested},
@@ -200,6 +199,8 @@ struct Dialog {
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    /// Used to draw the source mesh, in debug builds.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
@@ -231,7 +232,7 @@ impl Models<'_, '_> {
             (None, ObjectFile::new(MeshFile::obj(bytes)?, Vec::new()))
         };
         let mesh = file.mesh.to_mesh()?;
-        let placement = place(&mesh);
+        let (placement, longest) = place(&mesh);
 
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
@@ -239,21 +240,35 @@ impl Models<'_, '_> {
         let pipeline = self
             .pipelines
             .add(file::pipeline_of(&file.steps, &mut self.sources));
+        let mesh = self.meshes.add(mesh);
+        // The model's entity holds the mesh it is made from, but only its result, a child,
+        // is drawn there.
         let model = self
             .commands
             .spawn((
                 VoxelizeTargetMarker,
                 SdfPipeline::new(pipeline.clone()),
                 BvhTargetMarker,
-                Wireframe,
-                Mesh3d(self.meshes.add(mesh)),
-                MeshMaterial3d(self.materials.add(StandardMaterial {
-                    base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
-                    ..default()
-                })),
+                Mesh3d(mesh.clone()),
                 placement,
+                Visibility::Hidden,
             ))
             .id();
+        #[cfg(debug_assertions)]
+        self.commands.spawn((
+            ChildOf(model),
+            SourceView,
+            Mesh3d(mesh),
+            MeshMaterial3d(self.materials.add(StandardMaterial {
+                base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
+                ..default()
+            })),
+            bevy::pbr::wireframe::Wireframe,
+            Transform::from_translation(-Vec3::Z * SOURCE_APART * longest),
+            Visibility::Visible,
+        ));
+        #[cfg(not(debug_assertions))]
+        let _ = longest;
         if let Some(editor) = self.editor.as_mut() {
             editor.object_replaced();
         }
@@ -274,15 +289,29 @@ impl Models<'_, '_> {
 /// mesh's units.
 const SHOWN_SIZE: f32 = 2.0;
 
-/// Scales `mesh` to [`SHOWN_SIZE`] and puts its middle on the -Z side of the origin, so it
-/// and its preview, beside it on the +Z side, sit either side of the origin.
-fn place(mesh: &Mesh) -> Transform {
+/// How far the source mesh is drawn from the result, along -Z, in lengths of its longest
+/// side: far enough that a result grown by a turn about the middle stays clear of it.
+#[cfg(debug_assertions)]
+const SOURCE_APART: f32 = 1.5;
+
+/// The source mesh drawn for comparison, out of the result's way, in debug builds only: a
+/// child of the model's entity, which is not drawn itself.
+#[cfg_attr(
+    not(debug_assertions),
+    allow(dead_code, reason = "drawn in debug builds")
+)]
+#[derive(Component)]
+pub(crate) struct SourceView;
+
+/// Scales `mesh` to [`SHOWN_SIZE`] and puts its middle on the origin, where its result is
+/// drawn, and gives its longest side in its own units.
+fn place(mesh: &Mesh) -> (Transform, f32) {
     let Some(positions) = mesh
         .attribute(Mesh::ATTRIBUTE_POSITION)
         .and_then(|positions| positions.as_float3())
         .filter(|positions| !positions.is_empty())
     else {
-        return Transform::default();
+        return (Transform::default(), 0.0);
     };
     let (min, max) = positions
         .iter()
@@ -297,8 +326,8 @@ fn place(mesh: &Mesh) -> Transform {
         1.0
     };
     let middle = (min + max) / 2.0 * scale;
-    Transform::from_translation(Vec3::new(0.0, 0.0, -0.75 * SHOWN_SIZE) - middle)
-        .with_scale(Vec3::splat(scale))
+    let placement = Transform::from_translation(-middle).with_scale(Vec3::splat(scale));
+    (placement, longest)
 }
 
 /// Opens the file named on the command line, an object or a mesh. Without one the app

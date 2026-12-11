@@ -92,8 +92,7 @@ fn present_mode() -> bevy::window::PresentMode {
     }
 }
 
-/// The camera starts on the -X side, looking at the origin, between the model and its
-/// preview.
+/// The camera starts on the -X side, looking at the origin, where the result is drawn.
 fn camera_system(mut commands: Commands) {
     let orbit = OrbitCamera::looking_from(Vec3::new(-10.0, 5.0, 0.0), Vec3::ZERO);
     let _camera = commands.spawn((

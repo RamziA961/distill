@@ -81,9 +81,9 @@ pub enum Subject {
     /// model past them can reach the edge.
     #[default]
     Result,
-    /// The source mesh.
+    /// The source mesh, drawn in debug builds only.
     Source,
-    /// Both, side by side.
+    /// Both, side by side, in debug builds only.
     Both,
 }
 

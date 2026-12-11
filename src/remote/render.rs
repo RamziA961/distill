@@ -28,6 +28,7 @@ use crate::{
         orbit::OrbitCamera,
         systems::views::{framing, world_box},
     },
+    object::SourceView,
     output::new_output_dir,
 };
 
@@ -53,7 +54,7 @@ type NewLight = Or<(Added<PointLight>, Added<DirectionalLight>)>;
 /// gizmos. The app's camera, on the default layer, sees them as before.
 pub(super) fn layer_subjects(
     mut commands: Commands,
-    sources: Query<Entity, Added<SdfPipeline>>,
+    sources: Query<Entity, Added<SourceView>>,
     results: Query<Entity, NewResult>,
     lights: Query<Entity, NewLight>,
 ) {
@@ -104,8 +105,11 @@ pub(super) fn capture_renders(
     }
 }
 
-/// The model's entity, and its source mesh's bounds.
-type Model = (Entity, &'static Aabb, &'static GlobalTransform);
+/// The model's entity, and its mesh's bounds in its own space.
+type Model = (Entity, &'static Aabb);
+
+/// The source mesh drawn beside the result: whose it is, its bounds and where.
+type Source = (&'static ChildOf, &'static Aabb, &'static GlobalTransform);
 
 /// A preview, and where it draws the model's space.
 type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
@@ -116,6 +120,7 @@ pub(super) fn render(
     mut images: ResMut<Assets<Image>>,
     models: Query<Model, With<SdfPipeline>>,
     previews: Query<Preview>,
+    sources: Query<Source, With<SourceView>>,
     camera: Single<(&OrbitCamera, &Projection), With<CameraMarkerPrimary>>,
 ) -> BrpResult {
     let RenderParams {
@@ -132,23 +137,29 @@ pub(super) fn render(
             "A render is 1 to {MAX_SIDE} pixels a side, not {width} by {height}."
         )));
     }
-    let (model, aabb, transform) = models
+    let (model, aabb) = models
         .iter()
         .next()
         .ok_or_else(|| refused("No object is open."))?;
-    let source = world_box(aabb, transform);
-    // The preview draws the model's space beside the mesh, so the result is framed on the
-    // mesh's bounds where the preview puts them, not on the grid, which pads them.
+    // The result is framed on the mesh's bounds where the preview draws them, not on the
+    // grid, which pads them.
     let result = previews
         .iter()
         .find(|(target, _)| target.source_entity == model)
         .map(|(_, transform)| world_box(aabb, transform));
+    // Drawn, and so a render's subject, only in debug builds.
+    let source = sources
+        .iter()
+        .find(|(of, ..)| of.parent() == model)
+        .map(|(_, aabb, transform)| world_box(aabb, transform));
     let not_computed = || refused("The result is not computed yet.");
+    let not_drawn = || refused("The source mesh is drawn only in debug builds.");
     let (min, max) = match subject {
-        Subject::Source => source,
+        Subject::Source => source.ok_or_else(not_drawn)?,
         Subject::Result => result.ok_or_else(not_computed)?,
         Subject::Both => {
             let result = result.ok_or_else(not_computed)?;
+            let source = source.ok_or_else(not_drawn)?;
             (source.0.min(result.0), source.1.max(result.1))
         }
     };

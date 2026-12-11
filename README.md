@@ -32,9 +32,10 @@ mise install                                      # Rust toolchain with clippy a
 mise run run -- assets/objects/cow.distill.ron    # build and open the example object
 ```
 
-The example is a cow with two steps, grow and ripple. The source mesh is drawn beside the
-result. Select a step in the Pipeline window to edit its script, which reruns a moment after
-you stop typing, and press Ctrl + E to export the result as a mesh.
+The example is a cow with two steps, grow and ripple. The result is drawn in the middle,
+and in debug builds the source mesh beside it. Select a step in the Pipeline window to edit
+its script, which reruns a moment after you stop typing, and press Ctrl + E to export the
+result as a mesh.
 
 Started with no file, the app opens empty: import a mesh, such as those in `assets/models`,
 or open an object, with the buttons at the top of the Pipeline window.

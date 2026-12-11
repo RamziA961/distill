@@ -13,17 +13,7 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 
-/// How far the preview sits from its mesh, in widths of the mesh's grid.
-const BESIDE: f32 = 1.1;
-
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
-
-/// Where a preview of `grid` sits, as a child of its mesh: beside it, the grid's longest
-/// side away along +Z, so the two never overlap nor hide each other however thin the grid
-/// is in Z.
-fn beside(grid: &SdfGrid) -> Transform {
-    Transform::from_translation(Vec3::Z * grid.extent().max_element() * BESIDE)
-}
 
 /// The box a preview of `grid` draws in: the grid's bounds, in the mesh's space.
 fn grid_box(grid: &SdfGrid) -> Mesh {
@@ -53,10 +43,10 @@ pub(super) fn spawn_raymarch_render_targets(
             continue;
         }
 
-        // Shown beside the source mesh for comparison, as a child so it moves, turns and
-        // scales with the mesh and goes when it does. The matrices are set again once the
-        // transform propagates.
-        let transform = beside(&sdf.grid);
+        // Drawn where the mesh is, as a child so it moves, turns and scales with it and
+        // goes when it does, and however the grid around it changes. The matrices are set
+        // again once the transform propagates.
+        let transform = Transform::IDENTITY;
         let world_from_local = transform.to_matrix();
 
         commands.spawn((
@@ -81,6 +71,8 @@ pub(super) fn spawn_raymarch_render_targets(
                 },
             })),
             transform,
+            // Shown even where the mesh it stands in for is hidden.
+            Visibility::Visible,
             // The cuboid only bounds the surface; its own shadow would be a box.
             NotShadowCaster,
             Wireframe,
@@ -112,11 +104,10 @@ pub(super) fn update_raymarch_textures(
         &RaymarchRenderTarget,
         &MeshMaterial3d<RaymarchMaterial>,
         &mut Mesh3d,
-        &mut Transform,
     )>,
     sdfs: Query<&SdfData, Changed<SdfData>>,
 ) {
-    for (target, material_handle, mut mesh, mut transform) in targets.iter_mut() {
+    for (target, material_handle, mut mesh) in targets.iter_mut() {
         let Ok(sdf) = sdfs.get(target.source_entity) else {
             continue;
         };
@@ -133,7 +124,6 @@ pub(super) fn update_raymarch_textures(
         }
         if moved {
             mesh.0 = meshes.add(grid_box(&sdf.grid));
-            *transform = beside(&sdf.grid);
         }
     }
 }

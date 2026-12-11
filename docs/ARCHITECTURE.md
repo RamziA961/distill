@@ -213,8 +213,9 @@ The preview raymarches `SdfData::preview`, the result or a chosen step's output,
 from its texture on the GPU; nothing is meshed to draw it.
 
 - **Where**: the preview draws on a proxy cuboid over the grid, a child of the mesh's
-  entity a grid's width beside it along +Z, so it moves, turns and scales with the mesh
-  and is despawned with it. It casts no shadow.
+  entity where the mesh is, so it moves, turns and scales with the mesh, stays put when
+  the grid changes, and is despawned with it. It is shown even when the mesh's entity is
+  hidden, and casts no shadow.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
   to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
   of the field (24 linear samples), writes the surface's depth and lights it as a
@@ -287,7 +288,7 @@ flowchart LR
   whole source) and the source OBJ, with strings written unescaped so scripts and the mesh
   read line by line.
 - **Opening or importing** spawns a new model in place of the old, its mesh parsed by
-  `bevy_obj` and scaled on screen so its longest side is 2 units, and gives each step a
+  `bevy_obj` and scaled on screen so its longest side is 2 units, its middle on the origin, and gives each step a
   `ScriptSource` asset of its own that lives only in memory. Saving writes the steps back
   from those assets, after putting in edits still settling in the editor. Changes are
   unsaved while the steps differ from those last opened or saved; opening, importing and
@@ -543,3 +544,4 @@ tested on CPU in CI.
 | 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |
 | 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, with as many voxels as before, so long and flat models get smaller voxels: 1.5 times smaller on the cow. |
 | 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, in place of a fixed 10% of the mesh; a check of each result's faces gives more room to sides it comes close to, voxelizing again, so a step that turns the model no longer cuts it off. The status reports the room and any face the result is still cut off at. |
+| 2026-12-11 | The result is drawn at the centre of the world, where the model's entity is, and no longer moves when the grid grows. The model's entity is hidden; the source mesh is drawn as a child of it to the left, in debug builds only, so `render` frames it only there. |

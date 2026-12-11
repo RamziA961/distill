@@ -1,5 +1,5 @@
 //! The raymarched preview: each entity's SDF drawn by sphere tracing it inside a cuboid
-//! over its grid, beside the mesh.
+//! over its grid, where the mesh is.
 
 use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 
