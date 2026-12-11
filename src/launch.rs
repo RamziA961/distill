@@ -1,5 +1,5 @@
 //! What the app is asked to do from the command line: open its window, perhaps on a file,
-//! or run an object's pipeline without a window and export the result.
+//! or carry out a command on an object without a window, such as exporting its result.
 
 use std::path::PathBuf;
 
@@ -7,7 +7,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use distill_protocol::SliceKind;
 
 /// Turns a mesh into a signed distance field, runs shader steps over it, and exports the
-/// result as a mesh or PNG slices. With no command, opens the window.
+/// result as a mesh or PNG slices. With no command, opens the window; a command runs the
+/// object's pipeline without one.
 #[derive(Parser, Debug, PartialEq)]
 #[command(name = "distill", args_conflicts_with_subcommands = true)]
 pub struct Launch {
@@ -17,23 +18,43 @@ pub struct Launch {
     pub command: Option<LaunchCommand>,
 }
 
+/// A command carried out without a window. Each opens the object, waits for its pipeline
+/// to run, and exits with 1, saying why on stderr, if a step that is on does not compile or
+/// run.
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum LaunchCommand {
-    /// Runs an object's pipeline without a window and writes the result: the mesh as OBJ
-    /// and STL, and PNG slices if asked for. Prints each mesh file written and the slices'
-    /// folder, one a line. Exits with 1, writing nothing, if a step does not compile or
-    /// run.
-    Run(RunArgs),
+    /// Writes the result: the mesh as OBJ and STL, and PNG slices if asked for. Prints each
+    /// mesh file written and the slices' folder, one a line; writes nothing if anything
+    /// fails.
+    Export(ExportArgs),
 }
 
-/// A run without a window.
+impl LaunchCommand {
+    /// The object the command is carried out on.
+    pub fn object(&self) -> &ObjectArgs {
+        match self {
+            Self::Export(args) => &args.object,
+        }
+    }
+}
+
+/// What every command takes: the object, and how long its pipeline may take.
 #[derive(clap::Args, Debug, PartialEq)]
-pub struct RunArgs {
-    /// The .distill.ron object to run, or an OBJ mesh to run with no steps.
+pub struct ObjectArgs {
+    /// The .distill.ron object, or an OBJ mesh as an object with no steps.
     pub file: PathBuf,
+    /// How many seconds the pipeline may take to run before the command gives up.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+    pub timeout: u64,
+}
+
+/// Writing the result.
+#[derive(clap::Args, Debug, PartialEq)]
+pub struct ExportArgs {
+    #[command(flatten)]
+    pub object: ObjectArgs,
     /// The folder to write into, made if missing.
-    #[arg(long, value_name = "DIR")]
-    pub export: PathBuf,
+    pub dir: PathBuf,
     /// What to name the files written, without an extension. By default the object's file
     /// name without its extension, such as `cow`.
     #[arg(long)]
@@ -41,9 +62,6 @@ pub struct RunArgs {
     /// Writes a PNG for each layer of the grid too, showing this.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
-    /// How many seconds the pipeline may take to run before the run gives up.
-    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
-    pub timeout: u64,
 }
 
 /// What slices show, named as the control server names them.
@@ -103,31 +121,41 @@ mod tests {
     }
 
     #[test]
-    fn run_takes_a_file_a_folder_and_perhaps_slices() {
+    fn export_takes_a_file_a_folder_and_perhaps_a_name_slices_and_a_timeout() {
         assert_eq!(
-            read("run --slices signed_distance --export out cow.obj")
+            read("export --slices signed_distance cow.obj out --timeout 60")
                 .unwrap()
                 .command,
-            Some(LaunchCommand::Run(RunArgs {
-                file: "cow.obj".into(),
-                export: "out".into(),
+            Some(LaunchCommand::Export(ExportArgs {
+                object: ObjectArgs {
+                    file: "cow.obj".into(),
+                    timeout: 60,
+                },
+                dir: "out".into(),
                 name: None,
                 slices: Some(Slices::SignedDistance),
-                timeout: 300,
             }))
         );
+        let export = read("export cow.obj out --name bust")
+            .unwrap()
+            .command
+            .unwrap();
+        assert_eq!(export.object().timeout, 300);
+        let LaunchCommand::Export(args) = export;
+        assert_eq!(args.name.as_deref(), Some("bust"));
     }
 
     #[test]
-    fn a_run_missing_or_misnaming_something_is_refused() {
+    fn a_command_missing_or_misnaming_something_is_refused() {
         for line in [
-            "run",
-            "run cow.obj",
-            "run --export out",
-            "run cow.obj --export out --slices sideways",
-            "run cow.obj --export out --wait",
-            "run cow.obj --export out --timeout soon",
-            "run cow.obj bunny.obj --export out",
+            "export",
+            "export cow.obj",
+            "export cow.obj out --slices sideways",
+            "export cow.obj out --wait",
+            "export cow.obj out --timeout soon",
+            "export cow.obj bunny.obj out",
+            "run cow.obj --export out",
+            "cow.obj export out",
         ] {
             assert!(read(line).is_err(), "{line}");
         }

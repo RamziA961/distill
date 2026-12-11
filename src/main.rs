@@ -12,7 +12,7 @@ use crate::{
 use bevy::prelude::*;
 use clap::Parser;
 use distill_bevy::DistillPlugins;
-use launch::{Launch, LaunchCommand};
+use launch::Launch;
 
 mod camera;
 mod command;
@@ -29,7 +29,7 @@ pub(crate) mod utils;
 fn main() -> AppExit {
     let launch = Launch::parse();
     match launch.command {
-        Some(LaunchCommand::Run(args)) => headless::run(args),
+        Some(command) => headless::run(command),
         None => window(launch.file),
     }
 }

@@ -17,8 +17,8 @@ description = "Run an optimized build without developer overlays"
 run = "cargo run --release --no-default-features --"
 
 [tasks.headless]
-description = "Run an object's pipeline without a window and write the result: mise run headless FILE --export DIR [--name NAME] [--slices KIND] [--timeout SECONDS]"
-run = "cargo run --quiet --release --no-default-features -- run"
+description = "Carry out a command on an object without a window: mise run headless export FILE DIR [--name NAME] [--slices KIND] [--timeout SECONDS]"
+run = "cargo run --quiet --release --no-default-features --"
 # stdout lists the files written; keep the log to warnings and errors.
 env = { RUST_LOG = "warn" }
 
