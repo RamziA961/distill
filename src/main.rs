@@ -1,5 +1,6 @@
 //! The app: its plugins, window, camera and lights, and the modules that hold the open
-//! object, the editor, exports and the control server.
+//! object, the editor, exports and the control server; or, asked from the command line, a
+//! run of an object's pipeline without a window.
 
 use crate::{
     camera::{
@@ -9,19 +10,32 @@ use crate::{
     output::OutputPlugin,
 };
 use bevy::prelude::*;
+use clap::Parser;
 use distill_bevy::DistillPlugins;
+use launch::{Launch, LaunchCommand};
 
 mod camera;
 mod command;
 mod editor;
+mod headless;
 mod keymap;
+mod launch;
 mod object;
 mod output;
 #[cfg(feature = "remote")]
 mod remote;
 pub(crate) mod utils;
 
-fn main() {
+fn main() -> AppExit {
+    let launch = Launch::parse();
+    match launch.command {
+        Some(LaunchCommand::Run(args)) => headless::run(args),
+        None => window(launch.file),
+    }
+}
+
+/// Opens the window, on `file` if given.
+fn window(file: Option<std::path::PathBuf>) -> AppExit {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -56,6 +70,7 @@ fn main() {
         editor::EditorPlugin,
         keymap::KeymapPlugin,
         object::ObjectPlugin,
+        object::ObjectWindowPlugin { open: file },
     ));
 
     #[cfg(feature = "remote")]
@@ -63,7 +78,7 @@ fn main() {
 
     app.add_systems(Startup, (camera_system, light_system));
 
-    app.run();
+    app.run()
 }
 
 /// Frames wait for the display's refresh, unless `DISTILL_NO_VSYNC` is set: then they are

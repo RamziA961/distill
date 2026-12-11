@@ -108,7 +108,23 @@ Export mesh (Ctrl + E) writes the result as OBJ and STL. Export slices (Ctrl + S
 writes it as a stack of PNG images, one per layer of voxels, showing what is picked beside
 the button: inside and outside, the signed or absolute distance, or one image of the
 surface seen from above. Each export goes in a new numbered folder in `temp/`, in the
-folder the app runs from.
+folder the app runs from, its files named after the object: `cow.obj`, `cow_occ_000.png`.
+
+### Without a window
+
+`distill run` runs an object's pipeline without opening a window and writes the result, for
+scripts and batch work. It needs a GPU, as the window does.
+
+```sh
+mise run headless assets/objects/cow.distill.ron --export out
+mise run headless assets/objects/cow.distill.ron --export out --slices occupancy
+```
+
+Files are named after the object unless `--name` gives another name, such as
+`--name bust` for `bust.obj`. It prints each mesh file written, and the slices' folder, one
+a line. If a step does not compile or run, or anything else goes wrong, it says what on
+stderr, writes nothing and exits with 1. It gives up if the pipeline takes longer than five
+minutes, or the seconds `--timeout` gives. `distill --help` lists the options.
 
 ## Controls
 
@@ -137,6 +153,7 @@ panel to give them back. Ctrl + Z in the script editor undoes typing there inste
 | `mise run run` | Run with developer overlays (FPS counter, wireframes) |
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
+| `mise run headless FILE --export DIR` | Run an object without a window and write the result |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
 | `mise run test` | Run tests |

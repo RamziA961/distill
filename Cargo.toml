@@ -34,6 +34,7 @@ wgpu = { version = "30", default-features = false, features = ["naga-ir", "std"]
 bevy = { workspace = true }
 bevy_egui = { version = "0.43", default-features = false, features = ["render", "default_fonts", "manage_clipboard"] }
 bevy_obj = { version = "0.20.0", default-features = false, features = ["mesh"] }
+clap = { version = "4", features = ["derive"] }
 distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
@@ -46,6 +47,12 @@ serde = { workspace = true }
 serde_json = { version = "1", optional = true }
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
+
+[dev-dependencies]
+# Reads the control server's names for slice kinds, to check the command line uses them.
+serde_json = "1"
+# Asks for a GPU before the tests that need one.
+wgpu = { workspace = true }
 
 [profile.dev]
 opt-level = 1

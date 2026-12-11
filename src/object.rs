@@ -27,15 +27,33 @@ mod file;
 mod history;
 mod steps;
 
+/// The open object and its history, with or without a window.
 pub struct ObjectPlugin;
 
 impl Plugin for ObjectPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<History>()
+            .add_systems(PostUpdate, history::note_other_changes);
+    }
+}
+
+/// What the window adds: the object or mesh to open first, the file dialogs, questions
+/// about unsaved changes, the window's title and closing it.
+pub struct ObjectWindowPlugin {
+    /// The object or mesh to open first, from the command line.
+    pub open: Option<PathBuf>,
+}
+
+/// The object or mesh to open first.
+#[derive(Resource)]
+struct OpenFirst(Option<PathBuf>);
+
+impl Plugin for ObjectWindowPlugin {
+    fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
             .init_resource::<Prompts>()
-            .init_resource::<History>()
+            .insert_resource(OpenFirst(self.open.clone()))
             .add_systems(Startup, open_first)
-            .add_systems(PostUpdate, history::note_other_changes)
             .add_systems(
                 Update,
                 (
@@ -117,6 +135,12 @@ impl OpenObject {
         self.path.as_deref()
     }
 
+    /// What exports are named by default: the object's file name without its extension,
+    /// `cow` for `cow.distill.ron` or `cow.obj`.
+    pub fn export_name(&self) -> &str {
+        stem(&self.name)
+    }
+
     pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
         self.steps(pipelines, sources)
             .map_or(true, |steps| steps != self.saved)
@@ -139,6 +163,14 @@ impl OpenObject {
         self.saved = steps;
         Ok(())
     }
+}
+
+/// `name` without its extension: `cow` for `cow.distill.ron` or `cow.obj`.
+fn stem(name: &str) -> &str {
+    name.strip_suffix(&format!(".{OBJECT_EXTENSION}"))
+        .or_else(|| name.rsplit_once('.').map(|(stem, _)| stem))
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(name)
 }
 
 fn file_name(path: &Path) -> String {
@@ -271,8 +303,8 @@ fn place(mesh: &Mesh) -> Transform {
 
 /// Opens the file named on the command line, an object or a mesh. Without one the app
 /// starts with nothing open.
-fn open_first(mut models: Models, mut prompts: ResMut<Prompts>) {
-    let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) else {
+fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Prompts>) {
+    let Some(path) = first.0.clone() else {
         return;
     };
     let command = if is_object_file(&path) {
@@ -285,7 +317,7 @@ fn open_first(mut models: Models, mut prompts: ResMut<Prompts>) {
     }
 }
 
-fn is_object_file(path: &Path) -> bool {
+pub(crate) fn is_object_file(path: &Path) -> bool {
     path.to_string_lossy().ends_with(OBJECT_EXTENSION)
 }
 
@@ -557,4 +589,18 @@ fn draw_prompts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_are_named_after_the_file_without_its_extension() {
+        assert_eq!(stem("cow.distill.ron"), "cow");
+        assert_eq!(stem("cow.obj"), "cow");
+        assert_eq!(stem("my.cow.obj"), "my.cow");
+        assert_eq!(stem("cow"), "cow");
+        assert_eq!(stem(".obj"), ".obj");
+    }
 }
