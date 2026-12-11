@@ -295,14 +295,16 @@ flowchart LR
 - **Command line**: `clap` reads it. With no command the window opens, on the file named
   if any; the window adds `ObjectWindowPlugin`, which holds the file dialogs, the
   unsaved-changes question, the title and closing the window, beside `ObjectPlugin`.
-- **Headless run** (`distill run FILE --export DIR [--name NAME] [--slices KIND]
-  [--timeout SECONDS]`): the app's plugins without winit, the editor or the window's object
-  plugin, looped by Bevy's schedule runner. It opens the file with a command, waits for
-  every pipeline to settle (300 s, or `--timeout`), and fails with exit code 1 if the
-  pipeline or a step that is on did not compile or run. Otherwise it runs the export
-  commands into a hidden folder beside the one asked for and moves the files in once every
-  export is done, so a run that fails partway leaves nothing; then it prints each mesh file
-  and the slices' folder on stdout and exits with 0. Bad arguments exit with 2.
+- **Headless run** (`distill COMMAND FILE … [--timeout SECONDS]`): each subcommand is
+  carried out without a window, by the app's plugins without winit, the editor or the
+  window's object plugin, looped by Bevy's schedule runner. Every subcommand opens the file
+  with a command, waits for every pipeline to settle (300 s, or `--timeout`), and fails
+  with exit code 1 if the pipeline or a step that is on did not compile or run; then it
+  carries out its own work and exits with 0. Bad arguments exit with 2.
+  - `distill export FILE DIR [--name NAME] [--slices KIND]` runs the export commands into
+    a hidden folder beside `DIR` and moves the files in once every export is done, so an
+    export that fails partway leaves nothing; it prints each mesh file and the slices'
+    folder on stdout.
 
 Code: `src/command.rs` carries out every command; `src/launch.rs` reads the command line
 and `src/headless.rs` is the headless run; `src/object.rs` holds the open object,
@@ -398,7 +400,7 @@ flowchart LR
 flowchart LR
     ui["Editor<br/>panel and keys<br/>file dialogs, unsaved-changes question"] --> run
     server["Control server<br/>distill/ methods on localhost"] --> run
-    headless["Headless run<br/>distill run file --export dir"] --> run
+    headless["Headless run<br/>distill export file dir"] --> run
     mcp["distill_mcp<br/>MCP over stdio<br/>a tool per command"] -->|"HTTP"| server
     protocol["distill_protocol<br/>methods, commands, answers<br/>JSON schemas"] -.->|"types and schemas"| server
     protocol -.->|"types and schemas"| mcp
@@ -495,3 +497,4 @@ tested on CPU in CI.
 | 2026-12-10 | Added undo, redo and a history of changes to the steps. Each command's change is noted with who sent it, the user or an agent through the control server, and other changes, such as typing in the script editor, as the user's. `Undo` and `Redo` are commands, so the keys (Ctrl+Z, Ctrl+Shift+Z, left to a text field while it has the keyboard), the pipeline window and the MCP tools share them; the status names the next change each would make. |
 | 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND] [--timeout SECONDS]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. It writes into a hidden folder beside the one asked for and moves the files in once every export is done, so a run that fails partway leaves nothing; `--timeout` sets how long the pipeline may take. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
 | 2026-12-10 | Exports are named after the object, its file name without the extension (`cow.obj`, `cow_occ_000.png`), where they were named after the model's entity, which changed from run to run. `ExportMesh` and `ExportSlices` take a `name` to use instead, refused if it holds a folder, and so do the MCP tools and the headless run's `--name`. |
+| 2026-12-11 | The headless run's command line is a subcommand per job: `distill run FILE --export DIR` became `distill export FILE DIR`, as `run` did nothing without `--export`. What every subcommand takes, the file and `--timeout`, is one argument group, and each subcommand adds its own options, so further jobs are subcommands beside `export`. The `mise run headless` task is gone: it was `mise run run-release` with a quieter log, which the headless run already keeps to warnings. |

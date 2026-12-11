@@ -1,7 +1,7 @@
-//! Running an object's pipeline without a window: open it, wait for the pipeline to settle,
-//! check every step ran, write the result, and exit. What it writes goes to stdout, one
-//! mesh file or slice folder a line; what went wrong goes to stderr, and the exit code says
-//! whether anything did.
+//! Carrying out a command on an object without a window: open it, wait for the pipeline to
+//! settle, check every step ran, carry out the command, such as writing the result, and
+//! exit. What it writes goes to stdout, one mesh file or slice folder a line; what went
+//! wrong goes to stderr, and the exit code says whether anything did.
 
 use std::{
     ffi::OsString,
@@ -14,13 +14,13 @@ use distill_bevy::{DistillPlugins, Pipeline, PipelineStatus, Scripts, SdfPipelin
 
 use crate::{
     command::{self, Command, CommandPlugin, Outcome},
-    launch::RunArgs,
+    launch::{ExportArgs, LaunchCommand},
     object::{ObjectPlugin, is_object_file},
     output::OutputPlugin,
 };
 
-/// Runs `args` and answers with how it went.
-pub fn run(args: RunArgs) -> AppExit {
+/// Carries out `command` and answers with how it went.
+pub fn run(command: LaunchCommand) -> AppExit {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -47,17 +47,17 @@ pub fn run(args: RunArgs) -> AppExit {
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
     .add_plugins((DistillPlugins, CommandPlugin, OutputPlugin, ObjectPlugin))
     .insert_resource(Run {
-        args,
+        command,
         stage: Stage::Open,
     })
     .add_systems(Update, drive);
     app.run()
 }
 
-/// The run asked for, and how far it has got.
+/// The command asked for, and how far it has got.
 #[derive(Resource)]
 struct Run {
-    args: RunArgs,
+    command: LaunchCommand,
     stage: Stage,
 }
 
@@ -68,18 +68,12 @@ enum Stage {
     Done,
 }
 
-/// Opens the file, waits for its pipeline to settle, and writes the result once every step
-/// ran.
+/// Opens the file, waits for its pipeline to settle, and carries out the command once
+/// every step ran.
 fn drive(world: &mut World) {
     let stage = std::mem::replace(&mut world.resource_mut::<Run>().stage, Stage::Done);
-    let args = &world.resource::<Run>().args;
-    let (file, export, name, slices, timeout) = (
-        args.file.clone(),
-        args.export.clone(),
-        args.name.clone(),
-        args.slices,
-        args.timeout,
-    );
+    let object = world.resource::<Run>().command.object();
+    let (file, timeout) = (object.file.clone(), object.timeout);
     let next = match stage {
         Stage::Open => match open(world, &file) {
             Ok(()) => Stage::Settle(Instant::now()),
@@ -101,7 +95,15 @@ fn drive(world: &mut World) {
                 if !problems.is_empty() {
                     return fail(world, &problems.join("\n"));
                 }
-                match write(world, export, name, slices.map(Into::into)) {
+                let outcome = match &world.resource::<Run>().command {
+                    LaunchCommand::Export(ExportArgs {
+                        dir, name, slices, ..
+                    }) => {
+                        let (dir, name, slices) = (dir.clone(), name.clone(), *slices);
+                        write(world, dir, name, slices.map(Into::into))
+                    }
+                };
+                match outcome {
                     Ok(()) => {
                         world.write_message(AppExit::Success);
                         Stage::Done

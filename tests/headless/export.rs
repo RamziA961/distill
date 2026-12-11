@@ -1,50 +1,21 @@
-//! `distill run`: the app run from the command line without a window, as a script or an
-//! agent would. Each test needs a GPU and is skipped without one.
+//! `distill export`: what it writes and prints, and how it fails.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
 };
 
-/// Whether wgpu finds an adapter: the run needs one.
-fn has_gpu() -> bool {
-    use wgpu::{Instance, InstanceDescriptor, RequestAdapterOptions};
+use super::{asset, distill, folder, has_gpu};
 
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = instance.request_adapter(&RequestAdapterOptions::default());
-    match bevy::tasks::block_on(adapter) {
-        Ok(_) => true,
-        Err(error) if std::env::var_os("DISTILL_REQUIRE_GPU").is_none() => {
-            eprintln!("No GPU adapter ({error}); skipping.");
-            false
-        }
-        Err(error) => panic!("DISTILL_REQUIRE_GPU is set but there is no adapter: {error}"),
-    }
-}
-
-/// A new empty folder for one test.
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// Runs `distill run` on `file`, writing into `export`.
-fn run(file: &Path, export: &Path, extra: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_distill"))
-        .arg("run")
-        .arg(file)
-        .arg("--export")
-        .arg(export)
-        .args(extra)
-        .env("RUST_LOG", "error")
-        .output()
-        .unwrap()
+/// Runs `distill export` on `file`, writing into `dir`.
+fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
+    let args = [OsStr::new("export"), file.as_os_str(), dir.as_os_str()];
+    distill(args.into_iter().chain(extra.iter().map(OsStr::new)))
 }
 
 fn cow() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/objects/cow.distill.ron")
+    asset("objects/cow.distill.ron")
 }
 
 #[test]
@@ -52,9 +23,9 @@ fn an_object_runs_and_its_result_is_written() {
     if !has_gpu() {
         return;
     }
-    let dir = folder("run_writes");
+    let dir = folder("export_writes");
     let export = dir.join("out");
-    let output = run(&cow(), &export, &["--slices", "occupancy"]);
+    let output = export_into(&cow(), &export, &["--slices", "occupancy"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
 
@@ -83,8 +54,8 @@ fn the_files_take_the_name_given() {
     if !has_gpu() {
         return;
     }
-    let export = folder("run_named").join("out");
-    let output = run(&cow(), &export, &["--name", "bust"]);
+    let export = folder("export_named").join("out");
+    let output = export_into(&cow(), &export, &["--name", "bust"]);
     assert!(
         output.status.success(),
         "{}",
@@ -92,7 +63,7 @@ fn the_files_take_the_name_given() {
     );
     assert!(export.join("bust.obj").is_file());
     assert!(export.join("bust.stl").is_file());
-    let refused = run(&cow(), &export, &["--name", "out/bust"]);
+    let refused = export_into(&cow(), &export, &["--name", "out/bust"]);
     assert_eq!(refused.status.code(), Some(1));
 }
 
@@ -101,7 +72,7 @@ fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
     if !has_gpu() {
         return;
     }
-    let dir = folder("run_fails");
+    let dir = folder("export_fails");
     let text = std::fs::read_to_string(cow()).unwrap();
     let broken = text.replacen("return d - amount;", "return d - amount +;", 1);
     assert_ne!(broken, text);
@@ -109,7 +80,7 @@ fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
     std::fs::write(&file, broken).unwrap();
     let export = dir.join("out");
 
-    let output = run(&file, &export, &[]);
+    let output = export_into(&file, &export, &[]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -125,8 +96,8 @@ fn a_run_out_of_time_fails_and_writes_nothing() {
     if !has_gpu() {
         return;
     }
-    let export = folder("run_timeout").join("out");
-    let output = run(&cow(), &export, &["--timeout", "0"]);
+    let export = folder("export_timeout").join("out");
+    let output = export_into(&cow(), &export, &["--timeout", "0"]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("--timeout"), "{stderr}");
