@@ -4,16 +4,21 @@ use glam::{UVec3, Vec3};
 
 use crate::geometry::Aabb;
 
-/// A cube of `resolution`³ cubic voxels, each `voxel_size` wide, starting at `min`.
+/// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size`
+/// wide, starting at `min`.
 ///
 /// Voxel `(x, y, z)` holds the field's value at its center and is stored at index
-/// `x + y * resolution + z * resolution²`.
+/// `x + y * resolution.x + z * resolution.x * resolution.y`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfGrid {
     pub min: Vec3,
     pub voxel_size: f32,
-    pub resolution: u32,
+    pub resolution: UVec3,
 }
+
+/// The most voxels a grid has along any axis: the size of 3D texture every GPU wgpu
+/// supports can hold.
+pub const MAX_AXIS_VOXELS: u32 = 2048;
 
 /// Why an [`SdfGrid`] could not be fitted.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -27,8 +32,13 @@ pub enum GridError {
 }
 
 impl SdfGrid {
-    /// The grid of the given resolution centered on `bounds`, with at least `margin`
-    /// voxels between `bounds` and each face of the grid along its longest axis.
+    /// The finest grid of at most about `resolution`³ voxels, and at most
+    /// [`MAX_AXIS_VOXELS`] along any axis, centered on `bounds` with a margin around them.
+    /// The margin is the same on every side: what `margin` voxels are along the longest
+    /// axis of a cube of `resolution`³ voxels fitted to `bounds`, so for cubic bounds the
+    /// grid is that cube. A box grid spends its voxels on the box the bounds fill rather
+    /// than on a cube around their longest side, so a long, flat or thin model gets
+    /// smaller voxels.
     pub fn fit(bounds: &Aabb, resolution: u32, margin: u32) -> Result<Self, GridError> {
         let inner = resolution.saturating_sub(2 * margin);
         if inner == 0 {
@@ -40,26 +50,37 @@ impl SdfGrid {
             return Err(GridError::DegenerateBounds(*bounds));
         }
 
-        let voxel_size = longest / inner as f32;
-        let side = voxel_size * resolution as f32;
+        // The padded box, then cubic voxels that share `resolution`³ among its volume.
+        let pad = longest * margin as f32 / inner as f32;
+        let padded = bounds.extent() + Vec3::splat(2.0 * pad);
+        let budget = (resolution as f64).powi(3);
+        let volume = padded.as_dvec3().element_product();
+        let mut voxel_size =
+            ((volume / budget).cbrt() as f32).max(padded.max_element() / MAX_AXIS_VOXELS as f32);
+        let counts = |voxel_size: f32| (padded / voxel_size).ceil().as_uvec3().max(UVec3::ONE);
+        // Rounding each axis up can go over the budget; grow the voxels until it does not.
+        while counts(voxel_size).as_dvec3().element_product() > budget {
+            voxel_size *= 1.001;
+        }
+        let resolution = counts(voxel_size);
         Ok(Self {
-            min: bounds.center() - Vec3::splat(side * 0.5),
+            min: bounds.center() - resolution.as_vec3() * voxel_size * 0.5,
             voxel_size,
             resolution,
         })
     }
 
-    /// Width of the whole grid.
-    pub fn side(&self) -> f32 {
-        self.voxel_size * self.resolution as f32
+    /// The grid's size along each axis.
+    pub fn extent(&self) -> Vec3 {
+        self.resolution.as_vec3() * self.voxel_size
     }
 
     pub fn bounds(&self) -> Aabb {
-        Aabb::new(self.min, self.min + Vec3::splat(self.side()))
+        Aabb::new(self.min, self.min + self.extent())
     }
 
     pub fn voxel_count(&self) -> usize {
-        (self.resolution as usize).pow(3)
+        self.resolution.as_usizevec3().element_product()
     }
 
     /// Where voxel `index` is sampled.
@@ -67,10 +88,18 @@ impl SdfGrid {
         self.min + (index.as_vec3() + 0.5) * self.voxel_size
     }
 
+    /// Every voxel's index, in storage order.
+    pub fn indices(&self) -> impl Iterator<Item = UVec3> + use<> {
+        let n = self.resolution;
+        (0..n.z).flat_map(move |z| {
+            (0..n.y).flat_map(move |y| (0..n.x).map(move |x| UVec3::new(x, y, z)))
+        })
+    }
+
     /// Position of voxel `index` in the grid's storage.
     pub fn linear_index(&self, index: UVec3) -> usize {
-        let n = self.resolution as usize;
-        index.x as usize + index.y as usize * n + index.z as usize * n * n
+        let [nx, ny, _] = self.resolution.to_array().map(|n| n as usize);
+        index.x as usize + index.y as usize * nx + index.z as usize * nx * ny
     }
 }
 
@@ -79,16 +108,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fit_is_a_centered_cube_with_the_margin_on_the_longest_axis() {
-        let bounds = Aabb::new(Vec3::new(-1.0, 0.0, 2.0), Vec3::new(3.0, 1.0, 3.0));
+    fn fit_to_a_cube_is_the_cube_with_the_margin() {
+        let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(3.0));
         let grid = SdfGrid::fit(&bounds, 64, 4).unwrap();
 
         // 4 units over 64 - 2 * 4 voxels.
-        assert_eq!(grid.voxel_size, 4.0 / 56.0);
+        assert!((grid.voxel_size - 4.0 / 56.0).abs() < 1e-5);
+        assert_eq!(grid.resolution, UVec3::splat(64));
         assert!(grid.bounds().center().abs_diff_eq(bounds.center(), 1e-5));
-        let gap = bounds.min.x - grid.min.x;
-        assert!((gap - 4.0 * grid.voxel_size).abs() < 1e-5);
-        assert!(grid.bounds().contains(&bounds));
+        let gap = bounds.min - grid.min;
+        assert!(gap.abs_diff_eq(Vec3::splat(4.0 * grid.voxel_size), 1e-4));
+    }
+
+    #[test]
+    fn fit_to_a_box_spends_the_voxels_on_the_box() {
+        let bounds = Aabb::new(Vec3::new(-1.0, 0.0, 2.0), Vec3::new(3.0, 1.0, 3.0));
+        let grid = SdfGrid::fit(&bounds, 64, 4).unwrap();
+        let cube = 4.0 / 56.0;
+
+        assert!(grid.voxel_size < cube / 2.0, "voxels {}", grid.voxel_size);
+        assert!(grid.voxel_count() <= 64usize.pow(3));
+        assert!(grid.bounds().center().abs_diff_eq(bounds.center(), 1e-5));
+        // The cube's margin, in model units, on every side.
+        let gap = (bounds.min - grid.min)
+            .min_element()
+            .min((grid.bounds().max - bounds.max).min_element());
+        assert!(gap >= 4.0 * cube - 1e-5, "a gap of {gap}");
+        assert!(grid.resolution.x > grid.resolution.y);
+    }
+
+    #[test]
+    fn no_axis_has_more_voxels_than_a_texture_holds() {
+        let needle = Aabb::new(Vec3::ZERO, Vec3::new(1000.0, 0.001, 0.001));
+        let grid = SdfGrid::fit(&needle, 256, 8).unwrap();
+        assert!(grid.resolution.max_element() <= MAX_AXIS_VOXELS);
+        assert!(grid.bounds().contains(&needle));
     }
 
     #[test]
@@ -120,11 +174,17 @@ mod tests {
         let grid = SdfGrid {
             min: Vec3::splat(-1.0),
             voxel_size: 0.5,
-            resolution: 4,
+            resolution: UVec3::new(4, 5, 6),
         };
         assert_eq!(grid.voxel_center(UVec3::ZERO), Vec3::splat(-0.75));
-        assert_eq!(grid.voxel_center(UVec3::splat(3)), Vec3::splat(0.75));
-        assert_eq!(grid.linear_index(UVec3::new(1, 2, 3)), 1 + 2 * 4 + 3 * 16);
-        assert_eq!(grid.linear_index(UVec3::splat(3)), grid.voxel_count() - 1);
+        assert_eq!(
+            grid.voxel_center(UVec3::new(3, 4, 5)),
+            Vec3::new(0.75, 1.25, 1.75)
+        );
+        assert_eq!(grid.linear_index(UVec3::new(1, 2, 3)), 1 + 2 * 4 + 3 * 20);
+        assert_eq!(
+            grid.linear_index(UVec3::new(3, 4, 5)),
+            grid.voxel_count() - 1
+        );
     }
 }

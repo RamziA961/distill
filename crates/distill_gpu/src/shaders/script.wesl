@@ -59,7 +59,7 @@ fn voxel_center(id: vec3<u32>) -> vec3<f32> {
 /// The input field at `p`, in model units, interpolated between voxel centres. Outside the
 /// grid it holds the value of the nearest edge.
 fn sample_sdf(p: vec3<f32>) -> f32 {
-    let last = vec3<i32>(i32(grid.resolution) - 1);
+    let last = vec3<i32>(grid.resolution) - 1;
     let g = (p - grid.min) / grid.voxel_size - 0.5;
     let base = floor(g);
     let f = clamp(g - base, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -103,7 +103,7 @@ fn input_at(id: vec3<u32>) -> f32 {
 
 // Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
 fn in_grid(id: vec3<u32>) -> bool {
-    return all(id < vec3<u32>(grid.resolution));
+    return all(id < grid.resolution);
 }
 
 fn write_output(id: vec3<u32>, value: f32) {

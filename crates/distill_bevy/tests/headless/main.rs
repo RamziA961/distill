@@ -112,7 +112,7 @@ fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
         .mesh()
         // Fine enough that its flat facets, which the field follows and the analytic sphere
         // and the reference mesh's smooth normals do not, sag inside the sphere by a few
-        // hundredths of a voxel. At 7 subdivisions they sagged a fifth of a voxel, which was
+        // thousandths of a voxel. At 7 subdivisions they sagged a tenth of a voxel, which was
         // most of what the raymarcher's tests measured.
         .ico(40)
         .unwrap()

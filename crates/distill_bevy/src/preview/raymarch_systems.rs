@@ -42,7 +42,7 @@ pub(super) fn spawn_raymarch_render_targets(
         // Shown beside the source mesh for comparison, as a child so it moves, turns and
         // scales with the mesh and goes when it does. A grid's width away along +Z, so the
         // two never overlap. The matrices are set again once the transform propagates.
-        let transform = Transform::from_translation(Vec3::Z * sdf.grid.side() * BESIDE);
+        let transform = Transform::from_translation(Vec3::Z * sdf.grid.extent().z * BESIDE);
         let world_from_local = transform.to_matrix();
 
         commands.spawn((

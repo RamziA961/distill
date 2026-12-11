@@ -219,12 +219,11 @@ fn status(
             bounds: Bounds::new(min.to_array(), max.to_array()),
             grid: sdf.map(|sdf| {
                 let grid = &sdf.grid;
-                let min = Vec3::from(grid.min.to_array());
-                let side = grid.voxel_size * grid.resolution as f32;
+                let bounds = grid.bounds();
                 Grid {
-                    min: min.to_array(),
-                    max: (min + Vec3::splat(side)).to_array(),
-                    resolution: grid.resolution,
+                    min: bounds.min.to_array(),
+                    max: bounds.max.to_array(),
+                    resolution: grid.resolution.to_array(),
                     voxel_size: grid.voxel_size,
                 }
             }),

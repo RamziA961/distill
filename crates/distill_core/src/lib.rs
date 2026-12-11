@@ -14,6 +14,6 @@ pub mod surface_nets;
 pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuDipole, GpuTriangle, WINDING_FAR_FIELD};
 pub use field::{Field, Hit};
 pub use geometry::{Aabb, Triangle};
-pub use grid::{GridError, SdfGrid};
+pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
 pub use mesh::TriangleMesh;
 pub use surface_nets::surface_nets;

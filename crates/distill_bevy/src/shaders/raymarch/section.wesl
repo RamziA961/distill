@@ -1,7 +1,7 @@
 // The section as the raymarcher sees it: a half-space that is cut away, which shortens the
 // part of each ray that is marched. The plane itself is drawn by its own entity.
 
-import distill_bevy::raymarch::field::{grid, grid_side};
+import distill_bevy::raymarch::field::{grid, grid_extent};
 
 // A plane facing `direction`, `position` of the way across the grid along it, from where
 // it first touches the grid to where it last does. The side `direction` points to is cut
@@ -31,9 +31,9 @@ fn clip_to_section(origin: vec3<f32>, dir: vec3<f32>, t_start: f32, t_end: f32) 
     }
     // How far past the plane, towards the side cut away, the ray is at its origin, and how
     // fast that changes along it.
-    let side = grid_side();
-    let centre = grid.min + vec3<f32>(0.5 * side);
-    let extent = side * dot(abs(section.direction), vec3<f32>(1.0));
+    let size = grid_extent();
+    let centre = grid.min + 0.5 * size;
+    let extent = dot(abs(section.direction), size);
     let point = centre + section.direction * (section.position - 0.5) * extent;
     let normal = select(section.direction, -section.direction, section.flipped != 0u);
     let past_origin = dot(normal, origin - point);

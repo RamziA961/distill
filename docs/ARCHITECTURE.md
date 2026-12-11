@@ -112,9 +112,11 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **BVH**: voxelizing first builds a BVH over the mesh's triangles. `distill_core`'s
   `Bvh::build` splits at the median of the longest axis and keeps
   a dipole per node, for winding numbers. Meshes it cannot use are logged and skipped.
-- **Grid**: `SdfGrid::fit` puts a cube of cubic voxels around the mesh, at the
-  `VoxelResolution` resource's resolution (256 by default), leaving 10% of the mesh's size
-  and 4 voxels on each side for steps that grow it. The grid, scripts and exports work in
+- **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
+  of the `VoxelResolution` resource's resolution (256 by default) and at most 2,048 along
+  any axis, leaving 10% of the mesh's longest side and 4 voxels on every side for steps
+  that grow it. Each axis has its own count of voxels, so a long or flat mesh gets smaller
+  voxels than in a cube around its longest side. The grid, scripts and exports work in
   the mesh's own units.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
@@ -524,3 +526,4 @@ tested on CPU in CI.
 | 2026-12-11 | Added `distill measure`, which asks with flags what `distill/measure` answers, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature, and each ray crossing gives the surface's normal. |
 | 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid, red where the grid's edge is inside. |
 | 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |
+| 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, with as many voxels as before, so long and flat models get smaller voxels: 1.5 times smaller on the cow. |

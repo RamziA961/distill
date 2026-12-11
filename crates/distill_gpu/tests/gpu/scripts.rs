@@ -37,8 +37,8 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Option<Vec<f32>> {
         bytemuck::cast_slice(&input),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(n * 4),
-            rows_per_image: Some(n),
+            bytes_per_row: Some(n.x * 4),
+            rows_per_image: Some(n.y),
         },
         textures[0].size(),
     );
@@ -147,9 +147,9 @@ fn sample_sdf_interpolates_between_voxels() {
     let input: Vec<f32> = voxels(&grid)
         .map(|v| sphere(grid.voxel_center(v)))
         .collect();
-    let last = grid.resolution as i32 - 1;
+    let last = grid.resolution.as_ivec3() - 1;
     let at = |x: i32, y: i32, z: i32| {
-        let clamped = glam::IVec3::new(x, y, z).clamp(glam::IVec3::ZERO, glam::IVec3::splat(last));
+        let clamped = glam::IVec3::new(x, y, z).clamp(glam::IVec3::ZERO, last);
         input[grid.linear_index(clamped.as_uvec3())]
     };
     assert_field(&grid, &values, 1e-5, |_, p| {
@@ -200,7 +200,7 @@ fn sample_sdf_holds_the_edge_outside_the_grid() {
     ) else {
         return;
     };
-    let last = grid.resolution - 1;
+    let last = grid.resolution.x - 1;
     assert_field(&grid, &values, 1e-6, |voxel, _| {
         Some(sphere(
             grid.voxel_center(UVec3::new(last, voxel.y, voxel.z)),
@@ -340,7 +340,7 @@ fn the_ellipsoid_matches_its_formula() {
         let k1 = (p / (radii * radii)).length();
         (p.length() > grid.voxel_size / 2.0).then(|| k0 * (k0 - 1.0) / k1)
     });
-    let centre = values[grid.linear_index(UVec3::splat(grid.resolution / 2))];
+    let centre = values[grid.linear_index(grid.resolution / 2)];
     assert!(centre.is_finite() && centre < 0.0, "the centre: {centre}");
 }
 
@@ -444,7 +444,7 @@ fn the_model_can_be_moved_through_sample_sdf() {
     ) else {
         return;
     };
-    let reach = grid.side() / 2.0 - grid.voxel_size;
+    let reach = grid.extent().min_element() / 2.0 - grid.voxel_size;
     // Read between voxel centres, the sphere's field is interpolated.
     assert_field(&grid, &values, 0.01, |_, p| {
         (p.xz().length() < reach).then(|| sphere(p))
@@ -501,7 +501,7 @@ fn blur_averages_the_field_around_a_point() {
     let n = grid.resolution;
     let step = 2.0 * grid.voxel_size;
     assert_field(&grid, &values, 1e-5, |voxel, p| {
-        if voxel.min_element() < 2 || voxel.max_element() + 2 >= n {
+        if voxel.min_element() < 2 || (voxel + 2).cmpge(n).any() {
             return None;
         }
         let around = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
@@ -547,7 +547,7 @@ fn value_noise_is_continuous() {
     };
     let n = grid.resolution;
     let limit = 3.0 * 4.0 * grid.voxel_size;
-    for v in voxels(&grid).filter(|v| v.x + 1 < n) {
+    for v in voxels(&grid).filter(|v| v.x + 1 < n.x) {
         let next = UVec3::new(v.x + 1, v.y, v.z);
         let step = (values[grid.linear_index(v)] - values[grid.linear_index(next)]).abs();
         assert!(

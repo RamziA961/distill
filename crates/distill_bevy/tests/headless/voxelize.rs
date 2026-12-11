@@ -14,10 +14,7 @@ fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
     assert_eq!(values.len(), grid.voxel_count());
 
     let tolerance = grid.voxel_size;
-    let n = grid.resolution;
-    let voxels =
-        (0..n).flat_map(|z| (0..n).flat_map(move |y| (0..n).map(move |x| UVec3::new(x, y, z))));
-    for voxel in voxels {
+    for voxel in grid.indices() {
         let p = grid.voxel_center(voxel);
         let value = values[grid.linear_index(voxel)];
         let expected = p.distance(center) - radius;
@@ -86,7 +83,7 @@ fn a_mesh_is_voxelized_at_the_resolution_set() {
     update_until(&mut app, "the SDF", |world| is_computed(world, sphere));
     assert_eq!(
         app.world().get::<SdfData>(sphere).unwrap().grid.resolution,
-        64
+        UVec3::splat(64)
     );
     assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
 }

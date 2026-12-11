@@ -34,7 +34,7 @@ impl SectionPlane {
     /// +Z, turned to face the side cut away and stretched over the grid's widest cross
     /// section, the grid's diagonal across. Its shader draws only the part inside the grid.
     pub fn transform(&self, section: &SectionView) -> Transform {
-        let reach = self.grid.side() * 3.0_f32.sqrt();
+        let reach = self.grid.extent().length();
         Transform {
             translation: section.point(&self.grid),
             rotation: Quat::from_rotation_arc(Vec3::Z, section.cut_normal()),

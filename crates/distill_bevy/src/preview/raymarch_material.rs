@@ -151,25 +151,26 @@ impl SectionView {
 
     /// A point on the plane, in the grid's space: the nearest to the grid's centre.
     pub fn point(&self, grid: &SdfGrid) -> Vec3 {
-        let side = grid.side();
-        let centre = grid.min + Vec3::splat(side / 2.0);
+        let centre = grid.bounds().center();
         centre
-            + self.direction * (self.position.clamp(0.0, 1.0) - 0.5) * extent(self.direction, side)
+            + self.direction
+                * (self.position.clamp(0.0, 1.0) - 0.5)
+                * extent(self.direction, grid.extent())
     }
 
     /// The position that puts the plane through `point`, in the grid's space, as it faces
     /// now; clamped to the grid.
     pub fn position_through(&self, grid: &SdfGrid, point: Vec3) -> f32 {
-        let side = grid.side();
-        let centre = grid.min + Vec3::splat(side / 2.0);
-        (0.5 + (point - centre).dot(self.direction) / extent(self.direction, side)).clamp(0.0, 1.0)
+        let centre = grid.bounds().center();
+        let across = extent(self.direction, grid.extent());
+        (0.5 + (point - centre).dot(self.direction) / across).clamp(0.0, 1.0)
     }
 }
 
-/// How far a plane facing the unit vector `direction` travels across a grid of side `side`,
+/// How far a plane facing the unit vector `direction` travels across a grid of size `size`,
 /// from first touching it to last.
-fn extent(direction: Vec3, side: f32) -> f32 {
-    side * direction.abs().element_sum()
+fn extent(direction: Vec3, size: Vec3) -> f32 {
+    direction.abs().dot(size)
 }
 
 impl SectionAxis {
@@ -254,7 +255,7 @@ mod tests {
         SdfGrid {
             min: Vec3::new(-1.0, -2.0, -3.0),
             voxel_size: 0.5,
-            resolution: 8,
+            resolution: UVec3::new(8, 6, 10),
         }
     }
 
@@ -271,10 +272,13 @@ mod tests {
     fn along_an_axis_the_position_runs_from_the_low_side_to_the_high() {
         let grid = grid();
         assert_eq!(facing(Vec3::Y, 0.0).point(&grid).y, grid.min.y);
-        assert_eq!(facing(Vec3::Y, 0.25).point(&grid).y, grid.min.y + 1.0);
+        assert_eq!(
+            facing(Vec3::Y, 0.25).point(&grid).y,
+            grid.min.y + 0.25 * grid.extent().y
+        );
         assert_eq!(
             facing(Vec3::Y, 1.0).point(&grid).y,
-            grid.min.y + grid.side()
+            grid.min.y + grid.extent().y
         );
     }
 
@@ -285,7 +289,7 @@ mod tests {
         // At 0 the plane touches the grid's lowest corner, at 1 its highest.
         let low = facing(direction, 0.0).point(&grid);
         let high = facing(direction, 1.0).point(&grid);
-        let far = grid.min + Vec3::splat(grid.side());
+        let far = grid.bounds().max;
         assert!((low - grid.min).dot(direction).abs() < 1e-5);
         assert!((high - far).dot(direction).abs() < 1e-5);
     }

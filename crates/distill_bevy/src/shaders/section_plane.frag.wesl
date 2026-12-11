@@ -4,7 +4,7 @@
 // inside the solid, where the raymarcher draws nothing, and partly see-through outside, so
 // the kept model shows behind it. The field is bound and sampled as the raymarcher does.
 
-import distill_bevy::raymarch::field::{grid, grid_side, sdf};
+import distill_bevy::raymarch::field::{grid, grid_extent, sdf};
 import bevy_pbr::render::forward_io::VertexOutput;
 
 // Maps world space to the grid's space.
@@ -25,7 +25,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = (local_from_world * in.world_position).xyz;
     // The plane is made big enough to cross the grid however it is tilted; only the part
     // inside the grid is drawn.
-    if (any(p < grid.min) || any(p > grid.min + vec3<f32>(grid_side()))) {
+    if (any(p < grid.min) || any(p > grid.min + grid_extent())) {
         discard;
     }
     let d = sdf(p);
@@ -34,7 +34,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let pixel = max(fwidth(d), 1e-6);
 
     let inside = d < 0.0;
-    let fade = 1.0 - 0.7 * clamp(abs(d) / (0.25 * grid_side()), 0.0, 1.0);
+    let size = grid_extent();
+    let fade = 1.0 - 0.7 * clamp(abs(d) / (0.25 * max(size.x, max(size.y, size.z))), 0.0, 1.0);
     var color = select(OUTSIDE_COLOR, INSIDE_COLOR, inside) * fade;
 
     let spacing = SECTION_CONTOUR_VOXELS * grid.voxel_size;

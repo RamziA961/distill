@@ -172,7 +172,7 @@ fn queue_voxelization(
 
         info!(
             triangles = bvh.triangles().len(),
-            resolution = grid.resolution,
+            resolution = %grid.resolution,
             "Voxelizing entity {entity:?}."
         );
         commands.entity(entity).insert((

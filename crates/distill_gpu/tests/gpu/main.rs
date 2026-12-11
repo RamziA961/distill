@@ -33,6 +33,5 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
 
 /// Every voxel of `grid`, in [`SdfGrid::linear_index`] order.
 fn voxels(grid: &SdfGrid) -> impl Iterator<Item = UVec3> + '_ {
-    let n = grid.resolution;
-    (0..n).flat_map(move |z| (0..n).flat_map(move |y| (0..n).map(move |x| UVec3::new(x, y, z))))
+    grid.indices()
 }

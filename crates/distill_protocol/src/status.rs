@@ -69,15 +69,15 @@ impl Bounds {
     }
 }
 
-/// A cube of cubic voxels around the mesh, with room on each side for steps that grow it.
+/// A box of cubic voxels around the mesh, with room on each side for steps that grow it.
 /// Details finer than a voxel are lost, and a wall thinner than about two voxels may break
 /// up.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Grid {
     pub min: [f32; 3],
     pub max: [f32; 3],
-    /// Voxels along each side.
-    pub resolution: u32,
+    /// Voxels along each axis.
+    pub resolution: [u32; 3],
     /// A voxel's side.
     pub voxel_size: f32,
 }

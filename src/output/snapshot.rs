@@ -61,21 +61,26 @@ pub fn export_slices(
     Ok(Outcome::Slices { dir, count })
 }
 
-fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
+/// Where voxel `(x, y, z)` of a grid of `n` voxels is stored, as `SdfGrid::linear_index`.
+fn voxel_index(n: UVec3, x: u32, y: u32, z: u32) -> usize {
+    x as usize + (y as usize + z as usize * n.y as usize) * n.x as usize
+}
+
+fn signed_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     // Find min/max for normalization
     let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
     let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let abs_max = min_val.abs().max(max_val.abs());
     info!(min = min_val, max = max_val, abs_max = abs_max);
 
-    let mut slices = Vec::with_capacity(n as usize);
+    let mut slices = Vec::with_capacity(n.y as usize);
 
-    for y in 0..n {
-        let mut img = RgbImage::new(n, n);
+    for y in 0..n.y {
+        let mut img = RgbImage::new(n.z, n.x);
 
-        for z in 0..n {
-            for x in 0..n {
-                let index = (x + y * n + z * n * n) as usize;
+        for z in 0..n.z {
+            for x in 0..n.x {
+                let index = voxel_index(n, x, y, z);
                 let value = voxels[index];
 
                 // Normalize value to [-1.0, 1.0]
@@ -91,7 +96,7 @@ fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
                 };
 
                 let img_x = z;
-                let img_y = n - x - 1;
+                let img_y = n.x - x - 1;
                 img.put_pixel(img_x, img_y, Rgb([r, g, b]));
             }
         }
@@ -101,7 +106,7 @@ fn signed_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
     SliceStack(slices)
 }
 
-fn absolute_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
+fn absolute_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     let unsigned_voxels = voxels.iter().map(|f| f.abs()).collect::<Vec<_>>();
 
     // Find min/max for normalization
@@ -115,14 +120,14 @@ fn absolute_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
         .fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
-    let mut slices = Vec::with_capacity(n as usize);
+    let mut slices = Vec::with_capacity(n.y as usize);
 
-    for y in 0..n {
-        let mut img = GrayImage::new(n, n);
+    for y in 0..n.y {
+        let mut img = GrayImage::new(n.z, n.x);
 
-        for z in 0..n {
-            for x in 0..n {
-                let index = (x + y * n + z * n * n) as usize;
+        for z in 0..n.z {
+            for x in 0..n.x {
+                let index = voxel_index(n, x, y, z);
                 let value = unsigned_voxels[index];
 
                 // Normalize to 0..255
@@ -130,7 +135,7 @@ fn absolute_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
                 let pixel_value = (normalized * 255.0) as u8;
 
                 let img_x = z;
-                let img_y = n - x - 1;
+                let img_y = n.x - x - 1;
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
@@ -140,20 +145,20 @@ fn absolute_distance_visualization(voxels: &[f32], n: u32) -> SliceStack {
     SliceStack(slices)
 }
 
-fn occupancy_visualization(voxels: &[f32], n: u32) -> SliceStack {
+fn occupancy_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     // Find min/max for normalization
     let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
     let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
-    let mut slices = Vec::with_capacity(n as usize);
+    let mut slices = Vec::with_capacity(n.y as usize);
 
-    for y in 0..n {
-        let mut img = GrayImage::new(n, n);
+    for y in 0..n.y {
+        let mut img = GrayImage::new(n.z, n.x);
 
-        for z in 0..n {
-            for x in 0..n {
-                let index = (x + y * n + z * n * n) as usize;
+        for z in 0..n.z {
+            for x in 0..n.x {
+                let index = voxel_index(n, x, y, z);
                 let value = voxels[index];
 
                 // Normalize to 0..255
@@ -161,7 +166,7 @@ fn occupancy_visualization(voxels: &[f32], n: u32) -> SliceStack {
                 let pixel_value = (normalized * 255.0) as u8;
 
                 let img_x = z;
-                let img_y = n - x - 1;
+                let img_y = n.x - x - 1;
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
@@ -171,15 +176,15 @@ fn occupancy_visualization(voxels: &[f32], n: u32) -> SliceStack {
     SliceStack(slices)
 }
 
-fn max_surface_projection(voxels: &[f32], n: u32) -> SliceStack {
-    let mut img = GrayImage::new(n, n);
+fn max_surface_projection(voxels: &[f32], n: UVec3) -> SliceStack {
+    let mut img = GrayImage::new(n.z, n.x);
 
-    for z in 0..n {
-        for x in 0..n {
+    for z in 0..n.z {
+        for x in 0..n.x {
             let mut max_density = 0.0f32;
 
-            for y in 0..n {
-                let index = (x + y * n + z * n * n) as usize;
+            for y in 0..n.y {
+                let index = voxel_index(n, x, y, z);
                 let d = voxels[index].abs();
 
                 // surface-enhanced density
@@ -191,7 +196,7 @@ fn max_surface_projection(voxels: &[f32], n: u32) -> SliceStack {
             let pixel_value = ((max_density / (max_density + 10.0)) * 255.0) as u8;
 
             let img_x = z;
-            let img_y = n - 1 - x;
+            let img_y = n.x - 1 - x;
 
             img.put_pixel(img_x, img_y, Luma([pixel_value]));
         }

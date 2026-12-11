@@ -424,8 +424,8 @@ impl ScriptStep {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        let groups = grid.resolution.div_ceil(WORKGROUP_SIZE);
-        pass.dispatch_workgroups(groups, groups, groups);
+        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
+        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
     }
 }
 

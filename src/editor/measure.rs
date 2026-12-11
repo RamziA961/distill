@@ -604,20 +604,16 @@ mod tests {
         let grid = SdfGrid {
             min: Vec3::splat(-2.0),
             voxel_size: 0.0625,
-            resolution: 64,
+            resolution: UVec3::splat(64),
         };
-        let mut values = vec![0.0; grid.voxel_count()];
-        for z in 0..64 {
-            for y in 0..64 {
-                for x in 0..64 {
-                    let index = UVec3::new(x, y, z);
-                    let r = grid.voxel_center(index).length();
-                    let solid = r - outer;
-                    values[grid.linear_index(index)] =
-                        inner.map_or(solid, |inner| solid.max(inner - r));
-                }
-            }
-        }
+        let values = grid
+            .indices()
+            .map(|index| {
+                let r = grid.voxel_center(index).length();
+                let solid = r - outer;
+                inner.map_or(solid, |inner| solid.max(inner - r))
+            })
+            .collect();
         (grid, values)
     }
 

@@ -6,7 +6,7 @@ use distill_core::SdfGrid;
 pub struct GpuSdfGrid {
     pub min: Vec3,
     pub voxel_size: f32,
-    pub resolution: u32,
+    pub resolution: UVec3,
 }
 
 impl From<SdfGrid> for GpuSdfGrid {
