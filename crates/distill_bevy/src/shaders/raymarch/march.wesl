@@ -119,25 +119,37 @@ struct Inside {
     t_first: f32,
 }
 
-// How much of the ray from `origin` to `t_end` lies inside the solid, to within about a
-// quarter of a voxel at each crossing. The field cannot change sign closer to a point than
-// its value there, so each step goes most of it, inside or out, and at least a quarter of
-// a voxel.
+// How much of the ray from `origin` to `t_end` lies inside the solid. The field cannot
+// change sign closer to a point than its value there, so each step goes most of it, inside
+// or out, and at least a quarter of a voxel. A step whose ends differ in sign is split
+// where the field between them, taken as linear, crosses zero: over a step so short it
+// nearly is, so each crossing is placed far closer than the step.
 fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
     let min_step = grid.voxel_size * MIN_STEP_VOXELS;
     var inside = Inside(0.0, -1.0);
     var t = 0.0;
     var d = sdf(origin);
+    if (d < 0.0) {
+        inside.t_first = 0.0;
+    }
     for (var i = 0u; i < MAX_STEPS && t < t_end; i++) {
         let step = min(max(abs(d) * STEP_SCALE, min_step), t_end - t);
-        if (d < 0.0) {
+        let next = sdf(origin + dir * (t + step));
+        if (d < 0.0 && next < 0.0) {
             inside.length += step;
+        } else if (d < 0.0) {
+            // Out of the solid, where the field crosses zero.
+            inside.length += step * d / (d - next);
+        } else if (next < 0.0) {
+            // Into it.
+            let enter = step * d / (d - next);
+            inside.length += step - enter;
             if (inside.t_first < 0.0) {
-                inside.t_first = t;
+                inside.t_first = t + enter;
             }
         }
         t += step;
-        d = sdf(origin + dir * t);
+        d = next;
     }
     return inside;
 }
