@@ -18,9 +18,9 @@ use super::{
     spawn_sphere, update_until,
 };
 use distill_bevy::{
-    BvhTargetMarker, PipelineStep, PreviewView, RaymarchMaterial, RaymarchRenderTarget,
-    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
-    SdfData, SdfPipeline, VoxelizeTargetMarker,
+    BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
+    RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
+    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -213,6 +213,14 @@ fn render(setup: &Setup) -> Rendered {
         target.is_some()
     });
     let (target, raymarch_material) = target.unwrap();
+    // A step can grow the grid after its first run, which moves the preview.
+    if setup.script.is_some() {
+        update_until(&mut app, "the pipeline to settle", |world| {
+            world
+                .get::<PipelineStatus>(sphere)
+                .is_some_and(PipelineStatus::is_settled)
+        });
+    }
     let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let world = app.world_mut();
 
@@ -480,7 +488,7 @@ fn draws_a_thin_slab_at_a_grazing_angle() {
         return;
     }
     // About 1° above the slab's plane.
-    assert_slab_drawn(0.0125, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
+    assert_slab_drawn(0.008, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
 }
 
 /// Draws a slab `2 * half_y` thick, which must be `thickness` voxels, seen from

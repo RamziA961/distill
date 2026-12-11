@@ -4,6 +4,8 @@
 // offset is uneven.
 
 override amount: f32 = 0.05;
+// How far the surface moves out, so the grid leaves room for it.
+override reach: f32 = amount;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     return d - amount;

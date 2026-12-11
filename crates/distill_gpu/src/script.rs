@@ -24,6 +24,11 @@ use wgpu::util::DeviceExt;
 /// The function every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
+/// The parameter a script declares to say how far, in model units, it can move the surface
+/// outward: `override reach: f32 = amount;`. The grid leaves that much room around the
+/// mesh for it.
+pub const REACH_PARAMETER: &str = "reach";
+
 /// Must match `@workgroup_size` in [`HOST_ENTRY`].
 const WORKGROUP_SIZE: u32 = 4;
 
@@ -65,6 +70,11 @@ pub enum ScriptError {
     ParameterId(String),
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
     UnsupportedParameter { name: String, ty: String },
+    #[error(
+        "`override {REACH_PARAMETER}` must be an f32 worked out from numbers and the script's \
+         other parameters, with + - * /, abs, min, max and clamp"
+    )]
+    Reach,
     /// The GPU refused the step. Checks before it should have caught any mistake in the
     /// script or its values, so this is a bug in distill or the driver.
     #[error("the GPU refused the script: {0}")]
@@ -150,7 +160,43 @@ impl Script {
 
         let module = shaders::compile_source(&format!("{source}{HOST_ENTRY}"))?;
         let parameters = parameters(&module)?;
-        Ok(Self { module, parameters })
+        let script = Self { module, parameters };
+        // Worked out from the defaults, with a value of 0 for parameters that have none,
+        // to refuse a reach that cannot be worked out on the CPU.
+        if script.reach(&[]).is_some_and(|reach| reach.is_err()) {
+            return Err(ScriptError::Reach);
+        }
+        Ok(script)
+    }
+
+    /// How far, in model units, the script says it can move the surface outward with
+    /// `values` for its parameters, from its [`REACH_PARAMETER`]: `None` if it declares
+    /// none. A reach below zero, or not a number, is zero.
+    pub fn reach(&self, values: &[(&str, f64)]) -> Option<Result<f64, ScriptError>> {
+        let (_, reach) = self
+            .module
+            .overrides
+            .iter()
+            .find(|(_, o)| o.name.as_deref() == Some(REACH_PARAMETER))?;
+        let is_f32 = matches!(
+            self.module.types[reach.ty].inner,
+            TypeInner::Scalar(naga::Scalar::F32)
+        );
+        let given = values
+            .iter()
+            .find(|(name, _)| *name == REACH_PARAMETER)
+            .map(|&(_, value)| value);
+        let value = match (is_f32, given, reach.init) {
+            (false, _, _) => None,
+            (true, Some(value), _) => Some(value),
+            (true, None, Some(init)) => evaluate(&self.module, init, values),
+            (true, None, None) => Some(0.0),
+        };
+        Some(
+            value
+                .map(|reach| if reach > 0.0 { reach } else { 0.0 })
+                .ok_or(ScriptError::Reach),
+        )
     }
 
     pub fn parameters(&self) -> &[Parameter] {
@@ -287,6 +333,65 @@ fn parameters(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
             })
         })
         .collect()
+}
+
+/// The value of `expression`, an override's initializer, with `values` for the script's
+/// parameters and their defaults otherwise; a parameter with neither is 0. `None` if it
+/// uses anything but numbers, parameters, arithmetic, `abs`, `min`, `max` and `clamp`.
+fn evaluate(
+    module: &Module,
+    expression: naga::Handle<Expression>,
+    values: &[(&str, f64)],
+) -> Option<f64> {
+    use naga::{BinaryOperator as B, MathFunction as M, UnaryOperator as U};
+    let eval = |expression| evaluate(module, expression, values);
+    Some(match module.global_expressions[expression] {
+        Expression::Literal(literal) => literal_value(literal)?,
+        Expression::ZeroValue(_) => 0.0,
+        Expression::Constant(constant) => eval(module.constants[constant].init)?,
+        Expression::Override(handle) => {
+            let o = &module.overrides[handle];
+            let given = values
+                .iter()
+                .find(|(name, _)| o.name.as_deref() == Some(*name))
+                .map(|&(_, value)| value);
+            match (given, o.init) {
+                (Some(value), _) => value,
+                (None, Some(init)) => eval(init)?,
+                (None, None) => 0.0,
+            }
+        }
+        Expression::As { expr, .. } => eval(expr)?,
+        Expression::Unary {
+            op: U::Negate,
+            expr,
+        } => -eval(expr)?,
+        Expression::Binary { op, left, right } => {
+            let (left, right) = (eval(left)?, eval(right)?);
+            match op {
+                B::Add => left + right,
+                B::Subtract => left - right,
+                B::Multiply => left * right,
+                B::Divide => left / right,
+                _ => return None,
+            }
+        }
+        Expression::Math {
+            fun,
+            arg,
+            arg1,
+            arg2,
+            ..
+        } => match (fun, arg1, arg2) {
+            (M::Abs, None, None) => eval(arg)?.abs(),
+            (M::Min, Some(b), None) => eval(arg)?.min(eval(b)?),
+            (M::Max, Some(b), None) => eval(arg)?.max(eval(b)?),
+            // As WGSL's clamp, which takes `high` should `low` be above it.
+            (M::Clamp, Some(low), Some(high)) => eval(arg)?.max(eval(low)?).min(eval(high)?),
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 fn literal_value(literal: Literal) -> Option<f64> {
@@ -550,6 +655,48 @@ mod tests {
                 (Bool, Some(1.0))
             ]
         );
+    }
+
+    #[test]
+    fn reach_is_worked_out_from_the_values() {
+        let script = compile(
+            "override amount: f32 = 0.25;
+             override reach: f32 = max(abs(amount) * 2.0 - 0.1, 0.0);
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let reach = |values: &[(&str, f64)]| script.reach(values).unwrap().unwrap();
+        assert!((reach(&[]) - 0.4).abs() < 1e-6);
+        assert!((reach(&[("amount", -1.0)]) - 1.9).abs() < 1e-6);
+        // Shrinking reaches nowhere.
+        assert_eq!(reach(&[("amount", 0.01)]), 0.0);
+        // A value for the reach itself overrides it.
+        assert_eq!(reach(&[("reach", 3.0)]), 3.0);
+        // The reach is a parameter like any other.
+        assert!(script.parameters().iter().any(|p| p.name == "reach"));
+    }
+
+    #[test]
+    fn a_script_without_a_reach_has_none() {
+        let script = compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(script.reach(&[]).is_none());
+    }
+
+    #[test]
+    fn a_reach_the_cpu_cannot_work_out_is_refused() {
+        for reach in [
+            "override reach: f32 = sin(amount);",
+            "override reach: u32 = 1u;",
+        ] {
+            let error = compile(&format!(
+                "override amount: f32 = 0.25;
+                 {reach}
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return d - amount; }}"
+            ))
+            .unwrap_err();
+            assert!(matches!(error, ScriptError::Reach), "{reach}: {error}");
+        }
     }
 
     #[test]

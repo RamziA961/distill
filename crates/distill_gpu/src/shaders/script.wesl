@@ -30,6 +30,17 @@
 // matters: the base is cut before hollowing so the cut face gets a wall, a closed floor;
 // hollowed first, the base is left open.
 //
+// A step that moves the surface outward says how far, in model units, with an override
+// named `reach`, worked out from its other parameters with + - * /, abs, min, max and
+// clamp, so the grid leaves that much room around the mesh:
+//
+//     override amount: f32 = 0.05;
+//     override reach: f32 = amount;
+//
+// Shrinking, cutting and hollowing reach nowhere and need none. A result that still comes
+// near the grid's edge, as one turned or moved can, gets more room after it runs, at the
+// cost of running again on a grid with larger voxels.
+//
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.
 // Displacing the surface, by noise or waves, makes the field steeper, and functions that

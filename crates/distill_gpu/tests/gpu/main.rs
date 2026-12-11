@@ -3,6 +3,7 @@
 //! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
 //! has no GPU, so they run only locally.
 
+mod faces;
 mod readback;
 mod scripts;
 mod voxelize;

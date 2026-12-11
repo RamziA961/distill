@@ -59,6 +59,7 @@ pub const LIBRARY: [ShaderFile; 7] = [
 ];
 
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
+pub(crate) const FACES: ShaderFile = shader_file!("faces");
 
 mod location;
 mod reference;
@@ -168,7 +169,7 @@ fn compile_module(
     extra: Option<(ModulePath, &str)>,
 ) -> Result<naga::Module, ShaderError> {
     let mut resolver = VirtualResolver::new();
-    for file in LIBRARY.iter().chain([&VOXELIZE]) {
+    for file in LIBRARY.iter().chain([&VOXELIZE, &FACES]) {
         resolver.add_module(file.module_path(), file.source.into());
     }
     if let Some((path, source)) = extra {

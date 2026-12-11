@@ -20,8 +20,9 @@ This guide is the judgement around them.
      distance you choose depends on it.
    - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
      slot or detail you plan against it.
-   - the grid's box against the bounds: the margin between them is all the room the model
-     has to grow or move into.
+   - the grid's `room` on each side of the bounds: as far as the enabled steps say they
+     reach, plus `grown`, room added where a result came close to the grid's edge. More
+     room means larger voxels.
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,
    side, top: `pitch` near -1.5 looks straight down) to learn where its features are. The
    mesh has no labels: "the back", "the ears", "the base" are found by relating renders to
@@ -134,7 +135,12 @@ and parsing it costs far more than a call.
   finer, say the grid cannot hold it.
 - Smooth unions and differences take a blend width `k` in model units; a few percent of
   the smaller part's size reads as a fillet, much more melts the parts together.
-- Growing the model or moving it past the grid's margin clips it at the grid's edge.
+- A step that moves the surface outward (an offset, a shell grown outward, a shape added
+  beyond the model) or turns or moves the model declares how far with
+  `override reach: f32`, worked out from its parameters: `override reach: f32 = amount;`.
+  The grid then leaves that room. Without it, the grid grows only after a run finds the
+  result at its edge, and runs again; `status` shows that as `grown`, and as `cut` where
+  even the most room is not enough.
 
 ## When something looks wrong
 

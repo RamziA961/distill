@@ -142,22 +142,33 @@ pub(super) fn update_section_planes(
     }
 }
 
-/// Keeps each plane showing the field its preview draws.
+/// Keeps each plane showing the field its preview draws, over the grid it is on.
 pub(super) fn update_section_plane_textures(
     mut materials: ResMut<Assets<SectionPlaneMaterial>>,
-    planes: Query<(&SectionPlane, &MeshMaterial3d<SectionPlaneMaterial>)>,
+    mut planes: Query<(
+        &mut SectionPlane,
+        &MeshMaterial3d<SectionPlaneMaterial>,
+        &mut Transform,
+    )>,
     sdfs: Query<&SdfData, Changed<SdfData>>,
+    section: Res<SectionView>,
 ) {
-    for (plane, handle) in planes.iter() {
+    for (mut plane, handle, mut transform) in planes.iter_mut() {
         let Ok(sdf) = sdfs.get(plane.source_entity) else {
             continue;
         };
+        let moved = plane.grid != sdf.grid;
         if materials
             .get(handle)
-            .is_some_and(|material| material.sdf_texture != sdf.preview)
+            .is_some_and(|material| material.sdf_texture != sdf.preview || moved)
             && let Some(mut material) = materials.get_mut(handle)
         {
             material.sdf_texture = sdf.preview.clone();
+            material.grid = GpuSdfGrid::from(sdf.grid);
+        }
+        if moved {
+            plane.grid = sdf.grid;
+            *transform = plane.transform(&section);
         }
     }
 }

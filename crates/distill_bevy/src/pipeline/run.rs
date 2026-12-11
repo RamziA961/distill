@@ -3,7 +3,9 @@
 //! Every step that runs writes its own image and keeps it, so a change reruns from the
 //! first step it touches: a step's key covers what it computes, and a step reruns when its
 //! key or any key before it changes. A step switched off, or one that cannot run, passes
-//! its input through without a pass of its own. The mesh is not voxelized again.
+//! its input through without a pass of its own. The mesh is voxelized again only when its
+//! grid changes, as the room its steps need does; every step then runs again. After each
+//! run, a check of the result's faces says whether the result reaches the grid's edge.
 
 use std::sync::Arc;
 
@@ -14,6 +16,7 @@ use bevy::{
     },
     prelude::*,
     render::{
+        RenderApp,
         render_asset::RenderAssets,
         render_resource::{Texture, TextureUsages},
         renderer::RenderDevice,
@@ -21,11 +24,11 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{Script, ScriptError, ScriptStep};
+use distill_gpu::{FaceCheck, FaceProbe, Script, ScriptError, ScriptStep};
 
 use super::{Pipeline, SdfPipeline};
 use crate::{
-    ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
+    GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{SdfData, sdf_image},
 };
@@ -91,7 +94,7 @@ impl PipelineStatus {
 
 /// Sets whether `status` is settled, marking it changed only if that changes, as it is
 /// asked every frame.
-fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
+pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
     if status.settled != settled {
         status.settled = settled;
     }
@@ -111,11 +114,29 @@ enum StepKey {
 }
 
 /// What an entity's pipeline should compute now.
-struct Wanted {
+pub(super) struct Wanted {
     /// Why the pipeline itself cannot run, if it cannot.
     error: Option<StepError>,
     /// Each step's key and plan.
     steps: Vec<(StepKey, StepPlan)>,
+}
+
+impl Wanted {
+    /// How far the steps that run say they reach, together, in model units: each reads
+    /// what the one before left, so their reaches add up.
+    pub(super) fn reach(&self) -> f64 {
+        self.steps
+            .iter()
+            .filter_map(|(_, plan)| match plan {
+                StepPlan::Pass(_) => None,
+                StepPlan::Run { script, values } => {
+                    let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+                    // A reach that cannot be worked out is refused when the script compiles.
+                    script.reach(&values)?.ok()
+                }
+            })
+            .sum()
+    }
 }
 
 /// What a step does, and why not if it passes its input through.
@@ -131,6 +152,8 @@ enum StepPlan {
 /// passes it through. Kept so later runs can start partway.
 #[derive(Component, Default)]
 struct StepOutputs {
+    /// The grid the images are for; a new grid needs new images.
+    grid: Option<SdfGrid>,
     /// Each running step's own image, by step; created when the step first runs.
     own: Vec<Option<Handle<Image>>>,
     /// The image holding each step's result after the last completed run, by step.
@@ -142,6 +165,9 @@ struct StepOutputs {
 struct PendingRun {
     keys: Vec<StepKey>,
     from: usize,
+    grid: SdfGrid,
+    /// Whether to check the result's faces: only for an entity whose grid makes room.
+    check_faces: bool,
     passes: Vec<Pass>,
     /// The image holding each step's result once this run is done, by step.
     results: Vec<Handle<Image>>,
@@ -166,43 +192,54 @@ struct Run;
 /// What the main world hears once a run is submitted.
 struct RunDone {
     keys: Vec<StepKey>,
+    /// The voxelized mesh the run started from, which tells runs on another grid apart.
+    started_from: AssetId<Image>,
     texture: Texture,
     /// The voxelized mesh's texture, and each step's result's, by step.
     source: Texture,
     steps: Vec<Texture>,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
+    /// The check of the result's faces, if one was asked for, to read back once submitted.
+    faces: Option<FaceProbe>,
 }
 
 struct RunJob {
     keys: Vec<StepKey>,
     passes: Vec<Pass>,
     grid: SdfGrid,
+    check_faces: bool,
     result: AssetId<Image>,
     source: AssetId<Image>,
     results: Vec<AssetId<Image>>,
 }
 
+/// The render world's check of a result's faces.
+#[derive(Resource)]
+struct GpuFaceCheck(FaceCheck);
+
 impl RenderJob for Run {
-    type Request = (Read<PendingRun>, Read<SdfData>);
+    type Request = Read<PendingRun>;
     type Filter = ();
-    /// A run asked for later replaces one not yet extracted.
-    type Key = Vec<StepKey>;
+    /// A run asked for later replaces one not yet extracted: other steps, or the same
+    /// steps on a new grid, which starts from a new voxelized mesh.
+    type Key = (Vec<StepKey>, AssetId<Image>);
     type Job = RunJob;
     type Done = RunDone;
-    type Param = SRes<RenderAssets<GpuImage>>;
+    type Param = (SRes<RenderAssets<GpuImage>>, Option<SRes<GpuFaceCheck>>);
 
     const LABEL: &'static str = "distill pipeline";
 
-    fn key((run, _): &(&PendingRun, &SdfData)) -> Vec<StepKey> {
-        run.keys.clone()
+    fn key(run: &&PendingRun) -> (Vec<StepKey>, AssetId<Image>) {
+        (run.keys.clone(), run.source.id())
     }
 
-    fn job((run, sdf): (&PendingRun, &SdfData)) -> RunJob {
+    fn job(run: &PendingRun) -> RunJob {
         RunJob {
             keys: run.keys.clone(),
             passes: run.passes.clone(),
-            grid: sdf.grid,
+            grid: run.grid,
+            check_faces: run.check_faces,
             result: run.result.id(),
             source: run.source.id(),
             results: run.results.iter().map(Handle::id).collect(),
@@ -211,7 +248,7 @@ impl RenderJob for Run {
 
     fn record(
         job: &RunJob,
-        images: &mut SystemParamItem<Self::Param>,
+        (images, face_check): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
@@ -250,8 +287,21 @@ impl RenderJob for Run {
                 }
             }
         }
+        let faces = face_check
+            .as_ref()
+            .filter(|_| job.check_faces)
+            .map(|check| {
+                check.0.record(
+                    device.wgpu_device(),
+                    encoder.get(),
+                    &job.grid,
+                    &result.texture_view,
+                )
+            });
         Some(RunDone {
             keys: job.keys.clone(),
+            started_from: job.source,
+            faces,
             texture: result.texture.clone(),
             source,
             steps,
@@ -274,11 +324,26 @@ impl Plugin for RunPlugin {
                 .after(VoxelizationSystems),
         );
     }
+
+    fn finish(&self, app: &mut App) {
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        let device = render_app.world().resource::<RenderDevice>();
+        match FaceCheck::new(device.wgpu_device()) {
+            Ok(check) => {
+                render_app.insert_resource(GpuFaceCheck(check));
+            }
+            Err(error) => {
+                error!("Cannot build the check of a result's faces; grids will not grow: {error}");
+            }
+        }
+    }
 }
 
 /// What an entity's pipeline should compute now, or `None` while the pipeline or a script
 /// is still loading.
-fn wanted_steps(
+pub(super) fn wanted_steps(
     pipeline: Option<&SdfPipeline>,
     pipelines: &Assets<Pipeline>,
     scripts: &Scripts,
@@ -405,6 +470,7 @@ type RunState<'a> = (
     &'a mut StepOutputs,
     Option<&'a SdfPipeline>,
     Option<&'a PendingRun>,
+    Option<&'a GridRoom>,
 );
 
 fn queue_runs(
@@ -416,10 +482,16 @@ fn queue_runs(
     mut images: ResMut<Assets<Image>>,
     mut query: Query<RunState>,
 ) {
-    for (entity, voxelized, mut status, mut outputs, pipeline, pending) in query.iter_mut() {
+    for (entity, voxelized, mut status, mut outputs, pipeline, pending, room) in query.iter_mut() {
         if !voxelized.is_voxelized() {
             settle(&mut status, false);
             continue;
+        }
+        // A new grid: every step runs again, into images of its size.
+        if outputs.grid != Some(voxelized.grid) {
+            outputs.grid = Some(voxelized.grid);
+            outputs.own.clear();
+            status.requested = None;
         }
         let Some(Wanted { error, steps }) =
             wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
@@ -435,14 +507,18 @@ fn queue_runs(
                 None => {
                     let compiled =
                         scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
-                    settle(&mut status, pending.is_none() && compiled);
+                    let room_settled = room.is_none_or(GridRoom::is_settled);
+                    settle(&mut status, pending.is_none() && compiled && room_settled);
                     continue;
                 }
             },
         };
         settle(&mut status, false);
-        // A run asked for but not yet done must still happen from where it started.
-        let from = pending.map_or(from, |pending| pending.from.min(from));
+        // A run asked for but not yet done must still happen from where it started, unless
+        // it was on a grid since replaced.
+        let from = pending
+            .filter(|pending| pending.grid == voxelized.grid)
+            .map_or(from, |pending| pending.from.min(from));
 
         let grid = voxelized.grid;
         outputs.own.resize(steps.len(), None);
@@ -480,6 +556,8 @@ fn queue_runs(
         commands.entity(entity).insert(PendingRun {
             keys,
             from,
+            grid,
+            check_faces: room.is_some(),
             passes,
             results,
             result: input,
@@ -488,36 +566,45 @@ fn queue_runs(
     }
 }
 
-fn receive_runs(
-    mut commands: Commands,
-    done: Res<JobsDone<Run>>,
-    mut query: Query<(
-        &mut SdfData,
-        &mut PipelineStatus,
-        &mut StepOutputs,
-        Option<&PendingRun>,
-    )>,
-) {
+/// What `receive_runs` reads and writes of each entity.
+type Received<'a> = (
+    &'a mut SdfData,
+    &'a mut PipelineStatus,
+    &'a mut StepOutputs,
+    Option<&'a PendingRun>,
+    Option<&'a mut GridRoom>,
+);
+
+fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
     for (
         entity,
         RunDone {
             keys,
+            started_from,
             texture,
             source,
             steps,
             errors,
+            faces,
         },
     ) in done.take()
     {
         // The entity may have been despawned meanwhile.
-        let Ok((mut sdf, mut status, mut outputs, pending)) = query.get_mut(entity) else {
+        let Ok((mut sdf, mut status, mut outputs, pending, room)) = query.get_mut(entity) else {
             continue;
         };
         // Only the run asked for last says what the SDF now is; an earlier one that
         // finished first is followed by it.
-        let Some(pending) = pending.filter(|pending| pending.keys == keys) else {
+        let Some(pending) =
+            pending.filter(|pending| pending.keys == keys && pending.source.id() == started_from)
+        else {
             continue;
         };
+        if let (Some(probe), Some(mut room)) = (faces, room) {
+            probe.start();
+            room.probe(probe, pending.grid);
+        }
+        sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
         sdf.texture = Some(texture);
         sdf.source_texture = Some(source);

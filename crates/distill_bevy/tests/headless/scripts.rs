@@ -1,19 +1,19 @@
-//! Scripts run as one-step pipelines on voxelized spheres, checked against the same sphere
-//! voxelized without one.
+//! Scripts run as one-step pipelines on voxelized spheres, checked against the voxelized
+//! sphere they started from.
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline};
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
-    is_offset, spheres, update, update_until,
+    is_offset, piped_sphere, update, update_until,
 };
 
-/// A sphere running `step` as its pipeline's only step, beside a plain one.
-fn one_step(app: &mut App, step: PipelineStep) -> (Entity, Entity, Handle<Pipeline>) {
+/// A sphere running `step` as its pipeline's only step.
+fn one_step(app: &mut App, step: PipelineStep) -> (Entity, Handle<Pipeline>) {
     let pipeline = add_pipeline(app, vec![step]);
-    let (plain, piped) = spheres(app, SdfPipeline::new(pipeline.clone()));
-    (plain, piped, pipeline)
+    let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
+    (piped, pipeline)
 }
 
 fn step_error(world: &World, entity: Entity) -> bool {
@@ -31,8 +31,8 @@ fn a_script_runs_on_the_voxelized_mesh() {
     }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script));
-    assert_offset(app.world(), plain, piped, 0.25);
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script));
+    assert_offset(app.world(), piped, 0.25);
 }
 
 #[test]
@@ -43,14 +43,14 @@ fn values_set_parameters_and_changing_them_reruns() {
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let step = PipelineStep::new(script).with_values([("amount", 0.5)]);
-    let (plain, piped, pipeline) = one_step(&mut app, step);
-    assert_offset(app.world(), plain, piped, 0.5);
+    let (piped, pipeline) = one_step(&mut app, step);
+    assert_offset(app.world(), piped, 0.5);
 
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amount".into(), 0.1)];
     });
     update_until(&mut app, "the new value to apply", |world| {
-        is_offset(world, plain, piped, 0.1)
+        is_offset(world, piped, 0.1)
     });
 }
 
@@ -62,13 +62,13 @@ fn bad_values_pass_the_input_through() {
     }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
-    let (plain, piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
+    let (piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
 
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amout".into(), 0.1)];
     });
     update_until(&mut app, "the bad value to be reported", |world| {
-        step_error(world, piped) && is_offset(world, plain, piped, 0.0)
+        step_error(world, piped) && is_offset(world, piped, 0.0)
     });
 }
 
@@ -80,7 +80,7 @@ fn editing_the_script_reruns_it() {
     }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
 
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
@@ -88,7 +88,7 @@ fn editing_the_script_reruns_it() {
         .unwrap()
         .text = OFFSET.replace("0.25", "0.5");
     update_until(&mut app, "the edited script to run", |world| {
-        is_offset(world, plain, piped, 0.5)
+        is_offset(world, piped, 0.5)
     });
 }
 
@@ -100,7 +100,7 @@ fn a_broken_edit_keeps_the_last_version() {
     }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
 
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
@@ -116,7 +116,7 @@ fn a_broken_edit_keeps_the_last_version() {
     for _ in 0..3 {
         update(&mut app);
     }
-    assert_offset(app.world(), plain, piped, 0.25);
+    assert_offset(app.world(), piped, 0.25);
 }
 
 /// A script that never compiled passes its input through, and says why.
@@ -130,9 +130,9 @@ fn a_script_that_never_compiles_passes_the_input_through() {
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d -; }",
     );
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script));
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script));
     assert!(step_error(app.world(), piped));
-    assert_offset(app.world(), plain, piped, 0.0);
+    assert_offset(app.world(), piped, 0.0);
 }
 
 /// A script removed while a step still names it gives way to the step's input, rather than
@@ -144,13 +144,13 @@ fn removing_the_script_asset_passes_the_input_through() {
     }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
 
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
         .remove(&script);
     update_until(&mut app, "the voxelized mesh to return", |world| {
-        step_error(world, piped) && is_offset(world, plain, piped, 0.0)
+        step_error(world, piped) && is_offset(world, piped, 0.0)
     });
 }
 
@@ -166,7 +166,7 @@ fn an_example_script_loads_from_its_file() {
         .world()
         .resource::<AssetServer>()
         .load("scripts/offset.distill.wesl");
-    let (plain, piped, _) = one_step(&mut app, PipelineStep::new(script));
+    let (piped, _) = one_step(&mut app, PipelineStep::new(script));
     // The example's default.
-    assert_offset(app.world(), plain, piped, 0.05);
+    assert_offset(app.world(), piped, 0.05);
 }

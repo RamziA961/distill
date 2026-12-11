@@ -19,8 +19,8 @@ pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
 pub use library::{Library, LibraryModule};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use status::{
-    Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Status,
-    StatusParams, StepStatus,
+    Bounds, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus, Sides,
+    Status, StatusParams, StepStatus,
 };
 pub use view::{
     Axis, CameraParams, CameraState, PreviewMode, RenderParams, Screenshot, ScreenshotParams,

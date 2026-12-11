@@ -114,10 +114,20 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   a dipole per node, for winding numbers. Meshes it cannot use are logged and skipped.
 - **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
   of the `VoxelResolution` resource's resolution (256 by default) and at most 2,048 along
-  any axis, leaving 10% of the mesh's longest side and 4 voxels on every side for steps
-  that grow it. Each axis has its own count of voxels, so a long or flat mesh gets smaller
-  voxels than in a cube around its longest side. The grid, scripts and exports work in
-  the mesh's own units.
+  any axis, leaving the `GridRoom` the steps need and 4 voxels more on every side. Each
+  axis has its own count of voxels, so a long or flat mesh gets smaller voxels than in a
+  cube around its longest side. The grid, scripts and exports work in the mesh's own
+  units.
+- **Room**: a script says how far it can move the surface outward with
+  `override reach: f32`, worked out on the CPU from its other parameters
+  (`Script::reach`). The room on every side is the enabled steps' reach added up, in steps
+  of a sixteenth of the mesh's longest side; it grows at once and shrinks only once it is
+  two steps more than needed, so a dragged value rarely voxelizes the mesh again. After
+  each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of
+  the grid; a side the result comes within two voxels of gets a quarter of the longest
+  side more, up to twice the longest side, past which the face is reported as cut. That
+  catches steps that turn or move the model without saying how far. A new room voxelizes
+  the mesh again on a new grid, and every step reruns.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
@@ -178,17 +188,20 @@ flowchart LR
   same way.
 - **Runs**: `queue_runs` works out where a run starts, and the `Run` render job records one
   pass per step from there. Each step has a key (script, compiled revision, values); a
-  change reruns from the first step whose key differs, in one command encoder, never
-  voxelizing again. Every step that runs writes its own texture and keeps it. A step
+  change reruns from the first step whose key differs, in one command encoder, voxelizing
+  again only if the room changed. Every step that runs writes its own texture and keeps it. A step
   switched off, or one that cannot run (values its script refuses, a script that never
   compiled, failed to load or was removed), passes its input through, and its error is on
   the entity's `PipelineStatus`.
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands and the last run asked for done.
+  step's script compiled as it stands, the last run asked for done, and the check of its
+  result's faces back without asking for more room.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
-`crates/distill_gpu/src/script.rs` runs one step. The library is in
+`crates/distill_gpu/src/script.rs` runs one step. `crates/distill_bevy/src/voxelization/room.rs`
+works out the room, and `crates/distill_bevy/src/pipeline/room.rs` keeps it in step with the
+pipeline. The library is in
 `crates/distill_gpu/src/shaders/`, its references made by
 `crates/distill_gpu/src/shaders/reference.rs`.
 
@@ -527,3 +540,4 @@ tested on CPU in CI.
 | 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid, red where the grid's edge is inside. |
 | 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |
 | 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, with as many voxels as before, so long and flat models get smaller voxels: 1.5 times smaller on the cow. |
+| 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, in place of a fixed 10% of the mesh; a check of each result's faces gives more room to sides it comes close to, voxelizing again, so a step that turns the model no longer cuts it off. The status reports the room and any face the result is still cut off at. |

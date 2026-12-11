@@ -4,8 +4,10 @@
 use bevy::prelude::*;
 
 mod gpu_voxelize;
+mod room;
 
 pub use gpu_voxelize::VoxelizedSdf;
+pub use room::{GridRoom, Sides};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,
 /// into a [`VoxelizedSdf`] that [`crate::ScriptPlugin`] turns into the entity's
@@ -19,10 +21,11 @@ impl Plugin for VoxelizationPlugin {
     }
 }
 
-/// Voxels along each side of every mesh's grid. Changing it affects meshes voxelized
-/// afterwards.
+/// How many voxels every mesh's grid has: as many as a cube this many voxels a side, spent
+/// on the box around the mesh and the room its steps need. Changing it affects meshes
+/// voxelized afterwards.
 ///
-/// One size for every mesh until it is chosen per mesh, from its size and finest features.
+/// One budget for every mesh until it is chosen per mesh, from its size and finest features.
 /// The default is 256 rather than 128 so that thin parts, such as the example cow's ears,
 /// about a voxel thick at 128, hold their shape; a texture is then 64 MB.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]

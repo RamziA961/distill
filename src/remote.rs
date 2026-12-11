@@ -31,11 +31,11 @@ use bevy::{
     render::view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
 };
 use distill_bevy::{
-    Pipeline, PipelineStatus as RunStatus, ScriptSource, Scripts, SdfData, SdfPipeline,
+    GridRoom, Pipeline, PipelineStatus as RunStatus, ScriptSource, Scripts, SdfData, SdfPipeline,
 };
 use distill_protocol::{
     Bounds, COMMAND_FAILED, CameraParams, CameraState, CompileError, Grid, ModelStatus,
-    ObjectStatus, Parameter, PipelineStatus, REFUSED, Screenshot, ScreenshotParams, Status,
+    ObjectStatus, Parameter, PipelineStatus, REFUSED, Screenshot, ScreenshotParams, Sides, Status,
     StatusParams, StepStatus, method,
 };
 use serde::{Deserialize, Serialize};
@@ -189,6 +189,7 @@ type Model = (
     Option<&'static RunStatus>,
     Option<&'static Aabb>,
     Option<&'static SdfData>,
+    Option<&'static GridRoom>,
 );
 
 fn status(
@@ -211,7 +212,7 @@ fn status(
         redo: history.to_redo().map(|entry| entry.change.clone()),
     });
     let target = targets.iter().next();
-    let model = target.and_then(|(_, _, aabb, sdf)| {
+    let model = target.and_then(|(_, _, aabb, sdf, room)| {
         // The mesh's own bounds: its entity's transform only scales it for the view.
         let aabb = aabb?;
         let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
@@ -220,16 +221,29 @@ fn status(
             grid: sdf.map(|sdf| {
                 let grid = &sdf.grid;
                 let bounds = grid.bounds();
+                let sides = |sides: distill_bevy::Sides| Sides {
+                    low: sides.low.to_array(),
+                    high: sides.high.to_array(),
+                };
                 Grid {
                     min: bounds.min.to_array(),
                     max: bounds.max.to_array(),
                     resolution: grid.resolution.to_array(),
                     voxel_size: grid.voxel_size,
+                    room: sides(room.and_then(GridRoom::applied).unwrap_or_default()),
+                    grown: sides(room.map(GridRoom::grown).unwrap_or_default()),
+                    cut: room.map_or(Vec::new(), |room| {
+                        let names = ["-x", "+x", "-y", "+y", "-z", "+z"];
+                        (names.iter().zip(room.cut()))
+                            .filter(|(_, cut)| *cut)
+                            .map(|(name, _)| name.to_string())
+                            .collect()
+                    }),
                 }
             }),
         })
     });
-    let pipeline = target.map(|(target, run, _, _)| {
+    let pipeline = target.map(|(target, run, _, _, _)| {
         let steps = pipelines
             .get(&target.pipeline)
             .map_or(Vec::new(), |pipeline| {
