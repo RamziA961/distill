@@ -202,8 +202,9 @@ from its texture on the GPU; nothing is meshed to draw it.
   to the field's zero crossing, takes normals from a tricubic B-spline of the field, writes
   the surface's depth and lights it as a `StandardMaterial` extension. Its WESL modules
   are registered with Bevy as `distill_bevy::raymarch::...`: `field` (the texture and grid,
-  sampling and normals), `march`, `section` and `views`; `raymarcher.frag.wesl` only puts
-  them together. The shared `distill::` modules are registered the same way.
+  sampling and normals), `march`, `section`, `ray` (the fragment's ray and how a view
+  writes its colour and depth) and `views`, one function per view; `raymarcher.frag.wesl`
+  only finds each fragment's ray and calls the view's function. The shared `distill::` modules are registered the same way.
 - **Views**: the `PreviewView` resource draws the model shaded, as a step-count view,
   colouring every ray through the grid by its samples of the field, misses included, or as
   a thin-wall view. That one walks into the solid from each point it draws, along the
@@ -520,3 +521,4 @@ tested on CPU in CI.
 | 2026-12-11 | The headless run became a subcommand per job: `distill run FILE --export DIR` is now `distill export FILE DIR`, and every subcommand shares the file and `--timeout`. The `mise run headless` task is gone. |
 | 2026-12-11 | Added `distill measure`, which asks with flags what `distill/measure` answers, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature, and each ray crossing gives the surface's normal. |
 | 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid, red where the grid's edge is inside. |
+| 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |

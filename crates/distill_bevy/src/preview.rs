@@ -69,9 +69,10 @@ impl Plugin for PreviewPlugin {
 
 /// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
 /// name and source.
-const RAYMARCH_MODULES: [(&str, &str); 4] = [
+const RAYMARCH_MODULES: [(&str, &str); 5] = [
     ("field", include_str!("shaders/raymarch/field.wesl")),
     ("march", include_str!("shaders/raymarch/march.wesl")),
+    ("ray", include_str!("shaders/raymarch/ray.wesl")),
     ("section", include_str!("shaders/raymarch/section.wesl")),
     ("views", include_str!("shaders/raymarch/views.wesl")),
 ];
