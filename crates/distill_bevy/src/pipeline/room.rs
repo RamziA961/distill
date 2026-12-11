@@ -36,16 +36,22 @@ fn longest(BvhData(bvh): &BvhData) -> f32 {
 /// close to more room.
 fn read_face_checks(
     device: Option<Res<RenderDevice>>,
-    mut rooms: Query<(Entity, &mut GridRoom, &BvhData)>,
+    mut rooms: Query<(Entity, &mut GridRoom, &BvhData, Option<&VoxelizedSdf>)>,
 ) {
     let Some(device) = device else {
         return;
     };
-    for (entity, mut room, bvh) in rooms.iter_mut() {
+    for (entity, mut room, bvh, voxelized) in rooms.iter_mut() {
         let Some((probe, grid)) = room.pending_probe() else {
             continue;
         };
         let grid = *grid;
+        // A check of a grid since replaced says nothing of the room the new one needs;
+        // the new grid's run is checked in turn.
+        if voxelized.is_none_or(|voxelized| voxelized.grid != grid) {
+            room.drop_probe();
+            continue;
+        }
         match probe.poll(device.wgpu_device()) {
             None => {}
             Some(Ok(minimums)) => room.probed(minimums, &grid, longest(bvh)),

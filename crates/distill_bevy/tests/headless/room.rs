@@ -60,13 +60,13 @@ fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
     let minimums = face_minimums(world, sphere, &read_back(world, sphere));
     assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
 
-    // Reaching less, the room shrinks to a step more than it needs, voxels shrink with
-    // it, and the result is still the offset sphere.
+    // Reaching less, the room shrinks to what it needs, voxels shrink with it, and the
+    // result is still the offset sphere.
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amount".into(), 0.0)];
     });
     update_until(&mut app, "the room to shrink", |world| {
-        room(world, sphere).applied() == Some(Sides::splat(0.125))
+        room(world, sphere).applied() == Some(Sides::ZERO)
     });
     settle(&mut app, sphere, "the pipeline to settle again");
     let world = app.world();
@@ -164,4 +164,49 @@ fn room_a_passing_edit_grew_is_taken_back() {
     });
     settle(&mut app, sphere, "the sphere to settle");
     assert!(is_offset(app.world(), sphere, 0.0));
+}
+
+/// A reach changed every frame, as a dragged value does, changes the room while the mesh
+/// is being voxelized and its result checked. Once it settles, the result is still the
+/// voxelized mesh, not a texture left unfilled, and the room is what the last reach asks.
+#[test]
+fn a_room_changed_every_frame_settles_on_the_mesh() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "override reach: f32 = 0.0;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    for frame in 0..40 {
+        // Up and down by more than the band a room shrinks within.
+        let reach = [0.0, 0.6, 1.2, 0.3][frame % 4];
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps[0].values = vec![("reach".into(), reach)];
+        });
+        super::update(&mut app);
+    }
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps[0].values = vec![("reach".into(), 0.0)];
+    });
+    settle(&mut app, sphere, "the pipeline to settle");
+    let world = app.world();
+    assert!(is_offset(world, sphere, 0.0), "the result is not its input");
+    // The input itself is the sphere: a texture left unfilled would be its input too.
+    let grid = world.get::<SdfData>(sphere).unwrap().grid;
+    let values = read_back(world, sphere);
+    for v in grid.indices() {
+        let p = grid.voxel_center(v);
+        let value = values[grid.linear_index(v)];
+        assert!(
+            (value - (p.length() - 1.0)).abs() < grid.voxel_size,
+            "at {p}: {value}, not the sphere's {}",
+            p.length() - 1.0
+        );
+    }
+    assert_eq!(room(world, sphere).grown(), Sides::ZERO);
 }

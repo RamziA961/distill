@@ -3,8 +3,8 @@
 //! Steps say how far they reach, and the grid leaves that much room on every side. Where a
 //! result still comes within [`GROW_WITHIN_VOXELS`] of a face of the grid, as a step that
 //! turns or moves the model can without saying so, that side gets more room. Room comes in
-//! steps of [`ROOM_STEP`], and shrinks only once it is two steps more than is needed, so a
-//! value dragged back and forth rarely voxelizes the mesh again.
+//! steps of [`ROOM_STEP`], and shrinks to what is needed only once it is two steps more,
+//! so a value dragged back and forth rarely voxelizes the mesh again.
 
 use bevy::prelude::*;
 use distill_core::{Aabb, SdfGrid};
@@ -141,12 +141,10 @@ impl GridRoom {
             self.applied = Some(wanted);
             return true;
         };
-        // Grow at once; shrink to a step more than is wanted, once two more are left.
+        // Grow at once; shrink once two steps more than wanted are left.
         let room = applied.zip(wanted, |applied, wanted| {
-            if wanted > applied {
+            if wanted > applied || applied - wanted > 1.5 * step {
                 wanted
-            } else if applied - wanted > 1.5 * step {
-                (wanted + step).min(most)
             } else {
                 applied
             }
@@ -227,18 +225,21 @@ mod tests {
     }
 
     #[test]
-    fn room_shrinks_only_once_it_is_two_steps_more_than_needed() {
+    fn room_shrinks_to_what_is_needed_once_it_is_two_steps_more() {
         let mut room = GridRoom::default();
         room.set_stated(3.0, 16.0);
         // A step more than needed, which a value dragged back would want again.
         assert!(!room.set_stated(1.5, 16.0));
         assert_eq!(room.applied(), Some(Sides::splat(3.0)));
-        // Two steps more: down to one step more than needed.
+        // Two steps more: down to what is needed.
         assert!(room.set_stated(0.5, 16.0));
-        assert_eq!(room.applied(), Some(Sides::splat(2.0)));
-        assert!(room.set_stated(0.0, 16.0));
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
         assert!(!room.set_stated(0.0, 16.0));
+        // Back up a step grows at once.
+        assert!(room.set_stated(1.5, 16.0));
+        assert_eq!(room.applied(), Some(Sides::splat(2.0)));
+        assert!(room.set_stated(0.0, 16.0));
+        assert_eq!(room.applied(), Some(Sides::ZERO));
     }
 
     #[test]

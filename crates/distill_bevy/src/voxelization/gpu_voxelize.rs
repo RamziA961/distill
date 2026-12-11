@@ -70,7 +70,8 @@ impl RenderJob for Voxelize {
     /// Each image is voxelized once: a new grid comes with a new image.
     type Key = AssetId<Image>;
     type Job = Job;
-    type Done = ();
+    /// The image voxelized, which may since have been replaced by one on another grid.
+    type Done = AssetId<Image>;
     type Param = (Option<SRes<GpuVoxelizer>>, SRes<RenderAssets<GpuImage>>);
 
     const LABEL: &'static str = "distill voxelize";
@@ -92,7 +93,7 @@ impl RenderJob for Voxelize {
         (voxelizer, images): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
-    ) -> Option<()> {
+    ) -> Option<AssetId<Image>> {
         // Without a voxelizer the main world never asks; see `queue_voxelization`.
         let voxelizer = voxelizer.as_ref()?;
         let image = images.get(job.image)?;
@@ -103,7 +104,7 @@ impl RenderJob for Voxelize {
             &job.grid,
             &image.texture_view,
         );
-        Some(())
+        Some(job.image)
     }
 }
 
@@ -196,11 +197,15 @@ fn receive_voxelized(
     done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
-    for (entity, ()) in done.take() {
-        // The entity may have been despawned meanwhile.
+    for (entity, image) in done.take() {
+        // The entity may have been despawned meanwhile, or its grid replaced, as the room
+        // its steps need changed; the new image is voxelized by a job of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
+        if data.image.id() != image {
+            continue;
+        }
         data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();
         info!("Queued the voxelization of entity {entity:?} on the GPU.");
