@@ -117,8 +117,8 @@ command out, for scripts and batch work. It needs a GPU, as the window does. `di
 export` writes the result into a folder:
 
 ```sh
-mise run headless export assets/objects/cow.distill.ron out
-mise run headless export assets/objects/cow.distill.ron out --slices occupancy
+mise run run-release export assets/objects/cow.distill.ron out
+mise run run-release export assets/objects/cow.distill.ron out --slices occupancy
 ```
 
 Files are named after the object unless `--name` gives another name, such as
@@ -155,7 +155,6 @@ panel to give them back. Ctrl + Z in the script editor undoes typing there inste
 | `mise run run` | Run with developer overlays (FPS counter, wireframes) |
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
-| `mise run headless export FILE DIR` | Run an object without a window and write the result |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
 | `mise run test` | Run tests |
