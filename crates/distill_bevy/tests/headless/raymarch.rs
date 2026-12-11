@@ -14,8 +14,8 @@ use bevy::{
 };
 
 use super::{
-    Slot, add_pipeline, add_script, capture, has_gpu, headless_app, new_image, spawn_sphere,
-    update_until,
+    Slot, add_pipeline, add_script, capture, has_gpu, headless_app, new_image, spawn_mesh,
+    spawn_sphere, update_until,
 };
 use distill_bevy::{
     BvhTargetMarker, PipelineStep, PreviewView, RaymarchMaterial, RaymarchRenderTarget,
@@ -36,6 +36,11 @@ const LIGHT_LUX: f32 = 2_000.0;
 /// read back from.
 const MEAN_SHADING_ERROR: f32 = 0.001;
 const MAX_SHADING_ERROR: f32 = 0.015;
+/// The same for the torus's tube, where it is 0.0027 mean and 0.015 worst, nearly all in
+/// strips along the tube's outline: seen nearly edge on, its normal turns fast across the
+/// surface, so the slightest difference in where the surface lies shows there.
+const TUBE_MEAN_SHADING_ERROR: f32 = 0.005;
+const TUBE_MAX_SHADING_ERROR: f32 = 0.03;
 /// How near the outline, in voxels, a ray may go either way. On a Radeon GPU none on the
 /// wrong side is further than 0.006 voxels.
 const OUTLINE_BAND_VOXELS: f32 = 0.1;
@@ -61,8 +66,22 @@ struct Setup {
     rotation: Quat,
     scale: Vec3,
     view: PreviewView,
-    /// A script step the sphere's field runs through, if any.
+    /// A script step the field runs through, if any.
     script: Option<&'static str>,
+    shape: Shape,
+    /// The point the camera looks at, in the shape's own space; the camera is
+    /// `camera_offset` from it.
+    target: Vec3,
+}
+
+/// What is voxelized and drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    /// A sphere of `RADIUS` at the origin, with depth probes in front of and behind it.
+    Sphere,
+    /// A torus around the Y axis whose tube, `TUBE_RADIUS` across, curves far more tightly
+    /// for its voxels than the sphere does.
+    Torus,
 }
 
 impl Default for Setup {
@@ -74,6 +93,8 @@ impl Default for Setup {
             scale: Vec3::ONE,
             view: PreviewView::Shaded,
             script: None,
+            shape: Shape::Sphere,
+            target: Vec3::ZERO,
         }
     }
 }
@@ -87,9 +108,10 @@ struct View {
 
 impl View {
     fn new(setup: &Setup, object: &Transform) -> Self {
+        let target = object.transform_point(setup.target);
         Self {
-            camera: Transform::from_translation(object.translation + setup.camera_offset)
-                .looking_at(object.translation, Vec3::Y),
+            camera: Transform::from_translation(target + setup.camera_offset)
+                .looking_at(target, Vec3::Y),
             tan_half_fov: (setup.fov / 2.0).tan(),
             world_from_local: object.compute_affine(),
         }
@@ -165,7 +187,10 @@ fn render(setup: &Setup) -> Rendered {
     app.insert_resource(ClearColor(CLEAR))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(setup.view);
-    let sphere = spawn_sphere(&mut app, Vec3::ZERO, RADIUS);
+    let sphere = match setup.shape {
+        Shape::Sphere => spawn_sphere(&mut app, Vec3::ZERO, RADIUS),
+        Shape::Torus => spawn_mesh(&mut app, torus()),
+    };
     if let Some(text) = setup.script {
         let script = add_script(&mut app, text);
         let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
@@ -253,7 +278,12 @@ fn render(setup: &Setup) -> Rendered {
             ..default()
         });
     let offset = (1.0 + PROBE_GAP_VOXELS) * grid.voxel_size * setup.scale.max_element();
-    for ((x, y), side) in [(FRONT_PROBE, -1.0), (BACK_PROBE, 1.0)] {
+    let probes = if setup.shape == Shape::Sphere {
+        [(FRONT_PROBE, -1.0), (BACK_PROBE, 1.0)].as_slice()
+    } else {
+        &[]
+    };
+    for &((x, y), side) in probes {
         let position = view.hit(x, y) + view.ray(x, y) * side * offset;
         world.spawn((
             Mesh3d(probe_mesh.clone()),
@@ -270,7 +300,7 @@ fn render(setup: &Setup) -> Rendered {
         let reference_frame = reference_slot.lock().unwrap().take();
         if let (Some(drawn), Some(mesh)) = (raymarched_frame, reference_frame)
             && is_drawn(&drawn, MIDDLE)
-            && is_probe(&drawn, FRONT_PROBE)
+            && (probes.is_empty() || is_probe(&drawn, FRONT_PROBE))
             && is_drawn(&mesh, MIDDLE)
         {
             frames = Some((drawn, mesh));
@@ -351,8 +381,20 @@ fn assert_depth(rendered: &Rendered) {
 /// Shading follows the normals, so inside the outline each pixel must be about as bright
 /// as the mesh drawn with its own smooth normals.
 fn assert_shading(rendered: &Rendered) {
-    let errors: Vec<_> = pixels()
-        .filter(|&(x, y)| !near_probe(x, y) && rendered.view.miss_distance(x, y) < 0.9 * RADIUS)
+    let inside = pixels()
+        .filter(|&(x, y)| !near_probe(x, y) && rendered.view.miss_distance(x, y) < 0.9 * RADIUS);
+    assert_shading_at(rendered, inside, MEAN_SHADING_ERROR, MAX_SHADING_ERROR);
+}
+
+/// The shading at `pixels` is as bright as the mesh's to within `mean_error` on average and
+/// `max_error` at worst.
+fn assert_shading_at(
+    rendered: &Rendered,
+    pixels: impl Iterator<Item = (u32, u32)>,
+    mean_error: f32,
+    max_error: f32,
+) {
+    let errors: Vec<_> = pixels
         .map(|pixel| {
             let error = linear_green(&rendered.raymarched, pixel)
                 - linear_green(&rendered.reference, pixel);
@@ -365,8 +407,12 @@ fn assert_shading(rendered: &Rendered) {
         .copied()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
+    eprintln!(
+        "STAT {} px mean {mean} worst {worst} at {worst_pixel:?}",
+        errors.len()
+    );
     assert!(
-        mean < MEAN_SHADING_ERROR && worst < MAX_SHADING_ERROR,
+        mean < mean_error && worst < max_error,
         "shading differs from the mesh's: mean {mean}, worst {worst} at {worst_pixel:?}"
     );
 }
@@ -740,5 +786,53 @@ fn the_sign_view_marks_the_inside_at_the_grids_edge() {
     assert!(
         is_sign_error(image, beside),
         "a ray beside the sphere at {beside:?} is not red"
+    );
+}
+
+/// The torus's tube's radius, about five voxels of its grid.
+const TUBE_RADIUS: f32 = 0.05;
+
+/// A torus of radius 1 around the Y axis, with a tube of `TUBE_RADIUS`. Fine enough that its
+/// facets sag inside it by under a hundredth of a voxel each way round.
+fn torus() -> Mesh {
+    Torus::new(RADIUS - TUBE_RADIUS, RADIUS + TUBE_RADIUS)
+        .mesh()
+        .minor_resolution(96)
+        .major_resolution(1024)
+        .build()
+}
+
+/// Where the tube curves tightly for its voxels, about five across its radius and twelve
+/// pixels to a voxel, the shading still follows the mesh's. Pixels within three of the
+/// tube's outline are left out. On a curve this smooth the normals' filter shows little:
+/// central differences of the field as interpolated between voxels shade within two 8-bit
+/// steps of the tricubic B-spline's.
+#[test]
+fn shades_a_thin_tube_like_the_mesh() {
+    if !has_gpu() {
+        return;
+    }
+    let rendered = render(&Setup {
+        shape: Shape::Torus,
+        target: RADIUS * Vec3::X,
+        camera_offset: Vec3::new(0.25, 0.12, 0.08),
+        fov: 20f32.to_radians(),
+        ..default()
+    });
+    let drawn_around = |(x, y): (u32, u32)| {
+        let margin = 3;
+        (x.saturating_sub(margin)..=(x + margin).min(IMAGE_SIZE - 1)).all(|nx| {
+            (y.saturating_sub(margin)..=(y + margin).min(IMAGE_SIZE - 1)).all(|ny| {
+                is_drawn(&rendered.raymarched, (nx, ny)) && is_drawn(&rendered.reference, (nx, ny))
+            })
+        })
+    };
+    let tube: Vec<_> = pixels().filter(|&p| drawn_around(p)).collect();
+    assert!(tube.len() > 1000, "only {} pixels of the tube", tube.len());
+    assert_shading_at(
+        &rendered,
+        tube.into_iter(),
+        TUBE_MEAN_SHADING_ERROR,
+        TUBE_MAX_SHADING_ERROR,
     );
 }

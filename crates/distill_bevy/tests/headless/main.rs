@@ -117,6 +117,11 @@ fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
         .ico(40)
         .unwrap()
         .translated_by(center);
+    spawn_mesh(app, mesh)
+}
+
+/// Spawns `mesh` to be voxelized.
+fn spawn_mesh(app: &mut App, mesh: Mesh) -> Entity {
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
     app.world_mut()
         .spawn((VoxelizeTargetMarker, BvhTargetMarker, Mesh3d(mesh)))
