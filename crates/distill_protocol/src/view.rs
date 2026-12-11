@@ -117,6 +117,11 @@ pub enum PreviewMode {
     /// through orange to yellow near it. A wall's thickness is how far it reaches straight
     /// in from the surface.
     ThinWalls,
+    /// An x-ray of the field's sign: every ray through the grid shaded by how much of it is
+    /// inside the solid, dark blue for a little through to white for a lot, so cavities,
+    /// walls, stray specks and holes in the solid show without a section. Red where the
+    /// grid's edge is inside, which is a sign error, usually from a mesh with holes.
+    Sign,
 }
 
 /// Changes the section by whichever fields are given.

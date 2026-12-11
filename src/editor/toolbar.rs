@@ -8,7 +8,8 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use distill_bevy::{
     PreviewView, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR,
-    STEP_COUNT_SCALE, SectionAxis, SectionView, ThinWalls,
+    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
+    SectionAxis, SectionView, ThinWalls,
 };
 
 /// Space between the toolbar and the top of the 3D view, in logical pixels.
@@ -26,10 +27,11 @@ const ICON_FAMILY: &str = "icons";
 const CAMERA_ICON: &str = "🎥";
 
 /// The view modes: each one's icon in the dropdown, and its name, shown as a tooltip.
-const VIEWS: [(PreviewView, &str, &str); 3] = [
+const VIEWS: [(PreviewView, &str, &str); 4] = [
     (PreviewView::Shaded, "☀", "Shaded"),
     (PreviewView::StepCount, "🔥", "Step count"),
     (PreviewView::ThinWalls, "⚠", "Thin walls"),
+    (PreviewView::Sign, "👁", "Sign: an x-ray of the inside"),
 ];
 
 /// The axes the section can be square to, with their labels.
@@ -274,10 +276,11 @@ pub(super) fn draw_legends(
     totals: &ModelTotals,
 ) {
     let step_count = preview == PreviewView::StepCount;
+    let sign = preview == PreviewView::Sign;
     let thin_walls = (preview == PreviewView::ThinWalls)
         .then_some(thin.threshold)
         .flatten();
-    if !step_count && thin_walls.is_none() && !section.enabled && totals.totals.is_none() {
+    if !step_count && !sign && thin_walls.is_none() && !section.enabled && totals.totals.is_none() {
         return;
     }
     egui::Area::new(egui::Id::new("legends"))
@@ -288,6 +291,9 @@ pub(super) fn draw_legends(
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 if step_count {
                     step_count_legend(ui);
+                }
+                if sign {
+                    sign_legend(ui);
                 }
                 if let Some(threshold) = thin_walls {
                     thin_walls_legend(ui, threshold);
@@ -377,6 +383,34 @@ fn step_count_legend(ui: &mut egui::Ui) {
             ui.painter().rect_filled(slice, 0.0, ramp(h));
         }
         ui.small(format!("{STEP_COUNT_SCALE}+ samples"));
+    });
+}
+
+/// The sign view's ramp, from a little inside the solid to a lot, and its colour for a sign
+/// error.
+fn sign_legend(ui: &mut egui::Ui) {
+    let rgb = |[r, g, b]: [f32; 3]| egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
+    ui.horizontal(|ui| {
+        ui.small("inside: 0");
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
+        let steps = 24;
+        let voxels = 3.0 * SIGN_SCALE_VOXELS;
+        for i in 0..steps {
+            let along = (i as f32 + 0.5) / steps as f32;
+            let h = 1.0 - (-along * voxels / SIGN_SCALE_VOXELS).exp();
+            let [a, b] = [SIGN_THIN_COLOR, SIGN_THICK_COLOR];
+            let mixed = [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * h);
+            let left = rect.left() + rect.width() * i as f32 / steps as f32;
+            let slice = egui::Rect::from_min_max(
+                egui::pos2(left, rect.top()),
+                egui::pos2(left + rect.width() / steps as f32 + 0.5, rect.bottom()),
+            );
+            ui.painter().rect_filled(slice, 0.0, rgb(mixed));
+        }
+        ui.small(format!("{voxels} voxels"));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, rgb(SIGN_EDGE_COLOR));
+        ui.small("inside at the grid's edge: a sign error");
     });
 }
 

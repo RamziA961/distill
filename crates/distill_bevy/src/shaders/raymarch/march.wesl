@@ -1,5 +1,6 @@
 // Sphere tracing the field along a ray: where it first crosses the surface, and how many
-// samples of the field it took to find out; and how thick a wall is from its surface.
+// samples of the field it took to find out; how thick a wall is from its surface; and how
+// much of a ray is inside the solid.
 
 import distill_bevy::raymarch::field::{grid, sdf};
 
@@ -108,4 +109,35 @@ fn wall_thickness(p: vec3<f32>, normal: vec3<f32>, limit: f32) -> f32 {
         t += max(-d * STEP_SCALE, min_step);
     }
     return limit;
+}
+
+// How much of a ray lies inside the solid, and where it first does.
+struct Inside {
+    // The length inside, in the grid's units.
+    length: f32,
+    // Distance along the ray to where it is first inside, or a negative value if it never is.
+    t_first: f32,
+}
+
+// How much of the ray from `origin` to `t_end` lies inside the solid, to within about a
+// quarter of a voxel at each crossing. The field cannot change sign closer to a point than
+// its value there, so each step goes most of it, inside or out, and at least a quarter of
+// a voxel.
+fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
+    let min_step = grid.voxel_size * MIN_STEP_VOXELS;
+    var inside = Inside(0.0, -1.0);
+    var t = 0.0;
+    var d = sdf(origin);
+    for (var i = 0u; i < MAX_STEPS && t < t_end; i++) {
+        let step = min(max(abs(d) * STEP_SCALE, min_step), t_end - t);
+        if (d < 0.0) {
+            inside.length += step;
+            if (inside.t_first < 0.0) {
+                inside.t_first = t;
+            }
+        }
+        t += step;
+        d = sdf(origin + dir * t);
+    }
+    return inside;
 }

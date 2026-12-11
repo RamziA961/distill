@@ -13,10 +13,14 @@ use bevy::{
     prelude::*,
 };
 
-use super::{Slot, capture, has_gpu, headless_app, new_image, spawn_sphere, update_until};
+use super::{
+    Slot, add_pipeline, add_script, capture, has_gpu, headless_app, new_image, spawn_sphere,
+    update_until,
+};
 use distill_bevy::{
-    BvhTargetMarker, PreviewView, RaymarchMaterial, RaymarchRenderTarget, STEP_COUNT_SCALE,
-    SdfData, VoxelizeTargetMarker,
+    BvhTargetMarker, PipelineStep, PreviewView, RaymarchMaterial, RaymarchRenderTarget,
+    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
+    SdfData, SdfPipeline, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -47,6 +51,8 @@ struct Setup {
     rotation: Quat,
     scale: Vec3,
     view: PreviewView,
+    /// A script step the sphere's field runs through, if any.
+    script: Option<&'static str>,
 }
 
 impl Default for Setup {
@@ -57,6 +63,7 @@ impl Default for Setup {
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
             view: PreviewView::Shaded,
+            script: None,
         }
     }
 }
@@ -149,6 +156,13 @@ fn render(setup: &Setup) -> Rendered {
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(setup.view);
     let sphere = spawn_sphere(&mut app, Vec3::ZERO, RADIUS);
+    if let Some(text) = setup.script {
+        let script = add_script(&mut app, text);
+        let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+        app.world_mut()
+            .entity_mut(sphere)
+            .insert(SdfPipeline::new(pipeline));
+    }
 
     let mut target = None;
     update_until(&mut app, "the raymarch target", |world| {
@@ -591,5 +605,109 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
         grazing > head_on,
         "rays grazing the sphere took {grazing} samples on average, no more than one \
          meeting it head on, {head_on}"
+    );
+}
+
+/// The length inside the solid, in voxels, that a pixel of the sign view shows, read back
+/// from its green channel, which rises steadily from the thin colour to the thick.
+fn sign_voxels(image: &Image, (x, y): (u32, u32)) -> f32 {
+    let green = image.get_color_at(x, y).unwrap().to_linear().green;
+    let h = (green - SIGN_THIN_COLOR[1]) / (SIGN_THICK_COLOR[1] - SIGN_THIN_COLOR[1]);
+    -SIGN_SCALE_VOXELS * (1.0 - h.clamp(0.0, 0.999)).ln()
+}
+
+fn is_sign_error(image: &Image, (x, y): (u32, u32)) -> bool {
+    let c = image.get_color_at(x, y).unwrap().to_linear();
+    let [r, g, b] = SIGN_EDGE_COLOR;
+    (c.red - r).abs() < 0.02 && (c.green - g).abs() < 0.02 && (c.blue - b).abs() < 0.02
+}
+
+/// The sign view draws each ray by how much of it is inside the solid: through a sphere,
+/// the chord `2 √(R² - m²)` of a ray passing `m` from its centre. Rays that miss are not
+/// drawn, and none is a sign error.
+#[test]
+fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
+    if !has_gpu() {
+        return;
+    }
+    let rendered = render(&Setup {
+        view: PreviewView::Sign,
+        ..default()
+    });
+    let (view, voxel, image) = (&rendered.view, rendered.voxel, &rendered.raymarched);
+    let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
+
+    for (x, y) in away_from_probes() {
+        let miss = view.miss_distance(x, y);
+        if miss > RADIUS + voxel {
+            assert!(
+                !is_drawn(image, (x, y)),
+                "a ray missing the sphere at ({x}, {y}) is drawn"
+            );
+        }
+        assert!(
+            !is_sign_error(image, (x, y)),
+            "({x}, {y}) is marked a sign error"
+        );
+    }
+
+    // The field's surface lies within about half a voxel of the sphere, and the march
+    // counts to within a quarter of a voxel at each crossing; near the outline the chord
+    // changes fast with the radius, so each pixel is checked against the chords of spheres
+    // half a voxel smaller and larger. Long chords are left out, where the ramp is too
+    // flat to read back.
+    let chord = |radius: f32, miss: f32| 2.0 * (radius * radius - miss * miss).max(0.0).sqrt();
+    let mut checked = 0;
+    for (x, y) in away_from_probes() {
+        let miss = view.miss_distance(x, y);
+        let exact = chord(RADIUS, miss) / voxel;
+        if !(2.0..3.0 * SIGN_SCALE_VOXELS).contains(&exact) {
+            continue;
+        }
+        let low = chord(RADIUS - 0.5 * voxel, miss) / voxel - 0.5;
+        let high = chord(RADIUS + 0.5 * voxel, miss) / voxel + 0.5;
+        let shown = sign_voxels(image, (x, y));
+        assert!(
+            (low..high).contains(&shown),
+            "({x}, {y}) shows {shown} voxels inside, the chord is {exact} ({low} to {high})"
+        );
+        checked += 1;
+    }
+    assert!(checked > 50, "only {checked} pixels near the outline");
+    assert!(
+        sign_voxels(image, MIDDLE) > sign_voxels(image, (MIDDLE.0 + IMAGE_SIZE / 4, MIDDLE.1)),
+        "the middle, the longest chord, is not the brightest"
+    );
+}
+
+/// A ray that meets the inside where it leaves the grid is a sign error, drawn red: here a
+/// step makes the far side of the grid inside, as a mesh with a hole can.
+#[test]
+fn the_sign_view_marks_the_inside_at_the_grids_edge() {
+    if !has_gpu() {
+        return;
+    }
+    let rendered = render(&Setup {
+        view: PreviewView::Sign,
+        script: Some(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { if (p.z < -0.5) { return -1.0; } return d; }",
+        ),
+        ..default()
+    });
+    let (view, voxel, image) = (&rendered.view, rendered.voxel, &rendered.raymarched);
+    assert!(
+        is_sign_error(image, MIDDLE),
+        "the ray through the middle is not red"
+    );
+    let beside = pixels()
+        .filter(|&(x, y)| !near_probe(x, y))
+        .find(|&(x, y)| {
+            let miss = view.miss_distance(x, y);
+            miss > RADIUS + 2.0 * voxel && miss < RADIUS + 4.0 * voxel
+        })
+        .unwrap();
+    assert!(
+        is_sign_error(image, beside),
+        "a ray beside the sphere at {beside:?} is not red"
     );
 }

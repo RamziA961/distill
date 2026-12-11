@@ -22,3 +22,22 @@ fn thin_wall_color(thickness: f32, threshold: f32, base: vec4<f32>) -> vec4<f32>
     let h = clamp(thickness / threshold, 0.0, 1.0);
     return vec4<f32>(1.0, 0.85 * h, 0.0, 1.0);
 }
+
+// The inside length, in voxels, at which the sign view is two thirds of the way to its
+// thick colour. Kept in step with `SIGN_SCALE_VOXELS`, and the colours with `SIGN_*_COLOR`,
+// in Rust.
+const SIGN_SCALE_VOXELS: f32 = 16.0;
+const SIGN_THIN_COLOR: vec3<f32> = vec3<f32>(0.02, 0.06, 0.25);
+const SIGN_THICK_COLOR: vec3<f32> = vec3<f32>(0.85, 0.95, 1.0);
+const SIGN_EDGE_COLOR: vec3<f32> = vec3<f32>(1.0, 0.1, 0.05);
+
+// The sign view's colour for a ray `voxels` long inside the solid, in linear light: light
+// falls off through the solid as through tinted glass, from the thin colour to the thick.
+// Red if the ray met the inside where it entered or left the grid, a sign error.
+fn sign_color(voxels: f32, inside_at_edge: bool) -> vec4<f32> {
+    if (inside_at_edge) {
+        return vec4<f32>(SIGN_EDGE_COLOR, 1.0);
+    }
+    let h = 1.0 - exp(-voxels / SIGN_SCALE_VOXELS);
+    return vec4<f32>(mix(SIGN_THIN_COLOR, SIGN_THICK_COLOR, h), 1.0);
+}

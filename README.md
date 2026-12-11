@@ -86,7 +86,9 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
 - **View mode** (☀): the shaded surface; a thin-wall view (⚠) marking walls thinner than
   the thickness set beside it, such as a printer's thinnest wall, red where thinnest; or a
   step-count view (🔥) colouring each ray by how many times it sampled the field, to see
-  where drawing is costly.
+  where drawing is costly; or a sign view (👁), an x-ray shading each ray by how much of it
+  is inside the solid, so cavities, walls and stray specks show without a section, red
+  where the grid's edge is inside, a sign error from a mesh with holes.
 - **Section** (✂): cuts the model with a plane to show inside it, such as a hollow's wall.
   The buttons set it square to X, Y or Z, flip which side is cut away and move it. In the
   3D view, drag its arrow to move it and its rings to tilt it. A rectangle on the plane

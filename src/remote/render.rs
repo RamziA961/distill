@@ -258,6 +258,7 @@ pub(super) fn view(
             PreviewMode::Shaded => PreviewView::Shaded,
             PreviewMode::StepCount => PreviewView::StepCount,
             PreviewMode::ThinWalls => PreviewView::ThinWalls,
+            PreviewMode::Sign => PreviewView::Sign,
         };
         if *mode != new_mode {
             *mode = new_mode;
@@ -271,6 +272,7 @@ pub(super) fn view(
             PreviewView::Shaded => PreviewMode::Shaded,
             PreviewView::StepCount => PreviewMode::StepCount,
             PreviewView::ThinWalls => PreviewMode::ThinWalls,
+            PreviewView::Sign => PreviewMode::Sign,
         },
         section: SectionState {
             enabled: section.enabled,
