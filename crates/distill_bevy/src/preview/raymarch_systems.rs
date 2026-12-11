@@ -40,9 +40,11 @@ pub(super) fn spawn_raymarch_render_targets(
 
         let grid_bounds = sdf.grid.bounds();
         // Shown beside the source mesh for comparison, as a child so it moves, turns and
-        // scales with the mesh and goes when it does. A grid's width away along +Z, so the
-        // two never overlap. The matrices are set again once the transform propagates.
-        let transform = Transform::from_translation(Vec3::Z * sdf.grid.extent().z * BESIDE);
+        // scales with the mesh and goes when it does. The grid's longest side away along +Z,
+        // so the two never overlap, nor hide each other however thin the grid is in Z. The
+        // matrices are set again once the transform propagates.
+        let transform =
+            Transform::from_translation(Vec3::Z * sdf.grid.extent().max_element() * BESIDE);
         let world_from_local = transform.to_matrix();
 
         commands.spawn((
