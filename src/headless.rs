@@ -102,6 +102,10 @@ fn drive(world: &mut World) {
                         let (dir, name, slices) = (dir.clone(), name.clone(), *slices);
                         write(world, dir, name, slices.map(Into::into))
                     }
+                    LaunchCommand::Measure(args) => {
+                        let request = args.request();
+                        measure(world, request)
+                    }
                 };
                 match outcome {
                     Ok(()) => {
@@ -262,6 +266,17 @@ fn move_into(staging: &Path, dir: &Path) -> Result<(), String> {
         let entry = entry.map_err(cannot)?;
         std::fs::rename(entry.path(), dir.join(entry.file_name())).map_err(cannot)?;
     }
+    Ok(())
+}
+
+/// Measures the result as `request` asks and prints the answer as one line of JSON.
+fn measure(world: &mut World, request: distill_protocol::MeasureParams) -> Result<(), String> {
+    let measurement = world
+        .run_system_cached_with(crate::measure::measure, request)
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let json = serde_json::to_string(&measurement).map_err(|error| error.to_string())?;
+    println!("{json}");
     Ok(())
 }
 

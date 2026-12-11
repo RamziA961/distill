@@ -11,7 +11,8 @@ This file holds two views:
   or progress shows a better design, and record why in the change log.
 
 Beside it: [EXTENDING.md](EXTENDING.md), how to add a command, a control-server method, a
-library function or a guide; [GLOSSARY.md](GLOSSARY.md), what the terms mean. Keep all three
+library function or a guide; [GLOSSARY.md](GLOSSARY.md), what the terms mean;
+[CLI.md](CLI.md), the command line, for those who use it. Keep them all
 current in the same change as the code they describe. Each module says what it holds in its
 opening `//!` comment; each part below ends with where its code is.
 
@@ -295,7 +296,8 @@ flowchart LR
 - **Command line**: `clap` reads it. With no command the window opens, on the file named
   if any; the window adds `ObjectWindowPlugin`, which holds the file dialogs, the
   unsaved-changes question, the title and closing the window, beside `ObjectPlugin`.
-- **Headless run** (`distill COMMAND FILE … [--timeout SECONDS]`): each subcommand is
+- **Headless run** (`distill COMMAND FILE … [--timeout SECONDS]`, used as
+  [CLI.md](CLI.md) describes): each subcommand is
   carried out without a window, by the app's plugins without winit, the editor or the
   window's object plugin, looped by Bevy's schedule runner. Every subcommand opens the file
   with a command, waits for every pipeline to settle (300 s, or `--timeout`), and fails
@@ -305,9 +307,14 @@ flowchart LR
     a hidden folder beside `DIR` and moves the files in once every export is done, so an
     export that fails partway leaves nothing; it prints each mesh file and the slices'
     folder on stdout.
+  - `distill measure FILE [--volume] [--step N] [--point X,Y,Z]… [--ray ORIGIN DIRECTION]…
+    [--extent REGION]…` builds the request `distill/measure` takes from its flags, a region
+    being `all` or ranges per axis (`y=0.12..`), and prints the answer as one line of JSON,
+    measured by the same `measure` system.
 
 Code: `src/command.rs` carries out every command; `src/launch.rs` reads the command line
-and `src/headless.rs` is the headless run; `src/object.rs` holds the open object,
+and `src/headless.rs` is the headless run; `src/measure.rs` measures the field, for the
+headless run and the control server; `src/object.rs` holds the open object,
 `src/object/steps.rs` carries out the step commands, `src/object/history.rs` keeps the
 changes for undo and `src/object/file.rs` reads and writes the file; `src/editor.rs` and `src/keymap.rs` are the editor and the keys.
 
@@ -337,7 +344,9 @@ flowchart LR
   - `distill/view` sets the preview's view and section, square to an axis or facing any
     direction; `distill/camera` moves the camera.
   - `distill/measure` reads the result's field, or a chosen step's, back from the GPU and
-    answers a batch of extents, rays and points, and the solid's volume, with `Field`.
+    answers a batch of extents, rays (each crossing with the surface's normal there) and
+    points, and the solid's volume, with `Field`. It
+    is the `measure` system in `src/measure.rs`, which `distill measure` runs too.
   - `distill/library` serves the script modules' references, made from `distill_gpu`'s own
     sources.
 - **The MCP server** runs over stdio on `rmcp` and tokio, registered in `.mcp.json`. Each
@@ -366,6 +375,14 @@ Each crate tests what it holds, beside its code or in its `tests/` folder. Tests
 GPU (`distill_gpu`'s, and `distill_bevy`'s headless tests, which run its plugins without a
 window and draw into images) skip themselves where there is none, as in CI, so they run
 locally; the rest run in CI too.
+
+The app's `tests/headless/` runs its commands as a script would, as separate processes. Its
+benchmark runs a reference pipeline for each modelling task, the objects in
+`assets/benchmark/` (hollow the bunny with a given wall, a vase from a cylinder, a fillet
+between a post and a plate, studs embossed on a plate), with `distill measure`, and checks
+the field against what the task asks for: the wall's thickness along the normal a crossing gives,
+volumes and surface positions worked out by hand, and the same pipeline with one value
+changed. A test on the CPU, in CI, checks that the objects open and their scripts compile.
 
 ## Target
 
@@ -495,6 +512,7 @@ tested on CPU in CI.
 | 2026-12-10 | `distill/measure`, and so the MCP `measure` tool, gives the solid's volume when asked, with the same `Field::volume` as the key. |
 | 2026-12-10 | Measuring is finished for now. Holding Shift keeps the ruler's line along an axis. While the section is on, the rectangle around the solid it cuts is drawn on the plane and sized in the key, found by `Field::extent_in_plane`. A thin-wall view colours the surface where the wall behind it is thinner than a threshold (`ThinWalls`), measured in the raymarcher by walking in along the normal; `distill/view` sets both. |
 | 2026-12-10 | Added undo, redo and a history of changes to the steps. Each command's change is noted with who sent it, the user or an agent through the control server, and other changes, such as typing in the script editor, as the user's. `Undo` and `Redo` are commands, so the keys (Ctrl+Z, Ctrl+Shift+Z, left to a text field while it has the keyboard), the pipeline window and the MCP tools share them; the status names the next change each would make. |
-| 2026-12-10 | Added the headless run, `distill run FILE --export DIR [--slices KIND] [--timeout SECONDS]`: it runs an object's pipeline without a window, writes the mesh and the slices asked for, prints what it wrote and exits with a code that says whether every step ran. It writes into a hidden folder beside the one asked for and moves the files in once every export is done, so a run that fails partway leaves nothing; `--timeout` sets how long the pipeline may take. The command line is read with `clap`. The object plugin's window parts (file dialogs, the unsaved-changes question, the title, closing the window and the file to open first) moved into `ObjectWindowPlugin`, which only the window adds. |
-| 2026-12-10 | Exports are named after the object, its file name without the extension (`cow.obj`, `cow_occ_000.png`), where they were named after the model's entity, which changed from run to run. `ExportMesh` and `ExportSlices` take a `name` to use instead, refused if it holds a folder, and so do the MCP tools and the headless run's `--name`. |
-| 2026-12-11 | The headless run's command line is a subcommand per job: `distill run FILE --export DIR` became `distill export FILE DIR`, as `run` did nothing without `--export`. What every subcommand takes, the file and `--timeout`, is one argument group, and each subcommand adds its own options, so further jobs are subcommands beside `export`. The `mise run headless` task is gone: it was `mise run run-release` with a quieter log, which the headless run already keeps to warnings. |
+| 2026-12-10 | Added the headless run, `distill run FILE --export DIR`: it runs an object's pipeline without a window, writes the result and exits with a code that says whether every step ran. The window's parts of the object plugin moved into `ObjectWindowPlugin`. |
+| 2026-12-10 | Exports are named after the object (`cow.obj`, `cow_occ_000.png`), rather than after its entity, which changed from run to run, or after the `name` the export commands take. |
+| 2026-12-11 | The headless run became a subcommand per job: `distill run FILE --export DIR` is now `distill export FILE DIR`, and every subcommand shares the file and `--timeout`. The `mise run headless` task is gone. |
+| 2026-12-11 | Added `distill measure`, which asks with flags what `distill/measure` answers, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature, and each ray crossing gives the surface's normal. |

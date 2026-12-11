@@ -20,6 +20,7 @@ mod editor;
 mod headless;
 mod keymap;
 mod launch;
+mod measure;
 mod object;
 mod output;
 #[cfg(feature = "remote")]

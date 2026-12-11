@@ -7,8 +7,8 @@ when the way of doing it changes.
 
 Whatever you add, update the docs in the same change: [ARCHITECTURE.md](ARCHITECTURE.md)
 (Current, and a change-log row) when the structure changes, a `//!` comment for a new
-module, [GLOSSARY.md](GLOSSARY.md) for a new term, and the README for what a
-user runs or calls.
+module, [GLOSSARY.md](GLOSSARY.md) for a new term, [CLI.md](CLI.md) for the command
+line, and the README for what a user runs or calls.
 
 ## A command
 
@@ -47,6 +47,21 @@ Something to ask the app that is not a change to the object: looking, measuring,
 4. Add the tool to every eval's `allowed_tools`; a test fails until you do.
 5. If it changes how a model is best worked, say so in the modelling guide.
 
+## A command-line command
+
+Something done to an object without a window: `distill export`, `distill measure`.
+
+1. Add a variant to `LaunchCommand` in `src/launch.rs`, with an `Args` struct that flattens
+   in `ObjectArgs` for the file and `--timeout`, and its own options. Their doc comments are
+   its `--help`. Name options after the protocol's fields where there is one, and give each
+   a flag rather than JSON; return its object in `LaunchCommand::object`.
+2. Carry it out in `src/headless.rs`, where `drive` matches on the command once every step
+   ran, through the same command or system the control server uses. Print the answer to
+   stdout and nothing else there; return an error to exit with 1.
+3. Test its parsing in `src/launch.rs`, and the command itself in `tests/headless/`, which
+   runs the binary.
+4. Describe it in `docs/CLI.md`: usage, options, what it prints and how it fails.
+
 ## A library function for scripts
 
 1. Write it in the module it belongs to in `crates/distill_gpu/src/shaders/` (`sdf` for
@@ -69,3 +84,7 @@ Something to ask the app that is not a change to the object: looking, measuring,
   task), `case.yaml` and `graders/`. `case.yaml`'s `expected_outcome` and the grader say the
   same thing; a test fails when they differ, or when `allowed_tools` misses one of the
   server's tools.
+- Benchmark tasks are objects in `assets/benchmark/`, each with a test in
+  `tests/headless/benchmark.rs` that measures its result with `distill measure` against
+  what the task asks for, worked out by hand. Give each value worth changing an `override`
+  the test can edit, to compare the pipeline with and without what it adds.

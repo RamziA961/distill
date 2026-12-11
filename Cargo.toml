@@ -44,13 +44,11 @@ image = { version = "0.25.8", default-features = false, features = ["png"] }
 rfd = "0.18.0"
 ron = { workspace = true }
 serde = { workspace = true }
-serde_json = { version = "1", optional = true }
+serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 
 [dev-dependencies]
-# Reads the control server's names for slice kinds, to check the command line uses them.
-serde_json = "1"
 # Asks for a GPU before the tests that need one.
 wgpu = { workspace = true }
 
@@ -77,7 +75,7 @@ distill-dev = [
 # A control server for driving the app from outside, such as from a coding agent: Bevy's
 # remote protocol (JSON-RPC over HTTP on localhost:15702) with distill's own methods. It
 # lets anything on this machine change the app, so it is never on by default.
-remote = ["bevy/bevy_remote", "bevy/png", "dep:serde_json"]
+remote = ["bevy/bevy_remote", "bevy/png"]
 # Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
 trace = ["bevy/trace"]
 default = ["distill-dev"]

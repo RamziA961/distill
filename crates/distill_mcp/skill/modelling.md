@@ -110,7 +110,10 @@ in one call.
   its surface to attach to. The distances between crossings are thicknesses: a ray through
   a hollow model crosses four times (into the wall, into the cavity, into the far wall, out),
   and two crossings mean it is solid there; a slot or hole goes through where the ray
-  leaves the solid and does not enter it again.
+  leaves the solid and does not enter it again. Each crossing gives the surface's normal
+  there, pointing out of the solid: which way to face a part attached at that point, and
+  the way to cast a second ray in to measure a wall square on, since a ray crossing it at
+  a slant measures it thicker.
 - **Points**: the distance to the surface, negative inside: whether a point is in the
   solid, how deep, how thick a wall is from its middle.
 - **Volume** (`volume: true`): the solid's volume in cubic model units, which is the

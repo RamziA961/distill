@@ -113,20 +113,16 @@ folder the app runs from, its files named after the object: `cow.obj`, `cow_occ_
 ### Without a window
 
 Given a command, distill runs an object's pipeline without opening a window and carries the
-command out, for scripts and batch work. It needs a GPU, as the window does. `distill
-export` writes the result into a folder:
+command out, for scripts and batch work: `export` writes the result, and `measure` prints
+measurements of it as JSON. It needs a GPU, as the window does.
 
 ```sh
-mise run run-release export assets/objects/cow.distill.ron out
 mise run run-release export assets/objects/cow.distill.ron out --slices occupancy
+mise run run-release measure assets/objects/cow.distill.ron --volume --ray 0,10,0 0,-1,0
 ```
 
-Files are named after the object unless `--name` gives another name, such as
-`--name bust` for `bust.obj`. It prints each mesh file written, and the slices' folder, one
-a line. If a step does not compile or run, or anything else goes wrong, it says what on
-stderr, writes nothing and exits with 1. It gives up if the pipeline takes longer than five
-minutes, or the seconds `--timeout` gives. `distill --help` lists the commands, and
-`distill export --help` its options.
+[docs/CLI.md](docs/CLI.md) describes every command and option, what each prints and its
+exit codes.
 
 ## Controls
 
@@ -173,8 +169,9 @@ The FPS overlay waits for the display's refresh. To see what a frame really cost
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
 | `remote` | No | The control server, below |
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes how distill is built and the rules
-it follows, [docs/EXTENDING.md](docs/EXTENDING.md) how to add a command, a control-server
+[docs/CLI.md](docs/CLI.md) describes the command line,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) how distill is built and the rules it
+follows, [docs/EXTENDING.md](docs/EXTENDING.md) how to add a command, a control-server
 method, a library function or a modelling guide, and [docs/GLOSSARY.md](docs/GLOSSARY.md)
 the words it uses.
 

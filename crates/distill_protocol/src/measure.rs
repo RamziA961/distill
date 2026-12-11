@@ -73,6 +73,11 @@ pub struct Hit {
     pub distance: f32,
     /// Whether the ray enters the solid there, or leaves it.
     pub entering: bool,
+    /// The way the surface faces there: a unit vector out of the solid, square to the
+    /// surface, from the field's gradient. A ray in along its reverse crosses the wall the
+    /// shortest way. None where the field is flat.
+    #[serde(default)]
+    pub normal: Option<[f32; 3]>,
 }
 
 /// The most of each kind one measurement may ask for.
