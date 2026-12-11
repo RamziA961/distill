@@ -9,16 +9,16 @@
 //
 // This module only puts the pieces together: the field and its sampling are in
 // `raymarch::field`, the march in `raymarch::march`, the section's clip in
-// `raymarch::section`, and the colours of views that show what the march did in
-// `raymarch::views`.
+// `raymarch::section`, and in `raymarch::views` the colours of views that show what the
+// march did and what the sign view shows of a ray.
 
 import distill::common_types::Box3;
 import distill::util_fns::ray_aabb_intersect;
 import distill_bevy::raymarch::{
-    field::{grid, grid_side, sdf, sdf_normal},
-    march::{Inside, Trace, inside_length, sphere_trace, wall_thickness},
+    field::{grid, grid_side, sdf_normal},
+    march::{Trace, sphere_trace, wall_thickness},
     section::clip_to_section,
-    views::{sign_color, step_count_color, thin_wall_color},
+    views::{sign_ray, step_count_color, thin_wall_color},
 };
 
 import bevy_pbr::{
@@ -70,7 +70,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
     let kept = clip_to_section(camera_local, dir, span.tmin, span.tmax);
     let start = camera_local + dir * kept.t_start;
     if (view_mode == VIEW_SIGN) {
-        return sign_view(in, camera_local, dir, span.tmin, span.tmax, kept.t_start, kept.t_end);
+        let shown = sign_ray(camera_local, dir, span.tmin, span.tmax, kept.t_start, kept.t_end);
+        if (!shown.drawn) {
+            discard;
+        }
+        // Where the ray first goes inside, or the cuboid's far side, where this fragment is.
+        var p_local = through_local;
+        if (shown.t >= 0.0) {
+            p_local = camera_local + dir * shown.t;
+        }
+        var out: Output;
+        out.color = shown.color;
+        let clip = view.clip_from_world * world_from_local * vec4<f32>(p_local, 1.0);
+        out.depth = clip.z / clip.w;
+        return out;
     }
     var trace = Trace(-1.0, 0u);
     if (kept.t_start <= kept.t_end) {
@@ -115,39 +128,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
     var out: Output;
     out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
     let clip = view.clip_from_world * vec4<f32>(p_world, 1.0);
-    out.depth = clip.z / clip.w;
-    return out;
-}
-
-// The sign view for the ray from `camera` along `dir`: it crosses the grid from `t_in` to
-// `t_out`, and the section keeps `t_start` to `t_end` of it. Drawn where the ray first goes
-// inside, or at the cuboid's far side if it never does but the grid's edge is inside.
-fn sign_view(
-    in: VertexOutput,
-    camera: vec3<f32>,
-    dir: vec3<f32>,
-    t_in: f32,
-    t_out: f32,
-    t_start: f32,
-    t_end: f32,
-) -> Output {
-    var inside = Inside(0.0, -1.0);
-    if (t_start <= t_end) {
-        inside = inside_length(camera + dir * t_start, dir, t_end - t_start);
-    }
-    // Where the ray enters the grid, unless the camera is in it, and where it leaves.
-    let entering_inside = t_in > 0.0 && sdf(camera + dir * t_in) < 0.0;
-    let inside_at_edge = entering_inside || sdf(camera + dir * t_out) < 0.0;
-    if (inside.length <= 0.0 && !inside_at_edge) {
-        discard;
-    }
-    var p_local = (local_from_world * in.world_position).xyz;
-    if (inside.t_first >= 0.0) {
-        p_local = camera + dir * (t_start + inside.t_first);
-    }
-    var out: Output;
-    out.color = sign_color(inside.length / grid.voxel_size, inside_at_edge);
-    let clip = view.clip_from_world * world_from_local * vec4<f32>(p_local, 1.0);
     out.depth = clip.z / clip.w;
     return out;
 }
