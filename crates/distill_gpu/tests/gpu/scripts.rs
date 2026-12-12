@@ -91,6 +91,36 @@ fn the_identity_returns_its_input() {
     assert_field(&grid, &values, 0.0, |_, p| Some(sphere(p)));
 }
 
+/// A script's NaN gives way to its input, and infinity to the grid's diagonal, so what the
+/// preview and the mesher read is a number of a size the grid can hold.
+#[test]
+fn values_that_are_not_finite_are_made_so() {
+    let grid = grid();
+    let script = "
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            if (p.x < -0.3) { return sqrt(p.x); }
+            if (p.y > 0.3) { return exp(1000.0 * p.y); }
+            if (p.y < -0.3) { return -exp(-1000.0 * p.y); }
+            return d;
+        }
+    ";
+    let Some(values) = run(&grid, &[(script, &[])]) else {
+        return;
+    };
+    let diagonal = grid.extent().length();
+    assert_field(&grid, &values, 1e-4 * diagonal, |_, p| {
+        Some(if p.x < -0.3 {
+            sphere(p)
+        } else if p.y > 0.3 {
+            diagonal
+        } else if p.y < -0.3 {
+            -diagonal
+        } else {
+            sphere(p)
+        })
+    });
+}
+
 const OFFSET: &str = "
     override amount: f32 = 0.1;
     fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }

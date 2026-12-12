@@ -179,7 +179,9 @@ flowchart LR
   claims plain `.wesl`), compiled whenever they load or change. A script is a WESL
   `fn sdf(p, d) -> f32`; its `override` declarations are its parameters, set by name. The
   last version that compiled keeps running past a broken edit, and its error is kept in
-  the `Scripts` resource. The app reloads changed files in developer builds.
+  the `Scripts` resource. The app reloads changed files in developer builds. What a
+  script returns is written as a number the grid can hold: NaN gives way to its input,
+  and any value is kept within the grid's diagonal.
 - **The library**: scripts import the shared WESL modules of package `distill`; for
   scripts, `script`, `sdf`, `space` and `noise` (`SCRIPT_MODULES`), beside the host's
   `common_types`, `distance_fns` and `util_fns`. `reference` makes what a script author
@@ -555,3 +557,4 @@ tested on CPU in CI.
 | 2026-12-11 | The result is drawn at the centre of the world, where the model's entity is, and no longer moves when the grid grows. The model's entity is hidden; the source mesh is drawn as a child of it to the left, only with the `distill-dev` feature, so `render` frames it only there. |
 | 2026-12-12 | A result that runs on past a side of the grid, such as a ground plane, no longer grows it: the side is reported as cut and the grid keeps its voxels. Room grown for a moved model doubles until it fits, then shrinks to the solid's box, and reach the grid's margin holds takes no room. |
 | 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`; the preview's marches step that much shorter, so a script that scales the field no longer leaves holes, and the status reports the result's steepness. |
+| 2026-12-12 | A script's NaN is replaced by its input and infinity by the grid's diagonal, so a script that divides by zero no longer breaks the preview, the mesher or the face check. |

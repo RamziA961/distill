@@ -46,6 +46,10 @@
 // voxel is lost. `d` is a true distance only while every step before kept it one.
 // Displacing the surface, by noise or waves, makes the field steeper, and functions that
 // rely on true distances, such as `shell`, then come out uneven: put them first.
+//
+// A value that is not a number, such as from `sqrt` of a negative value or `normalize` of
+// a zero vector, is replaced by `d`, and a value of any size is kept within the grid's
+// diagonal, so infinity becomes a large distance with its sign.
 
 import package::common_types::SdfGrid;
 
@@ -118,6 +122,19 @@ fn in_grid(id: vec3<u32>) -> bool {
     return all(id < grid.resolution);
 }
 
-fn write_output(id: vec3<u32>, value: f32) {
-    textureStore(output, id, vec4<f32>(value, 0.0, 0.0, 0.0));
+// Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that
+// `value != value` is never true.
+fn is_number(value: f32) -> bool {
+    let bits = bitcast<u32>(value);
+    return (bits & 0x7f800000u) != 0x7f800000u || (bits & 0x007fffffu) == 0u;
+}
+
+// Writes `value`, the script's result at voxel `id` where the input was `d`, made fit to
+// draw and mesh: NaN gives way to `d`, and any value is kept within the grid's diagonal,
+// past which no distance in the grid can be, so it only ever shortens one and keeps its
+// sign.
+fn write_output(id: vec3<u32>, value: f32, d: f32) {
+    let diagonal = length(vec3<f32>(grid.resolution)) * grid.voxel_size;
+    let kept = select(d, value, is_number(value));
+    textureStore(output, id, vec4<f32>(clamp(kept, -diagonal, diagonal), 0.0, 0.0, 0.0));
 }
