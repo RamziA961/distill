@@ -4,7 +4,6 @@
 use bevy::prelude::*;
 use distill_bevy::{
     GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides,
-    VoxelResolution,
 };
 
 use super::{
@@ -256,55 +255,47 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     assert_eq!(room(world, sphere).grown(), Sides::ZERO);
 }
 
-/// A turned cow, then shrunk: the shrink thins a part at the cow's far side to nothing,
-/// leaving values just over zero where it was. Grown room cut back to the solid alone put
-/// those values at a face, which counted as near and grew it again, round after round.
+/// A body with a thin plate on top, moved up past the grid and then shrunk: the shrink
+/// thins the plate to nothing, leaving values just over zero where it was, past the solid.
+/// Grown room cut back to the solid alone put those values at a face, which counted as
+/// near and grew it again, round after round.
 #[test]
-fn a_part_shrunk_to_nothing_after_a_turn_settles() {
+fn a_part_shrunk_to_nothing_after_a_move_settles() {
     if !has_gpu() {
         return;
     }
     let mut app = headless_app();
-    // The resolution the loop was found at: the rounding of room to whole steps and of the
-    // grid to whole voxels decides which side comes near.
-    app.insert_resource(VoxelResolution(256));
-    let obj = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/models/cow.obj"
-    ))
-    .unwrap();
-    let mesh = bevy_obj::mesh::load_obj_as_mesh(&obj, &bevy_obj::ObjSettings::default()).unwrap();
-    let cow = spawn_mesh(&mut app, mesh);
-    let turn = add_script(
+    // A unit cube with a plate 0.18 thick standing 1.5 above it.
+    let mut mesh = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
+    let plate = Mesh::from(Cuboid::new(0.6, 1.5, 0.18)).translated_by(Vec3::new(0.0, 1.25, 0.0));
+    mesh.merge(&plate).unwrap();
+    let model = spawn_mesh(&mut app, mesh);
+    // Moved up without saying how far, so the grid grows to fit it.
+    let up = add_script(
         &mut app,
         "import distill::script::sample_sdf;
-         import distill::space::rotate;
-         // The centre of the cow's bounds.
-         const centre = vec3<f32>(0.7761264, -0.438658, 0.0);
          fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let z = vec3<f32>(0.0, 0.0, 1.0);
-             let y = vec3<f32>(0.0, 1.0, 0.0);
-             return sample_sdf(rotate(rotate(p - centre, z, 0.7853982), y, 0.7853982) + centre);
+             return sample_sdf(p - vec3<f32>(0.0, 1.5, 0.0));
          }",
     );
+    // Shrunk by more than the plate's half thickness, 0.09, so the plate goes, but by
+    // little enough that it leaves values within two voxels of the surface.
     let shrink = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.1; }",
     );
-    let mut shrink_step = PipelineStep::new(shrink);
-    shrink_step.enabled = false;
-    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(turn), shrink_step]);
+    let pipeline = add_pipeline(
+        &mut app,
+        vec![PipelineStep::new(up), PipelineStep::new(shrink)],
+    );
     app.world_mut()
-        .entity_mut(cow)
-        .insert(SdfPipeline::new(pipeline.clone()));
-    settle(&mut app, cow, "the turned cow to settle");
-
-    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = true);
-    settle(&mut app, cow, "the shrunk cow to settle");
-    let settled = room(app.world(), cow).applied();
+        .entity_mut(model)
+        .insert(SdfPipeline::new(pipeline));
+    settle(&mut app, model, "the moved and shrunk model to settle");
+    let settled = room(app.world(), model).applied();
     for _ in 0..60 {
         super::update(&mut app);
     }
-    assert_eq!(room(app.world(), cow).applied(), settled);
-    assert_eq!(room(app.world(), cow).cut(), [false; 6]);
+    assert_eq!(room(app.world(), model).applied(), settled);
+    assert_eq!(room(app.world(), model).cut(), [false; 6]);
 }

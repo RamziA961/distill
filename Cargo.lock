@@ -2742,7 +2742,6 @@ name = "distill_bevy"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "bevy_obj",
  "distill_core",
  "distill_gpu",
  "naga",
