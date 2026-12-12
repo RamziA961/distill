@@ -15,10 +15,12 @@ use crate::{
 const WORKGROUP_SIZE: u32 = 4;
 const WORD: u64 = size_of::<u32>() as u64;
 
-/// Finds how steep SDF textures are: the most each one's value changes between
-/// neighbouring voxels along an axis, per voxel width. A true distance is at most 1; a
+/// Finds how steep SDF textures are: the most each one's value changes per voxel width,
+/// the larger of the biggest change to a neighbour along an axis and the length of the
+/// field's gradient, however it slopes across the axes. A true distance is about 1; a
 /// field a script made twice as steep is 2, and marching it by its values would step twice
-/// as far as is safe. Values that are not finite are left out.
+/// as far as is safe. Values that are not finite are left out. `steepness.wesl` says why
+/// both measures are taken.
 pub struct SteepnessCheck {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,

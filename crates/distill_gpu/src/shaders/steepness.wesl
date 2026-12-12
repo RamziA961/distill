@@ -1,6 +1,14 @@
-// How steep a field is: the most its value changes between neighbouring voxels along an
-// axis, per voxel width. A true distance changes by at most a voxel's width per voxel, so
-// it is 1 at most; a field twice as steep is 2. One invocation per voxel of the grid.
+// How steep a field is: the most its value can change per voxel width, which is 1 for a
+// true distance and 2 for a field twice as steep. One invocation per voxel of the grid.
+//
+// Two measures are taken at each voxel, and the larger kept:
+//
+// - The largest change to a neighbour along one axis. It catches a jump, however it lies.
+// - The length of the gradient by central differences. Where the field slopes across the
+//   axes, each axis sees only its share of the slope, up to √3 times less than the whole
+//   of it, and the gradient's length sees all of it. Central differences, unlike forward
+//   ones, do not add up across a ridge of a distance, where it changes direction, so a
+//   true distance still measures about 1.
 
 import package::common_types::SdfGrid;
 
@@ -17,8 +25,21 @@ var<storage, read_write> steepest: atomic<u32>;
 
 var<workgroup> group_steepest: atomic<u32>;
 
-// The bits of the largest finite float, past which a value is not a number or infinite.
-const FINITE_LIMIT: u32 = 0x7f800000u;
+// The bits of positive infinity: a float's bits at or past these are infinite or not a
+// number.
+const INFINITE_BITS: u32 = 0x7f800000u;
+
+fn value_at(voxel: vec3<u32>) -> f32 {
+    return textureLoad(field, vec3<i32>(voxel), 0).r;
+}
+
+// Keeps `steepness` for the workgroup if it is a finite number.
+fn keep(steepness: f32) {
+    let bits = bitcast<u32>(steepness);
+    if bits < INFINITE_BITS {
+        atomicMax(&group_steepest, bits);
+    }
+}
 
 @compute @workgroup_size(4, 4, 4)
 fn main(
@@ -30,19 +51,25 @@ fn main(
     }
     workgroupBarrier();
     if all(id < grid.resolution) {
-        let here = textureLoad(field, vec3<i32>(id), 0).r;
-        var change = 0.0;
+        let here = value_at(id);
+        var gradient = vec3<f32>(0.0);
+        var central = true;
         for (var axis = 0u; axis < 3u; axis++) {
             var next = id;
             next[axis] += 1u;
             if next[axis] < grid.resolution[axis] {
-                let there = textureLoad(field, vec3<i32>(next), 0).r;
-                change = max(change, abs(there - here));
+                keep(abs(value_at(next) - here) / grid.voxel_size);
+            }
+            if id[axis] > 0u && next[axis] < grid.resolution[axis] {
+                var previous = id;
+                previous[axis] -= 1u;
+                gradient[axis] = (value_at(next) - value_at(previous)) / 2.0;
+            } else {
+                central = false;
             }
         }
-        let bits = bitcast<u32>(change / grid.voxel_size);
-        if bits < FINITE_LIMIT {
-            atomicMax(&group_steepest, bits);
+        if central {
+            keep(length(gradient) / grid.voxel_size);
         }
     }
     workgroupBarrier();

@@ -69,3 +69,18 @@ fn a_distance_is_as_steep_as_one_and_a_scaled_field_as_its_scale() {
     assert!((found[1] - 3.0).abs() < 3e-3, "{found:?}");
     assert!(found[2] <= 1.0 + 1e-3 && found[2] > 0.9, "{found:?}");
 }
+
+/// A field that slopes across the axes changes along each by only its share of the slope:
+/// a plane four times as steep as a distance, facing along the diagonal, changes by 4/√3
+/// a voxel along each axis. The gradient's length sees the whole slope.
+#[test]
+fn a_field_sloping_across_the_axes_is_as_steep_as_its_whole_slope() {
+    let diagonal = Vec3::ONE.normalize();
+    let plane = |p: Vec3| p.dot(diagonal);
+    let steep_plane = |p: Vec3| 4.0 * plane(p);
+    let Some(found) = steepness(&grid(), &[&plane, &steep_plane]) else {
+        return;
+    };
+    assert!((found[0] - 1.0).abs() < 1e-3, "{found:?}");
+    assert!((found[1] - 4.0).abs() < 4e-3, "{found:?}");
+}

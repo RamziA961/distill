@@ -201,9 +201,15 @@ flowchart LR
   compiled, failed to load or was removed), passes its input through, and its error is on
   the entity's `PipelineStatus`.
 - **Steepness**: each run measures every image it wrote with `distill_gpu`'s
-  `SteepnessCheck`: the most the field changes between neighbouring voxels along an axis,
-  per voxel width, 1 for a true distance. It is read back without waiting, and `SdfData`
-  holds it for the result and for the field the preview draws.
+  `SteepnessCheck`: the most the field changes per voxel width, the larger of the biggest
+  change between neighbouring voxels along an axis and the length of its gradient by
+  central differences, about 1 for a true distance. It is read back without waiting, and
+  `SdfData` holds it for the result and for the field the preview draws. From the moment
+  a run is asked to write an image, the preview marches it as `MAX_MARCH_STEEPNESS` until
+  a measure of that run's output is back (or for good, if the measure cannot be read), so
+  it never marches a field by another field's measure, even while a dragged value
+  replaces each run before it lands. Runs are numbered, and a measure counts only for
+  the run that last wrote its image. The status keeps reporting the last measure meanwhile.
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its images measured,
   and the check of its result's faces back without asking for more room.
@@ -226,7 +232,8 @@ from its texture on the GPU; nothing is meshed to draw it.
   the grid changes, and is despawned with it. It is shown even when the mesh's entity is
   hidden, and casts no shadow.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, dividing each
-  step by how steep the field is (from 1 up to `MAX_MARCH_STEEPNESS`), refines a hit
+  step by how steep the field is (from 1 up to `MAX_MARCH_STEEPNESS`), with enough steps
+  to cross the grid's diagonal at the smallest step, refines a hit
   to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
   of the field (24 linear samples), writes the surface's depth and lights it as a
   `StandardMaterial` extension. Its WESL modules
@@ -558,3 +565,4 @@ tested on CPU in CI.
 | 2026-12-12 | A result that runs on past a side of the grid, such as a ground plane, no longer grows it: the side is reported as cut and the grid keeps its voxels. Room grown for a moved model doubles until it fits, then shrinks to the solid's box, and reach the grid's margin holds takes no room. |
 | 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`; the preview's marches step that much shorter, so a script that scales the field no longer leaves holes, and the status reports the result's steepness. |
 | 2026-12-12 | A script's NaN is replaced by its input and infinity by the grid's diagonal, so a script that divides by zero no longer breaks the preview, the mesher or the face check. |
+| 2026-12-12 | The preview's marches are safe on steep fields: their step limit is sized from the grid's diagonal rather than fixed at 2048, which a long grid through a steep field outran, leaving holes; steepness also takes the length of the field's gradient, which a field sloping across the axes changes by up to √3 times more than along any one; and a field a run is asked to rewrite is marched as the steepest from that moment until a measure of what it now holds is back, rather than by its old measure, while the status keeps reporting the last measure. |
