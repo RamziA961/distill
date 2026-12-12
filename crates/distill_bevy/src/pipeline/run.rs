@@ -7,7 +7,10 @@
 //! grid changes, as the room its steps need does; every step then runs again. After each
 //! run, a check of the result's faces says whether the result reaches the grid's edge.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bevy::{
     ecs::system::{
@@ -30,7 +33,8 @@ use distill_gpu::{
 
 use super::{Pipeline, SdfPipeline};
 use crate::{
-    GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
+    GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems,
+    VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{SdfData, sdf_image},
 };
@@ -170,12 +174,38 @@ struct StepOutputs {
     own: Vec<Option<Handle<Image>>>,
     /// The image holding each step's result after the last completed run, by step.
     results: Vec<Handle<Image>>,
-    /// How steep each image a step wrote is, as far as it has been measured. The voxelized
-    /// mesh is a true distance, so it is not measured.
+    /// How steep each image a step wrote is, as last measured, which the status reports.
+    /// The voxelized mesh is a true distance, so it is not measured.
     steepness: HashMap<AssetId<Image>, f32>,
-    /// A measure of how steep the images a run wrote are, on its way back from the GPU,
-    /// with the images in the order it measures them.
-    measuring: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
+    /// The images a run has been asked to write since they were last measured, whose
+    /// measure says nothing of what they now hold. The preview marches them as carefully
+    /// as any field until a measure of what they hold comes back.
+    unmeasured: HashSet<AssetId<Image>>,
+    /// Counts the runs asked for, so a measure can be told from one of an older run.
+    generation: u64,
+    /// The run that last wrote each image, by its generation.
+    written: HashMap<AssetId<Image>, u64>,
+    /// Measures of how steep the images runs wrote are, on their way back from the GPU,
+    /// each with its run's generation and the images in the order it measures them.
+    measuring: Vec<(u64, SteepnessProbe, Vec<AssetId<Image>>)>,
+}
+
+impl StepOutputs {
+    /// Takes how steep `images`, written by run `generation`, are: `None` where they could
+    /// not be measured. Only a measure of what an image holds now counts.
+    fn measured(&mut self, generation: u64, images: &[AssetId<Image>], found: Option<Vec<f32>>) {
+        for (index, image) in images.iter().enumerate() {
+            if self.written.get(image) != Some(&generation) {
+                continue;
+            }
+            // Not measured: left marched as carefully as any field, and reported as last
+            // measured.
+            if let Some(&steepness) = found.as_ref().and_then(|found| found.get(index)) {
+                self.steepness.insert(*image, steepness);
+                self.unmeasured.remove(image);
+            }
+        }
+    }
 }
 
 /// A pass the main world wants run, until the render world reports back.
@@ -193,6 +223,8 @@ struct PendingRun {
     result: Handle<Image>,
     /// The voxelized mesh the pipeline starts from.
     source: Handle<Image>,
+    /// Which run this is, as [`StepOutputs::generation`] counts them.
+    generation: u64,
 }
 
 #[derive(Clone)]
@@ -554,7 +586,9 @@ fn queue_runs(
             outputs.grid = Some(voxelized.grid);
             outputs.own.clear();
             outputs.steepness.clear();
-            outputs.measuring = None;
+            outputs.unmeasured.clear();
+            outputs.written.clear();
+            outputs.measuring.clear();
             status.requested = None;
         }
         let Some(Wanted { error, steps }) =
@@ -572,7 +606,7 @@ fn queue_runs(
                     let compiled =
                         scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
                     let room_settled = room.is_none_or(GridRoom::is_settled);
-                    let measured = outputs.measuring.is_none();
+                    let measured = outputs.measuring.is_empty();
                     settle(
                         &mut status,
                         pending.is_none() && compiled && room_settled && measured,
@@ -589,6 +623,8 @@ fn queue_runs(
             .map_or(from, |pending| pending.from.min(from));
 
         let grid = voxelized.grid;
+        outputs.generation += 1;
+        let generation = outputs.generation;
         outputs.own.resize(steps.len(), None);
         let mut input = voxelized.image.clone();
         let mut passes = Vec::new();
@@ -598,11 +634,16 @@ fn queue_runs(
             match plan {
                 StepPlan::Pass(error) => step_errors.push(error),
                 StepPlan::Run { script, values } => {
-                    let own = outputs.own[step].get_or_insert_with(|| {
-                        // Copied into if the GPU refuses the step.
-                        images.add(sdf_image(&grid, TextureUsages::COPY_DST))
-                    });
+                    let own = outputs.own[step]
+                        .get_or_insert_with(|| {
+                            // Copied into if the GPU refuses the step.
+                            images.add(sdf_image(&grid, TextureUsages::COPY_DST))
+                        })
+                        .clone();
                     if step >= from {
+                        // From now on the GPU may be writing it.
+                        outputs.written.insert(own.id(), generation);
+                        outputs.unmeasured.insert(own.id());
                         passes.push(Pass {
                             step,
                             script,
@@ -611,7 +652,7 @@ fn queue_runs(
                             target: own.id(),
                         });
                     }
-                    input = own.clone();
+                    input = own;
                     step_errors.push(None);
                 }
             }
@@ -630,6 +671,7 @@ fn queue_runs(
             results,
             result: input,
             source: voxelized.image.clone(),
+            generation,
         });
     }
 }
@@ -673,10 +715,18 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             probe.start();
             room.probe(probe, pending.grid);
         }
-        if let Some((probe, _)) = &steepness {
-            probe.start();
+        match steepness {
+            Some((probe, images)) => {
+                probe.start();
+                outputs.measuring.push((pending.generation, probe, images));
+            }
+            // Nothing measures them: trusted as distances, as the measure's absence says.
+            None => {
+                let images: Vec<_> = pending.passes.iter().map(|pass| pass.target).collect();
+                let ones = vec![1.0; images.len()];
+                outputs.measured(pending.generation, &images, Some(ones));
+            }
         }
-        outputs.measuring = steepness;
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
         sdf.texture = Some(texture);
@@ -694,31 +744,38 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
     }
 }
 
-/// Reads back each measure of how steep a run's images are that has arrived.
+/// Reads back each measure of how steep a run's images are that has arrived. An image whose
+/// measure cannot be read stays marched as carefully as any field is.
 fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &mut StepOutputs)>) {
     let Some(device) = device else {
         return;
     };
     for (entity, mut outputs) in query.iter_mut() {
-        let Some((probe, images)) = &outputs.measuring else {
+        if outputs.measuring.is_empty() {
             continue;
-        };
-        match probe.poll(device.wgpu_device()) {
-            None => continue,
-            Some(Ok(found)) => {
-                let found: Vec<_> = images.iter().copied().zip(found).collect();
-                outputs.steepness.extend(found);
-            }
-            Some(Err(error)) => {
-                error!("Cannot measure how steep entity {entity:?}'s fields are: {error}");
-            }
         }
-        outputs.measuring = None;
+        let mut arrived = Vec::new();
+        outputs.measuring.retain(|(generation, probe, images)| {
+            match probe.poll(device.wgpu_device()) {
+                None => return true,
+                Some(Ok(found)) => arrived.push((*generation, images.clone(), Some(found))),
+                Some(Err(error)) => {
+                    error!("Cannot measure how steep entity {entity:?}'s fields are: {error}");
+                    arrived.push((*generation, images.clone(), None));
+                }
+            }
+            false
+        });
+        for (generation, images, found) in arrived {
+            outputs.measured(generation, &images, found);
+        }
     }
 }
 
 /// Points the preview at the chosen step's output, and says how steep it and the result
-/// are.
+/// are. An image a run has been asked to write since it was last measured is marched as
+/// carefully as any field is, and reported as last measured, or as a distance before its
+/// first measure.
 fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
     for (mut sdf, outputs, pipeline) in query.iter_mut() {
         let preview = pipeline
@@ -727,8 +784,13 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
             .unwrap_or(&sdf.sdf)
             .clone();
         // Not measured: the voxelized mesh, which is a true distance, or not back yet.
-        let steepness = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
-        let (result, previewed) = (steepness(&sdf.sdf), steepness(&preview));
+        let measured = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
+        let result = measured(&sdf.sdf);
+        let previewed = if outputs.unmeasured.contains(&preview.id()) {
+            MAX_MARCH_STEEPNESS
+        } else {
+            measured(&preview)
+        };
         if sdf.preview != preview {
             sdf.preview = preview;
         }
@@ -742,6 +804,70 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn image(n: u128) -> AssetId<Image> {
+        AssetId::Uuid {
+            uuid: bevy::asset::uuid::Uuid::from_u128(n),
+        }
+    }
+
+    /// `outputs` once run `generation` has been asked to write `images`, as `queue_runs`
+    /// leaves them.
+    fn ask_to_write(outputs: &mut StepOutputs, generation: u64, images: &[AssetId<Image>]) {
+        for &image in images {
+            outputs.written.insert(image, generation);
+            outputs.unmeasured.insert(image);
+        }
+    }
+
+    #[test]
+    fn an_image_asked_to_be_written_again_waits_for_its_own_measure() {
+        let (a, b) = (image(1), image(2));
+        let mut outputs = StepOutputs::default();
+        ask_to_write(&mut outputs, 1, &[a, b]);
+        outputs.measured(1, &[a, b], Some(vec![1.0, 2.0]));
+        assert_eq!(outputs.steepness, HashMap::from([(a, 1.0), (b, 2.0)]));
+        assert!(outputs.unmeasured.is_empty());
+
+        // Run 2 rewrites `a` only. Until its measure is back, `a` is unmeasured but keeps
+        // its last measure for the status; `b` is untouched.
+        ask_to_write(&mut outputs, 2, &[a]);
+        assert_eq!(outputs.unmeasured, HashSet::from([a]));
+        assert_eq!(outputs.steepness[&a], 1.0);
+
+        // A measure from run 1 arriving late says nothing of what run 2 wrote.
+        outputs.measured(1, &[a], Some(vec![5.0]));
+        assert_eq!(outputs.unmeasured, HashSet::from([a]));
+        assert_eq!(outputs.steepness[&a], 1.0);
+
+        outputs.measured(2, &[a], Some(vec![4.0]));
+        assert!(outputs.unmeasured.is_empty());
+        assert_eq!(outputs.steepness, HashMap::from([(a, 4.0), (b, 2.0)]));
+    }
+
+    #[test]
+    fn measures_count_whatever_order_they_arrive_in() {
+        let a = image(1);
+        let mut outputs = StepOutputs::default();
+        ask_to_write(&mut outputs, 1, &[a]);
+        ask_to_write(&mut outputs, 2, &[a]);
+        outputs.measured(2, &[a], Some(vec![3.0]));
+        outputs.measured(1, &[a], Some(vec![8.0]));
+        assert_eq!(outputs.steepness[&a], 3.0);
+        assert!(outputs.unmeasured.is_empty());
+    }
+
+    #[test]
+    fn a_measure_that_fails_leaves_the_image_unmeasured_and_its_last_measure_reported() {
+        let a = image(1);
+        let mut outputs = StepOutputs::default();
+        ask_to_write(&mut outputs, 1, &[a]);
+        outputs.measured(1, &[a], Some(vec![2.0]));
+        ask_to_write(&mut outputs, 2, &[a]);
+        outputs.measured(2, &[a], None);
+        assert_eq!(outputs.unmeasured, HashSet::from([a]));
+        assert_eq!(outputs.steepness[&a], 2.0);
+    }
 
     #[test]
     fn settling_as_before_leaves_the_status_unchanged() {

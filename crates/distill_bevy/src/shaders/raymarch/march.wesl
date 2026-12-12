@@ -18,8 +18,15 @@ fn step_scale() -> f32 {
 const MIN_STEP_VOXELS: f32 = 0.25;
 // Steps of the search for the zero crossing once the march has stepped inside.
 const REFINE_STEPS: u32 = 8u;
-// Upper bound on steps; at the smallest step this crosses a 256-voxel diagonal.
-const MAX_STEPS: u32 = 2048u;
+
+// Upper bound on a march's steps: enough to cross the grid's diagonal at the smallest step,
+// so a ray that creeps along a surface or through a steep field reaches the far side of
+// even the longest grid rather than stopping short of it. Every step goes at least the
+// smallest step, so a march ends at the grid's edge before it takes this many.
+fn max_steps() -> u32 {
+    let diagonal = length(vec3<f32>(grid.resolution));
+    return u32(ceil(diagonal / MIN_STEP_VOXELS)) + 1u;
+}
 
 // Where a ray met the surface, as a distance along it, or a negative value if it did not;
 // and how many times it sampled the field to find out.
@@ -42,7 +49,8 @@ fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Trace {
         return Trace(-1.0, samples);
     }
     var t_outside = 0.0; // the last t known to be outside the surface
-    for (var i = 0u; i < MAX_STEPS && t_outside < t_end; i++) {
+    let steps = max_steps();
+    for (var i = 0u; i < steps && t_outside < t_end; i++) {
         let t = min(t_outside + max(d_outside * step_scale(), min_step), t_end);
         let d = sdf(origin + dir * t);
         samples += 1u;
@@ -128,9 +136,9 @@ struct Inside {
 
 // How much of the ray from `origin` to `t_end` lies inside the solid. The field cannot
 // change sign closer to a point than its value there over `steepness`, so each step goes
-// most of that, inside or out, and at least a quarter of a voxel. A step whose ends differ in sign is split
-// where the field between them, taken as linear, crosses zero: over a step so short it
-// nearly is, so each crossing is placed far closer than the step.
+// most of that, inside or out, and at least a quarter of a voxel. A step whose ends differ
+// in sign is split where the field between them, taken as linear, crosses zero: over a
+// step so short it nearly is, so each crossing is placed far closer than the step.
 fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
     let min_step = grid.voxel_size * MIN_STEP_VOXELS;
     var inside = Inside(0.0, -1.0);
@@ -139,7 +147,8 @@ fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
     if (d < 0.0) {
         inside.t_first = 0.0;
     }
-    for (var i = 0u; i < MAX_STEPS && t < t_end; i++) {
+    let steps = max_steps();
+    for (var i = 0u; i < steps && t < t_end; i++) {
         let step = min(max(abs(d) * step_scale(), min_step), t_end - t);
         let next = sdf(origin + dir * (t + step));
         if (d < 0.0 && next < 0.0) {

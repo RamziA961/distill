@@ -501,14 +501,51 @@ fn draws_a_thin_slab_at_a_grazing_angle() {
     if !has_gpu() {
         return;
     }
-    // About 1° above the slab's plane.
-    assert_slab_drawn(0.008, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
+    // Looking at the slab's middle from about 1° above its plane.
+    assert_slab_drawn(
+        Vec3::new(1.0, 0.008, 1.0),
+        1.5..3.0,
+        &Setup {
+            camera_offset: Vec3::new(0.0, 0.05, 3.0),
+            fov: 30f32.to_radians(),
+            ..default()
+        },
+    );
 }
 
-/// Draws a slab `2 * half_y` thick, which must be `thickness` voxels, seen from
-/// `camera_offset`, and checks it has no holes and is not drawn far past its faces.
-fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset: Vec3) {
-    let half = Vec3::new(1.0, half_y, 1.0);
+/// A slab six units long, through a field that is a distance near the slab but jumps
+/// eightfold far from it. The jump makes the whole field count as eight times as steep as
+/// a distance, so near the slab every step is an eighth of what it could be, or the
+/// smallest step. The camera sits a voxel and a half above the slab's near end looking
+/// level along it, and rows of pixels a few hundredths of a degree below level meet it
+/// more than 512 voxels on, after more than 2048 of the smallest steps: a march with too
+/// few steps for the grid's length stops short of it and leaves holes.
+#[test]
+fn draws_a_long_slab_at_a_grazing_angle_through_a_steep_field() {
+    if !has_gpu() {
+        return;
+    }
+    let top = 0.01;
+    let eye = top + 0.013;
+    assert_slab_drawn(
+        Vec3::new(0.05, top, 3.0),
+        1.5..3.0,
+        &Setup {
+            camera_offset: Vec3::new(0.0, 0.0, 6.3),
+            fov: 2f32.to_radians(),
+            target: Vec3::new(0.0, eye, -3.0),
+            script: Some(
+                "fn sdf(p: vec3<f32>, d: f32) -> f32 { return select(d, 8.0 * d, d > 0.1); }",
+            ),
+            ..default()
+        },
+    );
+}
+
+/// Draws a slab with half extents `half`, which must be `thickness` voxels thick, seen and
+/// run through a script as `setup` says, and checks it has no holes and is not drawn far
+/// past its faces. Only the setup's camera, field of view, target and script are used.
+fn assert_slab_drawn(half: Vec3, thickness: std::ops::Range<f32>, setup: &Setup) {
     let mut app = headless_app();
     app.insert_resource(ClearColor(CLEAR));
     let world = app.world_mut();
@@ -524,6 +561,13 @@ fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset
             REFERENCE_LAYER,
         ))
         .id();
+    if let Some(text) = setup.script {
+        let script = add_script(&mut app, text);
+        let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+        app.world_mut()
+            .entity_mut(slab)
+            .insert(SdfPipeline::new(pipeline));
+    }
 
     let mut target = None;
     update_until(&mut app, "the raymarch target", |world| {
@@ -534,6 +578,13 @@ fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset
             .map(|(entity, _)| entity);
         target.is_some()
     });
+    if setup.script.is_some() {
+        update_until(&mut app, "the pipeline to settle", |world| {
+            world
+                .get::<PipelineStatus>(slab)
+                .is_some_and(PipelineStatus::is_settled)
+        });
+    }
     let world = app.world_mut();
     let voxel = world.get::<SdfData>(slab).unwrap().grid.voxel_size;
     let voxels = 2.0 * half.y / voxel;
@@ -542,16 +593,10 @@ fn assert_slab_drawn(half_y: f32, thickness: std::ops::Range<f32>, camera_offset
         "the slab should be {thickness:?} voxels thick, not {voxels}"
     );
 
-    // Looking at the slab's middle.
-    let setup = Setup {
-        camera_offset,
-        fov: 30f32.to_radians(),
-        ..default()
-    };
     let object = *world.get::<Transform>(target.unwrap()).unwrap();
-    let view = View::new(&setup, &object);
+    let view = View::new(setup, &object);
     let image = new_image(world, IMAGE_SIZE);
-    world.spawn(view.spawn_camera(&setup, &image));
+    world.spawn(view.spawn_camera(setup, &image));
 
     // The first frames may not have the material ready. Take the first frame that shows
     // the slab, or the last of a few, so a slab never drawn fails as holes.

@@ -14,7 +14,8 @@ something specific here, and change it when its meaning does.
   every side, less what its margin already holds, and more on sides a result comes close
   to.
 - **Steepness**: how much faster a field changes than a distance does: the most its value
-  changes between neighbouring voxels, per voxel width. 1 for a true distance; a script
+  changes per voxel width, between neighbouring voxels or along its gradient, however that
+  slopes across the axes. About 1 for a true distance; a script
   that scales, twists or displaces the field can make it more, and the preview then takes
   shorter steps.
 - **Voxel**: one cell of the grid, holding the field's value at its centre. Detail finer
