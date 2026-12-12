@@ -6,7 +6,10 @@ use bytemuck::{Pod, Zeroable};
 use distill_core::{Bvh, SdfGrid};
 use wgpu::util::DeviceExt;
 
-use crate::shaders::{self, ShaderError};
+use crate::{
+    PassTimer,
+    shaders::{self, ShaderError},
+};
 
 /// Texel format of SDF textures: one 32-bit float per voxel.
 pub const SDF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -189,7 +192,7 @@ impl Voxelizer {
         target: &wgpu::TextureView,
     ) {
         let voxelization = self.prepare(device, bvh, grid, target);
-        self.record(device, encoder, &voxelization, &Slab::whole(grid));
+        self.record(device, encoder, &voxelization, &Slab::whole(grid), None);
     }
 
     /// Uploads `bvh`'s mesh to voxelize into `target`, which must view a texture made from
@@ -263,13 +266,14 @@ impl Voxelizer {
         }
     }
 
-    /// Records a pass that fills `slab` of `voxelization`'s grid.
+    /// Records a pass that fills `slab` of `voxelization`'s grid, timed by `timer` if given.
     pub fn record(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         voxelization: &Voxelization,
         slab: &Slab,
+        timer: Option<&PassTimer>,
     ) {
         let resolution = voxelization.grid.resolution;
         let rows = slab.rows.start..slab.rows.end.min(resolution.y);
@@ -298,7 +302,7 @@ impl Voxelizer {
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize"),
-            timestamp_writes: None,
+            timestamp_writes: timer.map(PassTimer::writes),
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &voxelization.bind_group, &[]);
@@ -308,6 +312,10 @@ impl Voxelizer {
             rows.len().div_ceil(WORKGROUP_SIZE as usize) as u32,
             layers.len().div_ceil(WORKGROUP_SIZE as usize) as u32,
         );
+        drop(pass);
+        if let Some(timer) = timer {
+            timer.resolve(encoder);
+        }
     }
 }
 

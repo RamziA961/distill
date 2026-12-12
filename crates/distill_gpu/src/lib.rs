@@ -9,6 +9,7 @@ mod readback;
 mod script;
 pub mod shaders;
 mod steepness;
+mod timer;
 mod voxelize;
 
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport, NEAR_VOXELS};
@@ -18,4 +19,5 @@ pub use script::{
 };
 pub use shaders::{ShaderError, SourceLocation};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
+pub use timer::PassTimer;
 pub use voxelize::{SDF_FORMAT, Slab, Voxelization, Voxelizer, sdf_texture_descriptor};

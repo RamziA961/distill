@@ -57,8 +57,8 @@ pub(crate) trait RenderJob: Send + Sync + 'static {
     ) -> Option<Self::Done>;
 }
 
-/// Called once the GPU has done the work submitted with it.
-type WhenDone = Box<dyn FnOnce() + Send>;
+/// Called once the frame's work is submitted, or once the GPU has done it.
+type Then = Box<dyn FnOnce() + Send>;
 
 /// The frame's command encoder, made the first time a job records into it, so a frame with
 /// nothing ready submits nothing.
@@ -66,7 +66,8 @@ pub(crate) struct Encoder<'a> {
     device: &'a RenderDevice,
     label: &'static str,
     encoder: Option<CommandEncoder>,
-    when_done: Vec<WhenDone>,
+    after_submit: Vec<Then>,
+    when_done: Vec<Then>,
 }
 
 impl Encoder<'_> {
@@ -75,6 +76,11 @@ impl Encoder<'_> {
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) })
         })
+    }
+
+    /// Calls `then` once this frame's encoder is submitted.
+    pub(crate) fn after_submit(&mut self, then: impl FnOnce() + Send + 'static) {
+        self.after_submit.push(Box::new(then));
     }
 
     /// Calls `done` once the GPU has finished what this frame's encoder holds.
@@ -172,6 +178,7 @@ fn record_jobs<J: RenderJob>(
         device: &device,
         label: J::LABEL,
         encoder: None,
+        after_submit: Vec::new(),
         when_done: Vec::new(),
     };
     let mut done = Vec::new();
@@ -186,6 +193,9 @@ fn record_jobs<J: RenderJob>(
     );
     if let Some(commands) = encoder.encoder {
         queue.submit([commands.finish()]);
+    }
+    for then in encoder.after_submit {
+        then();
     }
     for done in encoder.when_done {
         queue.on_submitted_work_done(done);

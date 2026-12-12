@@ -127,7 +127,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   exists only on the GPU, a slab a frame: a heavy mesh on a fine grid takes the GPU longer
   than a driver lets one job run before it resets the GPU, so each slab is sized from how
   long the one before took, to about a tenth of a second. A slab is whole layers, or a band
-  of rows in one layer when a layer is too much for one.
+  of rows in one layer when a layer is too much for one. Slabs are timed on the GPU, by
+  timestamps it writes as each begins and ends; where it cannot write them, by the wall
+  clock, which can count a wait for a frame, so slabs then grow more slowly.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with
@@ -145,8 +147,8 @@ implements `RenderJob`, saying which component asks for it, what tells a request
 replacing it, and how to copy it into the render world and record it. Every job whose
 inputs are on the GPU is recorded into one command encoder before the frame draws, and
 what was submitted comes back to the main world through `JobsDone`. A job may record part
-of its work and go on next frame, and can ask to hear when the GPU has done a frame's
-work. Voxelizing and pipeline runs are its two kinds.
+of its work and go on next frame, and can ask for a call once the frame's work is
+submitted or once the GPU has done it. Voxelizing and pipeline runs are its two kinds.
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
 `crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`

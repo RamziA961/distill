@@ -20,7 +20,12 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
     )
     .unwrap_or_else(|error| panic!("no GPU adapter: {error}"));
     eprintln!("Using {:?}", adapter.get_info());
-    futures_lite::future::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+    // Timestamps where the adapter has them, as the app's device does.
+    let descriptor = wgpu::DeviceDescriptor {
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..Default::default()
+    };
+    futures_lite::future::block_on(adapter.request_device(&descriptor))
         .expect("the adapter gives a device with default limits")
 }
 
