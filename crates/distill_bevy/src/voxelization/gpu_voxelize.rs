@@ -6,6 +6,7 @@
 //! long the one before took.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -19,7 +20,7 @@ use bevy::{
     render::{
         RenderApp,
         render_asset::RenderAssets,
-        render_resource::TextureUsages,
+        render_resource::{TextureUsages, WgpuFeatures},
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
     },
@@ -118,8 +119,9 @@ enum Reading {
 /// Reads how long a slab took.
 type Timing = Box<dyn Fn() -> Reading + Send + Sync>;
 
-/// Splits a grid into slabs, one in flight at a time, each sized from how long the one
-/// before took to run. Sizes count rows, along y, each whole along x: a slab of a layer's
+/// Splits a grid into slabs, each sized from how long the last one run took. Timed on the
+/// GPU, two may be in flight, so the GPU need not wait a frame for the next; timed on the
+/// wall clock, whose times would then overlap, one. Sizes count rows, along y, each whole along x: a slab of a layer's
 /// rows or more is whole layers, along z; one of fewer is a band of rows in one layer, so a
 /// grid with layers too big for one job is still split finely enough.
 struct Slabs {
@@ -132,8 +134,8 @@ struct Slabs {
     layer: u32,
     /// Rows the next slab holds.
     size: u32,
-    /// The slab in flight: its rows, and how long it took.
-    in_flight: Option<(u32, Timing)>,
+    /// The slabs in flight, oldest first: their rows, and how long each took.
+    in_flight: VecDeque<(u32, Timing)>,
 }
 
 impl Slabs {
@@ -146,19 +148,22 @@ impl Slabs {
             row: 0,
             layer: 0,
             size: (FIRST_SLAB_VOXELS / row_voxels).clamp(1, u64::from(u32::MAX)) as u32,
-            in_flight: None,
+            in_flight: VecDeque::new(),
         }
     }
 
-    /// The next slab, or `None` while the one before is still on the GPU.
-    fn next(&mut self) -> Option<Slab> {
-        if let Some((rows, timing)) = &self.in_flight {
+    /// The next slab, or `None` while `most_in_flight` are still on the GPU.
+    fn next(&mut self, most_in_flight: usize) -> Option<Slab> {
+        while let Some((rows, timing)) = self.in_flight.front() {
             match timing() {
-                Reading::Pending => return None,
+                Reading::Pending => break,
                 Reading::Took(took, clock) => self.size = resized(self.size, *rows, took, clock),
                 Reading::Unknown => {}
             }
-            self.in_flight = None;
+            self.in_flight.pop_front();
+        }
+        if self.in_flight.len() >= most_in_flight {
+            return None;
         }
         let slab = if self.row == 0 && self.size >= self.rows {
             let layers = self.layer..(self.layer + self.size / self.rows).min(self.layers);
@@ -193,7 +198,7 @@ impl Slabs {
     /// reads.
     fn sent(&mut self, slab: &Slab, timing: Timing) {
         let rows = (slab.rows.len() * slab.layers.len()) as u32;
-        self.in_flight = Some((rows, timing));
+        self.in_flight.push_back((rows, timing));
     }
 }
 
@@ -294,7 +299,11 @@ impl RenderJob for Voxelize {
                 job.slabs.insert((voxelization, Slabs::new(&job.grid)))
             }
         };
-        let slab = slabs.next()?;
+        let timestamps = device
+            .wgpu_device()
+            .features()
+            .contains(WgpuFeatures::TIMESTAMP_QUERY);
+        let slab = slabs.next(if timestamps { 2 } else { 1 })?;
         debug!(
             rows = ?slab.rows,
             layers = ?slab.layers,
@@ -455,7 +464,7 @@ mod tests {
         let mut slabs = Slabs::new(&grid(resolution));
         let mut recorded = Vec::new();
         while !slabs.recorded() {
-            let slab = slabs.next().expect("the slab before is done");
+            let slab = slabs.next(1).expect("the slab before is done");
             let voxels = voxels(&slab, slabs.row_voxels);
             let took = per_voxel * voxels as u32;
             slabs.sent(&slab, Box::new(move || Reading::Took(took, clock)));
@@ -500,18 +509,18 @@ mod tests {
     #[test]
     fn a_slab_waits_for_the_one_before() {
         let mut slabs = Slabs::new(&grid(UVec3::splat(64)));
-        assert_eq!(slabs.next().unwrap().layers, 0..64);
+        assert_eq!(slabs.next(1).unwrap().layers, 0..64);
         let mut slabs = Slabs::new(&grid(UVec3::splat(512)));
-        let first = slabs.next().unwrap();
+        let first = slabs.next(1).unwrap();
         let done = Arc::new(OnceLock::new());
         let read = done.clone();
         slabs.sent(
             &first,
             Box::new(move || *read.get().unwrap_or(&Reading::Pending)),
         );
-        assert_eq!(slabs.next(), None, "a slab is still on the GPU");
+        assert_eq!(slabs.next(1), None, "a slab is still on the GPU");
         _ = done.set(Reading::Unknown);
-        let second = slabs.next().unwrap();
+        let second = slabs.next(1).unwrap();
         assert_eq!(second.layers.start, first.layers.end);
         assert_eq!(
             second.layers.len(),
@@ -563,6 +572,28 @@ mod tests {
         assert_eq!(resized(10, 10, Duration::ZERO, Clock::Wall), 40);
         assert_eq!(resized(10, 10, SLAB_TIME * 100, Clock::Wall), 3);
         assert_eq!(resized(1, 1, SLAB_TIME * 100, Clock::Wall), 1);
+    }
+
+    /// With two allowed in flight, a second slab is handed out while the first runs, and
+    /// a third only once the first is done, sized from its time.
+    #[test]
+    fn two_slabs_may_be_in_flight() {
+        let mut slabs = Slabs::new(&grid(UVec3::splat(512)));
+        let pending = || -> Timing { Box::new(|| Reading::Pending) };
+        let first = slabs.next(2).unwrap();
+        let done = Arc::new(OnceLock::new());
+        let read = done.clone();
+        slabs.sent(
+            &first,
+            Box::new(move || *read.get().unwrap_or(&Reading::Pending)),
+        );
+        let second = slabs.next(2).expect("one is in flight");
+        assert_eq!(second.layers.start, first.layers.end);
+        slabs.sent(&second, pending());
+        assert_eq!(slabs.next(2), None, "two are in flight");
+        _ = done.set(Reading::Took(SLAB_TIME / 2, Clock::Gpu));
+        let third = slabs.next(2).expect("the first is done");
+        assert_eq!(third.layers.len(), 2 * first.layers.len());
     }
 
     /// Timed on the GPU, a slab grows sixty-four-fold at most, and shrinks straight to size.

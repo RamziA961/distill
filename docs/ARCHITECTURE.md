@@ -128,8 +128,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   than a driver lets one job run before it resets the GPU, so each slab is sized from how
   long the one before took, to about a tenth of a second. A slab is whole layers, or a band
   of rows in one layer when a layer is too much for one. Slabs are timed on the GPU, by
-  timestamps it writes as each begins and ends; where it cannot write them, by the wall
-  clock, which can count a wait for a frame, so slabs then grow more slowly.
+  timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
+  waits a frame for the next; where it cannot write them, by the wall clock, which can
+  count a wait for a frame, so slabs then go one at a time and grow more slowly.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with
