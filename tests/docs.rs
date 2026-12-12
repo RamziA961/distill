@@ -6,6 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The change log, whose paths need not exist now.
+const CHANGE_LOG: &str = "CHANGELOG.md";
+
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -16,11 +19,9 @@ fn docs() -> Vec<(PathBuf, String)> {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+        .filter(|path| !path.ends_with(CHANGE_LOG))
         .map(|path| {
-            let mut text = fs::read_to_string(&path).unwrap();
-            if let Some(log) = text.find("\n## Change log") {
-                text.truncate(log);
-            }
+            let text = fs::read_to_string(&path).unwrap();
             (path, text)
         })
         .collect();

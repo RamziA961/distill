@@ -6,7 +6,7 @@ be. [ARCHITECTURE.md](ARCHITECTURE.md) says where each part's code is, and its
 when the way of doing it changes.
 
 Whatever you add, update the docs in the same change: [ARCHITECTURE.md](ARCHITECTURE.md)
-(Current, and a change-log row) when the structure changes, a `//!` comment for a new
+and a row in [CHANGELOG.md](CHANGELOG.md) when the structure changes, a `//!` comment for a new
 module, [GLOSSARY.md](GLOSSARY.md) for a new term, [CLI.md](CLI.md) for the command
 line, and the README for what a user runs or calls.
 

@@ -177,8 +177,9 @@ The FPS overlay waits for the display's refresh. To see what a frame really cost
 [docs/CLI.md](docs/CLI.md) describes the command line,
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) how distill is built and the rules it
 follows, [docs/EXTENDING.md](docs/EXTENDING.md) how to add a command, a control-server
-method, a library function or a modelling guide, and [docs/GLOSSARY.md](docs/GLOSSARY.md)
-the words it uses.
+method, a library function or a modelling guide, [docs/GLOSSARY.md](docs/GLOSSARY.md)
+the words it uses, and [docs/CHANGELOG.md](docs/CHANGELOG.md) how its architecture got
+here.
 
 ## Driving distill from outside
 

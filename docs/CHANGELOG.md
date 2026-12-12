@@ -1,0 +1,74 @@
+# Change log
+
+Each change to distill's architecture, newest last, as it was when made. Paths and names here
+may no longer exist; [ARCHITECTURE.md](ARCHITECTURE.md) says what is true now. A row says
+what changed and where, in a sentence or two; test-only changes and small fixes get none.
+
+| Date | Change |
+| --- | --- |
+| 2026-12-07 | Baseline recorded at `57c2a47`. Target set: mesh to SDF to script steps to mesh. |
+| 2026-12-07 | Added `distill_core`. The BVH moved there and now splits spatially and rejects empty meshes. |
+| 2026-12-07 | Added `SdfGrid` to `distill_core`: the voxelizer and the raymarcher read the same grid, so the SDF is drawn where it was sampled. |
+| 2026-12-08 | Rewrote the raymarcher: it draws the cuboid's back faces so it works from inside, writes the surface's depth and reads the camera from Bevy's view uniform. |
+| 2026-12-08 | `distill_core` meshes an SDF with naive surface nets and writes OBJ and binary STL; the E key exports every computed SDF to `temp/`. |
+| 2026-12-08 | Added `distill_gpu`: a wgpu voxelizer writing a 3D storage texture, a blocking readback and the shared WGSL modules, imported as `distill::...`. |
+| 2026-12-08 | The app voxelizes with `distill_gpu` in Bevy's render world, into the texture the raymarcher samples, so the SDF no longer goes to the CPU and back. Removed `bevy_app_compute`. |
+| 2026-12-08 | Upgraded Bevy from 0.17 to 0.20 (wgpu 30, naga 30, glam 0.33). Shaders are now WESL modules, which `distill_gpu` compiles with the `wesl` crate. |
+| 2026-12-08 | The voxelizer takes the sign from generalized winding numbers, with a dipole per BVH node, so signs are right on meshes with holes and self-overlaps. |
+| 2026-12-08 | Added headless tests that run the app's plugins on a GPU without a window. |
+| 2026-12-08 | CI no longer runs the GPU tests: on Mesa's software Vulkan driver the headless tests crashed intermittently. |
+| 2026-12-08 | Added `distill_bevy`, holding the BVH and voxelization plugins and the raymarcher. The app keeps the window, camera and scene, and writes meshes and slices through its `OutputPlugin`. |
+| 2026-12-08 | Added a script runner to `distill_gpu`: a WESL `fn sdf(p, d) -> f32` run once per voxel, its `override` declarations its parameters. Example scripts are in `assets/scripts`. |
+| 2026-12-08 | The app runs a script on each mesh's SDF, with a plugin and component per stage, added by `DistillPlugins`. Scripts are `.distill.wesl` assets that keep the last version that compiled. |
+| 2026-12-08 | Script compile errors carry their line and column in the script. |
+| 2026-12-08 | Added the script editor, an egui panel (`bevy_egui`, in the app only) that edits a script with its syntax coloured and its error line marked. |
+| 2026-12-08 | Added pipelines: a `Pipeline` asset of steps, each a script with its own values, run in order. A change reruns from the first step that differs, and `SdfData::preview` draws any step's output. |
+| 2026-12-08 | The app starts with an empty pipeline, built in a pipeline window that adds, removes, moves, renames, switches off and previews steps. |
+| 2026-12-08 | The raymarcher refines a hit to the field's zero crossing and takes normals from a tricubic B-spline of the field, so shading has no facets. |
+| 2026-12-09 | Grids are 256 voxels a side by default instead of 128, set by the new `VoxelResolution` resource, so thin parts such as the cow's ears hold together. |
+| 2026-12-09 | Objects are files: one `.distill.ron` holds the source mesh and every step with its script's whole source, opened and saved through native dialogs (`rfd`). The preview became a child of its mesh. |
+| 2026-12-09 | Voxelizing and pipeline runs share one way of doing render-world work for an entity, `render_jobs`. |
+| 2026-12-09 | Snapshots and exports go to a new numbered folder in `temp/` in the folder the app runs from. |
+| 2026-12-09 | Added a step-count view, picked through `PreviewView` from a new toolbar over the 3D view. |
+| 2026-12-09 | wgpu is built with its `std` feature, which keeps error scopes per thread; with one stack for every thread, opening an object with steps panicked about half the time. |
+| 2026-12-09 | The raymarcher's shader is split into WESL modules registered as `distill_bevy::raymarch::...`. |
+| 2026-12-09 | Added a section view: `SectionView` cuts every preview with a plane, drawn as a `SectionPlane` showing the field across it. A key below the 3D view shows the view's colours. |
+| 2026-12-09 | The camera orbits the model with the mouse (`OrbitCamera`) instead of flying with a captured cursor. |
+| 2026-12-09 | One keymap, `keymap::KEYMAP`, lists every action and its keys; keys and buttons both send an `Action`. |
+| 2026-12-09 | Added a control server behind the `remote` feature: Bevy's remote protocol on localhost:15702 with `distill/` methods, called from the shell with `scripts/brp`. |
+| 2026-12-09 | Added `Command`: everything done to the object as data, carried out in one place, `command::run`, for the editor and the control server's `distill/command` alike. |
+| 2026-12-09 | Added `crates/distill_mcp`, an MCP server over stdio that calls the control server, registered in `.mcp.json`. |
+| 2026-12-10 | Target: a slicer for resin printers in millimetres, and `command::run` at the centre of every client. |
+| 2026-12-10 | Added `crates/distill_protocol`: the control server's methods and `Command`, shared by the app and the MCP server, whose tool schemas are generated from them. The MCP server offers one tool per command. |
+| 2026-12-10 | The status gains the model's bounds and grid, each step's parameters and whether the pipeline has settled; the MCP server answers a command once it has. |
+| 2026-12-10 | Added `distill/render`, which draws the result, the source or both from a camera of its own, and `distill/view`, both offered as MCP tools. |
+| 2026-12-10 | The MCP server runs on `rmcp` and tokio in place of its own JSON-RPC loop. |
+| 2026-12-10 | The script library is documented for reuse: `distill_gpu`'s `reference` makes each module's reference from its `///` docs, served by `distill/library` and as MCP resources. |
+| 2026-12-10 | The script library grows: more shapes in `distill::sdf`, and the new `distill::space` to rotate, mirror, repeat, twist and bend. |
+| 2026-12-10 | The script guide and the MCP server's instructions teach a pipeline of small steps, one job each. |
+| 2026-12-10 | The MCP server serves modelling guides at `distill://skill/<name>`, written in `crates/distill_mcp/skill/`, with evals to test them in `skill/evals/`. |
+| 2026-12-10 | The model can be measured: `distill_core`'s `Field` answers values, extents and ray crossings on the CPU, through `distill/measure` and the MCP `measure` tool. |
+| 2026-12-10 | The Current architecture is split by part, each with a diagram of how its pieces connect and the details in the text. |
+| 2026-12-10 | The rules the code keeps are written out, beside the new `EXTENDING.md` and `GLOSSARY.md`; a test checks that every path the docs name exists. |
+| 2026-12-10 | The section plane can face any direction, with handles in the editor to slide and tilt it. |
+| 2026-12-10 | The editor has a ruler, which finds points on the CPU through a read-back copy of the previewed field. |
+| 2026-12-10 | The editor has a thickness gauge beside the ruler. |
+| 2026-12-10 | The key shows the model's size and volume, worked out on another thread from a copy read back without waiting for the GPU. |
+| 2026-12-10 | `distill/measure` gives the solid's volume when asked. |
+| 2026-12-10 | Added a thin-wall view, rulers held to an axis, and the size of the solid a section cuts. |
+| 2026-12-10 | Added undo, redo and a history of changes to the steps, noting whether the user or an agent made each. |
+| 2026-12-10 | Added the headless run, `distill run FILE --export DIR`; the window's parts of the object plugin moved into `ObjectWindowPlugin`. |
+| 2026-12-10 | Exports are named after the object (`cow.obj`, `cow_occ_000.png`). |
+| 2026-12-11 | The headless run became a subcommand per job: `distill run FILE --export DIR` is now `distill export FILE DIR`. The `mise run headless` task is gone. |
+| 2026-12-11 | Added `distill measure`, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature. |
+| 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid. |
+| 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module. |
+| 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, so long and flat models get smaller voxels. |
+| 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, and gives more to sides a result comes close to, so a step that turns the model no longer cuts it off. |
+| 2026-12-11 | The result is drawn at the centre of the world and no longer moves when the grid grows; the source mesh is drawn beside it only with the `distill-dev` feature. |
+| 2026-12-12 | A result that runs on past a side of the grid, such as a ground plane, no longer grows it: the side is reported as cut. |
+| 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`, and the preview's marches step that much shorter, so a script that scales the field no longer leaves holes. |
+| 2026-12-12 | A script's NaN is replaced by its input and infinity by the grid's diagonal, so a script that divides by zero no longer breaks the preview, the mesher or the face check. |
+| 2026-12-12 | The preview's step limit is sized from the grid's diagonal, steepness takes the field's gradient, and a field being rewritten is marched as the steepest until its new measure is back. |
+| 2026-12-12 | Grown room is cut back to the box the face check counts as near, rather than to the solid's box, so the grid no longer resizes for ever after a step thins a part to nothing. |
+| 2026-12-12 | The change log moved here from `ARCHITECTURE.md`, and the Target keeps only what is not built yet: its Control and Crates views, now true, are in the Rules and the Current. |
