@@ -124,7 +124,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
-  exists only on the GPU.
+  exists only on the GPU, a slab of layers a frame: a heavy mesh on a fine grid takes the
+  GPU longer than a driver lets one job run before it resets the GPU, so each slab is
+  sized from how long the one before took, to about a tenth of a second.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with
@@ -141,8 +143,9 @@ Work done for an entity in the render world goes through `render_jobs`: a kind o
 implements `RenderJob`, saying which component asks for it, what tells a request from one
 replacing it, and how to copy it into the render world and record it. Every job whose
 inputs are on the GPU is recorded into one command encoder before the frame draws, and
-what was submitted comes back to the main world through `JobsDone`. Voxelizing and
-pipeline runs are its two kinds.
+what was submitted comes back to the main world through `JobsDone`. A job may record part
+of its work and go on next frame, and can ask to hear when the GPU has done a frame's
+work. Voxelizing and pipeline runs are its two kinds.
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
 `crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`

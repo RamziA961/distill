@@ -120,6 +120,34 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
+/// A grid filled a slab of layers at a time, each in its own submission and of sizes that
+/// cut across workgroups, holds exactly what one dispatch over the whole grid writes.
+#[test]
+fn slabs_fill_the_grid_as_one_dispatch_does() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
+    let whole = voxelize(&device, &queue, &bvh, &grid);
+
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
+    let view = texture.create_view(&Default::default());
+    let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut first = 0;
+    for size in [1, 6, 3, 9].into_iter().cycle() {
+        if first >= grid.resolution.z {
+            break;
+        }
+        let mut encoder = device.create_command_encoder(&Default::default());
+        voxelizer.record(&device, &mut encoder, &voxelization, first..first + size);
+        queue.submit([encoder.finish()]);
+        first += size;
+    }
+    let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
+    assert!(whole == slabs, "the slabs differ from one dispatch");
+}
+
 /// Two cubes far apart along X fill a long, flat box grid: every voxel still matches the
 /// CPU reference, so the grid's three sides and its storage order agree on the GPU.
 #[test]

@@ -72,3 +72,4 @@ what changed and where, in a sentence or two; test-only changes and small fixes 
 | 2026-12-12 | The preview's step limit is sized from the grid's diagonal, steepness takes the field's gradient, and a field being rewritten is marched as the steepest until its new measure is back. |
 | 2026-12-12 | Grown room is cut back to the box the face check counts as near, rather than to the solid's box, so the grid no longer resizes for ever after a step thins a part to nothing. |
 | 2026-12-12 | The change log moved here from `ARCHITECTURE.md`, and the Target keeps only what is not built yet: its Control and Crates views, now true, are in the Rules and the Current. |
+| 2026-12-12 | The voxelizer fills a grid a slab of layers a frame, each sized to about a tenth of a second from the one before, so a heavy mesh on a fine grid no longer runs past the driver's watchdog and loses the GPU. |

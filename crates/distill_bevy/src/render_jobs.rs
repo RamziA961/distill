@@ -3,7 +3,8 @@
 //! The main world asks by giving an entity a request, which the render world reads during
 //! extraction. Each frame, every job whose inputs have reached the GPU is recorded into one
 //! command encoder, submitted before the frame draws, and reported back to the main world
-//! over a channel. A request is extracted once, unless it is replaced by one with another
+//! over a channel. A job too long for one submission records a part each frame until it is
+//! done. A request is extracted once, unless it is replaced by one with another
 //! key; jobs for entities that are despawned, or whose request is gone, are forgotten.
 
 use std::sync::{Mutex, mpsc};
@@ -45,15 +46,19 @@ pub(crate) trait RenderJob: Send + Sync + 'static {
 
     fn job(request: QueryItem<'_, '_, Self::Request>) -> Self::Job;
 
-    /// Records `job`, or returns `None`, leaving `encoder` untouched, while what it needs
-    /// has not reached the GPU; it is tried again next frame.
+    /// Records `job`, or returns `None` to be called again next frame: while what it needs
+    /// has not reached the GPU, leaving `encoder` untouched, or once it has recorded part of
+    /// the work and keeps in `job` how far it got.
     fn record(
-        job: &Self::Job,
+        job: &mut Self::Job,
         param: &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done>;
 }
+
+/// Called once the GPU has done the work submitted with it.
+type WhenDone = Box<dyn FnOnce() + Send>;
 
 /// The frame's command encoder, made the first time a job records into it, so a frame with
 /// nothing ready submits nothing.
@@ -61,6 +66,7 @@ pub(crate) struct Encoder<'a> {
     device: &'a RenderDevice,
     label: &'static str,
     encoder: Option<CommandEncoder>,
+    when_done: Vec<WhenDone>,
 }
 
 impl Encoder<'_> {
@@ -69,6 +75,11 @@ impl Encoder<'_> {
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) })
         })
+    }
+
+    /// Calls `done` once the GPU has finished what this frame's encoder holds.
+    pub(crate) fn when_done(&mut self, done: impl FnOnce() + Send + 'static) {
+        self.when_done.push(Box::new(done));
     }
 }
 
@@ -161,6 +172,7 @@ fn record_jobs<J: RenderJob>(
         device: &device,
         label: J::LABEL,
         encoder: None,
+        when_done: Vec::new(),
     };
     let mut done = Vec::new();
     pending.retain(
@@ -172,8 +184,11 @@ fn record_jobs<J: RenderJob>(
             None => true,
         },
     );
-    if let Some(encoder) = encoder.encoder {
-        queue.submit([encoder.finish()]);
+    if let Some(commands) = encoder.encoder {
+        queue.submit([commands.finish()]);
+    }
+    for done in encoder.when_done {
+        queue.on_submitted_work_done(done);
     }
     for (entity, key, result) in done {
         submitted.insert(entity, key);

@@ -58,6 +58,21 @@ pub fn sdf_texture_descriptor(grid: &SdfGrid) -> wgpu::TextureDescriptor<'static
 pub struct Voxelizer {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
+    slab_layout: wgpu::BindGroupLayout,
+}
+
+/// A mesh and a grid's texture made ready to voxelize, a slab of layers at a time.
+pub struct Voxelization {
+    bind_group: wgpu::BindGroup,
+    grid: SdfGrid,
+}
+
+/// `Slab` in `voxelize.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuSlab {
+    first: u32,
+    end: u32,
 }
 
 impl Voxelizer {
@@ -107,9 +122,23 @@ impl Voxelizer {
             ],
         });
 
+        let slab_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("distill voxelize slab"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("distill voxelize"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&layout), Some(&slab_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -121,12 +150,15 @@ impl Voxelizer {
             cache: None,
         });
 
-        Ok(Self { pipeline, layout })
+        Ok(Self {
+            pipeline,
+            layout,
+            slab_layout,
+        })
     }
 
     /// Records a pass that fills `target` with the signed distance to `bvh`'s mesh at every
-    /// voxel of `grid`. `target` must view a texture made from [`sdf_texture_descriptor`]
-    /// for the same grid. Buffers are sized for this mesh and freed once the work is done.
+    /// voxel of `grid`, in one dispatch; see [`Self::prepare`] to spread it over several.
     pub fn voxelize(
         &self,
         device: &wgpu::Device,
@@ -135,6 +167,20 @@ impl Voxelizer {
         grid: &SdfGrid,
         target: &wgpu::TextureView,
     ) {
+        let voxelization = self.prepare(device, bvh, grid, target);
+        self.record(device, encoder, &voxelization, 0..grid.resolution.z);
+    }
+
+    /// Uploads `bvh`'s mesh to voxelize into `target`, which must view a texture made from
+    /// [`sdf_texture_descriptor`] for `grid`. Its buffers are freed once the
+    /// [`Voxelization`] is dropped and the work recorded from it is done.
+    pub fn prepare(
+        &self,
+        device: &wgpu::Device,
+        bvh: &Bvh,
+        grid: &SdfGrid,
+        target: &wgpu::TextureView,
+    ) -> Voxelization {
         let buffer = |label, contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -190,14 +236,54 @@ impl Voxelizer {
             ],
         });
 
+        Voxelization {
+            bind_group,
+            grid: *grid,
+        }
+    }
+
+    /// Records a pass that fills the layers `layers`, along z, of `voxelization`'s grid.
+    pub fn record(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+        layers: std::ops::Range<u32>,
+    ) {
+        let layers = layers.start..layers.end.min(voxelization.grid.resolution.z);
+        if layers.is_empty() {
+            return;
+        }
+        let slab = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill voxelize slab"),
+            contents: bytemuck::bytes_of(&GpuSlab {
+                first: layers.start,
+                end: layers.end,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let slab = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize slab"),
+            layout: &self.slab_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: slab.as_entire_binding(),
+            }],
+        });
+
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize"),
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
-        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        pass.set_bind_group(0, &voxelization.bind_group, &[]);
+        pass.set_bind_group(1, &slab, &[]);
+        let resolution = voxelization.grid.resolution;
+        pass.dispatch_workgroups(
+            resolution.x.div_ceil(WORKGROUP_SIZE),
+            resolution.y.div_ceil(WORKGROUP_SIZE),
+            layers.len().div_ceil(WORKGROUP_SIZE as usize) as u32,
+        );
     }
 }
 
@@ -225,5 +311,6 @@ mod tests {
             binding_size(&module, "dipoles") as usize,
             size_of::<distill_core::GpuDipole>()
         );
+        assert_eq!(binding_size(&module, "slab") as usize, size_of::<GpuSlab>());
     }
 }

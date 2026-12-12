@@ -307,7 +307,7 @@ impl RenderJob for Run {
     }
 
     fn record(
-        job: &RunJob,
+        job: &mut RunJob,
         (images, face_check, steepness_check): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
