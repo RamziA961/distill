@@ -14,8 +14,8 @@ const GRID: SdfGrid = SdfGrid {
 };
 
 /// What a [`FaceCheck`] finds of `field` sampled on `grid`.
-fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> Option<FaceReport> {
-    let (device, queue) = gpu()?;
+fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> FaceReport {
+    let (device, queue) = gpu();
     let mut descriptor = sdf_texture_descriptor(grid);
     descriptor.usage |= wgpu::TextureUsages::COPY_DST;
     let texture = device.create_texture(&descriptor);
@@ -38,7 +38,7 @@ fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> Option<FaceReport> {
     let probe = check.record(&device, &mut encoder, grid, &view);
     queue.submit([encoder.finish()]);
     probe.start();
-    Some(probe.wait(&device).unwrap())
+    probe.wait(&device).unwrap()
 }
 
 #[test]
@@ -46,9 +46,7 @@ fn each_face_gives_its_lowest_value() {
     // A plane leaning across every axis, so each face's lowest value is at one corner of
     // it, and below zero on the faces it crosses.
     let field = |p: Vec3| p.dot(Vec3::new(1.0, 2.0, -3.0)) - 4.0;
-    let Some(report) = check(&GRID, field) else {
-        return;
-    };
+    let report = check(&GRID, field);
     let (grid, n) = (GRID, GRID.resolution);
     let expected: [f32; 6] = std::array::from_fn(|face| {
         let (axis, high) = (face / 2, face % 2 == 1);
@@ -79,9 +77,7 @@ fn the_voxels_near_the_surface_or_inside_are_boxed() {
     // A ball off the grid's centre, so each side of its box is at its own index.
     let centre = Vec3::new(9.0, 6.5, 3.5);
     let field = |p: Vec3| p.distance(centre) - 0.8;
-    let Some(report) = check(&GRID, field) else {
-        return;
-    };
+    let report = check(&GRID, field);
     assert_eq!(report.near, near_box(field));
     // The box reaches past the solid, 0.8 from the centre, to values of two voxels, 2.8
     // from it, and stays clear of every face.
@@ -101,18 +97,14 @@ fn the_voxels_near_the_surface_or_inside_are_boxed() {
 fn values_just_over_zero_are_boxed_though_nothing_is_solid() {
     let centre = Vec3::new(9.0, 6.5, 3.5);
     let field = |p: Vec3| p.distance(centre).max(0.5);
-    let Some(report) = check(&GRID, field) else {
-        return;
-    };
+    let report = check(&GRID, field);
     assert!(report.near.is_some());
     assert_eq!(report.near, near_box(field));
 }
 
 #[test]
 fn a_field_far_from_its_surface_has_no_box() {
-    let Some(report) = check(&GRID, |p| p.x + 3.0) else {
-        return;
-    };
+    let report = check(&GRID, |p| p.x + 3.0);
     assert_eq!(report.near, None);
     assert_eq!(report.lowest[0], 3.5);
     assert!(!report.is_near(0, &GRID));

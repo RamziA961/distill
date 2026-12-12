@@ -13,8 +13,8 @@ fn grid() -> SdfGrid {
 }
 
 /// How steep each of `fields` is, sampled on `grid`.
-fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Option<Vec<f32>> {
-    let (device, queue) = gpu()?;
+fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Vec<f32> {
+    let (device, queue) = gpu();
     let n = grid.resolution;
     let textures: Vec<wgpu::Texture> = fields
         .iter()
@@ -47,7 +47,7 @@ fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Option<Vec<f32>
     let probe = check.record(&device, &mut encoder, grid, &views).unwrap();
     queue.submit([encoder.finish()]);
     probe.start();
-    Some(probe.wait(&device).unwrap())
+    probe.wait(&device).unwrap()
 }
 
 #[test]
@@ -60,9 +60,7 @@ fn a_distance_is_as_steep_as_one_and_a_scaled_field_as_its_scale() {
         x if x < -0.5 => f32::NAN,
         _ => ball(p),
     };
-    let Some(found) = steepness(&grid(), &[&ball, &steep, &broken]) else {
-        return;
-    };
+    let found = steepness(&grid(), &[&ball, &steep, &broken]);
     // Along an axis through the ball's centre, neighbouring voxels differ by a voxel's
     // width; elsewhere by less.
     assert!((found[0] - 1.0).abs() < 1e-3, "{found:?}");
@@ -78,9 +76,7 @@ fn a_field_sloping_across_the_axes_is_as_steep_as_its_whole_slope() {
     let diagonal = Vec3::ONE.normalize();
     let plane = |p: Vec3| p.dot(diagonal);
     let steep_plane = |p: Vec3| 4.0 * plane(p);
-    let Some(found) = steepness(&grid(), &[&plane, &steep_plane]) else {
-        return;
-    };
+    let found = steepness(&grid(), &[&plane, &steep_plane]);
     assert!((found[0] - 1.0).abs() < 1e-3, "{found:?}");
     assert!((found[1] - 4.0).abs() < 4e-3, "{found:?}");
 }

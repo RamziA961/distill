@@ -1,7 +1,7 @@
 //! Runs distill_bevy's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
-//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
-//! has no GPU, so they run only locally.
+//! Built only with the `gpu-tests` feature (`mise run test-gpu`), and fails without a GPU.
+//! CI has no GPU, so these run only locally.
 
 mod pipelines;
 mod raymarch;
@@ -33,21 +33,6 @@ use distill_bevy::{
 
 /// Frames to wait for each stage before giving up.
 const MAX_FRAMES: u32 = 200;
-
-/// Whether wgpu finds an adapter. Bevy panics without one, so ask first.
-fn has_gpu() -> bool {
-    use wgpu::{Instance, InstanceDescriptor, RequestAdapterOptions};
-
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
-    match bevy::tasks::block_on(instance.request_adapter(&RequestAdapterOptions::default())) {
-        Ok(_) => true,
-        Err(error) if std::env::var_os("DISTILL_REQUIRE_GPU").is_none() => {
-            eprintln!("No GPU adapter ({error}); skipping.");
-            false
-        }
-        Err(error) => panic!("DISTILL_REQUIRE_GPU is set but there is no adapter: {error}"),
-    }
-}
 
 /// distill_bevy's plugins, without a window, logging or pipelined rendering, so
 /// each `update` runs one main-world and one render-world frame.

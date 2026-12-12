@@ -1,7 +1,7 @@
 //! Runs distill_gpu's passes on a GPU.
 //!
-//! Without a GPU these tests print a note and pass, unless DISTILL_REQUIRE_GPU is set. CI
-//! has no GPU, so they run only locally.
+//! Built only with the `gpu-tests` feature (`mise run test-gpu`), and fails without a GPU.
+//! CI has no GPU, so these run only locally.
 
 mod faces;
 mod readback;
@@ -12,25 +12,16 @@ mod voxelize;
 use distill_core::SdfGrid;
 use glam::UVec3;
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
+fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = futures_lite::future::block_on(
         instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
-    );
-    let adapter = match adapter {
-        Ok(adapter) => adapter,
-        Err(error) if std::env::var_os("DISTILL_REQUIRE_GPU").is_none() => {
-            eprintln!("No GPU adapter ({error}); skipping.");
-            return None;
-        }
-        Err(error) => panic!("DISTILL_REQUIRE_GPU is set but there is no adapter: {error}"),
-    };
+    )
+    .unwrap_or_else(|error| panic!("no GPU adapter: {error}"));
     eprintln!("Using {:?}", adapter.get_info());
-    let device =
-        futures_lite::future::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("the adapter gives a device with default limits");
-    Some(device)
+    futures_lite::future::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        .expect("the adapter gives a device with default limits")
 }
 
 /// Every voxel of `grid`, in [`SdfGrid::linear_index`] order.

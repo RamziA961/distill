@@ -14,8 +14,8 @@ use bevy::{
 };
 
 use super::{
-    Slot, add_pipeline, add_script, capture, has_gpu, headless_app, new_image, spawn_mesh,
-    spawn_sphere, update_until,
+    Slot, add_pipeline, add_script, capture, headless_app, new_image, spawn_mesh, spawn_sphere,
+    update_until,
 };
 use distill_bevy::{
     BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
@@ -430,9 +430,6 @@ fn assert_drawn_like_the_mesh(setup: &Setup) {
 
 #[test]
 fn draws_the_sdf_from_outside() {
-    if !has_gpu() {
-        return;
-    }
     assert_drawn_like_the_mesh(&Setup::default());
 }
 
@@ -441,9 +438,6 @@ fn draws_the_sdf_from_outside() {
 /// through the sphere. The preview measures how steep it is and steps that much shorter.
 #[test]
 fn draws_a_field_steeper_than_a_distance() {
-    if !has_gpu() {
-        return;
-    }
     assert_drawn_like_the_mesh(&Setup {
         script: Some("fn sdf(p: vec3<f32>, d: f32) -> f32 { return 4.0 * d; }"),
         ..default()
@@ -454,9 +448,6 @@ fn draws_a_field_steeper_than_a_distance() {
 /// box. Near a corner the camera is inside the box but outside the sphere.
 #[test]
 fn draws_the_sdf_from_inside_its_box() {
-    if !has_gpu() {
-        return;
-    }
     let setup = Setup {
         camera_offset: Vec3::splat(0.9 * RADIUS),
         fov: 100f32.to_radians(),
@@ -472,9 +463,6 @@ fn draws_the_sdf_from_inside_its_box() {
 /// update, and turn its normals with the inverse transpose.
 #[test]
 fn draws_a_turned_and_stretched_sdf() {
-    if !has_gpu() {
-        return;
-    }
     assert_drawn_like_the_mesh(&Setup {
         camera_offset: 5.0 * RADIUS * Vec3::Z,
         rotation: Quat::from_euler(EulerRot::XYZ, 0.3, 0.5, 0.2),
@@ -498,9 +486,6 @@ fn ray_meets_box(origin: Vec3, dir: Vec3, half: Vec3) -> bool {
 /// of the interpolated field can cross it between two samples, leaving holes.
 #[test]
 fn draws_a_thin_slab_at_a_grazing_angle() {
-    if !has_gpu() {
-        return;
-    }
     // Looking at the slab's middle from about 1° above its plane.
     assert_slab_drawn(
         Vec3::new(1.0, 0.008, 1.0),
@@ -522,9 +507,6 @@ fn draws_a_thin_slab_at_a_grazing_angle() {
 /// few steps for the grid's length stops short of it and leaves holes.
 #[test]
 fn draws_a_long_slab_at_a_grazing_angle_through_a_steep_field() {
-    if !has_gpu() {
-        return;
-    }
     let top = 0.01;
     let eye = top + 0.013;
     assert_slab_drawn(
@@ -638,9 +620,6 @@ fn assert_slab_drawn(half: Vec3, thickness: std::ops::Range<f32>, setup: &Setup)
 /// wherever the mesh sits, not just around the mesh's origin.
 #[test]
 fn the_proxy_box_covers_the_grid_of_a_mesh_away_from_its_origin() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let sphere = spawn_sphere(&mut app, Vec3::new(0.5, 2.0, -1.0), RADIUS);
 
@@ -683,9 +662,6 @@ fn the_proxy_box_covers_the_grid_of_a_mesh_away_from_its_origin() {
 /// so they sample more than rays that meet it head on.
 #[test]
 fn the_step_count_view_shows_where_rays_work_hardest() {
-    if !has_gpu() {
-        return;
-    }
     let rendered = render(&Setup {
         view: PreviewView::StepCount,
         ..default()
@@ -768,9 +744,6 @@ fn is_sign_error(image: &Image, (x, y): (u32, u32)) -> bool {
 /// drawn, and none is a sign error.
 #[test]
 fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
-    if !has_gpu() {
-        return;
-    }
     let rendered = render(&Setup {
         view: PreviewView::Sign,
         ..default()
@@ -825,9 +798,6 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
 /// a radius past the sphere, so rays beside the sphere leave the grid through that side.
 #[test]
 fn the_sign_view_marks_the_inside_at_the_grids_edge() {
-    if !has_gpu() {
-        return;
-    }
     let rendered = render(&Setup {
         view: PreviewView::Sign,
         script: Some(
@@ -874,9 +844,6 @@ fn torus() -> Mesh {
 /// steps of the tricubic B-spline's.
 #[test]
 fn shades_a_thin_tube_like_the_mesh() {
-    if !has_gpu() {
-        return;
-    }
     let rendered = render(&Setup {
         shape: Shape::Torus,
         target: RADIUS * Vec3::X,

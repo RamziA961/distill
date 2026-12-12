@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{Slot, capture, has_gpu, headless_app, new_image, spawn_sphere, update_until};
+use super::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
 use distill_bevy::{PreviewView, RaymarchRenderTarget, SdfData, ThinWalls};
 
 const RADIUS: f32 = 1.0;
@@ -105,9 +105,6 @@ fn wrong_pixels(image: &Image, voxel: f32, wrong: impl Fn(LinearRgba) -> bool) -
 
 #[test]
 fn walls_thinner_than_the_threshold_are_marked() {
-    if !has_gpu() {
-        return;
-    }
     // The diameter, 2, is half of 4: orange, with green 0.425 of red. A highlight adds
     // white, the same to every channel, so each is measured above blue.
     let (image, voxel) = render(2.0 * RADIUS * 2.0);
@@ -125,9 +122,6 @@ fn walls_thinner_than_the_threshold_are_marked() {
 
 #[test]
 fn walls_as_thick_as_the_threshold_are_not_marked() {
-    if !has_gpu() {
-        return;
-    }
     // The sphere's own colour is green: where nothing is marked, red is no more than blue,
     // both from the highlight's white alone.
     let (image, voxel) = render(RADIUS);

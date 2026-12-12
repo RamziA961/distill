@@ -2733,7 +2733,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "wgpu",
  "wgsl-parse",
 ]
 
@@ -2748,7 +2747,6 @@ dependencies = [
  "ron",
  "serde",
  "thiserror 2.0.21",
- "wgpu",
 ]
 
 [[package]]

@@ -8,9 +8,7 @@ use super::{gpu, voxels};
 
 #[test]
 fn a_copy_started_without_waiting_arrives_whole() {
-    let Some((device, queue)) = gpu() else {
-        return;
-    };
+    let (device, queue) = gpu();
     // Rows of 20 values are 80 bytes, padded to 256 in the copy; a box, so rows, layers
     // and their counts cannot be confused.
     let grid = SdfGrid {

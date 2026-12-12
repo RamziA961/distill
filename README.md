@@ -156,12 +156,13 @@ panel to give them back. Ctrl + Z in the script editor undoes typing there inste
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
-| `mise run test` | Run tests |
+| `mise run test` | Run the tests that need no GPU |
+| `mise run test-gpu` | Run the tests that need a GPU |
 | `mise run ci` | Everything CI runs |
 
-Some tests run on a GPU. Without one they print a note and pass; set
-`DISTILL_REQUIRE_GPU=1` to make a missing GPU fail them instead. CI has no GPU, so run them
-locally before opening a pull request that touches GPU code.
+The tests that need a GPU are built only with the `gpu-tests` feature, and fail without
+one. CI has no GPU, so run `mise run test-gpu` locally before opening a pull request that
+touches GPU code.
 
 The FPS overlay waits for the display's refresh. To see what a frame really costs, run with
 `DISTILL_NO_VSYNC=1`.
@@ -171,6 +172,7 @@ The FPS overlay waits for the display's refresh. To see what a frame really cost
 | `distill-dev` | Yes | FPS overlay, wireframes, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
 | `remote` | No | The control server, below |
+| `gpu-tests` | No | Builds the tests that need a GPU |
 
 [docs/CLI.md](docs/CLI.md) describes the command line,
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) how distill is built and the rules it

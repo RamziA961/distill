@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use distill_core::surface_nets;
 
-use super::{has_gpu, headless_app, is_computed, read_back, spawn_sphere, update_until};
+use super::{headless_app, is_computed, read_back, spawn_sphere, update_until};
 use distill_bevy::{SdfData, VoxelResolution};
 
 /// Checks an entity's SDF against a sphere: every voxel within one voxel of the true
@@ -36,9 +36,6 @@ fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
 
 #[test]
 fn a_mesh_is_voxelized_and_read_back() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
     update_until(&mut app, "the SDF", |world| is_computed(world, sphere));
@@ -48,9 +45,6 @@ fn a_mesh_is_voxelized_and_read_back() {
 /// Meshes waiting together are voxelized in the same frame, each into its own grid.
 #[test]
 fn several_meshes_are_voxelized_together() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let spheres = [
         (Vec3::ZERO, 1.0),
@@ -74,9 +68,6 @@ fn several_meshes_are_voxelized_together() {
 /// The grid takes the resolution set when the mesh is voxelized.
 #[test]
 fn a_mesh_is_voxelized_at_the_resolution_set() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     app.insert_resource(VoxelResolution(64));
     let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);

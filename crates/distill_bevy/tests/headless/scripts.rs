@@ -5,8 +5,8 @@ use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline};
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
-    is_offset, piped_sphere, update, update_until,
+    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_offset,
+    piped_sphere, update, update_until,
 };
 
 /// A sphere running `step` as its pipeline's only step.
@@ -26,9 +26,6 @@ fn step_error(world: &World, entity: Entity) -> bool {
 
 #[test]
 fn a_script_runs_on_the_voxelized_mesh() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, _) = one_step(&mut app, PipelineStep::new(script));
@@ -37,9 +34,6 @@ fn a_script_runs_on_the_voxelized_mesh() {
 
 #[test]
 fn values_set_parameters_and_changing_them_reruns() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let step = PipelineStep::new(script).with_values([("amount", 0.5)]);
@@ -57,9 +51,6 @@ fn values_set_parameters_and_changing_them_reruns() {
 /// Values the script cannot take are reported, and the step passes its input through.
 #[test]
 fn bad_values_pass_the_input_through() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
@@ -75,9 +66,6 @@ fn bad_values_pass_the_input_through() {
 /// Changing the script's source, as saving its file does, runs the new version.
 #[test]
 fn editing_the_script_reruns_it() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
@@ -95,9 +83,6 @@ fn editing_the_script_reruns_it() {
 /// A version that does not compile is reported, and the last one that did keeps running.
 #[test]
 fn a_broken_edit_keeps_the_last_version() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
@@ -122,9 +107,6 @@ fn a_broken_edit_keeps_the_last_version() {
 /// A script that never compiled passes its input through, and says why.
 #[test]
 fn a_script_that_never_compiles_passes_the_input_through() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -139,9 +121,6 @@ fn a_script_that_never_compiles_passes_the_input_through() {
 /// leaving its last result with nothing to say why.
 #[test]
 fn removing_the_script_asset_passes_the_input_through() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
@@ -158,9 +137,6 @@ fn removing_the_script_asset_passes_the_input_through() {
 /// shader loader, which claims plain `.wesl`.
 #[test]
 fn an_example_script_loads_from_its_file() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = app
         .world()
