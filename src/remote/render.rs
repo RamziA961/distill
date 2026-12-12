@@ -147,13 +147,13 @@ pub(super) fn render(
         .iter()
         .find(|(target, _)| target.source_entity == model)
         .map(|(_, transform)| world_box(aabb, transform));
-    // Drawn, and so a render's subject, only in debug builds.
+    // Drawn, and so a render's subject, only with the `distill-dev` feature.
     let source = sources
         .iter()
         .find(|(of, ..)| of.parent() == model)
         .map(|(_, aabb, transform)| world_box(aabb, transform));
     let not_computed = || refused("The result is not computed yet.");
-    let not_drawn = || refused("The source mesh is drawn only in debug builds.");
+    let not_drawn = || refused("The source mesh is drawn only with the distill-dev feature.");
     let (min, max) = match subject {
         Subject::Source => source.ok_or_else(not_drawn)?,
         Subject::Result => result.ok_or_else(not_computed)?,

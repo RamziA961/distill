@@ -199,8 +199,8 @@ struct Dialog {
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    /// Used to draw the source mesh, in debug builds.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    /// Used to draw the source mesh, with the `distill-dev` feature.
+    #[cfg_attr(not(feature = "distill-dev"), allow(dead_code))]
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
@@ -254,7 +254,7 @@ impl Models<'_, '_> {
                 Visibility::Hidden,
             ))
             .id();
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "distill-dev")]
         self.commands.spawn((
             ChildOf(model),
             SourceView,
@@ -267,7 +267,7 @@ impl Models<'_, '_> {
             Transform::from_translation(-Vec3::Z * SOURCE_APART * longest),
             Visibility::Visible,
         ));
-        #[cfg(not(debug_assertions))]
+        #[cfg(not(feature = "distill-dev"))]
         let _ = longest;
         if let Some(editor) = self.editor.as_mut() {
             editor.object_replaced();
@@ -291,14 +291,14 @@ const SHOWN_SIZE: f32 = 2.0;
 
 /// How far the source mesh is drawn from the result, along -Z, in lengths of its longest
 /// side: far enough that a result grown by a turn about the middle stays clear of it.
-#[cfg(debug_assertions)]
+#[cfg(feature = "distill-dev")]
 const SOURCE_APART: f32 = 1.5;
 
-/// The source mesh drawn for comparison, out of the result's way, in debug builds only: a
-/// child of the model's entity, which is not drawn itself.
+/// The source mesh drawn for comparison, out of the result's way, only with the
+/// `distill-dev` feature: a child of the model's entity, which is not drawn itself.
 #[cfg_attr(
-    not(debug_assertions),
-    allow(dead_code, reason = "drawn in debug builds")
+    not(feature = "distill-dev"),
+    allow(dead_code, reason = "drawn with the distill-dev feature")
 )]
 #[derive(Component)]
 pub(crate) struct SourceView;

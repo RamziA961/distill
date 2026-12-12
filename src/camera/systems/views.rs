@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// The front view looks from -X, where the camera starts, at the result in the middle and,
-/// in debug builds, the source mesh to its left; the side view looks from +Z, the front
+/// with the `distill-dev` feature, the source mesh to its left; the side view looks from +Z, the front
 /// view's right.
 const FRONT_YAW: f32 = -FRAC_PI_2;
 const SIDE_YAW: f32 = 0.0;

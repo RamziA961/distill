@@ -33,7 +33,7 @@ mise run run -- assets/objects/cow.distill.ron    # build and open the example o
 ```
 
 The example is a cow with two steps, grow and ripple. The result is drawn in the middle,
-and in debug builds the source mesh beside it. Select a step in the Pipeline window to edit
+and the source mesh beside it, with the default `distill-dev` feature. Select a step in the Pipeline window to edit
 its script, which reruns a moment after you stop typing, and press Ctrl + E to export the
 result as a mesh.
 
