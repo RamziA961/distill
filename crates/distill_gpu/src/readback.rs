@@ -102,13 +102,13 @@ fn start(
     grid: &SdfGrid,
 ) -> (PendingRead, wgpu::SubmissionIndex) {
     let n = grid.resolution;
-    let row_bytes = n * size_of::<f32>() as u32;
+    let row_bytes = n.x * size_of::<f32>() as u32;
     // Buffer rows must start at multiples of 256 bytes.
     let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
 
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("distill sdf readback"),
-        size: u64::from(padded_row_bytes) * u64::from(n) * u64::from(n),
+        size: u64::from(padded_row_bytes) * u64::from(n.y) * u64::from(n.z),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -123,7 +123,7 @@ fn start(
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(padded_row_bytes),
-                rows_per_image: Some(n),
+                rows_per_image: Some(n.y),
             },
         },
         texture.size(),

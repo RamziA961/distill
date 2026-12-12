@@ -116,17 +116,12 @@ mod tests {
         let grid = SdfGrid {
             min: Vec3::splat(-2.0),
             voxel_size: 0.0625,
-            resolution: 64,
+            resolution: UVec3::splat(64),
         };
-        let mut values = vec![0.0; grid.voxel_count()];
-        for z in 0..64 {
-            for y in 0..64 {
-                for x in 0..64 {
-                    let index = UVec3::new(x, y, z);
-                    values[grid.linear_index(index)] = grid.voxel_center(index).length() - 1.0;
-                }
-            }
-        }
+        let values = grid
+            .indices()
+            .map(|index| grid.voxel_center(index).length() - 1.0)
+            .collect();
         (grid, values)
     }
 

@@ -7,11 +7,16 @@ something specific here, and change it when its meaning does.
   nearest surface, negative inside the solid; the `d` a script receives. It is sampled on
   the grid and held in a 3D texture on the GPU; `distill_core`'s `Field` is one read back to
   the CPU, for measuring.
-- **Grid**: the cube of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the
-  mesh with room to grow. Everything outside it is unknown.
+- **Grid**: the box of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the
+  mesh and the room its steps need. Everything outside it is unknown.
+- **Reach**: how far a step can move the surface outward, in model units, which a script
+  states with `override reach: f32`. The grid leaves the steps' reach, added up, as room on
+  every side, and more on sides a result comes close to.
 - **Voxel**: one cell of the grid, holding the field's value at its centre. Detail finer
   than about two voxels is lost.
-- **Resolution**: voxels along each side of the grid, 256 by default.
+- **Resolution**: the side of a cube with as many voxels as the grid, 256 by default; the
+  grid spends them on the box around the mesh, so a long or flat mesh gets smaller voxels
+  than a round one of the same length.
 - **Model units**: the mesh's own units, in which the grid, scripts, measurements and
   exports all work. The view scales the model to fit, which changes none of them.
 - **Source**: the mesh an object starts from, before any step.

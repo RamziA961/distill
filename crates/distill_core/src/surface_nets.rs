@@ -40,20 +40,22 @@ pub fn surface_nets(grid: &SdfGrid, values: &[f32]) -> TriangleMesh {
     );
 
     let n = grid.resolution;
-    if n < 2 {
+    if n.min_element() < 2 {
         return TriangleMesh::default();
     }
     let cells = n - 1;
     let value = |p: UVec3| values[grid.linear_index(p)];
-    let cell_index = |c: UVec3| (c.x + c.y * cells + c.z * cells * cells) as usize;
+    let cell_index = |c: UVec3| {
+        c.x as usize + (c.y as usize + c.z as usize * cells.y as usize) * cells.x as usize
+    };
 
     let mut mesh = TriangleMesh::default();
-    let mut cell_vertex = vec![u32::MAX; (cells as usize).pow(3)];
+    let mut cell_vertex = vec![u32::MAX; cells.as_usizevec3().element_product()];
 
     // One vertex per cell the surface passes through.
-    for z in 0..cells {
-        for y in 0..cells {
-            for x in 0..cells {
+    for z in 0..cells.z {
+        for y in 0..cells.y {
+            for x in 0..cells.x {
                 let cell = UVec3::new(x, y, z);
                 let corners: [UVec3; 8] = std::array::from_fn(|i| {
                     cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
@@ -81,16 +83,20 @@ pub fn surface_nets(grid: &SdfGrid, values: &[f32]) -> TriangleMesh {
     }
 
     // One quad per voxel edge the surface crosses, joining the four cells around it.
-    for z in 0..n {
-        for y in 0..n {
-            for x in 0..n {
+    for z in 0..n.z {
+        for y in 0..n.y {
+            for x in 0..n.x {
                 let a = UVec3::new(x, y, z);
                 let inside = value(a) < 0.0;
 
                 for axis in 0..3 {
                     // (axis, u, v) is a cyclic order, so u × v points along +axis.
                     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                    if a[axis] + 1 >= n || a[u] == 0 || a[v] == 0 || a[u] >= n - 1 || a[v] >= n - 1
+                    if a[axis] + 1 >= n[axis]
+                        || a[u] == 0
+                        || a[v] == 0
+                        || a[u] >= n[u] - 1
+                        || a[v] >= n[v] - 1
                     {
                         continue;
                     }
@@ -132,17 +138,7 @@ mod tests {
 
     /// Samples `f` at every voxel center of `grid`.
     fn sample(grid: &SdfGrid, f: impl Fn(Vec3) -> f32) -> Vec<f32> {
-        let n = grid.resolution;
-        let mut values = vec![0.0; grid.voxel_count()];
-        for z in 0..n {
-            for y in 0..n {
-                for x in 0..n {
-                    let p = UVec3::new(x, y, z);
-                    values[grid.linear_index(p)] = f(grid.voxel_center(p));
-                }
-            }
-        }
-        values
+        grid.indices().map(|p| f(grid.voxel_center(p))).collect()
     }
 
     fn sphere(center: Vec3, radius: f32, resolution: u32) -> (SdfGrid, TriangleMesh) {
@@ -205,6 +201,46 @@ mod tests {
         assert_closed_and_oriented(&mesh);
         assert!(mesh.positions.iter().all(|p| p.x.abs() > 0.4));
         assert!(mesh.signed_volume() > 0.0);
+    }
+
+    /// Three spheres along a long, flat box grid, each a different number of voxels from
+    /// the grid's corner along every axis, come out closed and in place.
+    #[test]
+    fn a_box_grid_meshes_like_a_cube() {
+        let bounds = Aabb::new(Vec3::new(-6.0, -1.0, -0.5), Vec3::new(6.0, 1.0, 0.5));
+        let grid = SdfGrid::fit(&bounds, 120, 4).unwrap();
+        assert!(grid.resolution.x > 2 * grid.resolution.y && grid.resolution.y > grid.resolution.z);
+        let centres = [
+            Vec3::new(-4.0, 0.3, 0.0),
+            Vec3::ZERO,
+            Vec3::new(4.5, -0.2, 0.1),
+        ];
+        let radius = 0.45;
+        let values = sample(&grid, |p| {
+            centres
+                .iter()
+                .map(|c| (p - *c).length() - radius)
+                .fold(f32::MAX, f32::min)
+        });
+        let mesh = surface_nets(&grid, &values);
+
+        assert_closed_and_oriented(&mesh);
+        for p in &mesh.positions {
+            let error = centres
+                .iter()
+                .map(|c| ((*p - *c).length() - radius).abs())
+                .fold(f32::MAX, f32::min);
+            assert!(
+                error < grid.voxel_size,
+                "vertex {p} is {error} from the spheres"
+            );
+        }
+        let expected = 3.0 * 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
+        let volume = mesh.signed_volume();
+        assert!(
+            (volume - expected).abs() / expected < 0.05,
+            "volume {volume}, expected {expected}"
+        );
     }
 
     #[test]

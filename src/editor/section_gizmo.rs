@@ -221,7 +221,7 @@ fn drag_section(
         .filter_map(|(entity, plane, child_of)| {
             let world_from_grid = *targets.get(child_of.parent()).ok()?;
             let centre = section.point(&plane.grid);
-            let side = plane.grid.side();
+            let side = plane.grid.extent().max_element();
             Some(Handles {
                 plane: entity,
                 grid: plane.grid,

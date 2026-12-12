@@ -11,11 +11,12 @@ use distill_bevy::{
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
-    is_computed, is_offset, read_back, spawn_sphere, spheres, update, update_until,
+    is_computed, is_offset, piped_sphere, read_back, read_back_at, spawn_sphere, update,
+    update_until,
 };
 
-/// A sphere running two offset steps, by `first` then by `second`, beside a plain one.
-fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Entity, Handle<Pipeline>) {
+/// A sphere running two offset steps, by `first` then by `second`.
+fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Handle<Pipeline>) {
     let script = add_script(app, OFFSET);
     let pipeline = add_pipeline(
         app,
@@ -24,8 +25,8 @@ fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Entity, Handl
             PipelineStep::new(script).with_values([("amount", second)]),
         ],
     );
-    let (plain, piped) = spheres(app, SdfPipeline::new(pipeline.clone()));
-    (plain, piped, pipeline)
+    let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
+    (piped, pipeline)
 }
 
 fn status(world: &World, entity: Entity) -> &PipelineStatus {
@@ -44,8 +45,8 @@ fn each_step_reads_what_the_one_before_wrote() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, _) = two_offsets(&mut app, 0.25, 0.5);
-    assert_offset(app.world(), plain, piped, 0.75);
+    let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    assert_offset(app.world(), piped, 0.75);
     assert_eq!(status(app.world(), piped).last_run_from(), Some(0));
 }
 
@@ -56,20 +57,22 @@ fn changing_a_later_step_reruns_from_it() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
+    // Values that reach about as far, so the grid keeps its room and is not voxelized
+    // again, which would rerun every step.
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].values = vec![("amount".into(), 0.1)];
+        p.steps[1].values = vec![("amount".into(), 0.4)];
     });
     update_until(&mut app, "the second step to rerun", |world| {
-        ran_from(world, piped, 1) && is_offset(world, plain, piped, 0.35)
+        ran_from(world, piped, 1) && is_offset(world, piped, 0.65)
     });
 
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), 0.0)];
+        p.steps[0].values = vec![("amount".into(), 0.15)];
     });
     update_until(&mut app, "both steps to rerun", |world| {
-        ran_from(world, piped, 0) && is_offset(world, plain, piped, 0.1)
+        ran_from(world, piped, 0) && is_offset(world, piped, 0.55)
     });
 }
 
@@ -79,15 +82,15 @@ fn a_step_switched_off_passes_its_input_through() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
     edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
     update_until(&mut app, "the first step to be skipped", |world| {
-        is_offset(world, plain, piped, 0.5)
+        is_offset(world, piped, 0.5)
     });
     edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
     update_until(&mut app, "both steps to be skipped", |world| {
-        is_offset(world, plain, piped, 0.0)
+        is_offset(world, piped, 0.0)
     });
 }
 
@@ -99,13 +102,13 @@ fn steps_after_one_that_cannot_run_still_run() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amout".into(), 0.1)];
     });
     update_until(&mut app, "the first step to pass its input", |world| {
-        is_offset(world, plain, piped, 0.5)
+        is_offset(world, piped, 0.5)
     });
     let status = status(app.world(), piped);
     assert!(status.step_error(0).is_some());
@@ -118,22 +121,24 @@ fn adding_and_removing_steps_reruns_from_where_they_change() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     let script = add_script(&mut app, OFFSET);
 
+    // A step that shrinks, so the grid keeps its room and is not voxelized again, which
+    // would rerun every step.
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps
-            .push(PipelineStep::new(script).with_values([("amount", 0.125)]));
+            .push(PipelineStep::new(script).with_values([("amount", -0.125)]));
     });
     update_until(&mut app, "the added step to run", |world| {
-        ran_from(world, piped, 2) && is_offset(world, plain, piped, 0.875)
+        ran_from(world, piped, 2) && is_offset(world, piped, 0.625)
     });
 
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps.remove(0);
     });
     update_until(&mut app, "the steps to rerun without the first", |world| {
-        ran_from(world, piped, 0) && is_offset(world, plain, piped, 0.625)
+        ran_from(world, piped, 0) && is_offset(world, piped, 0.375)
     });
 }
 
@@ -144,7 +149,7 @@ fn the_preview_shows_the_chosen_step() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     let sdf = |world: &World| {
         let sdf = world.get::<SdfData>(piped).unwrap();
         (sdf.sdf.clone(), sdf.preview.clone())
@@ -160,7 +165,7 @@ fn the_preview_shows_the_chosen_step() {
         sdf(world).1 != result
     });
     assert_eq!(sdf(app.world()).0, result);
-    assert_offset(app.world(), plain, piped, 0.75);
+    assert_offset(app.world(), piped, 0.75);
 
     app.world_mut()
         .get_mut::<SdfPipeline>(piped)
@@ -178,8 +183,8 @@ fn each_steps_field_reads_back() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, _) = two_offsets(&mut app, 0.25, 0.5);
-    assert_offset(app.world(), plain, piped, 0.75);
+    let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    assert_offset(app.world(), piped, 0.75);
     let world = app.world();
     let read = |at| {
         world
@@ -193,7 +198,7 @@ fn each_steps_field_reads_back() {
             .map(Result::unwrap)
     };
     assert_eq!(world.get::<SdfData>(piped).unwrap().steps(), 2);
-    let plain = read_back(world, plain);
+    let plain = read(FieldAt::Source).unwrap();
     for (at, amount) in [
         (FieldAt::Source, 0.0),
         (FieldAt::Step(0), 0.25),
@@ -219,8 +224,8 @@ fn an_empty_pipeline_gives_the_voxelized_mesh() {
     }
     let mut app = headless_app();
     let pipeline = add_pipeline(&mut app, Vec::new());
-    let (plain, piped) = spheres(&mut app, SdfPipeline::new(pipeline));
-    assert_offset(app.world(), plain, piped, 0.0);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    assert_offset(app.world(), piped, 0.0);
 }
 
 #[test]
@@ -229,11 +234,11 @@ fn removing_the_pipeline_restores_the_voxelized_mesh() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
 
     app.world_mut().entity_mut(piped).remove::<SdfPipeline>();
     update_until(&mut app, "the voxelized mesh to return", |world| {
-        is_offset(world, plain, piped, 0.0)
+        is_offset(world, piped, 0.0)
     });
 }
 
@@ -248,21 +253,19 @@ fn an_example_pipeline_loads_from_its_file() {
         .world()
         .resource::<AssetServer>()
         .load("pipelines/grow_and_ripple.pipeline.ron");
-    let plain = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
     let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
     app.world_mut()
         .entity_mut(piped)
         .insert(SdfPipeline::new(pipeline));
     update_until(&mut app, "the pipeline to run", |world| {
-        is_computed(world, plain)
-            && is_computed(world, piped)
-            && status(world, piped).last_run_from().is_some()
+        is_computed(world, piped) && status(world, piped).last_run_from().is_some()
     });
     let status = status(app.world(), piped);
     assert!(status.error().is_none());
     assert!((0..2).all(|step| status.step_error(step).is_none()));
     // Grown and rippled, so no longer the plain sphere.
-    let (plain, piped) = (read_back(app.world(), plain), read_back(app.world(), piped));
+    let plain = read_back_at(app.world(), piped, FieldAt::Source);
+    let piped = read_back(app.world(), piped);
     assert!(plain.iter().zip(&piped).any(|(p, s)| (p - s).abs() > 0.01));
 }
 
@@ -278,7 +281,7 @@ fn the_pipeline_settles_once_a_change_has_run() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     update_until(&mut app, "the pipeline to settle", |world| {
         is_settled(world, piped)
     });
@@ -294,7 +297,7 @@ fn the_pipeline_settles_once_a_change_has_run() {
     update_until(&mut app, "the change to settle", |world| {
         is_settled(world, piped)
     });
-    assert_offset(app.world(), plain, piped, 0.35);
+    assert_offset(app.world(), piped, 0.35);
 }
 
 /// An edited script runs its last version until the edit compiles, so the pipeline is not
@@ -305,7 +308,7 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
         return;
     }
     let mut app = headless_app();
-    let (plain, piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     update_until(&mut app, "the pipeline to settle", |world| {
         is_settled(world, piped)
     });
@@ -332,5 +335,5 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
         is_settled(world, piped)
     });
     // Both steps run the edited script: twice 0.25, then twice 0.5.
-    assert_offset(app.world(), plain, piped, 1.5);
+    assert_offset(app.world(), piped, 1.5);
 }

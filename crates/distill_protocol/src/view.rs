@@ -81,9 +81,9 @@ pub enum Subject {
     /// model past them can reach the edge.
     #[default]
     Result,
-    /// The source mesh.
+    /// The source mesh, drawn only with the app's `distill-dev` feature.
     Source,
-    /// Both, side by side.
+    /// Both, side by side, only with the app's `distill-dev` feature.
     Both,
 }
 

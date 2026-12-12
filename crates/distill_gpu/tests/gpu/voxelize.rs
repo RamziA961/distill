@@ -120,6 +120,31 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
+/// Two cubes far apart along X fill a long, flat box grid: every voxel still matches the
+/// CPU reference, so the grid's three sides and its storage order agree on the GPU.
+#[test]
+fn a_box_grid_matches_the_cpu_reference() {
+    let Some((device, queue)) = gpu() else { return };
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let mut triangles = cube(Vec3::new(-3.0, 0.2, 0.0), 0.5, tilt);
+    triangles.extend(cube(Vec3::new(3.0, -0.2, 0.1), 0.4, Quat::IDENTITY));
+    let bvh = Bvh::build(&triangles, 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
+    let n = grid.resolution;
+    assert!(n.x > 2 * n.y && n.y != n.z, "the grid is {n}");
+    let values = voxelize(&device, &queue, &bvh, &grid);
+
+    for index in voxels(&grid) {
+        let p = grid.voxel_center(index);
+        let value = values[grid.linear_index(index)];
+        let expected = bvh.closest_distance(p);
+        assert!(
+            (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected),
+            "voxel {index}: GPU {value}, CPU {expected}"
+        );
+    }
+}
+
 #[test]
 fn a_hole_keeps_the_sign() {
     let Some((device, queue)) = gpu() else { return };

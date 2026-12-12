@@ -12,7 +12,7 @@
 import distill::common_types::Box3;
 import distill::util_fns::ray_aabb_intersect;
 import distill_bevy::raymarch::{
-    field::{grid, grid_side},
+    field::{grid, grid_extent},
     ray::{Output, Ray, local_from_world},
     section::clip_to_section,
     views::{shaded_view, sign_view, step_count_view},
@@ -36,7 +36,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
     let through_local = (local_from_world * in.world_position).xyz;
     let dir = normalize(through_local - camera_local);
 
-    let bounds = Box3(grid.min, grid.min + vec3<f32>(grid_side()));
+    let bounds = Box3(grid.min, grid.min + grid_extent());
     let span = ray_aabb_intersect(camera_local, dir, bounds);
     if (!span.hit) {
         discard;

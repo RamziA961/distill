@@ -111,7 +111,7 @@ fn winding_number(p: vec3<f32>) -> f32 {
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (any(id >= vec3<u32>(grid.resolution))) {
+    if (any(id >= grid.resolution)) {
         return;
     }
     // Same as SdfGrid::voxel_center.

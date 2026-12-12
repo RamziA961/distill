@@ -112,10 +112,24 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **BVH**: voxelizing first builds a BVH over the mesh's triangles. `distill_core`'s
   `Bvh::build` splits at the median of the longest axis and keeps
   a dipole per node, for winding numbers. Meshes it cannot use are logged and skipped.
-- **Grid**: `SdfGrid::fit` puts a cube of cubic voxels around the mesh, at the
-  `VoxelResolution` resource's resolution (256 by default), leaving 10% of the mesh's size
-  and 4 voxels on each side for steps that grow it. The grid, scripts and exports work in
-  the mesh's own units.
+- **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
+  of the `VoxelResolution` resource's resolution (256 by default) and at most 2,048 along
+  any axis, leaving the `GridRoom` the steps need and 4 voxels more on every side. Each
+  axis has its own count of voxels, so a long or flat mesh gets smaller voxels than in a
+  cube around its longest side. The grid, scripts and exports work in the mesh's own
+  units.
+- **Room**: a script says how far it can move the surface outward with
+  `override reach: f32`, worked out on the CPU from its other parameters
+  (`Script::reach`). The room on every side is the enabled steps' reach added up, in steps
+  of a sixteenth of the mesh's longest side; it grows at once and shrinks only once it is
+  two steps more than needed, so a dragged value rarely voxelizes the mesh again. After
+  each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of
+  the grid; a side the result comes within two voxels of gets a quarter of the longest
+  side more, up to twice the longest side, past which the face is reported as cut. Grown
+  room a result stays well clear of is taken back, half the clearance at a time, so a
+  script caught halfway through an edit does not leave the grid large. That
+  catches steps that turn or move the model without saying how far. A new room voxelizes
+  the mesh again on a new grid, and every step reruns.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
@@ -176,17 +190,20 @@ flowchart LR
   same way.
 - **Runs**: `queue_runs` works out where a run starts, and the `Run` render job records one
   pass per step from there. Each step has a key (script, compiled revision, values); a
-  change reruns from the first step whose key differs, in one command encoder, never
-  voxelizing again. Every step that runs writes its own texture and keeps it. A step
+  change reruns from the first step whose key differs, in one command encoder, voxelizing
+  again only if the room changed. Every step that runs writes its own texture and keeps it. A step
   switched off, or one that cannot run (values its script refuses, a script that never
   compiled, failed to load or was removed), passes its input through, and its error is on
   the entity's `PipelineStatus`.
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands and the last run asked for done.
+  step's script compiled as it stands, the last run asked for done, and the check of its
+  result's faces back without asking for more room.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
-`crates/distill_gpu/src/script.rs` runs one step. The library is in
+`crates/distill_gpu/src/script.rs` runs one step. `crates/distill_bevy/src/voxelization/room.rs`
+works out the room, and `crates/distill_bevy/src/pipeline/room.rs` keeps it in step with the
+pipeline. The library is in
 `crates/distill_gpu/src/shaders/`, its references made by
 `crates/distill_gpu/src/shaders/reference.rs`.
 
@@ -196,8 +213,9 @@ The preview raymarches `SdfData::preview`, the result or a chosen step's output,
 from its texture on the GPU; nothing is meshed to draw it.
 
 - **Where**: the preview draws on a proxy cuboid over the grid, a child of the mesh's
-  entity a grid's width beside it along +Z, so it moves, turns and scales with the mesh
-  and is despawned with it. It casts no shadow.
+  entity where the mesh is, so it moves, turns and scales with the mesh, stays put when
+  the grid changes, and is despawned with it. It is shown even when the mesh's entity is
+  hidden, and casts no shadow.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
   to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
   of the field (24 linear samples), writes the surface's depth and lights it as a
@@ -270,7 +288,7 @@ flowchart LR
   whole source) and the source OBJ, with strings written unescaped so scripts and the mesh
   read line by line.
 - **Opening or importing** spawns a new model in place of the old, its mesh parsed by
-  `bevy_obj` and scaled on screen so its longest side is 2 units, and gives each step a
+  `bevy_obj` and scaled on screen so its longest side is 2 units, its middle on the origin, and gives each step a
   `ScriptSource` asset of its own that lives only in memory. Saving writes the steps back
   from those assets, after putting in edits still settling in the editor. Changes are
   unsaved while the steps differ from those last opened or saved; opening, importing and
@@ -524,3 +542,6 @@ tested on CPU in CI.
 | 2026-12-11 | Added `distill measure`, which asks with flags what `distill/measure` answers, and a benchmark of modelling tasks in `assets/benchmark/` checked with it. Measuring moved into `src/measure.rs`, so it is built without the `remote` feature, and each ray crossing gives the surface's normal. |
 | 2026-12-11 | Added the sign view, an x-ray of the inside: each ray through the grid shaded by how much of it is inside the solid, red where the grid's edge is inside. |
 | 2026-12-11 | Each view of the raymarcher is a function in `raymarch::views`, given the fragment's ray from a new `raymarch::ray` module; the fragment shader only finds the ray and calls the view. |
+| 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, with as many voxels as before, so long and flat models get smaller voxels: 1.5 times smaller on the cow. |
+| 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, in place of a fixed 10% of the mesh; a check of each result's faces gives more room to sides it comes close to, voxelizing again, so a step that turns the model no longer cuts it off. The status reports the room and any face the result is still cut off at. |
+| 2026-12-11 | The result is drawn at the centre of the world, where the model's entity is, and no longer moves when the grid grows. The model's entity is hidden; the source mesh is drawn as a child of it to the left, only with the `distill-dev` feature, so `render` frames it only there. |

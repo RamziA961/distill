@@ -2,11 +2,11 @@ use bevy::{prelude::*, render::render_resource::ShaderType};
 use distill_core::SdfGrid;
 
 /// An [`SdfGrid`] passed to shaders as `SdfGrid` (see distill_gpu's `common_types.wesl`).
-#[derive(Clone, Copy, Debug, ShaderType)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
 pub struct GpuSdfGrid {
     pub min: Vec3,
     pub voxel_size: f32,
-    pub resolution: u32,
+    pub resolution: UVec3,
 }
 
 impl From<SdfGrid> for GpuSdfGrid {

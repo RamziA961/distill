@@ -18,9 +18,9 @@ use super::{
     spawn_sphere, update_until,
 };
 use distill_bevy::{
-    BvhTargetMarker, PipelineStep, PreviewView, RaymarchMaterial, RaymarchRenderTarget,
-    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
-    SdfData, SdfPipeline, VoxelizeTargetMarker,
+    BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
+    RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
+    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -36,11 +36,11 @@ const LIGHT_LUX: f32 = 2_000.0;
 /// read back from.
 const MEAN_SHADING_ERROR: f32 = 0.001;
 const MAX_SHADING_ERROR: f32 = 0.015;
-/// The same for the torus's tube, where it is 0.0027 mean and 0.015 worst, nearly all in
-/// strips along the tube's outline: seen nearly edge on, its normal turns fast across the
-/// surface, so the slightest difference in where the surface lies shows there.
-const TUBE_MEAN_SHADING_ERROR: f32 = 0.005;
-const TUBE_MAX_SHADING_ERROR: f32 = 0.03;
+/// The same for the torus's tube, where it is 0.0009 mean and 0.009 worst, most of it near
+/// the tube's outline: seen nearly edge on, its normal turns fast across the surface, so
+/// the slightest difference in where the surface lies shows there.
+const TUBE_MEAN_SHADING_ERROR: f32 = 0.002;
+const TUBE_MAX_SHADING_ERROR: f32 = 0.02;
 /// How near the outline, in voxels, a ray may go either way. On a Radeon GPU none on the
 /// wrong side is further than 0.006 voxels.
 const OUTLINE_BAND_VOXELS: f32 = 0.1;
@@ -213,6 +213,14 @@ fn render(setup: &Setup) -> Rendered {
         target.is_some()
     });
     let (target, raymarch_material) = target.unwrap();
+    // A step can grow the grid after its first run, which moves the preview.
+    if setup.script.is_some() {
+        update_until(&mut app, "the pipeline to settle", |world| {
+            world
+                .get::<PipelineStatus>(sphere)
+                .is_some_and(PipelineStatus::is_settled)
+        });
+    }
     let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let world = app.world_mut();
 
@@ -480,7 +488,7 @@ fn draws_a_thin_slab_at_a_grazing_angle() {
         return;
     }
     // About 1° above the slab's plane.
-    assert_slab_drawn(0.02, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
+    assert_slab_drawn(0.008, 1.5..3.0, Vec3::new(0.0, 0.05, 3.0));
 }
 
 /// Draws a slab `2 * half_y` thick, which must be `thickness` voxels, seen from
@@ -785,7 +793,7 @@ fn the_sign_view_marks_the_inside_at_the_grids_edge() {
     );
 }
 
-/// The torus's tube's radius, about five voxels of its grid.
+/// The torus's tube's radius, about 3.7 voxels of its grid.
 const TUBE_RADIUS: f32 = 0.05;
 
 /// A torus of radius 1 around the Y axis, with a tube of `TUBE_RADIUS`. Fine enough that its
@@ -798,7 +806,7 @@ fn torus() -> Mesh {
         .build()
 }
 
-/// Where the tube curves tightly for its voxels, about five across its radius and twelve
+/// Where the tube curves tightly for its voxels, about 3.7 across its radius and seventeen
 /// pixels to a voxel, the shading still follows the mesh's. Pixels within three of the
 /// tube's outline are left out. On a curve this smooth the normals' filter shows little:
 /// central differences of the field as interpolated between voxels shade within two 8-bit
@@ -815,13 +823,19 @@ fn shades_a_thin_tube_like_the_mesh() {
         fov: 20f32.to_radians(),
         ..default()
     });
+    // The tube's outline may lie just past the image's edge, so pixels that near the edge
+    // are left out too.
+    let margin = 3;
     let drawn_around = |(x, y): (u32, u32)| {
-        let margin = 3;
-        (x.saturating_sub(margin)..=(x + margin).min(IMAGE_SIZE - 1)).all(|nx| {
-            (y.saturating_sub(margin)..=(y + margin).min(IMAGE_SIZE - 1)).all(|ny| {
-                is_drawn(&rendered.raymarched, (nx, ny)) && is_drawn(&rendered.reference, (nx, ny))
+        let inner = margin..IMAGE_SIZE - margin;
+        inner.contains(&x)
+            && inner.contains(&y)
+            && (x - margin..=x + margin).all(|nx| {
+                (y - margin..=y + margin).all(|ny| {
+                    is_drawn(&rendered.raymarched, (nx, ny))
+                        && is_drawn(&rendered.reference, (nx, ny))
+                })
             })
-        })
     };
     let tube: Vec<_> = pixels().filter(|&p| drawn_around(p)).collect();
     assert!(tube.len() > 1000, "only {} pixels of the tube", tube.len());

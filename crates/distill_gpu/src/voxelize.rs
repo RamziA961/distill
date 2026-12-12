@@ -18,8 +18,8 @@ const WORKGROUP_SIZE: u32 = 4;
 pub(crate) struct GpuSdfGrid {
     min: [f32; 3],
     voxel_size: f32,
-    resolution: u32,
-    _pad: [u32; 3],
+    resolution: [u32; 3],
+    _pad: u32,
 }
 
 impl From<&SdfGrid> for GpuSdfGrid {
@@ -27,8 +27,8 @@ impl From<&SdfGrid> for GpuSdfGrid {
         Self {
             min: grid.min.to_array(),
             voxel_size: grid.voxel_size,
-            resolution: grid.resolution,
-            _pad: [0; 3],
+            resolution: grid.resolution.to_array(),
+            _pad: 0,
         }
     }
 }
@@ -39,9 +39,9 @@ pub fn sdf_texture_descriptor(grid: &SdfGrid) -> wgpu::TextureDescriptor<'static
     wgpu::TextureDescriptor {
         label: Some("distill sdf"),
         size: wgpu::Extent3d {
-            width: grid.resolution,
-            height: grid.resolution,
-            depth_or_array_layers: grid.resolution,
+            width: grid.resolution.x,
+            height: grid.resolution.y,
+            depth_or_array_layers: grid.resolution.z,
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -196,8 +196,8 @@ impl Voxelizer {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        let groups = grid.resolution.div_ceil(WORKGROUP_SIZE);
-        pass.dispatch_workgroups(groups, groups, groups);
+        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
+        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
     }
 }
 

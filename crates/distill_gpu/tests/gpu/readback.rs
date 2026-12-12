@@ -2,7 +2,7 @@
 
 use distill_core::SdfGrid;
 use distill_gpu::{read_sdf, sdf_texture_descriptor, start_read_sdf};
-use glam::Vec3;
+use glam::{UVec3, Vec3};
 
 use super::{gpu, voxels};
 
@@ -11,11 +11,12 @@ fn a_copy_started_without_waiting_arrives_whole() {
     let Some((device, queue)) = gpu() else {
         return;
     };
-    // Rows of 20 values are 80 bytes, padded to 256 in the copy.
+    // Rows of 20 values are 80 bytes, padded to 256 in the copy; a box, so rows, layers
+    // and their counts cannot be confused.
     let grid = SdfGrid {
         min: Vec3::ZERO,
         voxel_size: 1.0,
-        resolution: 20,
+        resolution: UVec3::new(20, 13, 7),
     };
     let mut descriptor = sdf_texture_descriptor(&grid);
     // The test writes the field from the CPU, which the app never does.
@@ -30,8 +31,8 @@ fn a_copy_started_without_waiting_arrives_whole() {
         bytemuck::cast_slice(&field),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(n * 4),
-            rows_per_image: Some(n),
+            bytes_per_row: Some(n.x * 4),
+            rows_per_image: Some(n.y),
         },
         texture.size(),
     );

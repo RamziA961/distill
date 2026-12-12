@@ -5,6 +5,7 @@
 
 mod pipelines;
 mod raymarch;
+mod room;
 mod scripts;
 mod section;
 mod thin_walls;
@@ -26,8 +27,8 @@ use bevy::{
 };
 
 use distill_bevy::{
-    BvhTargetMarker, DistillPlugins, Pipeline, PipelineStep, ScriptSource, SdfData, SdfPipeline,
-    VoxelResolution, VoxelizeTargetMarker,
+    BvhTargetMarker, DistillPlugins, FieldAt, Pipeline, PipelineStep, ScriptSource, SdfData,
+    SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
 
 /// Frames to wait for each stage before giving up.
@@ -112,7 +113,7 @@ fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
         .mesh()
         // Fine enough that its flat facets, which the field follows and the analytic sphere
         // and the reference mesh's smooth normals do not, sag inside the sphere by a few
-        // hundredths of a voxel. At 7 subdivisions they sagged a fifth of a voxel, which was
+        // thousandths of a voxel. At 7 subdivisions they sagged a tenth of a voxel, which was
         // most of what the raymarcher's tests measured.
         .ico(40)
         .unwrap()
@@ -156,10 +157,16 @@ fn is_computed(world: &World, entity: Entity) -> bool {
 
 /// Copies an entity's computed SDF back to the CPU.
 fn read_back(world: &World, entity: Entity) -> Vec<f32> {
+    read_back_at(world, entity, FieldAt::Result)
+}
+
+/// Copies an entity's field `at` back to the CPU.
+fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
     world
         .get::<SdfData>(entity)
         .unwrap()
-        .read_back(
+        .read_back_at(
+            at,
             world.resource::<RenderDevice>(),
             world.resource::<RenderQueue>(),
         )
@@ -167,9 +174,10 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
         .unwrap()
 }
 
-/// Grows the shape by `amount`, 0.25 unless set.
+/// Grows the shape by `amount`, 0.25 unless set, and says so, so the grid leaves room.
 const OFFSET: &str = "
     override amount: f32 = 0.25;
+    override reach: f32 = amount;
     fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }
 ";
 
@@ -196,28 +204,32 @@ fn edit_pipeline(app: &mut App, pipeline: &Handle<Pipeline>, edit: impl FnOnce(&
     );
 }
 
-/// Two copies of the same sphere, one plain and one running `pipeline`, both computed.
-fn spheres(app: &mut App, pipeline: SdfPipeline) -> (Entity, Entity) {
-    let plain = spawn_sphere(app, Vec3::ZERO, 1.0);
+/// A sphere running `pipeline`, computed.
+fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
     let piped = spawn_sphere(app, Vec3::ZERO, 1.0);
     app.world_mut().entity_mut(piped).insert(pipeline);
-    update_until(app, "both spheres to be computed", |world| {
-        is_computed(world, plain) && is_computed(world, piped)
+    update_until(app, "the sphere to be computed", |world| {
+        is_computed(world, piped)
     });
-    (plain, piped)
+    piped
 }
 
-/// Whether the piped SDF is the plain one minus `amount` at every voxel.
-fn is_offset(world: &World, plain: Entity, piped: Entity, amount: f32) -> bool {
-    let (plain, piped) = (read_back(world, plain), read_back(world, piped));
-    plain
-        .iter()
-        .zip(&piped)
-        .all(|(p, s)| (p - amount - s).abs() <= 1e-5)
+/// Whether the piped SDF is the voxelized mesh it started from minus `amount` at every
+/// voxel.
+fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
+    let plain = read_back_at(world, piped, FieldAt::Source);
+    let piped = read_back(world, piped);
+    plain.len() == piped.len()
+        && plain
+            .iter()
+            .zip(&piped)
+            .all(|(p, s)| (p - amount - s).abs() <= 1e-5)
 }
 
-fn assert_offset(world: &World, plain: Entity, piped: Entity, amount: f32) {
-    let (plain, piped) = (read_back(world, plain), read_back(world, piped));
+fn assert_offset(world: &World, piped: Entity, amount: f32) {
+    let plain = read_back_at(world, piped, FieldAt::Source);
+    let piped = read_back(world, piped);
+    assert_eq!(plain.len(), piped.len());
     for (i, (p, s)) in plain.iter().zip(&piped).enumerate() {
         assert!(
             (p - amount - s).abs() <= 1e-5,

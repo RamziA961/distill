@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 mod assets;
+mod room;
 mod run;
 
 pub use assets::{PIPELINE_EXTENSION, Pipeline, PipelineStep};
@@ -19,13 +20,17 @@ impl Plugin for PipelinePlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<Pipeline>()
             .register_asset_loader(assets::PipelineLoader)
-            .add_plugins(run::RunPlugin);
+            .add_plugins((run::RunPlugin, room::RoomPlugin));
     }
 }
 
 /// Runs a pipeline on an entity's SDF. The entity also needs a
 /// [`crate::VoxelizeTargetMarker`]. Without this component the SDF is the voxelized mesh.
+///
+/// Its grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says: as
+/// far as they say they reach, and more on any side their result comes close to.
 #[derive(Component, Clone, Debug)]
+#[require(crate::GridRoom)]
 pub struct SdfPipeline {
     pub pipeline: Handle<Pipeline>,
     /// The step whose output the preview draws, counted from 0; the last step's if `None`

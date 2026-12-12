@@ -4,12 +4,16 @@
 //! The wgpu version must match Bevy's, so that Bevy's device, queue and textures can be
 //! passed straight in.
 
+mod faces;
 mod readback;
 mod script;
 pub mod shaders;
 mod voxelize;
 
+pub use faces::{FaceCheck, FaceMinimums, FaceProbe};
 pub use readback::{PendingRead, ReadbackError, read_sdf, start_read_sdf};
-pub use script::{ENTRY_FUNCTION, Parameter, ParameterType, Script, ScriptError, ScriptStep};
+pub use script::{
+    ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
+};
 pub use shaders::{ShaderError, SourceLocation};
 pub use voxelize::{SDF_FORMAT, Voxelizer, sdf_texture_descriptor};

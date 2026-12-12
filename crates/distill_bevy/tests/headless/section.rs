@@ -104,7 +104,7 @@ fn render(direction: Vec3, flipped: bool) -> (Image, f32, f32) {
     ));
 
     // A pixel of the plane outside the sphere, and the middle, show once both are drawn.
-    let half = grid.side() / 2.0;
+    let half = grid.extent().x / 2.0;
     let beside = (0..IMAGE_SIZE)
         .map(|x| (x, IMAGE_SIZE / 2))
         .find(|&(x, y)| on_plane(x, y).x > -(RADIUS + half) / 2.0)

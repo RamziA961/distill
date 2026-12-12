@@ -11,11 +11,16 @@ use bevy::{
     pbr::{ExtendedMaterial, wireframe::Wireframe},
     prelude::*,
 };
-
-/// How far the preview sits from its mesh, in widths of the mesh's grid.
-const BESIDE: f32 = 1.1;
+use distill_core::SdfGrid;
 
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
+
+/// The box a preview of `grid` draws in: the grid's bounds, in the mesh's space.
+fn grid_box(grid: &SdfGrid) -> Mesh {
+    let bounds = grid.bounds();
+    // A `Cuboid` is centred on the origin, so it is moved onto the grid.
+    Mesh::from(Cuboid::from_corners(bounds.min, bounds.max)).translated_by(bounds.center())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_raymarch_render_targets(
@@ -38,11 +43,10 @@ pub(super) fn spawn_raymarch_render_targets(
             continue;
         }
 
-        let grid_bounds = sdf.grid.bounds();
-        // Shown beside the source mesh for comparison, as a child so it moves, turns and
-        // scales with the mesh and goes when it does. A grid's width away along +Z, so the
-        // two never overlap. The matrices are set again once the transform propagates.
-        let transform = Transform::from_translation(Vec3::Z * sdf.grid.side() * BESIDE);
+        // Drawn where the mesh is, as a child so it moves, turns and scales with it and
+        // goes when it does, and however the grid around it changes. The matrices are set
+        // again once the transform propagates.
+        let transform = Transform::IDENTITY;
         let world_from_local = transform.to_matrix();
 
         commands.spawn((
@@ -50,13 +54,7 @@ pub(super) fn spawn_raymarch_render_targets(
             RaymarchRenderTarget {
                 source_entity: entity,
             },
-            // A `Cuboid` is centred on the origin, so it is moved onto the grid.
-            Mesh3d(
-                meshes.add(
-                    Mesh::from(Cuboid::from_corners(grid_bounds.min, grid_bounds.max))
-                        .translated_by(grid_bounds.center()),
-                ),
-            ),
+            Mesh3d(meshes.add(grid_box(&sdf.grid))),
             MeshMaterial3d(materials.add(ExtendedMaterial {
                 base: StandardMaterial {
                     base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
@@ -73,6 +71,8 @@ pub(super) fn spawn_raymarch_render_targets(
                 },
             })),
             transform,
+            // Shown even where the mesh it stands in for is hidden.
+            Visibility::Visible,
             // The cuboid only bounds the surface; its own shadow would be a box.
             NotShadowCaster,
             Wireframe,
@@ -96,23 +96,34 @@ pub(super) fn update_raymarch_transforms(
 }
 
 /// Keeps each target drawing what its entity's preview shows, as steps are chosen or the
-/// pipeline changes.
+/// pipeline changes, and on the grid it is on, which changes with the room its steps need.
 pub(super) fn update_raymarch_textures(
     mut materials: ResMut<Assets<RaymarchMaterial>>,
-    targets: Query<(&RaymarchRenderTarget, &MeshMaterial3d<RaymarchMaterial>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut targets: Query<(
+        &RaymarchRenderTarget,
+        &MeshMaterial3d<RaymarchMaterial>,
+        &mut Mesh3d,
+    )>,
     sdfs: Query<&SdfData, Changed<SdfData>>,
 ) {
-    for (target, material_handle) in targets.iter() {
+    for (target, material_handle, mut mesh) in targets.iter_mut() {
         let Ok(sdf) = sdfs.get(target.source_entity) else {
             continue;
         };
         let Some(material) = materials.get(material_handle) else {
             continue;
         };
-        if material.extension.sdf_texture != sdf.preview
+        let grid = GpuSdfGrid::from(sdf.grid);
+        let moved = material.extension.grid != grid;
+        if (material.extension.sdf_texture != sdf.preview || moved)
             && let Some(mut material) = materials.get_mut(material_handle)
         {
             material.extension.sdf_texture = sdf.preview.clone();
+            material.extension.grid = grid;
+        }
+        if moved {
+            mesh.0 = meshes.add(grid_box(&sdf.grid));
         }
     }
 }

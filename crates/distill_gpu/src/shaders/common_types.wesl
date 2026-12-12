@@ -9,12 +9,12 @@ struct Box3 {
     max: vec3<f32>,
 }
 
-/// A cube of `resolution`³ cubic voxels, each `voxel_size` wide, starting at `min`.
-/// Mirrors `distill_core::SdfGrid`.
+/// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size`
+/// wide, starting at `min`. Mirrors `distill_core::SdfGrid`.
 struct SdfGrid {
     min: vec3<f32>,
     voxel_size: f32,
-    resolution: u32,
+    resolution: vec3<u32>,
 }
 
 /// Struct representing the result of a ray-AABB intersection

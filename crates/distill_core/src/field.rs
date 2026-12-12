@@ -44,16 +44,12 @@ impl<'a> Field<'a> {
     /// The field at `p`, interpolated between voxel centres; outside the grid, the value at
     /// its nearest edge. The same as the scripts' `sample_sdf`.
     pub fn sample(&self, p: Vec3) -> f32 {
-        let last = self.grid.resolution as i32 - 1;
+        let last = self.grid.resolution.as_ivec3() - 1;
         let g = (p - self.grid.min) / self.grid.voxel_size - 0.5;
         let base = g.floor();
         let f = (g - base).clamp(Vec3::ZERO, Vec3::ONE);
         let base = base.as_ivec3();
-        let index = |offset: glam::IVec3| {
-            (base + offset)
-                .clamp(glam::IVec3::ZERO, glam::IVec3::splat(last))
-                .as_uvec3()
-        };
+        let index = |offset: glam::IVec3| (base + offset).clamp(glam::IVec3::ZERO, last).as_uvec3();
         let corner = |x: i32, y: i32, z: i32| self.at(index(glam::IVec3::new(x, y, z)));
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), f.x);
@@ -137,7 +133,7 @@ impl<'a> Field<'a> {
         let first = ((region.min - grid.min) / grid.voxel_size - 0.5).ceil();
         let last = ((region.max - grid.min) / grid.voxel_size - 0.5).floor();
         let first = first.max(Vec3::ZERO);
-        let last = last.min(Vec3::splat((n - 1) as f32));
+        let last = last.min((n - 1).as_vec3());
         if first.cmpgt(last).any() {
             return None;
         }
@@ -164,9 +160,7 @@ impl<'a> Field<'a> {
                     found = found.grow(centre);
                     for step in neighbours {
                         let next = index.as_ivec3() + step;
-                        if next.cmplt(glam::IVec3::ZERO).any()
-                            || next.cmpge(glam::IVec3::splat(n as i32)).any()
-                        {
+                        if next.cmplt(glam::IVec3::ZERO).any() || next.cmpge(n.as_ivec3()).any() {
                             continue;
                         }
                         let outside = self.at(next.as_uvec3());
@@ -240,17 +234,9 @@ mod tests {
 
     /// A unit sphere's exact distance, on a grid reaching a little past it.
     fn sphere_values(grid: &SdfGrid) -> Vec<f32> {
-        let n = grid.resolution;
-        let mut values = vec![0.0; grid.voxel_count()];
-        for z in 0..n {
-            for y in 0..n {
-                for x in 0..n {
-                    let index = UVec3::new(x, y, z);
-                    values[grid.linear_index(index)] = grid.voxel_center(index).length() - 1.0;
-                }
-            }
-        }
-        values
+        grid.indices()
+            .map(|index| grid.voxel_center(index).length() - 1.0)
+            .collect()
     }
 
     fn grid() -> SdfGrid {

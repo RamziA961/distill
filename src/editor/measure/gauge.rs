@@ -130,7 +130,7 @@ fn direction(field: &Field, surface: Surface, kept: Option<(Vec3, Vec3)>) -> Opt
 /// the wall `point` is on or in.
 fn read(field: &Field, point: Vec3, out: Vec3) -> Reading {
     // From beyond the grid, back in along the line, so every crossing on it is found.
-    let reach = field.grid.side() * 2.0;
+    let reach = field.grid.extent().length() * 2.0;
     let hits = field.ray(point + out * reach, -out);
     let tolerance = field.grid.voxel_size;
     // The wall's outer face: the last place the line enters the solid at or just past the

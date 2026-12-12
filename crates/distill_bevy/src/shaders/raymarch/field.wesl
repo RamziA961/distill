@@ -12,13 +12,14 @@ var sdf_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var<uniform> grid: SdfGrid;
 
-fn grid_side() -> f32 {
-    return grid.voxel_size * f32(grid.resolution);
+// The grid's size along each axis, in its own units.
+fn grid_extent() -> vec3<f32> {
+    return grid.voxel_size * vec3<f32>(grid.resolution);
 }
 
 // The field at `p`, in the grid's space. Outside the grid the sampler clamps to the edge.
 fn sdf(p: vec3<f32>) -> f32 {
-    let uvw = (p - grid.min) / grid_side();
+    let uvw = (p - grid.min) / grid_extent();
     return textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r;
 }
 
@@ -33,7 +34,7 @@ fn sdf(p: vec3<f32>) -> f32 {
 // blends them in the right proportion, and each component is eight samples, one per
 // corner of a 2x2x2 block of pairs.
 fn sdf_normal(p: vec3<f32>) -> vec3<f32> {
-    let resolution = f32(grid.resolution);
+    let resolution = vec3<f32>(grid.resolution);
     // In voxels, with voxel k's centre at k.
     let coord = (p - grid.min) / grid.voxel_size - 0.5;
     let i = floor(coord);

@@ -19,30 +19,20 @@ use crate::{
     bvh::BvhData,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::sdf_image,
-    voxelization::{VoxelResolution, VoxelizationSystems, VoxelizeTargetMarker},
+    voxelization::{GridRoom, Sides, VoxelResolution, VoxelizationSystems, VoxelizeTargetMarker},
 };
 
-/// Room around the mesh for scripts that grow it, as a fraction of its longest side on each
-/// side. Until steps can say how far they reach, every grid gets the same.
-const GROWTH_MARGIN: f32 = 0.1;
-/// Voxels between the grown mesh and the grid's faces, so its surface stays inside.
+/// Voxels between the room left around the mesh and the grid's faces, along the longest
+/// axis, so a surface at the edge of that room stays inside the grid.
 const EDGE_MARGIN: u32 = 4;
-
-/// Voxels between the mesh's bounds and the grid's faces along the longest axis:
-/// [`EDGE_MARGIN`], plus room for [`GROWTH_MARGIN`] of the voxels the mesh spans. With `g`
-/// growth voxels the mesh spans `resolution - 2 * (g + EDGE_MARGIN)`, so `g` is
-/// `GROWTH_MARGIN` of that.
-fn grid_margin(resolution: u32) -> u32 {
-    let spare = resolution.saturating_sub(2 * EDGE_MARGIN) as f32;
-    let growth = GROWTH_MARGIN * spare / (1.0 + 2.0 * GROWTH_MARGIN);
-    growth.ceil() as u32 + EDGE_MARGIN
-}
 
 /// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and the image
 /// holding the field. Script steps read it to write the entity's [`crate::SdfData`].
 #[derive(Component, Debug)]
 pub struct VoxelizedSdf {
     pub grid: SdfGrid,
+    /// The room left around the mesh's bounds, which the grid was fitted to.
+    pub(crate) room: Sides,
     pub(crate) image: Handle<Image>,
     /// Whether the image has been submitted to the GPU.
     voxelized: bool,
@@ -77,15 +67,18 @@ struct Job {
 impl RenderJob for Voxelize {
     type Request = (Read<BvhData>, Read<VoxelizedSdf>);
     type Filter = With<AwaitingSdf>;
-    /// A mesh is voxelized once.
-    type Key = ();
+    /// Each image is voxelized once: a new grid comes with a new image.
+    type Key = AssetId<Image>;
     type Job = Job;
-    type Done = ();
+    /// The image voxelized, which may since have been replaced by one on another grid.
+    type Done = AssetId<Image>;
     type Param = (Option<SRes<GpuVoxelizer>>, SRes<RenderAssets<GpuImage>>);
 
     const LABEL: &'static str = "distill voxelize";
 
-    fn key(_: &(&BvhData, &VoxelizedSdf)) {}
+    fn key((_, data): &(&BvhData, &VoxelizedSdf)) -> AssetId<Image> {
+        data.image.id()
+    }
 
     fn job((BvhData(bvh), data): (&BvhData, &VoxelizedSdf)) -> Job {
         Job {
@@ -100,7 +93,7 @@ impl RenderJob for Voxelize {
         (voxelizer, images): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
-    ) -> Option<()> {
+    ) -> Option<AssetId<Image>> {
         // Without a voxelizer the main world never asks; see `queue_voxelization`.
         let voxelizer = voxelizer.as_ref()?;
         let image = images.get(job.image)?;
@@ -111,7 +104,7 @@ impl RenderJob for Voxelize {
             &job.grid,
             &image.texture_view,
         );
-        Some(())
+        Some(job.image)
     }
 }
 
@@ -145,23 +138,35 @@ impl Plugin for GpuVoxelizePlugin {
 }
 
 /// Gives each mesh with a BVH a grid and an empty SDF image for the render world to fill.
+/// The grid is fitted to the mesh's bounds and the [`GridRoom`] around them, once that is
+/// known; without one, to the bounds alone.
 #[allow(clippy::type_complexity)]
 fn queue_voxelization(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    meshes: Query<(Entity, &BvhData), (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
+    meshes: Query<
+        (Entity, &BvhData, Option<&GridRoom>),
+        (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>),
+    >,
     unavailable: Option<Res<VoxelizerUnavailable>>,
     resolution: Res<VoxelResolution>,
 ) {
     let VoxelResolution(resolution) = *resolution;
-    for (entity, BvhData(bvh)) in meshes.iter() {
+    for (entity, BvhData(bvh), room) in meshes.iter() {
+        let room = match room {
+            None => Sides::ZERO,
+            Some(room) => match room.applied() {
+                Some(room) => room,
+                None => continue,
+            },
+        };
         if unavailable.is_some() {
             warn!("Cannot voxelize entity {entity:?}: the voxelizer is unavailable.");
             commands.entity(entity).remove::<VoxelizeTargetMarker>();
             continue;
         }
 
-        let grid = match SdfGrid::fit(&bvh.bounds(), resolution, grid_margin(resolution)) {
+        let grid = match SdfGrid::fit(&room.around(&bvh.bounds()), resolution, EDGE_MARGIN) {
             Ok(grid) => grid,
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");
@@ -172,12 +177,13 @@ fn queue_voxelization(
 
         info!(
             triangles = bvh.triangles().len(),
-            resolution = grid.resolution,
+            resolution = %grid.resolution,
             "Voxelizing entity {entity:?}."
         );
         commands.entity(entity).insert((
             VoxelizedSdf {
                 grid,
+                room,
                 image: images.add(sdf_image(&grid, TextureUsages::empty())),
                 voxelized: false,
             },
@@ -191,11 +197,15 @@ fn receive_voxelized(
     done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
-    for (entity, ()) in done.take() {
-        // The entity may have been despawned meanwhile.
+    for (entity, image) in done.take() {
+        // The entity may have been despawned meanwhile, or its grid replaced, as the room
+        // its steps need changed; the new image is voxelized by a job of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
+        if data.image.id() != image {
+            continue;
+        }
         data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();
         info!("Queued the voxelization of entity {entity:?} on the GPU.");

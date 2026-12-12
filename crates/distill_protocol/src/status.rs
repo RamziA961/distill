@@ -69,17 +69,35 @@ impl Bounds {
     }
 }
 
-/// A cube of cubic voxels around the mesh, with room on each side for steps that grow it.
+/// A box of cubic voxels around the mesh, with room on each side for steps that grow it.
 /// Details finer than a voxel are lost, and a wall thinner than about two voxels may break
-/// up.
+/// up. More room means larger voxels, as the grid keeps its number of voxels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Grid {
     pub min: [f32; 3],
     pub max: [f32; 3],
-    /// Voxels along each side.
-    pub resolution: u32,
+    /// Voxels along each axis.
+    pub resolution: [u32; 3],
     /// A voxel's side.
     pub voxel_size: f32,
+    /// The room left beyond the mesh's bounds on each side, in model units: as far as the
+    /// enabled steps say they reach with `override reach`, together, plus `grown`.
+    pub room: Sides,
+    /// Room added on sides the result came close to, though no step said it would reach
+    /// there. It is found only after a run, which then runs again on a larger grid: a step
+    /// that moves the surface outward, or turns or moves the model, should say how far.
+    pub grown: Sides,
+    /// Faces the result still reaches with all the room a side may have, such as "-x" or
+    /// "+y": the result is cut off there.
+    pub cut: Vec<String>,
+}
+
+/// A distance on each side of a box, in model units: `low` below its minimum on each axis,
+/// `high` above its maximum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sides {
+    pub low: [f32; 3],
+    pub high: [f32; 3],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
