@@ -101,7 +101,7 @@ pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
 }
 
 /// What a step computes, compared to decide whether it must run again.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 enum StepKey {
     /// Passes its input through: switched off, or unable to run.
     Pass,
@@ -122,6 +122,16 @@ pub(super) struct Wanted {
 }
 
 impl Wanted {
+    /// A number that changes whenever what the steps compute does.
+    pub(super) fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        for (key, _) in &self.steps {
+            key.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// How far the steps that run say they reach, together, in model units: each reads
     /// what the one before left, so their reaches add up.
     pub(super) fn reach(&self) -> f64 {

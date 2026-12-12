@@ -75,7 +75,8 @@ fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
 }
 
 /// A rod lying along x, stood upright by a step that turns it and does not say how far it
-/// reaches. The result reaches the grid's faces on ±y, which grow until it fits.
+/// reaches. The result reaches the grid's faces on ±y, which grow until it fits, then
+/// shrink to just hold it.
 #[test]
 fn a_rod_stood_upright_comes_out_whole() {
     if !has_gpu() {
@@ -100,25 +101,26 @@ fn a_rod_stood_upright_comes_out_whole() {
     let world = app.world();
     let room = room(world, rod);
     assert_eq!(room.cut(), [false; 6]);
-    let grown = room.grown();
-    assert!(grown.low.y >= 0.4 && grown.high.y >= 0.4, "{grown:?}");
-    assert_eq!((grown.low.x, grown.high.x), (0.0, 0.0), "{grown:?}");
+    // Room for the 0.4 it reaches past the mesh's bounds on ±y, and none on ±x.
+    let applied = room.applied().unwrap();
+    assert!(applied.low.y >= 0.4 && applied.high.y >= 0.4, "{applied:?}");
+    assert_eq!((applied.low.x, applied.high.x), (0.0, 0.0), "{applied:?}");
 
     let values = read_back(world, rod);
     let minimums = face_minimums(world, rod, &values);
     assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
     let grid = world.get::<SdfData>(rod).unwrap().grid;
-    let volume = values.iter().filter(|&&v| v < 0.0).count() as f32 * grid.voxel_size.powi(3);
+    let volume = distill_core::Field::new(grid, &values).unwrap().volume();
     assert!(
         (volume / 0.04 - 1.0).abs() < 0.03,
         "volume {volume}, not 0.04"
     );
 }
 
-/// A step that fills the grid, however large, grows it only so far, and says where it is
-/// cut off.
+/// A step that fills the grid, however large, grows it once, finds the extra room makes no
+/// difference, takes it back and says the result is cut off on every side.
 #[test]
-fn a_result_that_fills_the_grid_grows_it_only_so_far() {
+fn a_result_that_fills_the_grid_does_not_grow_it() {
     if !has_gpu() {
         return;
     }
@@ -132,12 +134,49 @@ fn a_result_that_fills_the_grid_grows_it_only_so_far() {
     settle(&mut app, sphere, "the pipeline to settle");
     let room = room(app.world(), sphere);
     assert_eq!(room.cut(), [true; 6]);
-    // Twice the sphere's width on every side.
-    assert_eq!(room.applied(), Some(Sides::splat(4.0)));
+    assert_eq!(room.applied(), Some(Sides::ZERO));
 }
 
-/// A script caught halfway through an edit that fills the grid grows every side; once the
-/// edit is done, the room it no longer needs is taken back.
+/// A ground plane under the model runs out of every side but the top, however large the
+/// grid: those sides are cut, the top is not, and the grid stays fitted to the mesh. Moved
+/// towards one of those sides instead, the model gets room there after all.
+#[test]
+fn a_ground_plane_leaves_the_grid_as_it_was() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, p.y + 0.5); }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    settle(&mut app, sphere, "the pipeline to settle");
+    let plane = room(app.world(), sphere);
+    assert_eq!(plane.cut(), [true, true, true, false, true, true]);
+    assert_eq!(plane.applied(), Some(Sides::ZERO));
+
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = "import distill::script::sample_sdf;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                     return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
+                 }"
+    .into();
+    update_until(&mut app, "room for the moved sphere", |world| {
+        room(world, sphere)
+            .applied()
+            .is_some_and(|room| room.high.x >= 1.0)
+    });
+    settle(&mut app, sphere, "the moved sphere to settle");
+    assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
+}
+
+/// A script caught halfway through an edit that moves the model grows the side it moves
+/// towards; once the edit is done, the room it no longer needs is taken back.
 #[test]
 fn room_a_passing_edit_grew_is_taken_back() {
     if !has_gpu() {
@@ -146,12 +185,17 @@ fn room_a_passing_edit_grew_is_taken_back() {
     let mut app = headless_app();
     let script = add_script(
         &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, -1.0); }",
+        "import distill::script::sample_sdf;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
+         }",
     );
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
-    settle(&mut app, sphere, "the filled grid to settle");
-    assert_eq!(room(app.world(), sphere).grown(), Sides::splat(4.0));
+    settle(&mut app, sphere, "the moved sphere to settle");
+    let grown = room(app.world(), sphere).grown();
+    assert!(grown.high.x >= 1.0, "{grown:?}");
+    assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
 
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()

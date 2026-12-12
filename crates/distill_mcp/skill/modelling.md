@@ -140,7 +140,8 @@ and parsing it costs far more than a call.
   `override reach: f32`, worked out from its parameters: `override reach: f32 = amount;`.
   The grid then leaves that room. Without it, the grid grows only after a run finds the
   result at its edge, and runs again; `status` shows that as `grown`, and as `cut` where
-  even the most room is not enough.
+  even the most room is not enough. A shape that runs on for ever, such as a ground plane
+  or an endless rod, gets no room and is cut: intersect it with a box to bound it.
 
 ## When something looks wrong
 

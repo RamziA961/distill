@@ -24,7 +24,7 @@ use crate::{
 
 /// Voxels between the room left around the mesh and the grid's faces, along the longest
 /// axis, so a surface at the edge of that room stays inside the grid.
-const EDGE_MARGIN: u32 = 4;
+pub(crate) const EDGE_MARGIN: u32 = 4;
 
 /// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and the image
 /// holding the field. Script steps read it to write the entity's [`crate::SdfData`].

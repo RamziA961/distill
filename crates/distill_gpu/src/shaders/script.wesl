@@ -39,7 +39,8 @@
 //
 // Shrinking, cutting and hollowing reach nowhere and need none. A result that still comes
 // near the grid's edge, as one turned or moved can, gets more room after it runs, at the
-// cost of running again on a grid with larger voxels.
+// cost of running again on a grid with larger voxels. A result that runs on for ever, such
+// as a ground plane, gets none and is cut off at the grid's edge: bound it with a box.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.

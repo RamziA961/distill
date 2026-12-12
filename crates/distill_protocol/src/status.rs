@@ -88,7 +88,9 @@ pub struct Grid {
     /// that moves the surface outward, or turns or moves the model, should say how far.
     pub grown: Sides,
     /// Faces the result still reaches with all the room a side may have, such as "-x" or
-    /// "+y": the result is cut off there.
+    /// "+y": the result is cut off there. A result that runs on for ever past a side, such
+    /// as a ground plane, is cut there with no room grown: bound it with a box to keep it
+    /// in the grid.
     pub cut: Vec<String>,
 }
 

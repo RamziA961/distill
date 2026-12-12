@@ -52,6 +52,7 @@ impl SdfGrid {
 
         // The padded box, then cubic voxels that share `resolution`³ among its volume.
         let pad = longest * margin as f32 / inner as f32;
+        debug_assert_eq!(Self::margin_width(bounds, resolution, margin), Some(pad));
         let padded = bounds.extent() + Vec3::splat(2.0 * pad);
         let budget = (resolution as f64).powi(3);
         let volume = padded.as_dvec3().element_product();
@@ -68,6 +69,16 @@ impl SdfGrid {
             voxel_size,
             resolution,
         })
+    }
+
+    /// How far beyond `bounds` [`Self::fit`] leaves its margin on every side, given the
+    /// same arguments, or `None` where it cannot fit a grid. The grid may reach a little
+    /// further on an axis, where rounding to whole voxels adds some.
+    pub fn margin_width(bounds: &Aabb, resolution: u32, margin: u32) -> Option<f32> {
+        let inner = resolution.saturating_sub(2 * margin);
+        let longest = bounds.extent().max_element();
+        (inner > 0 && longest.is_finite() && longest > 0.0)
+            .then(|| longest * margin as f32 / inner as f32)
     }
 
     /// The grid's size along each axis.
