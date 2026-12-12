@@ -15,5 +15,6 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+bevy_obj = { version = "0.20.0", default-features = false, features = ["mesh"] }
 naga = { workspace = true }
 wgpu = { workspace = true }

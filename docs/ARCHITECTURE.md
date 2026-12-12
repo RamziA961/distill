@@ -125,10 +125,13 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   longest side; it grows at once and shrinks only once it is two steps more than needed,
   so a dragged value rarely voxelizes the mesh again. After each run, `distill_gpu`'s
   `FaceCheck` finds the result's lowest value on each face of the grid and the box of its
-  voxels inside the solid. A side the result comes within two voxels of has the room
-  grown on it doubled, from a quarter of the longest side up to twice it; once the result
-  is clear, grown room is cut back to what holds the solid's box, so a script caught
-  halfway through an edit does not leave the grid large. A side still reached with all
+  voxels within two voxels of its surface or inside it (`NEAR_VOXELS`). A side the result
+  comes within two voxels of has the room grown on it doubled, from a quarter of the
+  longest side up to twice it; once the result is clear, grown room is cut back to what
+  holds that box, so a script caught halfway through an edit does not leave the grid
+  large. Holding the box of what a face would count as near, rather than of the solid
+  alone, keeps the cut room clear by the same measure that grows it, so the two never
+  undo each other. A side still reached with all
   its room is unbounded, as under a ground plane: its grown room is given back and the
   face is reported as cut, until the result leaves it or new steps reach it differently.
   That catches steps that turn or move the model without saying how far. A new room
@@ -566,3 +569,4 @@ tested on CPU in CI.
 | 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`; the preview's marches step that much shorter, so a script that scales the field no longer leaves holes, and the status reports the result's steepness. |
 | 2026-12-12 | A script's NaN is replaced by its input and infinity by the grid's diagonal, so a script that divides by zero no longer breaks the preview, the mesher or the face check. |
 | 2026-12-12 | The preview's marches are safe on steep fields: their step limit is sized from the grid's diagonal rather than fixed at 2048, which a long grid through a steep field outran, leaving holes; steepness also takes the length of the field's gradient, which a field sloping across the axes changes by up to √3 times more than along any one; and a field a run is asked to rewrite is marched as the steepest from that moment until a measure of what it now holds is back, rather than by its old measure, while the status keeps reporting the last measure. |
+| 2026-12-12 | Grown room is cut back to the box of the result's voxels within two voxels of its surface, the face check's own measure of near, rather than to the solid's box. A step that thinned a part to nothing, such as a shrink after a turn, left values just over zero past the solid; room cut to the solid put them at a face, which grew it back, and the grid resized for ever. |

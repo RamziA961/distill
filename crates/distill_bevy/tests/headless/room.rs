@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use distill_bevy::{
     GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides,
+    VoxelResolution,
 };
 
 use super::{
@@ -253,4 +254,57 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
         );
     }
     assert_eq!(room(world, sphere).grown(), Sides::ZERO);
+}
+
+/// A turned cow, then shrunk: the shrink thins a part at the cow's far side to nothing,
+/// leaving values just over zero where it was. Grown room cut back to the solid alone put
+/// those values at a face, which counted as near and grew it again, round after round.
+#[test]
+fn a_part_shrunk_to_nothing_after_a_turn_settles() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    // The resolution the loop was found at: the rounding of room to whole steps and of the
+    // grid to whole voxels decides which side comes near.
+    app.insert_resource(VoxelResolution(256));
+    let obj = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/models/cow.obj"
+    ))
+    .unwrap();
+    let mesh = bevy_obj::mesh::load_obj_as_mesh(&obj, &bevy_obj::ObjSettings::default()).unwrap();
+    let cow = spawn_mesh(&mut app, mesh);
+    let turn = add_script(
+        &mut app,
+        "import distill::script::sample_sdf;
+         import distill::space::rotate;
+         // The centre of the cow's bounds.
+         const centre = vec3<f32>(0.7761264, -0.438658, 0.0);
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let z = vec3<f32>(0.0, 0.0, 1.0);
+             let y = vec3<f32>(0.0, 1.0, 0.0);
+             return sample_sdf(rotate(rotate(p - centre, z, 0.7853982), y, 0.7853982) + centre);
+         }",
+    );
+    let shrink = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.1; }",
+    );
+    let mut shrink_step = PipelineStep::new(shrink);
+    shrink_step.enabled = false;
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(turn), shrink_step]);
+    app.world_mut()
+        .entity_mut(cow)
+        .insert(SdfPipeline::new(pipeline.clone()));
+    settle(&mut app, cow, "the turned cow to settle");
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = true);
+    settle(&mut app, cow, "the shrunk cow to settle");
+    let settled = room(app.world(), cow).applied();
+    for _ in 0..60 {
+        super::update(&mut app);
+    }
+    assert_eq!(room(app.world(), cow).applied(), settled);
+    assert_eq!(room(app.world(), cow).cut(), [false; 6]);
 }

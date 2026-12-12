@@ -11,7 +11,7 @@ pub mod shaders;
 mod steepness;
 mod voxelize;
 
-pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
+pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport, NEAR_VOXELS};
 pub use readback::{PendingRead, ReadbackError, read_sdf, start_read_sdf};
 pub use script::{
     ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
