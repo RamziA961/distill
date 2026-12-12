@@ -86,7 +86,7 @@ fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Ve
 
 #[test]
 fn cube_matches_the_cpu_reference() {
-    let Some((device, queue)) = gpu() else { return };
+    let (device, queue) = gpu();
     let (center, half) = (Vec3::new(0.5, -2.0, 1.0), 0.75);
     // Axis-aligned, rays along the grid used to pass exactly through the cube's edges and
     // miscount crossings; the winding number has no rays.
@@ -124,7 +124,7 @@ fn cube_matches_the_cpu_reference() {
 /// CPU reference, so the grid's three sides and its storage order agree on the GPU.
 #[test]
 fn a_box_grid_matches_the_cpu_reference() {
-    let Some((device, queue)) = gpu() else { return };
+    let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let mut triangles = cube(Vec3::new(-3.0, 0.2, 0.0), 0.5, tilt);
     triangles.extend(cube(Vec3::new(3.0, -0.2, 0.1), 0.4, Quat::IDENTITY));
@@ -147,7 +147,7 @@ fn a_box_grid_matches_the_cpu_reference() {
 
 #[test]
 fn a_hole_keeps_the_sign() {
-    let Some((device, queue)) = gpu() else { return };
+    let (device, queue) = gpu();
     // Missing the cap within 3 of 32 rings of the pole: a hole about 0.55 across. Counting
     // crossings along a ray flipped every voxel whose ray left through it.
     let bvh = Bvh::build(&open_uv_sphere(1.0, 64, 32, 3), 4).unwrap();
@@ -173,7 +173,7 @@ fn a_hole_keeps_the_sign() {
 
 #[test]
 fn large_sphere_round_trips() {
-    let Some((device, queue)) = gpu() else { return };
+    let (device, queue) = gpu();
     let radius = 1.0;
     // More triangles than the old fixed 8,192-entry buffers held.
     let triangles = uv_sphere(radius, 160, 81);

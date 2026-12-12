@@ -8,7 +8,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{Slot, capture, has_gpu, headless_app, new_image, spawn_sphere, update_until};
+use super::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
 use distill_bevy::{RaymarchRenderTarget, SdfData, SectionView};
 
 const RADIUS: f32 = 1.0;
@@ -193,9 +193,6 @@ fn assert_plane_around_the_sphere(image: &Image, voxel: f32, half: f32) {
 /// place of the half of the sphere in front of it.
 #[test]
 fn the_cut_shows_from_the_side_cut_away() {
-    if !has_gpu() {
-        return;
-    }
     let (image, voxel, half) = render(Vec3::Z, false);
     let inside = |p: Vec2| p.length() < RADIUS - margin(voxel);
     if let Some(problem) = failures(
@@ -213,9 +210,6 @@ fn the_cut_shows_from_the_side_cut_away() {
 /// and the plane shows only around the sphere.
 #[test]
 fn the_kept_side_hides_the_cut() {
-    if !has_gpu() {
-        return;
-    }
     let (image, voxel, half) = render(Vec3::Z, true);
     let facing = |p: Vec2| p.length() < 0.8 * RADIUS;
     if let Some(problem) = failures(
@@ -237,9 +231,6 @@ fn the_kept_side_hides_the_cut() {
 /// is tilted; off the grid it is not drawn.
 #[test]
 fn a_tilted_cut_shows_where_it_crosses_the_solid() {
-    if !has_gpu() {
-        return;
-    }
     let normal = Vec3::new(0.0, 1.0, 1.0).normalize();
     let (image, voxel, half) = render(normal, false);
     let margin = margin(voxel);

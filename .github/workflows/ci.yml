@@ -44,9 +44,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: mise run test
         env:
-          # No GPU tests here: on Mesa's software Vulkan driver the headless app tests
-          # crashed now and then. With no Vulkan driver installed, they find no adapter
-          # and skip; Vulkan only, so wgpu cannot fall back to a software OpenGL driver.
+          # No GPU tests here (mise run test leaves out the gpu-tests feature): on Mesa's
+          # software Vulkan driver the headless app tests crashed now and then. Vulkan only,
+          # so a test that reaches for a GPU by mistake finds no adapter rather than a
+          # software OpenGL driver.
           WGPU_BACKEND: vulkan
 
   # The one check the main branch requires, so the jobs above can change without touching

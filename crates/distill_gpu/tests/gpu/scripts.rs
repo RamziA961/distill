@@ -20,8 +20,8 @@ fn sphere(p: Vec3) -> f32 {
 
 /// Fills a texture with the sphere's field, runs `steps` one after another, each reading
 /// the texture the last one wrote, and reads the result back.
-fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Option<Vec<f32>> {
-    let (device, queue) = gpu()?;
+fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
+    let (device, queue) = gpu();
     // The test writes the input from the CPU, which the app never does.
     let mut descriptor = sdf_texture_descriptor(grid);
     descriptor.usage |= wgpu::TextureUsages::COPY_DST;
@@ -56,7 +56,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Option<Vec<f32>> {
         );
     }
     queue.submit([encoder.finish()]);
-    Some(read_sdf(&device, &queue, &textures[steps.len() % 2], grid).unwrap())
+    read_sdf(&device, &queue, &textures[steps.len() % 2], grid).unwrap()
 }
 
 /// Checks every voxel against `expected`, skipping those it returns `None` for.
@@ -82,12 +82,10 @@ fn assert_field(
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[])],
-    ) else {
-        return;
-    };
+    );
     assert_field(&grid, &values, 0.0, |_, p| Some(sphere(p)));
 }
 
@@ -104,9 +102,7 @@ fn values_that_are_not_finite_are_made_so() {
             return d;
         }
     ";
-    let Some(values) = run(&grid, &[(script, &[])]) else {
-        return;
-    };
+    let values = run(&grid, &[(script, &[])]);
     let diagonal = grid.extent().length();
     assert_field(&grid, &values, 1e-4 * diagonal, |_, p| {
         Some(if p.x < -0.3 {
@@ -130,9 +126,7 @@ const OFFSET: &str = "
 fn parameters_take_their_values_or_defaults() {
     let grid = grid();
     for (values, amount) in [(&[][..], 0.1), (&[("amount", 0.25)][..], 0.25)] {
-        let Some(result) = run(&grid, &[(OFFSET, values)]) else {
-            return;
-        };
+        let result = run(&grid, &[(OFFSET, values)]);
         assert_field(&grid, &result, 1e-6, |_, p| Some(sphere(p) - amount));
     }
 }
@@ -141,7 +135,7 @@ fn parameters_take_their_values_or_defaults() {
 #[test]
 fn steps_chain() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[
             (OFFSET, &[("amount", 0.1)]),
@@ -151,9 +145,7 @@ fn steps_chain() {
                 &[],
             ),
         ],
-    ) else {
-        return;
-    };
+    );
     assert_field(&grid, &values, 1e-6, |_, p| Some((sphere(p) - 0.3) * 2.0));
 }
 
@@ -162,7 +154,7 @@ fn steps_chain() {
 fn sample_sdf_interpolates_between_voxels() {
     let grid = grid();
     let shift = Vec3::new(0.25, -0.1, 0.05);
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::script::sample_sdf;
@@ -171,9 +163,7 @@ fn sample_sdf_interpolates_between_voxels() {
              }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let input: Vec<f32> = voxels(&grid)
         .map(|v| sphere(grid.voxel_center(v)))
         .collect();
@@ -218,7 +208,7 @@ fn sample_sdf_interpolates_between_voxels() {
 #[test]
 fn sample_sdf_holds_the_edge_outside_the_grid() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::script::sample_sdf;
@@ -227,9 +217,7 @@ fn sample_sdf_holds_the_edge_outside_the_grid() {
              }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let last = grid.resolution.x - 1;
     assert_field(&grid, &values, 1e-6, |voxel, _| {
         Some(sphere(
@@ -241,7 +229,7 @@ fn sample_sdf_holds_the_edge_outside_the_grid() {
 #[test]
 fn the_library_matches_its_formulas() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::sdf::{sphere, box, op_smooth_union, op_difference};
@@ -252,9 +240,7 @@ fn the_library_matches_its_formulas() {
              }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let smooth_union = |a: f32, b: f32, k: f32| {
         let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
         b + (a - b) * h - k * h * (1.0 - h)
@@ -273,9 +259,7 @@ fn the_library_matches_its_formulas() {
 /// Runs `script` on the sphere grid and checks every voxel against `expected`.
 fn check(script: &str, tolerance: f32, expected: impl Fn(Vec3) -> f32) {
     let grid = grid();
-    let Some(values) = run(&grid, &[(script, &[])]) else {
-        return;
-    };
+    let values = run(&grid, &[(script, &[])]);
     assert_field(&grid, &values, tolerance, |_, p| Some(expected(p)));
 }
 
@@ -318,16 +302,14 @@ fn the_shapes_match_their_formulas() {
 #[test]
 fn the_cone_is_inside_where_it_should_be() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::sdf::cone;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return cone(p, 0.5, 0.6, 0.2); }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     for voxel in voxels(&grid) {
         let p = grid.voxel_center(voxel);
         let value = values[grid.linear_index(voxel)];
@@ -354,16 +336,14 @@ fn the_cone_is_inside_where_it_should_be() {
 #[test]
 fn the_ellipsoid_matches_its_formula() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::sdf::ellipsoid;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return ellipsoid(p, vec3<f32>(0.8, 0.4, 0.6)); }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let radii = Vec3::new(0.8, 0.4, 0.6);
     assert_field(&grid, &values, 1e-5, |_, p| {
         let k0 = (p / radii).length();
@@ -461,7 +441,7 @@ fn twist_and_bend_turn_each_slice() {
 #[test]
 fn the_model_can_be_moved_through_sample_sdf() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::script::sample_sdf;
@@ -471,9 +451,7 @@ fn the_model_can_be_moved_through_sample_sdf() {
              }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let reach = grid.extent().min_element() / 2.0 - grid.voxel_size;
     // Read between voxel centres, the sphere's field is interpolated.
     assert_field(&grid, &values, 0.01, |_, p| {
@@ -486,7 +464,7 @@ fn the_model_can_be_moved_through_sample_sdf() {
 #[test]
 fn shell_and_plane_match_their_formulas() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::sdf::{shell, plane, op_difference};
@@ -496,9 +474,7 @@ fn shell_and_plane_match_their_formulas() {
              }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     assert_field(&grid, &values, 1e-5, |_, p| {
         let flat = sphere(p).max(-(p.y + 0.4));
         Some(flat.max(-flat - 0.2))
@@ -518,16 +494,14 @@ fn shell_and_plane_match_their_formulas() {
 #[test]
 fn blur_averages_the_field_around_a_point() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::script::{blur, voxel_size};
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 2.0 * voxel_size()); }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let n = grid.resolution;
     let step = 2.0 * grid.voxel_size;
     assert_field(&grid, &values, 1e-5, |voxel, p| {
@@ -543,16 +517,14 @@ fn blur_averages_the_field_around_a_point() {
 #[test]
 fn fbm_stays_in_range() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::noise::fbm;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return fbm(p * 3.0, 4u); }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     assert!(values.iter().all(|v| (-1.0..=1.0).contains(v)));
     let mean = values.iter().sum::<f32>() / values.len() as f32;
     let spread =
@@ -565,16 +537,14 @@ fn fbm_stays_in_range() {
 #[test]
 fn value_noise_is_continuous() {
     let grid = grid();
-    let Some(values) = run(
+    let values = run(
         &grid,
         &[(
             "import distill::noise::value_noise;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return value_noise(p * 4.0); }",
             &[],
         )],
-    ) else {
-        return;
-    };
+    );
     let n = grid.resolution;
     let limit = 3.0 * 4.0 * grid.voxel_size;
     for v in voxels(&grid).filter(|v| v.x + 1 < n.x) {
@@ -603,9 +573,7 @@ fn example_scripts_run() {
 
     for path in examples {
         let source = std::fs::read_to_string(&path).unwrap();
-        let Some(values) = run(&grid, &[(&source, &[])]) else {
-            return;
-        };
+        let values = run(&grid, &[(&source, &[])]);
         let name = path.file_name().unwrap().to_string_lossy();
         assert!(
             values.iter().all(|v| v.is_finite()),
@@ -621,9 +589,7 @@ fn example_scripts_run() {
 /// Values wgpu would refuse are refused before the pipeline is built.
 #[test]
 fn bad_values_are_refused() {
-    let Some((device, _queue)) = gpu() else {
-        return;
-    };
+    let (device, _queue) = gpu();
     let script = Script::compile(
         "override count: u32 = 1u;
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * f32(count); }",
@@ -647,9 +613,7 @@ fn bad_values_are_refused() {
 /// panics.
 #[test]
 fn error_scopes_on_different_threads_are_apart() {
-    let Some((device, _queue)) = gpu() else {
-        return;
-    };
+    let (device, _queue) = gpu();
     let pushed = std::sync::Barrier::new(2);
     let popped = std::sync::Barrier::new(2);
     std::thread::scope(|threads| {

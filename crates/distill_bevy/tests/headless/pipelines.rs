@@ -10,9 +10,8 @@ use distill_bevy::{
 };
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, has_gpu, headless_app,
-    is_computed, is_offset, piped_sphere, read_back, read_back_at, spawn_sphere, update,
-    update_until,
+    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
+    is_offset, piped_sphere, read_back, read_back_at, spawn_sphere, update, update_until,
 };
 
 /// A sphere running two offset steps, by `first` then by `second`.
@@ -41,9 +40,6 @@ fn ran_from(world: &World, entity: Entity, step: usize) -> bool {
 
 #[test]
 fn each_step_reads_what_the_one_before_wrote() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     assert_offset(app.world(), piped, 0.75);
@@ -53,9 +49,6 @@ fn each_step_reads_what_the_one_before_wrote() {
 /// The same script runs in both steps; each keeps its own values.
 #[test]
 fn changing_a_later_step_reruns_from_it() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
@@ -78,9 +71,6 @@ fn changing_a_later_step_reruns_from_it() {
 
 #[test]
 fn a_step_switched_off_passes_its_input_through() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
@@ -98,9 +88,6 @@ fn a_step_switched_off_passes_its_input_through() {
 /// still run.
 #[test]
 fn steps_after_one_that_cannot_run_still_run() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
@@ -117,9 +104,6 @@ fn steps_after_one_that_cannot_run_still_run() {
 
 #[test]
 fn adding_and_removing_steps_reruns_from_where_they_change() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     let script = add_script(&mut app, OFFSET);
@@ -145,9 +129,6 @@ fn adding_and_removing_steps_reruns_from_where_they_change() {
 /// The preview can show any step's output; export keeps reading the last step's.
 #[test]
 fn the_preview_shows_the_chosen_step() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     let sdf = |world: &World| {
@@ -179,9 +160,6 @@ fn the_preview_shows_the_chosen_step() {
 /// Each step's result, and the voxelized mesh, can be read back as well as the pipeline's.
 #[test]
 fn each_steps_field_reads_back() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     assert_offset(app.world(), piped, 0.75);
@@ -219,9 +197,6 @@ fn each_steps_field_reads_back() {
 /// Without steps, the SDF is the voxelized mesh.
 #[test]
 fn an_empty_pipeline_gives_the_voxelized_mesh() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let pipeline = add_pipeline(&mut app, Vec::new());
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
@@ -230,9 +205,6 @@ fn an_empty_pipeline_gives_the_voxelized_mesh() {
 
 #[test]
 fn removing_the_pipeline_restores_the_voxelized_mesh() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
 
@@ -245,9 +217,6 @@ fn removing_the_pipeline_restores_the_voxelized_mesh() {
 /// The example pipeline loads from its file, with its scripts.
 #[test]
 fn an_example_pipeline_loads_from_its_file() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let pipeline = app
         .world()
@@ -277,9 +246,6 @@ fn is_settled(world: &mut World, entity: Entity) -> bool {
 /// new one.
 #[test]
 fn the_pipeline_settles_once_a_change_has_run() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     update_until(&mut app, "the pipeline to settle", |world| {
@@ -304,9 +270,6 @@ fn the_pipeline_settles_once_a_change_has_run() {
 /// settled until the edit has compiled and run.
 #[test]
 fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     update_until(&mut app, "the pipeline to settle", |world| {

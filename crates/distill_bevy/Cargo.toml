@@ -16,4 +16,11 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 naga = { workspace = true }
-wgpu = { workspace = true }
+
+[features]
+# Builds the tests that need a GPU (`mise run test-gpu`). CI has none, so it leaves them out.
+gpu-tests = []
+
+[[test]]
+name = "headless"
+required-features = ["gpu-tests"]

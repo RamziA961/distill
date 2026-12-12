@@ -35,9 +35,14 @@ run = [
 description = "Run clippy without developer overlays, which changes Bevy's features"
 run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnings"
 
+# Every feature but gpu-tests: CI has no GPU.
 [tasks.test]
-description = "Run tests"
-run = "cargo test --workspace --all-features"
+description = "Run the tests that need no GPU"
+run = "cargo test --workspace --features remote,trace"
+
+[tasks.test-gpu]
+description = "Run the tests that need a GPU"
+run = "cargo test --workspace --all-features --test headless --test gpu"
 
 [tasks.ci]
 description = "Everything CI runs"

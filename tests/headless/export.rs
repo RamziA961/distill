@@ -6,7 +6,7 @@ use std::{
     process::Output,
 };
 
-use super::{asset, distill, folder, has_gpu};
+use super::{asset, distill, folder};
 
 /// Runs `distill export` on `file`, writing into `dir`.
 fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
@@ -20,9 +20,6 @@ fn cow() -> PathBuf {
 
 #[test]
 fn an_object_runs_and_its_result_is_written() {
-    if !has_gpu() {
-        return;
-    }
     let dir = folder("export_writes");
     let export = dir.join("out");
     let output = export_into(&cow(), &export, &["--slices", "occupancy"]);
@@ -51,9 +48,6 @@ fn an_object_runs_and_its_result_is_written() {
 
 #[test]
 fn the_files_take_the_name_given() {
-    if !has_gpu() {
-        return;
-    }
     let export = folder("export_named").join("out");
     let output = export_into(&cow(), &export, &["--name", "bust"]);
     assert!(
@@ -69,9 +63,6 @@ fn the_files_take_the_name_given() {
 
 #[test]
 fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
-    if !has_gpu() {
-        return;
-    }
     let dir = folder("export_fails");
     let text = std::fs::read_to_string(cow()).unwrap();
     let broken = text.replacen("return d - amount;", "return d - amount +;", 1);
@@ -93,9 +84,6 @@ fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
 
 #[test]
 fn a_run_out_of_time_fails_and_writes_nothing() {
-    if !has_gpu() {
-        return;
-    }
     let export = folder("export_timeout").join("out");
     let output = export_into(&cow(), &export, &["--timeout", "0"]);
     assert_eq!(output.status.code(), Some(1));

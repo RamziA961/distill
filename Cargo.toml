@@ -48,9 +48,9 @@ serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 
-[dev-dependencies]
-# Asks for a GPU before the tests that need one.
-wgpu = { workspace = true }
+[[test]]
+name = "headless"
+required-features = ["gpu-tests"]
 
 [profile.dev]
 opt-level = 1
@@ -84,4 +84,6 @@ distill-dev = [
 remote = ["bevy/bevy_remote", "bevy/png"]
 # Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
 trace = ["bevy/trace"]
+# Builds the tests that need a GPU (`mise run test-gpu`). CI has none, so it leaves them out.
+gpu-tests = []
 default = ["distill-dev"]

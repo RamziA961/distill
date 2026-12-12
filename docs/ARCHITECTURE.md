@@ -417,8 +417,9 @@ its resources in `crates/distill_mcp/src/resources.rs` and its guides in
 
 Each crate tests what it holds, beside its code or in its `tests/` folder. Tests that need a
 GPU (`distill_gpu`'s, and `distill_bevy`'s headless tests, which run its plugins without a
-window and draw into images) skip themselves where there is none, as in CI, so they run
-locally; the rest run in CI too.
+window and draw into images, and the app's `tests/headless/`) are whole test targets built
+only with each crate's `gpu-tests` feature. `mise run test` leaves it out, as CI does, and
+`mise run test-gpu` runs them; without a GPU they fail rather than pass untested.
 
 The app's `tests/headless/` runs its commands as a script would, as separate processes. Its
 benchmark runs a reference pipeline for each modelling task, the objects in

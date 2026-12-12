@@ -10,7 +10,7 @@ use std::{f32::consts::PI, path::PathBuf};
 use bevy::math::Vec3;
 use distill_protocol::{Hit, Measurement};
 
-use super::{asset, folder, has_gpu, measure};
+use super::{asset, folder, measure};
 
 /// Benchmark `name`'s object, with its text changed from `from` to `to` if given: the same
 /// pipeline with one thing changed, to measure what that thing does.
@@ -81,9 +81,6 @@ fn moved(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> f32 {
 /// crosses that much wall before it reaches the cavity, as the thickness gauge measures it.
 #[test]
 fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
-    if !has_gpu() {
-        return;
-    }
     let thickness = 0.004;
     let hollow = object("hollow", None);
     let solid = object("hollow", Some(("enabled: true", "enabled: false")));
@@ -172,9 +169,6 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
 /// across it crosses the wall twice; its volume is a cup's.
 #[test]
 fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
-    if !has_gpu() {
-        return;
-    }
     let (radius, bottom, top, wall) = (30.0, -50.0, 40.0, 3.0);
     let voxel = voxel(100.0);
     let mut asked = box_and_volume();
@@ -223,9 +217,6 @@ fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
 /// its centroid k / 5 from the post.
 #[test]
 fn a_fillet_is_the_shape_and_size_asked_for() {
-    if !has_gpu() {
-        return;
-    }
     let (k, post, plate_top) = (6.0, 10.0, -20.0);
     let voxel = voxel(80.0);
     let mut asked = box_and_volume();
@@ -275,9 +266,6 @@ fn a_fillet_is_the_shape_and_size_asked_for() {
 /// between and beyond them meet the plate, and they add their cylinders' volume.
 #[test]
 fn embossed_studs_stand_where_and_as_high_as_asked_for() {
-    if !has_gpu() {
-        return;
-    }
     let (radius, height, spacing, plate_top) = (3.0, 1.5, 12.0, 4.0);
     let voxel = voxel(80.0);
     let centres: Vec<(f32, f32)> = (-2..=2)

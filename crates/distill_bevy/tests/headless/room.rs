@@ -7,8 +7,8 @@ use distill_bevy::{
 };
 
 use super::{
-    OFFSET, add_pipeline, add_script, edit_pipeline, has_gpu, headless_app, is_offset,
-    piped_sphere, read_back, spawn_mesh, update_until,
+    OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_offset, piped_sphere,
+    read_back, spawn_mesh, update_until,
 };
 
 fn room(world: &World, entity: Entity) -> &GridRoom {
@@ -39,9 +39,6 @@ fn face_minimums(world: &World, entity: Entity, values: &[f32]) -> [f32; 6] {
 
 #[test]
 fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let pipeline = add_pipeline(
@@ -79,9 +76,6 @@ fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
 /// shrink to just hold it.
 #[test]
 fn a_rod_stood_upright_comes_out_whole() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let rod = spawn_mesh(&mut app, Cuboid::new(1.0, 0.2, 0.2).into());
     let script = add_script(
@@ -121,9 +115,6 @@ fn a_rod_stood_upright_comes_out_whole() {
 /// difference, takes it back and says the result is cut off on every side.
 #[test]
 fn a_result_that_fills_the_grid_does_not_grow_it() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -142,9 +133,6 @@ fn a_result_that_fills_the_grid_does_not_grow_it() {
 /// towards one of those sides instead, the model gets room there after all.
 #[test]
 fn a_ground_plane_leaves_the_grid_as_it_was() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -179,9 +167,6 @@ fn a_ground_plane_leaves_the_grid_as_it_was() {
 /// towards; once the edit is done, the room it no longer needs is taken back.
 #[test]
 fn room_a_passing_edit_grew_is_taken_back() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -215,9 +200,6 @@ fn room_a_passing_edit_grew_is_taken_back() {
 /// voxelized mesh, not a texture left unfilled, and the room is what the last reach asks.
 #[test]
 fn a_room_changed_every_frame_settles_on_the_mesh() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -261,9 +243,6 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
 /// near and grew it again, round after round.
 #[test]
 fn a_part_shrunk_to_nothing_after_a_move_settles() {
-    if !has_gpu() {
-        return;
-    }
     let mut app = headless_app();
     // A unit cube with a plate 0.18 thick standing 1.5 above it.
     let mut mesh = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
