@@ -2,11 +2,18 @@
 // samples of the field it took to find out; how thick a wall is from its surface; and how
 // much of a ray is inside the solid.
 
-import distill_bevy::raymarch::field::{grid, sdf};
+import distill_bevy::raymarch::field::{grid, sdf, steepness};
 
-// Each step goes this share of the field's value. Between voxels the trilinear field can
-// overstate the distance, so stepping all of it could cross a thin feature unseen.
+// Each step goes this share of the field's value, for a true distance. Between voxels the
+// trilinear field can overstate the distance, so stepping all of it could cross a thin
+// feature unseen.
 const STEP_SCALE: f32 = 0.9;
+
+// The share of the field's value each step goes: STEP_SCALE of a true distance, and less
+// for a field steeper than one, whose values overstate the distance by `steepness`.
+fn step_scale() -> f32 {
+    return STEP_SCALE / steepness;
+}
 // The smallest step, in voxels, so the march cannot stall near the surface.
 const MIN_STEP_VOXELS: f32 = 0.25;
 // Steps of the search for the zero crossing once the march has stepped inside.
@@ -36,7 +43,7 @@ fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Trace {
     }
     var t_outside = 0.0; // the last t known to be outside the surface
     for (var i = 0u; i < MAX_STEPS && t_outside < t_end; i++) {
-        let t = min(t_outside + max(d_outside * STEP_SCALE, min_step), t_end);
+        let t = min(t_outside + max(d_outside * step_scale(), min_step), t_end);
         let d = sdf(origin + dir * t);
         samples += 1u;
         if (d < 0.0) {
@@ -92,8 +99,8 @@ const WALL_STEPS: u32 = 64u;
 
 // How far the solid reaches from `p`, on its surface, straight in along `-normal`, to within
 // a quarter of a voxel: `limit` if it reaches that far. Inside the solid the field is at
-// most the distance to the surface, so each step goes most of it, and at least a quarter of
-// a voxel.
+// most `steepness` times the distance to the surface, so each step goes most of its share,
+// and at least a quarter of a voxel.
 fn wall_thickness(p: vec3<f32>, normal: vec3<f32>, limit: f32) -> f32 {
     let min_step = grid.voxel_size * MIN_STEP_VOXELS;
     var t = min_step;
@@ -106,7 +113,7 @@ fn wall_thickness(p: vec3<f32>, normal: vec3<f32>, limit: f32) -> f32 {
             // Out of the far side.
             return t;
         }
-        t += max(-d * STEP_SCALE, min_step);
+        t += max(-d * step_scale(), min_step);
     }
     return limit;
 }
@@ -120,8 +127,8 @@ struct Inside {
 }
 
 // How much of the ray from `origin` to `t_end` lies inside the solid. The field cannot
-// change sign closer to a point than its value there, so each step goes most of it, inside
-// or out, and at least a quarter of a voxel. A step whose ends differ in sign is split
+// change sign closer to a point than its value there over `steepness`, so each step goes
+// most of that, inside or out, and at least a quarter of a voxel. A step whose ends differ in sign is split
 // where the field between them, taken as linear, crosses zero: over a step so short it
 // nearly is, so each crossing is placed far closer than the step.
 fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
@@ -133,7 +140,7 @@ fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
         inside.t_first = 0.0;
     }
     for (var i = 0u; i < MAX_STEPS && t < t_end; i++) {
-        let step = min(max(abs(d) * STEP_SCALE, min_step), t_end - t);
+        let step = min(max(abs(d) * step_scale(), min_step), t_end - t);
         let next = sdf(origin + dir * (t + step));
         if (d < 0.0 && next < 0.0) {
             inside.length += step;

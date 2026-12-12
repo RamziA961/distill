@@ -198,9 +198,13 @@ flowchart LR
   switched off, or one that cannot run (values its script refuses, a script that never
   compiled, failed to load or was removed), passes its input through, and its error is on
   the entity's `PipelineStatus`.
+- **Steepness**: each run measures every image it wrote with `distill_gpu`'s
+  `SteepnessCheck`: the most the field changes between neighbouring voxels along an axis,
+  per voxel width, 1 for a true distance. It is read back without waiting, and `SdfData`
+  holds it for the result and for the field the preview draws.
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands, the last run asked for done, and the check of its
-  result's faces back without asking for more room.
+  step's script compiled as it stands, the last run asked for done, its images measured,
+  and the check of its result's faces back without asking for more room.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
@@ -219,7 +223,8 @@ from its texture on the GPU; nothing is meshed to draw it.
   entity where the mesh is, so it moves, turns and scales with the mesh, stays put when
   the grid changes, and is despawned with it. It is shown even when the mesh's entity is
   hidden, and casts no shadow.
-- **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
+- **The raymarcher** sphere-traces the field from the cuboid's back faces, dividing each
+  step by how steep the field is (from 1 up to `MAX_MARCH_STEEPNESS`), refines a hit
   to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
   of the field (24 linear samples), writes the surface's depth and lights it as a
   `StandardMaterial` extension. Its WESL modules
@@ -549,3 +554,4 @@ tested on CPU in CI.
 | 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, in place of a fixed 10% of the mesh; a check of each result's faces gives more room to sides it comes close to, voxelizing again, so a step that turns the model no longer cuts it off. The status reports the room and any face the result is still cut off at. |
 | 2026-12-11 | The result is drawn at the centre of the world, where the model's entity is, and no longer moves when the grid grows. The model's entity is hidden; the source mesh is drawn as a child of it to the left, only with the `distill-dev` feature, so `render` frames it only there. |
 | 2026-12-12 | A result that runs on past a side of the grid, such as a ground plane, no longer grows it: the side is reported as cut and the grid keeps its voxels. Room grown for a moved model doubles until it fits, then shrinks to the solid's box, and reach the grid's margin holds takes no room. |
+| 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`; the preview's marches step that much shorter, so a script that scales the field no longer leaves holes, and the status reports the result's steepness. |

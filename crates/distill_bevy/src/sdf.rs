@@ -22,6 +22,13 @@ pub struct SdfData {
     /// What the preview draws: the result, or the output of the step
     /// [`crate::SdfPipeline::preview`] chooses.
     pub preview: Handle<Image>,
+    /// How steep the result is: the most its value changes between neighbouring voxels
+    /// along an axis, per voxel width. A true distance is at most 1; over 1, a script has
+    /// made the field steeper than a distance, so its values overstate how far the surface
+    /// is. 1 until it has been measured.
+    pub steepness: f32,
+    /// How steep the field the preview draws is, as `steepness` is of the result.
+    pub preview_steepness: f32,
     /// The texture behind `sdf`, set once the GPU has been asked to fill it.
     pub(crate) texture: Option<Texture>,
     /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.

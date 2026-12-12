@@ -1,5 +1,5 @@
-// The field the raymarcher draws: its texture and grid, sampled linearly, and its surface
-// normal from a smooth fit to it. Everything is in the grid's space.
+// The field the raymarcher draws: its texture and grid, how steep it is, sampled linearly,
+// and its surface normal from a smooth fit to it. Everything is in the grid's space.
 
 import distill::common_types::SdfGrid;
 
@@ -11,6 +11,11 @@ var sdf_sampler: sampler;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var<uniform> grid: SdfGrid;
+
+// How much steeper than a distance the field is, 1 or more: its values overstate how far
+// the surface is by up to this much, so a march divides its steps by it.
+@group(constants::MATERIAL_BIND_GROUP) @binding(108)
+var<uniform> steepness: f32;
 
 // The grid's size along each axis, in its own units.
 fn grid_extent() -> vec3<f32> {

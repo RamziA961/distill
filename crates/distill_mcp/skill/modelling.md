@@ -89,7 +89,9 @@ keep it true, others bend it:
   `rotate`, `mirror`.
 - **Bend it**: displacement (noise, ripples), `twist`, `bend`, the smooth `op_*` near their
   seams, `ellipsoid`, `blur`. After these the field is steeper or shallower than a distance,
-  so a later `shell` gives uneven walls and a later offset uneven growth.
+  so a later `shell` gives uneven walls and a later offset uneven growth. `status` gives
+  the result's `steepness`: 1 for a true distance, more for a steeper field. A scale
+  written as `sdf(p / s)` without multiplying back by `s` is the usual mistake.
 
 So: shapes and booleans first, then hollowing, then distortions and surface detail last.
 

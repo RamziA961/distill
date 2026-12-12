@@ -144,3 +144,64 @@ fn start(
     };
     (pending, submission)
 }
+
+/// A small buffer of words on its way back from the GPU, read without waiting: what a
+/// check such as [`crate::FaceCheck`] found. Call [`Self::start`] once the encoder that
+/// fills it is submitted, then [`Self::poll`] until it gives the words.
+#[derive(Clone, Debug)]
+pub(crate) struct WordProbe {
+    buffer: wgpu::Buffer,
+    /// Set by wgpu once the buffer is mapped, or has failed to be.
+    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
+}
+
+impl WordProbe {
+    /// Reads back `buffer`, which must allow `MAP_READ`.
+    pub(crate) fn new(buffer: wgpu::Buffer) -> Self {
+        Self {
+            buffer,
+            mapped: Arc::new(OnceLock::new()),
+        }
+    }
+
+    /// Starts reading the words back, after the work submitted so far.
+    pub(crate) fn start(&self) {
+        let mapped = self.mapped.clone();
+        self.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                _ = mapped.set(result);
+            });
+    }
+
+    /// The words once they are back, without waiting for them.
+    pub(crate) fn poll(&self, device: &wgpu::Device) -> Option<Result<Vec<u32>, ReadbackError>> {
+        if self.mapped.get().is_none()
+            && let Err(error) = device.poll(wgpu::PollType::Poll)
+        {
+            return Some(Err(ReadbackError::Poll(error)));
+        }
+        match self.mapped.get()? {
+            Ok(()) => {}
+            Err(error) => return Some(Err(ReadbackError::Map(error.clone()))),
+        }
+        let words = match self.buffer.slice(..).get_mapped_range() {
+            Ok(view) => bytemuck::cast_slice(&view).to_vec(),
+            Err(error) => return Some(Err(ReadbackError::View(error))),
+        };
+        self.buffer.unmap();
+        Some(Ok(words))
+    }
+
+    /// Waits for the words. For tests and tools that block.
+    pub(crate) fn wait(&self, device: &wgpu::Device) -> Result<Vec<u32>, ReadbackError> {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
+            .map_err(ReadbackError::Poll)?;
+        self.poll(device)
+            .expect("the GPU has finished, so the buffer is mapped")
+    }
+}

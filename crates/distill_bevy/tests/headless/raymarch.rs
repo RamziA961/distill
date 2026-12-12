@@ -436,6 +436,20 @@ fn draws_the_sdf_from_outside() {
     assert_drawn_like_the_mesh(&Setup::default());
 }
 
+/// A field four times as steep as a distance has the sphere's surface and normals, but its
+/// values overstate how far the surface is fourfold: marched by them, rays would step
+/// through the sphere. The preview measures how steep it is and steps that much shorter.
+#[test]
+fn draws_a_field_steeper_than_a_distance() {
+    if !has_gpu() {
+        return;
+    }
+    assert_drawn_like_the_mesh(&Setup {
+        script: Some("fn sdf(p: vec3<f32>, d: f32) -> f32 { return 4.0 * d; }"),
+        ..default()
+    });
+}
+
 /// The raymarcher draws the box's far side, so it also works with the camera inside the
 /// box. Near a corner the camera is inside the box but outside the sphere.
 #[test]

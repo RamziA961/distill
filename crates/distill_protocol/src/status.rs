@@ -114,6 +114,13 @@ pub struct PipelineStatus {
     pub preview: Option<usize>,
     /// Why the pipeline could not run at all, if it could not.
     pub error: Option<String>,
+    /// How steep the result is: the most its value changes between neighbouring voxels
+    /// along an axis, per voxel width. A true distance is at most 1. Over 1, a step made
+    /// the field steeper than a distance, by scaling it, twisting or bending space, or
+    /// displacing the surface: the surface is where it is, but steps that read `d` as a
+    /// distance (offsets, shells, smooth blends) come out uneven, and the preview draws it
+    /// more slowly. Past 8 it may show holes.
+    pub steepness: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

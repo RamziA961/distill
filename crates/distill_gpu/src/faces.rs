@@ -1,14 +1,13 @@
 //! Whether a field reaches its grid's edge: the lowest value on each face of the grid, and
 //! the box around the voxels inside the solid.
 
-use std::sync::{Arc, OnceLock};
-
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
 use wgpu::util::DeviceExt;
 
 use crate::{
     ReadbackError,
+    readback::WordProbe,
     shaders::{self, ShaderError},
     voxelize::GpuSdfGrid,
 };
@@ -184,70 +183,38 @@ impl FaceCheck {
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
         encoder.copy_buffer_to_buffer(&lowest, 0, &readback, 0, FOUND_BYTES);
-        FaceProbe {
-            buffer: readback,
-            mapped: Arc::new(OnceLock::new()),
-        }
+        FaceProbe(WordProbe::new(readback))
     }
 }
 
 /// A [`FaceCheck`] on its way back from the GPU. Call [`Self::start`] once the encoder it
 /// was recorded into is submitted, then [`Self::poll`] until it gives the result.
 #[derive(Clone, Debug)]
-pub struct FaceProbe {
-    buffer: wgpu::Buffer,
-    /// Set by wgpu once the buffer is mapped, or has failed to be.
-    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
-}
+pub struct FaceProbe(WordProbe);
 
 impl FaceProbe {
     /// Starts reading the result back, after the work submitted so far.
     pub fn start(&self) {
-        let mapped = self.mapped.clone();
-        self.buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                _ = mapped.set(result);
-            });
+        self.0.start();
     }
 
     /// The result once it is back, without waiting for it.
     pub fn poll(&self, device: &wgpu::Device) -> Option<Result<FaceReport, ReadbackError>> {
-        if self.mapped.get().is_none()
-            && let Err(error) = device.poll(wgpu::PollType::Poll)
-        {
-            return Some(Err(ReadbackError::Poll(error)));
-        }
-        match self.mapped.get()? {
-            Ok(()) => {}
-            Err(error) => return Some(Err(ReadbackError::Map(error.clone()))),
-        }
-        let report = {
-            let view = match self.buffer.slice(..).get_mapped_range() {
-                Ok(view) => view,
-                Err(error) => return Some(Err(ReadbackError::View(error))),
-            };
-            let keys: &[u32] = bytemuck::cast_slice(&view);
-            let solid_max = UVec3::from_slice(&keys[9..12]);
-            FaceReport {
-                lowest: std::array::from_fn(|face| from_key(!keys[face])),
-                solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&keys[6..9]), solid_max)),
-            }
-        };
-        self.buffer.unmap();
-        Some(Ok(report))
+        Some(self.0.poll(device)?.map(|words| report(&words)))
     }
 
     /// Waits for the result. For tests and tools that block.
     pub fn wait(&self, device: &wgpu::Device) -> Result<FaceReport, ReadbackError> {
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .map_err(ReadbackError::Poll)?;
-        self.poll(device)
-            .expect("the GPU has finished, so the buffer is mapped")
+        self.0.wait(device).map(|words| report(&words))
+    }
+}
+
+/// What `Found` in `faces.wesl` holds, as words.
+fn report(words: &[u32]) -> FaceReport {
+    let solid_max = UVec3::from_slice(&words[9..12]);
+    FaceReport {
+        lowest: std::array::from_fn(|face| from_key(!words[face])),
+        solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&words[6..9]), solid_max)),
     }
 }
 
