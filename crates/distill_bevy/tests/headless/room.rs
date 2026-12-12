@@ -254,3 +254,48 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     }
     assert_eq!(room(world, sphere).grown(), Sides::ZERO);
 }
+
+/// A body with a thin plate on top, moved up past the grid and then shrunk: the shrink
+/// thins the plate to nothing, leaving values just over zero where it was, past the solid.
+/// Grown room cut back to the solid alone put those values at a face, which counted as
+/// near and grew it again, round after round.
+#[test]
+fn a_part_shrunk_to_nothing_after_a_move_settles() {
+    if !has_gpu() {
+        return;
+    }
+    let mut app = headless_app();
+    // A unit cube with a plate 0.18 thick standing 1.5 above it.
+    let mut mesh = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
+    let plate = Mesh::from(Cuboid::new(0.6, 1.5, 0.18)).translated_by(Vec3::new(0.0, 1.25, 0.0));
+    mesh.merge(&plate).unwrap();
+    let model = spawn_mesh(&mut app, mesh);
+    // Moved up without saying how far, so the grid grows to fit it.
+    let up = add_script(
+        &mut app,
+        "import distill::script::sample_sdf;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return sample_sdf(p - vec3<f32>(0.0, 1.5, 0.0));
+         }",
+    );
+    // Shrunk by more than the plate's half thickness, 0.09, so the plate goes, but by
+    // little enough that it leaves values within two voxels of the surface.
+    let shrink = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.1; }",
+    );
+    let pipeline = add_pipeline(
+        &mut app,
+        vec![PipelineStep::new(up), PipelineStep::new(shrink)],
+    );
+    app.world_mut()
+        .entity_mut(model)
+        .insert(SdfPipeline::new(pipeline));
+    settle(&mut app, model, "the moved and shrunk model to settle");
+    let settled = room(app.world(), model).applied();
+    for _ in 0..60 {
+        super::update(&mut app);
+    }
+    assert_eq!(room(app.world(), model).applied(), settled);
+    assert_eq!(room(app.world(), model).cut(), [false; 6]);
+}

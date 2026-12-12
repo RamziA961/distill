@@ -1,5 +1,5 @@
 //! Whether a field reaches its grid's edge: the lowest value on each face of the grid, and
-//! the box around the voxels inside the solid.
+//! the box around the voxels near its surface or inside it.
 
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
@@ -14,8 +14,12 @@ use crate::{
 
 /// Must match `@workgroup_size` of `faces` in `faces.wesl`.
 const FACE_WORKGROUP_SIZE: u32 = 8;
-/// Must match `@workgroup_size` of `solid` in `faces.wesl`.
-const SOLID_WORKGROUP_SIZE: u32 = 4;
+/// Must match `@workgroup_size` of `near` in `faces.wesl`.
+const NEAR_WORKGROUP_SIZE: u32 = 4;
+/// How close to the surface, in voxels, a field's value counts as the result coming near
+/// it: a face whose lowest value is under this many voxels has the result near it, and
+/// [`FaceReport::near`] boxes the voxels whose value is under it.
+pub const NEAR_VOXELS: f32 = 2.0;
 /// `Found` in `faces.wesl`: six face keys, then three lowest and three highest indices.
 const FOUND_BYTES: u64 = 12 * size_of::<u32>() as u64;
 
@@ -28,16 +32,26 @@ pub type FaceMinimums = [f32; 6];
 pub struct FaceReport {
     /// The lowest value on each face.
     pub lowest: FaceMinimums,
-    /// The voxels inside the solid, from the lowest index along each axis to one past the
-    /// highest, or `None` if there are none.
-    pub solid: Option<(UVec3, UVec3)>,
+    /// The voxels whose value is under [`NEAR_VOXELS`] voxels, near the surface or inside
+    /// the solid, from the lowest index along each axis to one past the highest, or `None`
+    /// if there are none. Room that keeps this box clear of the grid's faces keeps every
+    /// face's lowest value at least that far from the surface, so the result is not near
+    /// it. The box of the solid alone would not: a part a step thinned to nothing can
+    /// leave values just over zero past the solid, near enough to a face to count.
+    pub near: Option<(UVec3, UVec3)>,
 }
 
 impl FaceReport {
-    /// The box the voxels inside the solid fill on `grid`, the grid it was found on, in
-    /// model units: from the low side of the lowest to the high side of the highest.
-    pub fn solid_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
-        self.solid.map(|(min, max)| {
+    /// Whether the result comes near face `face`, in [`FaceMinimums`] order, on `grid`,
+    /// the grid it was found on: its lowest value there is under [`NEAR_VOXELS`] voxels.
+    pub fn is_near(&self, face: usize, grid: &SdfGrid) -> bool {
+        self.lowest[face] < NEAR_VOXELS * grid.voxel_size
+    }
+
+    /// The box the voxels near the surface or inside fill on `grid`, the grid it was found
+    /// on, in model units: from the low side of the lowest to the high side of the highest.
+    pub fn near_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
+        self.near.map(|(min, max)| {
             Aabb::new(
                 grid.min + min.as_vec3() * grid.voxel_size,
                 grid.min + max.as_vec3() * grid.voxel_size,
@@ -47,10 +61,10 @@ impl FaceReport {
 }
 
 /// Finds the lowest value of an SDF texture on each face of its grid, and the box of its
-/// voxels inside the solid.
+/// voxels near the surface or inside.
 pub struct FaceCheck {
     faces: wgpu::ComputePipeline,
-    solid: wgpu::ComputePipeline,
+    near: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -107,21 +121,24 @@ impl FaceCheck {
                 layout: Some(&pipeline_layout),
                 module: &shader,
                 entry_point: Some(entry_point),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("near_voxels", f64::from(NEAR_VOXELS))],
+                    ..Default::default()
+                },
                 cache: None,
             })
         };
         Ok(Self {
             faces: pipeline("faces"),
-            solid: pipeline("solid"),
+            near: pipeline("near"),
             layout,
         })
     }
 
     /// Records passes that find the lowest value of `field`, a texture made from
     /// [`crate::sdf_texture_descriptor`] for `grid`, on each face of the grid, and the box
-    /// of its voxels inside the solid. Once the
-    /// encoder is submitted, [`FaceProbe::start`] reads the result back.
+    /// of its voxels near the surface or inside. Once the encoder is submitted,
+    /// [`FaceProbe::start`] reads the result back.
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -178,8 +195,8 @@ impl FaceCheck {
             pass.set_pipeline(&self.faces);
             let side = grid.resolution.max_element().div_ceil(FACE_WORKGROUP_SIZE);
             pass.dispatch_workgroups(side, side, 6);
-            pass.set_pipeline(&self.solid);
-            let groups = grid.resolution.map(|n| n.div_ceil(SOLID_WORKGROUP_SIZE));
+            pass.set_pipeline(&self.near);
+            let groups = grid.resolution.map(|n| n.div_ceil(NEAR_WORKGROUP_SIZE));
             pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
         encoder.copy_buffer_to_buffer(&lowest, 0, &readback, 0, FOUND_BYTES);
@@ -211,10 +228,10 @@ impl FaceProbe {
 
 /// What `Found` in `faces.wesl` holds, as words.
 fn report(words: &[u32]) -> FaceReport {
-    let solid_max = UVec3::from_slice(&words[9..12]);
+    let near_max = UVec3::from_slice(&words[9..12]);
     FaceReport {
         lowest: std::array::from_fn(|face| from_key(!words[face])),
-        solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&words[6..9]), solid_max)),
+        near: (near_max.x != 0).then(|| (!UVec3::from_slice(&words[6..9]), near_max)),
     }
 }
 
