@@ -120,16 +120,19 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   units.
 - **Room**: a script says how far it can move the surface outward with
   `override reach: f32`, worked out on the CPU from its other parameters
-  (`Script::reach`). The room on every side is the enabled steps' reach added up, in steps
-  of a sixteenth of the mesh's longest side; it grows at once and shrinks only once it is
-  two steps more than needed, so a dragged value rarely voxelizes the mesh again. After
-  each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of
-  the grid; a side the result comes within two voxels of gets a quarter of the longest
-  side more, up to twice the longest side, past which the face is reported as cut. Grown
-  room a result stays well clear of is taken back, half the clearance at a time, so a
-  script caught halfway through an edit does not leave the grid large. That
-  catches steps that turn or move the model without saying how far. A new room voxelizes
-  the mesh again on a new grid, and every step reruns.
+  (`Script::reach`). The room on every side is the enabled steps' reach added up, less
+  what the grid's margin holds without any room, in steps of a sixteenth of the mesh's
+  longest side; it grows at once and shrinks only once it is two steps more than needed,
+  so a dragged value rarely voxelizes the mesh again. After each run, `distill_gpu`'s
+  `FaceCheck` finds the result's lowest value on each face of the grid and the box of its
+  voxels inside the solid. A side the result comes within two voxels of has the room
+  grown on it doubled, from a quarter of the longest side up to twice it; once the result
+  is clear, grown room is cut back to what holds the solid's box, so a script caught
+  halfway through an edit does not leave the grid large. A side still reached with all
+  its room is unbounded, as under a ground plane: its grown room is given back and the
+  face is reported as cut, until the result leaves it or new steps reach it differently.
+  That catches steps that turn or move the model without saying how far. A new room
+  voxelizes the mesh again on a new grid, and every step reruns.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
@@ -176,7 +179,9 @@ flowchart LR
   claims plain `.wesl`), compiled whenever they load or change. A script is a WESL
   `fn sdf(p, d) -> f32`; its `override` declarations are its parameters, set by name. The
   last version that compiled keeps running past a broken edit, and its error is kept in
-  the `Scripts` resource. The app reloads changed files in developer builds.
+  the `Scripts` resource. The app reloads changed files in developer builds. What a
+  script returns is written as a number the grid can hold: NaN gives way to its input,
+  and any value is kept within the grid's diagonal.
 - **The library**: scripts import the shared WESL modules of package `distill`; for
   scripts, `script`, `sdf`, `space` and `noise` (`SCRIPT_MODULES`), beside the host's
   `common_types`, `distance_fns` and `util_fns`. `reference` makes what a script author
@@ -195,9 +200,13 @@ flowchart LR
   switched off, or one that cannot run (values its script refuses, a script that never
   compiled, failed to load or was removed), passes its input through, and its error is on
   the entity's `PipelineStatus`.
+- **Steepness**: each run measures every image it wrote with `distill_gpu`'s
+  `SteepnessCheck`: the most the field changes between neighbouring voxels along an axis,
+  per voxel width, 1 for a true distance. It is read back without waiting, and `SdfData`
+  holds it for the result and for the field the preview draws.
 - **Settled**: `PipelineStatus` also says whether the pipeline has settled: every enabled
-  step's script compiled as it stands, the last run asked for done, and the check of its
-  result's faces back without asking for more room.
+  step's script compiled as it stands, the last run asked for done, its images measured,
+  and the check of its result's faces back without asking for more room.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
@@ -216,7 +225,8 @@ from its texture on the GPU; nothing is meshed to draw it.
   entity where the mesh is, so it moves, turns and scales with the mesh, stays put when
   the grid changes, and is despawned with it. It is shown even when the mesh's entity is
   hidden, and casts no shadow.
-- **The raymarcher** sphere-traces the field from the cuboid's back faces, refines a hit
+- **The raymarcher** sphere-traces the field from the cuboid's back faces, dividing each
+  step by how steep the field is (from 1 up to `MAX_MARCH_STEEPNESS`), refines a hit
   to the field's zero crossing, takes normals as the exact gradient of a tricubic B-spline
   of the field (24 linear samples), writes the surface's depth and lights it as a
   `StandardMaterial` extension. Its WESL modules
@@ -545,3 +555,6 @@ tested on CPU in CI.
 | 2026-12-11 | The grid is a box fitted to the mesh rather than a cube around its longest side, with as many voxels as before, so long and flat models get smaller voxels: 1.5 times smaller on the cow. |
 | 2026-12-11 | The grid leaves the room the steps say they need, from `override reach` in their scripts, in place of a fixed 10% of the mesh; a check of each result's faces gives more room to sides it comes close to, voxelizing again, so a step that turns the model no longer cuts it off. The status reports the room and any face the result is still cut off at. |
 | 2026-12-11 | The result is drawn at the centre of the world, where the model's entity is, and no longer moves when the grid grows. The model's entity is hidden; the source mesh is drawn as a child of it to the left, only with the `distill-dev` feature, so `render` frames it only there. |
+| 2026-12-12 | A result that runs on past a side of the grid, such as a ground plane, no longer grows it: the side is reported as cut and the grid keeps its voxels. Room grown for a moved model doubles until it fits, then shrinks to the solid's box, and reach the grid's margin holds takes no room. |
+| 2026-12-12 | Each run measures how steep every field it wrote is, in `distill_gpu`'s new `SteepnessCheck`; the preview's marches step that much shorter, so a script that scales the field no longer leaves holes, and the status reports the result's steepness. |
+| 2026-12-12 | A script's NaN is replaced by its input and infinity by the grid's diagonal, so a script that divides by zero no longer breaks the preview, the mesher or the face check. |

@@ -2,13 +2,19 @@
 //!
 //! Steps say how far they reach, and the grid leaves that much room on every side. Where a
 //! result still comes within [`GROW_WITHIN_VOXELS`] of a face of the grid, as a step that
-//! turns or moves the model can without saying so, that side gets more room. Room comes in
-//! steps of [`ROOM_STEP`], and shrinks to what is needed only once it is two steps more,
-//! so a value dragged back and forth rarely voxelizes the mesh again.
+//! turns or moves the model can without saying so, that side's room doubles until the
+//! result is clear of it, and then shrinks to just hold the solid. A side the result still
+//! reaches with all the room a side may have, such as under a ground plane, is unbounded:
+//! its grown room is taken back and it is reported as cut. Room comes in steps of
+//! [`ROOM_STEP`], and shrinks to what is needed only once it is two steps more, so a value
+//! dragged back and forth rarely voxelizes the mesh again. The grid's margin beyond the
+//! room holds a small reach by itself, so reach that fits in it takes no room.
 
 use bevy::prelude::*;
 use distill_core::{Aabb, SdfGrid};
-use distill_gpu::{FaceMinimums, FaceProbe};
+use distill_gpu::{FaceProbe, FaceReport};
+
+use super::gpu_voxelize::EDGE_MARGIN;
 
 /// Room grows and shrinks in steps of this fraction of the mesh's longest side.
 const ROOM_STEP: f32 = 1.0 / 16.0;
@@ -16,7 +22,8 @@ const ROOM_STEP: f32 = 1.0 / 16.0;
 const GROW_WITHIN_VOXELS: f32 = 2.0;
 /// Rounding error a reach may carry and still fill a whole number of steps.
 const STEP_SLACK: f32 = 1e-4;
-/// Room added to a side the result reached, as a fraction of the mesh's longest side.
+/// The least room grown on a side the result reached, as a fraction of the mesh's longest
+/// side. A side reached again has its grown room doubled.
 const GROWTH: f32 = 0.25;
 /// The most room on any side, as a multiple of the mesh's longest side, so a step that
 /// fills the whole grid, whatever its size, does not grow it for ever.
@@ -46,7 +53,7 @@ impl Sides {
     }
 
     /// The distance on face `face`, in the order -x, +x, -y, +y, -z, +z of
-    /// [`FaceMinimums`].
+    /// [`FaceReport::lowest`].
     pub fn face(&self, face: usize) -> f32 {
         let side = if face.is_multiple_of(2) {
             self.low
@@ -95,6 +102,17 @@ pub struct GridRoom {
     /// Faces the result reaches with all the room a side may have, in [`Sides::face`]
     /// order: the result is cut off there.
     cut: [bool; 6],
+    /// Faces the result reached with all the room their side may have grown, in
+    /// [`Sides::face`] order, each with its lowest value as last checked. They do not grow
+    /// again till the result leaves them, or new steps change that value.
+    unbounded: [Option<f32>; 6],
+    /// The room grown on each side before the result reached its face, in [`Sides::face`]
+    /// order, while it still does: given back if the side turns out unbounded.
+    before_growing: [Option<f32>; 6],
+    /// What the steps compute, as [`Self::set_steps`] was last given it.
+    steps: Option<u64>,
+    /// Whether the steps have changed since the last check of the faces.
+    steps_changed: bool,
     /// A check of the last result's faces, on its way back from the GPU, with its grid.
     probe: Option<(FaceProbe, SdfGrid)>,
 }
@@ -127,14 +145,15 @@ impl GridRoom {
     }
 
     /// Sets how far the steps reach, together, for a mesh whose longest side is `longest`,
-    /// and works out the room. Returns whether the room changed.
-    pub(crate) fn set_stated(&mut self, stated: f32, longest: f32) -> bool {
+    /// and works out the room, less `free`, the reach the grid's margin holds without any
+    /// (see [`free_reach`]). Returns whether the room changed.
+    pub(crate) fn set_stated(&mut self, stated: f32, longest: f32, free: f32) -> bool {
         self.stated = stated;
         let step = ROOM_STEP * longest;
         let most = MAX_ROOM * longest;
         let wanted = self
             .grown
-            .map(|grown| ((stated + grown) / step - STEP_SLACK).ceil() * step)
+            .map(|grown| ((stated + grown - free).max(0.0) / step - STEP_SLACK).ceil() * step)
             // Adding 0 turns the -0 that rounding a reach of zero up gives into 0.
             .map(|room| room.clamp(0.0, most) + 0.0);
         let Some(applied) = self.applied else {
@@ -154,6 +173,16 @@ impl GridRoom {
         changed
     }
 
+    /// Sets what the steps compute, as a number that changes with it. When it changes, a
+    /// check on its way is of a result that is gone, and a face found unbounded is checked
+    /// again by the next result.
+    pub(crate) fn set_steps(&mut self, steps: u64) {
+        if self.steps.replace(steps).is_some_and(|last| last != steps) {
+            self.steps_changed = true;
+            self.probe = None;
+        }
+    }
+
     /// Keeps `probe`, checking the faces of a result on `grid`, until it is back.
     pub(crate) fn probe(&mut self, probe: FaceProbe, grid: SdfGrid) {
         self.probe = Some((probe, grid));
@@ -164,41 +193,96 @@ impl GridRoom {
         self.probe.as_ref()
     }
 
-    /// Gives sides the result came close to more room, and takes back grown room from
-    /// sides it stays well clear of, from `minimums`, the lowest value on each face of
-    /// `grid`, which the check on its way read; the mesh's longest side is `longest`.
+    /// Gives sides the result came close to more room, and takes back grown room the
+    /// result does not need, from `report`, which the check on its way found of a result on
+    /// `grid`; the mesh's bounds are `mesh`.
     ///
-    /// Room is taken back so that a result that once reached a side, such as a script
-    /// caught halfway through an edit, does not leave the grid large, and its voxels
-    /// coarse, for good. A face's lowest value is at most its distance to the surface for a
-    /// true distance, so only half the clearance it shows is taken back, in whole steps of
-    /// [`ROOM_STEP`], leaving room for fields up to twice as steep as a distance. It comes
-    /// back over a few runs, to within an eighth of the longest side.
-    pub(crate) fn probed(&mut self, minimums: FaceMinimums, grid: &SdfGrid, longest: f32) {
+    /// A side the result comes close to has its grown room doubled, so a result far past
+    /// it takes few rounds to fit, up to [`MAX_ROOM`]. A side the result still reaches with
+    /// that much room is unbounded: more room does not help, as for a ground plane, so the
+    /// room grown since the result first reached it is given back, and the face is reported
+    /// as cut until the result leaves it. New steps whose result reaches it differently,
+    /// its lowest value moving by more than a voxel, may grow it again; others, such as a
+    /// value dragged elsewhere on the model, leave it be.
+    ///
+    /// Grown room is taken back down to what holds the voxels inside the solid, so that a
+    /// result that once reached a side, such as a script caught halfway through an edit,
+    /// does not leave the grid large, and its voxels coarse, for good. The solid's box is
+    /// found voxel by voxel, so it does not depend on the field being a true distance.
+    pub(crate) fn probed(&mut self, report: FaceReport, grid: &SdfGrid, mesh: &Aabb) {
         self.probe = None;
         let Some(applied) = self.applied else {
             return;
         };
+        let longest = (mesh.max - mesh.min).max_element();
         let most = MAX_ROOM * longest;
-        let (growth, step) = (GROWTH * longest, ROOM_STEP * longest);
-        for (face, minimum) in minimums.into_iter().enumerate() {
-            let clearance = minimum - GROW_WITHIN_VOXELS * grid.voxel_size;
-            let near = clearance < 0.0;
-            let full = applied.face(face) >= most;
-            self.cut[face] = near && full;
+        let solid = report.solid_bounds(grid);
+        for (face, lowest) in report.lowest.into_iter().enumerate() {
+            let near = lowest < GROW_WITHIN_VOXELS * grid.voxel_size;
             let grown = self.grown.face_mut(face);
-            if near && !full {
-                *grown = (*grown + growth).min(most);
-            } else if !near {
-                let spare = (0.5 * clearance / step).floor() * step;
-                *grown = (*grown - spare).max(0.0);
+            if !near {
+                self.unbounded[face] = None;
+                self.before_growing[face] = None;
+                self.cut[face] = false;
+                // How far the solid reaches past the mesh's bounds on this side, of which
+                // the steps' stated reach holds the first part.
+                let past = solid.map_or(0.0, |solid| beyond(face, &solid, mesh));
+                *grown = grown.min((past - self.stated).max(0.0));
+                continue;
+            }
+            if let Some(last) = self.unbounded[face] {
+                if self.steps_changed && (lowest - last).abs() > grid.voxel_size {
+                    self.unbounded[face] = None;
+                } else {
+                    self.unbounded[face] = Some(lowest);
+                    self.cut[face] = true;
+                    continue;
+                }
+            }
+            let full = applied.face(face) >= most;
+            if full {
+                if let Some(before) = self.before_growing[face].take() {
+                    self.unbounded[face] = Some(lowest);
+                    *grown = before;
+                }
+                self.cut[face] = true;
+            } else {
+                self.cut[face] = false;
+                self.before_growing[face].get_or_insert(*grown);
+                *grown = (2.0 * *grown).max(GROWTH * longest).min(most);
             }
         }
+        self.steps_changed = false;
     }
 
     /// Forgets the check on its way, as one that cannot be read.
     pub(crate) fn drop_probe(&mut self) {
         self.probe = None;
+    }
+}
+
+/// How far a result may reach past `mesh`, the mesh's bounds, on a grid of about
+/// `resolution`³ voxels with no room, and stay clear of the grid's faces by more than the
+/// check of its faces asks: the margin [`SdfGrid::fit`] leaves, less that many voxels and
+/// one more. Reach up to that needs no room.
+pub(crate) fn free_reach(mesh: &Aabb, resolution: u32) -> f32 {
+    let (Some(margin), Ok(grid)) = (
+        SdfGrid::margin_width(mesh, resolution, EDGE_MARGIN),
+        SdfGrid::fit(mesh, resolution, EDGE_MARGIN),
+    ) else {
+        return 0.0;
+    };
+    (margin - (GROW_WITHIN_VOXELS + 1.0) * grid.voxel_size).max(0.0)
+}
+
+/// How far `solid` reaches past `mesh` on face `face`, in [`Sides::face`] order: negative
+/// if it stops short of it.
+fn beyond(face: usize, solid: &Aabb, mesh: &Aabb) -> f32 {
+    let axis = face / 2;
+    if face.is_multiple_of(2) {
+        mesh.min[axis] - solid.min[axis]
+    } else {
+        solid.max[axis] - mesh.max[axis]
     }
 }
 
@@ -214,64 +298,109 @@ mod tests {
     fn room_is_whole_steps_of_what_the_steps_reach() {
         let mut room = GridRoom::default();
         assert!(room.applied().is_none());
-        assert!(room.set_stated(0.1, 16.0));
+        assert!(room.set_stated(0.1, 16.0, 0.0));
         // Steps of a sixteenth of the longest side: 1.0 here.
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
         // Still inside that step: nothing to voxelize again.
-        assert!(!room.set_stated(0.9, 16.0));
-        assert!(!room.set_stated(1.0, 16.0));
-        assert!(room.set_stated(1.5, 16.0));
+        assert!(!room.set_stated(0.9, 16.0, 0.0));
+        assert!(!room.set_stated(1.0, 16.0, 0.0));
+        assert!(room.set_stated(1.5, 16.0, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(2.0)));
     }
 
     #[test]
     fn room_shrinks_to_what_is_needed_once_it_is_two_steps_more() {
         let mut room = GridRoom::default();
-        room.set_stated(3.0, 16.0);
+        room.set_stated(3.0, 16.0, 0.0);
         // A step more than needed, which a value dragged back would want again.
-        assert!(!room.set_stated(1.5, 16.0));
+        assert!(!room.set_stated(1.5, 16.0, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(3.0)));
         // Two steps more: down to what is needed.
-        assert!(room.set_stated(0.5, 16.0));
+        assert!(room.set_stated(0.5, 16.0, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
-        assert!(!room.set_stated(0.0, 16.0));
+        assert!(!room.set_stated(0.0, 16.0, 0.0));
         // Back up a step grows at once.
-        assert!(room.set_stated(1.5, 16.0));
+        assert!(room.set_stated(1.5, 16.0, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(2.0)));
-        assert!(room.set_stated(0.0, 16.0));
+        assert!(room.set_stated(0.0, 16.0, 0.0));
         assert_eq!(room.applied(), Some(Sides::ZERO));
+    }
+
+    #[test]
+    fn reach_the_grids_margin_holds_takes_no_room() {
+        let mut room = GridRoom::default();
+        assert!(room.set_stated(0.3, 16.0, 0.5));
+        assert_eq!(room.applied(), Some(Sides::ZERO));
+        // Past it, only what is left over is rounded up to a whole step.
+        assert!(room.set_stated(1.4, 16.0, 0.5));
+        assert_eq!(room.applied(), Some(Sides::splat(1.0)));
+    }
+
+    #[test]
+    fn the_free_reach_leaves_the_result_clear_of_the_faces() {
+        // A box as long, wide and deep as the example cow.
+        let mesh = Aabb::new(Vec3::ZERO, Vec3::new(10.4, 6.4, 3.4));
+        let free = free_reach(&mesh, 256);
+        let grid = SdfGrid::fit(&mesh, 256, EDGE_MARGIN).unwrap();
+        // The surface pushed out that far is still more than the check's voxels from
+        // every face, and the reach is several voxels.
+        let clear = (grid.bounds().max - mesh.max).min(mesh.min - grid.bounds().min);
+        assert!(
+            clear.min_element() - free > GROW_WITHIN_VOXELS * grid.voxel_size,
+            "{clear} for a free reach of {free}"
+        );
+        assert!(free > 3.0 * grid.voxel_size, "{free}");
     }
 
     #[test]
     fn no_room_is_a_plain_zero() {
         let mut room = GridRoom::default();
-        room.set_stated(0.0, 16.0);
+        room.set_stated(0.0, 16.0, 0.0);
         assert!(room.applied().unwrap().low.x.is_sign_positive());
     }
 
-    fn grid(voxel_size: f32) -> SdfGrid {
-        SdfGrid {
-            min: Vec3::ZERO,
-            voxel_size,
-            resolution: UVec3::splat(8),
+    /// The mesh the tests' rooms are around: 16 on a side.
+    const MESH: Aabb = Aabb {
+        min: Vec3::ZERO,
+        max: Vec3::splat(16.0),
+    };
+
+    /// A grid of half-unit voxels around [`MESH`], with plenty of room.
+    const GRID: SdfGrid = SdfGrid {
+        min: Vec3::splat(-40.0),
+        voxel_size: 0.5,
+        resolution: UVec3::splat(192),
+    };
+
+    /// What a check finds of a result whose lowest value on each face is `lowest` and whose
+    /// solid fills `solid`, in model units, on [`GRID`].
+    fn report(lowest: [f32; 6], solid: Option<Aabb>) -> FaceReport {
+        let index = |p: Vec3| ((p - GRID.min) / GRID.voxel_size).round().as_uvec3();
+        FaceReport {
+            lowest,
+            solid: solid.map(|solid| (index(solid.min), index(solid.max))),
         }
     }
 
     #[test]
     fn sides_the_result_comes_close_to_get_more_room() {
         let mut room = GridRoom::default();
-        room.set_stated(0.0, 16.0);
+        room.set_stated(0.0, 16.0, 0.0);
         // Inside on -x, a voxel from +y, clear elsewhere.
-        room.probed([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], &grid(0.5), 16.0);
+        room.probed(
+            report([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], Some(MESH)),
+            &GRID,
+            &MESH,
+        );
         assert_eq!(faces(room.grown()), [4.0, 0.0, 0.0, 4.0, 0.0, 0.0]);
-        assert!(room.set_stated(0.0, 16.0));
+        assert!(room.set_stated(0.0, 16.0, 0.0));
         assert_eq!(
             faces(room.applied().unwrap()),
             [4.0, 0.0, 0.0, 4.0, 0.0, 0.0]
         );
         assert_eq!(room.cut(), [false; 6]);
         // Room the steps say they need comes on top.
-        room.set_stated(1.0, 16.0);
+        room.set_stated(1.0, 16.0, 0.0);
         assert_eq!(
             faces(room.applied().unwrap()),
             [5.0, 1.0, 1.0, 5.0, 1.0, 1.0]
@@ -279,32 +408,98 @@ mod tests {
     }
 
     #[test]
-    fn grown_room_the_result_stays_well_clear_of_is_taken_back() {
+    fn grown_room_is_taken_back_to_what_holds_the_solid() {
         let mut room = GridRoom::default();
-        room.set_stated(0.0, 16.0);
-        for _ in 0..3 {
-            room.probed([-1.0; 6], &grid(0.5), 16.0);
+        room.set_stated(0.0, 16.0, 0.0);
+        for _ in 0..2 {
+            room.probed(report([-1.0; 6], Some(MESH)), &GRID, &MESH);
+            room.set_stated(0.0, 16.0, 0.0);
         }
-        assert_eq!(room.grown(), Sides::splat(12.0));
-        // Clear of each face by its value less a voxel: half of that comes back, in whole
-        // steps of 1. Inside: grown more.
-        room.probed(
-            [30.0, 2.0, 11.0, -1.0, 100.0, f32::INFINITY],
-            &grid(0.5),
-            16.0,
-        );
-        assert_eq!(faces(room.grown()), [0.0, 12.0, 7.0, 16.0, 0.0, 0.0]);
+        assert_eq!(room.grown(), Sides::splat(8.0));
+        // Clear of every face, the solid reaching 3 past the mesh on -x and 1.5 on +y.
+        let solid = Aabb::new(Vec3::new(-3.0, 0.0, 0.0), Vec3::new(16.0, 17.5, 16.0));
+        room.probed(report([2.0; 6], Some(solid)), &GRID, &MESH);
+        assert_eq!(faces(room.grown()), [3.0, 0.0, 0.0, 1.5, 0.0, 0.0]);
+        assert_eq!(room.cut(), [false; 6]);
+        // Room the steps say they need holds the first part of it.
+        room.set_stated(1.0, 16.0, 0.0);
+        room.probed(report([2.0; 6], Some(solid)), &GRID, &MESH);
+        assert_eq!(faces(room.grown()), [2.0, 0.0, 0.0, 0.5, 0.0, 0.0]);
+        // Nothing solid at all needs no room.
+        room.probed(report([2.0; 6], None), &GRID, &MESH);
+        assert_eq!(room.grown(), Sides::ZERO);
     }
 
     #[test]
-    fn a_side_stops_growing_at_its_most_and_reports_the_cut() {
+    fn a_side_the_result_reaches_with_all_its_room_is_given_back_and_cut() {
         let mut room = GridRoom::default();
-        room.set_stated(0.0, 16.0);
-        for _ in 0..20 {
-            room.probed([-1.0, 5.0, 5.0, 5.0, 5.0, 5.0], &grid(0.5), 16.0);
-            room.set_stated(0.0, 16.0);
+        room.set_stated(0.0, 16.0, 0.0);
+        // A ground plane under the mesh: inside all along -y, and across the sides below it.
+        let plane = report([-1.0, -1.0, -1.0, 5.0, -1.0, -1.0], Some(MESH));
+        // The room on the sides it reaches doubles, up to twice the mesh's longest side.
+        for grown in [4.0, 8.0, 16.0, 32.0] {
+            room.probed(plane, &GRID, &MESH);
+            room.set_stated(0.0, 16.0, 0.0);
+            assert_eq!(
+                faces(room.grown()),
+                [grown, grown, grown, 0.0, grown, grown]
+            );
+            assert_eq!(room.cut(), [false; 6]);
         }
-        assert_eq!(room.applied().unwrap().face(0), 32.0);
-        assert_eq!(room.cut(), [true, false, false, false, false, false]);
+        // Reached with all of it: given back, and cut while the plane is there.
+        let cut = [true, true, true, false, true, true];
+        for _ in 0..2 {
+            room.probed(plane, &GRID, &MESH);
+            room.set_stated(0.0, 16.0, 0.0);
+            assert_eq!(room.grown(), Sides::ZERO);
+            assert_eq!(room.applied(), Some(Sides::ZERO));
+            assert_eq!(room.cut(), cut);
+        }
+        // Once the result leaves a face, it may grow again.
+        room.probed(report([5.0; 6], Some(MESH)), &GRID, &MESH);
+        assert_eq!(room.cut(), [false; 6]);
+        room.probed(plane, &GRID, &MESH);
+        assert_eq!(faces(room.grown()), [4.0, 4.0, 4.0, 0.0, 4.0, 4.0]);
+    }
+
+    #[test]
+    fn new_steps_may_grow_a_side_found_unbounded() {
+        let mut room = GridRoom::default();
+        room.set_steps(1);
+        room.set_stated(0.0, 16.0, 0.0);
+        let plane = report([-1.0, 5.0, 5.0, 5.0, 5.0, 5.0], Some(MESH));
+        for _ in 0..5 {
+            room.probed(plane, &GRID, &MESH);
+            room.set_stated(0.0, 16.0, 0.0);
+        }
+        assert!(room.cut()[0]);
+        assert_eq!(room.grown(), Sides::ZERO);
+        // The same steps again change nothing, nor do others that leave the face as it
+        // was, such as a value dragged elsewhere on the model.
+        room.set_steps(1);
+        room.probed(plane, &GRID, &MESH);
+        room.set_steps(2);
+        room.probed(plane, &GRID, &MESH);
+        assert_eq!(room.grown(), Sides::ZERO);
+        assert!(room.cut()[0]);
+        // Steps that reach it differently, such as the model moved towards that side, may
+        // grow it again.
+        room.set_steps(3);
+        let moved = report([-3.0, 5.0, 5.0, 5.0, 5.0, 5.0], Some(MESH));
+        room.probed(moved, &GRID, &MESH);
+        assert_eq!(room.grown().face(0), 4.0);
+        assert!(!room.cut()[0]);
+    }
+
+    #[test]
+    fn room_the_steps_state_is_never_given_back() {
+        let mut room = GridRoom::default();
+        // The steps say they reach as far as a side may have.
+        room.set_stated(40.0, 16.0, 0.0);
+        assert_eq!(room.applied(), Some(Sides::splat(32.0)));
+        room.probed(report([-1.0; 6], Some(MESH)), &GRID, &MESH);
+        assert_eq!(room.grown(), Sides::ZERO);
+        assert_eq!(room.cut(), [true; 6]);
+        assert!(!room.set_stated(40.0, 16.0, 0.0));
     }
 }

@@ -42,6 +42,26 @@ pub struct RaymarchMaterialExtension {
     /// the grid's units.
     #[uniform(107)]
     pub thin_wall: f32,
+
+    /// How much steeper than a distance the field is, from [`crate::SdfData`], as
+    /// [`march_steepness`] keeps it: the marches divide each step by it.
+    #[uniform(108)]
+    pub steepness: f32,
+}
+
+/// The most the marches slow down for a steep field. A field steeper than this, such as one
+/// a script cut with a jump, is still marched this carefully, with the shortest step
+/// keeping the march from stalling, and can show holes.
+pub const MAX_MARCH_STEEPNESS: f32 = 8.0;
+
+/// What the marches divide each step by for a field `measured` times as steep as a
+/// distance: at least 1, as a distance is marched as it is, and at most
+/// [`MAX_MARCH_STEEPNESS`].
+pub fn march_steepness(measured: f32) -> f32 {
+    if measured.is_nan() {
+        return 1.0;
+    }
+    measured.clamp(1.0, MAX_MARCH_STEEPNESS)
 }
 
 /// What the raymarched preview shows. One setting for every preview.

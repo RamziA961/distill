@@ -8,7 +8,8 @@ use super::{
     run::{settle, wanted_steps},
 };
 use crate::{
-    BvhData, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems, VoxelizedSdf,
+    BvhData, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution, VoxelizationSystems,
+    VoxelizedSdf, voxelization::free_reach,
 };
 
 pub(super) struct RoomPlugin;
@@ -54,7 +55,7 @@ fn read_face_checks(
         }
         match probe.poll(device.wgpu_device()) {
             None => {}
-            Some(Ok(minimums)) => room.probed(minimums, &grid, longest(bvh)),
+            Some(Ok(report)) => room.probed(report, &grid, &bvh.0.bounds()),
             Some(Err(error)) => {
                 error!("Cannot check where entity {entity:?}'s field reaches its grid: {error}");
                 room.drop_probe();
@@ -82,6 +83,7 @@ fn size_rooms(
     scripts: Res<Scripts>,
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
+    resolution: Res<VoxelResolution>,
     mut query: Query<Sizing>,
 ) {
     for (entity, pipeline, mut room, bvh, voxelized, status) in query.iter_mut() {
@@ -95,7 +97,9 @@ fn size_rooms(
         ) else {
             continue;
         };
-        room.set_stated(wanted.reach() as f32, longest(bvh));
+        room.set_steps(wanted.fingerprint());
+        let free = free_reach(&bvh.0.bounds(), resolution.0);
+        room.set_stated(wanted.reach() as f32, longest(bvh), free);
         let refit = voxelized.is_some_and(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status
             && (refit || !room.is_settled())

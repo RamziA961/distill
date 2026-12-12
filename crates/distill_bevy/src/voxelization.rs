@@ -7,6 +7,7 @@ mod gpu_voxelize;
 mod room;
 
 pub use gpu_voxelize::VoxelizedSdf;
+pub(crate) use room::free_reach;
 pub use room::{GridRoom, Sides};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,

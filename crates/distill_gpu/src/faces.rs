@@ -1,27 +1,56 @@
-//! Whether a field reaches its grid's edge: the lowest value on each face of the grid.
+//! Whether a field reaches its grid's edge: the lowest value on each face of the grid, and
+//! the box around the voxels inside the solid.
 
-use std::sync::{Arc, OnceLock};
-
-use distill_core::SdfGrid;
+use distill_core::{Aabb, SdfGrid};
+use glam::UVec3;
 use wgpu::util::DeviceExt;
 
 use crate::{
     ReadbackError,
+    readback::WordProbe,
     shaders::{self, ShaderError},
     voxelize::GpuSdfGrid,
 };
 
-/// Must match `@workgroup_size` in `faces.wesl`.
-const WORKGROUP_SIZE: u32 = 8;
-const FACE_BYTES: u64 = 6 * size_of::<u32>() as u64;
+/// Must match `@workgroup_size` of `faces` in `faces.wesl`.
+const FACE_WORKGROUP_SIZE: u32 = 8;
+/// Must match `@workgroup_size` of `solid` in `faces.wesl`.
+const SOLID_WORKGROUP_SIZE: u32 = 4;
+/// `Found` in `faces.wesl`: six face keys, then three lowest and three highest indices.
+const FOUND_BYTES: u64 = 12 * size_of::<u32>() as u64;
 
 /// The lowest value of a field on each face of its grid, in the order -x, +x, -y, +y, -z,
 /// +z. A value under zero means the solid reaches that face, and is cut off there.
 pub type FaceMinimums = [f32; 6];
 
-/// Finds the lowest value of an SDF texture on each face of its grid.
+/// Where a field reaches its grid's edge, as a [`FaceCheck`] finds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceReport {
+    /// The lowest value on each face.
+    pub lowest: FaceMinimums,
+    /// The voxels inside the solid, from the lowest index along each axis to one past the
+    /// highest, or `None` if there are none.
+    pub solid: Option<(UVec3, UVec3)>,
+}
+
+impl FaceReport {
+    /// The box the voxels inside the solid fill on `grid`, the grid it was found on, in
+    /// model units: from the low side of the lowest to the high side of the highest.
+    pub fn solid_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
+        self.solid.map(|(min, max)| {
+            Aabb::new(
+                grid.min + min.as_vec3() * grid.voxel_size,
+                grid.min + max.as_vec3() * grid.voxel_size,
+            )
+        })
+    }
+}
+
+/// Finds the lowest value of an SDF texture on each face of its grid, and the box of its
+/// voxels inside the solid.
 pub struct FaceCheck {
-    pipeline: wgpu::ComputePipeline,
+    faces: wgpu::ComputePipeline,
+    solid: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -72,19 +101,26 @@ impl FaceCheck {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("distill faces"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        Ok(Self { pipeline, layout })
+        let pipeline = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Ok(Self {
+            faces: pipeline("faces"),
+            solid: pipeline("solid"),
+            layout,
+        })
     }
 
-    /// Records a pass that finds the lowest value of `field`, a texture made from
-    /// [`crate::sdf_texture_descriptor`] for `grid`, on each face of the grid. Once the
+    /// Records passes that find the lowest value of `field`, a texture made from
+    /// [`crate::sdf_texture_descriptor`] for `grid`, on each face of the grid, and the box
+    /// of its voxels inside the solid. Once the
     /// encoder is submitted, [`FaceProbe::start`] reads the result back.
     pub fn record(
         &self,
@@ -100,7 +136,7 @@ impl FaceCheck {
         });
         let lowest = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("distill faces"),
-            size: FACE_BYTES,
+            size: FOUND_BYTES,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -108,7 +144,7 @@ impl FaceCheck {
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("distill faces readback"),
-            size: FACE_BYTES,
+            size: FOUND_BYTES,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -138,72 +174,47 @@ impl FaceCheck {
                 label: Some("distill faces"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            let side = grid.resolution.max_element().div_ceil(WORKGROUP_SIZE);
+            pass.set_pipeline(&self.faces);
+            let side = grid.resolution.max_element().div_ceil(FACE_WORKGROUP_SIZE);
             pass.dispatch_workgroups(side, side, 6);
+            pass.set_pipeline(&self.solid);
+            let groups = grid.resolution.map(|n| n.div_ceil(SOLID_WORKGROUP_SIZE));
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
         }
-        encoder.copy_buffer_to_buffer(&lowest, 0, &readback, 0, FACE_BYTES);
-        FaceProbe {
-            buffer: readback,
-            mapped: Arc::new(OnceLock::new()),
-        }
+        encoder.copy_buffer_to_buffer(&lowest, 0, &readback, 0, FOUND_BYTES);
+        FaceProbe(WordProbe::new(readback))
     }
 }
 
 /// A [`FaceCheck`] on its way back from the GPU. Call [`Self::start`] once the encoder it
 /// was recorded into is submitted, then [`Self::poll`] until it gives the result.
 #[derive(Clone, Debug)]
-pub struct FaceProbe {
-    buffer: wgpu::Buffer,
-    /// Set by wgpu once the buffer is mapped, or has failed to be.
-    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
-}
+pub struct FaceProbe(WordProbe);
 
 impl FaceProbe {
     /// Starts reading the result back, after the work submitted so far.
     pub fn start(&self) {
-        let mapped = self.mapped.clone();
-        self.buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                _ = mapped.set(result);
-            });
+        self.0.start();
     }
 
     /// The result once it is back, without waiting for it.
-    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<FaceMinimums, ReadbackError>> {
-        if self.mapped.get().is_none()
-            && let Err(error) = device.poll(wgpu::PollType::Poll)
-        {
-            return Some(Err(ReadbackError::Poll(error)));
-        }
-        match self.mapped.get()? {
-            Ok(()) => {}
-            Err(error) => return Some(Err(ReadbackError::Map(error.clone()))),
-        }
-        let minimums = {
-            let view = match self.buffer.slice(..).get_mapped_range() {
-                Ok(view) => view,
-                Err(error) => return Some(Err(ReadbackError::View(error))),
-            };
-            let keys: &[u32] = bytemuck::cast_slice(&view);
-            std::array::from_fn(|face| from_key(!keys[face]))
-        };
-        self.buffer.unmap();
-        Some(Ok(minimums))
+    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<FaceReport, ReadbackError>> {
+        Some(self.0.poll(device)?.map(|words| report(&words)))
     }
 
     /// Waits for the result. For tests and tools that block.
-    pub fn wait(&self, device: &wgpu::Device) -> Result<FaceMinimums, ReadbackError> {
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .map_err(ReadbackError::Poll)?;
-        self.poll(device)
-            .expect("the GPU has finished, so the buffer is mapped")
+    pub fn wait(&self, device: &wgpu::Device) -> Result<FaceReport, ReadbackError> {
+        self.0.wait(device).map(|words| report(&words))
+    }
+}
+
+/// What `Found` in `faces.wesl` holds, as words.
+fn report(words: &[u32]) -> FaceReport {
+    let solid_max = UVec3::from_slice(&words[9..12]);
+    FaceReport {
+        lowest: std::array::from_fn(|face| from_key(!words[face])),
+        solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&words[6..9]), solid_max)),
     }
 }
 

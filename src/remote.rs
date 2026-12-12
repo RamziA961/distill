@@ -243,7 +243,7 @@ fn status(
             }),
         })
     });
-    let pipeline = target.map(|(target, run, _, _, _)| {
+    let pipeline = target.map(|(target, run, _, sdf, _)| {
         let steps = pipelines
             .get(&target.pipeline)
             .map_or(Vec::new(), |pipeline| {
@@ -305,6 +305,7 @@ fn status(
             steps,
             preview: target.preview,
             error: run.and_then(RunStatus::error).map(ToString::to_string),
+            steepness: sdf.map_or(1.0, |sdf| sdf.steepness),
         }
     });
     let frame_time_ms = diagnostics.and_then(|store| {

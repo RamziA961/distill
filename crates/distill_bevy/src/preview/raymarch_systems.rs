@@ -2,7 +2,8 @@ use crate::{
     gpu_types::GpuSdfGrid,
     preview::{
         PreviewView, RaymarchMaterial, RaymarchMaterialExtension, RaymarchRenderTarget,
-        SectionView, THIN_WALL_DEFAULT_VOXELS, ThinWalls, raymarch_material::GpuSection,
+        SectionView, THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness,
+        raymarch_material::GpuSection,
     },
     sdf::SdfData,
 };
@@ -68,6 +69,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     view: view.shader_value(),
                     section: GpuSection::from(*section),
                     thin_wall: thin.threshold.unwrap_or(0.0),
+                    steepness: march_steepness(sdf.preview_steepness),
                 },
             })),
             transform,
@@ -116,11 +118,15 @@ pub(super) fn update_raymarch_textures(
         };
         let grid = GpuSdfGrid::from(sdf.grid);
         let moved = material.extension.grid != grid;
-        if (material.extension.sdf_texture != sdf.preview || moved)
+        let steepness = march_steepness(sdf.preview_steepness);
+        if (material.extension.sdf_texture != sdf.preview
+            || moved
+            || material.extension.steepness != steepness)
             && let Some(mut material) = materials.get_mut(material_handle)
         {
             material.extension.sdf_texture = sdf.preview.clone();
             material.extension.grid = grid;
+            material.extension.steepness = steepness;
         }
         if moved {
             mesh.0 = meshes.add(grid_box(&sdf.grid));

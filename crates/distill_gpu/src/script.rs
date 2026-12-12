@@ -41,8 +41,9 @@ fn distill_script_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (!distill::script::in_grid(id)) {
         return;
     }
-    let value = sdf(distill::script::voxel_center(id), distill::script::input_at(id));
-    distill::script::write_output(id, value);
+    let d = distill::script::input_at(id);
+    let value = sdf(distill::script::voxel_center(id), d);
+    distill::script::write_output(id, value, d);
 }
 ";
 

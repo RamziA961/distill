@@ -6,6 +6,7 @@
 mod faces;
 mod readback;
 mod scripts;
+mod steepness;
 mod voxelize;
 
 use distill_core::SdfGrid;

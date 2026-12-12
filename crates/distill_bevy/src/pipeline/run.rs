@@ -7,7 +7,7 @@
 //! grid changes, as the room its steps need does; every step then runs again. After each
 //! run, a check of the result's faces says whether the result reaches the grid's edge.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use bevy::{
     ecs::system::{
@@ -24,7 +24,9 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{FaceCheck, FaceProbe, Script, ScriptError, ScriptStep};
+use distill_gpu::{
+    FaceCheck, FaceProbe, Script, ScriptError, ScriptStep, SteepnessCheck, SteepnessProbe,
+};
 
 use super::{Pipeline, SdfPipeline};
 use crate::{
@@ -101,7 +103,7 @@ pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
 }
 
 /// What a step computes, compared to decide whether it must run again.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 enum StepKey {
     /// Passes its input through: switched off, or unable to run.
     Pass,
@@ -122,6 +124,16 @@ pub(super) struct Wanted {
 }
 
 impl Wanted {
+    /// A number that changes whenever what the steps compute does.
+    pub(super) fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        for (key, _) in &self.steps {
+            key.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// How far the steps that run say they reach, together, in model units: each reads
     /// what the one before left, so their reaches add up.
     pub(super) fn reach(&self) -> f64 {
@@ -158,6 +170,12 @@ struct StepOutputs {
     own: Vec<Option<Handle<Image>>>,
     /// The image holding each step's result after the last completed run, by step.
     results: Vec<Handle<Image>>,
+    /// How steep each image a step wrote is, as far as it has been measured. The voxelized
+    /// mesh is a true distance, so it is not measured.
+    steepness: HashMap<AssetId<Image>, f32>,
+    /// A measure of how steep the images a run wrote are, on its way back from the GPU,
+    /// with the images in the order it measures them.
+    measuring: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
 }
 
 /// A pass the main world wants run, until the render world reports back.
@@ -202,6 +220,8 @@ struct RunDone {
     errors: Vec<(usize, ScriptError)>,
     /// The check of the result's faces, if one was asked for, to read back once submitted.
     faces: Option<FaceProbe>,
+    /// How steep each image the run wrote is, to read back once submitted, with the images.
+    steepness: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
 }
 
 struct RunJob {
@@ -218,6 +238,10 @@ struct RunJob {
 #[derive(Resource)]
 struct GpuFaceCheck(FaceCheck);
 
+/// The render world's measure of how steep a field is.
+#[derive(Resource)]
+struct GpuSteepnessCheck(SteepnessCheck);
+
 impl RenderJob for Run {
     type Request = Read<PendingRun>;
     type Filter = ();
@@ -226,7 +250,11 @@ impl RenderJob for Run {
     type Key = (Vec<StepKey>, AssetId<Image>);
     type Job = RunJob;
     type Done = RunDone;
-    type Param = (SRes<RenderAssets<GpuImage>>, Option<SRes<GpuFaceCheck>>);
+    type Param = (
+        SRes<RenderAssets<GpuImage>>,
+        Option<SRes<GpuFaceCheck>>,
+        Option<SRes<GpuSteepnessCheck>>,
+    );
 
     const LABEL: &'static str = "distill pipeline";
 
@@ -248,7 +276,7 @@ impl RenderJob for Run {
 
     fn record(
         job: &RunJob,
-        (images, face_check): &mut SystemParamItem<Self::Param>,
+        (images, face_check, steepness_check): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
@@ -298,10 +326,25 @@ impl RenderJob for Run {
                     &result.texture_view,
                 )
             });
+        let measured: Vec<_> = job.passes.iter().map(|pass| pass.target).collect();
+        let steepness = steepness_check.as_ref().and_then(|check| {
+            let views: Vec<_> = measured
+                .iter()
+                .map(|id| Some(&images.get(*id)?.texture_view))
+                .collect::<Option<_>>()?;
+            let probe = check.0.record(
+                device.wgpu_device(),
+                encoder.get(),
+                &job.grid,
+                &views.iter().map(|view| &***view).collect::<Vec<_>>(),
+            )?;
+            Some((probe, measured))
+        });
         Some(RunDone {
             keys: job.keys.clone(),
             started_from: job.source,
             faces,
+            steepness,
             texture: result.texture.clone(),
             source,
             steps,
@@ -317,7 +360,13 @@ impl Plugin for RunPlugin {
         add_render_jobs::<Run>(app);
         app.add_systems(
             Update,
-            (add_sdf, queue_runs, receive_runs, update_preview)
+            (
+                add_sdf,
+                queue_runs,
+                receive_runs,
+                read_steepness,
+                update_preview,
+            )
                 .chain()
                 .after(ScriptSystems)
                 // In the same frame as a mesh is voxelized.
@@ -329,13 +378,24 @@ impl Plugin for RunPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        let device = render_app.world().resource::<RenderDevice>();
+        let device = render_app.world().resource::<RenderDevice>().clone();
         match FaceCheck::new(device.wgpu_device()) {
             Ok(check) => {
                 render_app.insert_resource(GpuFaceCheck(check));
             }
             Err(error) => {
                 error!("Cannot build the check of a result's faces; grids will not grow: {error}");
+            }
+        }
+        match SteepnessCheck::new(device.wgpu_device()) {
+            Ok(check) => {
+                render_app.insert_resource(GpuSteepnessCheck(check));
+            }
+            Err(error) => {
+                error!(
+                    "Cannot build the measure of a field's steepness; the preview will trust \
+                     every field as a distance: {error}"
+                );
             }
         }
     }
@@ -444,6 +504,8 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 grid: voxelized.grid,
                 sdf: voxelized.image.clone(),
                 preview: voxelized.image.clone(),
+                steepness: 1.0,
+                preview_steepness: 1.0,
                 texture: None,
                 source_texture: None,
                 step_textures: Vec::new(),
@@ -491,6 +553,8 @@ fn queue_runs(
         if outputs.grid != Some(voxelized.grid) {
             outputs.grid = Some(voxelized.grid);
             outputs.own.clear();
+            outputs.steepness.clear();
+            outputs.measuring = None;
             status.requested = None;
         }
         let Some(Wanted { error, steps }) =
@@ -508,7 +572,11 @@ fn queue_runs(
                     let compiled =
                         scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
                     let room_settled = room.is_none_or(GridRoom::is_settled);
-                    settle(&mut status, pending.is_none() && compiled && room_settled);
+                    let measured = outputs.measuring.is_none();
+                    settle(
+                        &mut status,
+                        pending.is_none() && compiled && room_settled && measured,
+                    );
                     continue;
                 }
             },
@@ -586,6 +654,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             steps,
             errors,
             faces,
+            steepness,
         },
     ) in done.take()
     {
@@ -604,6 +673,10 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             probe.start();
             room.probe(probe, pending.grid);
         }
+        if let Some((probe, _)) = &steepness {
+            probe.start();
+        }
+        outputs.measuring = steepness;
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
         sdf.texture = Some(texture);
@@ -621,15 +694,47 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
     }
 }
 
-/// Points the preview at the chosen step's output.
+/// Reads back each measure of how steep a run's images are that has arrived.
+fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &mut StepOutputs)>) {
+    let Some(device) = device else {
+        return;
+    };
+    for (entity, mut outputs) in query.iter_mut() {
+        let Some((probe, images)) = &outputs.measuring else {
+            continue;
+        };
+        match probe.poll(device.wgpu_device()) {
+            None => continue,
+            Some(Ok(found)) => {
+                let found: Vec<_> = images.iter().copied().zip(found).collect();
+                outputs.steepness.extend(found);
+            }
+            Some(Err(error)) => {
+                error!("Cannot measure how steep entity {entity:?}'s fields are: {error}");
+            }
+        }
+        outputs.measuring = None;
+    }
+}
+
+/// Points the preview at the chosen step's output, and says how steep it and the result
+/// are.
 fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
     for (mut sdf, outputs, pipeline) in query.iter_mut() {
         let preview = pipeline
             .and_then(|pipeline| pipeline.preview)
             .and_then(|step| outputs.results.get(step))
-            .unwrap_or(&sdf.sdf);
-        if sdf.preview != *preview {
-            sdf.preview = preview.clone();
+            .unwrap_or(&sdf.sdf)
+            .clone();
+        // Not measured: the voxelized mesh, which is a true distance, or not back yet.
+        let steepness = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
+        let (result, previewed) = (steepness(&sdf.sdf), steepness(&preview));
+        if sdf.preview != preview {
+            sdf.preview = preview;
+        }
+        if sdf.steepness != result || sdf.preview_steepness != previewed {
+            sdf.steepness = result;
+            sdf.preview_steepness = previewed;
         }
     }
 }

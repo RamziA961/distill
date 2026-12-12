@@ -54,9 +54,14 @@ wgpu = { workspace = true }
 
 [profile.dev]
 opt-level = 1
+# Line numbers for backtraces, without the variables and types a debugger reads, which
+# make compiling and linking take much more memory.
+debug = "line-tables-only"
 
+# Dependencies are not stepped through, so they carry no debug information.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Loops over every voxel of a field, such as the model's size and volume, take seconds at
 # opt-level 1.

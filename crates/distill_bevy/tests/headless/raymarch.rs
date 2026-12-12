@@ -436,6 +436,20 @@ fn draws_the_sdf_from_outside() {
     assert_drawn_like_the_mesh(&Setup::default());
 }
 
+/// A field four times as steep as a distance has the sphere's surface and normals, but its
+/// values overstate how far the surface is fourfold: marched by them, rays would step
+/// through the sphere. The preview measures how steep it is and steps that much shorter.
+#[test]
+fn draws_a_field_steeper_than_a_distance() {
+    if !has_gpu() {
+        return;
+    }
+    assert_drawn_like_the_mesh(&Setup {
+        script: Some("fn sdf(p: vec3<f32>, d: f32) -> f32 { return 4.0 * d; }"),
+        ..default()
+    });
+}
+
 /// The raymarcher draws the box's far side, so it also works with the camera inside the
 /// box. Near a corner the camera is inside the box but outside the sphere.
 #[test]
@@ -762,7 +776,8 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
 }
 
 /// A ray that meets the inside where it leaves the grid is a sign error, drawn red: here a
-/// step makes the far side of the grid inside, as a mesh with a hole can.
+/// step makes the far side of the grid inside, as a mesh with a hole can. It says it reaches
+/// a radius past the sphere, so rays beside the sphere leave the grid through that side.
 #[test]
 fn the_sign_view_marks_the_inside_at_the_grids_edge() {
     if !has_gpu() {
@@ -771,7 +786,8 @@ fn the_sign_view_marks_the_inside_at_the_grids_edge() {
     let rendered = render(&Setup {
         view: PreviewView::Sign,
         script: Some(
-            "fn sdf(p: vec3<f32>, d: f32) -> f32 { if (p.z < -0.5) { return -1.0; } return d; }",
+            "override reach: f32 = 1.0;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { if (p.z < -0.5) { return -1.0; } return d; }",
         ),
         ..default()
     });
