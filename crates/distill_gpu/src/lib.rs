@@ -18,4 +18,4 @@ pub use script::{
 };
 pub use shaders::{ShaderError, SourceLocation};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
-pub use voxelize::{SDF_FORMAT, Voxelization, Voxelizer, sdf_texture_descriptor};
+pub use voxelize::{SDF_FORMAT, Slab, Voxelization, Voxelizer, sdf_texture_descriptor};

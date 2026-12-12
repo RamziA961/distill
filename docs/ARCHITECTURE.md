@@ -124,9 +124,10 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
-  exists only on the GPU, a slab of layers a frame: a heavy mesh on a fine grid takes the
-  GPU longer than a driver lets one job run before it resets the GPU, so each slab is
-  sized from how long the one before took, to about a tenth of a second.
+  exists only on the GPU, a slab a frame: a heavy mesh on a fine grid takes the GPU longer
+  than a driver lets one job run before it resets the GPU, so each slab is sized from how
+  long the one before took, to about a tenth of a second. A slab is whole layers, or a band
+  of rows in one layer when a layer is too much for one.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with

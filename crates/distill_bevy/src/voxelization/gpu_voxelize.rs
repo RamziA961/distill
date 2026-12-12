@@ -2,11 +2,10 @@
 //! own that script steps then read. Nothing here comes back to the CPU.
 //!
 //! A heavy mesh on a fine grid can take the GPU seconds, longer than drivers let one job
-//! run before they reset the GPU, so a grid is filled a slab of layers a frame, each slab
-//! sized from how long the one before took.
+//! run before they reset the GPU, so a grid is filled a slab a frame, each sized from how
+//! long the one before took.
 
 use std::{
-    ops::Range,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -23,7 +22,7 @@ use bevy::{
     },
 };
 use distill_core::{Bvh, SdfGrid};
-use distill_gpu::{Voxelization, Voxelizer};
+use distill_gpu::{Slab, Voxelization, Voxelizer};
 
 use crate::{
     bvh::BvhData,
@@ -81,72 +80,106 @@ struct Job {
 const SLAB_TIME: Duration = Duration::from_millis(100);
 
 /// Voxels in a grid's first slab, before any slab has been timed: a fraction of a second
-/// even for a mesh of millions of triangles.
+/// even for a mesh of millions of triangles, and half of one at 2 µs a voxel, many times
+/// what the heaviest mesh tried has cost.
 const FIRST_SLAB_VOXELS: u64 = 1 << 18;
 
 /// The most a slab grows or shrinks from the one before, so one odd timing cannot swing it.
 const MOST_SLAB_CHANGE: f64 = 4.0;
 
-/// Splits a grid's layers into slabs, one in flight at a time, each sized from how long the
-/// one before took to run.
+/// Splits a grid into slabs, one in flight at a time, each sized from how long the one
+/// before took to run. Sizes count rows, along y, each whole along x: a slab of a layer's
+/// rows or more is whole layers, along z; one of fewer is a band of rows in one layer, so a
+/// grid with layers too big for one job is still split finely enough.
 struct Slabs {
-    /// Layers along z, and voxels in each.
+    /// The grid's rows in a layer, its layers, and voxels in a row.
+    rows: u32,
     layers: u32,
-    layer_voxels: u64,
-    /// The first layer not yet recorded, and how many the next slab holds.
-    next: u32,
+    row_voxels: u64,
+    /// The first row not yet recorded, and the layer it is in.
+    row: u32,
+    layer: u32,
+    /// Rows the next slab holds.
     size: u32,
-    /// When the slab in flight was recorded, and, once the GPU has run it, when that was.
-    in_flight: Option<(Instant, Arc<OnceLock<Instant>>)>,
+    /// The slab in flight: its rows, when it was recorded, and, once the GPU has run it,
+    /// when that was.
+    in_flight: Option<(u32, Instant, Arc<OnceLock<Instant>>)>,
 }
 
 impl Slabs {
     fn new(grid: &SdfGrid) -> Self {
-        let layer_voxels = u64::from(grid.resolution.x) * u64::from(grid.resolution.y);
+        let row_voxels = u64::from(grid.resolution.x.max(1));
         Self {
+            rows: grid.resolution.y,
             layers: grid.resolution.z,
-            layer_voxels,
-            next: 0,
-            size: (FIRST_SLAB_VOXELS / layer_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
+            row_voxels,
+            row: 0,
+            layer: 0,
+            size: (FIRST_SLAB_VOXELS / row_voxels).clamp(1, u64::from(u32::MAX)) as u32,
             in_flight: None,
         }
     }
 
-    /// The layers of the next slab, or `None` while the one before is still on the GPU.
-    fn next(&mut self) -> Option<Range<u32>> {
-        if let Some((recorded, done)) = &self.in_flight {
+    /// The next slab, or `None` while the one before is still on the GPU.
+    fn next(&mut self) -> Option<Slab> {
+        if let Some((rows, recorded, done)) = &self.in_flight {
             let took = done.get()?.saturating_duration_since(*recorded);
-            self.size = resized(self.size, took);
+            self.size = resized(self.size, *rows, took);
             self.in_flight = None;
         }
-        let first = self.next;
-        self.next = (first + self.size).min(self.layers);
-        Some(first..self.next)
+        let slab = if self.row == 0 && self.size >= self.rows {
+            let layers = self.layer..(self.layer + self.size / self.rows).min(self.layers);
+            self.layer = layers.end;
+            Slab {
+                rows: 0..self.rows,
+                layers,
+            }
+        } else {
+            // A band of rows, or what is left of a layer begun in bands.
+            let rows = self.row..(self.row + self.size).min(self.rows);
+            let layer = self.layer;
+            if rows.end == self.rows {
+                (self.row, self.layer) = (0, layer + 1);
+            } else {
+                self.row = rows.end;
+            }
+            Slab {
+                rows,
+                layers: layer..layer + 1,
+            }
+        };
+        Some(slab)
     }
 
-    /// Whether every layer has been recorded.
+    /// Whether every voxel has been recorded.
     fn recorded(&self) -> bool {
-        self.next >= self.layers
+        self.layer >= self.layers
     }
 
-    /// Starts timing the slab just recorded: call what it returns once the GPU has run it.
-    fn time(&mut self) -> impl FnOnce() + Send + 'static {
+    /// Starts timing `slab`, just recorded: call what it returns once the GPU has run it.
+    fn time(&mut self, slab: &Slab) -> impl FnOnce() + Send + 'static {
+        let rows = (slab.rows.len() * slab.layers.len()) as u32;
         let done = Arc::new(OnceLock::new());
-        self.in_flight = Some((Instant::now(), done.clone()));
+        self.in_flight = Some((rows, Instant::now(), done.clone()));
         move || _ = done.set(Instant::now())
-    }
-
-    /// Voxels the next slab holds, for logging.
-    fn voxels(&self) -> u64 {
-        u64::from(self.size) * self.layer_voxels
     }
 }
 
-/// A slab of `size` layers that took `took` resized so the next takes about [`SLAB_TIME`].
-fn resized(size: u32, took: Duration) -> u32 {
-    let scale = (SLAB_TIME.as_secs_f64() / took.as_secs_f64().max(1e-6))
-        .clamp(1.0 / MOST_SLAB_CHANGE, MOST_SLAB_CHANGE);
-    ((f64::from(size) * scale).round() as u32).max(1)
+/// Voxels in `slab` of a grid with `row_voxels` in a row.
+fn voxels(slab: &Slab, row_voxels: u64) -> u64 {
+    slab.rows.len() as u64 * slab.layers.len() as u64 * row_voxels
+}
+
+/// The size, in rows, for the next slab to take about [`SLAB_TIME`], given that `rows` took
+/// `took`: fewer than `size` when the slab ended a layer or the grid. It changes `size` by
+/// at most [`MOST_SLAB_CHANGE`].
+fn resized(size: u32, rows: u32, took: Duration) -> u32 {
+    let wanted = f64::from(rows) * SLAB_TIME.as_secs_f64() / took.as_secs_f64().max(1e-6);
+    let size = f64::from(size);
+    (wanted
+        .clamp(size / MOST_SLAB_CHANGE, size * MOST_SLAB_CHANGE)
+        .round() as u32)
+        .max(1)
 }
 
 impl RenderJob for Voxelize {
@@ -195,14 +228,19 @@ impl RenderJob for Voxelize {
                 job.slabs.insert((voxelization, Slabs::new(&job.grid)))
             }
         };
-        let layers = slabs.next()?;
-        debug!(?layers, voxels = slabs.voxels(), "Voxelizing a slab.");
-        voxelizer.record(device.wgpu_device(), encoder.get(), voxelization, layers);
+        let slab = slabs.next()?;
+        debug!(
+            rows = ?slab.rows,
+            layers = ?slab.layers,
+            voxels = voxels(&slab, slabs.row_voxels),
+            "Voxelizing a slab."
+        );
+        voxelizer.record(device.wgpu_device(), encoder.get(), voxelization, &slab);
         // Steps that read the image are submitted after it, so the last slab needs no timing.
         if slabs.recorded() {
             return Some(job.image);
         }
-        encoder.when_done(slabs.time());
+        encoder.when_done(slabs.time(&slab));
         None
     }
 }
@@ -326,64 +364,114 @@ mod tests {
     }
 
     /// Slabs, recorded as the GPU finishes each, from a GPU taking `per_voxel` a voxel.
-    fn slabs(resolution: UVec3, per_voxel: Duration) -> Vec<Range<u32>> {
+    fn slabs(resolution: UVec3, per_voxel: Duration) -> Vec<Slab> {
         let mut slabs = Slabs::new(&grid(resolution));
         let mut recorded = Vec::new();
         while !slabs.recorded() {
-            let layers = slabs.next().expect("the slab before is done");
-            let voxels = u64::from(layers.len() as u32) * slabs.layer_voxels;
-            recorded.push(layers);
-            _ = slabs.time();
-            let (start, done) = slabs.in_flight.as_ref().unwrap();
+            let slab = slabs.next().expect("the slab before is done");
+            let voxels = voxels(&slab, slabs.row_voxels);
+            _ = slabs.time(&slab);
+            recorded.push(slab);
+            let (_, start, done) = slabs.in_flight.as_ref().unwrap();
             _ = done.set(*start + per_voxel * voxels as u32);
         }
         recorded
     }
 
-    #[test]
-    fn slabs_cover_every_layer_once_in_order() {
-        for per_voxel in [Duration::from_nanos(1), Duration::from_micros(2)] {
-            let resolution = UVec3::new(300, 200, 250);
-            let slabs = slabs(resolution, per_voxel);
-            assert_eq!(slabs.first().unwrap().start, 0);
-            assert_eq!(slabs.last().unwrap().end, resolution.z);
-            for pair in slabs.windows(2) {
-                assert_eq!(pair[0].end, pair[1].start, "{slabs:?}");
-                assert!(!pair[0].is_empty(), "{slabs:?}");
+    /// Each voxel's slab, in the order the slabs came.
+    fn cover(resolution: UVec3, slabs: &[Slab]) -> Vec<usize> {
+        let mut owner = vec![usize::MAX; (resolution.y * resolution.z) as usize];
+        for (i, slab) in slabs.iter().enumerate() {
+            for z in slab.layers.clone() {
+                for y in slab.rows.clone() {
+                    let row = &mut owner[(z * resolution.y + y) as usize];
+                    assert_eq!(*row, usize::MAX, "row {y} of layer {z} twice: {slabs:?}");
+                    *row = i;
+                }
             }
+        }
+        owner
+    }
+
+    #[test]
+    fn slabs_cover_every_row_once_in_order() {
+        for (resolution, per_voxel) in [
+            (UVec3::new(300, 200, 250), Duration::from_nanos(1)),
+            (UVec3::new(300, 200, 250), Duration::from_micros(2)),
+            (UVec3::new(2048, 2048, 8), Duration::from_micros(2)),
+        ] {
+            let slabs = slabs(resolution, per_voxel);
+            let owner = cover(resolution, &slabs);
+            assert!(owner.is_sorted(), "out of order or missed: {slabs:?}");
+            assert!(
+                slabs
+                    .iter()
+                    .all(|slab| !slab.rows.is_empty() && !slab.layers.is_empty())
+            );
         }
     }
 
     #[test]
     fn a_slab_waits_for_the_one_before() {
         let mut slabs = Slabs::new(&grid(UVec3::splat(64)));
-        assert_eq!(slabs.next(), Some(0..64));
+        assert_eq!(slabs.next().unwrap().layers, 0..64);
         let mut slabs = Slabs::new(&grid(UVec3::splat(512)));
         let first = slabs.next().unwrap();
-        let done = slabs.time();
+        let done = slabs.time(&first);
         assert_eq!(slabs.next(), None, "a slab is still on the GPU");
         done();
-        assert_eq!(slabs.next().unwrap().start, first.end);
+        assert_eq!(slabs.next().unwrap().layers.start, first.layers.end);
     }
 
     #[test]
     fn slabs_grow_on_a_fast_gpu_and_shrink_on_a_slow_one() {
-        // A 512² layer at 2 µs a voxel takes half a second: slabs settle at one layer.
-        let slow = slabs(UVec3::new(512, 512, 64), Duration::from_micros(2));
-        assert!(slow.iter().skip(1).all(|layers| layers.len() == 1), "{slow:?}");
+        // A 512² layer at 2 µs a voxel takes half a second: slabs settle at a fifth of one.
+        let slow = slabs(UVec3::new(512, 512, 16), Duration::from_micros(2));
+        let rows: Vec<_> = slow.iter().map(|slab| slab.rows.len()).collect();
+        // Past the first few, each is about 98 rows, but the band ending each layer.
+        for layer in slow[4..].chunk_by(|a, b| a.layers == b.layers) {
+            let (last, full) = layer.split_last().unwrap();
+            assert!(
+                full.iter()
+                    .all(|slab| (90..=110).contains(&slab.rows.len())),
+                "{rows:?}"
+            );
+            assert!(last.rows.len() <= 110, "{rows:?}");
+        }
         // At 1 ns a voxel, 100 ms is 100 million voxels: the slabs grow fourfold a time.
         let fast = slabs(UVec3::new(512, 512, 512), Duration::from_nanos(1));
-        let sizes: Vec<_> = fast.iter().map(ExactSizeIterator::len).collect();
-        assert_eq!(&sizes[..3], &[1, 4, 16], "{sizes:?}");
-        assert!(fast.len() < 8, "{sizes:?}");
+        let layers: Vec<_> = fast.iter().map(|slab| slab.layers.len()).collect();
+        assert_eq!(&layers[..3], &[1, 4, 16], "{layers:?}");
+        assert!(fast.len() < 8, "{layers:?}");
+    }
+
+    /// A layer of 4 million voxels, at 2 µs each, would take 8 s, past any driver's
+    /// watchdog; its slabs are bands of rows that each take about [`SLAB_TIME`].
+    #[test]
+    fn a_layer_too_big_for_one_slab_is_split_into_bands_of_rows() {
+        let per_voxel = Duration::from_micros(2);
+        let slabs = slabs(UVec3::new(2048, 2048, 2), per_voxel);
+        let took = |slab: &Slab| per_voxel * voxels(slab, 2048) as u32;
+        // The first, before any is timed, takes what `FIRST_SLAB_VOXELS` does.
+        assert!(took(&slabs[0]) < Duration::from_secs(1));
+        let longest = slabs[1..].iter().map(took).max().unwrap();
+        assert!(longest <= SLAB_TIME * 2, "a slab took {longest:?}");
+        assert!(slabs.iter().all(|slab| slab.layers.len() == 1));
     }
 
     #[test]
     fn a_slab_changes_size_by_at_most_fourfold() {
-        assert_eq!(resized(10, SLAB_TIME), 10);
-        assert_eq!(resized(10, SLAB_TIME / 2), 20);
-        assert_eq!(resized(10, Duration::ZERO), 40);
-        assert_eq!(resized(10, SLAB_TIME * 100), 3);
-        assert_eq!(resized(1, SLAB_TIME * 100), 1);
+        assert_eq!(resized(10, 10, SLAB_TIME), 10);
+        assert_eq!(resized(10, 10, SLAB_TIME / 2), 20);
+        assert_eq!(resized(10, 10, Duration::ZERO), 40);
+        assert_eq!(resized(10, 10, SLAB_TIME * 100), 3);
+        assert_eq!(resized(1, 1, SLAB_TIME * 100), 1);
+    }
+
+    /// The short band ending a layer is timed by the rows it held, not the size asked for.
+    #[test]
+    fn a_short_slab_is_timed_by_the_rows_it_held() {
+        assert_eq!(resized(100, 20, SLAB_TIME / 5), 100);
+        assert_eq!(resized(100, 20, SLAB_TIME), 25);
     }
 }

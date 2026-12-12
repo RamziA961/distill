@@ -21,11 +21,13 @@ var<uniform> grid: SdfGrid;
 @group(0) @binding(4)
 var<storage, read> dipoles: array<Dipole>;
 
-// The layers of the grid, along z, this dispatch fills: a whole grid can take the GPU
-// longer than a driver lets one job run, so it is filled a slab at a time.
+// The part of the grid this dispatch fills: rows along y of layers along z. A whole grid
+// can take the GPU longer than a driver lets one job run, so it is filled a slab at a time.
 struct Slab {
-    first: u32,
-    end: u32,
+    first_row: u32,
+    end_row: u32,
+    first_layer: u32,
+    end_layer: u32,
 }
 
 @group(1) @binding(0)
@@ -121,8 +123,8 @@ fn winding_number(p: vec3<f32>) -> f32 {
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) invocation: vec3<u32>) {
-    let id = invocation + vec3<u32>(0u, 0u, slab.first);
-    if (any(id >= grid.resolution) || id.z >= slab.end) {
+    let id = invocation + vec3<u32>(0u, slab.first_row, slab.first_layer);
+    if (any(id >= grid.resolution) || id.y >= slab.end_row || id.z >= slab.end_layer) {
         return;
     }
     // Same as SdfGrid::voxel_center.

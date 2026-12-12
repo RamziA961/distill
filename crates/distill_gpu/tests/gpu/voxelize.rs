@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use distill_core::{Aabb, Bvh, SdfGrid, Triangle, surface_nets};
-use distill_gpu::{Voxelizer, read_sdf, sdf_texture_descriptor};
+use distill_gpu::{Slab, Voxelizer, read_sdf, sdf_texture_descriptor};
 use glam::{Quat, Vec3};
 
 use super::{gpu, voxels};
@@ -120,8 +120,9 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
-/// A grid filled a slab of layers at a time, each in its own submission and of sizes that
-/// cut across workgroups, holds exactly what one dispatch over the whole grid writes.
+/// A grid filled a slab at a time, each in its own submission, holds exactly what one
+/// dispatch over the whole grid writes: slabs of whole layers, and bands of rows within a
+/// layer, of sizes that cut across workgroups.
 #[test]
 fn slabs_fill_the_grid_as_one_dispatch_does() {
     let (device, queue) = gpu();
@@ -134,15 +135,37 @@ fn slabs_fill_the_grid_as_one_dispatch_does() {
     let texture = device.create_texture(&sdf_texture_descriptor(&grid));
     let view = texture.create_view(&Default::default());
     let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
-    let mut first = 0;
+    let n = grid.resolution;
+    let mut slabs = Vec::new();
+    // The first layers in bands of rows, then the rest in runs of layers.
+    for layer in 0..3 {
+        let mut row = 0;
+        for size in [1, 6, 3, 9].into_iter().cycle() {
+            if row >= n.y {
+                break;
+            }
+            slabs.push(Slab {
+                rows: row..(row + size).min(n.y),
+                layers: layer..layer + 1,
+            });
+            row += size;
+        }
+    }
+    let mut layer = 3;
     for size in [1, 6, 3, 9].into_iter().cycle() {
-        if first >= grid.resolution.z {
+        if layer >= n.z {
             break;
         }
+        slabs.push(Slab {
+            rows: 0..n.y,
+            layers: layer..layer + size,
+        });
+        layer += size;
+    }
+    for slab in &slabs {
         let mut encoder = device.create_command_encoder(&Default::default());
-        voxelizer.record(&device, &mut encoder, &voxelization, first..first + size);
+        voxelizer.record(&device, &mut encoder, &voxelization, slab);
         queue.submit([encoder.finish()]);
-        first += size;
     }
     let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
     assert!(whole == slabs, "the slabs differ from one dispatch");
