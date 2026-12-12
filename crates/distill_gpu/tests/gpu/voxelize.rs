@@ -1,9 +1,9 @@
 //! The voxelizer, checked against the CPU reference in distill_core.
 
-use std::f32::consts::PI;
+use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{Aabb, Bvh, SdfGrid, Triangle, surface_nets};
-use distill_gpu::{Voxelizer, read_sdf, sdf_texture_descriptor};
+use distill_gpu::{PassTimer, Slab, Voxelizer, read_sdf, sdf_texture_descriptor};
 use glam::{Quat, Vec3};
 
 use super::{gpu, voxels};
@@ -118,6 +118,91 @@ fn cube_matches_the_cpu_reference() {
             }
         }
     }
+}
+
+/// A grid filled a slab at a time, each in its own submission, holds exactly what one
+/// dispatch over the whole grid writes: slabs of whole layers, and bands of rows within a
+/// layer, of sizes that cut across workgroups.
+#[test]
+fn slabs_fill_the_grid_as_one_dispatch_does() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
+    let whole = voxelize(&device, &queue, &bvh, &grid);
+
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
+    let view = texture.create_view(&Default::default());
+    let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let n = grid.resolution;
+    let mut slabs = Vec::new();
+    // The first layers in bands of rows, then the rest in runs of layers.
+    for layer in 0..3 {
+        let mut row = 0;
+        for size in [1, 6, 3, 9].into_iter().cycle() {
+            if row >= n.y {
+                break;
+            }
+            slabs.push(Slab {
+                rows: row..(row + size).min(n.y),
+                layers: layer..layer + 1,
+            });
+            row += size;
+        }
+    }
+    let mut layer = 3;
+    for size in [1, 6, 3, 9].into_iter().cycle() {
+        if layer >= n.z {
+            break;
+        }
+        slabs.push(Slab {
+            rows: 0..n.y,
+            layers: layer..layer + size,
+        });
+        layer += size;
+    }
+    for slab in &slabs {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        voxelizer.record(&device, &mut encoder, &voxelization, slab, None);
+        queue.submit([encoder.finish()]);
+    }
+    let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
+    assert!(whole == slabs, "the slabs differ from one dispatch");
+}
+
+/// A timed slab answers only once the GPU has run it, and then with how long it took.
+#[test]
+fn a_timed_slab_says_how_long_it_took() {
+    let (device, queue) = gpu();
+    let Some(timer) = PassTimer::new(&device, &queue) else {
+        eprintln!("This adapter cannot write timestamps.");
+        return;
+    };
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, Quat::IDENTITY), 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 64, 4).unwrap();
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
+    let view = texture.create_view(&Default::default());
+    let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    voxelizer.record(
+        &device,
+        &mut encoder,
+        &voxelization,
+        &Slab::whole(&grid),
+        Some(&timer),
+    );
+    queue.submit([encoder.finish()]);
+    timer.start_reading();
+    assert!(timer.took().is_none(), "answered before the GPU was polled");
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let took = timer.took().expect("the GPU has run it").unwrap();
+    assert!(
+        took > Duration::ZERO && took < Duration::from_secs(5),
+        "took {took:?}"
+    );
+    assert_eq!(timer.took().unwrap().unwrap(), took, "asked again");
 }
 
 /// Two cubes far apart along X fill a long, flat box grid: every voxel still matches the
