@@ -29,14 +29,16 @@ impl Plugin for VoxelizationPlugin {
 /// voxelized afterwards.
 ///
 /// One budget for every mesh until it is chosen per mesh, from its size and finest features.
-/// The default is 256 rather than 128 so that thin parts, such as the example cow's ears,
-/// about a voxel thick at 128, hold their shape; a texture is then 64 MB.
+/// Fields keep fine voxels only near the surface, so what a resolution costs is its bricks,
+/// which go with its square, and the [`BrickBudget`] bounds them: past it a mesh is
+/// voxelized coarser. The default, 512, fits a typical model's bricks well inside the
+/// budget.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoxelResolution(pub u32);
 
 impl Default for VoxelResolution {
     fn default() -> Self {
-        Self(256)
+        Self(512)
     }
 }
 
@@ -139,8 +141,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn meshes_are_voxelized_at_256_unless_set() {
-        assert_eq!(VoxelResolution::default(), VoxelResolution(256));
+    fn meshes_are_voxelized_at_512_unless_set() {
+        assert_eq!(VoxelResolution::default(), VoxelResolution(512));
     }
 
     #[test]

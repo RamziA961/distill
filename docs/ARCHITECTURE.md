@@ -109,7 +109,7 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   winding number can change away from the mesh. Meshes it cannot use are logged and
   skipped.
 - **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
-  of the `VoxelResolution` resource's resolution (256 by default) and at most 2,048 along
+  of the `VoxelResolution` resource's resolution (512 by default) and at most 2,048 along
   any axis, leaving the room the steps need and 4 voxels more on every side. A mesh whose
   bricks (see below) would pass the `BrickBudget` resource, 256 MiB by default, or what
   the GPU's 3D textures hold, is voxelized again at a resolution scaled to fit, as bricks
