@@ -24,7 +24,7 @@ fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
         );
     }
 
-    let mesh = surface_nets(&grid, &values);
+    let mesh = surface_nets(&distill_core::Field::new(grid, &values).unwrap());
     assert!(!mesh.is_empty());
     for &p in &mesh.positions {
         assert!(

@@ -172,7 +172,15 @@ fn each_steps_field_reads_back() {
                 world.resource::<RenderDevice>(),
                 world.resource::<RenderQueue>(),
             )
-            .map(Result::unwrap)
+            .map(|read| {
+                let read = read.unwrap();
+                let field = distill_core::Field::sparse(&read);
+                field
+                    .grid
+                    .indices()
+                    .map(|index| field.at(index))
+                    .collect::<Vec<_>>()
+            })
     };
     assert_eq!(world.get::<SdfData>(piped).unwrap().steps(), 2);
     let grid = world.get::<SdfData>(piped).unwrap().grid;

@@ -362,7 +362,7 @@ fn large_sphere_round_trips() {
         })
         .count();
 
-    let mesh = surface_nets(&grid, &values);
+    let mesh = surface_nets(&Field::new(grid, &values).unwrap());
     assert!(!mesh.is_empty());
     let stray = mesh
         .positions

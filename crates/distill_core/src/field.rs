@@ -4,7 +4,11 @@
 
 use glam::{UVec3, Vec2, Vec3};
 
-use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
+use crate::{
+    geometry::Aabb,
+    grid::SdfGrid,
+    sparse::{BRICK, SparseField, box_indices},
+};
 
 /// A field's values on a grid, negative inside: one per voxel, or a [`SparseField`]'s
 /// bricks near the surface and its coarse grid elsewhere. Both answer the same questions;
@@ -58,10 +62,26 @@ impl<'a> Field<'a> {
     }
 
     /// The field at voxel `index`'s centre.
-    pub(crate) fn at(&self, index: UVec3) -> f32 {
+    pub fn at(&self, index: UVec3) -> f32 {
         match self.values {
             Values::Dense(values) => values[self.grid.linear_index(index)],
             Values::Sparse(sparse) => sparse.at(index),
+        }
+    }
+
+    /// The cubes of eight neighbouring voxels, each by its lowest, that the surface may
+    /// pass through: every one of a dense field's grid; of a sparse field's, those in cells
+    /// with bricks. A cube's voxels all lie in one cell's brick, and a cell without one has
+    /// no change of sign across it or to the voxels past it its brick would hold.
+    pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + '_> {
+        let cubes = self.grid.resolution.saturating_sub(UVec3::ONE);
+        match self.values {
+            Values::Dense(_) => Box::new(box_indices(cubes)),
+            Values::Sparse(sparse) => Box::new(sparse.brick_cells().flat_map(move |cell| {
+                let origin = cell * BRICK;
+                let own = cubes.saturating_sub(origin).min(UVec3::splat(BRICK));
+                box_indices(own).map(move |local| origin + local)
+            })),
         }
     }
 

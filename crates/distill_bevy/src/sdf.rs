@@ -8,16 +8,16 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
     render::{
-        render_resource::{CommandEncoder, Texture, TextureUsages},
+        render_resource::{CommandEncoder, TextureUsages},
         renderer::{RenderDevice, RenderQueue},
     },
 };
-use distill_core::SdfGrid;
+use distill_core::{SdfGrid, SparseField};
 
 use crate::preview::FieldBinding;
 use distill_gpu::{
-    BrickTally, Densifier, PendingRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
-    StepRunner,
+    BrickTally, Densifier, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep,
+    SparseSdf, StepRunner,
 };
 
 /// The sparse fields of every pipeline, in the render world, by the image that stands for
@@ -122,12 +122,8 @@ pub struct SdfData {
     /// until a measure of what it now holds is back, so the preview never marches it by an
     /// old measure. `steepness` keeps the last measure meanwhile.
     pub preview_steepness: f32,
-    /// The texture behind `sdf`, set once the GPU has been asked to fill it.
-    pub(crate) texture: Option<Texture>,
-    /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.
-    pub(crate) source_texture: Option<Texture>,
-    /// How the last run computed its steps' outputs, to compute again one it did not keep.
-    /// Set with `texture`.
+    /// How the last run computed its steps' outputs, to compute again one it did not keep,
+    /// set once the GPU has been asked to run it; its source is the voxelized mesh's field.
     pub(crate) replay: Option<Replay>,
     /// The sparse field each image of the last run stands for: the voxelized mesh's and
     /// each field its steps wrote. The preview draws them.
@@ -137,7 +133,7 @@ pub struct SdfData {
     pub(crate) recipe: Arc<[StepRecipe]>,
     /// The outputs of steps the last run kept, by the step that wrote them: the result's and
     /// the previewed step's. Others are computed again from the voxelized mesh when read.
-    pub(crate) kept: Vec<(usize, Texture)>,
+    pub(crate) kept: Vec<(usize, Arc<SparseSdf>)>,
 }
 
 /// Which of a pipeline's fields: the voxelized mesh it starts from, a step's result, or the
@@ -158,7 +154,7 @@ impl SdfData {
     }
 
     pub fn is_computed(&self) -> bool {
-        self.texture.is_some()
+        self.replay.is_some()
     }
 
     /// How many steps' results there are to read back.
@@ -172,57 +168,59 @@ impl SdfData {
         &self,
         device: &RenderDevice,
         queue: &RenderQueue,
-    ) -> Option<Result<Vec<f32>, ReadbackError>> {
+    ) -> Option<Result<SparseField, ReadbackError>> {
         self.read_back_at(FieldAt::Result, device, queue)
     }
 
-    /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's output
-    /// that is not kept is computed again first, which builds each step's pipeline. `None` until the SDF is computed, or for a
-    /// step there is not.
+    /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's
+    /// output that is not kept is computed again first, which builds each step's pipeline.
+    /// `None` until the SDF is computed, or for a step there is not.
     pub fn read_back_at(
         &self,
         at: FieldAt,
         device: &RenderDevice,
         queue: &RenderQueue,
-    ) -> Option<Result<Vec<f32>, ReadbackError>> {
-        Some(distill_gpu::read_sdf(
+    ) -> Option<Result<SparseField, ReadbackError>> {
+        Some(distill_gpu::read_sparse(
             device.wgpu_device(),
             queue,
-            &*self.texture_at(at, device, queue)?,
-            &self.grid,
+            &*self.field_at(at, device, queue)?,
         ))
     }
 
     /// Starts copying the field `at` back to the CPU, without waiting for the GPU: see
-    /// [`PendingRead`]. A step's output that is not kept is computed again first, which
-    /// builds each step's pipeline on the calling thread. `None`
-    /// until the SDF is computed, or for a step there is not.
+    /// [`PendingSparseRead`]. A step's output that is not kept is computed again first,
+    /// which builds each step's pipeline on the calling thread. `None` until the SDF is
+    /// computed, or for a step there is not.
     pub fn start_read_back_at(
         &self,
         at: FieldAt,
         device: &RenderDevice,
         queue: &RenderQueue,
-    ) -> Option<PendingRead> {
-        Some(distill_gpu::start_read_sdf(
+    ) -> Option<PendingSparseRead> {
+        Some(distill_gpu::start_read_sparse(
             device.wgpu_device(),
             queue,
-            &*self.texture_at(at, device, queue)?,
-            &self.grid,
+            &*self.field_at(at, device, queue)?,
         ))
     }
 
-    /// The texture holding the field `at`, computed again from the voxelized mesh if it is a
-    /// step's that is not kept.
-    fn texture_at(
+    /// The field `at`, computed again from the voxelized mesh if it is a step's that is not
+    /// kept; the work to compute it is submitted to `queue`.
+    fn field_at(
         &self,
         at: FieldAt,
         device: &RenderDevice,
         queue: &RenderQueue,
-    ) -> Option<Texture> {
-        self.texture.as_ref()?;
+    ) -> Option<Arc<SparseSdf>> {
+        let Replay {
+            source,
+            steps,
+            capacity,
+        } = self.replay.clone()?;
         let step = match at {
-            FieldAt::Source => return self.source_texture.clone(),
-            FieldAt::Result => return self.texture.clone(),
+            FieldAt::Source => return Some(source),
+            FieldAt::Result => return self.fields.get(&self.sdf.id()).cloned(),
             FieldAt::Step(step) => step,
         };
         if step >= self.recipe.len() {
@@ -230,18 +228,13 @@ impl SdfData {
         }
         // The last step up to it that runs wrote its output; without one, it is the mesh.
         let Some(last) = (0..=step).rev().find(|&s| self.recipe[s].is_some()) else {
-            return self.source_texture.clone();
+            return Some(source);
         };
-        if let Some((_, texture)) = self.kept.iter().find(|(s, _)| *s == last) {
-            return Some(texture.clone());
+        if let Some((_, field)) = self.kept.iter().find(|(s, _)| *s == last) {
+            return Some(field.clone());
         }
         // From the voxelized mesh, never from a kept output: a run asked for since the last
         // one heard of may be writing those over with its own steps' outputs.
-        let Replay {
-            source,
-            steps,
-            capacity,
-        } = self.replay.clone()?;
         let spare = [(); 2].map(|()| {
             SparseSdf::new(device.wgpu_device(), &self.grid, capacity)
                 .map(Arc::new)
@@ -258,17 +251,8 @@ impl SdfData {
             _ = steps.run(device, &mut encoder, script, values, &input, &output, None);
             input = output;
         }
-        let texture = device.create_texture(&distill_gpu::sdf_texture_descriptor(&self.grid));
-        steps.densifier().record(
-            device.wgpu_device(),
-            &mut encoder,
-            &input,
-            &texture.create_view(&Default::default()),
-            0..u32::MAX,
-            None,
-        );
         queue.submit([encoder.finish()]);
-        Some(texture)
+        Some(input)
     }
 }
 

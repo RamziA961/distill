@@ -170,9 +170,9 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
     read_back_at(world, entity, FieldAt::Result)
 }
 
-/// Copies an entity's field `at` back to the CPU.
+/// Copies an entity's field `at` back to the CPU, as its value at every voxel.
 fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
-    world
+    let read = world
         .get::<SdfData>(entity)
         .unwrap()
         .read_back_at(
@@ -181,7 +181,9 @@ fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
             world.resource::<RenderQueue>(),
         )
         .expect("the SDF is computed")
-        .unwrap()
+        .unwrap();
+    let field = distill_core::Field::sparse(&read);
+    field.grid.indices().map(|index| field.at(index)).collect()
 }
 
 /// Grows the shape by `amount`, 0.25 unless set, and says so, so the grid leaves room.

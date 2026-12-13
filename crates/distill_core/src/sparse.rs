@@ -158,6 +158,11 @@ impl SparseField {
         (cell.x + cell.y * self.cells.x + cell.z * self.cells.x * self.cells.y) as usize
     }
 
+    /// The cells with bricks, by their place along each axis.
+    pub(crate) fn brick_cells(&self) -> impl Iterator<Item = UVec3> + '_ {
+        box_indices(self.cells).filter(|&cell| self.table[self.cell_index(cell)] != EMPTY)
+    }
+
     /// The value at `local` in `cell`'s brick, if it has one.
     fn in_brick(&self, cell: UVec3, local: UVec3) -> Option<f32> {
         let slot = self.table[self.cell_index(cell)];
@@ -310,7 +315,7 @@ fn corner_voxel(corner: UVec3, last: UVec3) -> UVec3 {
 }
 
 /// Every index in a box of `size`, x fastest.
-fn box_indices(size: UVec3) -> impl Iterator<Item = UVec3> {
+pub(crate) fn box_indices(size: UVec3) -> impl Iterator<Item = UVec3> {
     (0..size.z).flat_map(move |z| {
         (0..size.y).flat_map(move |y| (0..size.x).map(move |x| UVec3::new(x, y, z)))
     })

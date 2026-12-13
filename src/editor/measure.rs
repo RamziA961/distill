@@ -20,10 +20,10 @@ use bevy::{
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui, input::EguiWantsInput};
 use distill_bevy::{
-    FieldAt, PendingRead, PipelineStatus, RaymarchRenderTarget, ReadbackError, SdfData,
+    FieldAt, PendingSparseRead, PipelineStatus, RaymarchRenderTarget, ReadbackError, SdfData,
     SdfPipeline, SectionView,
 };
-use distill_core::{Field, SdfGrid};
+use distill_core::{Field, SparseField};
 
 use crate::camera::{marker::CameraMarkerPrimary, systems::controls::pointer_over_view};
 
@@ -99,8 +99,7 @@ struct ModelField {
 
 struct FieldCopy {
     model: Entity,
-    grid: SdfGrid,
-    values: Arc<[f32]>,
+    field: Arc<SparseField>,
     /// Which copy this is, to tell it from the one before.
     number: u64,
 }
@@ -109,12 +108,12 @@ struct FieldCopy {
 /// this thread: the copy is checked for each frame, and once it arrives another thread takes
 /// the values out of it and works out their [`Totals`].
 enum Reading {
-    Copying(PendingRead),
+    Copying(Box<PendingSparseRead>),
     Totalling(Task<Result<ReadField, ReadbackError>>),
 }
 
-/// The values of a field read back, and its totals.
-type ReadField = (Arc<[f32]>, Totals);
+/// A field read back, and its totals.
+type ReadField = (Arc<SparseField>, Totals);
 
 /// The size and volume of the model as the preview draws it, which the key shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,12 +192,11 @@ fn read_field(
         Some(Reading::Copying(pending)) => match pending.is_ready(device.wgpu_device()) {
             Ok(false) => field.reading = Some(Reading::Copying(pending)),
             Ok(true) => {
-                let grid = sdf.grid;
                 field.reading = Some(Reading::Totalling(AsyncComputeTaskPool::get().spawn(
                     async move {
-                        let values: Arc<[f32]> = pending.finish()?.into();
-                        let totals = Totals::of(Field::new(grid, &values));
-                        Ok((values, totals))
+                        let read = Arc::new(pending.finish()?);
+                        let totals = Totals::of(Some(Field::sparse(&read)));
+                        Ok((read, totals))
                     },
                 )));
             }
@@ -206,14 +204,13 @@ fn read_field(
         },
         Some(Reading::Totalling(mut task)) => match block_on(poll_once(&mut task)) {
             None => field.reading = Some(Reading::Totalling(task)),
-            Some(Ok((values, found))) => {
+            Some(Ok((read, found))) => {
                 totals.totals = Some(found);
                 field.copies += 1;
                 let number = field.copies;
                 field.copy = tool_on.then_some(FieldCopy {
                     model,
-                    grid: sdf.grid,
-                    values,
+                    field: read,
                     number,
                 });
             }
@@ -232,7 +229,7 @@ fn read_field(
         && !field.failed
         && let Some(pending) = sdf.start_read_back_at(at, &device, &queue)
     {
-        field.reading = Some(Reading::Copying(pending));
+        field.reading = Some(Reading::Copying(Box::new(pending)));
         field.read = Some((model, at));
         // A change from here on is after this read.
         field.stale = false;
@@ -289,11 +286,11 @@ fn section_extent(
     }
     let wanted = (*section, copy.number);
     if extent.finding.is_none() && extent.found_for != Some(wanted) {
-        let (values, grid) = (Arc::clone(&copy.values), copy.grid);
-        let point = section.point(&grid);
+        let read = Arc::clone(&copy.field);
+        let point = section.point(&read.grid());
         let (u, v) = plane_axes(section.direction);
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let field = Field::new(grid, &values)?;
+            let field = Field::sparse(&read);
             let (min, max) = field.extent_in_plane(point, u, v)?;
             Some(
                 [
@@ -352,7 +349,7 @@ impl View<'_, '_> {
     /// What the tools work with this frame: `None` until the field has been read.
     fn frame(&self) -> Option<Frame<'_>> {
         let copy = self.field.copy.as_ref()?;
-        let field = Field::new(copy.grid, &copy.values)?;
+        let field = Field::sparse(&copy.field);
         let (_, world_from_grid) = self
             .targets
             .iter()
@@ -381,7 +378,7 @@ impl View<'_, '_> {
             kept: self
                 .section
                 .enabled
-                .then(|| (self.section.point(&copy.grid), self.section.cut_normal())),
+                .then(|| (self.section.point(&field.grid), self.section.cut_normal())),
             pixels_per_unit,
         })
     }
@@ -592,6 +589,7 @@ fn surface_hit(
 #[cfg(test)]
 mod tests {
     use bevy::math::UVec3;
+    use distill_core::SdfGrid;
 
     use super::*;
 

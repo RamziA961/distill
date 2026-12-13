@@ -29,11 +29,8 @@ use bevy::{
     },
     prelude::*,
     render::{
-        Render, RenderApp, RenderSystems,
-        render_asset::RenderAssets,
-        render_resource::{Texture, TextureUsages},
-        renderer::RenderDevice,
-        texture::GpuImage,
+        Render, RenderApp, RenderSystems, render_asset::RenderAssets,
+        render_resource::TextureUsages, renderer::RenderDevice, texture::GpuImage,
     },
 };
 use distill_core::SdfGrid;
@@ -331,11 +328,8 @@ struct Run;
 struct RunDone {
     /// Which run it was, as [`StepOutputs::generation`] counts them.
     generation: u64,
-    texture: Texture,
-    /// The voxelized mesh's texture.
-    source: Texture,
     /// The fields it kept, by the step whose output each holds.
-    kept: Vec<(usize, Texture)>,
+    kept: Vec<(usize, Arc<SparseSdf>)>,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
     /// The check of the result's faces, if one was asked for, to read back once submitted.
@@ -413,14 +407,10 @@ impl RenderJob for Run {
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
         let steps = steps.as_ref()?.0.clone();
-        let texture = |id: AssetId<Image>| Some(images.get(id)?.texture.clone());
-        let kept = job
-            .kept
-            .iter()
-            .map(|(step, id)| Some((*step, texture(*id)?)))
-            .collect::<Option<Vec<_>>>()?;
-        let result = images.get(job.result)?;
-        let source = texture(job.source)?;
+        // Not before every image the preview draws a field into is there.
+        for &(_, id) in &job.kept {
+            images.get(id)?;
+        }
         // Not before the voxelizer has given the mesh's field.
         let source_field = fields.0.get(&job.source)?.clone();
         let capacity = job.capacity;
@@ -496,9 +486,11 @@ impl RenderJob for Run {
             generation: job.generation,
             faces,
             steepness,
-            texture: result.texture.clone(),
-            source,
-            kept,
+            kept: job
+                .kept
+                .iter()
+                .map(|&(step, id)| (step, fields.0[&id].clone()))
+                .collect(),
             errors,
             count: tally.finish(),
             fields: std::iter::once(job.source)
@@ -688,8 +680,6 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 preview: voxelized.image.clone(),
                 steepness: 1.0,
                 preview_steepness: 1.0,
-                texture: None,
-                source_texture: None,
                 replay: None,
                 fields: HashMap::new(),
                 recipe: Arc::new([]),
@@ -894,8 +884,6 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         entity,
         RunDone {
             generation,
-            texture,
-            source,
             kept,
             errors,
             faces,
@@ -934,8 +922,6 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         outputs.mesh = Some(pending.source.clone());
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
-        sdf.texture = Some(texture);
-        sdf.source_texture = Some(source);
         sdf.recipe = pending.recipe.clone();
         sdf.kept = kept;
         sdf.replay = Some(replay);

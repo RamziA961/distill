@@ -169,14 +169,15 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   `check_sdf_format` checks both; without them the app reports why and voxelizes nothing.
 - **Pipeline**: the steps run over the voxelized sparse field; see *Pipelines and
   scripts*. Without steps, the SDF is the voxelized texture.
-- **Reading back**: exports and the control server's measuring read the SDF back with
-  `distill_gpu::read_sdf`, which waits for the GPU; the editor's measuring uses
-  `start_read_sdf`, which does not. Any step's result, or the voxelized mesh, can be read:
-  one not kept is computed again first, from the voxelized mesh's sparse field, into
-  fields made for the read, and written out dense.
+- **Reading back**: exports and the control server's measuring read a sparse field back
+  as a `SparseField` with `distill_gpu::read_sparse`, which waits for the GPU; the
+  editor's measuring uses `start_read_sparse`, which does not. Each reads it through
+  `Field`. Any step's result, or the voxelized mesh, can be read: one not kept is computed
+  again first, from the voxelized mesh's sparse field, into fields made for the read.
 - **Export**: `distill_core` meshes the SDF with naive surface nets (not manifold where a
-  cell holds two sheets) and writes OBJ and binary STL. Slices are PNGs, one per layer of
-  the grid.
+  cell holds two sheets) and writes OBJ and binary STL. Surface nets read a `Field` and
+  visit only the cells of voxels that may hold the surface: of a sparse field, those in
+  cells with bricks. Slices are PNGs, one per layer of the grid.
 - **Measure**: `distill_core`'s `Field` answers questions about a field on its grid: its
   value anywhere (interpolated as the scripts' `sample_sdf` reads it), the box around the
   solid within a region, and every place a ray crosses the surface. It reads either one
