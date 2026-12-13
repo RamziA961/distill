@@ -1,5 +1,5 @@
-//! Whether a field reaches its grid's edge: the lowest value on each face of the grid, and
-//! the box around the voxels inside it.
+//! Whether a field reaches its grid's edge: the lowest value on each face of the grid, the
+//! lowest it heads for a voxel past each, and the box around the voxels inside it.
 
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
@@ -16,8 +16,9 @@ use crate::{
 const FACE_WORKGROUP_SIZE: u32 = 8;
 /// Must match `@workgroup_size` of `solid` in `faces.wesl`.
 const SOLID_WORKGROUP_SIZE: u32 = 4;
-/// `Found` in `faces.wesl`: six face keys, then three lowest and three highest indices.
-const FOUND_BYTES: u64 = 12 * size_of::<u32>() as u64;
+/// `Found` in `faces.wesl`: six face keys, six keys a voxel past them, then three lowest
+/// and three highest indices.
+const FOUND_BYTES: u64 = 18 * size_of::<u32>() as u64;
 
 /// The lowest value of a field on each face of its grid, in the order -x, +x, -y, +y, -z,
 /// +z. A value under zero means the solid reaches that face, and is cut off there.
@@ -28,6 +29,10 @@ pub type FaceMinimums = [f32; 6];
 pub struct FaceReport {
     /// The lowest value on each face.
     pub lowest: FaceMinimums,
+    /// The lowest value a voxel past each face, carried on in a straight line from the
+    /// value on the face and the value a voxel inside it: infinite on a grid one voxel
+    /// thick.
+    pub past: FaceMinimums,
     /// The voxels inside the solid, from the lowest index along each axis to one past the
     /// highest, or `None` if there are none. Found from each value's sign alone, so it is
     /// what the result is however steep its field, and wherever the field away from the
@@ -42,6 +47,12 @@ impl FaceReport {
         self.lowest[face] < 0.0
     }
 
+    /// Whether the field heads below zero within a voxel past face `face`, though it does
+    /// not reach it: a surface, most likely, just outside the grid.
+    pub fn heads_past(&self, face: usize) -> bool {
+        !self.touches(face) && self.past[face] < 0.0
+    }
+
     /// The box the voxels inside fill on `grid`, the grid it was found on, in model units:
     /// from the low side of the lowest to the high side of the highest.
     pub fn solid_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
@@ -54,8 +65,8 @@ impl FaceReport {
     }
 }
 
-/// Finds the lowest value of an SDF texture on each face of its grid, and the box of its
-/// voxels inside.
+/// Finds the lowest value of an SDF texture on each face of its grid, the lowest it heads
+/// for a voxel past each, and the box of its voxels inside.
 pub struct FaceCheck {
     faces: wgpu::ComputePipeline,
     solid: wgpu::ComputePipeline,
@@ -219,10 +230,11 @@ impl FaceProbe {
 
 /// What `Found` in `faces.wesl` holds, as words.
 fn report(words: &[u32]) -> FaceReport {
-    let solid_max = UVec3::from_slice(&words[9..12]);
+    let solid_max = UVec3::from_slice(&words[15..18]);
     FaceReport {
         lowest: std::array::from_fn(|face| from_key(!words[face])),
-        solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&words[6..9]), solid_max)),
+        past: std::array::from_fn(|face| from_key(!words[6 + face])),
+        solid: (solid_max.x != 0).then(|| (!UVec3::from_slice(&words[12..15]), solid_max)),
     }
 }
 

@@ -55,12 +55,33 @@ fn read_face_checks(
         }
         match probe.poll(device.wgpu_device()) {
             None => {}
-            Some(Ok(report)) => room.probed(report, &grid, &bvh.0.bounds()),
+            Some(Ok(report)) => {
+                let before = room.heads_past();
+                room.probed(report, &grid, &bvh.0.bounds());
+                warn_heads_past(entity, before, room.heads_past());
+            }
             Some(Err(error)) => {
                 error!("Cannot check where entity {entity:?}'s field reaches its grid: {error}");
                 room.drop_probe();
             }
         }
+    }
+}
+
+/// Warns of faces the field newly heads below zero just past, as a part lying outside the
+/// grid would have it, once each, not on every check while it stays.
+fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
+    let names = ["-x", "+x", "-y", "+y", "-z", "+z"];
+    let new: Vec<_> = (names.iter().zip(before.iter().zip(now)))
+        .filter(|(_, (before, now))| *now && !**before)
+        .map(|(name, _)| *name)
+        .collect();
+    if !new.is_empty() {
+        warn!(
+            "Entity {entity:?}'s field heads below zero just past its grid on {}: a part may \
+             lie outside the grid and be lost. Give the step that moves it there a reach.",
+            new.join(", ")
+        );
     }
 }
 

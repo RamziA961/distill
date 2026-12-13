@@ -1,5 +1,6 @@
 // Where a field reaches its grid's edge: the lowest value on each of the grid's six faces,
-// and the box of voxels inside the solid, to tell how much room a result needs.
+// the lowest it heads for a voxel past each, and the box of voxels inside the solid, to
+// tell how much room a result needs.
 //
 // Only the sign of a value is read for the box, not its size: a field can be steeper or
 // shallower than a distance, and far from its surface can depend on the grid itself, but
@@ -18,6 +19,9 @@ struct Found {
     /// Each face's lowest value, in the order -x, +x, -y, +y, -z, +z, as `order_key`,
     /// complemented so that the lowest value is the largest.
     lowest: array<atomic<u32>, 6>,
+    /// Each face's lowest value one voxel past it, carried on from the face and the voxel
+    /// inside it, kept as `lowest` is.
+    past: array<atomic<u32>, 6>,
     /// The lowest index of a voxel inside along each axis, complemented so that the lowest
     /// is the largest.
     solid_min: array<atomic<u32>, 3>,
@@ -57,6 +61,13 @@ fn faces(@builtin(global_invocation_id) id: vec3<u32>) {
     voxel[axis] = select(0u, n[axis] - 1u, face % 2u == 1u);
     let value = sdf_from_texel(textureLoad(field, vec3<i32>(voxel), 0).r, grid);
     atomicMax(&found.lowest[face], ~order_key(value));
+    if n[axis] < 2u {
+        return;
+    }
+    var inner = voxel;
+    inner[axis] = select(1u, n[axis] - 2u, face % 2u == 1u);
+    let inside = sdf_from_texel(textureLoad(field, vec3<i32>(inner), 0).r, grid);
+    atomicMax(&found.past[face], ~order_key(2.0 * value - inside));
 }
 
 // The box of the workgroup's voxels inside, kept as `Found` keeps it, so that each

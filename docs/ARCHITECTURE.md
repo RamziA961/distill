@@ -122,8 +122,12 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   up or down, and the grid's margin keeps the surface two voxels clear of the face. A side
   the solid reaches has its grown room doubled, up to twice the longest side, as how far it
   goes on is unknown. A side still reached with all its room is unbounded, as under a
-  ground plane: its grown room is given back and the face is reported as cut. A new room
-  voxelizes the mesh again and reruns every step.
+  ground plane: its grown room is given back and the face is reported as cut. A part
+  wholly outside the grid leaves no voxel inside for room to follow; where the field heads
+  below zero within a voxel past a face, extrapolated from the face and the voxel inside
+  it, the face is reported in the console rather than grown, as values outside the solid
+  can come from the grid itself. A new room voxelizes the mesh again and reruns every
+  step.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
