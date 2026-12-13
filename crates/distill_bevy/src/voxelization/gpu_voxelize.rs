@@ -29,7 +29,9 @@ use bevy::{
     },
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
-use distill_gpu::{BRICK_VOXELS, BrickCount, PassTimer, Voxelization, Voxelizer, check_sdf_format};
+use distill_gpu::{
+    BRICK_VOXELS, BrickCount, PassTimer, ReadbackError, Voxelization, Voxelizer, check_sdf_format,
+};
 
 use crate::{
     bvh::BvhData,
@@ -97,6 +99,11 @@ enum Voxelized {
         image: AssetId<Image>,
         bricks: u32,
         most: u32,
+    },
+    /// The GPU's count of its bricks could not be read back; it is not voxelized.
+    Failed {
+        image: AssetId<Image>,
+        error: ReadbackError,
     },
 }
 
@@ -331,9 +338,12 @@ impl RenderJob for Voxelize {
                         return None;
                     }
                     Some(Err(error)) => {
-                        // Start again.
-                        warn!("Cannot read back how many bricks the mesh takes: {error}");
-                        return None;
+                        // As with every readback, a failure means the GPU is in trouble:
+                        // starting again would only repeat the work each frame.
+                        return Some(Voxelized::Failed {
+                            image: job.image,
+                            error,
+                        });
                     }
                     Some(Ok(bricks)) => {
                         let cells = ((job.grid.resolution + BRICK - 1) / BRICK).element_product();
@@ -518,13 +528,23 @@ fn receive_voxelized(
     mut query: Query<&mut VoxelizedSdf>,
 ) {
     for (entity, done) in done.take() {
-        let (Voxelized::Done(image) | Voxelized::TooManyBricks { image, .. }) = done;
+        let (Voxelized::Done(image)
+        | Voxelized::TooManyBricks { image, .. }
+        | Voxelized::Failed { image, .. }) = done;
         // The entity may have been despawned meanwhile, or its grid replaced, as the room
         // its steps need changed; the new image is voxelized by a job of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
         if data.image.id() != image {
+            continue;
+        }
+        if let Voxelized::Failed { error, .. } = &done {
+            error!(
+                "Cannot voxelize entity {entity:?}'s mesh: its bricks' count did not come \
+                 back: {error}"
+            );
+            commands.entity(entity).remove::<AwaitingSdf>();
             continue;
         }
         if let Voxelized::TooManyBricks { bricks, most, .. } = done {

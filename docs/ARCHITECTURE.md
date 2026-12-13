@@ -141,8 +141,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   cannot come within 3 voxels of it, as its distance bounds, and that the field's sign
   cannot change across it: a hole leaves a seam where the winding number crosses a half,
   which can lie far from every triangle, so the corner's winding number must sit further
-  from a half than the boundary's pieces let it change over the cell. A closed mesh has no
-  boundary, so only distance counts. The GPU counts the bricks, and the job waits a frame
+  from a half than the boundary's pieces let it change over the cell. Each corner checks
+  that once, as it is sampled, for every cell it bounds. A closed mesh has no boundary, so
+  only distance counts. The GPU counts the bricks, and the job waits a frame
   or so to read the count back and make a pool that holds them, or has the mesh voxelized
   coarser if they pass the budget. It samples the corners, then the bricks, and last writes
   the dense texture, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer

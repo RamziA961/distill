@@ -408,7 +408,7 @@ impl Voxelizer {
             })
         };
         let corners = (self::cells(grid) + 1).as_u64vec3().element_product();
-        // A distance and a winding number at each corner.
+        // A distance at each corner, and whether it rules out a seam about it.
         let coarse = words("distill coarse", 2 * corners);
         let table = words("distill brick table", cells);
         let brick_cells = words("distill brick cells", cells);

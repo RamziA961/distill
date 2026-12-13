@@ -30,11 +30,12 @@ var<uniform> grid: SdfGrid;
 @group(1) @binding(1)
 var<storage, read_write> coarse: array<Corner>;
 
-// A cell corner's sample: its signed distance, in voxels, and the winding number there,
-// which tells `choose` whether the field's sign can change nearby.
+// A cell corner's sample: its signed distance, in voxels, and whether it proves the field's
+// sign cannot change over the window of any cell it is a corner of (1 if so, else 0), which
+// `choose` reads.
 struct Corner {
     distance: f32,
-    winding: f32,
+    one_sided: u32,
 }
 
 // Each cell's brick, or EMPTY.
@@ -235,21 +236,44 @@ fn corner_index(corner: vec3<u32>) -> u32 {
     return corner.x + corner.y * n.x + corner.z * n.x * n.y;
 }
 
+// How far the winding number must be from 0.5 at a corner, over and above the bound on how
+// fast it changes, for its side of 0.5 to be trusted: what summing far nodes through their
+// dipoles can have moved it by.
+const WINDING_MARGIN: f32 = 0.05;
+
+// The farthest any voxel `choose` judges a cell by lies from one of the cell's corners, in
+// voxels: those voxels run from REACH before the cell to REACH past its BRICK + 1, so
+// BRICK + REACH along each axis from either end, or fewer where the grid ends.
+const WINDOW_REACH: f32 = f32(BRICK + REACH) * 1.7320508;
+
+// Whether the corner at voxel `at`, `value` voxels from the mesh with winding number
+// `winding`, proves the field's sign cannot change over the window of any cell it is a
+// corner of: see `choose`. Sampled once a corner, rather than by each of its eight cells,
+// as summing the boundary's pieces is the heaviest part of choosing.
+fn one_sided(at: vec3<u32>, value: f32, winding: f32) -> bool {
+    // Every point on the way from the corner to those voxels is at least `clear` from the
+    // mesh.
+    let clear = (abs(value) - WINDOW_REACH) * grid.voxel_size;
+    if (clear <= 0.0) {
+        return false;
+    }
+    let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
+    let change = winding_change(p, WINDOW_REACH * grid.voxel_size, clear);
+    return change >= 0.0 && abs(abs(winding) - 0.5) > change + WINDING_MARGIN;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let corner = invocation + vec3<u32>(0u, 0u, part.first);
     if (any(corner > cells()) || corner.z >= part.end) {
         return;
     }
-    let sample = sample_mesh(corner_voxel(corner));
-    let distance = select(sample.x, -sample.x, abs(sample.y) > 0.5);
-    coarse[corner_index(corner)] = Corner(distance / grid.voxel_size, sample.y);
+    let at = corner_voxel(corner);
+    let sample = sample_mesh(at);
+    let distance = select(sample.x, -sample.x, abs(sample.y) > 0.5) / grid.voxel_size;
+    let sided = u32(one_sided(at, distance, sample.y));
+    coarse[corner_index(corner)] = Corner(distance, sided);
 }
-
-// How far the winding number must be from 0.5 at a corner, over and above the bound on how
-// fast it changes, for its side of 0.5 to be trusted: what summing far nodes through their
-// dipoles can have moved it by.
-const WINDING_MARGIN: f32 = 0.05;
 
 // A cell gets a brick unless a corner shows the surface cannot come within the band of
 // any voxel its brick is chosen by, those of the brick and REACH past it: the field is a
@@ -259,7 +283,7 @@ const WINDING_MARGIN: f32 = 0.05;
 // any triangle. Away from the mesh it changes no faster than the boundary's length over
 // 4π times the distance squared, summed over its pieces, so a corner far enough from both
 // the mesh's boundary and 0.5 rules a seam out. A closed mesh has no boundary, so any far
-// corner rules it out.
+// corner rules it out. Each corner judges that once, as it is sampled: see `one_sided`.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells();
@@ -280,15 +304,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         let at = vec3<i32>(corner_voxel(cell + step));
         let farthest = length(vec3<f32>(max(at - low, high - at)));
         far = far || abs(value) > BAND_VOXELS + farthest;
-        // Every point on the way from the corner to those voxels is at least `clear` from
-        // the mesh.
-        let clear = (abs(value) - farthest) * grid.voxel_size;
-        if (clear > 0.0) {
-            let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
-            let change = winding_change(p, farthest * grid.voxel_size, clear);
-            let w = abs(sample.winding);
-            one_sided = one_sided || (change >= 0.0 && abs(w - 0.5) > change + WINDING_MARGIN);
-        }
+        one_sided = one_sided || sample.one_sided != 0u;
         inside += u32(value < 0.0);
     }
     // Corners on both sides can only be told apart by a seam the bound missed, as the

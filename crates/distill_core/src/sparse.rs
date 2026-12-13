@@ -4,18 +4,18 @@
 //! The fine grid is cut into cells of [`BRICK`]³ voxels. A cell gets a brick when its
 //! values, or those a voxel past it, change sign, or one is within [`BAND_VOXELS`] voxels
 //! of the surface, judged by the steepness there, never by one for the whole field: a
-//! steep field keeps as many voxels about its surface as a distance does. A brick holds (`BRICK` + 1)³ values: its
-//! own voxels and the first layer of the cells after it, which
+//! steep field keeps as many voxels about its surface as a distance does. A brick holds
+//! (`BRICK` + 1)³ values: its own voxels and the first layer of the cells after it, which
 //! those cells hold too, so sampling anywhere in a brick's cell needs nothing else. The
-//! coarse grid holds one value per cell, the field at a voxel near the cell's centre.
+//! coarse grid holds the field at the cells' corners.
 //!
 //! Through [`Field`], a sparse field answers as the dense one it was made from does
 //! wherever a brick holds the voxels the answer reads: within the band, and so at the
 //! surface and its normals. For a field no steeper than a distance that is certain; for a
 //! steeper one it rests on the steepness about each cell. Elsewhere it interpolates the
 //! corners of the voxel's cell, all a band's width or more from the surface on one side, so
-//! it has the dense field's sign everywhere and is never nearer the surface than the band. The solid's surface, its volume, extent and every ray's crossings are
-//! the dense field's.
+//! it has the dense field's sign everywhere and is never nearer the surface than the band.
+//! The solid's surface, its volume, extent and every ray's crossings are the dense field's.
 
 use glam::{IVec3, UVec3};
 
