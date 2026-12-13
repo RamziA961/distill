@@ -14,7 +14,10 @@ mod timer;
 mod voxelize;
 
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
-pub use readback::{PendingRead, ReadbackError, read_sdf, start_read_sdf};
+pub use readback::{
+    PendingRead, PendingSparseRead, ReadbackError, read_sdf, read_sparse, start_read_sdf,
+    start_read_sparse,
+};
 pub use script::{
     ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
 };

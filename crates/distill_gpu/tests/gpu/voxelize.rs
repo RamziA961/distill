@@ -2,9 +2,10 @@
 
 use std::{f32::consts::PI, time::Duration};
 
-use distill_core::{Aabb, BRICK, Bvh, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
+use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
 use distill_gpu::{
-    PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sdf, sdf_texture_descriptor,
+    PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sdf, read_sparse,
+    sdf_texture_descriptor,
 };
 use glam::{Quat, Vec3};
 
@@ -424,5 +425,34 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
         probe.start();
         let steepness = probe.wait(&device).unwrap()[0];
         assert!(steepness <= 1.05, "steepness {steepness}");
+    }
+}
+
+/// A voxelized field read back sparse answers as the dense texture written from it: the
+/// same at every voxel, up to the half float the dense texture rounds far values to.
+#[test]
+fn a_field_read_back_sparse_matches_its_dense_texture() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.5, tilt), 4).unwrap();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 45, 4).unwrap();
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
+    let view = texture.create_view(&Default::default());
+    let (field, bricks) = voxelizer
+        .voxelize(&device, &queue, &bvh, &grid, &view)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let dense = read_sdf(&device, &queue, &texture, &grid).unwrap();
+    let sparse = read_sparse(&device, &queue, &field).unwrap();
+    assert_eq!(sparse.brick_count(), bricks as usize);
+    assert!(bricks > 0 && (bricks as usize) < sparse.cell_count());
+    let read = Field::sparse(&sparse);
+    for index in voxels(&grid) {
+        let value = dense[grid.linear_index(index)];
+        let sampled = read.sample(grid.voxel_center(index));
+        assert!(
+            (sampled - value).abs() <= HALF_FLOAT * value.abs() + 1e-5 * grid.voxel_size,
+            "voxel {index}: sparse {sampled}, dense {value}"
+        );
     }
 }

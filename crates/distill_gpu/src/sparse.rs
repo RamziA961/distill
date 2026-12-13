@@ -165,6 +165,10 @@ impl SparseSdf {
         &self.counter
     }
 
+    pub(crate) fn pool_texture(&self) -> &wgpu::Texture {
+        &self.pool.texture
+    }
+
     pub(crate) fn pool_view(&self) -> &wgpu::TextureView {
         &self.pool.view
     }

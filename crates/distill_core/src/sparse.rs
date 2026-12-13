@@ -98,6 +98,34 @@ impl SparseField {
         sparse
     }
 
+    /// The sparse field on `grid` made of its parts, as the GPU holds one: `coarse`, the
+    /// field at the cells' corners, `cells + 1` along each axis, x fastest; `table`, each
+    /// cell's brick or `u32::MAX`; and `bricks`, (`BRICK` + 1)³ values each, x fastest.
+    /// `None` if the parts do not fit the grid or each other.
+    pub fn from_parts(
+        grid: SdfGrid,
+        coarse: Vec<f32>,
+        table: Vec<u32>,
+        bricks: Vec<f32>,
+    ) -> Option<Self> {
+        let cells = (grid.resolution + BRICK - 1) / BRICK;
+        let brick_values = SIDE.pow(3) as usize;
+        let brick_count = bricks.len() / brick_values;
+        let fits = coarse.len() == (cells + 1).element_product() as usize
+            && table.len() == cells.element_product() as usize
+            && bricks.len().is_multiple_of(brick_values)
+            && table
+                .iter()
+                .all(|&slot| slot == EMPTY || (slot as usize) < brick_count);
+        fits.then_some(Self {
+            grid,
+            cells,
+            coarse,
+            table,
+            bricks,
+        })
+    }
+
     pub fn grid(&self) -> SdfGrid {
         self.grid
     }
@@ -443,5 +471,27 @@ mod tests {
         assert_eq!(sparse.volume(), 0.0);
         assert_eq!(sparse.extent(&grid.bounds()), None);
         assert!(sparse.ray(Vec3::splat(-5.0), Vec3::ONE).is_empty());
+    }
+
+    #[test]
+    fn a_field_is_made_of_parts_only_if_they_fit() {
+        let grid = grid();
+        let values = values(&grid, sphere);
+        let dense = Field::new(grid, &values).unwrap();
+        let SparseField {
+            coarse,
+            table,
+            bricks,
+            ..
+        } = SparseField::from_dense(&dense);
+        let made = |coarse, table, bricks| SparseField::from_parts(grid, coarse, table, bricks);
+        let whole = made(coarse.clone(), table.clone(), bricks.clone()).unwrap();
+        answers_alike(dense, Field::sparse(&whole));
+        assert!(made(coarse[1..].to_vec(), table.clone(), bricks.clone()).is_none());
+        assert!(made(coarse.clone(), table[1..].to_vec(), bricks.clone()).is_none());
+        assert!(made(coarse.clone(), table.clone(), bricks[1..].to_vec()).is_none());
+        // A table pointing past the bricks.
+        let side = SIDE.pow(3) as usize;
+        assert!(made(coarse, table, bricks[side..].to_vec()).is_none());
     }
 }

@@ -198,8 +198,8 @@ submitted or once the GPU has done it. Voxelizing and pipeline runs are its two 
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
 `crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
-sparse fields and densifying in `crates/distill_gpu/src/sparse.rs`, and reading back in
-`crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
+sparse fields and densifying in `crates/distill_gpu/src/sparse.rs`, and reading back, a
+texture or a sparse field into a `SparseField`, in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
 in `crates/distill_core/src/`; exports in `src/output.rs`.
 
 ### Pipelines and scripts
