@@ -14,9 +14,6 @@
 
 use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
 
-use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
-
 use crate::{
     SparseSdf,
     shaders::{self, ShaderError},
@@ -479,13 +476,6 @@ impl ScriptStep {
     }
 }
 
-/// `StepSettings` in `script.wesl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuStepSettings {
-    steepness: f32,
-}
-
 /// Runs script steps from one sparse field into another: see `script.wesl` and
 /// `step.wesl`. Steps are built for it with [`ScriptStep::new`].
 pub struct StepRunner {
@@ -536,14 +526,6 @@ impl StepRunner {
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                 ),
-                entry(
-                    5,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
             ],
         });
         let dispatch_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -585,9 +567,7 @@ impl StepRunner {
 
     /// Records the passes running `step` from `input` into `output`, two fields on the
     /// same grid: the script at every corner, the cells near the output's surface given
-    /// bricks, and the script at every voxel of those the pool holds, all on the GPU. The
-    /// output's surface is taken to be no steeper than `steepness` when choosing them,
-    /// taken as at least 1.
+    /// bricks, and the script at every voxel of those the pool holds, all on the GPU.
     pub fn run(
         &self,
         device: &wgpu::Device,
@@ -595,22 +575,9 @@ impl StepRunner {
         step: &ScriptStep,
         input: &SparseSdf,
         output: &SparseSdf,
-        steepness: f32,
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let settings = GpuStepSettings {
-            steepness: if steepness.is_finite() {
-                steepness.max(1.0)
-            } else {
-                1.0
-            },
-        };
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill step settings"),
-            contents: bytemuck::bytes_of(&settings),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         let read = input.read_group(device, &self.read_layout);
         let write = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("distill step output"),
@@ -635,10 +602,6 @@ impl StepRunner {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(output.pool_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: uniform.as_entire_binding(),
                 },
             ],
         });

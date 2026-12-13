@@ -241,14 +241,23 @@ flowchart LR
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields` by
   the image that stands for each. `distill_gpu`'s `StepRunner` runs a step in three
   passes in one encoder: the script at every cell's corners; `choose`, which gives a brick
-  to each cell whose input had one, whose corners lie on both sides of the surface, or which no corner proves far from it at the steepness last
-  measured; and the script in those bricks, dispatched indirectly from the count. Only the
-  result and the previewed output are written out dense, into their images, for the
-  preview and for reading back; the scratch field's image is a placeholder. Each step's
-  pool holds at first twice the voxelized mesh's bricks; the run reads back the most any
-  step asked for, and one that ran out runs again with room for a quarter more than that,
-  or the mesh is voxelized coarser past the brick budget. A cell past its pool keeps no
-  brick, so such a run shows its corners interpolated until the next one.
+  to each cell whose input had one, whose corners lie on both sides of the surface, or
+  which no corner proves far from it, at the steepness its corners show along its edges
+  and at least a distance's; and the script in those bricks, dispatched indirectly from
+  the count. Bricks thus depend only on the step and its input. Only the result and the
+  previewed output are written out dense, into their images, for the preview and for
+  reading back; the scratch field's image is a placeholder. Each step's pool holds at
+  first twice the voxelized mesh's bricks, within the budget and the GPU. The run's
+  `BrickTally` copies each step's count as it runs, as a later step may write the same
+  field, and reads back the most; a run that ran out runs again with room for a quarter
+  more. A cell past its pool keeps no brick, so such a run shows its corners interpolated
+  until the next one. The run's source and capacity are kept as a `Replay`, so a step's
+  output it did not keep is computed again as it was.
+- **Resolution follows demand**: the latest run's bricks, its mesh's and its steps',
+  decide the mesh's resolution. Past the budget it is voxelized coarser, keeping a
+  `Coarsened`; once they would fit at the resolution set, it is voxelized there again.
+  That happens once for the same steps, so a mesh that does not fit after all is not
+  voxelized back and forth.
 - **Steepness**: each run measures how steep every kept image it wrote is, with
   `distill_gpu`'s `SteepnessCheck`, read back without waiting into `SdfData`; the preview
   shortens its steps by it. Only voxels beside a change of sign are measured: past the band

@@ -14,7 +14,8 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Densifier, PendingRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf, StepRunner,
+    BrickTally, Densifier, PendingRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
+    StepRunner,
 };
 
 /// The sparse fields of every pipeline, in the render world, by the image that stands for
@@ -49,9 +50,9 @@ impl GpuSteps {
         &self.densifier
     }
 
-    /// Records running `script` with `values` from `input` into `output`, taking the
-    /// output to be no steeper than `steepness` when choosing its bricks. A script the GPU
-    /// refuses passes its input through, and its error is returned.
+    /// Records running `script` with `values` from `input` into `output`, and counting
+    /// the bricks it asks for into `tally` if given. A script the GPU refuses passes its
+    /// input through, and its error is returned.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run(
         &self,
@@ -61,14 +62,16 @@ impl GpuSteps {
         values: &[(String, f64)],
         input: &SparseSdf,
         output: &SparseSdf,
-        steepness: f32,
+        tally: Option<&mut BrickTally>,
     ) -> Result<(), ScriptError> {
         let device = device.wgpu_device();
         let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let built = ScriptStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity);
-        self.runner
-            .run(device, encoder, step, input, output, steepness);
+        self.runner.run(device, encoder, step, input, output);
+        if let Some(tally) = tally {
+            tally.record(encoder, output);
+        }
         built.map(|_| ())
     }
 }
@@ -77,6 +80,16 @@ impl std::fmt::Debug for GpuSteps {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.debug_struct("GpuSteps").finish_non_exhaustive()
     }
+}
+
+/// How a run computed its steps' outputs, so one it did not keep can be computed again as
+/// it was: from the voxelized mesh's sparse field, by what runs steps, into fields of the
+/// run's capacity, the cells past it left without a brick as in the run.
+#[derive(Clone, Debug)]
+pub(crate) struct Replay {
+    pub(crate) source: Arc<SparseSdf>,
+    pub(crate) steps: Arc<GpuSteps>,
+    pub(crate) capacity: u32,
 }
 
 /// The render world's [`GpuSteps`], shared with the main world, which reads back steps'
@@ -111,12 +124,9 @@ pub struct SdfData {
     pub(crate) texture: Option<Texture>,
     /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.
     pub(crate) source_texture: Option<Texture>,
-    /// The voxelized mesh as a sparse field, what runs start from, and what runs steps and
-    /// how many bricks a step's output may hold: to compute again a step's output that is
-    /// not kept. Set with `texture`.
-    pub(crate) source_field: Option<Arc<SparseSdf>>,
-    pub(crate) steps: Option<Arc<GpuSteps>>,
-    pub(crate) capacity: u32,
+    /// How the last run computed its steps' outputs, to compute again one it did not keep.
+    /// Set with `texture`.
+    pub(crate) replay: Option<Replay>,
     /// What each step of the last run computes, by step, to compute a step's output again
     /// when it is not kept.
     pub(crate) recipe: Arc<[StepRecipe]>,
@@ -217,33 +227,25 @@ impl SdfData {
         }
         // From the voxelized mesh, never from a kept output: a run asked for since the last
         // one heard of may be writing those over with its own steps' outputs.
-        let source = self.source_field.clone()?;
-        let steps = self.steps.clone()?;
+        let Replay {
+            source,
+            steps,
+            capacity,
+        } = self.replay.clone()?;
         let spare = [(); 2].map(|()| {
-            SparseSdf::new(device.wgpu_device(), &self.grid, self.capacity)
+            SparseSdf::new(device.wgpu_device(), &self.grid, capacity)
                 .map(Arc::new)
-                .ok()
+                .expect("the run made fields as large")
         });
-        let [Some(first), Some(second)] = spare else {
-            return None;
-        };
-        let spare = [first, second];
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut input = source;
         let running = self.recipe[..=last].iter().flatten();
         for (index, (script, values)) in running.enumerate() {
-            // Each writes the spare the one before did not. One the GPU refuses passes its
-            // input through, as the run that computed it did.
+            // Each writes the spare the one before did not, giving bricks to the cells the
+            // run's did, which the step's input and its own corners alone decide. One the
+            // GPU refuses passes its input through, as in the run.
             let output = spare[index % 2].clone();
-            _ = steps.run(
-                device,
-                &mut encoder,
-                script,
-                values,
-                &input,
-                &output,
-                self.steepness,
-            );
+            _ = steps.run(device, &mut encoder, script, values, &input, &output, None);
             input = output;
         }
         let texture = device.create_texture(&distill_gpu::sdf_texture_descriptor(&self.grid));

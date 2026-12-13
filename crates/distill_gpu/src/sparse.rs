@@ -31,7 +31,7 @@ pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
-/// How many bricks a field's cells asked for, or the most any of several fields' did, on
+/// How many bricks a field's cells asked for, or the most any of a run's steps' did, on
 /// its way back from the GPU: more than a pool's capacity if it ran out.
 #[derive(Clone)]
 pub struct BrickCount(Arc<WordProbe>);
@@ -59,6 +59,50 @@ impl BrickCount {
 
 fn most(words: Vec<u32>) -> u32 {
     words.into_iter().max().unwrap_or(0)
+}
+
+/// The bricks each of a run's steps asked for, each copied as its step is recorded: a
+/// field's counter holds only the count of the step that wrote it last, and a run writes
+/// its fields in turn.
+pub struct BrickTally {
+    readback: wgpu::Buffer,
+    steps: u32,
+    recorded: u32,
+}
+
+impl BrickTally {
+    /// A tally for up to `steps` steps.
+    pub fn new(device: &wgpu::Device, steps: u32) -> Self {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("distill brick count readback"),
+            size: 4 * u64::from(steps.max(1)),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            readback,
+            steps,
+            recorded: 0,
+        }
+    }
+
+    /// Records copying how many bricks `field`'s cells asked for, after the work recorded
+    /// before it in `encoder`: right after the step that wrote it.
+    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, field: &SparseSdf) {
+        assert!(
+            self.recorded < self.steps,
+            "more steps than the tally holds"
+        );
+        let offset = 4 * u64::from(self.recorded);
+        encoder.copy_buffer_to_buffer(&field.counter, 0, &self.readback, offset, 4);
+        self.recorded += 1;
+    }
+
+    /// The most bricks any step recorded asked for, to read back once the encoder is
+    /// submitted.
+    pub fn finish(self) -> BrickCount {
+        BrickCount(Arc::new(WordProbe::new(self.readback)))
+    }
 }
 
 /// Why a pool could not be made.
@@ -241,26 +285,9 @@ impl SparseSdf {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
     ) -> BrickCount {
-        Self::record_most_count(device, encoder, &[self])
-    }
-
-    /// Records reading back the most bricks any of `fields`' cells asked for, as
-    /// [`Self::record_count`] does for one.
-    pub fn record_most_count(
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        fields: &[&Self],
-    ) -> BrickCount {
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill brick count readback"),
-            size: 4 * fields.len().max(1) as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        for (index, field) in fields.iter().enumerate() {
-            encoder.copy_buffer_to_buffer(&field.counter, 0, &readback, 4 * index as u64, 4);
-        }
-        BrickCount(Arc::new(WordProbe::new(readback)))
+        let mut tally = BrickTally::new(device, 1);
+        tally.record(encoder, self);
+        tally.finish()
     }
 
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does.

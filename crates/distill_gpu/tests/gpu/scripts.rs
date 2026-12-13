@@ -2,7 +2,7 @@
 
 use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
 use distill_gpu::{
-    Densifier, Script, ScriptStep, SparseSdf, StepRunner, read_sdf, read_sparse,
+    BrickTally, Densifier, Script, ScriptStep, SparseSdf, StepRunner, read_sdf, read_sparse,
     sdf_texture_descriptor,
 };
 use glam::{UVec3, Vec3, Vec3Swizzles};
@@ -42,14 +42,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
         let step =
             ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
         let output = 1 + i % 2;
-        runner.run(
-            &device,
-            &mut encoder,
-            &step,
-            &fields[last],
-            &fields[output],
-            1.0,
-        );
+        runner.run(&device, &mut encoder, &step, &fields[last], &fields[output]);
         last = output;
     }
     let texture = device.create_texture(&sdf_texture_descriptor(grid));
@@ -695,8 +688,8 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
         .unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    runner.run(&device, &mut encoder, &step, &source, &roomy, 1.0);
-    runner.run(&device, &mut encoder, &step, &source, &cramped, 1.0);
+    runner.run(&device, &mut encoder, &step, &source, &roomy);
+    runner.run(&device, &mut encoder, &step, &source, &cramped);
     let counts = [&roomy, &cramped].map(|field| field.record_count(&device, &mut encoder));
     queue.submit([encoder.finish()]);
     let [wanted, counted] = counts.map(|count| {
@@ -723,4 +716,92 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
         };
         assert!(sound, "voxel {voxel} at {p}: {value}, expected {expected}");
     }
+}
+
+/// A step's own corners say how steep it is: a step twenty times as steep as a distance,
+/// making a small ball far from the input's surface, gets a brick where the ball is, which
+/// a step taken to be no steeper than a distance would judge too far from its corners.
+#[test]
+fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 64, 4).unwrap();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    // Off the middle of the cell about the sphere's centre, a quarter of the way in, so its
+    // corners are not all as far from the ball.
+    let centre_voxel = ((Vec3::ZERO - grid.voxel_center(UVec3::ZERO)) / grid.voxel_size)
+        .round()
+        .as_uvec3();
+    let voxel = centre_voxel / BRICK * BRICK + BRICK / 4;
+    let centre = grid.voxel_center(voxel);
+    let radius = 1.5 * grid.voxel_size;
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let script = Script::compile(
+        "override x: f32; override y: f32; override z: f32; override radius: f32;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return 20.0 * (length(p - vec3<f32>(x, y, z)) - radius);
+         }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let values = [
+        ("x", f64::from(centre.x)),
+        ("y", f64::from(centre.y)),
+        ("z", f64::from(centre.z)),
+        ("radius", f64::from(radius)),
+    ];
+    let step =
+        ScriptStep::new(&device, &runner, &script, &values).unwrap_or_else(|e| panic!("{e}"));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    runner.run(&device, &mut encoder, &step, &source, &output);
+    queue.submit([encoder.finish()]);
+    let field = read_sparse(&device, &queue, &output).unwrap();
+    let value = Field::sparse(&field).sample(centre);
+    let expected = -20.0 * radius;
+    assert!(
+        (value - expected).abs() <= expected.abs() / 100.0,
+        "at the ball's centre: {value}, expected {expected}"
+    );
+}
+
+/// A tally keeps each step's count as it is recorded: a step that needed many bricks
+/// still counts once a later step has written the same field over with fewer.
+#[test]
+fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
+    let (device, queue) = gpu();
+    let grid = grid();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let step = |source: &str| {
+        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        ScriptStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let slabs = step(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 4.0) - 0.5) / 4.0 - 0.01; }",
+    );
+    let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut tally = BrickTally::new(&device, 2);
+    runner.run(&device, &mut encoder, &slabs, &source, &output);
+    tally.record(&mut encoder, &output);
+    let many = output.record_count(&device, &mut encoder);
+    runner.run(&device, &mut encoder, &identity, &source, &output);
+    tally.record(&mut encoder, &output);
+    let few = output.record_count(&device, &mut encoder);
+    let most = tally.finish();
+    queue.submit([encoder.finish()]);
+    let [many, few, most] = [many, few, most].map(|count| {
+        count.start();
+        count.wait(&device).unwrap()
+    });
+    assert!(few < many, "{few} bricks after {many}");
+    assert_eq!(most, many);
 }

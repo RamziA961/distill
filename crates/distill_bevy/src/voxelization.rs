@@ -1,7 +1,8 @@
 //! Voxelizing: the grid each mesh is sampled on, and the voxelizer run in the render
 //! world into a 3D texture.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
+use distill_gpu::SparseSdf;
 
 mod gpu_voxelize;
 mod room;
@@ -40,8 +41,8 @@ impl Default for VoxelResolution {
 }
 
 /// The most memory a mesh's field may spend on bricks, the fine voxels near its surface, in
-/// bytes. A mesh whose bricks would pass it is voxelized again on coarser voxels, as far as
-/// it needs, and keeps a [`Coarsened`] saying so. Changing it affects meshes voxelized
+/// bytes. A mesh whose bricks, or whose steps' bricks, would pass it is voxelized again on
+/// coarser voxels, as far as it needs, and keeps a [`Coarsened`] saying so. Changing it affects meshes voxelized
 /// afterwards.
 ///
 /// The default, 256 MiB, about 180,000 bricks, is a start rather than measured: a pipeline
@@ -63,11 +64,35 @@ impl BrickBudget {
     }
 }
 
+/// The most bricks a field may take: as many as the [`BrickBudget`] and the GPU's largest
+/// pool hold, and at least one.
+#[derive(SystemParam)]
+pub(crate) struct BrickLimit<'w> {
+    budget: Res<'w, BrickBudget>,
+    device: Option<Res<'w, RenderDevice>>,
+}
+
+impl BrickLimit<'_> {
+    pub(crate) fn most(&self) -> u32 {
+        let gpu = self.device.as_ref().map_or(u32::MAX, |device| {
+            SparseSdf::most_bricks(device.wgpu_device())
+        });
+        self.budget.bricks().min(gpu).max(1)
+    }
+
+    /// The GPU's device, in the main world, if there is one.
+    pub(crate) fn device(&self) -> Option<&RenderDevice> {
+        self.device.as_deref()
+    }
+}
+
 /// Bytes a brick takes: its voxels, as half floats.
 pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 
-/// On an entity whose mesh took more bricks than the [`BrickBudget`] or the GPU allow at
-/// [`VoxelResolution`]: the resolution it is voxelized at instead, as it last needed.
+/// On an entity whose mesh, or the steps run on it, took more bricks than the
+/// [`BrickBudget`] or the GPU allow at [`VoxelResolution`]: the resolution it is voxelized
+/// at instead, as it last needed. It goes once its steps' bricks would fit at
+/// [`VoxelResolution`] again.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Coarsened {
     /// The resolution its mesh is voxelized at.
@@ -85,12 +110,18 @@ impl Coarsened {
         })
     }
 
-    /// The resolution at which `bricks`, taken at `resolution`, fit in `most`: bricks cover
-    /// the surface, so they go as the square of the resolution. A little under, so that
-    /// one coarsening is enough, and always coarser.
+    /// The resolution at which `bricks`, taken at `resolution`, fit in `most`, and always
+    /// coarser.
     pub fn refit(resolution: u32, bricks: u32, most: u32) -> u32 {
+        Self::finest(resolution, bricks, most).clamp(1, resolution.saturating_sub(1).max(1))
+    }
+
+    /// The finest resolution at which `bricks`, taken at `resolution`, fit in `most`:
+    /// bricks cover the surface, so they go as the square of the resolution. A little
+    /// under, so that one change is enough.
+    pub fn finest(resolution: u32, bricks: u32, most: u32) -> u32 {
         let scale = (f64::from(most) / f64::from(bricks.max(1))).sqrt() * 0.95;
-        ((f64::from(resolution) * scale) as u32).clamp(1, resolution.saturating_sub(1).max(1))
+        ((f64::from(resolution) * scale) as u32).max(1)
     }
 }
 

@@ -77,14 +77,6 @@ var<storage, read_write> output_count: atomic<u32>;
 @group(1) @binding(4)
 var output_pool: texture_storage_3d<r16float, write>;
 
-// How `step.wesl` chooses the cells that get bricks: the steepness the output is assumed
-// to have, at least 1.
-struct StepSettings {
-    steepness: f32,
-}
-
-@group(1) @binding(5)
-var<uniform> step_settings: StepSettings;
 
 /// The width of one voxel, in model units.
 fn voxel_size() -> f32 {

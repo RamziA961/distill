@@ -38,16 +38,17 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    BrickCount, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
+    BrickCount, BrickTally, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
     SteepnessProbe,
 };
 
 use super::{Pipeline, SdfPipeline};
 use crate::{
-    BrickBudget, Coarsened, GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts,
-    VoxelizationSystems, VoxelizedSdf,
+    Coarsened, GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts,
+    VoxelResolution, VoxelizationSystems, VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-    sdf::{GpuSteps, SdfData, SharedSteps, SparseFields, StepRecipe, sdf_image},
+    sdf::{GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe, sdf_image},
+    voxelization::BrickLimit,
 };
 
 /// Why a step, or the pipeline, could not run. A step that cannot run passes its input
@@ -267,8 +268,8 @@ struct StepOutputs {
     /// guess.
     capacity: Option<u32>,
     /// The most bricks any step of a run asked for, on its way back from the GPU, with the
-    /// run's capacity.
-    counting: Vec<(u32, BrickCount)>,
+    /// run's generation and capacity.
+    counting: Vec<(u64, u32, BrickCount)>,
 }
 
 impl StepOutputs {
@@ -310,10 +311,8 @@ struct PendingRun {
     source: Handle<Image>,
     /// Which run this is, as [`StepOutputs::generation`] counts them.
     generation: u64,
-    /// The bricks each step's output may hold.
+    /// The bricks each step's output holds, within the budget and what the GPU holds.
     capacity: u32,
-    /// How steep the steps' outputs are taken to be when choosing their bricks.
-    steepness: f32,
 }
 
 #[derive(Clone)]
@@ -343,13 +342,11 @@ struct RunDone {
     faces: Option<FaceProbe>,
     /// How steep each image the run wrote is, to read back once submitted, with the images.
     steepness: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
-    /// The most bricks any step's output asked for, to read back once submitted, if any
-    /// step ran.
-    count: Option<BrickCount>,
-    /// The voxelized mesh's sparse field, and what runs steps, to compute again the
-    /// outputs it did not keep.
-    source_field: Arc<SparseSdf>,
-    steps: Arc<GpuSteps>,
+    /// The most bricks any step's output asked for, none without steps, to read back once
+    /// submitted.
+    count: BrickCount,
+    /// How it computed its steps' outputs, to compute again those it did not keep.
+    replay: Replay,
 }
 
 struct RunJob {
@@ -362,7 +359,6 @@ struct RunJob {
     kept: Vec<(usize, AssetId<Image>)>,
     measure: Vec<AssetId<Image>>,
     capacity: u32,
-    steepness: f32,
 }
 
 /// The render world's check of a result's faces.
@@ -405,7 +401,6 @@ impl RenderJob for Run {
             kept: run.kept.clone(),
             measure: run.measure.clone(),
             capacity: run.capacity,
-            steepness: run.steepness,
         }
     }
 
@@ -426,26 +421,26 @@ impl RenderJob for Run {
         let source = texture(job.source)?;
         // Not before the voxelizer has given the mesh's field.
         let source_field = fields.0.get(&job.source)?.clone();
-        let capacity = job
-            .capacity
-            .min(SparseSdf::most_bricks(device.wgpu_device()));
+        let capacity = job.capacity;
         // Not before every field a pass writes has an image to stand for it.
         for pass in &job.passes {
             images.get(pass.output)?;
         }
         let mut errors = Vec::new();
-        let mut outputs: Vec<AssetId<Image>> = Vec::new();
+        let mut tally = BrickTally::new(device.wgpu_device(), job.passes.len() as u32);
         for pass in &job.passes {
             let input = fields.0.get(&pass.input)?.clone();
+            // Exactly as large as the run says, so a step computed again gives the bricks it
+            // did here.
             let output = fields
                 .0
                 .get(&pass.output)
-                .filter(|field| *field.grid() == job.grid && field.capacity() >= capacity);
+                .filter(|field| *field.grid() == job.grid && field.capacity() == capacity);
             let output = match output {
                 Some(output) => output.clone(),
                 None => {
                     let field = SparseSdf::new(device.wgpu_device(), &job.grid, capacity)
-                        .expect("no more bricks than the GPU holds");
+                        .expect("capacities are kept within what the GPU holds");
                     let field = Arc::new(field);
                     fields.0.insert(pass.output, field.clone());
                     field
@@ -458,13 +453,10 @@ impl RenderJob for Run {
                 &pass.values,
                 &input,
                 &output,
-                job.steepness,
+                Some(&mut tally),
             ) {
                 // Checked before it got here, so this is the GPU refusing the script.
                 errors.push((pass.step, error));
-            }
-            if !outputs.contains(&pass.output) {
-                outputs.push(pass.output);
             }
         }
         // The fields the preview draws and runs read back, written out dense. Without
@@ -484,9 +476,6 @@ impl RenderJob for Run {
                 None,
             );
         }
-        let written: Vec<&SparseSdf> = outputs.iter().map(|id| &*fields.0[id]).collect();
-        let count = (!written.is_empty())
-            .then(|| SparseSdf::record_most_count(device.wgpu_device(), encoder.get(), &written));
         let faces = face_check
             .as_ref()
             .filter(|_| job.check_faces)
@@ -520,9 +509,12 @@ impl RenderJob for Run {
             source,
             kept,
             errors,
-            count,
-            source_field,
-            steps,
+            count: tally.finish(),
+            replay: Replay {
+                source: source_field,
+                steps,
+                capacity,
+            },
         })
     }
 }
@@ -703,9 +695,7 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 preview_steepness: 1.0,
                 texture: None,
                 source_texture: None,
-                source_field: None,
-                steps: None,
-                capacity: 0,
+                replay: None,
                 recipe: Arc::new([]),
                 kept: Vec::new(),
             },
@@ -734,7 +724,7 @@ fn queue_runs(
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
-    budget: Res<BrickBudget>,
+    limit: BrickLimit,
     mut query: Query<RunState>,
 ) {
     for (entity, voxelized, mut status, mut outputs, pipeline, pending, room) in query.iter_mut() {
@@ -886,13 +876,10 @@ fn queue_runs(
             source: voxelized.image.clone(),
             generation,
             // At first, twice the voxelized mesh's: steps that add surface need more.
-            capacity: outputs.capacity.unwrap_or_else(|| {
-                voxelized
-                    .bricks
-                    .saturating_mul(2)
-                    .clamp(1, budget.bricks().max(1))
-            }),
-            steepness: outputs.steepness.values().copied().fold(1.0, f32::max),
+            capacity: outputs
+                .capacity
+                .unwrap_or_else(|| voxelized.bricks.saturating_mul(2))
+                .clamp(1, limit.most()),
         });
     }
 }
@@ -918,8 +905,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             faces,
             steepness,
             count,
-            source_field,
-            steps,
+            replay,
         },
     ) in done.take()
     {
@@ -955,13 +941,11 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         sdf.source_texture = Some(source);
         sdf.recipe = pending.recipe.clone();
         sdf.kept = kept;
-        sdf.source_field = Some(source_field);
-        sdf.steps = Some(steps);
-        sdf.capacity = pending.capacity;
-        if let Some(count) = count {
-            count.start();
-            outputs.counting.push((pending.capacity, count));
-        }
+        sdf.replay = Some(replay);
+        count.start();
+        outputs
+            .counting
+            .push((pending.generation, pending.capacity, count));
         for (step, error) in errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             if let Some(slot) = status.steps.get_mut(step) {
@@ -972,65 +956,143 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
     }
 }
 
-/// Reads back the most bricks each run's steps asked for. A run that needed more than its
-/// pools held runs again with room for them; a mesh whose steps need more than the brick
-/// budget allows is voxelized coarser, as one whose own bricks do is.
+/// What an entity's resolution should become once a run at `current` has needed `bricks`
+/// in its mesh and its steps, at most, given the resolution set and the most bricks a
+/// field may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    Keep,
+    /// Coarser, to fit.
+    Coarsen(u32),
+    /// Back to the resolution set, where they now fit.
+    Restore,
+}
+
+fn fit(current: u32, set: u32, bricks: u32, most: u32) -> Fit {
+    if bricks > most {
+        Fit::Coarsen(Coarsened::refit(current, bricks, most))
+    } else if current < set && Coarsened::finest(current, bricks, most) >= set {
+        Fit::Restore
+    } else {
+        Fit::Keep
+    }
+}
+
+/// On an entity voxelized back at the resolution set, the steps it was for: it is not
+/// restored again for the same steps, should the mesh, sampled finer, not fit after all.
+#[derive(Component)]
+struct Restored(Vec<StepKey>);
+
+/// What `read_counts` reads and writes of each entity.
+type Counted<'a> = (
+    Entity,
+    &'a mut StepOutputs,
+    &'a mut PipelineStatus,
+    &'a VoxelizedSdf,
+    Option<&'a Coarsened>,
+    Option<&'a Restored>,
+);
+
+/// Reads back the most bricks each run's steps asked for. The resolution follows what the
+/// latest run needs, its mesh's bricks and its steps': coarser when they pass the brick
+/// limit, and back to the resolution set when they fit there, once for the same steps. At
+/// the same resolution, a run that needed more than its pools held runs again with room.
 fn read_counts(
     mut commands: Commands,
-    device: Option<Res<RenderDevice>>,
-    budget: Res<BrickBudget>,
-    mut query: Query<(Entity, &mut StepOutputs, &mut PipelineStatus, &VoxelizedSdf)>,
+    limit: BrickLimit,
+    set: Res<VoxelResolution>,
+    mut query: Query<Counted>,
 ) {
-    let Some(device) = device else {
+    let Some(device) = limit.device() else {
         return;
     };
     let device = device.wgpu_device();
-    for (entity, mut outputs, mut status, voxelized) in query.iter_mut() {
-        let mut wanted = None;
+    let most = limit.most();
+    for (entity, mut outputs, mut status, voxelized, coarsened, restored) in query.iter_mut() {
+        let latest = outputs.generation;
+        let mut overflowed = None;
+        let mut needed = None;
         outputs
             .counting
-            .retain(|(capacity, count)| match count.poll(device) {
-                None => true,
-                Some(Ok(bricks)) => {
-                    if bricks > *capacity {
-                        wanted = wanted.max(Some(bricks));
+            .retain(|&(generation, capacity, ref count)| {
+                let Some(found) = count.poll(device) else {
+                    return true;
+                };
+                match found {
+                    Ok(bricks) => {
+                        if bricks > capacity {
+                            overflowed = overflowed.max(Some(bricks));
+                        }
+                        // An older run's steps are not the ones asked for now.
+                        if generation == latest {
+                            needed = Some(bricks);
+                        }
                     }
-                    false
-                }
-                Some(Err(error)) => {
-                    error!(
+                    Err(error) => error!(
                         "Cannot read back how many bricks entity {entity:?}'s steps took: {error}"
-                    );
-                    false
+                    ),
                 }
+                false
             });
-        let Some(bricks) = wanted else {
-            continue;
+        let current = voxelized.resolution();
+        let resolution = needed.map_or(Fit::Keep, |steps| {
+            fit(current, set.0, steps.max(voxelized.bricks), most)
+        });
+        let keys = status.requested.clone();
+        // Restored once for the same steps, and only from a resolution coarsened to fit.
+        let restorable = coarsened.is_some()
+            && keys.is_some()
+            && restored.is_none_or(|restored| Some(&restored.0) != keys.as_ref());
+        let resolution = match resolution {
+            Fit::Restore if !restorable => Fit::Keep,
+            fit => fit,
         };
-        let most = budget.bricks().min(SparseSdf::most_bricks(device)).max(1);
-        if bricks > most {
-            let resolution = Coarsened::refit(voxelized.resolution(), bricks, most);
-            warn!(
-                bricks,
-                most,
-                "Entity {entity:?}'s steps take {bricks} bricks at resolution {}, more than the \
-                 {most} allowed; voxelizing it at {resolution} instead.",
-                voxelized.resolution()
-            );
-            commands
-                .entity(entity)
-                .remove::<VoxelizedSdf>()
-                .insert(Coarsened {
-                    resolution,
+        // Voxelized again: not settled until its steps have run on the new grid, which
+        // `queue_runs` sees only once the mesh is voxelized.
+        if resolution != Fit::Keep {
+            settle(&mut status, false);
+        }
+        match resolution {
+            Fit::Coarsen(resolution) => {
+                let bricks = needed.unwrap_or_default().max(voxelized.bricks);
+                warn!(
                     bricks,
                     most,
-                });
-            continue;
+                    "Entity {entity:?}'s steps take {bricks} bricks at resolution {current}, \
+                     more than the {most} allowed; voxelizing it at {resolution} instead."
+                );
+                commands
+                    .entity(entity)
+                    .remove::<VoxelizedSdf>()
+                    .insert(Coarsened {
+                        resolution,
+                        bricks,
+                        most,
+                    });
+                continue;
+            }
+            Fit::Restore => {
+                info!(
+                    "Entity {entity:?}'s steps now fit at resolution {}; voxelizing it there \
+                     again.",
+                    set.0
+                );
+                commands
+                    .entity(entity)
+                    .remove::<(VoxelizedSdf, Coarsened)>()
+                    .insert(Restored(keys.expect("checked above")));
+                continue;
+            }
+            Fit::Keep => {}
         }
+        let Some(bricks) = overflowed else {
+            continue;
+        };
         // A little more than asked for, so a value dragged a little further fits too.
         let capacity = bricks.saturating_add(bricks / 4).min(most);
         info!(
-            "Entity {entity:?}'s steps took {bricks} bricks; running them again with room for {capacity}."
+            "Entity {entity:?}'s steps took {bricks} bricks; running them again with room for \
+             {capacity}."
         );
         outputs.capacity = Some(outputs.capacity.unwrap_or(0).max(capacity));
         // Asked for again, as if its steps had changed.
@@ -1103,6 +1165,19 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The resolution follows the bricks a run needs: coarser past the limit, back to the
+    /// one set once they fit there with room to spare, and otherwise kept, so a little
+    /// more or less does not voxelize the mesh again.
+    #[test]
+    fn the_resolution_follows_the_bricks_a_run_needs() {
+        assert_eq!(fit(512, 512, 400_000, 100_000), Fit::Coarsen(243));
+        assert_eq!(fit(512, 512, 90_000, 100_000), Fit::Keep);
+        // At 256, a quarter of the bricks they would take at 512.
+        assert_eq!(fit(256, 512, 20_000, 100_000), Fit::Restore);
+        assert_eq!(fit(256, 512, 24_000, 100_000), Fit::Keep);
+        assert_eq!(fit(256, 512, 90_000, 100_000), Fit::Keep);
+    }
 
     fn image(n: u128) -> AssetId<Image> {
         AssetId::Uuid {
