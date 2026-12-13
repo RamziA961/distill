@@ -347,6 +347,8 @@ struct RunDone {
     count: BrickCount,
     /// How it computed its steps' outputs, to compute again those it did not keep.
     replay: Replay,
+    /// The sparse field each image it read or wrote stands for.
+    fields: HashMap<AssetId<Image>, Arc<SparseSdf>>,
 }
 
 struct RunJob {
@@ -510,6 +512,10 @@ impl RenderJob for Run {
             kept,
             errors,
             count: tally.finish(),
+            fields: std::iter::once(job.source)
+                .chain(job.passes.iter().map(|pass| pass.output))
+                .filter_map(|id| Some((id, fields.0.get(&id)?.clone())))
+                .collect(),
             replay: Replay {
                 source: source_field,
                 steps,
@@ -696,6 +702,7 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 texture: None,
                 source_texture: None,
                 replay: None,
+                fields: HashMap::new(),
                 recipe: Arc::new([]),
                 kept: Vec::new(),
             },
@@ -906,6 +913,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             steepness,
             count,
             replay,
+            fields,
         },
     ) in done.take()
     {
@@ -942,6 +950,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         sdf.recipe = pending.recipe.clone();
         sdf.kept = kept;
         sdf.replay = Some(replay);
+        sdf.fields = fields;
         count.start();
         outputs
             .counting

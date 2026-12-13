@@ -129,6 +129,8 @@ pub struct SparseSdf {
     /// The workgroups of an indirect dispatch over the bricks in the pool.
     dispatch: wgpu::Buffer,
     pool: Pool,
+    /// Samples the pool linearly, within one brick at a time.
+    sampler: wgpu::Sampler,
 }
 
 impl std::fmt::Debug for SparseSdf {
@@ -188,6 +190,12 @@ impl SparseSdf {
                 mapped_at_creation: false,
             }),
             pool: Pool::new(device, capacity)?,
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("distill brick sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
         })
     }
 
@@ -300,12 +308,21 @@ impl SparseSdf {
         &self.grid_uniform
     }
 
-    pub(crate) fn coarse(&self) -> &wgpu::Buffer {
+    /// The field at the cells' corners, which `sparse_field.wesl` binds as `field_coarse`.
+    /// This and [`Self::table`], [`Self::pool_view`] and [`Self::sampler`] are for a host
+    /// binding the field in a group of its own, under a `sparse_field` module of its own.
+    pub fn coarse(&self) -> &wgpu::Buffer {
         &self.coarse
     }
 
-    pub(crate) fn table(&self) -> &wgpu::Buffer {
+    /// Each cell's brick: `field_table`.
+    pub fn table(&self) -> &wgpu::Buffer {
         &self.table
+    }
+
+    /// Samples the pool: `field_sampler`.
+    pub fn sampler(&self) -> &wgpu::Sampler {
+        &self.sampler
     }
 
     pub(crate) fn brick_cells(&self) -> &wgpu::Buffer {
@@ -324,7 +341,8 @@ impl SparseSdf {
         &self.pool.texture
     }
 
-    pub(crate) fn pool_view(&self) -> &wgpu::TextureView {
+    /// The pool of bricks: `field_pool`.
+    pub fn pool_view(&self) -> &wgpu::TextureView {
         &self.pool.view
     }
 
@@ -362,10 +380,14 @@ impl SparseSdf {
                 entry(
                     3,
                     wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
                     },
+                ),
+                entry(
+                    4,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
             ],
         })
@@ -397,6 +419,10 @@ impl SparseSdf {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&self.pool.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
         })
@@ -591,7 +617,7 @@ mod tests {
         // Imported, the field's bindings are renamed: check them in their own module.
         let sparse = shaders::LIBRARY
             .into_iter()
-            .find(|file| file.name == "sparse")
+            .find(|file| file.name == "sparse_field")
             .unwrap();
         let module = shaders::compile(sparse).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(

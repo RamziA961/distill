@@ -1,7 +1,8 @@
 // Writes a sparse field out as a dense 3D texture, a part of its layers along z at a time.
 
 import package::common_types::sdf_to_texel;
-import package::sparse::{grid, field_at};
+import package::sparse::field_at;
+import package::sparse_field::grid;
 
 // The layers along z this dispatch writes.
 struct Layers {

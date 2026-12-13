@@ -10,44 +10,72 @@ use bevy::{
 
 use distill_core::SdfGrid;
 
+use super::field_binding::{FieldBinding, field_material};
 use crate::gpu_types::GpuSdfGrid;
 
 /// Draws an SDF by sphere tracing it inside the cuboid the material is put on.
-#[derive(Asset, Clone, Debug, AsBindGroup, TypePath)]
+#[derive(Asset, Clone, Debug, TypePath)]
 pub struct RaymarchMaterialExtension {
-    /// The field's values, one per voxel.
-    #[texture(100, dimension = "3d")]
-    #[sampler(101)]
-    pub sdf_texture: Handle<Image>,
+    /// The sparse field it draws, bound as `distill::sparse_field`.
+    pub field: FieldBinding,
 
-    /// Where the texture sits in the entity's local space.
-    #[uniform(102)]
+    /// Where the field sits in the entity's local space.
     pub grid: GpuSdfGrid,
 
-    #[uniform(103)]
     pub local_from_world: Mat4,
 
-    #[uniform(104)]
     pub world_from_local: Mat4,
 
     /// What the raymarcher draws: a [`PreviewView`] as the shader numbers it.
-    #[uniform(105)]
     pub view: u32,
 
     /// The section plane, from [`SectionView`].
-    #[uniform(106)]
     pub section: GpuSection,
 
     /// The thickness under which the thin-wall view marks a wall, from [`ThinWalls`], in
     /// the grid's units.
-    #[uniform(107)]
     pub thin_wall: f32,
 
     /// How much steeper than a distance the field is, from [`crate::SdfData`], as
     /// [`march_steepness`] keeps it: the marches divide each step by it.
-    #[uniform(108)]
     pub steepness: f32,
 }
+
+/// The raymarcher's bindings other than its field's.
+#[derive(AsBindGroup)]
+#[doc(hidden)]
+pub struct RaymarchValues {
+    #[uniform(102)]
+    grid: GpuSdfGrid,
+    #[uniform(103)]
+    local_from_world: Mat4,
+    #[uniform(104)]
+    world_from_local: Mat4,
+    #[uniform(105)]
+    view: u32,
+    #[uniform(106)]
+    section: GpuSection,
+    #[uniform(107)]
+    thin_wall: f32,
+    #[uniform(108)]
+    steepness: f32,
+}
+
+impl RaymarchMaterialExtension {
+    fn values(&self) -> RaymarchValues {
+        RaymarchValues {
+            grid: self.grid,
+            local_from_world: self.local_from_world,
+            world_from_local: self.world_from_local,
+            view: self.view,
+            section: self.section,
+            thin_wall: self.thin_wall,
+            steepness: self.steepness,
+        }
+    }
+}
+
+field_material!(RaymarchMaterialExtension, values: RaymarchValues);
 
 /// The most the marches slow down for a steep field. A field steeper than this, such as one
 /// a script cut with a jump, is still marched this carefully, with the shortest step

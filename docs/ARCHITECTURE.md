@@ -279,10 +279,18 @@ pipeline. The library is in `crates/distill_gpu/src/shaders/`, its references ma
 ### Preview
 
 The preview raymarches `SdfData::preview`, the result or a chosen step's output, straight
-from its texture on the GPU; nothing is meshed to draw it.
+from its sparse field on the GPU; nothing is meshed to draw it.
 
 - **Where**: the preview draws on a proxy cuboid over the grid, a child of the model's
   entity, so it moves with it, stays put when the grid changes and is despawned with it.
+- **Reading the field**: the raymarch and section-plane materials bind the field's coarse
+  grid, table, pool and sampler themselves (`preview/field_binding.rs`), as Bevy's derive
+  binds only images and values; the run hands the main world each field it wrote, and
+  `SdfData` keeps them by the image each stands for. distill_gpu's `sparse.wesl` reads
+  them as it does in its own passes: it takes its bindings from `distill::sparse_field`,
+  which the app registers its own version of, binding the same names in the material's
+  group. `field_sample` looks up a point's cell and takes one linear sample in its brick;
+  every span between two voxels lies in one brick, as bricks share their far faces.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, dividing each
   step by the field's steepness, refines a hit to the field's zero crossing, takes normals
   as the exact gradient of a tricubic B-spline of the field, writes the surface's depth

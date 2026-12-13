@@ -4,10 +4,10 @@
 // each SIDE³ values: its own voxels and the next cell's first layer. A table gives each
 // cell its brick's slot in the pool, or EMPTY. Values are in voxels.
 //
-// The helpers take the grid's resolution; `field_at` reads the field bound below, which
-// a shader binds by importing it.
+// The helpers take the grid's resolution; `field_at` and `field_sample` read the field
+// `sparse_field.wesl` binds, which a shader binds by importing them.
 
-import package::common_types::SdfGrid;
+import package::sparse_field::{field_coarse, field_pool, field_sampler, field_table, grid};
 
 // Same as distill_core::BRICK.
 const BRICK: u32 = 8u;
@@ -49,20 +49,6 @@ fn atlas_origin(slot: u32, atlas: vec2<u32>) -> vec3<u32> {
         * SIDE;
 }
 
-@group(0) @binding(0)
-var<uniform> grid: SdfGrid;
-
-// The field at the cells' corners, in voxels.
-@group(0) @binding(1)
-var<storage, read> field_coarse: array<f32>;
-
-// Each cell's brick, or EMPTY.
-@group(0) @binding(2)
-var<storage, read> field_table: array<u32>;
-
-@group(0) @binding(3)
-var field_pool: texture_3d<f32>;
-
 // The value at `local` in `cell`'s brick, in voxels, if it has one, saying whether in
 // `found`.
 fn field_in_brick(cell: vec3<u32>, local: vec3<u32>, found: ptr<function, bool>) -> f32 {
@@ -75,16 +61,28 @@ fn field_in_brick(cell: vec3<u32>, local: vec3<u32>, found: ptr<function, bool>)
     return textureLoad(field_pool, atlas_origin(slot, atlas) + local, 0).x;
 }
 
-// The corners of `cell`, which has no brick, interpolated at voxel `id`, in voxels, then
-// held by each face of the cell a neighbour's brick holds: the field changes no faster
-// than a distance, so it is within the distance to the face of the value there, straight
-// across. Mirrors SparseField::far.
-fn field_far(id: vec3<u32>, cell: vec3<u32>) -> f32 {
+// The value at `local`, in voxels from the start of the brick in `slot`, between its
+// voxels: read exactly at a voxel, and linearly between, from the brick's voxels alone.
+fn brick_value(slot: u32, local: vec3<f32>) -> f32 {
+    let size = textureDimensions(field_pool);
+    let origin = atlas_origin(slot, size.xy / SIDE);
+    if (all(fract(local) == vec3<f32>(0.0))) {
+        return textureLoad(field_pool, origin + vec3<u32>(local), 0).x;
+    }
+    let texel = vec3<f32>(origin) + local + 0.5;
+    return textureSampleLevel(field_pool, field_sampler, texel / vec3<f32>(size), 0.0).x;
+}
+
+// The corners of `cell`, which has no brick, interpolated at `at`, in voxels from the first
+// voxel's centre, then held by each face of the cell a neighbour's brick holds: the field
+// changes no faster than a distance, so it is within the distance to the face of the
+// value there, straight across. At a voxel, mirrors SparseField::far.
+fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
     let n = cells_of(grid.resolution);
     let low = corner_voxel_of(cell, grid.resolution);
     let high = corner_voxel_of(cell + 1u, grid.resolution);
     let span = vec3<f32>(max(high - low, vec3<u32>(1u)));
-    let t = clamp(vec3<f32>(id - low) / span, vec3<f32>(0.0), vec3<f32>(1.0));
+    let t = clamp((at - vec3<f32>(low)) / span, vec3<f32>(0.0), vec3<f32>(1.0));
     var value = 0.0;
     for (var corner = 0u; corner < 8u; corner++) {
         let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
@@ -108,17 +106,18 @@ fn field_far(id: vec3<u32>, cell: vec3<u32>) -> f32 {
                 }
                 next[axis] -= 1u;
             }
-            var face = id;
-            face[axis] = (cell[axis] + side) * BRICK;
-            if (face[axis] > last[axis]) {
+            let plane = (cell[axis] + side) * BRICK;
+            if (plane > last[axis]) {
                 continue;
             }
-            var found = false;
-            let held = field_in_brick(next, face - next * BRICK, &found);
-            if (!found) {
+            let slot = field_table[cell_index_of(next, n)];
+            if (slot == EMPTY) {
                 continue;
             }
-            let across = f32(max(face[axis], id[axis]) - min(face[axis], id[axis]));
+            var face = at;
+            face[axis] = f32(plane);
+            let held = brick_value(slot, face - vec3<f32>(next * BRICK));
+            let across = abs(face[axis] - at[axis]);
             least = max(least, held - across);
             most = min(most, held + across);
         }
@@ -144,5 +143,22 @@ fn field_at(id: vec3<u32>) -> f32 {
             return value;
         }
     }
-    return field_far(id, cell);
+    return field_far(vec3<f32>(id), cell);
+}
+
+// The field at `at`, in voxels from the first voxel's centre, linearly between voxels as
+// a dense texture's sampler gives it, in voxels; clamped to the grid. The voxels about it
+// lie in one brick, which bricks sharing their far faces makes so, or in a cell with none,
+// whose corners give it.
+fn field_sample(at: vec3<f32>) -> f32 {
+    let resolution = grid.resolution;
+    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
+    // The first voxel of the span about it, one short of the last so the span fits.
+    let low = min(vec3<u32>(floor(clamped)), max(resolution, vec3<u32>(2u)) - 2u);
+    let cell = low / BRICK;
+    let slot = field_table[cell_index_of(cell, cells_of(resolution))];
+    if (slot == EMPTY) {
+        return field_far(clamped, cell);
+    }
+    return brick_value(slot, clamped - vec3<f32>(cell * BRICK));
 }

@@ -13,6 +13,8 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
+
+use crate::preview::FieldBinding;
 use distill_gpu::{
     BrickTally, Densifier, PendingRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
     StepRunner,
@@ -127,6 +129,9 @@ pub struct SdfData {
     /// How the last run computed its steps' outputs, to compute again one it did not keep.
     /// Set with `texture`.
     pub(crate) replay: Option<Replay>,
+    /// The sparse field each image of the last run stands for: the voxelized mesh's and
+    /// each field its steps wrote. The preview draws them.
+    pub(crate) fields: std::collections::HashMap<AssetId<Image>, Arc<SparseSdf>>,
     /// What each step of the last run computes, by step, to compute a step's output again
     /// when it is not kept.
     pub(crate) recipe: Arc<[StepRecipe]>,
@@ -147,6 +152,11 @@ pub enum FieldAt {
 }
 
 impl SdfData {
+    /// The sparse field `preview` stands for, if a run has made it.
+    pub(crate) fn preview_field(&self) -> FieldBinding {
+        FieldBinding(self.fields.get(&self.preview.id()).cloned())
+    }
+
     pub fn is_computed(&self) -> bool {
         self.texture.is_some()
     }

@@ -3,8 +3,9 @@
 // `arguments` sizes the dispatch that runs it in those bricks. See `script.wesl`.
 
 import package::sparse::{
-    BRICK, EMPTY, cell_index_of, cells_of, corner_index_of, corner_voxel_of, field_table, grid,
+    BRICK, EMPTY, cell_index_of, cells_of, corner_index_of, corner_voxel_of,
 };
+import package::sparse_field::{field_table, grid};
 import package::script::{
     output_brick_cells, output_coarse, output_count, output_table, pool_capacity,
 };

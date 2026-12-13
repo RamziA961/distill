@@ -56,8 +56,8 @@
 import package::common_types::sdf_to_texel;
 import package::sparse::{
     BRICK, SIDE, atlas_origin, cell_at, cells_of, corner_index_of, corner_voxel_of, field_at,
-    grid,
 };
+import package::sparse_field::grid;
 
 // The step's output, a sparse field as `sparse.wesl` describes: its corners, then which
 // cells get bricks, by `step.wesl`, then the bricks.

@@ -62,7 +62,7 @@ pub(super) fn spawn_raymarch_render_targets(
                     ..Default::default()
                 },
                 extension: RaymarchMaterialExtension {
-                    sdf_texture: sdf.preview.clone(),
+                    field: sdf.preview_field(),
                     grid: GpuSdfGrid::from(sdf.grid),
                     local_from_world: world_from_local.inverse(),
                     world_from_local,
@@ -119,12 +119,11 @@ pub(super) fn update_raymarch_textures(
         let grid = GpuSdfGrid::from(sdf.grid);
         let moved = material.extension.grid != grid;
         let steepness = march_steepness(sdf.preview_steepness);
-        if (material.extension.sdf_texture != sdf.preview
-            || moved
-            || material.extension.steepness != steepness)
+        let field = sdf.preview_field();
+        if (material.extension.field != field || moved || material.extension.steepness != steepness)
             && let Some(mut material) = materials.get_mut(material_handle)
         {
-            material.extension.sdf_texture = sdf.preview.clone();
+            material.extension.field = field;
             material.extension.grid = grid;
             material.extension.steepness = steepness;
         }
