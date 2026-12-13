@@ -1,5 +1,7 @@
 //! The SDF an entity ends up with, which the preview, export and snapshots read.
 
+use std::sync::Arc;
+
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -10,7 +12,11 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{PendingRead, ReadbackError};
+use distill_gpu::{PendingRead, ReadbackError, Script, ScriptStep};
+
+/// What a step of a pipeline computes, so its output can be computed again when it is not
+/// kept: its script and values, or `None` for a step that passes its input through.
+pub(crate) type StepRecipe = Option<(Arc<Script>, Vec<(String, f64)>)>;
 
 /// An entity's SDF: the grid it covers, in the mesh's space, and the image holding it. It is
 /// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
@@ -35,9 +41,12 @@ pub struct SdfData {
     pub(crate) texture: Option<Texture>,
     /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.
     pub(crate) source_texture: Option<Texture>,
-    /// The texture holding each step's result, by step, as the last run left them; a step
-    /// that does not run holds its input's.
-    pub(crate) step_textures: Vec<Texture>,
+    /// What each step of the last run computes, by step, to compute a step's output again
+    /// when it is not kept.
+    pub(crate) recipe: Arc<[StepRecipe]>,
+    /// The outputs of steps the last run kept, by the step that wrote them: the result's and
+    /// the previewed step's. Others are computed again from the voxelized mesh when read.
+    pub(crate) kept: Vec<(usize, Texture)>,
 }
 
 /// Which of a pipeline's fields: the voxelized mesh it starts from, a step's result, or the
@@ -58,7 +67,7 @@ impl SdfData {
 
     /// How many steps' results there are to read back.
     pub fn steps(&self) -> usize {
-        self.step_textures.len()
+        self.recipe.len()
     }
 
     /// Copies the SDF back to the CPU, blocking until the GPU is done. `None` until the
@@ -71,8 +80,9 @@ impl SdfData {
         self.read_back_at(FieldAt::Result, device, queue)
     }
 
-    /// Copies the field `at` back to the CPU, blocking until the GPU is done. `None` until
-    /// the SDF is computed, or for a step there is not.
+    /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's output
+    /// that is not kept is computed again first, which builds each step's pipeline. `None` until the SDF is computed, or for a
+    /// step there is not.
     pub fn read_back_at(
         &self,
         at: FieldAt,
@@ -82,13 +92,15 @@ impl SdfData {
         Some(distill_gpu::read_sdf(
             device.wgpu_device(),
             queue,
-            self.texture_at(at)?,
+            &*self.texture_at(at, device, queue)?,
             &self.grid,
         ))
     }
 
     /// Starts copying the field `at` back to the CPU, without waiting for the GPU: see
-    /// [`PendingRead`]. `None` until the SDF is computed, or for a step there is not.
+    /// [`PendingRead`]. A step's output that is not kept is computed again first, which
+    /// builds each step's pipeline on the calling thread. `None`
+    /// until the SDF is computed, or for a step there is not.
     pub fn start_read_back_at(
         &self,
         at: FieldAt,
@@ -98,17 +110,69 @@ impl SdfData {
         Some(distill_gpu::start_read_sdf(
             device.wgpu_device(),
             queue,
-            self.texture_at(at)?,
+            &*self.texture_at(at, device, queue)?,
             &self.grid,
         ))
     }
 
-    fn texture_at(&self, at: FieldAt) -> Option<&Texture> {
-        match at {
-            FieldAt::Source => self.source_texture.as_ref(),
-            FieldAt::Step(step) => self.step_textures.get(step),
-            FieldAt::Result => self.texture.as_ref(),
+    /// The texture holding the field `at`, computed again from the voxelized mesh if it is a
+    /// step's that is not kept.
+    fn texture_at(
+        &self,
+        at: FieldAt,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<Texture> {
+        self.texture.as_ref()?;
+        let step = match at {
+            FieldAt::Source => return self.source_texture.clone(),
+            FieldAt::Result => return self.texture.clone(),
+            FieldAt::Step(step) => step,
+        };
+        if step >= self.recipe.len() {
+            return None;
         }
+        // The last step up to it that runs wrote its output; without one, it is the mesh.
+        let Some(last) = (0..=step).rev().find(|&s| self.recipe[s].is_some()) else {
+            return self.source_texture.clone();
+        };
+        if let Some((_, texture)) = self.kept.iter().find(|(s, _)| *s == last) {
+            return Some(texture.clone());
+        }
+        // From the voxelized mesh, never from a kept output: a run asked for since the last
+        // one heard of may be writing those over with its own steps' outputs.
+        let mut input = self.source_texture.clone()?;
+        let mut descriptor = distill_gpu::sdf_texture_descriptor(&self.grid);
+        descriptor.usage |= TextureUsages::COPY_DST;
+        let spare = [
+            device.create_texture(&descriptor),
+            device.create_texture(&descriptor),
+        ];
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let running = self.recipe[..=last].iter().flatten();
+        for (index, (script, values)) in running.enumerate() {
+            // Each writes the spare the one before did not.
+            let output = spare[index % 2].clone();
+            let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+            match ScriptStep::new(device.wgpu_device(), script, &values) {
+                Ok(run) => run.run(
+                    device.wgpu_device(),
+                    &mut encoder,
+                    &self.grid,
+                    &input.create_view(&Default::default()),
+                    &output.create_view(&Default::default()),
+                ),
+                // As the run that computed it passed its input through.
+                Err(_) => encoder.copy_texture_to_texture(
+                    input.as_image_copy(),
+                    output.as_image_copy(),
+                    input.size(),
+                ),
+            }
+            input = output;
+        }
+        queue.submit([encoder.finish()]);
+        Some(input)
     }
 }
 

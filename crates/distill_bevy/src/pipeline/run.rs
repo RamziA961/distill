@@ -1,11 +1,15 @@
 //! Runs each entity's pipeline in the render world, from its voxelized mesh to its SDF.
 //!
-//! Every step that runs writes its own image and keeps it, so a change reruns from the
-//! first step it touches: a step's key covers what it computes, and a step reruns when its
-//! key or any key before it changes. A step switched off, or one that cannot run, passes
-//! its input through without a pass of its own. The mesh is voxelized again only when its
-//! grid changes, as the room its steps need does; every step then runs again. After each
-//! run, a check of the result's faces says whether the result reaches the grid's edge.
+//! Every run computes every step from the voxelized mesh: steps are cheap beside
+//! voxelizing, and a run that starts from nothing it did not make cannot be thrown off by
+//! another, dropped or still on its way. A run keeps only the result, and the output the
+//! preview shows when that is another step's: its steps write the result and one scratch
+//! image in turn, so a pipeline holds two or three fields however many steps it has. Other
+//! steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
+//! switched off, or one that cannot run, passes its input through without a pass of its
+//! own. The mesh is voxelized again only when its grid changes, as the room its steps need
+//! does. After each run, a check of the result's faces says whether the result reaches the
+//! grid's edge.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -36,7 +40,7 @@ use crate::{
     GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems,
     VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-    sdf::{SdfData, sdf_image},
+    sdf::{SdfData, StepRecipe, sdf_image},
 };
 
 /// Why a step, or the pipeline, could not run. A step that cannot run passes its input
@@ -63,8 +67,6 @@ pub struct PipelineStatus {
     error: Option<StepError>,
     /// Why each step could not run, by step.
     steps: Vec<Option<StepError>>,
-    /// The step the last run started from.
-    last_run_from: Option<usize>,
     /// Whether the SDF is what the pipeline now asks for; see [`Self::is_settled`].
     settled: bool,
 }
@@ -81,12 +83,6 @@ impl PipelineStatus {
     /// keeps running its last version that did.
     pub fn step_error(&self, step: usize) -> Option<&StepError> {
         self.steps.get(step)?.as_ref()
-    }
-
-    /// The step the last run started from: steps before it kept their outputs. `None`
-    /// before the first run.
-    pub fn last_run_from(&self) -> Option<usize> {
-        self.last_run_from
     }
 
     /// Whether the SDF is what the pipeline now asks for: the mesh is voxelized, every
@@ -164,16 +160,88 @@ enum StepPlan {
     },
 }
 
-/// The images each step wrote: its own for a step that runs, its input for one that
-/// passes it through. Kept so later runs can start partway.
+/// An image a run reads or writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    /// The voxelized mesh, which every run starts from.
+    Mesh,
+    /// The pipeline's result, which the last step that runs writes.
+    Result,
+    /// What steps between write, in turn with the result.
+    Scratch,
+    /// The output of the step the preview shows, when that is not the result.
+    Preview,
+}
+
+/// What the preview shows: the result, the voxelized mesh before any step that runs, or
+/// the output of step `0`, which runs, kept in a field of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Result,
+    Mesh,
+    Step(usize),
+}
+
+/// What the preview shows of `preview`, the step it asks for, given which steps run: the
+/// output of the last step up to it that runs.
+fn shown(running: &[bool], preview: Option<usize>) -> Shown {
+    let Some(preview) = preview.filter(|&step| step < running.len()) else {
+        return Shown::Result;
+    };
+    let last = |end: usize| (0..end).rev().find(|&step| running[step]);
+    match last(preview + 1) {
+        None => Shown::Mesh,
+        Some(step) if Some(step) == last(running.len()) => Shown::Result,
+        Some(step) => Shown::Step(step),
+    }
+}
+
+/// Each step that runs, in order, with the field it reads and the field it writes: from
+/// the voxelized mesh, `preview`'s output into [`Field::Preview`], the last into
+/// [`Field::Result`], and the steps between into the result and [`Field::Scratch`] in
+/// turn, so that none writes the field it reads.
+fn plan(running: &[bool], preview: Option<usize>) -> Vec<(usize, Field, Field)> {
+    let steps: Vec<usize> = (0..running.len()).filter(|&step| running[step]).collect();
+    // From the last back: each writes what the one after does not read from it.
+    let mut outputs = vec![Field::Result; steps.len()];
+    for index in (0..steps.len().saturating_sub(1)).rev() {
+        outputs[index] = if Some(steps[index]) == preview {
+            Field::Preview
+        } else if outputs[index + 1] == Field::Result {
+            Field::Scratch
+        } else {
+            Field::Result
+        };
+    }
+    let inputs = std::iter::once(Field::Mesh).chain(outputs.iter().copied());
+    steps
+        .into_iter()
+        .zip(inputs)
+        .zip(outputs.iter().copied())
+        .map(|((step, input), output)| (step, input, output))
+        .collect()
+}
+
+/// The fields an entity's runs write, and how steep they are.
 #[derive(Component, Default)]
 struct StepOutputs {
-    /// The grid the images are for; a new grid needs new images.
+    /// The grid the fields are for; a new grid needs new fields.
     grid: Option<SdfGrid>,
-    /// Each running step's own image, by step; created when the step first runs.
-    own: Vec<Option<Handle<Image>>>,
-    /// The image holding each step's result after the last completed run, by step.
-    results: Vec<Handle<Image>>,
+    result: Option<Handle<Image>>,
+    scratch: Option<Handle<Image>>,
+    /// The field holding the output the preview shows, with its step: a new one for each
+    /// step shown, so a field never holds two steps' outputs.
+    preview: Option<(usize, Handle<Image>)>,
+    /// Which steps run, as last asked for.
+    running: Vec<bool>,
+    /// The step whose output the last run asked for kept for the preview.
+    requested_preview: Option<usize>,
+    /// The step whose output the preview field holds after the last run heard of, and
+    /// the field.
+    previewed: Option<(usize, Handle<Image>)>,
+    /// The voxelized mesh the last run heard of started from, on the SDF's grid: the mesh
+    /// being voxelized again may be half written, or on another grid.
+    mesh: Option<Handle<Image>>,
     /// How steep each image a step wrote is, as last measured, which the status reports.
     /// The voxelized mesh is a true distance, so it is not measured.
     steepness: HashMap<AssetId<Image>, f32>,
@@ -208,19 +276,23 @@ impl StepOutputs {
     }
 }
 
-/// A pass the main world wants run, until the render world reports back.
+/// A run the main world wants, until the render world reports back.
 #[derive(Component, Clone)]
 struct PendingRun {
-    keys: Vec<StepKey>,
-    from: usize,
     grid: SdfGrid,
     /// Whether to check the result's faces: only for an entity whose grid makes room.
     check_faces: bool,
     passes: Vec<Pass>,
-    /// The image holding each step's result once this run is done, by step.
-    results: Vec<Handle<Image>>,
+    /// What each step computes.
+    recipe: Arc<[StepRecipe]>,
     /// The pipeline's result: the last step's, or the voxelized mesh without steps.
     result: Handle<Image>,
+    /// The step whose output it keeps for the preview, and the field.
+    preview: Option<(usize, Handle<Image>)>,
+    /// The fields it keeps, by the step whose output each holds, for reading back.
+    kept: Vec<(usize, AssetId<Image>)>,
+    /// The fields it keeps, to measure how steep they are.
+    measure: Vec<AssetId<Image>>,
     /// The voxelized mesh the pipeline starts from.
     source: Handle<Image>,
     /// Which run this is, as [`StepOutputs::generation`] counts them.
@@ -232,8 +304,8 @@ struct Pass {
     step: usize,
     script: Arc<Script>,
     values: Vec<(String, f64)>,
-    source: AssetId<Image>,
-    target: AssetId<Image>,
+    input: AssetId<Image>,
+    output: AssetId<Image>,
 }
 
 /// Running an entity's [`PendingRun`]: its passes, in order, into one encoder.
@@ -241,13 +313,13 @@ struct Run;
 
 /// What the main world hears once a run is submitted.
 struct RunDone {
-    keys: Vec<StepKey>,
-    /// The voxelized mesh the run started from, which tells runs on another grid apart.
-    started_from: AssetId<Image>,
+    /// Which run it was, as [`StepOutputs::generation`] counts them.
+    generation: u64,
     texture: Texture,
-    /// The voxelized mesh's texture, and each step's result's, by step.
+    /// The voxelized mesh's texture.
     source: Texture,
-    steps: Vec<Texture>,
+    /// The fields it kept, by the step whose output each holds.
+    kept: Vec<(usize, Texture)>,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
     /// The check of the result's faces, if one was asked for, to read back once submitted.
@@ -257,13 +329,14 @@ struct RunDone {
 }
 
 struct RunJob {
-    keys: Vec<StepKey>,
+    generation: u64,
     passes: Vec<Pass>,
     grid: SdfGrid,
     check_faces: bool,
     result: AssetId<Image>,
     source: AssetId<Image>,
-    results: Vec<AssetId<Image>>,
+    kept: Vec<(usize, AssetId<Image>)>,
+    measure: Vec<AssetId<Image>>,
 }
 
 /// The render world's check of a result's faces.
@@ -277,9 +350,8 @@ struct GpuSteepnessCheck(SteepnessCheck);
 impl RenderJob for Run {
     type Request = Read<PendingRun>;
     type Filter = ();
-    /// A run asked for later replaces one not yet extracted: other steps, or the same
-    /// steps on a new grid, which starts from a new voxelized mesh.
-    type Key = (Vec<StepKey>, AssetId<Image>);
+    /// A run asked for later replaces one not yet extracted.
+    type Key = u64;
     type Job = RunJob;
     type Done = RunDone;
     type Param = (
@@ -290,19 +362,20 @@ impl RenderJob for Run {
 
     const LABEL: &'static str = "distill pipeline";
 
-    fn key(run: &&PendingRun) -> (Vec<StepKey>, AssetId<Image>) {
-        (run.keys.clone(), run.source.id())
+    fn key(run: &&PendingRun) -> u64 {
+        run.generation
     }
 
     fn job(run: &PendingRun) -> RunJob {
         RunJob {
-            keys: run.keys.clone(),
+            generation: run.generation,
             passes: run.passes.clone(),
             grid: run.grid,
             check_faces: run.check_faces,
             result: run.result.id(),
             source: run.source.id(),
-            results: run.results.iter().map(Handle::id).collect(),
+            kept: run.kept.clone(),
+            measure: run.measure.clone(),
         }
     }
 
@@ -312,36 +385,37 @@ impl RenderJob for Run {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
+        let texture = |id: AssetId<Image>| Some(images.get(id)?.texture.clone());
+        let kept = job
+            .kept
+            .iter()
+            .map(|(step, id)| Some((*step, texture(*id)?)))
+            .collect::<Option<Vec<_>>>()?;
+        let result = images.get(job.result)?;
+        let source = texture(job.source)?;
         let pass_images: Vec<_> = job
             .passes
             .iter()
-            .map(|pass| Some((images.get(pass.source)?, images.get(pass.target)?)))
-            .collect::<Option<_>>()?;
-        let result = images.get(job.result)?;
-        let source = images.get(job.source)?.texture.clone();
-        let steps = job
-            .results
-            .iter()
-            .map(|id| Some(images.get(*id)?.texture.clone()))
+            .map(|pass| Some((images.get(pass.input)?, images.get(pass.output)?)))
             .collect::<Option<_>>()?;
         let mut errors = Vec::new();
-        for (pass, (source, target)) in job.passes.iter().zip(pass_images) {
+        for (pass, (input, output)) in job.passes.iter().zip(pass_images) {
             let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
             match ScriptStep::new(device.wgpu_device(), &pass.script, &values) {
                 Ok(step) => step.run(
                     device.wgpu_device(),
                     encoder.get(),
                     &job.grid,
-                    &source.texture_view,
-                    &target.texture_view,
+                    &input.texture_view,
+                    &output.texture_view,
                 ),
                 Err(error) => {
                     // Checked before it got here, so this is the GPU refusing the script.
                     // Pass the input through, as a step that cannot run does.
                     encoder.get().copy_texture_to_texture(
-                        source.texture.as_image_copy(),
-                        target.texture.as_image_copy(),
-                        source.texture.size(),
+                        input.texture.as_image_copy(),
+                        output.texture.as_image_copy(),
+                        input.texture.size(),
                     );
                     errors.push((pass.step, error));
                 }
@@ -358,9 +432,9 @@ impl RenderJob for Run {
                     &result.texture_view,
                 )
             });
-        let measured: Vec<_> = job.passes.iter().map(|pass| pass.target).collect();
         let steepness = steepness_check.as_ref().and_then(|check| {
-            let views: Vec<_> = measured
+            let views: Vec<_> = job
+                .measure
                 .iter()
                 .map(|id| Some(&images.get(*id)?.texture_view))
                 .collect::<Option<_>>()?;
@@ -370,16 +444,15 @@ impl RenderJob for Run {
                 &job.grid,
                 &views.iter().map(|view| &***view).collect::<Vec<_>>(),
             )?;
-            Some((probe, measured))
+            Some((probe, job.measure.clone()))
         });
         Some(RunDone {
-            keys: job.keys.clone(),
-            started_from: job.source,
+            generation: job.generation,
             faces,
             steepness,
             texture: result.texture.clone(),
             source,
-            steps,
+            kept,
             errors,
         })
     }
@@ -540,20 +613,13 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 preview_steepness: 1.0,
                 texture: None,
                 source_texture: None,
-                step_textures: Vec::new(),
+                recipe: Arc::new([]),
+                kept: Vec::new(),
             },
             PipelineStatus::default(),
             StepOutputs::default(),
         ));
     }
-}
-
-/// The first step whose key differs, or where one list ends; `None` if they are the same.
-fn first_change(old: &[StepKey], new: &[StepKey]) -> Option<usize> {
-    old.iter()
-        .zip(new)
-        .position(|(old, new)| old != new)
-        .or((old.len() != new.len()).then(|| old.len().min(new.len())))
 }
 
 /// What `queue_runs` reads and writes of each entity.
@@ -581,14 +647,14 @@ fn queue_runs(
             settle(&mut status, false);
             continue;
         }
-        // A new grid: every step runs again, into images of its size.
+        // A new grid: every step runs again, into fields of its size.
         if outputs.grid != Some(voxelized.grid) {
-            outputs.grid = Some(voxelized.grid);
-            outputs.own.clear();
-            outputs.steepness.clear();
-            outputs.unmeasured.clear();
-            outputs.written.clear();
-            outputs.measuring.clear();
+            let generation = outputs.generation;
+            *outputs = StepOutputs {
+                grid: Some(voxelized.grid),
+                generation,
+                ..default()
+            };
             status.requested = None;
         }
         let Some(Wanted { error, steps }) =
@@ -598,78 +664,123 @@ fn queue_runs(
             continue;
         };
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
-        let from = match &status.requested {
-            None => 0,
-            Some(requested) => match first_change(requested, &keys) {
-                Some(from) => from,
-                None => {
-                    let compiled =
-                        scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
-                    let room_settled = room.is_none_or(GridRoom::is_settled);
-                    let measured = outputs.measuring.is_empty();
-                    settle(
-                        &mut status,
-                        pending.is_none() && compiled && room_settled && measured,
-                    );
-                    continue;
-                }
-            },
+        let running: Vec<bool> = steps
+            .iter()
+            .map(|(_, plan)| matches!(plan, StepPlan::Run { .. }))
+            .collect();
+        let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
+            Shown::Step(step) => Some(step),
+            Shown::Result | Shown::Mesh => {
+                // Shown without a field of its own.
+                outputs.preview = None;
+                None
+            }
         };
+        outputs.running = running.clone();
+        let unchanged = status.requested.as_ref() == Some(&keys)
+            && preview.is_none_or(|step| outputs.requested_preview == Some(step));
+        if unchanged {
+            let compiled =
+                scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
+            let room_settled = room.is_none_or(GridRoom::is_settled);
+            let measured = outputs.measuring.is_empty();
+            settle(
+                &mut status,
+                pending.is_none() && compiled && room_settled && measured,
+            );
+            continue;
+        }
         settle(&mut status, false);
-        // A run asked for but not yet done must still happen from where it started, unless
-        // it was on a grid since replaced.
-        let from = pending
-            .filter(|pending| pending.grid == voxelized.grid)
-            .map_or(from, |pending| pending.from.min(from));
 
         let grid = voxelized.grid;
+        let mut new_field = || images.add(sdf_image(&grid, TextureUsages::COPY_DST));
+        let passes = plan(&running, preview);
+        if outputs.result.is_none() {
+            outputs.result = Some(new_field());
+        }
+        if passes
+            .iter()
+            .any(|(_, _, output)| *output == Field::Scratch)
+            && outputs.scratch.is_none()
+        {
+            outputs.scratch = Some(new_field());
+        }
+        if let Some(step) = preview
+            && outputs
+                .preview
+                .as_ref()
+                .is_none_or(|(held, _)| *held != step)
+        {
+            outputs.preview = Some((step, new_field()));
+        }
+        let field = |field: Field| match field {
+            Field::Mesh => voxelized.image.clone(),
+            Field::Result => outputs.result.clone().expect("made above"),
+            Field::Scratch => outputs.scratch.clone().expect("made above"),
+            Field::Preview => outputs.preview.as_ref().expect("made above").1.clone(),
+        };
+        let recipe: Arc<[StepRecipe]> = steps
+            .iter()
+            .map(|(_, plan)| match plan {
+                StepPlan::Pass(_) => None,
+                StepPlan::Run { script, values } => Some((script.clone(), values.clone())),
+            })
+            .collect();
+        let run_passes: Vec<Pass> = passes
+            .iter()
+            .map(|&(step, input, output)| {
+                let (script, values) = recipe[step].clone().expect("only steps that run run");
+                Pass {
+                    step,
+                    script,
+                    values,
+                    input: field(input).id(),
+                    output: field(output).id(),
+                }
+            })
+            .collect();
+        let last = passes.last().map(|(step, _, _)| *step);
+        let result = match last {
+            Some(_) => field(Field::Result),
+            None => voxelized.image.clone(),
+        };
+        let kept_preview = preview.map(|step| (step, field(Field::Preview)));
+        let kept: Vec<(usize, Handle<Image>)> = last
+            .map(|step| (step, result.clone()))
+            .into_iter()
+            .chain(kept_preview.clone())
+            .collect();
+
         outputs.generation += 1;
         let generation = outputs.generation;
-        outputs.own.resize(steps.len(), None);
-        let mut input = voxelized.image.clone();
-        let mut passes = Vec::new();
-        let mut results = Vec::with_capacity(steps.len());
-        let mut step_errors = Vec::with_capacity(steps.len());
-        for (step, (_, plan)) in steps.into_iter().enumerate() {
-            match plan {
-                StepPlan::Pass(error) => step_errors.push(error),
-                StepPlan::Run { script, values } => {
-                    let own = outputs.own[step]
-                        .get_or_insert_with(|| {
-                            // Copied into if the GPU refuses the step.
-                            images.add(sdf_image(&grid, TextureUsages::COPY_DST))
-                        })
-                        .clone();
-                    if step >= from {
-                        // From now on the GPU may be writing it.
-                        outputs.written.insert(own.id(), generation);
-                        outputs.unmeasured.insert(own.id());
-                        passes.push(Pass {
-                            step,
-                            script,
-                            values,
-                            source: input.id(),
-                            target: own.id(),
-                        });
-                    }
-                    input = own;
-                    step_errors.push(None);
-                }
-            }
-            results.push(input.clone());
+        // From now on the GPU may be writing them.
+        for (_, image) in &kept {
+            outputs.written.insert(image.id(), generation);
+            outputs.unmeasured.insert(image.id());
         }
 
         status.error = error;
-        status.steps = step_errors;
-        status.requested = Some(keys.clone());
+        status.steps = steps
+            .into_iter()
+            .map(|(_, plan)| match plan {
+                StepPlan::Pass(error) => error,
+                StepPlan::Run { .. } => None,
+            })
+            .collect();
+        status.requested = Some(keys);
+        outputs.requested_preview = preview;
         commands.entity(entity).insert(PendingRun {
-            keys,
-            from,
             grid,
             check_faces: room.is_some(),
-            passes,
-            results,
-            result: input,
+            passes: run_passes,
+            recipe,
+            result,
+            preview: kept_preview,
+            kept: kept
+                .iter()
+                .map(|(step, image)| (*step, image.id()))
+                .collect(),
+            measure: kept.iter().map(|(_, image)| image.id()).collect(),
             source: voxelized.image.clone(),
             generation,
         });
@@ -689,11 +800,10 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
     for (
         entity,
         RunDone {
-            keys,
-            started_from,
+            generation,
             texture,
             source,
-            steps,
+            kept,
             errors,
             faces,
             steepness,
@@ -706,9 +816,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         };
         // Only the run asked for last says what the SDF now is; an earlier one that
         // finished first is followed by it.
-        let Some(pending) =
-            pending.filter(|pending| pending.keys == keys && pending.source.id() == started_from)
-        else {
+        let Some(pending) = pending.filter(|pending| pending.generation == generation) else {
             continue;
         };
         if let (Some(probe), Some(mut room)) = (faces, room) {
@@ -722,18 +830,18 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             }
             // Nothing measures them: trusted as distances, as the measure's absence says.
             None => {
-                let images: Vec<_> = pending.passes.iter().map(|pass| pass.target).collect();
-                let ones = vec![1.0; images.len()];
-                outputs.measured(pending.generation, &images, Some(ones));
+                let ones = vec![1.0; pending.measure.len()];
+                outputs.measured(pending.generation, &pending.measure, Some(ones));
             }
         }
+        outputs.previewed = pending.preview.clone();
+        outputs.mesh = Some(pending.source.clone());
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
         sdf.texture = Some(texture);
         sdf.source_texture = Some(source);
-        sdf.step_textures = steps;
-        outputs.results = pending.results.clone();
-        status.last_run_from = Some(pending.from);
+        sdf.recipe = pending.recipe.clone();
+        sdf.kept = kept;
         for (step, error) in errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             if let Some(slot) = status.steps.get_mut(step) {
@@ -772,17 +880,22 @@ fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &
     }
 }
 
-/// Points the preview at the chosen step's output, and says how steep it and the result
-/// are. An image a run has been asked to write since it was last measured is marched as
-/// carefully as any field is, and reported as last measured, or as a distance before its
-/// first measure.
+/// Points the preview at the chosen step's output, once a run has kept it, and says how
+/// steep it and the result are. An image a run has been asked to write since it was last
+/// measured is marched as carefully as any field is, and reported as last measured, or as
+/// a distance before its first measure.
 fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
     for (mut sdf, outputs, pipeline) in query.iter_mut() {
-        let preview = pipeline
-            .and_then(|pipeline| pipeline.preview)
-            .and_then(|step| outputs.results.get(step))
-            .unwrap_or(&sdf.sdf)
-            .clone();
+        let asked = pipeline.and_then(|pipeline| pipeline.preview);
+        let preview = match shown(&outputs.running, asked) {
+            Shown::Result => sdf.sdf.clone(),
+            Shown::Mesh => outputs.mesh.clone().unwrap_or_else(|| sdf.preview.clone()),
+            Shown::Step(step) => match &outputs.previewed {
+                Some((kept, image)) if *kept == step => image.clone(),
+                // Until a run keeps it, the preview shows what it showed.
+                _ => sdf.preview.clone(),
+            },
+        };
         // Not measured: the voxelized mesh, which is a true distance, or not back yet.
         let measured = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
         let result = measured(&sdf.sdf);
@@ -887,30 +1000,53 @@ mod tests {
         assert!(world.get::<PipelineStatus>(entity).unwrap().is_settled());
     }
 
-    fn script(values: &[(&str, f64)]) -> StepKey {
-        StepKey::Script {
-            script: AssetId::default(),
-            revision: 1,
-            values: values
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.to_bits()))
-                .collect(),
-        }
+    use Field::{Mesh, Preview, Result, Scratch};
+
+    #[test]
+    fn steps_write_the_result_and_scratch_in_turn_ending_in_the_result() {
+        assert_eq!(plan(&[], None), []);
+        assert_eq!(plan(&[true], None), [(0, Mesh, Result)]);
+        assert_eq!(
+            plan(&[true; 3], None),
+            [
+                (0, Mesh, Result),
+                (1, Result, Scratch),
+                (2, Scratch, Result)
+            ]
+        );
+        // Steps that pass their input through have no pass.
+        assert_eq!(
+            plan(&[true, false, true, false], None),
+            [(0, Mesh, Scratch), (2, Scratch, Result)]
+        );
     }
 
     #[test]
-    fn a_run_starts_at_the_first_changed_step() {
-        let old = [script(&[]), script(&[("a", 1.0)]), StepKey::Pass];
-        let new = [script(&[]), script(&[("a", 2.0)]), StepKey::Pass];
-        assert_eq!(first_change(&old, &new), Some(1));
-        assert_eq!(first_change(&old, &old), None);
+    fn the_previewed_step_writes_its_own_field() {
+        assert_eq!(
+            plan(&[true; 4], Some(1)),
+            [
+                (0, Mesh, Result),
+                (1, Result, Preview),
+                (2, Preview, Scratch),
+                (3, Scratch, Result),
+            ]
+        );
+        assert_eq!(
+            plan(&[true; 2], Some(0)),
+            [(0, Mesh, Preview), (1, Preview, Result)]
+        );
     }
 
     #[test]
-    fn added_and_removed_steps_change_from_where_the_lists_part() {
-        let two = [script(&[]), StepKey::Pass];
-        assert_eq!(first_change(&two, &two[..1]), Some(1));
-        assert_eq!(first_change(&two[..1], &two), Some(1));
-        assert_eq!(first_change(&[], &two), Some(0));
+    fn the_preview_shows_the_last_step_up_to_it_that_runs() {
+        let running = [false, true, false, true];
+        assert_eq!(shown(&running, None), Shown::Result);
+        assert_eq!(shown(&running, Some(0)), Shown::Mesh);
+        assert_eq!(shown(&running, Some(2)), Shown::Step(1));
+        // The last step that runs is the result's.
+        assert_eq!(shown(&running, Some(3)), Shown::Result);
+        // A step there is not.
+        assert_eq!(shown(&running, Some(9)), Shown::Result);
     }
 }

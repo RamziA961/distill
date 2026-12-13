@@ -30,8 +30,8 @@ only on purpose, and say so in the change log.
   reference is made from its source. Nothing restates them by hand.
 - **The SDF stays on the GPU.** It is voxelized, run through the steps and drawn there,
   and is read back to the CPU only to export or measure.
-- **A change reruns from the first step that changed**, never voxelizing again, and every
-  step's result is kept.
+- **A change reruns every step from the voxelized mesh**, never voxelizing again. Only the
+  result is kept, and the previewed step's output; the rest are computed again when read.
 - **Sizes are in model units**, the mesh's own, everywhere but the view, which scales the
   model to fit.
 - **Steps are counted from 0** in every command, method and answer (their default names,
@@ -150,7 +150,9 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with
   `distill_gpu::read_sdf`, which waits for the GPU; the editor's measuring uses
-  `start_read_sdf`, which does not. Any step's result, or the voxelized mesh, can be read.
+  `start_read_sdf`, which does not. Any step's result, or the voxelized mesh, can be read:
+  one not kept is computed again first, from the voxelized mesh, into textures made for
+  the read.
 - **Export**: `distill_core` meshes the SDF with naive surface nets (not manifold where a
   cell holds two sheets) and writes OBJ and binary STL. Slices are PNGs, one per layer of
   the grid.
@@ -178,9 +180,9 @@ flowchart LR
     object["Open object"] --> pipeline["Pipeline<br/>steps and values"]
     object --> sources["Scripts<br/>one per step"]
     sources --> compile["Compile<br/>keeps the last that worked"]
-    compile --> run["Run<br/>from the first changed step"]
+    compile --> run["Run<br/>every step from the mesh"]
     pipeline --> run
-    run --> sdf["SdfData<br/>each step's result"]
+    run --> sdf["SdfData<br/>result and previewed output"]
 ```
 
 - **Scripts** are Bevy assets: `.distill.wesl` files loaded as text (Bevy's shader loader
@@ -196,12 +198,17 @@ flowchart LR
 - **Pipelines** are `Pipeline` assets: steps in order, each a script with its own values,
   reading what the step before wrote. The open object's steps each hold their script as a
   `ScriptSource` asset in memory. Example `.pipeline.ron` files are in `assets/pipelines`.
-- **Runs**: `queue_runs` works out where a run starts, and the `Run` render job records one
-  pass per step from there. Each step has a key (script, compiled revision, values); a
-  change reruns from the first step whose key differs. Every step that runs writes its own
-  texture and keeps it. A step switched off, or one that cannot run, passes its input
-  through, and its error is on the entity's `PipelineStatus`.
-- **Steepness**: each run measures how steep every image it wrote is, with `distill_gpu`'s
+- **Runs**: `queue_runs` asks for a run when a step's key (script, compiled revision,
+  values) or the previewed step changes, and the `Run` render job records one pass per
+  step that runs. Every run starts from the voxelized mesh: a step costs about a
+  millisecond at 512³, against seconds to voxelize, and a run that reads nothing another
+  left cannot be thrown off by one dropped or still on its way. The steps write the result
+  and one scratch texture in turn, the last into the result, and the previewed step, when
+  it is not the last, into a field of its own, new for each step previewed so a field
+  never holds two steps' outputs. A pipeline holds two or three textures besides the
+  voxelized mesh, however long it is. A step switched off, or one that cannot run, passes
+  its input through, and its error is on the entity's `PipelineStatus`.
+- **Steepness**: each run measures how steep every kept image it wrote is, with `distill_gpu`'s
   `SteepnessCheck`, read back without waiting into `SdfData`; the preview shortens its
   steps by it.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
