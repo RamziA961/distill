@@ -147,8 +147,8 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   the count back and make a pool that holds them, or has the mesh voxelized coarser if
   they pass the budget. The result is a `SparseSdf`: the coarse grid, the table and the
   pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU, and which
-  the pipeline's steps read. It samples the corners, then the bricks, and last writes the
-  dense texture the preview draws when there are no steps, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer
+  the pipeline's steps read. It samples the corners, then the bricks, each a slab a frame:
+  a heavy mesh on a fine grid takes the GPU longer
   than a driver lets one job run before it resets the GPU, so each slab is sized from how
   long the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
@@ -239,15 +239,16 @@ flowchart LR
   two steps' outputs. A pipeline holds two or three fields besides the voxelized mesh,
   however long it is. A step switched off passes its input through; one the GPU refuses
   runs as one that returns its input, and its error is on the entity's `PipelineStatus`.
-- **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields` by
-  the image that stands for each. `distill_gpu`'s `StepRunner` runs a step in three
+- **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields`,
+  each named in the main world by a `FieldHandle`; the render world forgets a field once
+  every handle to it is dropped, as a new grid or another step previewed leaves it. `distill_gpu`'s `StepRunner` runs a step in three
   passes in one encoder: the script at every cell's corners; `choose`, which gives a brick
   to each cell whose input had one, whose corners lie on both sides of the surface, or
   which no corner proves far from it, at the steepness its corners show along its edges
   and at least a distance's; and the script in those bricks, dispatched indirectly from
-  the count. Bricks thus depend only on the step and its input. Only the result and the
-  previewed output are written out dense, into their images, for the preview and for
-  reading back; the scratch field's image is a placeholder. Each step's pool holds at
+  the count. Bricks thus depend only on the step and its input. No field is written out
+  dense: the preview, the checks and reading back all read them sparse. Each step's pool
+  holds at
   first twice the voxelized mesh's bricks, within the budget and the GPU. The run's
   `BrickTally` copies each step's count as it runs, as a later step may write the same
   field, and reads back the most; a run that ran out runs again with room for a quarter
@@ -267,7 +268,7 @@ flowchart LR
   a distance near sharp features and would make the whole field march slowly. Marches
   do not read those values to step: they cross a cell without a brick in one step.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
-  step's script compiled as it stands, the last run asked for done, its images measured,
+  step's script compiled as it stands, the last run asked for done, its fields measured,
   and the check of its result's faces back without asking for more room.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
@@ -288,7 +289,7 @@ from its sparse field on the GPU; nothing is meshed to draw it.
 - **Reading the field**: the raymarch and section-plane materials bind the field's coarse
   grid, table, pool and sampler themselves (`preview/field_binding.rs`), as Bevy's derive
   binds only images and values; the run hands the main world each field it wrote, and
-  `SdfData` keeps them by the image each stands for. distill_gpu's `sparse.wesl` reads
+  `SdfData` keeps them by their `FieldId`. distill_gpu's `sparse.wesl` reads
   them as it does in its own passes: it takes its bindings from `distill::sparse_field`,
   which the app registers its own version of, binding the same names in the material's
   group. `field_sample` looks up a point's cell and takes one linear sample in its brick;

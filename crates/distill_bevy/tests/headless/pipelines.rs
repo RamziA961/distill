@@ -3,11 +3,14 @@
 
 use bevy::{
     prelude::*,
-    render::renderer::{RenderDevice, RenderQueue},
+    render::{
+        RenderApp,
+        renderer::{RenderDevice, RenderQueue},
+    },
 };
 use distill_bevy::{
     BRICK_BYTES, BrickBudget, Coarsened, FieldAt, Pipeline, PipelineStatus, PipelineStep,
-    ScriptSource, SdfData, SdfPipeline,
+    ScriptSource, SdfData, SdfPipeline, SparseFields,
 };
 
 use super::{
@@ -309,17 +312,12 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     assert_offset(app.world(), piped, 1.5);
 }
 
-/// How many images of an SDF's size there are: the voxelized mesh and the steps' outputs.
-fn fields(world: &World, piped: Entity) -> usize {
-    let size = world.get::<SdfData>(piped).unwrap().grid.resolution;
-    world
-        .resource::<Assets<Image>>()
-        .iter()
-        .filter(|(_, image)| {
-            let extent = image.texture_descriptor.size;
-            [extent.width, extent.height, extent.depth_or_array_layers] == size.to_array()
-        })
-        .count()
+/// How many fields the render world holds: the voxelized mesh and the steps' outputs.
+fn fields(app: &mut App) -> usize {
+    app.sub_app(RenderApp)
+        .world()
+        .resource::<SparseFields>()
+        .len()
 }
 
 /// A long pipeline keeps its result, not an output a step, and computes the others again
@@ -337,8 +335,8 @@ fn a_long_pipeline_keeps_few_fields() {
         status(world, piped).is_settled()
     });
     assert_offset(app.world(), piped, 0.5);
-    // The voxelized mesh and the result: the scratch field is never written out dense.
-    assert_eq!(fields(app.world(), piped), 2);
+    // The voxelized mesh, the result and the scratch field the steps take turns with.
+    assert_eq!(fields(&mut app), 3);
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let middle = read_back_at(app.world(), piped, FieldAt::Step(3));
     let plain = read_back_at(app.world(), piped, FieldAt::Source);

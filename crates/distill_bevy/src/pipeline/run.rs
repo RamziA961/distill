@@ -9,10 +9,8 @@
 //! switched off passes its input through without a pass of its own. The mesh is voxelized
 //! again only when its grid changes, as the room its steps need does.
 //!
-//! Fields are sparse ([`crate::sdf::SparseFields`]), each standing for an image: the result
-//! and the previewed output are also written out dense into theirs, for the preview and
-//! for reading back; the scratch field's image is a placeholder. Each step's output has a
-//! pool of bricks the main world sizes, at first from the voxelized mesh's: a run whose
+//! Fields are sparse, held in the render world's [`crate::SparseFields`] and named in the
+//! main world by a [`crate::FieldHandle`] each. Each step's output has a pool of bricks the main world sizes, at first from the voxelized mesh's: a run whose
 //! steps need more is run again with room for them, once their counts come back, and a
 //! mesh whose steps need more than the brick budget is voxelized coarser. After each run, a
 //! check of the result's faces says whether the result reaches the grid's edge.
@@ -28,10 +26,7 @@ use bevy::{
         lifetimeless::{Read, SRes, SResMut},
     },
     prelude::*,
-    render::{
-        Render, RenderApp, RenderSystems, render_asset::RenderAssets,
-        render_resource::TextureUsages, renderer::RenderDevice, texture::GpuImage,
-    },
+    render::{Render, RenderApp, RenderSystems, renderer::RenderDevice},
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
@@ -44,7 +39,7 @@ use crate::{
     Coarsened, GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts,
     VoxelResolution, VoxelizationSystems, VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-    sdf::{GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe, sdf_image},
+    sdf::{FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe},
     voxelization::BrickLimit,
 };
 
@@ -165,7 +160,7 @@ enum StepPlan {
     },
 }
 
-/// An image a run reads or writes.
+/// A field a run reads or writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     /// The voxelized mesh, which every run starts from.
@@ -232,35 +227,35 @@ fn plan(running: &[bool], preview: Option<usize>) -> Vec<(usize, Field, Field)> 
 struct StepOutputs {
     /// The grid the fields are for; a new grid needs new fields.
     grid: Option<SdfGrid>,
-    result: Option<Handle<Image>>,
-    scratch: Option<Handle<Image>>,
+    result: Option<FieldHandle>,
+    scratch: Option<FieldHandle>,
     /// The field holding the output the preview shows, with its step: a new one for each
     /// step shown, so a field never holds two steps' outputs.
-    preview: Option<(usize, Handle<Image>)>,
+    preview: Option<(usize, FieldHandle)>,
     /// Which steps run, as last asked for.
     running: Vec<bool>,
     /// The step whose output the last run asked for kept for the preview.
     requested_preview: Option<usize>,
     /// The step whose output the preview field holds after the last run heard of, and
     /// the field.
-    previewed: Option<(usize, Handle<Image>)>,
+    previewed: Option<(usize, FieldHandle)>,
     /// The voxelized mesh the last run heard of started from, on the SDF's grid: the mesh
     /// being voxelized again may be half written, or on another grid.
-    mesh: Option<Handle<Image>>,
-    /// How steep each image a step wrote is, as last measured, which the status reports.
+    mesh: Option<FieldHandle>,
+    /// How steep each field a step wrote is, as last measured, which the status reports.
     /// The voxelized mesh is a true distance, so it is not measured.
-    steepness: HashMap<AssetId<Image>, f32>,
-    /// The images a run has been asked to write since they were last measured, whose
+    steepness: HashMap<FieldId, f32>,
+    /// The fields a run has been asked to write since they were last measured, whose
     /// measure says nothing of what they now hold. The preview marches them as carefully
     /// as any field until a measure of what they hold comes back.
-    unmeasured: HashSet<AssetId<Image>>,
+    unmeasured: HashSet<FieldId>,
     /// Counts the runs asked for, so a measure can be told from one of an older run.
     generation: u64,
-    /// The run that last wrote each image, by its generation.
-    written: HashMap<AssetId<Image>, u64>,
-    /// Measures of how steep the images runs wrote are, on their way back from the GPU,
-    /// each with its run's generation and the images in the order it measures them.
-    measuring: Vec<(u64, SteepnessProbe, Vec<AssetId<Image>>)>,
+    /// The run that last wrote each field, by its generation.
+    written: HashMap<FieldId, u64>,
+    /// Measures of how steep the fields runs wrote are, on their way back from the GPU,
+    /// each with its run's generation and the fields in the order it measures them.
+    measuring: Vec<(u64, SteepnessProbe, Vec<FieldId>)>,
     /// The bricks a step's output may hold, once a run has needed more than the first
     /// guess.
     capacity: Option<u32>,
@@ -270,18 +265,18 @@ struct StepOutputs {
 }
 
 impl StepOutputs {
-    /// Takes how steep `images`, written by run `generation`, are: `None` where they could
-    /// not be measured. Only a measure of what an image holds now counts.
-    fn measured(&mut self, generation: u64, images: &[AssetId<Image>], found: Option<Vec<f32>>) {
-        for (index, image) in images.iter().enumerate() {
-            if self.written.get(image) != Some(&generation) {
+    /// Takes how steep `fields`, written by run `generation`, are: `None` where they could
+    /// not be measured. Only a measure of what a field holds now counts.
+    fn measured(&mut self, generation: u64, fields: &[FieldId], found: Option<Vec<f32>>) {
+        for (index, field) in fields.iter().enumerate() {
+            if self.written.get(field) != Some(&generation) {
                 continue;
             }
             // Not measured: left marched as carefully as any field, and reported as last
             // measured.
             if let Some(&steepness) = found.as_ref().and_then(|found| found.get(index)) {
-                self.steepness.insert(*image, steepness);
-                self.unmeasured.remove(image);
+                self.steepness.insert(*field, steepness);
+                self.unmeasured.remove(field);
             }
         }
     }
@@ -297,15 +292,15 @@ struct PendingRun {
     /// What each step computes.
     recipe: Arc<[StepRecipe]>,
     /// The pipeline's result: the last step's, or the voxelized mesh without steps.
-    result: Handle<Image>,
+    result: FieldHandle,
     /// The step whose output it keeps for the preview, and the field.
-    preview: Option<(usize, Handle<Image>)>,
+    preview: Option<(usize, FieldHandle)>,
     /// The fields it keeps, by the step whose output each holds, for reading back.
-    kept: Vec<(usize, AssetId<Image>)>,
+    kept: Vec<(usize, FieldId)>,
     /// The fields it keeps, to measure how steep they are.
-    measure: Vec<AssetId<Image>>,
+    measure: Vec<FieldId>,
     /// The voxelized mesh the pipeline starts from.
-    source: Handle<Image>,
+    source: FieldHandle,
     /// Which run this is, as [`StepOutputs::generation`] counts them.
     generation: u64,
     /// The bricks each step's output holds, within the budget and what the GPU holds.
@@ -317,8 +312,9 @@ struct Pass {
     step: usize,
     script: Arc<Script>,
     values: Vec<(String, f64)>,
-    input: AssetId<Image>,
-    output: AssetId<Image>,
+    input: FieldId,
+    /// Held while the run is, so the field it writes is not forgotten meanwhile.
+    output: FieldHandle,
 }
 
 /// Running an entity's [`PendingRun`]: its passes, in order, into one encoder.
@@ -334,15 +330,15 @@ struct RunDone {
     errors: Vec<(usize, ScriptError)>,
     /// The check of the result's faces, if one was asked for, to read back once submitted.
     faces: Option<FaceProbe>,
-    /// How steep each image the run wrote is, to read back once submitted, with the images.
-    steepness: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
+    /// How steep each field the run wrote is, to read back once submitted, with the fields.
+    steepness: Option<(SteepnessProbe, Vec<FieldId>)>,
     /// The most bricks any step's output asked for, none without steps, to read back once
     /// submitted.
     count: BrickCount,
     /// How it computed its steps' outputs, to compute again those it did not keep.
     replay: Replay,
-    /// The sparse field each image it read or wrote stands for.
-    fields: HashMap<AssetId<Image>, Arc<SparseSdf>>,
+    /// Each field it read or wrote.
+    fields: HashMap<FieldId, Arc<SparseSdf>>,
 }
 
 struct RunJob {
@@ -350,10 +346,10 @@ struct RunJob {
     passes: Vec<Pass>,
     grid: SdfGrid,
     check_faces: bool,
-    result: AssetId<Image>,
-    source: AssetId<Image>,
-    kept: Vec<(usize, AssetId<Image>)>,
-    measure: Vec<AssetId<Image>>,
+    result: FieldId,
+    source: FieldId,
+    kept: Vec<(usize, FieldId)>,
+    measure: Vec<FieldId>,
     capacity: u32,
 }
 
@@ -373,7 +369,6 @@ impl RenderJob for Run {
     type Job = RunJob;
     type Done = RunDone;
     type Param = (
-        SRes<RenderAssets<GpuImage>>,
         Option<SRes<GpuFaceCheck>>,
         Option<SRes<GpuSteepnessCheck>>,
         SResMut<SparseFields>,
@@ -402,31 +397,22 @@ impl RenderJob for Run {
 
     fn record(
         job: &mut RunJob,
-        (images, face_check, steepness_check, fields, steps): &mut SystemParamItem<Self::Param>,
+        (face_check, steepness_check, fields, steps): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
         let steps = steps.as_ref()?.0.clone();
-        // Not before every image the preview draws a field into is there.
-        for &(_, id) in &job.kept {
-            images.get(id)?;
-        }
         // Not before the voxelizer has given the mesh's field.
-        let source_field = fields.0.get(&job.source)?.clone();
+        let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        // Not before every field a pass writes has an image to stand for it.
-        for pass in &job.passes {
-            images.get(pass.output)?;
-        }
         let mut errors = Vec::new();
         let mut tally = BrickTally::new(device.wgpu_device(), job.passes.len() as u32);
         for pass in &job.passes {
-            let input = fields.0.get(&pass.input)?.clone();
+            let input = fields.get(pass.input)?.clone();
             // Exactly as large as the run says, so a step computed again gives the bricks it
             // did here.
             let output = fields
-                .0
-                .get(&pass.output)
+                .get(pass.output.id())
                 .filter(|field| *field.grid() == job.grid && field.capacity() == capacity);
             let output = match output {
                 Some(output) => output.clone(),
@@ -434,7 +420,7 @@ impl RenderJob for Run {
                     let field = SparseSdf::new(device.wgpu_device(), &job.grid, capacity)
                         .expect("capacities are kept within what the GPU holds");
                     let field = Arc::new(field);
-                    fields.0.insert(pass.output, field.clone());
+                    fields.insert(&pass.output, field.clone());
                     field
                 }
             };
@@ -451,24 +437,7 @@ impl RenderJob for Run {
                 errors.push((pass.step, error));
             }
         }
-        // The fields the preview draws and runs read back, written out dense. Without
-        // steps, the result is the voxelized mesh, which is already.
-        for &(_, id) in &job.kept {
-            if id == job.source {
-                continue;
-            }
-            let field = fields.0.get(&id).expect("written by a pass");
-            let image = images.get(id).expect("found above");
-            steps.densifier().record(
-                device.wgpu_device(),
-                encoder.get(),
-                field,
-                &image.texture_view,
-                0..u32::MAX,
-                None,
-            );
-        }
-        let field = |id: &AssetId<Image>| fields.0.get(id).cloned();
+        let field = |id: &FieldId| fields.get(*id).cloned();
         let faces = face_check
             .as_ref()
             .filter(|_| job.check_faces)
@@ -489,13 +458,14 @@ impl RenderJob for Run {
             kept: job
                 .kept
                 .iter()
-                .map(|&(step, id)| (step, fields.0[&id].clone()))
-                .collect(),
+                .map(|&(step, id)| Some((step, fields.get(id)?.clone())))
+                .collect::<Option<_>>()
+                .expect("written by a pass, or the voxelized mesh's"),
             errors,
             count: tally.finish(),
             fields: std::iter::once(job.source)
-                .chain(job.passes.iter().map(|pass| pass.output))
-                .filter_map(|id| Some((id, fields.0.get(&id)?.clone())))
+                .chain(job.passes.iter().map(|pass| pass.output.id()))
+                .filter_map(|id| Some((id, fields.get(id)?.clone())))
                 .collect(),
             replay: Replay {
                 source: source_field,
@@ -569,10 +539,10 @@ impl Plugin for RunPlugin {
     }
 }
 
-/// Forgets the sparse fields whose images are gone, as a new grid or a step previewed in
-/// place of another leaves them.
-fn forget_fields(mut fields: ResMut<SparseFields>, images: Res<RenderAssets<GpuImage>>) {
-    fields.0.retain(|id, _| images.get(*id).is_some());
+/// Forgets the sparse fields no handle names any more, as a new grid or a step previewed
+/// in place of another leaves them.
+fn forget_fields(mut fields: ResMut<SparseFields>) {
+    fields.forget_dropped();
 }
 
 /// What an entity's pipeline should compute now, or `None` while the pipeline or a script
@@ -676,12 +646,12 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
         commands.entity(entity).insert((
             SdfData {
                 grid: voxelized.grid,
-                sdf: voxelized.image.clone(),
-                preview: voxelized.image.clone(),
+                sdf: voxelized.field.clone(),
+                preview: voxelized.field.clone(),
                 steepness: 1.0,
                 preview_steepness: 1.0,
                 replay: None,
-                fields: HashMap::new(),
+                fields: default(),
                 recipe: Arc::new([]),
                 kept: Vec::new(),
             },
@@ -709,7 +679,6 @@ fn queue_runs(
     scripts: Res<Scripts>,
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
-    mut images: ResMut<Assets<Image>>,
     limit: BrickLimit,
     mut query: Query<RunState>,
 ) {
@@ -765,36 +734,21 @@ fn queue_runs(
         settle(&mut status, false);
 
         let grid = voxelized.grid;
-        let new_field =
-            |images: &mut Assets<Image>| images.add(sdf_image(&grid, TextureUsages::COPY_DST));
         let passes = plan(&running, preview);
-        if outputs.result.is_none() {
-            outputs.result = Some(new_field(&mut images));
-        }
-        if passes
-            .iter()
-            .any(|(_, _, output)| *output == Field::Scratch)
-            && outputs.scratch.is_none()
-        {
-            // Only stands for the sparse field, which is never written out dense.
-            let placeholder = SdfGrid {
-                resolution: UVec3::ONE,
-                ..grid
-            };
-            outputs.scratch = Some(images.add(sdf_image(&placeholder, TextureUsages::empty())));
-        }
+        let last_output = outputs.result.get_or_insert_with(FieldHandle::new).clone();
+        let scratch = outputs.scratch.get_or_insert_with(FieldHandle::new).clone();
         if let Some(step) = preview
             && outputs
                 .preview
                 .as_ref()
                 .is_none_or(|(held, _)| *held != step)
         {
-            outputs.preview = Some((step, new_field(&mut images)));
+            outputs.preview = Some((step, FieldHandle::new()));
         }
         let field = |field: Field| match field {
-            Field::Mesh => voxelized.image.clone(),
-            Field::Result => outputs.result.clone().expect("made above"),
-            Field::Scratch => outputs.scratch.clone().expect("made above"),
+            Field::Mesh => voxelized.field.clone(),
+            Field::Result => last_output.clone(),
+            Field::Scratch => scratch.clone(),
             Field::Preview => outputs.preview.as_ref().expect("made above").1.clone(),
         };
         let recipe: Arc<[StepRecipe]> = steps
@@ -813,17 +767,17 @@ fn queue_runs(
                     script,
                     values,
                     input: field(input).id(),
-                    output: field(output).id(),
+                    output: field(output),
                 }
             })
             .collect();
         let last = passes.last().map(|(step, _, _)| *step);
         let result = match last {
             Some(_) => field(Field::Result),
-            None => voxelized.image.clone(),
+            None => voxelized.field.clone(),
         };
         let kept_preview = preview.map(|step| (step, field(Field::Preview)));
-        let kept: Vec<(usize, Handle<Image>)> = last
+        let kept: Vec<(usize, FieldHandle)> = last
             .map(|step| (step, result.clone()))
             .into_iter()
             .chain(kept_preview.clone())
@@ -832,9 +786,9 @@ fn queue_runs(
         outputs.generation += 1;
         let generation = outputs.generation;
         // From now on the GPU may be writing them.
-        for (_, image) in &kept {
-            outputs.written.insert(image.id(), generation);
-            outputs.unmeasured.insert(image.id());
+        for (_, field) in &kept {
+            outputs.written.insert(field.id(), generation);
+            outputs.unmeasured.insert(field.id());
         }
 
         status.error = error;
@@ -856,10 +810,10 @@ fn queue_runs(
             preview: kept_preview,
             kept: kept
                 .iter()
-                .map(|(step, image)| (*step, image.id()))
+                .map(|(step, field)| (*step, field.id()))
                 .collect(),
-            measure: kept.iter().map(|(_, image)| image.id()).collect(),
-            source: voxelized.image.clone(),
+            measure: kept.iter().map(|(_, field)| field.id()).collect(),
+            source: voxelized.field.clone(),
             generation,
             // At first, twice the voxelized mesh's: steps that add surface need more.
             capacity: outputs
@@ -908,9 +862,9 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             room.probe(probe, pending.grid);
         }
         match steepness {
-            Some((probe, images)) => {
+            Some((probe, fields)) => {
                 probe.start();
-                outputs.measuring.push((pending.generation, probe, images));
+                outputs.measuring.push((pending.generation, probe, fields));
             }
             // Nothing measures them: trusted as distances, as the measure's absence says.
             None => {
@@ -1084,7 +1038,7 @@ fn read_counts(
     }
 }
 
-/// Reads back each measure of how steep a run's images are that has arrived. An image whose
+/// Reads back each measure of how steep a run's fields are that has arrived. A field whose
 /// measure cannot be read stays marched as carefully as any field is.
 fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &mut StepOutputs)>) {
     let Some(device) = device else {
@@ -1095,25 +1049,25 @@ fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &
             continue;
         }
         let mut arrived = Vec::new();
-        outputs.measuring.retain(|(generation, probe, images)| {
+        outputs.measuring.retain(|(generation, probe, fields)| {
             match probe.poll(device.wgpu_device()) {
                 None => return true,
-                Some(Ok(found)) => arrived.push((*generation, images.clone(), Some(found))),
+                Some(Ok(found)) => arrived.push((*generation, fields.clone(), Some(found))),
                 Some(Err(error)) => {
                     error!("Cannot measure how steep entity {entity:?}'s fields are: {error}");
-                    arrived.push((*generation, images.clone(), None));
+                    arrived.push((*generation, fields.clone(), None));
                 }
             }
             false
         });
-        for (generation, images, found) in arrived {
-            outputs.measured(generation, &images, found);
+        for (generation, fields, found) in arrived {
+            outputs.measured(generation, &fields, found);
         }
     }
 }
 
 /// Points the preview at the chosen step's output, once a run has kept it, and says how
-/// steep it and the result are. An image a run has been asked to write since it was last
+/// steep it and the result are. A field a run has been asked to write since it was last
 /// measured is marched as carefully as any field is, and reported as last measured, or as
 /// a distance before its first measure.
 fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
@@ -1123,13 +1077,13 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
             Shown::Result => sdf.sdf.clone(),
             Shown::Mesh => outputs.mesh.clone().unwrap_or_else(|| sdf.preview.clone()),
             Shown::Step(step) => match &outputs.previewed {
-                Some((kept, image)) if *kept == step => image.clone(),
+                Some((kept, field)) if *kept == step => field.clone(),
                 // Until a run keeps it, the preview shows what it showed.
                 _ => sdf.preview.clone(),
             },
         };
         // Not measured: the voxelized mesh, which is a true distance, or not back yet.
-        let measured = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
+        let measured = |field: &FieldHandle| *outputs.steepness.get(&field.id()).unwrap_or(&1.0);
         let result = measured(&sdf.sdf);
         let previewed = if outputs.unmeasured.contains(&preview.id()) {
             MAX_MARCH_STEEPNESS
@@ -1163,24 +1117,23 @@ mod tests {
         assert_eq!(fit(256, 512, 90_000, 100_000), Fit::Keep);
     }
 
-    fn image(n: u128) -> AssetId<Image> {
-        AssetId::Uuid {
-            uuid: bevy::asset::uuid::Uuid::from_u128(n),
-        }
+    /// A field's name, kept by nothing.
+    fn field() -> FieldId {
+        FieldHandle::new().id()
     }
 
-    /// `outputs` once run `generation` has been asked to write `images`, as `queue_runs`
+    /// `outputs` once run `generation` has been asked to write `fields`, as `queue_runs`
     /// leaves them.
-    fn ask_to_write(outputs: &mut StepOutputs, generation: u64, images: &[AssetId<Image>]) {
-        for &image in images {
-            outputs.written.insert(image, generation);
-            outputs.unmeasured.insert(image);
+    fn ask_to_write(outputs: &mut StepOutputs, generation: u64, fields: &[FieldId]) {
+        for &field in fields {
+            outputs.written.insert(field, generation);
+            outputs.unmeasured.insert(field);
         }
     }
 
     #[test]
-    fn an_image_asked_to_be_written_again_waits_for_its_own_measure() {
-        let (a, b) = (image(1), image(2));
+    fn a_field_asked_to_be_written_again_waits_for_its_own_measure() {
+        let (a, b) = (field(), field());
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a, b]);
         outputs.measured(1, &[a, b], Some(vec![1.0, 2.0]));
@@ -1205,7 +1158,7 @@ mod tests {
 
     #[test]
     fn measures_count_whatever_order_they_arrive_in() {
-        let a = image(1);
+        let a = field();
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a]);
         ask_to_write(&mut outputs, 2, &[a]);
@@ -1216,8 +1169,8 @@ mod tests {
     }
 
     #[test]
-    fn a_measure_that_fails_leaves_the_image_unmeasured_and_its_last_measure_reported() {
-        let a = image(1);
+    fn a_measure_that_fails_leaves_the_field_unmeasured_and_its_last_measure_reported() {
+        let a = field();
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a]);
         outputs.measured(1, &[a], Some(vec![2.0]));

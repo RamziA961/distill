@@ -1,14 +1,15 @@
 //! The SDF an entity ends up with, which the preview, export and snapshots read.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 
 use bevy::{
-    asset::RenderAssetUsages,
-    image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     platform::collections::HashMap,
     prelude::*,
     render::{
-        render_resource::{CommandEncoder, TextureUsages},
+        render_resource::CommandEncoder,
         renderer::{RenderDevice, RenderQueue},
     },
 };
@@ -16,20 +17,74 @@ use distill_core::{SdfGrid, SparseField};
 
 use crate::preview::FieldBinding;
 use distill_gpu::{
-    BrickTally, Densifier, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep,
-    SparseSdf, StepRunner,
+    BrickTally, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
+    StepRunner,
 };
 
-/// The sparse fields of every pipeline, in the render world, by the image that stands for
-/// each: the voxelized mesh's, written by the voxelizer, and the fields steps write. Only
-/// the fields the preview draws are also written out dense, into their images.
-#[derive(Resource, Default)]
-pub(crate) struct SparseFields(pub(crate) HashMap<AssetId<Image>, Arc<SparseSdf>>);
+/// Names a field of a pipeline, which the render world holds in [`SparseFields`]: the
+/// voxelized mesh's, or one steps write. The render world forgets the field once every
+/// handle to it is dropped.
+#[derive(Clone, Debug)]
+pub struct FieldHandle(Arc<FieldId>);
 
-/// What runs steps from one sparse field into another and writes fields out dense.
+/// What a field is known by, which keeps nothing: see [`FieldHandle`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FieldId(u64);
+
+impl FieldHandle {
+    /// A name no other field has.
+    pub(crate) fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(Arc::new(FieldId(NEXT.fetch_add(1, Ordering::Relaxed))))
+    }
+
+    pub fn id(&self) -> FieldId {
+        *self.0
+    }
+}
+
+impl PartialEq for FieldHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for FieldHandle {}
+
+/// The sparse fields of every pipeline, in the render world: the voxelized mesh's,
+/// written by the voxelizer, and the fields steps write.
+#[derive(Resource, Default)]
+pub struct SparseFields(HashMap<FieldId, (Weak<FieldId>, Arc<SparseSdf>)>);
+
+impl SparseFields {
+    /// How many fields it holds, across every pipeline.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Holds `field` as `handle`'s, until every handle to it is dropped.
+    pub(crate) fn insert(&mut self, handle: &FieldHandle, field: Arc<SparseSdf>) {
+        self.0
+            .insert(handle.id(), (Arc::downgrade(&handle.0), field));
+    }
+
+    pub(crate) fn get(&self, id: FieldId) -> Option<&Arc<SparseSdf>> {
+        Some(&self.0.get(&id)?.1)
+    }
+
+    /// Forgets the fields no handle names any more.
+    pub(crate) fn forget_dropped(&mut self) {
+        self.0.retain(|_, (named, _)| named.strong_count() > 0);
+    }
+}
+
+/// What runs steps from one sparse field into another.
 pub(crate) struct GpuSteps {
     runner: StepRunner,
-    densifier: Densifier,
     /// What a step that cannot run does instead: pass its input through.
     identity: ScriptStep,
 }
@@ -41,15 +96,7 @@ impl GpuSteps {
         let identity = Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
             .and_then(|script| ScriptStep::new(device, &runner, &script, &[]))
             .map_err(|e| e.to_string())?;
-        Ok(Self {
-            densifier: Densifier::new(device).map_err(|e| e.to_string())?,
-            runner,
-            identity,
-        })
-    }
-
-    pub(crate) fn densifier(&self) -> &Densifier {
-        &self.densifier
+        Ok(Self { runner, identity })
     }
 
     /// Records running `script` with `values` from `input` into `output`, and counting
@@ -103,16 +150,16 @@ pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
 /// kept: its script and values, or `None` for a step that passes its input through.
 pub(crate) type StepRecipe = Option<(Arc<Script>, Vec<(String, f64)>)>;
 
-/// An entity's SDF: the grid it covers, in the mesh's space, and the image holding it. It is
+/// An entity's SDF: the grid it covers, in the mesh's space, and the field holding it. It is
 /// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
 #[derive(Component, Debug)]
 pub struct SdfData {
     pub grid: SdfGrid,
     /// The pipeline's result, which export and snapshots read.
-    pub sdf: Handle<Image>,
+    pub sdf: FieldHandle,
     /// What the preview draws: the result, or the output of the step
     /// [`crate::SdfPipeline::preview`] chooses.
-    pub preview: Handle<Image>,
+    pub preview: FieldHandle,
     /// How steep the result is, as `distill_gpu::SteepnessCheck` measures it: about 1 for
     /// a true distance; over 1, a script has made the field steeper than a distance, so its
     /// values overstate how far the surface is. 1 until it has been measured.
@@ -125,9 +172,9 @@ pub struct SdfData {
     /// How the last run computed its steps' outputs, to compute again one it did not keep,
     /// set once the GPU has been asked to run it; its source is the voxelized mesh's field.
     pub(crate) replay: Option<Replay>,
-    /// The sparse field each image of the last run stands for: the voxelized mesh's and
-    /// each field its steps wrote. The preview draws them.
-    pub(crate) fields: std::collections::HashMap<AssetId<Image>, Arc<SparseSdf>>,
+    /// The fields of the last run: the voxelized mesh's and each its steps wrote. The
+    /// preview draws them.
+    pub(crate) fields: std::collections::HashMap<FieldId, Arc<SparseSdf>>,
     /// What each step of the last run computes, by step, to compute a step's output again
     /// when it is not kept.
     pub(crate) recipe: Arc<[StepRecipe]>,
@@ -254,25 +301,4 @@ impl SdfData {
         queue.submit([encoder.finish()]);
         Some(input)
     }
-}
-
-/// An empty SDF image for `grid`, with `usage` added to what distill_gpu's passes need,
-/// sampled linearly. Only the render world holds it; its data never exists on the CPU.
-pub(crate) fn sdf_image(grid: &SdfGrid, usage: TextureUsages) -> Image {
-    let mut descriptor = distill_gpu::sdf_texture_descriptor(grid);
-    descriptor.usage |= usage;
-    let mut image = Image::new_uninit(
-        descriptor.size,
-        descriptor.dimension,
-        descriptor.format,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.texture_descriptor = descriptor;
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    image
 }

@@ -35,7 +35,7 @@ pub use preview::{
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
-pub use sdf::{FieldAt, SdfData};
+pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use voxelization::{
     BRICK_BYTES, BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationPlugin,
     VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
