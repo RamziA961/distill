@@ -30,7 +30,8 @@ use bevy::{
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, BrickCount, PassTimer, ReadbackError, Voxelization, Voxelizer, check_sdf_format,
+    BRICK_VOXELS, BrickCount, PassTimer, ReadbackError, SparseSdf, Voxelization, Voxelizer,
+    check_sdf_format,
 };
 
 use crate::{
@@ -118,8 +119,8 @@ enum Stage {
     Counting(Voxelization, BrickCount),
     /// The bricks given a pool, and those recorded so far.
     Bricks(Voxelization, Slabs),
-    /// The field's layers written so far.
-    Densify(Voxelization, Slabs),
+    /// The field, sampled, and its dense layers written so far.
+    Densify(SparseSdf, Slabs),
 }
 
 /// How long a slab should keep the GPU: well inside the two seconds the strictest driver
@@ -312,9 +313,9 @@ impl RenderJob for Voxelize {
         loop {
             match std::mem::replace(&mut job.stage, Stage::Start) {
                 Stage::Start => {
-                    let image = images.get(job.image)?;
-                    let voxelization =
-                        voxelizer.prepare(wgpu_device, &job.bvh, &job.grid, &image.texture_view);
+                    // Not before the image it ends in is on the GPU.
+                    images.get(job.image)?;
+                    let voxelization = voxelizer.prepare(wgpu_device, &job.bvh, &job.grid);
                     let (layers, points) = voxelization.coarse_layers();
                     job.stage = Stage::Coarse(voxelization, Slabs::new(layers, points));
                 }
@@ -351,7 +352,7 @@ impl RenderJob for Voxelize {
                             bricks,
                             cells, "Sampling the mesh finely in {bricks} of {cells} cells."
                         );
-                        let most = job.most_bricks.min(Voxelizer::most_bricks(wgpu_device));
+                        let most = job.most_bricks.min(SparseSdf::most_bricks(wgpu_device));
                         if bricks > most
                             || voxelizer
                                 .give_pool(wgpu_device, &mut voxelization, bricks)
@@ -375,15 +376,27 @@ impl RenderJob for Voxelize {
                         job.stage = Stage::Bricks(voxelization, slabs);
                         return None;
                     }
-                    let (layers, voxels) = voxelization.layers();
-                    job.stage = Stage::Densify(voxelization, Slabs::new(layers, voxels));
+                    let n = job.grid.resolution;
+                    let slabs = Slabs::new(n.z, u64::from(n.x) * u64::from(n.y));
+                    job.stage = Stage::Densify(voxelization.into_field(), slabs);
                 }
-                Stage::Densify(voxelization, mut slabs) => {
+                Stage::Densify(field, mut slabs) => {
+                    let Some(image) = images.get(job.image) else {
+                        job.stage = Stage::Densify(field, slabs);
+                        return None;
+                    };
                     let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
-                        voxelizer.record_densify(wgpu_device, e, &voxelization, part, t);
+                        voxelizer.densifier().record(
+                            wgpu_device,
+                            e,
+                            &field,
+                            &image.texture_view,
+                            part,
+                            t,
+                        );
                     });
                     if last != Some(true) {
-                        job.stage = Stage::Densify(voxelization, slabs);
+                        job.stage = Stage::Densify(field, slabs);
                         return None;
                     }
                     return Some(Voxelized::Done(job.image));

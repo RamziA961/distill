@@ -80,8 +80,8 @@ flowchart TD
   and with the `remote` feature the control server.
 - `crates/distill_bevy`: one Bevy plugin per stage of turning a mesh into a model, each
   giving the model's entity a component; `DistillPlugins` adds them all.
-- `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, reading a
-  texture back) and the shared WESL modules.
+- `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, sparse
+  fields and writing them out dense, reading a texture back) and the shared WESL modules.
 - `crates/distill_core`: plain Rust: geometry, the BVH, the grid, meshing, mesh writers and
   questions about a field.
 - `crates/distill_protocol`: what the running app can be asked and what it answers, shared
@@ -143,17 +143,18 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   which can lie far from every triangle, so the corner's winding number must sit further
   from a half than the boundary's pieces let it change over the cell. Each corner checks
   that once, as it is sampled, for every cell it bounds. A closed mesh has no boundary, so
-  only distance counts. The GPU counts the bricks, and the job waits a frame
-  or so to read the count back and make a pool that holds them, or has the mesh voxelized
-  coarser if they pass the budget. It samples the corners, then the bricks, and last writes
+  only distance counts. The GPU counts the bricks, and the job waits a frame or so to read
+  the count back and make a pool that holds them, or has the mesh voxelized coarser if
+  they pass the budget. The result is a `SparseSdf`: the coarse grid, the table and the
+  pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU. It samples the corners, then the bricks, and last writes
   the dense texture, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer
   than a driver lets one job run before it resets the GPU, so each slab is sized from how
   long the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
   waits a frame for the next; where it cannot write them, by the wall clock, which can
-  count a wait for a frame, so slabs then go one at a time and grow more slowly. The dense
-  texture is written from the bricks, and elsewhere from the cell's
-  corners interpolated, for the steps and the preview to read as before. Within 3 voxels
+  count a wait for a frame, so slabs then go one at a time and grow more slowly. A
+  `Densifier` then writes the field out as a dense texture, from the bricks, and elsewhere
+  from the cell's corners interpolated, for the steps and the preview to read as before. Within 3 voxels
   of the surface the texture holds the exact distance; past that it is a cell's corners
   interpolated, held within a voxel per voxel of the bricks on the cell's faces, as a
   distance must be, so it meets them without a jump.
@@ -196,8 +197,9 @@ of its work and go on next frame, and can ask for a call once the frame's work i
 submitted or once the GPU has done it. Voxelizing and pipeline runs are its two kinds.
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
-`crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`
-and reading back in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
+`crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
+sparse fields and densifying in `crates/distill_gpu/src/sparse.rs`, and reading back in
+`crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
 in `crates/distill_core/src/`; exports in `src/output.rs`.
 
 ### Pipelines and scripts

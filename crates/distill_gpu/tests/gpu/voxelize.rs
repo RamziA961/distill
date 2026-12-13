@@ -27,7 +27,7 @@ fn voxelize_counting(
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
     let texture = device.create_texture(&sdf_texture_descriptor(grid));
     let view = texture.create_view(&Default::default());
-    let bricks = voxelizer
+    let (_, bricks) = voxelizer
         .voxelize(device, queue, bvh, grid, &view)
         .unwrap_or_else(|e| panic!("{e}"));
     (read_sdf(device, queue, &texture, grid).unwrap(), bricks)
@@ -149,9 +149,9 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
-/// The coarse grid's layers, the bricks and the field's layers each recorded a part at a
-/// time, the bricks and the field's layers each in its own submission, give exactly what
-/// one pass over each does.
+/// The coarse grid's layers, the bricks and the dense field's layers each recorded a part
+/// at a time, the bricks and the dense layers each in its own submission, give exactly
+/// what one pass over each does.
 #[test]
 fn parts_fill_the_grid_as_one_pass_each_does() {
     let (device, queue) = gpu();
@@ -163,7 +163,7 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let texture = device.create_texture(&sdf_texture_descriptor(&grid));
     let view = texture.create_view(&Default::default());
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid);
     let mut encoder = device.create_command_encoder(&Default::default());
     let (corner_layers, _) = voxelization.coarse_layers();
     for layer in 0..corner_layers {
@@ -193,11 +193,14 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
         queue.submit([encoder.finish()]);
         first += size;
     }
-    // The coarse grid's layers, then the field's, in parts too.
+    // The field's layers written out in parts too.
+    let field = voxelization.into_field();
     for layer in 0..grid.resolution.z.div_ceil(5) {
         let mut encoder = device.create_command_encoder(&Default::default());
         let layers = layer * 5..layer * 5 + 5;
-        voxelizer.record_densify(&device, &mut encoder, &voxelization, layers, None);
+        voxelizer
+            .densifier()
+            .record(&device, &mut encoder, &field, &view, layers, None);
         queue.submit([encoder.finish()]);
     }
     let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
@@ -235,9 +238,7 @@ fn a_timed_slab_says_how_long_it_took() {
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, Quat::IDENTITY), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 64, 4).unwrap();
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
-    let view = texture.create_view(&Default::default());
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid);
     let mut encoder = device.create_command_encoder(&Default::default());
     voxelizer.record_coarse(&device, &mut encoder, &voxelization, 0..u32::MAX, None);
     let count = voxelizer.record_choose(&mut encoder, &voxelization);

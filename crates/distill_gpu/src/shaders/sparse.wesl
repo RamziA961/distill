@@ -1,0 +1,148 @@
+// A sparse field on the GPU, as `distill_core::SparseField` holds it on the CPU: the grid
+// is cut into cells of BRICK³ voxels; a coarse grid holds the field at every cell's
+// corners, and a pool of bricks holds it at every voxel of the cells near the surface,
+// each SIDE³ values: its own voxels and the next cell's first layer. A table gives each
+// cell its brick's slot in the pool, or EMPTY. Values are in voxels.
+//
+// The helpers take the grid's resolution; `field_at` reads the field bound below, which
+// a shader binds by importing it.
+
+import package::common_types::SdfGrid;
+
+// Same as distill_core::BRICK.
+const BRICK: u32 = 8u;
+// Values a brick holds along each side: its own and the next cell's first layer.
+const SIDE: u32 = 9u;
+// A cell with no brick.
+const EMPTY: u32 = 0xffffffffu;
+
+// Cells along each axis of a grid of `resolution` voxels.
+fn cells_of(resolution: vec3<u32>) -> vec3<u32> {
+    return (resolution + BRICK - 1u) / BRICK;
+}
+
+// Where `cell` is in a table of `cells`, x fastest.
+fn cell_index_of(cell: vec3<u32>, cells: vec3<u32>) -> u32 {
+    return cell.x + cell.y * cells.x + cell.z * cells.x * cells.y;
+}
+
+// The cell at `index` of a table of `cells`.
+fn cell_at(index: u32, cells: vec3<u32>) -> vec3<u32> {
+    return vec3<u32>(index % cells.x, (index / cells.x) % cells.y, index / (cells.x * cells.y));
+}
+
+// Where `corner` is in a coarse grid of `cells`, which has a corner more along each axis.
+fn corner_index_of(corner: vec3<u32>, cells: vec3<u32>) -> u32 {
+    let n = cells + 1u;
+    return corner.x + corner.y * n.x + corner.z * n.x * n.y;
+}
+
+// The voxel at the corner `corner` cells from the grid's first: the corner's own, or the
+// last voxel along an axis where a cell at the grid's far faces is partial.
+fn corner_voxel_of(corner: vec3<u32>, resolution: vec3<u32>) -> vec3<u32> {
+    return min(corner * BRICK, resolution - 1u);
+}
+
+// Where brick `slot` starts in a pool `atlas` bricks along x and y.
+fn atlas_origin(slot: u32, atlas: vec2<u32>) -> vec3<u32> {
+    return vec3<u32>(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y))
+        * SIDE;
+}
+
+@group(0) @binding(0)
+var<uniform> grid: SdfGrid;
+
+// The field at the cells' corners, in voxels.
+@group(0) @binding(1)
+var<storage, read> field_coarse: array<f32>;
+
+// Each cell's brick, or EMPTY.
+@group(0) @binding(2)
+var<storage, read> field_table: array<u32>;
+
+@group(0) @binding(3)
+var field_pool: texture_3d<f32>;
+
+// The value at `local` in `cell`'s brick, in voxels, if it has one, saying whether in
+// `found`.
+fn field_in_brick(cell: vec3<u32>, local: vec3<u32>, found: ptr<function, bool>) -> f32 {
+    let slot = field_table[cell_index_of(cell, cells_of(grid.resolution))];
+    *found = slot != EMPTY;
+    if (!*found) {
+        return 0.0;
+    }
+    let atlas = textureDimensions(field_pool).xy / SIDE;
+    return textureLoad(field_pool, atlas_origin(slot, atlas) + local, 0).x;
+}
+
+// The corners of `cell`, which has no brick, interpolated at voxel `id`, in voxels, then
+// held by each face of the cell a neighbour's brick holds: the field changes no faster
+// than a distance, so it is within the distance to the face of the value there, straight
+// across. Mirrors SparseField::far.
+fn field_far(id: vec3<u32>, cell: vec3<u32>) -> f32 {
+    let n = cells_of(grid.resolution);
+    let low = corner_voxel_of(cell, grid.resolution);
+    let high = corner_voxel_of(cell + 1u, grid.resolution);
+    let span = vec3<f32>(max(high - low, vec3<u32>(1u)));
+    let t = clamp(vec3<f32>(id - low) / span, vec3<f32>(0.0), vec3<f32>(1.0));
+    var value = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
+        let weight = select(1.0 - t, t, step == vec3<u32>(1u));
+        value += weight.x * weight.y * weight.z * field_coarse[corner_index_of(cell + step, n)];
+    }
+    let last = grid.resolution - 1u;
+    var least = -3.4e38;
+    var most = 3.4e38;
+    for (var axis = 0u; axis < 3u; axis++) {
+        for (var side = 0u; side < 2u; side++) {
+            var next = cell;
+            if (side == 1u) {
+                next[axis] += 1u;
+                if (next[axis] >= n[axis]) {
+                    continue;
+                }
+            } else {
+                if (cell[axis] == 0u) {
+                    continue;
+                }
+                next[axis] -= 1u;
+            }
+            var face = id;
+            face[axis] = (cell[axis] + side) * BRICK;
+            if (face[axis] > last[axis]) {
+                continue;
+            }
+            var found = false;
+            let held = field_in_brick(next, face - next * BRICK, &found);
+            if (!found) {
+                continue;
+            }
+            let across = f32(max(face[axis], id[axis]) - min(face[axis], id[axis]));
+            least = max(least, held - across);
+            most = min(most, held + across);
+        }
+    }
+    return clamp(value, min(least, most), most);
+}
+
+// The field at voxel `id`, in voxels: from a brick holding it, the cell's own or, on a
+// cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
+// grid. Mirrors SparseField::at.
+fn field_at(id: vec3<u32>) -> f32 {
+    let cell = id / BRICK;
+    let local = id % BRICK;
+    let back = (local == vec3<u32>(0u)) & (cell > vec3<u32>(0u));
+    for (var corner = 0u; corner < 8u; corner++) {
+        let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
+        if (any((step == vec3<u32>(1u)) & !back)) {
+            continue;
+        }
+        var found = false;
+        let value = field_in_brick(cell - step, local + step * BRICK, &found);
+        if (found) {
+            return value;
+        }
+    }
+    return field_far(id, cell);
+}

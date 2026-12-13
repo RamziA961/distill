@@ -48,17 +48,19 @@ macro_rules! shader_file {
 }
 
 /// Modules other shaders import.
-pub const LIBRARY: [ShaderFile; 7] = [
+pub const LIBRARY: [ShaderFile; 8] = [
     shader_file!("common_types"),
     shader_file!("distance_fns"),
     shader_file!("noise"),
     shader_file!("script"),
     shader_file!("sdf"),
     shader_file!("space"),
+    shader_file!("sparse"),
     shader_file!("util_fns"),
 ];
 
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
+pub(crate) const DENSIFY: ShaderFile = shader_file!("densify");
 pub(crate) const FACES: ShaderFile = shader_file!("faces");
 pub(crate) const STEEPNESS: ShaderFile = shader_file!("steepness");
 
@@ -170,7 +172,10 @@ fn compile_module(
     extra: Option<(ModulePath, &str)>,
 ) -> Result<naga::Module, ShaderError> {
     let mut resolver = VirtualResolver::new();
-    for file in LIBRARY.iter().chain([&VOXELIZE, &FACES, &STEEPNESS]) {
+    for file in LIBRARY
+        .iter()
+        .chain([&VOXELIZE, &DENSIFY, &FACES, &STEEPNESS])
+    {
         resolver.add_module(file.module_path(), file.source.into());
     }
     if let Some((path, source)) = extra {
