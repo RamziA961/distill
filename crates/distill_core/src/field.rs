@@ -4,13 +4,22 @@
 
 use glam::{UVec3, Vec2, Vec3};
 
-use crate::{geometry::Aabb, grid::SdfGrid};
+use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
 
-/// A field's values on a grid, one per voxel in the grid's storage order, negative inside.
+/// A field's values on a grid, negative inside: one per voxel, or a [`SparseField`]'s
+/// bricks near the surface and its coarse grid elsewhere. Both answer the same questions;
+/// see [`SparseField`] for where a sparse field's answers differ from the dense one's.
 #[derive(Clone, Copy, Debug)]
 pub struct Field<'a> {
     pub grid: SdfGrid,
-    values: &'a [f32],
+    values: Values<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Values<'a> {
+    /// One per voxel, in the grid's storage order.
+    Dense(&'a [f32]),
+    Sparse(&'a SparseField),
 }
 
 /// Where a ray crosses the surface.
@@ -34,29 +43,33 @@ const BISECTIONS: u32 = 24;
 impl<'a> Field<'a> {
     /// The field `values` holds on `grid`, or `None` if it does not hold one per voxel.
     pub fn new(grid: SdfGrid, values: &'a [f32]) -> Option<Self> {
-        (values.len() == grid.voxel_count()).then_some(Self { grid, values })
+        (values.len() == grid.voxel_count()).then_some(Self {
+            grid,
+            values: Values::Dense(values),
+        })
     }
 
-    fn at(&self, index: UVec3) -> f32 {
-        self.values[self.grid.linear_index(index)]
+    /// The field `sparse` holds.
+    pub fn sparse(sparse: &'a SparseField) -> Self {
+        Self {
+            grid: sparse.grid(),
+            values: Values::Sparse(sparse),
+        }
+    }
+
+    /// The field at voxel `index`'s centre.
+    pub(crate) fn at(&self, index: UVec3) -> f32 {
+        match self.values {
+            Values::Dense(values) => values[self.grid.linear_index(index)],
+            Values::Sparse(sparse) => sparse.at(index),
+        }
     }
 
     /// The field at `p`, interpolated between voxel centres; outside the grid, the value at
     /// its nearest edge. The same as the scripts' `sample_sdf`.
     pub fn sample(&self, p: Vec3) -> f32 {
-        let last = self.grid.resolution.as_ivec3() - 1;
         let g = (p - self.grid.min) / self.grid.voxel_size - 0.5;
-        let base = g.floor();
-        let f = (g - base).clamp(Vec3::ZERO, Vec3::ONE);
-        let base = base.as_ivec3();
-        let index = |offset: glam::IVec3| (base + offset).clamp(glam::IVec3::ZERO, last).as_uvec3();
-        let corner = |x: i32, y: i32, z: i32| self.at(index(glam::IVec3::new(x, y, z)));
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), f.x);
-        let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), f.x);
-        let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), f.x);
-        let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), f.x);
-        lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
+        trilinear(self.grid.resolution, g, |index| self.at(index))
     }
 
     /// The direction the field rises fastest at `p`, by central differences a voxel apart:
@@ -77,11 +90,10 @@ impl<'a> Field<'a> {
     /// surface crosses it. Exact for a flat surface through a voxel square to an axis.
     pub fn volume(&self) -> f32 {
         let h = self.grid.voxel_size;
-        let filled: f64 = self
-            .values
-            .iter()
-            .map(|&value| f64::from((0.5 - value / h).clamp(0.0, 1.0)))
-            .sum();
+        let filled = match self.values {
+            Values::Dense(values) => values.iter().map(|&value| filled(value, h)).sum(),
+            Values::Sparse(sparse) => sparse.filled(),
+        };
         (filled * f64::from(h).powi(3)) as f32
     }
 
@@ -226,6 +238,28 @@ impl<'a> Field<'a> {
         }
         hits
     }
+}
+
+/// The values `value` gives on a grid of `resolution` interpolated at `g`, in units of the
+/// grid's spacing from its first value; past the grid, the value at its nearest edge.
+pub(crate) fn trilinear(resolution: UVec3, g: Vec3, value: impl Fn(UVec3) -> f32) -> f32 {
+    let last = resolution.as_ivec3() - 1;
+    let base = g.floor();
+    let f = (g - base).clamp(Vec3::ZERO, Vec3::ONE);
+    let base = base.as_ivec3();
+    let index = |offset: glam::IVec3| (base + offset).clamp(glam::IVec3::ZERO, last).as_uvec3();
+    let corner = |x: i32, y: i32, z: i32| value(index(glam::IVec3::new(x, y, z)));
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), f.x);
+    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), f.x);
+    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), f.x);
+    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), f.x);
+    lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
+}
+
+/// How much of a voxel holding `value` is solid, as [`Field::volume`] counts it.
+pub(crate) fn filled(value: f32, voxel_size: f32) -> f64 {
+    f64::from((0.5 - value / voxel_size).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

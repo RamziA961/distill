@@ -158,7 +158,15 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   the grid.
 - **Measure**: `distill_core`'s `Field` answers questions about a field on its grid: its
   value anywhere (interpolated as the scripts' `sample_sdf` reads it), the box around the
-  solid within a region, and every place a ray crosses the surface.
+  solid within a region, and every place a ray crosses the surface. It reads either one
+  value per voxel or a `SparseField`: a coarse grid with a value per 8³ cell, and bricks of
+  fine voxels only in cells near the surface, chosen by sign change and by coming within
+  3 voxels of the surface at the steepness about the cell, far enough that normals at the
+  surface read bricks only. Bricks share their far faces with the cells after them, so a
+  sample reads one brick. A sparse field gives the dense field's values wherever a brick
+  holds them, and elsewhere the coarse grid held to its cell's side of the band, so its
+  surface, volume, extent and ray crossings are the dense field's. Only the CPU builds one
+  so far, from a dense field read back.
 
 Work done for an entity in the render world goes through `render_jobs`: a kind of work
 implements `RenderJob`, saying which component asks for it, what tells a request from one
