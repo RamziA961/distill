@@ -28,7 +28,14 @@ var<uniform> grid: SdfGrid;
 // the voxel at the corner, or the last voxel where a cell at the grid's far faces is
 // partial.
 @group(1) @binding(1)
-var<storage, read_write> coarse: array<f32>;
+var<storage, read_write> coarse: array<Corner>;
+
+// A cell corner's sample: its signed distance, in voxels, and the winding number there,
+// which tells `choose` whether the field's sign can change nearby.
+struct Corner {
+    distance: f32,
+    winding: f32,
+}
 
 // Each cell's brick, or EMPTY.
 @group(1) @binding(2)
@@ -42,16 +49,49 @@ var<storage, read_write> brick_cells: array<u32>;
 @group(1) @binding(4)
 var<storage, read_write> brick_count: atomic<u32>;
 
-// The bricks `fine` and `densify` reach, and where they are in the pool: bricks along x
-// and y of the pool's atlas.
-struct Bricks {
+// A piece of the mesh's boundary: a sphere holding some of its edges, and their length,
+// in model units. Mirrors `distill_core::GpuBoundary`.
+struct Boundary {
+    center: vec3<f32>,
+    radius: f32,
+    length: f32,
+}
+
+// The mesh's boundary in pieces: Bvh::boundary. One of no length for a closed mesh.
+@group(0) @binding(3)
+var<storage, read> boundary: array<Boundary>;
+
+// A bound on how much the winding number changes over any straight path of `reach` from
+// `p`, in model units, every point of it at least `clear` from the mesh; or a negative
+// number if none can be given, the path reaching the boundary.
+fn winding_change(p: vec3<f32>, reach: f32, clear: f32) -> f32 {
+    var change = 0.0;
+    for (var i = 0u; i < arrayLength(&boundary); i++) {
+        let piece = boundary[i];
+        // The boundary is part of the mesh, so it is no nearer than `clear` either.
+        let away = max(distance(p, piece.center) - piece.radius - reach, clear);
+        if (piece.length > 0.0) {
+            if (away <= 0.0) {
+                return -1.0;
+            }
+            change += piece.length / (away * away);
+        }
+    }
+    return change * reach / (4.0 * PI);
+}
+
+// The part of the work a dispatch does, so that heavy work can be spread over frames: the
+// layers of coarse points `sample_coarse` samples, the bricks `sample_bricks` samples, or
+// the layers of voxels `densify` writes; and where bricks are in the pool, as bricks along
+// x and y of its atlas.
+struct Part {
     first: u32,
     end: u32,
     atlas: vec2<u32>,
 }
 
 @group(2) @binding(0)
-var<uniform> bricks: Bricks;
+var<uniform> part: Part;
 
 // The pool: SIDE³ texels a brick, written by `fine`.
 @group(2) @binding(1)
@@ -170,14 +210,19 @@ fn cell_index(cell: vec3<u32>) -> u32 {
     return cell.x + cell.y * n.x + cell.z * n.x * n.y;
 }
 
-// The signed distance to the mesh at voxel `id`'s centre, in model units.
-fn signed_distance(id: vec3<u32>) -> f32 {
+// The distance to the mesh at voxel `id`'s centre, in model units, and the winding
+// number there.
+fn sample_mesh(id: vec3<u32>) -> vec2<f32> {
     // Same as SdfGrid::voxel_center.
     let p = grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
-    let distance = closest_distance(p);
-    // Inside where |w| > 0.5, so meshes wound inward work too.
-    let inside = abs(winding_number(p)) > 0.5;
-    return select(distance, -distance, inside);
+    return vec2<f32>(closest_distance(p), winding_number(p));
+}
+
+// The signed distance to the mesh at voxel `id`'s centre, in model units: negative where
+// |w| > 0.5, so meshes wound inward work too.
+fn signed_distance(id: vec3<u32>) -> f32 {
+    let sample = sample_mesh(id);
+    return select(sample.x, -sample.x, abs(sample.y) > 0.5);
 }
 
 // The voxel at the corner of cells `corner` away from the grid's first.
@@ -191,18 +236,30 @@ fn corner_index(corner: vec3<u32>) -> u32 {
 }
 
 @compute @workgroup_size(4, 4, 4)
-fn sample_coarse(@builtin(global_invocation_id) corner: vec3<u32>) {
-    if (any(corner > cells())) {
+fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let corner = invocation + vec3<u32>(0u, 0u, part.first);
+    if (any(corner > cells()) || corner.z >= part.end) {
         return;
     }
-    coarse[corner_index(corner)] = signed_distance(corner_voxel(corner)) / grid.voxel_size;
+    let sample = sample_mesh(corner_voxel(corner));
+    let distance = select(sample.x, -sample.x, abs(sample.y) > 0.5);
+    coarse[corner_index(corner)] = Corner(distance / grid.voxel_size, sample.y);
 }
+
+// How far the winding number must be from 0.5 at a corner, over and above the bound on how
+// fast it changes, for its side of 0.5 to be trusted: what summing far nodes through their
+// dipoles can have moved it by.
+const WINDING_MARGIN: f32 = 0.05;
 
 // A cell gets a brick unless a corner shows the surface cannot come within the band of
 // any voxel its brick is chosen by, those of the brick and REACH past it: the field is a
 // distance, so it is no nearer than a corner's value less how far those voxels are from
-// it. Or where its corners differ in sign, which a mesh's holes can make far from any
-// surface.
+// it. Or unless a corner shows the field's sign cannot change over those voxels either: a
+// mesh's holes leave seams where the winding number crosses 0.5, which can lie far from
+// any triangle. Away from the mesh it changes no faster than the boundary's length over
+// 4π times the distance squared, summed over its pieces, so a corner far enough from both
+// the mesh's boundary and 0.5 rules a seam out. A closed mesh has no boundary, so any far
+// corner rules it out.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells();
@@ -214,16 +271,29 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let low = clamp(origin - i32(REACH), vec3<i32>(0), last);
     let high = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
     var far = false;
+    var one_sided = false;
     var inside = 0u;
     for (var corner = 0u; corner < 8u; corner++) {
         let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
-        let value = coarse[corner_index(cell + step)];
+        let sample = coarse[corner_index(cell + step)];
+        let value = sample.distance;
         let at = vec3<i32>(corner_voxel(cell + step));
         let farthest = length(vec3<f32>(max(at - low, high - at)));
         far = far || abs(value) > BAND_VOXELS + farthest;
+        // Every point on the way from the corner to those voxels is at least `clear` from
+        // the mesh.
+        let clear = (abs(value) - farthest) * grid.voxel_size;
+        if (clear > 0.0) {
+            let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
+            let change = winding_change(p, farthest * grid.voxel_size, clear);
+            let w = abs(sample.winding);
+            one_sided = one_sided || (change >= 0.0 && abs(w - 0.5) > change + WINDING_MARGIN);
+        }
         inside += u32(value < 0.0);
     }
-    let near = !far || (inside != 0u && inside != 8u);
+    // Corners on both sides can only be told apart by a seam the bound missed, as the
+    // winding number is summed only roughly far away: a brick there too.
+    let near = !(far && one_sided) || (inside != 0u && inside != 8u);
     if (near) {
         let slot = atomicAdd(&brick_count, 1u);
         table[cell_index(cell)] = slot;
@@ -235,7 +305,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
 
 // Where brick `slot` starts in the pool.
 fn atlas_origin(slot: u32) -> vec3<u32> {
-    let a = bricks.atlas;
+    let a = part.atlas;
     return vec3<u32>(slot % a.x, (slot / a.x) % a.y, slot / (a.x * a.y)) * SIDE;
 }
 
@@ -246,8 +316,8 @@ fn sample_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
-    let slot = bricks.first + group.x + group.y * 65535u;
-    if (slot >= bricks.end) {
+    let slot = part.first + group.x + group.y * 65535u;
+    if (slot >= part.end) {
         return;
     }
     let n = cells();
@@ -286,7 +356,7 @@ fn far(id: vec3<u32>, cell: vec3<u32>) -> f32 {
     for (var corner = 0u; corner < 8u; corner++) {
         let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
         let weight = select(1.0 - t, t, step == vec3<u32>(1u));
-        value += weight.x * weight.y * weight.z * coarse[corner_index(cell + step)];
+        value += weight.x * weight.y * weight.z * coarse[corner_index(cell + step)].distance;
     }
     // Each face of the cell a neighbour's brick holds bounds the field here: it changes no
     // faster than a distance, so it is within the distance to the face of the value there,
@@ -331,8 +401,9 @@ fn far(id: vec3<u32>, cell: vec3<u32>) -> f32 {
 // cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
 // grid. Mirrors SparseField::at.
 @compute @workgroup_size(4, 4, 4)
-fn densify(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (any(id >= grid.resolution)) {
+fn densify(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let id = invocation + vec3<u32>(0u, 0u, part.first);
+    if (any(id >= grid.resolution) || id.z >= part.end) {
         return;
     }
     let cell = id / BRICK;

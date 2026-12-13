@@ -1,11 +1,11 @@
 //! Voxelizes meshes with distill_gpu inside Bevy's render world, into a texture of their
 //! own that script steps then read. Nothing here comes back to the CPU.
 //!
-//! The mesh is sampled sparsely: once per cell of the grid, then finely only in the cells
-//! near its surface, its bricks, which the GPU counts first. A heavy mesh on a fine grid
-//! can still take the GPU seconds, longer than drivers let one job run before they reset
-//! the GPU, so its bricks are sampled a slab a frame, each sized from how long the one
-//! before took. The bricks and the coarse grid are then written out dense.
+//! The mesh is sampled sparsely: at every cell's corners, then finely only in the cells
+//! near its surface, its bricks, which the GPU counts first. The bricks and the coarse
+//! grid are then written out dense. A heavy mesh on a fine grid can still take the GPU
+//! seconds, longer than drivers let one job run before they reset the GPU, so each part is
+//! recorded a slab a frame, each sized from how long the one before took.
 
 use std::{
     collections::VecDeque,
@@ -23,7 +23,7 @@ use bevy::{
     render::{
         RenderApp,
         render_asset::RenderAssets,
-        render_resource::{TextureUsages, WgpuFeatures},
+        render_resource::{CommandEncoder, TextureUsages, WgpuFeatures},
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
         texture::GpuImage,
     },
@@ -35,7 +35,10 @@ use crate::{
     bvh::BvhData,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::sdf_image,
-    voxelization::{GridRoom, Sides, VoxelResolution, VoxelizationSystems, VoxelizeTargetMarker},
+    voxelization::{
+        BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationSystems,
+        VoxelizeTargetMarker,
+    },
 };
 
 /// Voxels between the room left around the mesh and the grid's faces, along the longest
@@ -49,6 +52,9 @@ pub struct VoxelizedSdf {
     pub grid: SdfGrid,
     /// The room left around the mesh's bounds, which the grid was fitted to.
     pub(crate) room: Sides,
+    /// The resolution the grid was fitted with, and the most bricks it may take.
+    resolution: u32,
+    most_bricks: u32,
     pub(crate) image: Handle<Image>,
     /// Whether the image has been submitted to the GPU.
     voxelized: bool,
@@ -78,17 +84,35 @@ struct Job {
     bvh: Bvh,
     grid: SdfGrid,
     image: AssetId<Image>,
+    /// The most bricks the budget allows.
+    most_bricks: u32,
     stage: Stage,
 }
 
-/// How far a [`Job`] has got.
+/// How a [`Job`] ended, for its image.
+enum Voxelized {
+    Done(AssetId<Image>),
+    /// Its cells near the surface took more bricks than the budget or the GPU allow.
+    TooManyBricks {
+        image: AssetId<Image>,
+        bricks: u32,
+        most: u32,
+    },
+}
+
+/// How far a [`Job`] has got. Each part of the work that can be heavy is recorded a slab a
+/// frame.
 enum Stage {
     /// Waiting for the image to reach the GPU.
     Start,
-    /// The cells recorded, waiting for the GPU to say how many bricks they took.
+    /// The coarse grid's layers recorded so far.
+    Coarse(Voxelization, Slabs),
+    /// The cells given bricks, waiting for the GPU to say how many.
     Counting(Voxelization, BrickCount),
     /// The bricks given a pool, and those recorded so far.
     Bricks(Voxelization, Slabs),
+    /// The field's layers written so far.
+    Densify(Voxelization, Slabs),
 }
 
 /// How long a slab should keep the GPU: well inside the two seconds the strictest driver
@@ -131,27 +155,30 @@ enum Reading {
 /// Reads how long a slab took.
 type Timing = Box<dyn Fn() -> Reading + Send + Sync>;
 
-/// Splits a grid's bricks into slabs, each sized from how long the last one run took.
-/// Timed on the GPU, two may be in flight, so the GPU need not wait a frame for the next;
-/// timed on the wall clock, whose times would then overlap, one.
+/// Splits a part of the work, a run of items such as bricks or layers, into slabs, each
+/// sized from how long the last one run took. Timed on the GPU, two may be in flight, so
+/// the GPU need not wait a frame for the next; timed on the wall clock, whose times would
+/// then overlap, one.
 struct Slabs {
-    /// The bricks to sample.
-    bricks: u32,
-    /// The first brick not yet recorded.
+    /// The items to record.
+    items: u32,
+    /// Voxels or points each item samples, which sizes the first slab.
+    item_voxels: u64,
+    /// The first item not yet recorded.
     next: u32,
-    /// Bricks the next slab holds.
+    /// Items the next slab holds.
     size: u32,
-    /// The slabs in flight, oldest first: their bricks, and how long each took.
+    /// The slabs in flight, oldest first: their items, and how long each took.
     in_flight: VecDeque<(u32, Timing)>,
 }
 
 impl Slabs {
-    fn new(bricks: u32) -> Self {
+    fn new(items: u32, item_voxels: u64) -> Self {
         Self {
-            bricks,
+            items,
+            item_voxels,
             next: 0,
-            size: (FIRST_SLAB_VOXELS / u64::from(BRICK_VOXELS)).clamp(1, u64::from(u32::MAX))
-                as u32,
+            size: (FIRST_SLAB_VOXELS / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
             in_flight: VecDeque::new(),
         }
     }
@@ -171,14 +198,19 @@ impl Slabs {
         if self.in_flight.len() >= most_in_flight {
             return None;
         }
-        let slab = self.next..self.next.saturating_add(self.size).min(self.bricks);
+        let slab = self.next..self.next.saturating_add(self.size).min(self.items);
         self.next = slab.end;
         Some(slab)
     }
 
-    /// Whether every brick has been recorded.
+    /// Whether every item has been recorded.
     fn recorded(&self) -> bool {
-        self.next >= self.bricks
+        self.next >= self.items
+    }
+
+    /// Voxels or points `slab` samples.
+    fn voxels(&self, slab: &Range<u32>) -> u64 {
+        slab.len() as u64 * self.item_voxels
     }
 
     /// Waits for `slab`, just recorded, to be run, then sizes the next from what `timing`
@@ -188,17 +220,12 @@ impl Slabs {
     }
 }
 
-/// Voxels sampled for `slab`'s bricks.
-fn voxels(slab: &Range<u32>) -> u64 {
-    slab.len() as u64 * u64::from(BRICK_VOXELS)
-}
-
-/// The size, in bricks, for the next slab to take about [`SLAB_TIME`], given that `bricks`
-/// took `took` by `clock`: fewer than `size` when the slab ended the grid's bricks. It
+/// The size, in items, for the next slab to take about [`SLAB_TIME`], given that `items`
+/// took `took` by `clock`: fewer than `size` when the slab ended the work. It
 /// changes `size` by at most [`MOST_SLAB_CHANGE`], or grows it by
 /// [`MOST_TIMED_SLAB_GROWTH`] when timed on the GPU.
-fn resized(size: u32, bricks: u32, took: Duration, clock: Clock) -> u32 {
-    let wanted = f64::from(bricks) * SLAB_TIME.as_secs_f64() / took.as_secs_f64().max(1e-6);
+fn resized(size: u32, items: u32, took: Duration, clock: Clock) -> u32 {
+    let wanted = f64::from(items) * SLAB_TIME.as_secs_f64() / took.as_secs_f64().max(1e-6);
     let size = f64::from(size);
     let (least, most) = match clock {
         Clock::Gpu => (1.0, size * MOST_TIMED_SLAB_GROWTH),
@@ -241,8 +268,9 @@ impl RenderJob for Voxelize {
     /// Each image is voxelized once: a new grid comes with a new image.
     type Key = AssetId<Image>;
     type Job = Job;
-    /// The image voxelized, which may since have been replaced by one on another grid.
-    type Done = AssetId<Image>;
+    /// The image voxelized, which may since have been replaced by one on another grid, or
+    /// why it could not be.
+    type Done = Voxelized;
     type Param = (
         Option<SRes<GpuVoxelizer>>,
         SRes<RenderAssets<GpuImage>>,
@@ -260,6 +288,7 @@ impl RenderJob for Voxelize {
             bvh: bvh.clone(),
             grid: data.grid,
             image: data.image.id(),
+            most_bricks: data.most_bricks,
             stage: Stage::Start,
         }
     }
@@ -269,100 +298,125 @@ impl RenderJob for Voxelize {
         (voxelizer, images, queue): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
-    ) -> Option<AssetId<Image>> {
+    ) -> Option<Self::Done> {
         // Without a voxelizer the main world never asks; see `queue_voxelization`.
         let voxelizer = &voxelizer.as_ref()?.0;
         let wgpu_device = device.wgpu_device();
-        match std::mem::replace(&mut job.stage, Stage::Start) {
-            Stage::Start => {
-                let image = images.get(job.image)?;
-                let voxelization =
-                    voxelizer.prepare(wgpu_device, &job.bvh, &job.grid, &image.texture_view);
-                let count = voxelizer.record_cells(encoder.get(), &voxelization);
-                let start = count.clone();
-                encoder.after_submit(move || start.start());
-                job.stage = Stage::Counting(voxelization, count);
-                None
-            }
-            Stage::Counting(mut voxelization, count) => match count.poll(wgpu_device) {
-                None => {
-                    job.stage = Stage::Counting(voxelization, count);
-                    None
+        loop {
+            match std::mem::replace(&mut job.stage, Stage::Start) {
+                Stage::Start => {
+                    let image = images.get(job.image)?;
+                    let voxelization =
+                        voxelizer.prepare(wgpu_device, &job.bvh, &job.grid, &image.texture_view);
+                    let (layers, points) = voxelization.coarse_layers();
+                    job.stage = Stage::Coarse(voxelization, Slabs::new(layers, points));
                 }
-                Some(Err(error)) => {
-                    // Start again.
-                    warn!("Cannot read back how many bricks the mesh takes: {error}");
-                    None
-                }
-                Some(Ok(bricks)) => {
-                    let cells = ((job.grid.resolution + BRICK - 1) / BRICK).element_product();
-                    info!(
-                        bricks,
-                        cells, "Sampling the mesh finely in {bricks} of {cells} cells."
-                    );
-                    if let Err(error) = voxelizer.give_pool(wgpu_device, &mut voxelization, bricks)
-                    {
-                        error!("Cannot voxelize the mesh on this grid: {error}");
-                        return Some(job.image);
+                Stage::Coarse(voxelization, mut slabs) => {
+                    let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
+                        voxelizer.record_coarse(wgpu_device, e, &voxelization, part, t);
+                    });
+                    if last != Some(true) {
+                        job.stage = Stage::Coarse(voxelization, slabs);
+                        return None;
                     }
-                    job.stage = Stage::Bricks(voxelization, Slabs::new(bricks));
-                    Self::record_bricks(job, voxelizer, device, queue, encoder)
+                    let count = voxelizer.record_choose(encoder.get(), &voxelization);
+                    let start = count.clone();
+                    encoder.after_submit(move || start.start());
+                    job.stage = Stage::Counting(voxelization, count);
+                    return None;
                 }
-            },
-            stage @ Stage::Bricks(..) => {
-                job.stage = stage;
-                Self::record_bricks(job, voxelizer, device, queue, encoder)
+                Stage::Counting(mut voxelization, count) => match count.poll(wgpu_device) {
+                    None => {
+                        job.stage = Stage::Counting(voxelization, count);
+                        return None;
+                    }
+                    Some(Err(error)) => {
+                        // Start again.
+                        warn!("Cannot read back how many bricks the mesh takes: {error}");
+                        return None;
+                    }
+                    Some(Ok(bricks)) => {
+                        let cells = ((job.grid.resolution + BRICK - 1) / BRICK).element_product();
+                        info!(
+                            bricks,
+                            cells, "Sampling the mesh finely in {bricks} of {cells} cells."
+                        );
+                        let most = job.most_bricks.min(Voxelizer::most_bricks(wgpu_device));
+                        if bricks > most
+                            || voxelizer
+                                .give_pool(wgpu_device, &mut voxelization, bricks)
+                                .is_err()
+                        {
+                            return Some(Voxelized::TooManyBricks {
+                                image: job.image,
+                                bricks,
+                                most,
+                            });
+                        }
+                        let slabs = Slabs::new(bricks, u64::from(BRICK_VOXELS));
+                        job.stage = Stage::Bricks(voxelization, slabs);
+                    }
+                },
+                Stage::Bricks(voxelization, mut slabs) => {
+                    let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
+                        voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
+                    });
+                    if last != Some(true) {
+                        job.stage = Stage::Bricks(voxelization, slabs);
+                        return None;
+                    }
+                    let (layers, voxels) = voxelization.layers();
+                    job.stage = Stage::Densify(voxelization, Slabs::new(layers, voxels));
+                }
+                Stage::Densify(voxelization, mut slabs) => {
+                    let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
+                        voxelizer.record_densify(wgpu_device, e, &voxelization, part, t);
+                    });
+                    if last != Some(true) {
+                        job.stage = Stage::Densify(voxelization, slabs);
+                        return None;
+                    }
+                    return Some(Voxelized::Done(job.image));
+                }
             }
         }
     }
 }
 
-impl Voxelize {
-    /// Records the next slab of `job`'s bricks, if the GPU is ready for it, and writes out
-    /// the field once every brick is recorded.
-    fn record_bricks(
-        job: &mut Job,
-        voxelizer: &Voxelizer,
-        device: &RenderDevice,
-        queue: &RenderQueue,
-        encoder: &mut Encoder,
-    ) -> Option<AssetId<Image>> {
-        let Stage::Bricks(voxelization, slabs) = &mut job.stage else {
-            unreachable!("called once the bricks have a pool");
-        };
-        let wgpu_device = device.wgpu_device();
-        if !slabs.recorded() {
-            let timestamps = wgpu_device
-                .features()
-                .contains(WgpuFeatures::TIMESTAMP_QUERY);
-            let slab = slabs.next(if timestamps { 2 } else { 1 })?;
-            debug!(bricks = ?slab, voxels = voxels(&slab), "Sampling a slab of bricks.");
-            // What reads the image is submitted after it, so the last slab needs no timing.
-            let last = slabs.recorded();
-            let timer = if last {
-                None
-            } else {
-                PassTimer::new(wgpu_device, queue)
-            };
-            voxelizer.record_bricks(
-                wgpu_device,
-                encoder.get(),
-                voxelization,
-                slab.clone(),
-                timer.as_ref(),
-            );
-            if !last {
-                let timing = match timer {
-                    Some(timer) => gpu_timing(timer, encoder),
-                    None => wall_timing(encoder),
-                };
-                slabs.sent(&slab, timing);
-                return None;
-            }
-        }
-        voxelizer.record_densify(wgpu_device, encoder.get(), voxelization);
-        Some(job.image)
+/// Records the next of `slabs` with `record`, timed unless it is the last, as what reads
+/// the work is submitted after it. `None` while the GPU is still busy with those before;
+/// otherwise whether every slab has now been recorded.
+fn record_slab(
+    slabs: &mut Slabs,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    encoder: &mut Encoder,
+    record: impl FnOnce(&mut CommandEncoder, Range<u32>, Option<&PassTimer>),
+) -> Option<bool> {
+    if slabs.recorded() {
+        return Some(true);
     }
+    let wgpu_device = device.wgpu_device();
+    let timestamps = wgpu_device
+        .features()
+        .contains(WgpuFeatures::TIMESTAMP_QUERY);
+    let slab = slabs.next(if timestamps { 2 } else { 1 })?;
+    debug!(part = ?slab, voxels = slabs.voxels(&slab), "Voxelizing a slab.");
+    let last = slabs.recorded();
+    let timer = if last {
+        None
+    } else {
+        PassTimer::new(wgpu_device, queue)
+    };
+    record(encoder.get(), slab.clone(), timer.as_ref());
+    if !last {
+        let timing = match timer {
+            Some(timer) => gpu_timing(timer, encoder),
+            None => wall_timing(encoder),
+        };
+        slabs.sent(&slab, timing);
+    }
+    Some(last)
 }
 
 pub struct GpuVoxelizePlugin;
@@ -408,14 +462,15 @@ fn queue_voxelization(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     meshes: Query<
-        (Entity, &BvhData, Option<&GridRoom>),
+        (Entity, &BvhData, Option<&GridRoom>, Option<&Coarsened>),
         (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>),
     >,
     unavailable: Option<Res<VoxelizerUnavailable>>,
     resolution: Res<VoxelResolution>,
+    budget: Res<BrickBudget>,
 ) {
-    let VoxelResolution(resolution) = *resolution;
-    for (entity, BvhData(bvh), room) in meshes.iter() {
+    for (entity, BvhData(bvh), room, coarsened) in meshes.iter() {
+        let resolution = Coarsened::resolution(coarsened, *resolution);
         let room = match room {
             None => Sides::ZERO,
             Some(room) => match room.applied() {
@@ -448,6 +503,8 @@ fn queue_voxelization(
                 grid,
                 room,
                 image: images.add(sdf_image(&grid, TextureUsages::empty())),
+                resolution,
+                most_bricks: budget.bricks(),
                 voxelized: false,
             },
             AwaitingSdf,
@@ -460,13 +517,33 @@ fn receive_voxelized(
     done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
-    for (entity, image) in done.take() {
+    for (entity, done) in done.take() {
+        let (Voxelized::Done(image) | Voxelized::TooManyBricks { image, .. }) = done;
         // The entity may have been despawned meanwhile, or its grid replaced, as the room
         // its steps need changed; the new image is voxelized by a job of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
         if data.image.id() != image {
+            continue;
+        }
+        if let Voxelized::TooManyBricks { bricks, most, .. } = done {
+            let resolution = Coarsened::refit(data.resolution, bricks, most);
+            warn!(
+                bricks,
+                most,
+                "Entity {entity:?}'s mesh takes {bricks} bricks at resolution {}, more than \
+                 the {most} allowed; voxelizing it at {resolution} instead.",
+                data.resolution
+            );
+            commands
+                .entity(entity)
+                .remove::<(AwaitingSdf, VoxelizedSdf)>()
+                .insert(Coarsened {
+                    resolution,
+                    bricks,
+                    most,
+                });
             continue;
         }
         data.voxelized = true;
@@ -486,11 +563,11 @@ mod tests {
     }
 
     fn timed_slabs(bricks: u32, per_voxel: Duration, clock: Clock) -> Vec<Range<u32>> {
-        let mut slabs = Slabs::new(bricks);
+        let mut slabs = Slabs::new(bricks, u64::from(BRICK_VOXELS));
         let mut recorded = Vec::new();
         while !slabs.recorded() {
             let slab = slabs.next(1).expect("the slab before is done");
-            let took = per_voxel * voxels(&slab) as u32;
+            let took = per_voxel * slabs.voxels(&slab) as u32;
             slabs.sent(&slab, Box::new(move || Reading::Took(took, clock)));
             recorded.push(slab);
         }
@@ -510,12 +587,12 @@ mod tests {
             assert!(slabs.windows(2).all(|pair| pair[0].end == pair[1].start));
             assert!(slabs.iter().all(|slab| !slab.is_empty()));
         }
-        assert!(Slabs::new(0).recorded());
+        assert!(Slabs::new(0, 1).recorded());
     }
 
     #[test]
     fn a_slab_waits_for_the_one_before() {
-        let mut slabs = Slabs::new(100_000);
+        let mut slabs = Slabs::new(100_000, u64::from(BRICK_VOXELS));
         let first = slabs.next(1).unwrap();
         let done = Arc::new(OnceLock::new());
         let read = done.clone();
@@ -536,7 +613,7 @@ mod tests {
         // taking about `SLAB_TIME`.
         let per_voxel = Duration::from_micros(2);
         let slow = slabs(100_000, per_voxel);
-        let took = |slab: &Range<u32>| per_voxel * voxels(slab) as u32;
+        let took = |slab: &Range<u32>| per_voxel * slab.len() as u32 * BRICK_VOXELS;
         // The first, before any is timed, takes what `FIRST_SLAB_VOXELS` does.
         assert!(took(&slow[0]) < Duration::from_secs(1));
         let sizes: Vec<_> = slow.iter().map(|slab| slab.len()).collect();
@@ -567,7 +644,7 @@ mod tests {
     /// a third only once the first is done, sized from its time.
     #[test]
     fn two_slabs_may_be_in_flight() {
-        let mut slabs = Slabs::new(100_000);
+        let mut slabs = Slabs::new(100_000, u64::from(BRICK_VOXELS));
         let pending = || -> Timing { Box::new(|| Reading::Pending) };
         let first = slabs.next(2).unwrap();
         let done = Arc::new(OnceLock::new());

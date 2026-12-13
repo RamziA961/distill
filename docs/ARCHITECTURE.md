@@ -104,11 +104,16 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 `SdfData` everything downstream reads, and `PreviewPlugin` the preview.
 
 - **BVH**: `distill_core`'s `Bvh::build` splits the mesh's triangles at the median of the
-  longest axis and keeps a dipole per node, for winding numbers. Meshes it cannot use are
-  logged and skipped.
+  longest axis and keeps a dipole per node, for winding numbers, and the mesh's boundary,
+  its edges no triangle runs back along, in at most 256 pieces, which bound how fast the
+  winding number can change away from the mesh. Meshes it cannot use are logged and
+  skipped.
 - **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
   of the `VoxelResolution` resource's resolution (256 by default) and at most 2,048 along
-  any axis, leaving the room the steps need and 4 voxels more on every side.
+  any axis, leaving the room the steps need and 4 voxels more on every side. A mesh whose
+  bricks (see below) would pass the `BrickBudget` resource, 256 MiB by default, or what
+  the GPU's 3D textures hold, is voxelized again at a resolution scaled to fit, as bricks
+  go with the square of it, and keeps a `Coarsened` component saying so.
 - **Room**: a script says how far it can move the surface outward with
   `override reach: f32`, worked out on the CPU from its other parameters
   (`Script::reach`). The room on every side is the enabled steps' reach added up, less
@@ -132,16 +137,21 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It samples sparsely, in the render world, into buffers
   and textures that exist only on the GPU. It samples the field at the corners of every
-  8³ cell, then gives a brick to each cell the surface may come within 3 voxels of, as a
-  corner's distance bounds, or whose corners differ in sign; the GPU counts them, and the
-  job waits a frame or so to read the count back and make a pool that holds them. It then
-  samples the bricks a slab a frame: a heavy mesh on a fine grid takes the GPU longer than
-  a driver lets one job run before it resets the GPU, so each slab is sized from how long
-  the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
+  8³ cell, then gives a brick to each cell unless a corner proves both that the surface
+  cannot come within 3 voxels of it, as its distance bounds, and that the field's sign
+  cannot change across it: a hole leaves a seam where the winding number crosses a half,
+  which can lie far from every triangle, so the corner's winding number must sit further
+  from a half than the boundary's pieces let it change over the cell. A closed mesh has no
+  boundary, so only distance counts. The GPU counts the bricks, and the job waits a frame
+  or so to read the count back and make a pool that holds them, or has the mesh voxelized
+  coarser if they pass the budget. It samples the corners, then the bricks, and last writes
+  the dense texture, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer
+  than a driver lets one job run before it resets the GPU, so each slab is sized from how
+  long the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
   waits a frame for the next; where it cannot write them, by the wall clock, which can
-  count a wait for a frame, so slabs then go one at a time and grow more slowly. Last, it
-  writes the field out to a dense texture, from the bricks, and elsewhere from the cell's
+  count a wait for a frame, so slabs then go one at a time and grow more slowly. The dense
+  texture is written from the bricks, and elsewhere from the cell's
   corners interpolated, for the steps and the preview to read as before. Within 3 voxels
   of the surface the texture holds the exact distance; past that it is a cell's corners
   interpolated, held within a voxel per voxel of the bricks on the cell's faces, as a

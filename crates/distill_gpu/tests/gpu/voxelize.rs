@@ -149,10 +149,11 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
-/// Bricks sampled a slab at a time, each in its own submission, give exactly what one pass
-/// over them all does.
+/// The coarse grid's layers, the bricks and the field's layers each recorded a part at a
+/// time, the bricks and the field's layers each in its own submission, give exactly what
+/// one pass over each does.
 #[test]
-fn brick_slabs_fill_the_grid_as_one_pass_does() {
+fn parts_fill_the_grid_as_one_pass_each_does() {
     let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
@@ -164,7 +165,11 @@ fn brick_slabs_fill_the_grid_as_one_pass_does() {
     let view = texture.create_view(&Default::default());
     let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
     let mut encoder = device.create_command_encoder(&Default::default());
-    let count = voxelizer.record_cells(&mut encoder, &voxelization);
+    let (corner_layers, _) = voxelization.coarse_layers();
+    for layer in 0..corner_layers {
+        voxelizer.record_coarse(&device, &mut encoder, &voxelization, layer..layer + 1, None);
+    }
+    let count = voxelizer.record_choose(&mut encoder, &voxelization);
     queue.submit([encoder.finish()]);
     count.start();
     let count = count.wait(&device).unwrap();
@@ -188,9 +193,13 @@ fn brick_slabs_fill_the_grid_as_one_pass_does() {
         queue.submit([encoder.finish()]);
         first += size;
     }
-    let mut encoder = device.create_command_encoder(&Default::default());
-    voxelizer.record_densify(&device, &mut encoder, &voxelization);
-    queue.submit([encoder.finish()]);
+    // The coarse grid's layers, then the field's, in parts too.
+    for layer in 0..grid.resolution.z.div_ceil(5) {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let layers = layer * 5..layer * 5 + 5;
+        voxelizer.record_densify(&device, &mut encoder, &voxelization, layers, None);
+        queue.submit([encoder.finish()]);
+    }
     let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
     assert!(whole == slabs, "the slabs differ from one pass");
 }
@@ -230,7 +239,8 @@ fn a_timed_slab_says_how_long_it_took() {
     let view = texture.create_view(&Default::default());
     let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
     let mut encoder = device.create_command_encoder(&Default::default());
-    let count = voxelizer.record_cells(&mut encoder, &voxelization);
+    voxelizer.record_coarse(&device, &mut encoder, &voxelization, 0..u32::MAX, None);
+    let count = voxelizer.record_choose(&mut encoder, &voxelization);
     queue.submit([encoder.finish()]);
     count.start();
     let count = count.wait(&device).unwrap();
@@ -301,6 +311,32 @@ fn a_hole_keeps_the_sign() {
         let r = p.length();
         if p.y < 0.5 && (r - 1.0).abs() > 2.0 * grid.voxel_size {
             assert_eq!(value < 0.0, r < 1.0, "voxel {index} at {p}");
+        }
+    }
+}
+
+/// Across a wide hole, the winding number's seam lies far from every triangle, where cells
+/// are chosen by their corners: each keeps the sign the winding number gives every voxel,
+/// while cells away from the hole and the surface still take no brick.
+#[test]
+fn a_wide_hole_keeps_the_sign_in_far_cells() {
+    let (device, queue) = gpu();
+    // Missing the cap within 8 of 32 rings of the pole: a hole about 1.4 across, its seam
+    // farther from the mesh than a cell's corners reach.
+    let bvh = Bvh::build(&open_uv_sphere(1.0, 64, 32, 8), 4).unwrap();
+    assert!(bvh.boundary_length() > 4.0);
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-2.0), Vec3::splat(2.0)), 128, 4).unwrap();
+    let (values, bricks) = voxelize_counting(&device, &queue, &bvh, &grid);
+    // Near so long a rim, on so few cells, the bound on the winding number keeps many: not
+    // all.
+    let cells = ((grid.resolution + BRICK - 1) / BRICK).element_product();
+    assert!(bricks * 3 < cells * 2, "{bricks} of {cells}");
+    for index in voxels(&grid) {
+        let p = grid.voxel_center(index);
+        let w = bvh.winding_number(p);
+        if (w.abs() - 0.5).abs() > 0.05 {
+            let value = values[grid.linear_index(index)];
+            assert_eq!(value < 0.0, w.abs() > 0.5, "voxel {index} at {p}: w = {w}");
         }
     }
 }

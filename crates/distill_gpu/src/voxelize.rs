@@ -145,12 +145,14 @@ pub struct Voxelizer {
     densify: wgpu::ComputePipeline,
     mesh_layout: wgpu::BindGroupLayout,
     cells_layout: wgpu::BindGroupLayout,
+    part_layout: wgpu::BindGroupLayout,
     bricks_layout: wgpu::BindGroupLayout,
     densify_layout: wgpu::BindGroupLayout,
 }
 
-/// A mesh and a grid made ready to voxelize: its cells first, then, once their bricks are
-/// counted and given a pool, the bricks a slab at a time, then the dense texture.
+/// A mesh and a grid made ready to voxelize, in parts that can be spread over frames: the
+/// coarse grid's layers, then, once the cells near the surface are given bricks, counted
+/// and given a pool, the bricks, then the dense texture's layers.
 pub struct Voxelization {
     grid: SdfGrid,
     target: wgpu::TextureView,
@@ -194,20 +196,19 @@ impl BrickCount {
 /// `Bricks` in `voxelize.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuBricks {
+struct GpuPart {
     first: u32,
     end: u32,
     atlas: [u32; 2],
 }
 
-/// The most bricks along each side of the pool: a 3D texture of 2048 texels a side, the
-/// most every GPU wgpu supports.
-const MOST_ATLAS_BRICKS: u32 = 2048 / BRICK_SIDE;
-
 /// Why bricks could not be given a pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0} bricks are more than a pool of 2048³ texels holds")]
-pub struct TooManyBricks(pub u32);
+#[error("{count} bricks are more than this GPU's largest 3D texture, {side} texels a side, holds")]
+pub struct TooManyBricks {
+    pub count: u32,
+    pub side: u32,
+}
 
 impl Voxelizer {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
@@ -260,7 +261,12 @@ impl Voxelizer {
         };
         let mesh_layout = layout(
             "distill voxelize mesh",
-            &[storage(0, true), storage(1, true), storage(2, true)],
+            &[
+                storage(0, true),
+                storage(1, true),
+                storage(2, true),
+                storage(3, true),
+            ],
         );
         let cells_layout = layout(
             "distill voxelize cells",
@@ -272,6 +278,7 @@ impl Voxelizer {
                 storage(4, false),
             ],
         );
+        let part_layout = layout("distill voxelize part", &[uniform(0)]);
         let bricks_layout = layout("distill voxelize bricks", &[uniform(0), written(1)]);
         let densify_layout = layout(
             "distill voxelize densify",
@@ -304,12 +311,13 @@ impl Voxelizer {
             })
         };
         Ok(Self {
-            coarse: pipeline("sample_coarse", None),
+            coarse: pipeline("sample_coarse", Some(&part_layout)),
             choose: pipeline("choose", None),
             bricks: pipeline("sample_bricks", Some(&bricks_layout)),
             densify: pipeline("densify", Some(&densify_layout)),
             mesh_layout,
             cells_layout,
+            part_layout,
             bricks_layout,
             densify_layout,
         })
@@ -328,14 +336,15 @@ impl Voxelizer {
     ) -> Result<u32, VoxelizeError> {
         let mut voxelization = self.prepare(device, bvh, grid, target);
         let mut encoder = device.create_command_encoder(&Default::default());
-        let count = self.record_cells(&mut encoder, &voxelization);
+        self.record_coarse(device, &mut encoder, &voxelization, 0..u32::MAX, None);
+        let count = self.record_choose(&mut encoder, &voxelization);
         queue.submit([encoder.finish()]);
         count.start();
         let count = count.wait(device)?;
         self.give_pool(device, &mut voxelization, count)?;
         let mut encoder = device.create_command_encoder(&Default::default());
         self.record_bricks(device, &mut encoder, &voxelization, 0..count, None);
-        self.record_densify(device, &mut encoder, &voxelization);
+        self.record_densify(device, &mut encoder, &voxelization, 0..u32::MAX, None);
         queue.submit([encoder.finish()]);
         Ok(count)
     }
@@ -373,6 +382,17 @@ impl Voxelizer {
             bytemuck::cast_slice(bvh.dipoles()),
             storage,
         );
+        // A buffer is never empty: a piece of no length stands for no boundary.
+        let none = [distill_core::GpuBoundary::zeroed()];
+        let pieces = match bvh.boundary() {
+            [] => &none[..],
+            pieces => pieces,
+        };
+        let boundary = buffer(
+            "distill mesh boundary",
+            bytemuck::cast_slice(pieces),
+            storage,
+        );
         let uniform = buffer(
             "distill grid",
             bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
@@ -388,7 +408,8 @@ impl Voxelizer {
             })
         };
         let corners = (self::cells(grid) + 1).as_u64vec3().element_product();
-        let coarse = words("distill coarse", corners);
+        // A distance and a winding number at each corner.
+        let coarse = words("distill coarse", 2 * corners);
         let table = words("distill brick table", cells);
         let brick_cells = words("distill brick cells", cells);
         let count = buffer(
@@ -420,7 +441,7 @@ impl Voxelizer {
         let mesh = bind(
             "distill voxelize mesh",
             &self.mesh_layout,
-            &[&triangles, &nodes, &dipoles],
+            &[&triangles, &nodes, &dipoles, &boundary],
         );
         let cells = bind(
             "distill voxelize cells",
@@ -458,30 +479,62 @@ fn cells(grid: &SdfGrid) -> glam::UVec3 {
 }
 
 impl Voxelizer {
-    /// Records the passes over `voxelization`'s cells: sampling the coarse grid and giving
-    /// bricks to the cells near the surface. Once the encoder is submitted, start reading
-    /// the count it returns; [`Self::give_pool`] then needs it.
-    pub fn record_cells(
+    /// Records a pass sampling `layers` of `voxelization`'s coarse grid, timed by `timer`
+    /// if given: see [`Voxelization::coarse_layers`].
+    pub fn record_coarse(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+        layers: Range<u32>,
+        timer: Option<&PassTimer>,
+    ) {
+        let n = cells(&voxelization.grid) + 1;
+        let layers = layers.start..layers.end.min(n.z);
+        if layers.is_empty() {
+            return;
+        }
+        let group = self.part_group(device, &self.part_layout, layers.clone(), [0, 0], &[]);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize coarse"),
+            timestamp_writes: timer.map(PassTimer::writes),
+        });
+        pass.set_pipeline(&self.coarse);
+        pass.set_bind_group(0, &voxelization.mesh, &[]);
+        pass.set_bind_group(1, &voxelization.cells, &[]);
+        pass.set_bind_group(2, &group, &[]);
+        pass.dispatch_workgroups(
+            n.x.div_ceil(WORKGROUP_SIZE),
+            n.y.div_ceil(WORKGROUP_SIZE),
+            (layers.len() as u32).div_ceil(WORKGROUP_SIZE),
+        );
+        drop(pass);
+        if let Some(timer) = timer {
+            timer.resolve(encoder);
+        }
+    }
+
+    /// Records the pass giving bricks to the cells near the surface, once every layer of
+    /// the coarse grid is recorded. Once the encoder is submitted, start reading the count
+    /// it returns; [`Self::give_pool`] then needs it.
+    pub fn record_choose(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         voxelization: &Voxelization,
     ) -> BrickCount {
         let n = cells(&voxelization.grid);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill voxelize cells"),
+            label: Some("distill voxelize choose"),
             timestamp_writes: None,
         });
-        // The cells' corners, then the cells.
-        for (pipeline, n) in [(&self.coarse, n + 1), (&self.choose, n)] {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &voxelization.mesh, &[]);
-            pass.set_bind_group(1, &voxelization.cells, &[]);
-            pass.dispatch_workgroups(
-                n.x.div_ceil(WORKGROUP_SIZE),
-                n.y.div_ceil(WORKGROUP_SIZE),
-                n.z.div_ceil(WORKGROUP_SIZE),
-            );
-        }
+        pass.set_pipeline(&self.choose);
+        pass.set_bind_group(0, &voxelization.mesh, &[]);
+        pass.set_bind_group(1, &voxelization.cells, &[]);
+        pass.dispatch_workgroups(
+            n.x.div_ceil(WORKGROUP_SIZE),
+            n.y.div_ceil(WORKGROUP_SIZE),
+            n.z.div_ceil(WORKGROUP_SIZE),
+        );
         drop(pass);
         encoder.copy_buffer_to_buffer(
             &voxelization.count_buffer,
@@ -493,6 +546,42 @@ impl Voxelizer {
         BrickCount(voxelization.count.clone())
     }
 
+    /// The bind group saying which `part` of the work a pass does, with `entries` after it.
+    fn part_group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        part: Range<u32>,
+        atlas: [u32; 2],
+        entries: &[wgpu::BindGroupEntry],
+    ) -> wgpu::BindGroup {
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill voxelize part"),
+            contents: bytemuck::bytes_of(&GpuPart {
+                first: part.start,
+                end: part.end,
+                atlas,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let mut all = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }];
+        all.extend_from_slice(entries);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize part"),
+            layout,
+            entries: &all,
+        })
+    }
+
+    /// The most bricks a pool on `device` holds: as many as its largest 3D texture does.
+    pub fn most_bricks(device: &wgpu::Device) -> u32 {
+        let most = device.limits().max_texture_dimension_3d / BRICK_SIDE;
+        most.saturating_mul(most).saturating_mul(most)
+    }
+
     /// Makes `voxelization` a pool for its `count` bricks, as [`BrickCount`] read it.
     pub fn give_pool(
         &self,
@@ -500,11 +589,16 @@ impl Voxelizer {
         voxelization: &mut Voxelization,
         count: u32,
     ) -> Result<(), TooManyBricks> {
-        let across = count.clamp(1, MOST_ATLAS_BRICKS);
-        let down = count.div_ceil(across).clamp(1, MOST_ATLAS_BRICKS);
+        let side = device.limits().max_texture_dimension_3d;
+        let most = side / BRICK_SIDE;
+        if count > Self::most_bricks(device) {
+            return Err(TooManyBricks { count, side });
+        }
+        let across = count.clamp(1, most.max(1));
+        let down = count.div_ceil(across).clamp(1, most.max(1));
         let deep = count.div_ceil(across * down).max(1);
-        if deep > MOST_ATLAS_BRICKS {
-            return Err(TooManyBricks(count));
+        if deep > most {
+            return Err(TooManyBricks { count, side });
         }
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("distill brick pool"),
@@ -528,19 +622,6 @@ impl Voxelizer {
         Ok(())
     }
 
-    /// The uniform saying which `bricks` of `pool` a pass reaches.
-    fn bricks_uniform(device: &wgpu::Device, pool: &Pool, bricks: Range<u32>) -> wgpu::Buffer {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill voxelize bricks"),
-            contents: bytemuck::bytes_of(&GpuBricks {
-                first: bricks.start,
-                end: bricks.end,
-                atlas: pool.atlas,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        })
-    }
-
     /// Records a pass sampling `bricks` of `voxelization`'s, given a pool, timed by `timer`
     /// if given.
     ///
@@ -560,22 +641,17 @@ impl Voxelizer {
         if bricks.is_empty() {
             return;
         }
-        let uniform = Self::bricks_uniform(device, pool, bricks.clone());
         let view = pool.texture.create_view(&Default::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill voxelize bricks"),
-            layout: &self.bricks_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-            ],
-        });
+        let group = self.part_group(
+            device,
+            &self.bricks_layout,
+            bricks.clone(),
+            pool.atlas,
+            &[wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        );
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize bricks"),
             timestamp_writes: timer.map(PassTimer::writes),
@@ -592,8 +668,9 @@ impl Voxelizer {
         }
     }
 
-    /// Records the pass writing `voxelization`'s target from its bricks, once they are all
-    /// recorded, and from the coarse grid elsewhere.
+    /// Records a pass writing `layers` of `voxelization`'s target, along z, from its bricks,
+    /// once they are all recorded, and from the coarse grid elsewhere; timed by `timer` if
+    /// given.
     ///
     /// # Panics
     ///
@@ -603,18 +680,22 @@ impl Voxelizer {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         voxelization: &Voxelization,
+        layers: Range<u32>,
+        timer: Option<&PassTimer>,
     ) {
         let pool = voxelization.pool.as_ref().expect("the bricks have a pool");
-        let uniform = Self::bricks_uniform(device, pool, 0..pool.count);
+        let n = voxelization.grid.resolution;
+        let layers = layers.start..layers.end.min(n.z);
+        if layers.is_empty() {
+            return;
+        }
         let view = pool.texture.create_view(&Default::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill voxelize densify"),
-            layout: &self.densify_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
+        let group = self.part_group(
+            device,
+            &self.densify_layout,
+            layers.clone(),
+            pool.atlas,
+            &[
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&view),
@@ -624,23 +705,43 @@ impl Voxelizer {
                     resource: wgpu::BindingResource::TextureView(&voxelization.target),
                 },
             ],
-        });
+        );
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize densify"),
-            timestamp_writes: None,
+            timestamp_writes: timer.map(PassTimer::writes),
         });
         pass.set_pipeline(&self.densify);
         pass.set_bind_group(0, &voxelization.mesh, &[]);
         pass.set_bind_group(1, &voxelization.cells, &[]);
         pass.set_bind_group(2, &group, &[]);
-        let n = voxelization.grid.resolution;
         pass.dispatch_workgroups(
             n.x.div_ceil(WORKGROUP_SIZE),
             n.y.div_ceil(WORKGROUP_SIZE),
-            n.z.div_ceil(WORKGROUP_SIZE),
+            (layers.len() as u32).div_ceil(WORKGROUP_SIZE),
         );
+        drop(pass);
+        if let Some(timer) = timer {
+            timer.resolve(encoder);
+        }
     }
 }
+
+impl Voxelization {
+    /// The coarse grid's layers along z, and its points in each: what
+    /// [`Voxelizer::record_coarse`] samples a part of.
+    pub fn coarse_layers(&self) -> (u32, u64) {
+        let n = cells(&self.grid) + 1;
+        (n.z, u64::from(n.x) * u64::from(n.y))
+    }
+
+    /// The grid's layers of voxels along z, and its voxels in each: what
+    /// [`Voxelizer::record_densify`] writes a part of.
+    pub fn layers(&self) -> (u32, u64) {
+        let n = self.grid.resolution;
+        (n.z, u64::from(n.x) * u64::from(n.y))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,13 +762,14 @@ mod tests {
             binding_size(&module, "grid") as usize,
             size_of::<GpuSdfGrid>()
         );
-        assert_eq!(
-            binding_size(&module, "bricks") as usize,
-            size_of::<GpuBricks>()
-        );
+        assert_eq!(binding_size(&module, "part") as usize, size_of::<GpuPart>());
         assert_eq!(
             binding_size(&module, "dipoles") as usize,
             size_of::<distill_core::GpuDipole>()
+        );
+        assert_eq!(
+            binding_size(&module, "boundary") as usize,
+            size_of::<distill_core::GpuBoundary>()
         );
     }
 }
