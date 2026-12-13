@@ -4,7 +4,7 @@ use distill_core::{Aabb, SdfGrid};
 use distill_gpu::{Script, ScriptStep, read_sdf, sdf_texture_descriptor};
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
-use super::{gpu, voxels};
+use super::{gpu, voxels, write_sdf};
 
 const RADIUS: f32 = 1.0;
 
@@ -31,17 +31,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
         .map(|t| t.create_view(&Default::default()));
 
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
-    let n = grid.resolution;
-    queue.write_texture(
-        textures[0].as_image_copy(),
-        bytemuck::cast_slice(&input),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(n.x * 4),
-            rows_per_image: Some(n.y),
-        },
-        textures[0].size(),
-    );
+    write_sdf(&queue, &textures[0], grid, &input);
 
     let mut encoder = device.create_command_encoder(&Default::default());
     for (i, (source, values)) in steps.iter().enumerate() {
@@ -59,7 +49,9 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     read_sdf(&device, &queue, &textures[steps.len() % 2], grid).unwrap()
 }
 
-/// Checks every voxel against `expected`, skipping those it returns `None` for.
+/// Checks every voxel against `expected`, skipping those it returns `None` for, to within
+/// `tolerance` and what storing the input and the output as half floats can move them: up
+/// to 1/2048 of each, carried through the script.
 fn assert_field(
     grid: &SdfGrid,
     values: &[f32],
@@ -72,21 +64,30 @@ fn assert_field(
             continue;
         };
         let value = values[grid.linear_index(voxel)];
+        let rounding = 2.0 * expected.abs().max(sphere(p).abs()) / 2048.0;
         assert!(
-            (value - expected).abs() <= tolerance,
+            (value - expected).abs() <= tolerance + rounding,
             "voxel {voxel} at {p}: {value}, expected {expected}"
         );
     }
 }
 
+/// Steps that pass their input through keep it exactly, however many there are: a value
+/// that comes back from model units a hair under what it was is still rounded back to it,
+/// not lowered a half-float step each time, as a GPU that truncates would.
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
-    let values = run(
-        &grid,
-        &[("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[])],
-    );
-    assert_field(&grid, &values, 0.0, |_, p| Some(sphere(p)));
+    let input = run(&grid, &[]);
+    let identity = ("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[][..]);
+    let values = run(&grid, &[identity; 8]);
+    for (i, (value, input)) in values.iter().zip(&input).enumerate() {
+        assert_eq!(
+            value.to_bits(),
+            input.to_bits(),
+            "voxel {i}: {value}, was {input}"
+        );
+    }
 }
 
 /// A script's NaN gives way to its input, and infinity to the grid's diagonal, so what the
@@ -146,7 +147,11 @@ fn steps_chain() {
             ),
         ],
     );
-    assert_field(&grid, &values, 1e-6, |_, p| Some((sphere(p) - 0.3) * 2.0));
+    // Two steps more than `assert_field` allows for round their results, by up to 1/2048
+    // of values under 3, and the last step doubles what they did.
+    assert_field(&grid, &values, 4.0 * 3.0 / 2048.0, |_, p| {
+        Some((sphere(p) - 0.3) * 2.0)
+    });
 }
 
 /// `sample_sdf` interpolates linearly between the eight voxel centres around a point.
@@ -324,7 +329,7 @@ fn the_cone_is_inside_where_it_should_be() {
         }
         if r < 0.15 && p.y > 0.5 {
             assert!(
-                (value - (p.y - 0.5)).abs() < 1e-4,
+                (value - (p.y - 0.5)).abs() < 1e-4 + value.abs() / 2048.0,
                 "above the top at {p}: {value}"
             );
         }

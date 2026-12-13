@@ -4,6 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use distill_core::SdfGrid;
 
+use crate::voxelize::{SDF_TEXEL_BYTES, sdf_values};
+
 /// Why an SDF could not be read back.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadbackError {
@@ -88,7 +90,7 @@ impl PendingRead {
             .map_err(ReadbackError::View)?;
         let mut values = Vec::with_capacity(self.grid.voxel_count());
         for row in mapped.chunks_exact(self.padded_row_bytes as usize) {
-            values.extend_from_slice(bytemuck::cast_slice(&row[..self.row_bytes as usize]));
+            sdf_values(&self.grid, &row[..self.row_bytes as usize], &mut values);
         }
         Ok(values)
     }
@@ -102,7 +104,7 @@ fn start(
     grid: &SdfGrid,
 ) -> (PendingRead, wgpu::SubmissionIndex) {
     let n = grid.resolution;
-    let row_bytes = n.x * size_of::<f32>() as u32;
+    let row_bytes = n.x * SDF_TEXEL_BYTES;
     // Buffer rows must start at multiples of 256 bytes.
     let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
 

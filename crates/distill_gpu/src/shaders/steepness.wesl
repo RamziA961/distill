@@ -9,8 +9,14 @@
 //   of it, and the gradient's length sees all of it. Central differences, unlike forward
 //   ones, do not add up across a ridge of a distance, where it changes direction, so a
 //   true distance still measures about 1.
+//
+// Fields are stored as half floats, rounded by up to 1/2048 of each value. Far from the
+// surface that is a good part of a voxel, enough to make a distance seem half as steep
+// again, so each difference is taken less the most the rounding can have added to it. A
+// march overstates its distances by no more than the rounding then, a small share of
+// them, which a march can afford.
 
-import package::common_types::SdfGrid;
+import package::common_types::{SdfGrid, sdf_from_texel};
 
 @group(0) @binding(0)
 var field: texture_3d<f32>;
@@ -30,7 +36,18 @@ var<workgroup> group_steepest: atomic<u32>;
 const INFINITE_BITS: u32 = 0x7f800000u;
 
 fn value_at(voxel: vec3<u32>) -> f32 {
-    return textureLoad(field, vec3<i32>(voxel), 0).r;
+    return sdf_from_texel(textureLoad(field, vec3<i32>(voxel), 0).r, grid);
+}
+
+// The most that storing `value` as a half float can have moved it: `sdf_to_texel` rounds
+// to nearest.
+fn rounding(value: f32) -> f32 {
+    return abs(value) / 2048.0;
+}
+
+// How much `a` and `b` differ, less what their rounding can account for.
+fn difference(a: f32, b: f32) -> f32 {
+    return max(abs(a - b) - rounding(a) - rounding(b), 0.0);
 }
 
 // Keeps `steepness` for the workgroup if it is a finite number.
@@ -58,12 +75,12 @@ fn main(
             var next = id;
             next[axis] += 1u;
             if next[axis] < grid.resolution[axis] {
-                keep(abs(value_at(next) - here) / grid.voxel_size);
+                keep(difference(value_at(next), here) / grid.voxel_size);
             }
             if id[axis] > 0u && next[axis] < grid.resolution[axis] {
                 var previous = id;
                 previous[axis] -= 1u;
-                gradient[axis] = (value_at(next) - value_at(previous)) / 2.0;
+                gradient[axis] = difference(value_at(next), value_at(previous)) / 2.0;
             } else {
                 central = false;
             }

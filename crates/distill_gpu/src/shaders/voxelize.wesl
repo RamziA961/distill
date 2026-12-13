@@ -2,11 +2,11 @@
 // writes it to a 3D texture. Distances come from a BVH closest-point query; the sign from
 // the generalized winding number, which stays right where the mesh has holes.
 
-import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle};
+import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle, sdf_to_texel};
 import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
 
 @group(0) @binding(0)
-var sdf: texture_storage_3d<r32float, write>;
+var sdf: texture_storage_3d<r16float, write>;
 
 @group(0) @binding(1)
 var<storage, read> triangles: array<Triangle>;
@@ -132,5 +132,6 @@ fn main(@builtin(global_invocation_id) invocation: vec3<u32>) {
     let distance = closest_distance(p);
     // Inside where |w| > 0.5, so meshes wound inward work too.
     let inside = abs(winding_number(p)) > 0.5;
-    textureStore(sdf, id, vec4<f32>(select(distance, -distance, inside), 0.0, 0.0, 0.0));
+    let value = sdf_to_texel(select(distance, -distance, inside), grid);
+    textureStore(sdf, id, vec4<f32>(value, 0.0, 0.0, 0.0));
 }

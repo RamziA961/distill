@@ -4,7 +4,7 @@ use distill_core::{Aabb, SdfGrid};
 use distill_gpu::{SteepnessCheck, sdf_texture_descriptor};
 use glam::Vec3;
 
-use super::{gpu, voxels};
+use super::{gpu, voxels, write_sdf};
 
 /// A grid around a ball of radius 1 at the origin. 37 is not a multiple of the workgroup
 /// size.
@@ -15,7 +15,6 @@ fn grid() -> SdfGrid {
 /// How steep each of `fields` is, sampled on `grid`.
 fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Vec<f32> {
     let (device, queue) = gpu();
-    let n = grid.resolution;
     let textures: Vec<wgpu::Texture> = fields
         .iter()
         .map(|field| {
@@ -23,16 +22,7 @@ fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Vec<f32> {
             descriptor.usage |= wgpu::TextureUsages::COPY_DST;
             let texture = device.create_texture(&descriptor);
             let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
-            queue.write_texture(
-                texture.as_image_copy(),
-                bytemuck::cast_slice(&values),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(n.x * 4),
-                    rows_per_image: Some(n.y),
-                },
-                texture.size(),
-            );
+            write_sdf(&queue, &texture, grid, &values);
             texture
         })
         .collect();
@@ -77,6 +67,8 @@ fn a_field_sloping_across_the_axes_is_as_steep_as_its_whole_slope() {
     let plane = |p: Vec3| p.dot(diagonal);
     let steep_plane = |p: Vec3| 4.0 * plane(p);
     let found = steepness(&grid(), &[&plane, &steep_plane]);
-    assert!((found[0] - 1.0).abs() < 1e-3, "{found:?}");
-    assert!((found[1] - 4.0).abs() < 4e-3, "{found:?}");
+    // The measure takes off what rounding to half floats can have added, up to 1/2048 of
+    // each value, so it can come out a little under the slope.
+    assert!((found[0] - 1.0).abs() < 2e-3, "{found:?}");
+    assert!((found[1] - 4.0).abs() < 8e-3, "{found:?}");
 }

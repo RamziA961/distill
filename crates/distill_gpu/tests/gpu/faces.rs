@@ -1,10 +1,10 @@
 //! Finding where a field reaches its grid's faces.
 
 use distill_core::SdfGrid;
-use distill_gpu::{FaceCheck, FaceReport, NEAR_VOXELS, sdf_texture_descriptor};
+use distill_gpu::{FaceCheck, FaceReport, sdf_texture_descriptor};
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels};
+use super::{gpu, voxels, write_sdf};
 
 /// A box of a grid, so the faces' sizes differ and an axis mixed up shows.
 const GRID: SdfGrid = SdfGrid {
@@ -20,17 +20,7 @@ fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> FaceReport {
     descriptor.usage |= wgpu::TextureUsages::COPY_DST;
     let texture = device.create_texture(&descriptor);
     let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
-    let n = grid.resolution;
-    queue.write_texture(
-        texture.as_image_copy(),
-        bytemuck::cast_slice(&values),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(n.x * 4),
-            rows_per_image: Some(n.y),
-        },
-        texture.size(),
-    );
+    write_sdf(&queue, &texture, grid, &values);
 
     let check = FaceCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
@@ -59,53 +49,56 @@ fn each_face_gives_its_lowest_value() {
     assert!(expected.iter().any(|&m| m > 0.0) && expected.iter().any(|&m| m < 0.0));
 }
 
-/// The voxels whose value `field` puts under `NEAR_VOXELS` voxels on [`GRID`], boxed: from
-/// the lowest index along each axis to one past the highest.
-fn near_box(field: impl Fn(Vec3) -> f32) -> Option<(UVec3, UVec3)> {
-    let near: Vec<UVec3> = voxels(&GRID)
-        .filter(|&v| field(GRID.voxel_center(v)) < NEAR_VOXELS * GRID.voxel_size)
+/// The voxels `field` puts inside on [`GRID`], boxed: from the lowest index along each axis
+/// to one past the highest.
+fn solid_box(field: impl Fn(Vec3) -> f32) -> Option<(UVec3, UVec3)> {
+    let inside: Vec<UVec3> = voxels(&GRID)
+        .filter(|&v| field(GRID.voxel_center(v)) < 0.0)
         .collect();
-    (!near.is_empty()).then(|| {
-        let min = near.iter().fold(UVec3::MAX, |a, &v| a.min(v));
-        let max = near.iter().fold(UVec3::ZERO, |a, &v| a.max(v + 1));
+    (!inside.is_empty()).then(|| {
+        let min = inside.iter().fold(UVec3::MAX, |a, &v| a.min(v));
+        let max = inside.iter().fold(UVec3::ZERO, |a, &v| a.max(v + 1));
         (min, max)
     })
 }
 
 #[test]
-fn the_voxels_near_the_surface_or_inside_are_boxed() {
+fn the_voxels_inside_are_boxed() {
     // A ball off the grid's centre, so each side of its box is at its own index.
     let centre = Vec3::new(9.0, 6.5, 3.5);
-    let field = |p: Vec3| p.distance(centre) - 0.8;
+    let field = |p: Vec3| p.distance(centre) - 1.8;
     let report = check(&GRID, field);
-    assert_eq!(report.near, near_box(field));
-    // The box reaches past the solid, 0.8 from the centre, to values of two voxels, 2.8
-    // from it, and stays clear of every face.
-    let bounds = report.near_bounds(&GRID).unwrap();
-    assert!(bounds.min.cmple(centre - 2.5).all() && bounds.max.cmpge(centre + 2.5).all());
+    assert_eq!(report.solid, solid_box(field));
+    // The box holds the ball's voxels and no more, and the ball reaches no face.
+    let bounds = report.solid_bounds(&GRID).unwrap();
+    assert!(bounds.min.cmpge(centre - 2.5).all() && bounds.max.cmple(centre + 2.5).all());
+    assert!(bounds.min.cmple(centre - 1.0).all() && bounds.max.cmpge(centre + 1.0).all());
     assert!(
-        (0..6).all(|face| !report.is_near(face, &GRID)),
+        (0..6).all(|face| !report.touches(face)),
         "{:?}",
         report.lowest
     );
 }
 
-/// A field with no solid can still come near the surface: a part a step thinned to
-/// nothing leaves values just over zero, and the box holds them, as a face would count
-/// them as near.
+/// The box is found from the sign alone: values just over zero, as a part a step thinned
+/// to nothing leaves, or a field scaled down far from its surface has, are not solid.
 #[test]
-fn values_just_over_zero_are_boxed_though_nothing_is_solid() {
+fn values_just_over_zero_are_not_solid() {
     let centre = Vec3::new(9.0, 6.5, 3.5);
-    let field = |p: Vec3| p.distance(centre).max(0.5);
-    let report = check(&GRID, field);
-    assert!(report.near.is_some());
-    assert_eq!(report.near, near_box(field));
+    let report = check(&GRID, |p| p.distance(centre).max(0.01) * 0.01);
+    assert_eq!(report.solid, None);
+    assert!((0..6).all(|face| !report.touches(face)));
 }
 
 #[test]
-fn a_field_far_from_its_surface_has_no_box() {
-    let report = check(&GRID, |p| p.x + 3.0);
-    assert_eq!(report.near, None);
-    assert_eq!(report.lowest[0], 3.5);
-    assert!(!report.is_near(0, &GRID));
+fn a_solid_reaching_a_face_touches_it() {
+    let report = check(&GRID, |p| p.x - 3.0);
+    assert!(
+        report.touches(0) && !report.touches(1),
+        "{:?}",
+        report.lowest
+    );
+    let (min, max) = report.solid.unwrap();
+    assert_eq!(min, UVec3::ZERO);
+    assert_eq!(max, UVec3::new(3, GRID.resolution.y, GRID.resolution.z));
 }

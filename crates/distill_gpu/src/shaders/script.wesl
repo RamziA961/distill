@@ -51,13 +51,13 @@
 // a zero vector, is replaced by `d`, and a value of any size is kept within the grid's
 // diagonal, so infinity becomes a large distance with its sign.
 
-import package::common_types::SdfGrid;
+import package::common_types::{SdfGrid, sdf_from_texel, sdf_to_texel};
 
 @group(0) @binding(0)
 var input: texture_3d<f32>;
 
 @group(0) @binding(1)
-var output: texture_storage_3d<r32float, write>;
+var output: texture_storage_3d<r16float, write>;
 
 @group(0) @binding(2)
 var<uniform> grid: SdfGrid;
@@ -95,7 +95,7 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let x10 = mix(c010, c110, f.x);
     let x01 = mix(c001, c101, f.x);
     let x11 = mix(c011, c111, f.x);
-    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+    return sdf_from_texel(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), grid);
 }
 
 /// The input field averaged over `p` and six points `radius` model units away along the
@@ -112,9 +112,9 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
     return sum / 7.0;
 }
 
-/// The input field at voxel `id`, exactly as stored.
+/// The input field at voxel `id`'s centre, in model units.
 fn input_at(id: vec3<u32>) -> f32 {
-    return textureLoad(input, vec3<i32>(id), 0).r;
+    return sdf_from_texel(textureLoad(input, vec3<i32>(id), 0).r, grid);
 }
 
 // Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
@@ -136,5 +136,6 @@ fn is_number(value: f32) -> bool {
 fn write_output(id: vec3<u32>, value: f32, d: f32) {
     let diagonal = length(vec3<f32>(grid.resolution)) * grid.voxel_size;
     let kept = select(d, value, is_number(value));
-    textureStore(output, id, vec4<f32>(clamp(kept, -diagonal, diagonal), 0.0, 0.0, 0.0));
+    let texel = sdf_to_texel(clamp(kept, -diagonal, diagonal), grid);
+    textureStore(output, id, vec4<f32>(texel, 0.0, 0.0, 0.0));
 }

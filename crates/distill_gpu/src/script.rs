@@ -437,8 +437,8 @@ impl ScriptStep {
                     binding: 0,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
-                        // Read with textureLoad and interpolated in the shader, so R32Float
-                        // needs no filtering support.
+                        // Read with textureLoad and interpolated in the shader, so the
+                        // format needs no filtering support.
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
