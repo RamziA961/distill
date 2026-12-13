@@ -102,3 +102,18 @@ fn a_solid_reaching_a_face_touches_it() {
     assert_eq!(min, UVec3::ZERO);
     assert_eq!(max, UVec3::new(3, GRID.resolution.y, GRID.resolution.z));
 }
+
+#[test]
+fn a_surface_just_past_a_face_is_headed_for() {
+    // A plane just past +x, its solid beyond: the face's values fall towards it.
+    let report = check(&GRID, |p| 20.2 - p.x);
+    // On +x, a voxel past the face's centres at 19.5: 0.7 there, 1.7 a voxel in.
+    assert!((report.past[1] + 0.3).abs() < 2e-3, "{:?}", report.past);
+    assert!(report.heads_past(1));
+    // Elsewhere the values rise past the face, or hold across it.
+    assert!(
+        [0, 2, 3, 4, 5].iter().all(|&face| !report.heads_past(face)),
+        "{:?}",
+        report.past
+    );
+}

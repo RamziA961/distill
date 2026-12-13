@@ -315,4 +315,40 @@ fn a_result_whose_values_depend_on_the_room_settles() {
     }
     assert_eq!(room(app.world(), sphere).applied(), settled);
     assert!(room(app.world(), sphere).is_settled());
+    // Its values are small at the faces, but rise or hold past them: no part is lost.
+    assert_eq!(room(app.world(), sphere).heads_past(), [false; 6]);
+}
+
+/// A part a step puts wholly outside the grid, just past a face, leaves no voxel inside it
+/// for room to follow. The face is reported, and the room stays as it was.
+#[test]
+fn a_part_just_past_the_grid_is_reported() {
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    settle(&mut app, sphere, "the sphere to settle");
+    assert_eq!(room(app.world(), sphere).heads_past(), [false; 6]);
+    let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
+    let applied = room(app.world(), sphere).applied();
+
+    // Solid beyond a plane 0.4 voxels past the +x face.
+    let at = grid.min.x + grid.extent().x + 0.4 * grid.voxel_size;
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = format!("fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return min(d, {at:?} - p.x); }}");
+    update_until(&mut app, "the part past +x to be reported", |world| {
+        room(world, sphere).heads_past()[1]
+    });
+    settle(&mut app, sphere, "the sphere to settle");
+    assert_eq!(
+        room(app.world(), sphere).heads_past(),
+        [false, true, false, false, false, false]
+    );
+    assert_eq!(room(app.world(), sphere).applied(), applied);
 }

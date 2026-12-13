@@ -13,6 +13,12 @@
 //! than needed, so a value dragged back and forth rarely voxelizes the mesh again. The
 //! grid's margin beyond the room holds a small reach by itself, so reach that fits in it
 //! takes no room.
+//!
+//! A part wholly outside the grid leaves no voxel inside it, so room cannot follow it.
+//! Where the field heads below zero within a voxel past a face, as it does towards such a
+//! part, the face is reported ([`GridRoom::heads_past`]) rather than grown: values outside
+//! the solid can come from the grid itself, and room grown from them can grow and shrink
+//! for ever. A step that moves a part out of the grid says how far it reaches.
 
 use bevy::prelude::*;
 use distill_core::{Aabb, SdfGrid};
@@ -114,6 +120,9 @@ pub struct GridRoom {
     /// The room grown on each side before the result reached its face, in [`Sides::face`]
     /// order, while it still does: given back if the side turns out unbounded.
     before_growing: [Option<f32>; 6],
+    /// Faces the field heads below zero within a voxel past, without reaching them, in
+    /// [`Sides::face`] order, as last checked: a part may lie outside the grid there.
+    heads_past: [bool; 6],
     /// What the steps compute, as [`Self::set_steps`] was last given it.
     steps: Option<u64>,
     /// Whether the steps have changed since the last check of the faces.
@@ -142,6 +151,14 @@ impl GridRoom {
     /// -y, +y, -z, +z: the result is cut off there.
     pub fn cut(&self) -> [bool; 6] {
         self.cut
+    }
+
+    /// Faces the field heads below zero within a voxel past, without reaching them, in the
+    /// order -x, +x, -y, +y, -z, +z, as last checked: a part may lie outside the grid
+    /// there, lost to the result, which more room would not find unless a step says how
+    /// far it reaches.
+    pub fn heads_past(&self) -> [bool; 6] {
+        self.heads_past
     }
 
     /// Whether the room is what the result needs: no check of the faces is on its way.
@@ -227,6 +244,7 @@ impl GridRoom {
         let longest = (mesh.max - mesh.min).max_element();
         let most = MAX_ROOM * longest;
         let solid = report.solid_bounds(grid);
+        self.heads_past = std::array::from_fn(|face| report.heads_past(face));
         for (face, lowest) in report.lowest.into_iter().enumerate() {
             let grown = self.grown.face_mut(face);
             if !report.touches(face) {
@@ -390,6 +408,8 @@ mod tests {
         let index = |p: Vec3| ((p - GRID.min) / GRID.voxel_size).round().as_uvec3();
         FaceReport {
             lowest,
+            // Rising past each face, as a distance from a solid inside does.
+            past: lowest.map(|value| value + GRID.voxel_size),
             solid: solid.map(|solid| (index(solid.min), index(solid.max))),
         }
     }
@@ -513,6 +533,30 @@ mod tests {
         room.probed(moved, &GRID, &MESH);
         assert_eq!(room.grown().face(0), 4.0);
         assert!(!room.cut()[0]);
+    }
+
+    /// A part just outside the grid, which no voxel is inside, is reported, not grown:
+    /// values outside the solid could as well come from the grid itself.
+    #[test]
+    fn a_side_the_field_heads_past_is_reported_not_grown() {
+        let mut room = GridRoom::default();
+        room.set_stated(0.0, 16.0, 0.0);
+        // Heading below zero half a voxel past +x.
+        let mut heading = report([5.0, 0.25, 5.0, 5.0, 5.0, 5.0], Some(MESH));
+        heading.past[1] = -0.25;
+        room.probed(heading, &GRID, &MESH);
+        assert_eq!(room.grown(), Sides::ZERO);
+        assert_eq!(room.heads_past(), [false, true, false, false, false, false]);
+        assert_eq!(room.cut(), [false; 6]);
+        // Gone once the field no longer heads there.
+        room.probed(report([5.0; 6], Some(MESH)), &GRID, &MESH);
+        assert_eq!(room.heads_past(), [false; 6]);
+        // A face the solid reaches is grown, not reported.
+        let mut reached = report([5.0, -0.5, 5.0, 5.0, 5.0, 5.0], Some(MESH));
+        reached.past[1] = -1.0;
+        room.probed(reached, &GRID, &MESH);
+        assert_eq!(room.heads_past(), [false; 6]);
+        assert_eq!(room.grown().face(1), 4.0);
     }
 
     #[test]
