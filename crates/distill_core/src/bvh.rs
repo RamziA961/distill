@@ -194,17 +194,25 @@ impl Bvh {
         let mut nodes = Vec::with_capacity(2 * triangles.len().div_ceil(leaf_size));
         let mut dipoles = Vec::with_capacity(nodes.capacity());
 
-        let mut builder = Builder {
-            triangles,
-            centroids: &centroids,
-            leaf_size,
-            nodes: &mut nodes,
-            dipoles: &mut dipoles,
-        };
-        builder.node(&mut order, 0);
+        // Finding the boundary takes a pass over every edge, as long as about half the
+        // build: done alongside it.
+        let unmatched = std::thread::scope(|scope| {
+            let unmatched = scope.spawn(|| unmatched_edges(triangles));
+            let mut builder = Builder {
+                triangles,
+                centroids: &centroids,
+                leaf_size,
+                nodes: &mut nodes,
+                dipoles: &mut dipoles,
+            };
+            builder.node(&mut order, 0);
+            unmatched
+                .join()
+                .expect("finding the boundary does not panic")
+        });
 
-        let triangles: Vec<Triangle> = order.iter().map(|&i| triangles[i as usize]).collect();
-        let boundary = boundary(&triangles);
+        let boundary = boundary(triangles, &order, unmatched);
+        let triangles = order.iter().map(|&i| triangles[i as usize]).collect();
         Ok(Self {
             nodes,
             dipoles,
@@ -435,31 +443,53 @@ impl GpuBoundary {
     }
 }
 
-/// See [`Bvh::boundary`]. `triangles` come in the BVH's leaf order, so edges found in turn
-/// lie near each other. Edges are matched by their ends' exact positions, so a crack
-/// between faces whose corners differ, however slightly, counts as boundary.
-fn boundary(triangles: &[Triangle]) -> Vec<GpuBoundary> {
+/// The side of `triangles` numbered `side`, three to a triangle, as its ends.
+fn side(triangles: &[Triangle], side: u32) -> (Vec3, Vec3) {
+    let t = &triangles[side as usize / 3];
+    match side % 3 {
+        0 => (t.a, t.b),
+        1 => (t.b, t.c),
+        _ => (t.c, t.a),
+    }
+}
+
+/// The edges of `triangles` no other runs back along, as the side each was first met on
+/// (see [`side`]) and how many times it is left unmatched, signed. Edges are matched by
+/// their ends' exact positions, so a crack between faces whose corners differ, however
+/// slightly, counts as boundary.
+fn unmatched_edges(triangles: &[Triangle]) -> Vec<(u32, i32)> {
     type Edge = ([u32; 3], [u32; 3]);
     // Each edge once, by its lesser end: run one way it counts up, the other down.
-    let edge = |a: Vec3, b: Vec3| -> (Edge, i32) {
+    let mut net = rustc_hash::FxHashMap::<Edge, (u32, i32)>::default();
+    net.reserve(triangles.len() * 3 / 2);
+    for number in 0..triangles.len() as u32 * 3 {
+        let (a, b) = side(triangles, number);
         let (a, b) = (
             a.to_array().map(f32::to_bits),
             b.to_array().map(f32::to_bits),
         );
-        if a < b { ((a, b), 1) } else { ((b, a), -1) }
-    };
-    let sides = |t: &Triangle| [(t.a, t.b), (t.b, t.c), (t.c, t.a)];
-    let mut net = std::collections::HashMap::<Edge, i32>::new();
-    for (a, b) in triangles.iter().flat_map(sides) {
-        let (edge, way) = edge(a, b);
-        *net.entry(edge).or_insert(0) += way;
+        let (edge, way) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+        net.entry(edge).or_insert((number, 0)).1 += way;
     }
-    let mut edges = Vec::new();
-    for (a, b) in triangles.iter().flat_map(sides) {
-        if let Some(times) = net.remove(&edge(a, b).0).filter(|&times| times != 0) {
-            edges.push((a, b, times.unsigned_abs() as f32));
-        }
+    net.into_values().filter(|&(_, times)| times != 0).collect()
+}
+
+/// See [`Bvh::boundary`]: the `unmatched` edges of `triangles`, cut into pieces in the
+/// BVH's leaf `order`, so that edges in a piece lie near each other.
+fn boundary(triangles: &[Triangle], order: &[u32], unmatched: Vec<(u32, i32)>) -> Vec<GpuBoundary> {
+    let mut leaf_position = vec![0u32; triangles.len()];
+    for (position, &triangle) in order.iter().enumerate() {
+        leaf_position[triangle as usize] = position as u32;
     }
+    let mut unmatched = unmatched;
+    unmatched.sort_unstable_by_key(|&(number, _)| (leaf_position[number as usize / 3], number % 3));
+    let edges: Vec<_> = unmatched
+        .into_iter()
+        .map(|(number, times)| {
+            let (a, b) = side(triangles, number);
+            (a, b, times.unsigned_abs() as f32)
+        })
+        .collect();
     let size = edges
         .len()
         .div_ceil(MOST_BOUNDARY_PIECES)

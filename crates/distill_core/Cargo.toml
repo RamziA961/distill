@@ -9,4 +9,5 @@ publish = false
 [dependencies]
 bytemuck = { workspace = true }
 glam = { workspace = true }
+rustc-hash = { workspace = true }
 thiserror = { workspace = true }
