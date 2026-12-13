@@ -1,10 +1,13 @@
 //! Scripts run on the GPU, from an exact sphere field, checked against what they compute.
 
-use distill_core::{Aabb, SdfGrid};
-use distill_gpu::{Script, ScriptStep, read_sdf, sdf_texture_descriptor};
+use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
+use distill_gpu::{
+    Densifier, Script, ScriptStep, SparseSdf, StepRunner, read_sdf, read_sparse,
+    sdf_texture_descriptor,
+};
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
-use super::{gpu, voxels, write_sdf};
+use super::{gpu, voxels};
 
 const RADIUS: f32 = 1.0;
 
@@ -18,46 +21,64 @@ fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
 }
 
-/// Fills a texture with the sphere's field, runs `steps` one after another, each reading
-/// the texture the last one wrote, and reads the result back.
+/// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
+/// reading the field the last one wrote, and reads the result back written out dense.
 fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
-    // The test writes the input from the CPU, which the app never does.
-    let mut descriptor = sdf_texture_descriptor(grid);
-    descriptor.usage |= wgpu::TextureUsages::COPY_DST;
-    let textures = [(); 2].map(|()| device.create_texture(&descriptor));
-    let views = textures
-        .each_ref()
-        .map(|t| t.create_view(&Default::default()));
-
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
-    write_sdf(&queue, &textures[0], grid, &input);
-
+    let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
+    // Room for a brick in every cell, so no step runs out.
+    let cells = input.cell_count() as u32;
+    let fields = [
+        SparseSdf::upload(&device, &queue, &input).unwrap(),
+        SparseSdf::new(&device, grid, cells).unwrap(),
+        SparseSdf::new(&device, grid, cells).unwrap(),
+    ];
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
+    let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let step = ScriptStep::new(&device, &script, values).unwrap_or_else(|e| panic!("{e}"));
-        step.run(
+        let step =
+            ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
+        let output = 1 + i % 2;
+        runner.run(
             &device,
             &mut encoder,
-            grid,
-            &views[i % 2],
-            &views[(i + 1) % 2],
+            &step,
+            &fields[last],
+            &fields[output],
+            1.0,
         );
+        last = output;
     }
+    let texture = device.create_texture(&sdf_texture_descriptor(grid));
+    let view = texture.create_view(&Default::default());
+    Densifier::new(&device).unwrap().record(
+        &device,
+        &mut encoder,
+        &fields[last],
+        &view,
+        0..u32::MAX,
+        None,
+    );
     queue.submit([encoder.finish()]);
-    read_sdf(&device, &queue, &textures[steps.len() % 2], grid).unwrap()
+    read_sdf(&device, &queue, &texture, grid).unwrap()
 }
 
-/// Checks every voxel against `expected`, skipping those it returns `None` for, to within
-/// `tolerance` and what storing the input and the output as half floats can move them: up
-/// to 1/2048 of each, carried through the script.
+/// Checks every voxel against `expected`, skipping those it returns `None` for. Within the
+/// band about the surface, where bricks hold the output, to within `tolerance` and what
+/// storing the input and the output as half floats can move them: up to 1/2048 of each,
+/// carried through the script. Past it, where the output is its cells' corners
+/// interpolated, on the same side and within a cell.
 fn assert_field(
     grid: &SdfGrid,
     values: &[f32],
     tolerance: f32,
     expected: impl Fn(UVec3, Vec3) -> Option<f32>,
 ) {
+    let band = BAND_VOXELS * grid.voxel_size;
+    let cell = BRICK as f32 * grid.voxel_size;
     for voxel in voxels(grid) {
         let p = grid.voxel_center(voxel);
         let Some(expected) = expected(voxel, p) else {
@@ -65,6 +86,13 @@ fn assert_field(
         };
         let value = values[grid.linear_index(voxel)];
         let rounding = 2.0 * expected.abs().max(sphere(p).abs()) / 2048.0;
+        if expected.abs() > band + tolerance + rounding {
+            assert!(
+                (value < 0.0) == (expected < 0.0) && (value - expected).abs() <= cell + tolerance,
+                "voxel {voxel} at {p}, past the band: {value}, expected {expected}"
+            );
+            continue;
+        }
         assert!(
             (value - expected).abs() <= tolerance + rounding,
             "voxel {voxel} at {p}: {value}, expected {expected}"
@@ -105,8 +133,16 @@ fn values_that_are_not_finite_are_made_so() {
     ";
     let values = run(&grid, &[(script, &[])]);
     let diagonal = grid.extent().length();
-    assert_field(&grid, &values, 1e-4 * diagonal, |_, p| {
-        Some(if p.x < -0.3 {
+    // The field jumps, so between corners far from the surface it is not what the script
+    // gives there: check where the script ran, at the corners and in the bricks, which
+    // the input's surface keeps.
+    let last = grid.resolution - 1;
+    let ran = |v: UVec3, p: Vec3| {
+        let corner = (v % BRICK).cmpeq(UVec3::ZERO) | v.cmpeq(last);
+        corner.all() || sphere(p).abs() <= BAND_VOXELS * grid.voxel_size
+    };
+    assert_field(&grid, &values, 1e-4 * diagonal, |v, p| {
+        ran(v, p).then_some(if p.x < -0.3 {
             sphere(p)
         } else if p.y > 0.3 {
             diagonal
@@ -600,8 +636,9 @@ fn bad_values_are_refused() {
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * f32(count); }",
     )
     .unwrap_or_else(|e| panic!("{e}"));
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     for value in [-1.0, 2.5] {
-        let error = ScriptStep::new(&device, &script, &[("count", value)])
+        let error = ScriptStep::new(&device, &runner, &script, &[("count", value)])
             .err()
             .unwrap_or_else(|| panic!("count = {value} was accepted"));
         assert!(
@@ -637,4 +674,53 @@ fn error_scopes_on_different_threads_are_apart() {
         popped.wait();
         assert!(ours.expect("popping a scope panicked").is_none());
     });
+}
+
+/// A step whose bricks pass its pool's capacity fills the pool and counts every brick it
+/// wanted, so the run can be redone with room for them, and leaves a sound field meanwhile.
+#[test]
+fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
+    let (device, queue) = gpu();
+    let grid = grid();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    let cells = input.cell_count() as u32;
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let roomy = SparseSdf::new(&device, &grid, cells).unwrap();
+    let cramped = SparseSdf::new(&device, &grid, 4).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let script = Script::compile(OFFSET).unwrap_or_else(|e| panic!("{e}"));
+    let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    runner.run(&device, &mut encoder, &step, &source, &roomy, 1.0);
+    runner.run(&device, &mut encoder, &step, &source, &cramped, 1.0);
+    let counts = [&roomy, &cramped].map(|field| field.record_count(&device, &mut encoder));
+    queue.submit([encoder.finish()]);
+    let [wanted, counted] = counts.map(|count| {
+        count.start();
+        count.wait(&device).unwrap()
+    });
+    assert!(wanted > cramped.capacity(), "{wanted} bricks");
+    assert_eq!(counted, wanted);
+    let cramped = read_sparse(&device, &queue, &cramped).unwrap();
+    assert_eq!(cramped.brick_count(), 4);
+    // Cells left without a brick read their corners: within a couple of voxels about the
+    // surface, which they cross, and past the band as any far cell is, on the same side
+    // and within a cell.
+    let field = Field::sparse(&cramped);
+    let band = BAND_VOXELS * grid.voxel_size;
+    for voxel in voxels(&grid) {
+        let p = grid.voxel_center(voxel);
+        let (value, expected) = (field.sample(p), sphere(p) - 0.1);
+        let sound = if expected.abs() <= band {
+            (value - expected).abs() <= 2.0 * grid.voxel_size
+        } else {
+            (value < 0.0) == (expected < 0.0)
+                && (value - expected).abs() <= BRICK as f32 * grid.voxel_size
+        };
+        assert!(sound, "voxel {voxel} at {p}: {value}, expected {expected}");
+    }
 }

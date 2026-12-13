@@ -2,15 +2,16 @@
 //! bricks of fine voxels in the cells near the surface. See `sparse.wesl`, and
 //! `distill_core::SparseField`, which reads the same field on the CPU.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
-use distill_core::{BRICK, SdfGrid};
+use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
 use wgpu::util::DeviceExt;
 
 use crate::{
-    PassTimer,
+    PassTimer, ReadbackError,
+    readback::WordProbe,
     shaders::{self, ShaderError},
     voxelize::{GpuSdfGrid, SDF_FORMAT},
 };
@@ -28,6 +29,36 @@ const WORKGROUP_SIZE: u32 = 4;
 /// Cells along each axis of `grid`.
 pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
+}
+
+/// How many bricks a field's cells asked for, or the most any of several fields' did, on
+/// its way back from the GPU: more than a pool's capacity if it ran out.
+#[derive(Clone)]
+pub struct BrickCount(Arc<WordProbe>);
+
+impl BrickCount {
+    pub(crate) fn from_probe(probe: Arc<WordProbe>) -> Self {
+        Self(probe)
+    }
+
+    /// Starts reading the count back, once the encoder that wrote it is submitted.
+    pub fn start(&self) {
+        self.0.start();
+    }
+
+    /// The count, once it is back, without waiting.
+    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<u32, ReadbackError>> {
+        Some(self.0.poll(device)?.map(most))
+    }
+
+    /// Waits for the count. For tests and tools that block.
+    pub fn wait(&self, device: &wgpu::Device) -> Result<u32, ReadbackError> {
+        self.0.wait(device).map(most)
+    }
+}
+
+fn most(words: Vec<u32>) -> u32 {
+    words.into_iter().max().unwrap_or(0)
 }
 
 /// Why a pool could not be made.
@@ -49,10 +80,20 @@ pub struct SparseSdf {
     table: wgpu::Buffer,
     /// Each brick's cell, as many as there are cells.
     brick_cells: wgpu::Buffer,
-    /// How many bricks were given out, which can pass the pool's capacity, then the
-    /// arguments of an indirect dispatch over those in the pool.
+    /// How many bricks were given out, which can pass the pool's capacity.
     counter: wgpu::Buffer,
+    /// The workgroups of an indirect dispatch over the bricks in the pool.
+    dispatch: wgpu::Buffer,
     pool: Pool,
+}
+
+impl std::fmt::Debug for SparseSdf {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("SparseSdf")
+            .field("grid", &self.grid)
+            .field("capacity", &self.pool.capacity)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The bricks' pool: a 3D atlas of bricks, each [`BRICK_SIDE`]³ texels.
@@ -71,12 +112,15 @@ impl SparseSdf {
         capacity: u32,
     ) -> Result<Self, TooManyBricks> {
         let cells = cells(grid);
-        let storage = wgpu::BufferUsages::STORAGE;
-        let words = |label, count: u64, usage| {
+        // Copied to read back, or written from the CPU.
+        let storage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
+        let words = |label, count: u64| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size: count.max(1) * 4,
-                usage: storage | usage,
+                usage: storage,
                 mapped_at_creation: false,
             })
         };
@@ -89,26 +133,77 @@ impl SparseSdf {
                 contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
                 usage: wgpu::BufferUsages::UNIFORM,
             }),
-            coarse: words("distill coarse", corners, wgpu::BufferUsages::COPY_SRC),
-            table: words(
-                "distill brick table",
-                cell_count,
-                wgpu::BufferUsages::COPY_SRC,
-            ),
-            brick_cells: words(
-                "distill brick cells",
-                cell_count,
-                wgpu::BufferUsages::empty(),
-            ),
-            counter: words(
-                "distill brick count",
-                4,
-                wgpu::BufferUsages::COPY_SRC
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::INDIRECT,
-            ),
+            coarse: words("distill coarse", corners),
+            table: words("distill brick table", cell_count),
+            brick_cells: words("distill brick cells", cell_count),
+            counter: words("distill brick count", 1),
+            dispatch: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("distill brick dispatch"),
+                size: 12,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+                mapped_at_creation: false,
+            }),
             pool: Pool::new(device, capacity)?,
         })
+    }
+
+    /// The field `field` holds, put on the GPU as half floats, with room for its bricks and
+    /// no more.
+    pub fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        field: &SparseField,
+    ) -> Result<Self, TooManyBricks> {
+        let grid = field.grid();
+        let count = u32::try_from(field.brick_count()).expect("fewer bricks than cells");
+        let sdf = Self::new(device, &grid, count)?;
+        // In voxels, rounded to half floats as the GPU's own fields are.
+        let coarse: Vec<f32> = field
+            .coarse()
+            .iter()
+            .map(|value| half::f16::from_f32(value / grid.voxel_size).to_f32())
+            .collect();
+        queue.write_buffer(&sdf.coarse, 0, bytemuck::cast_slice(&coarse));
+        queue.write_buffer(&sdf.table, 0, bytemuck::cast_slice(field.table()));
+        let mut brick_cells = vec![0u32; count as usize];
+        for (cell, &slot) in field.table().iter().enumerate() {
+            if let Some(brick) = brick_cells.get_mut(slot as usize) {
+                *brick = cell as u32;
+            }
+        }
+        queue.write_buffer(&sdf.brick_cells, 0, bytemuck::cast_slice(&brick_cells));
+        queue.write_buffer(&sdf.counter, 0, bytemuck::bytes_of(&count));
+        let size = sdf.pool.texture.size();
+        let n = UVec3::new(size.width, size.height, size.depth_or_array_layers);
+        let atlas = n / BRICK_SIDE;
+        let mut texels = vec![0.0; n.element_product() as usize];
+        let side = BRICK_SIDE as usize;
+        for (slot, brick) in field.bricks().chunks_exact(side.pow(3)).enumerate() {
+            let slot = slot as u32;
+            let origin = UVec3::new(
+                slot % atlas.x,
+                (slot / atlas.x) % atlas.y,
+                slot / (atlas.x * atlas.y),
+            ) * BRICK_SIDE;
+            for (row, values) in brick.chunks_exact(side).enumerate() {
+                let (y, z) = (row % side, row / side);
+                let start = origin.x as usize
+                    + (origin.y as usize + y) * n.x as usize
+                    + (origin.z as usize + z) * (n.x * n.y) as usize;
+                texels[start..start + side].copy_from_slice(values);
+            }
+        }
+        queue.write_texture(
+            sdf.pool.texture.as_image_copy(),
+            &crate::sdf_texels(&grid, &texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(n.x * crate::SDF_TEXEL_BYTES),
+                rows_per_image: Some(n.y),
+            },
+            size,
+        );
+        Ok(sdf)
     }
 
     pub fn grid(&self) -> &SdfGrid {
@@ -139,6 +234,35 @@ impl SparseSdf {
         Ok(())
     }
 
+    /// Records reading back how many bricks the field's cells asked for, after the work
+    /// recorded before it in `encoder`. Start reading once the encoder is submitted.
+    pub fn record_count(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> BrickCount {
+        Self::record_most_count(device, encoder, &[self])
+    }
+
+    /// Records reading back the most bricks any of `fields`' cells asked for, as
+    /// [`Self::record_count`] does for one.
+    pub fn record_most_count(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        fields: &[&Self],
+    ) -> BrickCount {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("distill brick count readback"),
+            size: 4 * fields.len().max(1) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        for (index, field) in fields.iter().enumerate() {
+            encoder.copy_buffer_to_buffer(&field.counter, 0, &readback, 4 * index as u64, 4);
+        }
+        BrickCount(Arc::new(WordProbe::new(readback)))
+    }
+
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does.
     pub fn most_bricks(device: &wgpu::Device) -> u32 {
         let most = device.limits().max_texture_dimension_3d / BRICK_SIDE;
@@ -163,6 +287,10 @@ impl SparseSdf {
 
     pub(crate) fn counter(&self) -> &wgpu::Buffer {
         &self.counter
+    }
+
+    pub(crate) fn dispatch(&self) -> &wgpu::Buffer {
+        &self.dispatch
     }
 
     pub(crate) fn pool_texture(&self) -> &wgpu::Texture {
@@ -282,7 +410,8 @@ impl Pool {
             format: SDF_FORMAT,
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         Ok(Self {

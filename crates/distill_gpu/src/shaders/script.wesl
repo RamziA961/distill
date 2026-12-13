@@ -6,9 +6,11 @@
 //     fn sdf(p: vec3<f32>, d: f32) -> f32
 //
 // that returns the new field at `p`, negative inside, given the input field `d` there.
-// `p` is the voxel's centre in model units, the mesh's own. The host runs it once per
-// voxel, reading one texture and writing another, so the result never depends on the
-// order voxels run in.
+// `p` is a voxel's centre in model units, the mesh's own. The host runs it at the corners
+// of every cell of 8³ voxels, then at every voxel of the cells the surface comes near;
+// elsewhere the field is its cell's corners interpolated, so a detail smaller than a cell
+// made far from both the surface and the surface before the step can be lost. It reads
+// one field and writes another, so the result never depends on the order points run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
@@ -51,16 +53,39 @@
 // a zero vector, is replaced by `d`, and a value of any size is kept within the grid's
 // diagonal, so infinity becomes a large distance with its sign.
 
-import package::common_types::{SdfGrid, sdf_from_texel, sdf_to_texel};
+import package::common_types::sdf_to_texel;
+import package::sparse::{
+    BRICK, SIDE, atlas_origin, cell_at, cells_of, corner_index_of, corner_voxel_of, field_at,
+    grid,
+};
 
-@group(0) @binding(0)
-var input: texture_3d<f32>;
+// The step's output, a sparse field as `sparse.wesl` describes: its corners, then which
+// cells get bricks, by `step.wesl`, then the bricks.
+@group(1) @binding(0)
+var<storage, read_write> output_coarse: array<f32>;
 
-@group(0) @binding(1)
-var output: texture_storage_3d<r16float, write>;
+@group(1) @binding(1)
+var<storage, read_write> output_table: array<u32>;
 
-@group(0) @binding(2)
-var<uniform> grid: SdfGrid;
+@group(1) @binding(2)
+var<storage, read_write> output_brick_cells: array<u32>;
+
+// How many cells asked for a brick, which can pass the pool's capacity.
+@group(1) @binding(3)
+var<storage, read_write> output_count: atomic<u32>;
+
+@group(1) @binding(4)
+var output_pool: texture_storage_3d<r16float, write>;
+
+// How `step.wesl` chooses the cells that get bricks: the steepness the output is assumed
+// to have, at least 1, and how many cells about a cell with an input brick get one too.
+struct StepSettings {
+    steepness: f32,
+    reach_cells: u32,
+}
+
+@group(1) @binding(5)
+var<uniform> step_settings: StepSettings;
 
 /// The width of one voxel, in model units.
 fn voxel_size() -> f32 {
@@ -79,23 +104,23 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let g = (p - grid.min) / grid.voxel_size - 0.5;
     let base = floor(g);
     let f = clamp(g - base, vec3<f32>(0.0), vec3<f32>(1.0));
-    let i0 = clamp(vec3<i32>(base), vec3<i32>(0), last);
-    let i1 = clamp(vec3<i32>(base) + 1, vec3<i32>(0), last);
+    let i0 = vec3<u32>(clamp(vec3<i32>(base), vec3<i32>(0), last));
+    let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
 
-    let c000 = textureLoad(input, vec3<i32>(i0.x, i0.y, i0.z), 0).r;
-    let c100 = textureLoad(input, vec3<i32>(i1.x, i0.y, i0.z), 0).r;
-    let c010 = textureLoad(input, vec3<i32>(i0.x, i1.y, i0.z), 0).r;
-    let c110 = textureLoad(input, vec3<i32>(i1.x, i1.y, i0.z), 0).r;
-    let c001 = textureLoad(input, vec3<i32>(i0.x, i0.y, i1.z), 0).r;
-    let c101 = textureLoad(input, vec3<i32>(i1.x, i0.y, i1.z), 0).r;
-    let c011 = textureLoad(input, vec3<i32>(i0.x, i1.y, i1.z), 0).r;
-    let c111 = textureLoad(input, vec3<i32>(i1.x, i1.y, i1.z), 0).r;
+    let c000 = field_at(vec3<u32>(i0.x, i0.y, i0.z));
+    let c100 = field_at(vec3<u32>(i1.x, i0.y, i0.z));
+    let c010 = field_at(vec3<u32>(i0.x, i1.y, i0.z));
+    let c110 = field_at(vec3<u32>(i1.x, i1.y, i0.z));
+    let c001 = field_at(vec3<u32>(i0.x, i0.y, i1.z));
+    let c101 = field_at(vec3<u32>(i1.x, i0.y, i1.z));
+    let c011 = field_at(vec3<u32>(i0.x, i1.y, i1.z));
+    let c111 = field_at(vec3<u32>(i1.x, i1.y, i1.z));
 
     let x00 = mix(c000, c100, f.x);
     let x10 = mix(c010, c110, f.x);
     let x01 = mix(c001, c101, f.x);
     let x11 = mix(c011, c111, f.x);
-    return sdf_from_texel(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), grid);
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size;
 }
 
 /// The input field averaged over `p` and six points `radius` model units away along the
@@ -112,14 +137,9 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
     return sum / 7.0;
 }
 
-/// The input field at voxel `id`'s centre, in model units.
-fn input_at(id: vec3<u32>) -> f32 {
-    return sdf_from_texel(textureLoad(input, vec3<i32>(id), 0).r, grid);
-}
-
-// Whether `id` is a voxel of the grid; the host runs whole workgroups past its edge.
-fn in_grid(id: vec3<u32>) -> bool {
-    return all(id < grid.resolution);
+// The input field at voxel `id`'s centre, in model units.
+fn input(id: vec3<u32>) -> f32 {
+    return field_at(id) * grid.voxel_size;
 }
 
 // Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that
@@ -129,13 +149,54 @@ fn is_number(value: f32) -> bool {
     return (bits & 0x7f800000u) != 0x7f800000u || (bits & 0x007fffffu) == 0u;
 }
 
-// Writes `value`, the script's result at voxel `id` where the input was `d`, made fit to
-// draw and mesh: NaN gives way to `d`, and any value is kept within the grid's diagonal,
-// past which no distance in the grid can be, so it only ever shortens one and keeps its
-// sign.
-fn write_output(id: vec3<u32>, value: f32, d: f32) {
+// `value`, the script's result where the input was `d`, made fit to draw and mesh: NaN
+// gives way to `d`, and any value is kept within the grid's diagonal, past which no
+// distance in the grid can be, so it only ever shortens one and keeps its sign.
+fn kept(value: f32, d: f32) -> f32 {
     let diagonal = length(vec3<f32>(grid.resolution)) * grid.voxel_size;
-    let kept = select(d, value, is_number(value));
-    let texel = sdf_to_texel(clamp(kept, -diagonal, diagonal), grid);
-    textureStore(output, id, vec4<f32>(texel, 0.0, 0.0, 0.0));
+    return clamp(select(d, value, is_number(value)), -diagonal, diagonal);
+}
+
+// Whether `corner` is a corner of the grid's cells; the host runs whole workgroups past
+// the last.
+fn is_corner(corner: vec3<u32>) -> bool {
+    return all(corner <= cells_of(grid.resolution));
+}
+
+// The voxel at `corner`.
+fn corner_voxel(corner: vec3<u32>) -> vec3<u32> {
+    return corner_voxel_of(corner, grid.resolution);
+}
+
+// Writes `value`, the script's result at `corner` where the input was `d`, in voxels,
+// rounded to a half float as a brick's values are: see `sdf_to_texel`.
+fn write_corner(corner: vec3<u32>, value: f32, d: f32) {
+    let index = corner_index_of(corner, cells_of(grid.resolution));
+    output_coarse[index] = sdf_to_texel(kept(value, d), grid);
+}
+
+// The bricks the pool holds.
+fn pool_capacity() -> u32 {
+    let atlas = textureDimensions(output_pool) / SIDE;
+    return atlas.x * atlas.y * atlas.z;
+}
+
+// Whether brick `slot` was given out and fits in the pool; the host runs workgroups past
+// the last.
+fn is_brick(slot: u32) -> bool {
+    return slot < min(atomicLoad(&output_count), pool_capacity());
+}
+
+// The voxel `texel` holds in brick `slot`: past the grid's far faces, the last voxel's,
+// as sampling holds it.
+fn brick_voxel(slot: u32, texel: vec3<u32>) -> vec3<u32> {
+    let cell = cell_at(output_brick_cells[slot], cells_of(grid.resolution));
+    return min(cell * BRICK + texel, grid.resolution - 1u);
+}
+
+// Writes `value`, the script's result at `texel` of brick `slot` where the input was `d`.
+fn write_brick(slot: u32, texel: vec3<u32>, value: f32, d: f32) {
+    let origin = atlas_origin(slot, textureDimensions(output_pool).xy / SIDE);
+    let stored = sdf_to_texel(kept(value, d), grid);
+    textureStore(output_pool, origin + texel, vec4<f32>(stored, 0.0, 0.0, 0.0));
 }

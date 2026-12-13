@@ -5,14 +5,84 @@ use std::sync::Arc;
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    platform::collections::HashMap,
     prelude::*,
     render::{
-        render_resource::{Texture, TextureUsages},
+        render_resource::{CommandEncoder, Texture, TextureUsages},
         renderer::{RenderDevice, RenderQueue},
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{PendingRead, ReadbackError, Script, ScriptStep};
+use distill_gpu::{
+    Densifier, PendingRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf, StepRunner,
+};
+
+/// The sparse fields of every pipeline, in the render world, by the image that stands for
+/// each: the voxelized mesh's, written by the voxelizer, and the fields steps write. Only
+/// the fields the preview draws are also written out dense, into their images.
+#[derive(Resource, Default)]
+pub(crate) struct SparseFields(pub(crate) HashMap<AssetId<Image>, Arc<SparseSdf>>);
+
+/// What runs steps from one sparse field into another and writes fields out dense.
+pub(crate) struct GpuSteps {
+    runner: StepRunner,
+    densifier: Densifier,
+    /// What a step that cannot run does instead: pass its input through.
+    identity: ScriptStep,
+}
+
+impl GpuSteps {
+    pub(crate) fn new(device: &RenderDevice) -> Result<Self, String> {
+        let device = device.wgpu_device();
+        let runner = StepRunner::new(device).map_err(|e| e.to_string())?;
+        let identity = Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
+            .and_then(|script| ScriptStep::new(device, &runner, &script, &[]))
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            densifier: Densifier::new(device).map_err(|e| e.to_string())?,
+            runner,
+            identity,
+        })
+    }
+
+    pub(crate) fn densifier(&self) -> &Densifier {
+        &self.densifier
+    }
+
+    /// Records running `script` with `values` from `input` into `output`, taking the
+    /// output to be no steeper than `steepness` when choosing its bricks. A script the GPU
+    /// refuses passes its input through, and its error is returned.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run(
+        &self,
+        device: &RenderDevice,
+        encoder: &mut CommandEncoder,
+        script: &Script,
+        values: &[(String, f64)],
+        input: &SparseSdf,
+        output: &SparseSdf,
+        steepness: f32,
+    ) -> Result<(), ScriptError> {
+        let device = device.wgpu_device();
+        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        let built = ScriptStep::new(device, &self.runner, script, &values);
+        let step = built.as_ref().unwrap_or(&self.identity);
+        self.runner
+            .run(device, encoder, step, input, output, steepness);
+        built.map(|_| ())
+    }
+}
+
+impl std::fmt::Debug for GpuSteps {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("GpuSteps").finish_non_exhaustive()
+    }
+}
+
+/// The render world's [`GpuSteps`], shared with the main world, which reads back steps'
+/// outputs that were not kept.
+#[derive(Resource, Clone)]
+pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
 
 /// What a step of a pipeline computes, so its output can be computed again when it is not
 /// kept: its script and values, or `None` for a step that passes its input through.
@@ -41,6 +111,12 @@ pub struct SdfData {
     pub(crate) texture: Option<Texture>,
     /// The texture of the voxelized mesh the pipeline starts from, set with `texture`.
     pub(crate) source_texture: Option<Texture>,
+    /// The voxelized mesh as a sparse field, what runs start from, and what runs steps and
+    /// how many bricks a step's output may hold: to compute again a step's output that is
+    /// not kept. Set with `texture`.
+    pub(crate) source_field: Option<Arc<SparseSdf>>,
+    pub(crate) steps: Option<Arc<GpuSteps>>,
+    pub(crate) capacity: u32,
     /// What each step of the last run computes, by step, to compute a step's output again
     /// when it is not kept.
     pub(crate) recipe: Arc<[StepRecipe]>,
@@ -141,38 +217,46 @@ impl SdfData {
         }
         // From the voxelized mesh, never from a kept output: a run asked for since the last
         // one heard of may be writing those over with its own steps' outputs.
-        let mut input = self.source_texture.clone()?;
-        let mut descriptor = distill_gpu::sdf_texture_descriptor(&self.grid);
-        descriptor.usage |= TextureUsages::COPY_DST;
-        let spare = [
-            device.create_texture(&descriptor),
-            device.create_texture(&descriptor),
-        ];
+        let source = self.source_field.clone()?;
+        let steps = self.steps.clone()?;
+        let spare = [(); 2].map(|()| {
+            SparseSdf::new(device.wgpu_device(), &self.grid, self.capacity)
+                .map(Arc::new)
+                .ok()
+        });
+        let [Some(first), Some(second)] = spare else {
+            return None;
+        };
+        let spare = [first, second];
         let mut encoder = device.create_command_encoder(&Default::default());
+        let mut input = source;
         let running = self.recipe[..=last].iter().flatten();
         for (index, (script, values)) in running.enumerate() {
-            // Each writes the spare the one before did not.
+            // Each writes the spare the one before did not. One the GPU refuses passes its
+            // input through, as the run that computed it did.
             let output = spare[index % 2].clone();
-            let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-            match ScriptStep::new(device.wgpu_device(), script, &values) {
-                Ok(run) => run.run(
-                    device.wgpu_device(),
-                    &mut encoder,
-                    &self.grid,
-                    &input.create_view(&Default::default()),
-                    &output.create_view(&Default::default()),
-                ),
-                // As the run that computed it passed its input through.
-                Err(_) => encoder.copy_texture_to_texture(
-                    input.as_image_copy(),
-                    output.as_image_copy(),
-                    input.size(),
-                ),
-            }
+            _ = steps.run(
+                device,
+                &mut encoder,
+                script,
+                values,
+                &input,
+                &output,
+                self.steepness,
+            );
             input = output;
         }
+        let texture = device.create_texture(&distill_gpu::sdf_texture_descriptor(&self.grid));
+        steps.densifier().record(
+            device.wgpu_device(),
+            &mut encoder,
+            &input,
+            &texture.create_view(&Default::default()),
+            0..u32::MAX,
+            None,
+        );
         queue.submit([encoder.finish()]);
-        Some(input)
+        Some(texture)
     }
 }
 

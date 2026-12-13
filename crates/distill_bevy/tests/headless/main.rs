@@ -227,30 +227,45 @@ fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
 /// Whether the piped SDF is the voxelized mesh it started from minus `amount` at every
 /// voxel.
 fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
+    let grid = world.get::<SdfData>(piped).unwrap().grid;
     let plain = read_back_at(world, piped, FieldAt::Source);
     let piped = read_back(world, piped);
     plain.len() == piped.len()
         && plain
             .iter()
             .zip(&piped)
-            .all(|(&p, &s)| offset_by(p, amount, s))
+            .all(|(&p, &s)| offset_by(&grid, p, amount, s))
 }
 
 fn assert_offset(world: &World, piped: Entity, amount: f32) {
+    let grid = world.get::<SdfData>(piped).unwrap().grid;
     let plain = read_back_at(world, piped, FieldAt::Source);
     let piped = read_back(world, piped);
     assert_eq!(plain.len(), piped.len());
     for (i, (p, s)) in plain.iter().zip(&piped).enumerate() {
         assert!(
-            offset_by(*p, amount, *s),
+            offset_by(&grid, *p, amount, *s),
             "voxel {i}: {s}, expected {p} - {amount}"
         );
     }
 }
 
-/// Whether `s` is `p` less `amount`, as fields store them: each step rounds its values to
-/// half floats, by up to 1/2048 of each, so two steps that offset `p` by `amount` between
-/// them can be out by up to 1/1024 of `p`'s size and `amount` together.
-fn offset_by(p: f32, amount: f32, s: f32) -> bool {
-    (p - amount - s).abs() <= (p.abs() + amount.abs()) / 1024.0
+/// Whether `s` is `p` less `amount`, as fields on `grid` store them. Within the band about
+/// the surface, where bricks hold them, each step rounds its values to half floats, by up
+/// to 1/2048 of each, so two steps that offset `p` by `amount` between them can be out by
+/// up to 1/1024 of `p`'s size and `amount` together; within a voxel where `p` lies past the
+/// band, as a step between may have read its input where that was interpolated. Past the
+/// band, where a field is its cells' corners interpolated, on the same side and within a
+/// cell.
+fn offset_by(grid: &distill_core::SdfGrid, p: f32, amount: f32, s: f32) -> bool {
+    let h = grid.voxel_size;
+    let band = distill_core::sparse::BAND_VOXELS * h;
+    let expected = p - amount;
+    let rounding = (p.abs() + amount.abs()) / 1024.0;
+    if expected.abs() > band + rounding {
+        let cell = distill_core::BRICK as f32 * h;
+        return (s < 0.0) == (expected < 0.0) && (s - expected).abs() <= cell;
+    }
+    let interpolated = if p.abs() > band { h } else { 0.0 };
+    (expected - s).abs() <= rounding + interpolated
 }

@@ -10,7 +10,7 @@ use crate::{
     Densifier, PassTimer, ReadbackError,
     readback::WordProbe,
     shaders::{self, ShaderError},
-    sparse::{self, SparseSdf, TooManyBricks},
+    sparse::{self, BrickCount, SparseSdf, TooManyBricks},
 };
 
 /// Texel format of SDF textures: one half float per voxel, holding the field in voxels
@@ -162,27 +162,6 @@ pub struct Voxelization {
     count: Arc<WordProbe>,
     /// Bricks in the pool, once it is given one.
     bricks: Option<u32>,
-}
-
-/// How many bricks a grid's cells were given, on its way back from the GPU.
-#[derive(Clone)]
-pub struct BrickCount(Arc<WordProbe>);
-
-impl BrickCount {
-    /// Starts reading the count back, once the encoder that chose the bricks is submitted.
-    pub fn start(&self) {
-        self.0.start();
-    }
-
-    /// The count, once it is back, without waiting.
-    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<u32, ReadbackError>> {
-        Some(self.0.poll(device)?.map(|words| words[0]))
-    }
-
-    /// Waits for the count. For tests and tools that block.
-    pub fn wait(&self, device: &wgpu::Device) -> Result<u32, ReadbackError> {
-        self.0.wait(device).map(|words| words[0])
-    }
 }
 
 /// `Part` in `voxelize.wesl`.
@@ -552,7 +531,7 @@ impl Voxelizer {
             0,
             4,
         );
-        BrickCount(voxelization.count.clone())
+        BrickCount::from_probe(voxelization.count.clone())
     }
 
     /// Gives `voxelization`'s field a pool for its `count` bricks, as [`BrickCount`] read

@@ -17,7 +17,7 @@ use std::{
 use bevy::{
     ecs::system::{
         SystemParamItem,
-        lifetimeless::{Read, SRes},
+        lifetimeless::{Read, SRes, SResMut},
     },
     prelude::*,
     render::{
@@ -37,7 +37,7 @@ use distill_gpu::{
 use crate::{
     bvh::BvhData,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-    sdf::sdf_image,
+    sdf::{SparseFields, sdf_image},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationSystems,
         VoxelizeTargetMarker,
@@ -58,6 +58,8 @@ pub struct VoxelizedSdf {
     /// The resolution the grid was fitted with, and the most bricks it may take.
     resolution: u32,
     most_bricks: u32,
+    /// The bricks it took, once voxelized.
+    pub(crate) bricks: u32,
     pub(crate) image: Handle<Image>,
     /// Whether the image has been submitted to the GPU.
     voxelized: bool,
@@ -66,6 +68,11 @@ pub struct VoxelizedSdf {
 impl VoxelizedSdf {
     pub fn is_voxelized(&self) -> bool {
         self.voxelized
+    }
+
+    /// The resolution its grid was fitted with.
+    pub(crate) fn resolution(&self) -> u32 {
+        self.resolution
     }
 }
 
@@ -94,7 +101,9 @@ struct Job {
 
 /// How a [`Job`] ended, for its image.
 enum Voxelized {
-    Done(AssetId<Image>),
+    /// Its field, in [`SparseFields`] by its image, which also holds it dense, and how
+    /// many bricks it took.
+    Done { image: AssetId<Image>, bricks: u32 },
     /// Its cells near the surface took more bricks than the budget or the GPU allow.
     TooManyBricks {
         image: AssetId<Image>,
@@ -119,8 +128,8 @@ enum Stage {
     Counting(Voxelization, BrickCount),
     /// The bricks given a pool, and those recorded so far.
     Bricks(Voxelization, Slabs),
-    /// The field, sampled, and its dense layers written so far.
-    Densify(SparseSdf, Slabs),
+    /// The field, sampled, with its bricks, and its dense layers written so far.
+    Densify(SparseSdf, u32, Slabs),
 }
 
 /// How long a slab should keep the GPU: well inside the two seconds the strictest driver
@@ -283,6 +292,7 @@ impl RenderJob for Voxelize {
         Option<SRes<GpuVoxelizer>>,
         SRes<RenderAssets<GpuImage>>,
         SRes<RenderQueue>,
+        SResMut<SparseFields>,
     );
 
     const LABEL: &'static str = "distill voxelize";
@@ -303,7 +313,7 @@ impl RenderJob for Voxelize {
 
     fn record(
         job: &mut Job,
-        (voxelizer, images, queue): &mut SystemParamItem<Self::Param>,
+        (voxelizer, images, queue, fields): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
@@ -376,13 +386,15 @@ impl RenderJob for Voxelize {
                         job.stage = Stage::Bricks(voxelization, slabs);
                         return None;
                     }
+                    // The bricks' slabs were one item a brick.
+                    let bricks = slabs.items;
                     let n = job.grid.resolution;
                     let slabs = Slabs::new(n.z, u64::from(n.x) * u64::from(n.y));
-                    job.stage = Stage::Densify(voxelization.into_field(), slabs);
+                    job.stage = Stage::Densify(voxelization.into_field(), bricks, slabs);
                 }
-                Stage::Densify(field, mut slabs) => {
+                Stage::Densify(field, bricks, mut slabs) => {
                     let Some(image) = images.get(job.image) else {
-                        job.stage = Stage::Densify(field, slabs);
+                        job.stage = Stage::Densify(field, bricks, slabs);
                         return None;
                     };
                     let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
@@ -396,10 +408,14 @@ impl RenderJob for Voxelize {
                         );
                     });
                     if last != Some(true) {
-                        job.stage = Stage::Densify(field, slabs);
+                        job.stage = Stage::Densify(field, bricks, slabs);
                         return None;
                     }
-                    return Some(Voxelized::Done(job.image));
+                    fields.0.insert(job.image, Arc::new(field));
+                    return Some(Voxelized::Done {
+                        image: job.image,
+                        bricks,
+                    });
                 }
             }
         }
@@ -458,6 +474,7 @@ impl Plugin for GpuVoxelizePlugin {
             app.insert_resource(VoxelizerUnavailable);
             return;
         };
+        render_app.init_resource::<SparseFields>();
         let device = render_app.world().resource::<RenderDevice>();
         let adapter = render_app.world().resource::<RenderAdapter>();
         if let Err(error) = check_sdf_format(adapter, device.wgpu_device()) {
@@ -528,6 +545,7 @@ fn queue_voxelization(
                 image: images.add(sdf_image(&grid, TextureUsages::empty())),
                 resolution,
                 most_bricks: budget.bricks(),
+                bricks: 0,
                 voxelized: false,
             },
             AwaitingSdf,
@@ -541,7 +559,7 @@ fn receive_voxelized(
     mut query: Query<&mut VoxelizedSdf>,
 ) {
     for (entity, done) in done.take() {
-        let (Voxelized::Done(image)
+        let (Voxelized::Done { image, .. }
         | Voxelized::TooManyBricks { image, .. }
         | Voxelized::Failed { image, .. }) = done;
         // The entity may have been despawned meanwhile, or its grid replaced, as the room
@@ -578,6 +596,9 @@ fn receive_voxelized(
                     most,
                 });
             continue;
+        }
+        if let Voxelized::Done { bricks, .. } = done {
+            data.bricks = bricks;
         }
         data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();

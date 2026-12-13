@@ -130,6 +130,21 @@ impl SparseField {
         self.grid
     }
 
+    /// The field at the cells' corners: see [`Self::from_parts`].
+    pub fn coarse(&self) -> &[f32] {
+        &self.coarse
+    }
+
+    /// Each cell's brick, or `u32::MAX`: see [`Self::from_parts`].
+    pub fn table(&self) -> &[u32] {
+        &self.table
+    }
+
+    /// The bricks' values: see [`Self::from_parts`].
+    pub fn bricks(&self) -> &[f32] {
+        &self.bricks
+    }
+
     /// How many cells there are, and how many have a brick.
     pub fn cell_count(&self) -> usize {
         self.table.len()

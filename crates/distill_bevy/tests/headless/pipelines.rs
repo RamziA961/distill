@@ -169,6 +169,7 @@ fn each_steps_field_reads_back() {
             .map(Result::unwrap)
     };
     assert_eq!(world.get::<SdfData>(piped).unwrap().steps(), 2);
+    let grid = world.get::<SdfData>(piped).unwrap().grid;
     let plain = read(FieldAt::Source).unwrap();
     for (at, amount) in [
         (FieldAt::Source, 0.0),
@@ -179,7 +180,7 @@ fn each_steps_field_reads_back() {
         let values = read(at).unwrap();
         for (p, s) in plain.iter().zip(&values) {
             assert!(
-                offset_by(*p, amount, *s),
+                offset_by(&grid, *p, amount, *s),
                 "{at:?}: {s}, expected {p} - {amount}"
             );
         }
@@ -322,15 +323,16 @@ fn a_long_pipeline_keeps_few_fields() {
         status(world, piped).is_settled()
     });
     assert_offset(app.world(), piped, 0.5);
-    // The voxelized mesh, the result and the scratch field.
-    assert_eq!(fields(app.world(), piped), 3);
+    // The voxelized mesh and the result: the scratch field is never written out dense.
+    assert_eq!(fields(app.world(), piped), 2);
+    let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let middle = read_back_at(app.world(), piped, FieldAt::Step(3));
     let plain = read_back_at(app.world(), piped, FieldAt::Source);
     assert!(
         plain
             .iter()
             .zip(&middle)
-            .all(|(&p, &s)| offset_by(p, 0.25, s))
+            .all(|(&p, &s)| offset_by(&grid, p, 0.25, s))
     );
 }
 
@@ -401,4 +403,44 @@ fn previewing_the_result_or_the_mesh_needs_no_run() {
     });
     let (shown, result) = preview(&mut app, Some(0));
     assert!(shown != result && shown != step_0);
+}
+
+/// A step that puts surface in every cell takes far more bricks than the sphere it reads,
+/// more than its first pools hold: it runs again with room for them, and its result holds
+/// what it computes at every voxel near the surface.
+#[test]
+fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01; }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    update_until(&mut app, "the pipeline to settle", |world| {
+        status(world, piped).is_settled()
+    });
+    let grid = app.world().get::<SdfData>(piped).unwrap().grid;
+    let values = read_back(app.world(), piped);
+    let band = distill_core::sparse::BAND_VOXELS * grid.voxel_size;
+    let n = grid.resolution;
+    for z in 0..n.z {
+        for y in 0..n.y {
+            for x in 0..n.x {
+                let voxel = UVec3::new(x, y, z);
+                let p = grid.voxel_center(voxel);
+                // WGSL's fract is x - floor(x), Rust's keeps the sign.
+                let fract = p.x * 8.0 - (p.x * 8.0).floor();
+                let expected = (fract - 0.5).abs() / 8.0 - 0.01;
+                if expected.abs() > band {
+                    continue;
+                }
+                let value = values[grid.linear_index(voxel)];
+                assert!(
+                    (value - expected).abs() <= 1e-3,
+                    "voxel {voxel} at {p}: {value}, expected {expected}"
+                );
+            }
+        }
+    }
 }

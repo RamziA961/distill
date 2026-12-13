@@ -20,12 +20,13 @@ pub use readback::{
 };
 pub use script::{
     ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
+    StepRunner,
 };
 pub use shaders::{ShaderError, SourceLocation};
-pub use sparse::{BRICK_SIDE, BRICK_VOXELS, Densifier, SparseSdf, TooManyBricks};
+pub use sparse::{BRICK_SIDE, BRICK_VOXELS, BrickCount, Densifier, SparseSdf, TooManyBricks};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
 pub use voxelize::{
-    BrickCount, SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Voxelization, VoxelizeError,
-    Voxelizer, check_sdf_format, sdf_texels, sdf_texture_descriptor,
+    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Voxelization, VoxelizeError, Voxelizer,
+    check_sdf_format, sdf_texels, sdf_texture_descriptor,
 };

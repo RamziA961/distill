@@ -146,15 +146,16 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   only distance counts. The GPU counts the bricks, and the job waits a frame or so to read
   the count back and make a pool that holds them, or has the mesh voxelized coarser if
   they pass the budget. The result is a `SparseSdf`: the coarse grid, the table and the
-  pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU. It samples the corners, then the bricks, and last writes
-  the dense texture, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer
+  pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU, and which
+  the pipeline's steps read. It samples the corners, then the bricks, and last writes the
+  dense texture the preview draws when there are no steps, each a slab a frame: a heavy mesh on a fine grid takes the GPU longer
   than a driver lets one job run before it resets the GPU, so each slab is sized from how
   long the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
   waits a frame for the next; where it cannot write them, by the wall clock, which can
   count a wait for a frame, so slabs then go one at a time and grow more slowly. A
-  `Densifier` then writes the field out as a dense texture, from the bricks, and elsewhere
-  from the cell's corners interpolated, for the steps and the preview to read as before. Within 3 voxels
+  `Densifier` writes a field out as a dense texture, from the bricks, and elsewhere from
+  the cell's corners interpolated. Within 3 voxels
   of the surface the texture holds the exact distance; past that it is a cell's corners
   interpolated, held within a voxel per voxel of the bricks on the cell's faces, as a
   distance must be, so it meets them without a jump.
@@ -166,13 +167,13 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   Writing half floats from a shader needs the adapter's support and
   `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, which Bevy asks for by default. At startup
   `check_sdf_format` checks both; without them the app reports why and voxelizes nothing.
-- **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
-  Without steps, the SDF is the voxelized texture.
+- **Pipeline**: the steps run over the voxelized sparse field; see *Pipelines and
+  scripts*. Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with
   `distill_gpu::read_sdf`, which waits for the GPU; the editor's measuring uses
   `start_read_sdf`, which does not. Any step's result, or the voxelized mesh, can be read:
-  one not kept is computed again first, from the voxelized mesh, into textures made for
-  the read.
+  one not kept is computed again first, from the voxelized mesh's sparse field, into
+  fields made for the read, and written out dense.
 - **Export**: `distill_core` meshes the SDF with naive surface nets (not manifold where a
   cell holds two sheets) and writes OBJ and binary STL. Slices are PNGs, one per layer of
   the grid.
@@ -228,15 +229,27 @@ flowchart LR
   reading what the step before wrote. The open object's steps each hold their script as a
   `ScriptSource` asset in memory. Example `.pipeline.ron` files are in `assets/pipelines`.
 - **Runs**: `queue_runs` asks for a run when a step's key (script, compiled revision,
-  values) or the previewed step changes, and the `Run` render job records one pass per
-  step that runs. Every run starts from the voxelized mesh: a step costs about a
-  millisecond at 512³, against seconds to voxelize, and a run that reads nothing another
-  left cannot be thrown off by one dropped or still on its way. The steps write the result
-  and one scratch texture in turn, the last into the result, and the previewed step, when
-  it is not the last, into a field of its own, new for each step previewed so a field
-  never holds two steps' outputs. A pipeline holds two or three textures besides the
-  voxelized mesh, however long it is. A step switched off, or one that cannot run, passes
-  its input through, and its error is on the entity's `PipelineStatus`.
+  values) or the previewed step changes, and the `Run` render job records each step that
+  runs. Every run starts from the voxelized mesh: a step costs about a millisecond at
+  512³, against seconds to voxelize, and a run that reads nothing another left cannot be
+  thrown off by one dropped or still on its way. The steps write the result and one
+  scratch field in turn, the last into the result, and the previewed step, when it is not
+  the last, into a field of its own, new for each step previewed so a field never holds
+  two steps' outputs. A pipeline holds two or three fields besides the voxelized mesh,
+  however long it is. A step switched off passes its input through; one the GPU refuses
+  runs as one that returns its input, and its error is on the entity's `PipelineStatus`.
+- **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields` by
+  the image that stands for each. `distill_gpu`'s `StepRunner` runs a step in three
+  passes in one encoder: the script at every cell's corners; `choose`, which gives a brick
+  to each cell whose input had one within the step's reach, whose corners lie on both
+  sides of the surface, or which no corner proves far from it at the steepness last
+  measured; and the script in those bricks, dispatched indirectly from the count. Only the
+  result and the previewed output are written out dense, into their images, for the
+  preview and for reading back; the scratch field's image is a placeholder. Each step's
+  pool holds at first twice the voxelized mesh's bricks; the run reads back the most any
+  step asked for, and one that ran out runs again with room for a quarter more than that,
+  or the mesh is voxelized coarser past the brick budget. A cell past its pool keeps no
+  brick, so such a run shows its corners interpolated until the next one.
 - **Steepness**: each run measures how steep every kept image it wrote is, with
   `distill_gpu`'s `SteepnessCheck`, read back without waiting into `SdfData`; the preview
   shortens its steps by it. Only voxels beside a change of sign are measured: past the band
@@ -249,7 +262,8 @@ flowchart LR
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
-`crates/distill_gpu/src/script.rs` runs one step. `crates/distill_bevy/src/voxelization/room.rs`
+`crates/distill_gpu/src/script.rs` runs one step, its passes in
+`crates/distill_gpu/src/shaders/script.wesl` and `step.wesl`. `crates/distill_bevy/src/voxelization/room.rs`
 works out the room, and `crates/distill_bevy/src/pipeline/room.rs` keeps it in step with the
 pipeline. The library is in `crates/distill_gpu/src/shaders/`, its references made by
 `crates/distill_gpu/src/shaders/reference.rs`.

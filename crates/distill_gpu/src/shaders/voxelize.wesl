@@ -240,7 +240,9 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     }
     let at = corner_voxel_of(corner, grid.resolution);
     let sample = sample_mesh(at);
-    let distance = select(sample.x, -sample.x, abs(sample.y) > 0.5) / grid.voxel_size;
+    // Rounded to a half float, as bricks are, so a corner a brick holds too is the same in
+    // both, and a value passed through a step is kept exactly.
+    let distance = sdf_to_texel(select(sample.x, -sample.x, abs(sample.y) > 0.5), grid);
     let index = corner_index_of(corner, cells());
     coarse[index] = distance;
     sided[index] = u32(one_sided(at, distance, sample.y));

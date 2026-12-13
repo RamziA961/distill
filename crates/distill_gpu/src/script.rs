@@ -1,5 +1,5 @@
-//! User scripts: a WESL function run once per voxel, reading one SDF texture and writing
-//! another.
+//! User scripts: a WESL function run at the points of a sparse field, reading one field
+//! and writing another.
 //!
 //! A script defines
 //!
@@ -12,14 +12,18 @@
 //! `distill::sdf` and `distill::noise` for primitives, combinators and noise. Its parameters
 //! are WGSL `override` declarations, set by name when the step is built.
 
-use distill_core::SdfGrid;
 use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
 
-use crate::{
-    shaders::{self, ShaderError},
-    voxelize::{GpuSdfGrid, SDF_FORMAT},
-};
+use bytemuck::{Pod, Zeroable};
+use distill_core::BRICK;
 use wgpu::util::DeviceExt;
+
+use crate::{
+    SparseSdf,
+    shaders::{self, ShaderError},
+    sparse,
+    voxelize::SDF_FORMAT,
+};
 
 /// The function every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
@@ -29,21 +33,45 @@ pub const ENTRY_FUNCTION: &str = "sdf";
 /// mesh for it.
 pub const REACH_PARAMETER: &str = "reach";
 
-/// Must match `@workgroup_size` in [`HOST_ENTRY`].
+/// Must match `@workgroup_size` of `distill_script_corners` in [`HOST_ENTRY`] and of
+/// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// Appended to every script: runs its `sdf` once per voxel. Appended rather than prepended
-/// so errors in the script keep its own line numbers.
+/// The most cells about a cell with an input brick that get one too, however far a step
+/// says it reaches: each more costs every cell a shell of table reads, and a surface moved
+/// far moves smoothly, where the corners find it.
+const MOST_REACH_CELLS: u32 = 2;
+
+/// Appended to every script: runs its `sdf` at every corner of the grid's cells, then at
+/// every voxel of the bricks `step.wesl` gives out. Appended rather than prepended so
+/// errors in the script keep its own line numbers.
 const HOST_ENTRY: &str = "
 
 @compute @workgroup_size(4, 4, 4)
-fn distill_script_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (!distill::script::in_grid(id)) {
+fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!distill::script::is_corner(corner)) {
         return;
     }
-    let d = distill::script::input_at(id);
-    let value = sdf(distill::script::voxel_center(id), d);
-    distill::script::write_output(id, value, d);
+    let id = distill::script::corner_voxel(corner);
+    let d = distill::script::input(id);
+    distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
+}
+
+@compute @workgroup_size(9, 9, 1)
+fn distill_script_bricks(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+) {
+    let slot = group.x + group.y * 65535u;
+    if (!distill::script::is_brick(slot)) {
+        return;
+    }
+    for (var z = 0u; z < 9u; z++) {
+        let texel = vec3<u32>(local.xy, z);
+        let id = distill::script::brick_voxel(slot, texel);
+        let d = distill::script::input(id);
+        distill::script::write_brick(slot, texel, sdf(distill::script::voxel_center(id), d), d);
+    }
 }
 ";
 
@@ -408,21 +436,26 @@ fn literal_value(literal: Literal) -> Option<f64> {
     })
 }
 
-/// A script built for the GPU with its parameter values, ready to run on any grid.
+/// A script built for the GPU with its parameter values, ready to run on any grid by a
+/// [`StepRunner`].
 pub struct ScriptStep {
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
+    corners: wgpu::ComputePipeline,
+    bricks: wgpu::ComputePipeline,
+    /// How far, in model units, it says it moves the surface outward.
+    reach: f32,
 }
 
 impl ScriptStep {
-    /// Builds `script` with `values` for its parameters. Parameters left out take their
-    /// defaults.
+    /// Builds `script` with `values` for its parameters, for `runner`. Parameters left out
+    /// take their defaults.
     pub fn new(
         device: &wgpu::Device,
+        runner: &StepRunner,
         script: &Script,
         values: &[(&str, f64)],
     ) -> Result<Self, ScriptError> {
         script.check_values(values)?;
+        let reach = script.reach(values).transpose()?.unwrap_or(0.0) as f32;
         // The checks above should leave nothing for wgpu to refuse, but if it does, report
         // it here rather than leave a broken pipeline to fail when it runs.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -430,108 +463,241 @@ impl ScriptStep {
             label: Some("distill script"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill script"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        // Read with textureLoad and interpolated in the shader, so the
-                        // format needs no filtering support.
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
+        let pipeline = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&runner.layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: values,
+                    ..Default::default()
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
+                cache: None,
+            })
+        };
+        let corners = pipeline("distill_script_corners");
+        let bricks = pipeline("distill_script_bricks");
+        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+            return Err(ScriptError::Pipeline(error.to_string()));
+        }
+        Ok(Self {
+            corners,
+            bricks,
+            reach,
+        })
+    }
+}
+
+/// `StepSettings` in `script.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuStepSettings {
+    steepness: f32,
+    reach_cells: u32,
+}
+
+/// Runs script steps from one sparse field into another: see `script.wesl` and
+/// `step.wesl`. Steps are built for it with [`ScriptStep::new`].
+pub struct StepRunner {
+    read_layout: wgpu::BindGroupLayout,
+    write_layout: wgpu::BindGroupLayout,
+    dispatch_layout: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    choose: wgpu::ComputePipeline,
+    arguments: wgpu::ComputePipeline,
+}
+
+impl StepRunner {
+    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+        let module = shaders::compile(shaders::STEP)?;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("distill step"),
+            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+        });
+        let read_layout = SparseSdf::read_layout(device);
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let storage = |binding| {
+            entry(
+                binding,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )
+        };
+        let write_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("distill step output"),
+            entries: &[
+                storage(0),
+                storage(1),
+                storage(2),
+                storage(3),
+                entry(
+                    4,
+                    wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
                         format: SDF_FORMAT,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
+                ),
+                entry(
+                    5,
+                    wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    count: None,
-                },
+                ),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("distill script"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
+        let dispatch_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("distill step dispatch"),
+            entries: &[storage(0)],
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("distill script"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("distill_script_main"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: values,
-                ..Default::default()
-            },
-            cache: None,
-        });
-        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-            return Err(ScriptError::Pipeline(error.to_string()));
-        }
-        Ok(Self { pipeline, layout })
+        let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("distill step"),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        let layout = pipeline_layout(&[Some(&read_layout), Some(&write_layout)]);
+        let arguments_layout = pipeline_layout(&[
+            Some(&read_layout),
+            Some(&write_layout),
+            Some(&dispatch_layout),
+        ]);
+        let pipeline = |entry_point, layout| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Ok(Self {
+            choose: pipeline("choose", &layout),
+            arguments: pipeline("arguments", &arguments_layout),
+            read_layout,
+            write_layout,
+            dispatch_layout,
+            layout,
+        })
     }
 
-    /// Records a pass that runs the script on every voxel of `grid`, reading `input` and
-    /// writing `output`. Both must view textures made from [`crate::sdf_texture_descriptor`]
-    /// for the same grid, and must not be the same texture.
+    /// Records the passes running `step` from `input` into `output`, two fields on the
+    /// same grid: the script at every corner, the cells near the output's surface given
+    /// bricks, and the script at every voxel of those the pool holds, all on the GPU. The
+    /// output's surface is taken to be no steeper than `steepness` when choosing them,
+    /// taken as at least 1.
     pub fn run(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        grid: &SdfGrid,
-        input: &wgpu::TextureView,
-        output: &wgpu::TextureView,
+        step: &ScriptStep,
+        input: &SparseSdf,
+        output: &SparseSdf,
+        steepness: f32,
     ) {
+        let grid = input.grid();
+        debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
+        let cell_width = BRICK as f32 * grid.voxel_size;
+        let settings = GpuStepSettings {
+            steepness: if steepness.is_finite() {
+                steepness.max(1.0)
+            } else {
+                1.0
+            },
+            reach_cells: ((step.reach / cell_width).ceil() as u32).min(MOST_REACH_CELLS),
+        };
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill script grid"),
-            contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
+            label: Some("distill step settings"),
+            contents: bytemuck::bytes_of(&settings),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill script"),
-            layout: &self.layout,
+        let read = input.read_group(device, &self.read_layout);
+        let write = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill step output"),
+            layout: &self.write_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(input),
+                    resource: output.coarse().as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(output),
+                    resource: output.table().as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
+                    resource: output.brick_cells().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: output.counter().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(output.pool_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
                     resource: uniform.as_entire_binding(),
                 },
             ],
         });
-
+        encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill script"),
+            label: Some("distill step"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
-        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        pass.set_bind_group(0, &read, &[]);
+        pass.set_bind_group(1, &write, &[]);
+        let cells = sparse::cells(grid);
+        let corners = cells + 1;
+        pass.set_pipeline(&step.corners);
+        pass.dispatch_workgroups(
+            corners.x.div_ceil(WORKGROUP_SIZE),
+            corners.y.div_ceil(WORKGROUP_SIZE),
+            corners.z.div_ceil(WORKGROUP_SIZE),
+        );
+        pass.set_pipeline(&self.choose);
+        pass.dispatch_workgroups(
+            cells.x.div_ceil(WORKGROUP_SIZE),
+            cells.y.div_ceil(WORKGROUP_SIZE),
+            cells.z.div_ceil(WORKGROUP_SIZE),
+        );
+        let dispatch = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill step dispatch"),
+            layout: &self.dispatch_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: output.dispatch().as_entire_binding(),
+            }],
+        });
+        pass.set_pipeline(&self.arguments);
+        pass.set_bind_group(2, &dispatch, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        // A pass of its own, as a dispatch cannot read its workgroups from a buffer bound
+        // for writing.
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill step bricks"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, &read, &[]);
+        pass.set_bind_group(1, &write, &[]);
+        pass.set_pipeline(&step.bricks);
+        pass.dispatch_workgroups_indirect(output.dispatch(), 0);
     }
 }
 

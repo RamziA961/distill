@@ -61,6 +61,7 @@ pub const LIBRARY: [ShaderFile; 8] = [
 
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 pub(crate) const DENSIFY: ShaderFile = shader_file!("densify");
+pub(crate) const STEP: ShaderFile = shader_file!("step");
 pub(crate) const FACES: ShaderFile = shader_file!("faces");
 pub(crate) const STEEPNESS: ShaderFile = shader_file!("steepness");
 
@@ -174,7 +175,7 @@ fn compile_module(
     let mut resolver = VirtualResolver::new();
     for file in LIBRARY
         .iter()
-        .chain([&VOXELIZE, &DENSIFY, &FACES, &STEEPNESS])
+        .chain([&VOXELIZE, &DENSIFY, &STEP, &FACES, &STEEPNESS])
     {
         resolver.add_module(file.module_path(), file.source.into());
     }
