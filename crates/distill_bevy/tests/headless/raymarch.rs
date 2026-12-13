@@ -874,3 +874,46 @@ fn shades_a_thin_tube_like_the_mesh() {
         TUBE_MAX_SHADING_ERROR,
     );
 }
+
+/// A ray crosses a cell without a brick in one step, however steep the field is near the
+/// surface: a field eight times as steep as a distance within a few voxels of the sphere
+/// is marched eight times as carefully, but rays far from the sphere cross the empty cells
+/// about it in about a sample a cell.
+#[test]
+fn rays_cross_cells_without_bricks_in_one_step() {
+    let steep_near_the_surface = Some(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return select(d, 8.0 * d, abs(d) < 0.05);
+         }",
+    );
+    assert_drawn_like_the_mesh(&Setup {
+        script: steep_near_the_surface,
+        ..default()
+    });
+    let rendered = render(&Setup {
+        view: PreviewView::StepCount,
+        script: steep_near_the_surface,
+        ..default()
+    });
+    let view = &rendered.view;
+    let voxel = rendered.voxel;
+    let samples = |(x, y): (u32, u32)| {
+        let c = rendered.raymarched.get_color_at(x, y).unwrap().to_linear();
+        (c.red - c.blue + 1.0) / 2.0 * STEP_COUNT_SCALE as f32
+    };
+    let far: Vec<_> = pixels()
+        .filter(|&(x, y)| !near_probe(x, y))
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
+        .filter(|&p| is_drawn(&rendered.raymarched, p))
+        .collect();
+    assert!(!far.is_empty(), "no ray far from the sphere is drawn");
+    // A sample a cell along the grid's side, and one more to start: these rays cross
+    // the grid's corners, fewer cells than its side has. Marched by the field, at an
+    // eighth of each value, they take nearly twice as many.
+    let cells = (2.0 * RADIUS / voxel / distill_core::BRICK as f32).ceil() + 1.0;
+    let most = far.iter().map(|&p| samples(p)).fold(0.0, f32::max);
+    assert!(
+        most <= cells,
+        "a ray far from the sphere took {most} samples, more than the {cells} cells across"
+    );
+}

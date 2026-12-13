@@ -262,8 +262,8 @@ flowchart LR
   `distill_gpu`'s `SteepnessCheck`, read back without waiting into `SdfData`; the preview
   shortens its steps by it. Only voxels beside a change of sign are measured: past the band
   about the surface a voxelized mesh is its coarse grid interpolated, which can overstate
-  a distance near sharp features and would make the whole field march slowly. A march
-  far from the surface can then overstep a little there before it refines its hit.
+  a distance near sharp features and would make the whole field march slowly. Marches
+  do not read those values to step: they cross a cell without a brick in one step.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its images measured,
   and the check of its result's faces back without asking for more room.
@@ -292,7 +292,8 @@ from its sparse field on the GPU; nothing is meshed to draw it.
   group. `field_sample` looks up a point's cell and takes one linear sample in its brick;
   every span between two voxels lies in one brick, as bricks share their far faces.
 - **The raymarcher** sphere-traces the field from the cuboid's back faces, dividing each
-  step by the field's steepness, refines a hit to the field's zero crossing, takes normals
+  step by the field's steepness, and crosses each cell without a brick in one step, to
+  where the ray leaves it, as no surface comes within one. It refines a hit to the field's zero crossing, takes normals
   as the exact gradient of a tricubic B-spline of the field, writes the surface's depth
   and lights it as a `StandardMaterial` extension. Its WESL modules are registered with
   Bevy as `distill_bevy::raymarch::...`: `field`, `march`, `section`, `ray` and `views`,

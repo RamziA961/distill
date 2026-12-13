@@ -1,8 +1,10 @@
 // Sphere tracing the field along a ray: where it first crosses the surface, and how many
 // samples of the field it took to find out; how thick a wall is from its surface; and how
-// much of a ray is inside the solid.
+// much of a ray is inside the solid. Each crosses a cell without a brick in one step, as
+// no surface comes within it; the field's values steer them only in cells with bricks,
+// where they are exact.
 
-import distill_bevy::raymarch::field::{grid, sdf, steepness};
+import distill_bevy::raymarch::field::{far_cell_exit, grid, sdf, steepness};
 
 // Each step goes this share of the field's value, for a true distance. Between voxels the
 // trilinear field can overstate the distance, so stepping all of it could cross a thin
@@ -51,7 +53,9 @@ fn sphere_trace(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Trace {
     var t_outside = 0.0; // the last t known to be outside the surface
     let steps = max_steps();
     for (var i = 0u; i < steps && t_outside < t_end; i++) {
-        let t = min(t_outside + max(d_outside * step_scale(), min_step), t_end);
+        let skip = far_cell_exit(origin, dir, t_outside);
+        let step = select(max(d_outside * step_scale(), min_step), skip - t_outside, skip > t_outside);
+        let t = min(t_outside + step, t_end);
         let d = sdf(origin + dir * t);
         samples += 1u;
         if (d < 0.0) {
@@ -121,7 +125,8 @@ fn wall_thickness(p: vec3<f32>, normal: vec3<f32>, limit: f32) -> f32 {
             // Out of the far side.
             return t;
         }
-        t += max(-d * step_scale(), min_step);
+        let skip = far_cell_exit(p, -normal, t);
+        t = select(t + max(-d * step_scale(), min_step), skip, skip > t);
     }
     return limit;
 }
@@ -149,7 +154,11 @@ fn inside_length(origin: vec3<f32>, dir: vec3<f32>, t_end: f32) -> Inside {
     }
     let steps = max_steps();
     for (var i = 0u; i < steps && t < t_end; i++) {
-        let step = min(max(abs(d) * step_scale(), min_step), t_end - t);
+        let skip = far_cell_exit(origin, dir, t);
+        let step = min(
+            select(max(abs(d) * step_scale(), min_step), skip - t, skip > t),
+            t_end - t,
+        );
         let next = sdf(origin + dir * (t + step));
         if (d < 0.0 && next < 0.0) {
             inside.length += step;

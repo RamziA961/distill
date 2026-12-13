@@ -2,8 +2,8 @@
 // `sparse` reader, how steep it is, sampled linearly, and its surface normal from a smooth
 // fit to it. Everything is in the grid's space.
 
-import distill::sparse::field_sample;
-import distill::sparse_field::grid;
+import distill::sparse::{BRICK, EMPTY, cell_index_of, cells_of, field_sample};
+import distill::sparse_field::{field_table, grid};
 
 // How much steeper than a distance the field is, 1 or more: its values overstate how far
 // the surface is by up to this much, so a march divides its steps by it.
@@ -24,6 +24,43 @@ fn voxel_coord(p: vec3<f32>) -> vec3<f32> {
 // nearest edge.
 fn sdf(p: vec3<f32>) -> f32 {
     return field_sample(voxel_coord(p)) * grid.voxel_size;
+}
+
+// Past a cell's far side, so a ray that leaves it is in the next, in voxels.
+const PAST_CELL_VOXELS: f32 = 0.01;
+
+// Where the ray from `origin` along `dir` leaves the cell it is in at `t`, if that cell has
+// no brick: no surface comes within it, as a cell gets a brick wherever the surface might,
+// so the ray crosses it in one step, whatever its interpolated values say. `t` itself if
+// the cell has a brick. The cell is the one `field_sample` reads at that point: cell k
+// spans voxels 8k to 8k + 8, the first and last stretching to the grid's faces.
+fn far_cell_exit(origin: vec3<f32>, dir: vec3<f32>, t: f32) -> f32 {
+    let resolution = grid.resolution;
+    let at = clamp(
+        voxel_coord(origin + dir * t),
+        vec3<f32>(0.0),
+        vec3<f32>(resolution - 1u),
+    );
+    let low = min(vec3<u32>(floor(at)), max(resolution, vec3<u32>(2u)) - 2u);
+    let cell = low / BRICK;
+    let cells = cells_of(resolution);
+    if (field_table[cell_index_of(cell, cells)] != EMPTY) {
+        return t;
+    }
+    // The cell's box in the grid's space, out to the grid's faces at its ends.
+    var lo = grid.min + (vec3<f32>(cell * BRICK) + 0.5) * grid.voxel_size;
+    var hi = lo + f32(BRICK) * grid.voxel_size;
+    lo = select(lo, grid.min, cell == vec3<u32>(0u));
+    hi = select(hi, grid.min + grid_extent(), cell + 1u >= cells);
+    let toward = select(lo, hi, dir > vec3<f32>(0.0));
+    // Along an axis the ray does not move, it never leaves through those faces.
+    let across = select(
+        vec3<f32>(3.4e38),
+        (toward - origin) / dir,
+        abs(dir) > vec3<f32>(1e-12),
+    );
+    let exit = min(across.x, min(across.y, across.z));
+    return max(exit, t) + PAST_CELL_VOXELS * grid.voxel_size;
 }
 
 // Outward surface normal at `p` in the grid's space: the direction of steepest rise of the
