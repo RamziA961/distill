@@ -92,6 +92,19 @@ fn update(app: &mut App) {
         .unwrap();
 }
 
+/// Whether `value`, voxelized, is close to `expected`, the true distance: within a voxel in
+/// the band about the surface, where bricks sample the mesh, and past it on the same side
+/// and within a cell, where the field is a cell's corners interpolated.
+fn matches_distance(grid: &distill_core::SdfGrid, value: f32, expected: f32) -> bool {
+    let h = grid.voxel_size;
+    if expected.abs() <= distill_core::sparse::BAND_VOXELS * h {
+        (value - expected).abs() < h
+    } else {
+        (value < 0.0) == (expected < 0.0)
+            && (value - expected).abs() < distill_core::BRICK as f32 * h
+    }
+}
+
 /// Updates until `done` holds, panicking with `what` after [`MAX_FRAMES`].
 fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> bool) {
     for _ in 0..MAX_FRAMES {

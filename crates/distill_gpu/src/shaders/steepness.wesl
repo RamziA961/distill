@@ -1,5 +1,10 @@
-// How steep a field is: the most its value can change per voxel width, which is 1 for a
-// true distance and 2 for a field twice as steep. One invocation per voxel of the grid.
+// How steep a field is at its surface: the most its value can change per voxel width
+// there, which is 1 for a true distance and 2 for a field twice as steep. One invocation
+// per voxel of the grid; only voxels beside a change of sign are measured. That is where
+// a march needs to trust the field's values. A voxelized mesh is exact there, and past the
+// band about its surface is its coarse grid interpolated, which can overstate a distance
+// near sharp features by a voxel or so: measured, that would make the march slow for the
+// whole field.
 //
 // Two measures are taken at each voxel, and the larger kept:
 //
@@ -58,6 +63,32 @@ fn keep(steepness: f32) {
     }
 }
 
+// Whether the field changes sign at voxel `id` or between it and a neighbour: the voxels
+// about the surface, where the field is held exactly; see the top of this file.
+fn at_surface(id: vec3<u32>) -> bool {
+    let inside = value_at(id) < 0.0;
+    for (var axis = 0u; axis < 3u; axis++) {
+        for (var side = 0u; side < 2u; side++) {
+            var next = id;
+            if side == 1u {
+                next[axis] += 1u;
+                if next[axis] >= grid.resolution[axis] {
+                    continue;
+                }
+            } else {
+                if id[axis] == 0u {
+                    continue;
+                }
+                next[axis] -= 1u;
+            }
+            if (value_at(next) < 0.0) != inside {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn main(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -67,7 +98,7 @@ fn main(
         atomicStore(&group_steepest, 0u);
     }
     workgroupBarrier();
-    if all(id < grid.resolution) {
+    if all(id < grid.resolution) && at_surface(id) {
         let here = value_at(id);
         var gradient = vec3<f32>(0.0);
         var central = true;

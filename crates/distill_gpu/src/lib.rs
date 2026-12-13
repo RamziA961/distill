@@ -21,6 +21,7 @@ pub use shaders::{ShaderError, SourceLocation};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
 pub use voxelize::{
-    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Slab, Voxelization, Voxelizer, check_sdf_format,
-    sdf_texels, sdf_texture_descriptor,
+    BRICK_SIDE, BRICK_VOXELS, BrickCount, SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError,
+    TooManyBricks, Voxelization, VoxelizeError, Voxelizer, check_sdf_format, sdf_texels,
+    sdf_texture_descriptor,
 };

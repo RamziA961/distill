@@ -239,7 +239,7 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
         let p = grid.voxel_center(v);
         let value = values[grid.linear_index(v)];
         assert!(
-            (value - (p.length() - 1.0)).abs() < grid.voxel_size,
+            super::matches_distance(&grid, value, p.length() - 1.0),
             "at {p}: {value}, not the sphere's {}",
             p.length() - 1.0
         );

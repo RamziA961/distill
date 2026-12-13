@@ -1,13 +1,14 @@
 //! Mesh to SDF on the GPU.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
-use distill_core::{Bvh, SdfGrid};
+use distill_core::{BRICK, Bvh, SdfGrid};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    PassTimer,
+    PassTimer, ReadbackError,
+    readback::WordProbe,
     shaders::{self, ShaderError},
 };
 
@@ -79,9 +80,6 @@ pub(crate) fn sdf_values(grid: &SdfGrid, texels: &[u8], values: &mut Vec<f32>) {
     );
 }
 
-/// Must match `@workgroup_size` in `voxelize.wesl`.
-const WORKGROUP_SIZE: u32 = 4;
-
 /// `SdfGrid` in the layout of `SdfGrid` in `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -124,45 +122,92 @@ pub fn sdf_texture_descriptor(grid: &SdfGrid) -> wgpu::TextureDescriptor<'static
     }
 }
 
-/// Samples the signed distance to a mesh at every voxel of a grid.
+/// Must match the `@workgroup_size` of `voxelize.wesl`'s passes over cells and voxels.
+const WORKGROUP_SIZE: u32 = 4;
+
+/// Values a brick holds along each side: its own [`BRICK`]³ voxels and the next cell's
+/// first layer. Must match `SIDE` in `voxelize.wesl`.
+pub const BRICK_SIDE: u32 = BRICK + 1;
+
+/// Voxels sampled for each brick.
+pub const BRICK_VOXELS: u32 = BRICK_SIDE * BRICK_SIDE * BRICK_SIDE;
+
+/// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
+const MAX_WORKGROUPS: u32 = 65535;
+
+/// Samples the signed distance to a mesh into a sparse field, a coarse grid with bricks of
+/// fine voxels near the surface, and writes it out dense. See `voxelize.wesl`, and
+/// `distill_core::SparseField`, which reads the same field on the CPU.
 pub struct Voxelizer {
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
-    slab_layout: wgpu::BindGroupLayout,
+    coarse: wgpu::ComputePipeline,
+    choose: wgpu::ComputePipeline,
+    bricks: wgpu::ComputePipeline,
+    densify: wgpu::ComputePipeline,
+    mesh_layout: wgpu::BindGroupLayout,
+    cells_layout: wgpu::BindGroupLayout,
+    bricks_layout: wgpu::BindGroupLayout,
+    densify_layout: wgpu::BindGroupLayout,
 }
 
-/// A mesh and a grid's texture made ready to voxelize, a slab of layers at a time.
+/// A mesh and a grid made ready to voxelize: its cells first, then, once their bricks are
+/// counted and given a pool, the bricks a slab at a time, then the dense texture.
 pub struct Voxelization {
-    bind_group: wgpu::BindGroup,
     grid: SdfGrid,
+    target: wgpu::TextureView,
+    mesh: wgpu::BindGroup,
+    cells: wgpu::BindGroup,
+    /// How many bricks were given out, and its way back.
+    count_buffer: wgpu::Buffer,
+    count: Arc<WordProbe>,
+    /// The bricks' pool, once they are counted.
+    pool: Option<Pool>,
 }
 
-/// A part of a grid to voxelize: rows, along y, of layers, along z, each row whole along x.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Slab {
-    pub rows: Range<u32>,
-    pub layers: Range<u32>,
+struct Pool {
+    count: u32,
+    /// Bricks along x and y of the pool.
+    atlas: [u32; 2],
+    texture: wgpu::Texture,
 }
 
-impl Slab {
-    /// Every voxel of `grid`.
-    pub fn whole(grid: &SdfGrid) -> Self {
-        Self {
-            rows: 0..grid.resolution.y,
-            layers: 0..grid.resolution.z,
-        }
+/// How many bricks a grid's cells were given, on its way back from the GPU.
+#[derive(Clone)]
+pub struct BrickCount(Arc<WordProbe>);
+
+impl BrickCount {
+    /// Starts reading the count back, once the encoder that chose the bricks is submitted.
+    pub fn start(&self) {
+        self.0.start();
+    }
+
+    /// The count, once it is back, without waiting.
+    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<u32, ReadbackError>> {
+        Some(self.0.poll(device)?.map(|words| words[0]))
+    }
+
+    /// Waits for the count. For tests and tools that block.
+    pub fn wait(&self, device: &wgpu::Device) -> Result<u32, ReadbackError> {
+        self.0.wait(device).map(|words| words[0])
     }
 }
 
-/// `Slab` in `voxelize.wesl`.
+/// `Bricks` in `voxelize.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuSlab {
-    first_row: u32,
-    end_row: u32,
-    first_layer: u32,
-    end_layer: u32,
+struct GpuBricks {
+    first: u32,
+    end: u32,
+    atlas: [u32; 2],
 }
+
+/// The most bricks along each side of the pool: a 3D texture of 2048 texels a side, the
+/// most every GPU wgpu supports.
+const MOST_ATLAS_BRICKS: u32 = 2048 / BRICK_SIDE;
+
+/// Why bricks could not be given a pool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} bricks are more than a pool of 2048³ texels holds")]
+pub struct TooManyBricks(pub u32);
 
 impl Voxelizer {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
@@ -171,93 +216,128 @@ impl Voxelizer {
             label: Some("distill voxelize"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
         });
-
-        let storage = |binding| wgpu::BindGroupLayoutEntry {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
+            ty,
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill voxelize"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: SDF_FORMAT,
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                    },
-                    count: None,
+        let storage = |binding, read_only| {
+            entry(
+                binding,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
-                storage(1),
-                storage(2),
-                storage(4),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-
-        let slab_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill voxelize slab"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
+            )
+        };
+        let uniform = |binding| {
+            entry(
+                binding,
+                wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
-                count: None,
-            }],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("distill voxelize"),
-            bind_group_layouts: &[Some(&layout), Some(&slab_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("distill voxelize"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
+            )
+        };
+        let written = |binding| {
+            entry(
+                binding,
+                wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: SDF_FORMAT,
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                },
+            )
+        };
+        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let mesh_layout = layout(
+            "distill voxelize mesh",
+            &[storage(0, true), storage(1, true), storage(2, true)],
+        );
+        let cells_layout = layout(
+            "distill voxelize cells",
+            &[
+                uniform(0),
+                storage(1, false),
+                storage(2, false),
+                storage(3, false),
+                storage(4, false),
+            ],
+        );
+        let bricks_layout = layout("distill voxelize bricks", &[uniform(0), written(1)]);
+        let densify_layout = layout(
+            "distill voxelize densify",
+            &[
+                uniform(0),
+                entry(
+                    2,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
+                written(3),
+            ],
+        );
+        let pipeline = |entry_point, third: Option<&wgpu::BindGroupLayout>| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(entry_point),
+                bind_group_layouts: &[Some(&mesh_layout), Some(&cells_layout), third],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
         Ok(Self {
-            pipeline,
-            layout,
-            slab_layout,
+            coarse: pipeline("sample_coarse", None),
+            choose: pipeline("choose", None),
+            bricks: pipeline("sample_bricks", Some(&bricks_layout)),
+            densify: pipeline("densify", Some(&densify_layout)),
+            mesh_layout,
+            cells_layout,
+            bricks_layout,
+            densify_layout,
         })
     }
 
-    /// Records a pass that fills `target` with the signed distance to `bvh`'s mesh at every
-    /// voxel of `grid`, in one dispatch; see [`Self::prepare`] to spread it over several.
+    /// Fills `target` with the signed distance to `bvh`'s mesh at every voxel of `grid`,
+    /// waiting for the GPU to count the bricks between the passes. For tests and tools that
+    /// block; see [`Self::prepare`] to spread the work over frames.
     pub fn voxelize(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
         bvh: &Bvh,
         grid: &SdfGrid,
         target: &wgpu::TextureView,
-    ) {
-        let voxelization = self.prepare(device, bvh, grid, target);
-        self.record(device, encoder, &voxelization, &Slab::whole(grid), None);
+    ) -> Result<u32, VoxelizeError> {
+        let mut voxelization = self.prepare(device, bvh, grid, target);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let count = self.record_cells(&mut encoder, &voxelization);
+        queue.submit([encoder.finish()]);
+        count.start();
+        let count = count.wait(device)?;
+        self.give_pool(device, &mut voxelization, count)?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        self.record_bricks(device, &mut encoder, &voxelization, 0..count, None);
+        self.record_densify(device, &mut encoder, &voxelization);
+        queue.submit([encoder.finish()]);
+        Ok(count)
     }
 
     /// Uploads `bvh`'s mesh to voxelize into `target`, which must view a texture made from
@@ -277,113 +357,290 @@ impl Voxelizer {
                 usage,
             })
         };
+        let storage = wgpu::BufferUsages::STORAGE;
         let triangles = buffer(
             "distill triangles",
             bytemuck::cast_slice(&bvh.gpu_triangles()),
-            wgpu::BufferUsages::STORAGE,
+            storage,
         );
         let nodes = buffer(
             "distill bvh nodes",
             bytemuck::cast_slice(bvh.nodes()),
-            wgpu::BufferUsages::STORAGE,
+            storage,
         );
         let dipoles = buffer(
             "distill bvh dipoles",
             bytemuck::cast_slice(bvh.dipoles()),
-            wgpu::BufferUsages::STORAGE,
+            storage,
         );
         let uniform = buffer(
             "distill grid",
             bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
             wgpu::BufferUsages::UNIFORM,
         );
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill voxelize"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(target),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: triangles.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: nodes.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: dipoles.as_entire_binding(),
-                },
-            ],
+        let cells = cell_count(grid);
+        let words = |label, count: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: count.max(1) * 4,
+                usage: storage,
+                mapped_at_creation: false,
+            })
+        };
+        let corners = (self::cells(grid) + 1).as_u64vec3().element_product();
+        let coarse = words("distill coarse", corners);
+        let table = words("distill brick table", cells);
+        let brick_cells = words("distill brick cells", cells);
+        let count = buffer(
+            "distill brick count",
+            &[0; 4],
+            storage | wgpu::BufferUsages::COPY_SRC,
+        );
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("distill brick count readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-
+        let bind = |label, layout, buffers: &[&wgpu::Buffer]| {
+            let entries: Vec<_> = buffers
+                .iter()
+                .enumerate()
+                .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                    binding: binding as u32,
+                    resource: buffer.as_entire_binding(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &entries,
+            })
+        };
+        let mesh = bind(
+            "distill voxelize mesh",
+            &self.mesh_layout,
+            &[&triangles, &nodes, &dipoles],
+        );
+        let cells = bind(
+            "distill voxelize cells",
+            &self.cells_layout,
+            &[&uniform, &coarse, &table, &brick_cells, &count],
+        );
         Voxelization {
-            bind_group,
             grid: *grid,
+            target: target.clone(),
+            mesh,
+            cells,
+            count_buffer: count,
+            count: Arc::new(WordProbe::new(readback)),
+            pool: None,
         }
     }
+}
 
-    /// Records a pass that fills `slab` of `voxelization`'s grid, timed by `timer` if given.
-    pub fn record(
+/// Why a blocking [`Voxelizer::voxelize`] failed.
+#[derive(Debug, thiserror::Error)]
+pub enum VoxelizeError {
+    #[error("cannot read the bricks' count back: {0}")]
+    Count(#[from] ReadbackError),
+    #[error(transparent)]
+    TooManyBricks(#[from] TooManyBricks),
+}
+
+/// How many cells of [`BRICK`]³ voxels `grid` is cut into.
+fn cell_count(grid: &SdfGrid) -> u64 {
+    cells(grid).as_u64vec3().element_product()
+}
+
+fn cells(grid: &SdfGrid) -> glam::UVec3 {
+    (grid.resolution + BRICK - 1) / BRICK
+}
+
+impl Voxelizer {
+    /// Records the passes over `voxelization`'s cells: sampling the coarse grid and giving
+    /// bricks to the cells near the surface. Once the encoder is submitted, start reading
+    /// the count it returns; [`Self::give_pool`] then needs it.
+    pub fn record_cells(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+    ) -> BrickCount {
+        let n = cells(&voxelization.grid);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize cells"),
+            timestamp_writes: None,
+        });
+        // The cells' corners, then the cells.
+        for (pipeline, n) in [(&self.coarse, n + 1), (&self.choose, n)] {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &voxelization.mesh, &[]);
+            pass.set_bind_group(1, &voxelization.cells, &[]);
+            pass.dispatch_workgroups(
+                n.x.div_ceil(WORKGROUP_SIZE),
+                n.y.div_ceil(WORKGROUP_SIZE),
+                n.z.div_ceil(WORKGROUP_SIZE),
+            );
+        }
+        drop(pass);
+        encoder.copy_buffer_to_buffer(
+            &voxelization.count_buffer,
+            0,
+            voxelization.count.buffer(),
+            0,
+            4,
+        );
+        BrickCount(voxelization.count.clone())
+    }
+
+    /// Makes `voxelization` a pool for its `count` bricks, as [`BrickCount`] read it.
+    pub fn give_pool(
+        &self,
+        device: &wgpu::Device,
+        voxelization: &mut Voxelization,
+        count: u32,
+    ) -> Result<(), TooManyBricks> {
+        let across = count.clamp(1, MOST_ATLAS_BRICKS);
+        let down = count.div_ceil(across).clamp(1, MOST_ATLAS_BRICKS);
+        let deep = count.div_ceil(across * down).max(1);
+        if deep > MOST_ATLAS_BRICKS {
+            return Err(TooManyBricks(count));
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("distill brick pool"),
+            size: wgpu::Extent3d {
+                width: across * BRICK_SIDE,
+                height: down * BRICK_SIDE,
+                depth_or_array_layers: deep * BRICK_SIDE,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: SDF_FORMAT,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        voxelization.pool = Some(Pool {
+            count,
+            atlas: [across, down],
+            texture,
+        });
+        Ok(())
+    }
+
+    /// The uniform saying which `bricks` of `pool` a pass reaches.
+    fn bricks_uniform(device: &wgpu::Device, pool: &Pool, bricks: Range<u32>) -> wgpu::Buffer {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill voxelize bricks"),
+            contents: bytemuck::bytes_of(&GpuBricks {
+                first: bricks.start,
+                end: bricks.end,
+                atlas: pool.atlas,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
+        })
+    }
+
+    /// Records a pass sampling `bricks` of `voxelization`'s, given a pool, timed by `timer`
+    /// if given.
+    ///
+    /// # Panics
+    ///
+    /// Without a pool from [`Self::give_pool`].
+    pub fn record_bricks(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         voxelization: &Voxelization,
-        slab: &Slab,
+        bricks: Range<u32>,
         timer: Option<&PassTimer>,
     ) {
-        let resolution = voxelization.grid.resolution;
-        let rows = slab.rows.start..slab.rows.end.min(resolution.y);
-        let layers = slab.layers.start..slab.layers.end.min(resolution.z);
-        if rows.is_empty() || layers.is_empty() {
+        let pool = voxelization.pool.as_ref().expect("the bricks have a pool");
+        let bricks = bricks.start..bricks.end.min(pool.count);
+        if bricks.is_empty() {
             return;
         }
-        let slab = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill voxelize slab"),
-            contents: bytemuck::bytes_of(&GpuSlab {
-                first_row: rows.start,
-                end_row: rows.end,
-                first_layer: layers.start,
-                end_layer: layers.end,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
+        let uniform = Self::bricks_uniform(device, pool, bricks.clone());
+        let view = pool.texture.create_view(&Default::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize bricks"),
+            layout: &self.bricks_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+            ],
         });
-        let slab = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill voxelize slab"),
-            layout: &self.slab_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: slab.as_entire_binding(),
-            }],
-        });
-
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill voxelize"),
+            label: Some("distill voxelize bricks"),
             timestamp_writes: timer.map(PassTimer::writes),
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &voxelization.bind_group, &[]);
-        pass.set_bind_group(1, &slab, &[]);
-        pass.dispatch_workgroups(
-            resolution.x.div_ceil(WORKGROUP_SIZE),
-            rows.len().div_ceil(WORKGROUP_SIZE as usize) as u32,
-            layers.len().div_ceil(WORKGROUP_SIZE as usize) as u32,
-        );
+        pass.set_pipeline(&self.bricks);
+        pass.set_bind_group(0, &voxelization.mesh, &[]);
+        pass.set_bind_group(1, &voxelization.cells, &[]);
+        pass.set_bind_group(2, &group, &[]);
+        let count = bricks.len() as u32;
+        pass.dispatch_workgroups(count.min(MAX_WORKGROUPS), count.div_ceil(MAX_WORKGROUPS), 1);
         drop(pass);
         if let Some(timer) = timer {
             timer.resolve(encoder);
         }
     }
-}
 
+    /// Records the pass writing `voxelization`'s target from its bricks, once they are all
+    /// recorded, and from the coarse grid elsewhere.
+    ///
+    /// # Panics
+    ///
+    /// Without a pool from [`Self::give_pool`].
+    pub fn record_densify(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+    ) {
+        let pool = voxelization.pool.as_ref().expect("the bricks have a pool");
+        let uniform = Self::bricks_uniform(device, pool, 0..pool.count);
+        let view = pool.texture.create_view(&Default::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize densify"),
+            layout: &self.densify_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&voxelization.target),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize densify"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.densify);
+        pass.set_bind_group(0, &voxelization.mesh, &[]);
+        pass.set_bind_group(1, &voxelization.cells, &[]);
+        pass.set_bind_group(2, &group, &[]);
+        let n = voxelization.grid.resolution;
+        pass.dispatch_workgroups(
+            n.x.div_ceil(WORKGROUP_SIZE),
+            n.y.div_ceil(WORKGROUP_SIZE),
+            n.z.div_ceil(WORKGROUP_SIZE),
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,9 +662,12 @@ mod tests {
             size_of::<GpuSdfGrid>()
         );
         assert_eq!(
+            binding_size(&module, "bricks") as usize,
+            size_of::<GpuBricks>()
+        );
+        assert_eq!(
             binding_size(&module, "dipoles") as usize,
             size_of::<distill_core::GpuDipole>()
         );
-        assert_eq!(binding_size(&module, "slab") as usize, size_of::<GpuSlab>());
     }
 }

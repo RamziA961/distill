@@ -2,9 +2,9 @@
 
 use std::{f32::consts::PI, time::Duration};
 
-use distill_core::{Aabb, Bvh, SdfGrid, Triangle, surface_nets};
+use distill_core::{Aabb, BRICK, Bvh, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
 use distill_gpu::{
-    PassTimer, SdfFormatError, Slab, Voxelizer, check_sdf_format, read_sdf, sdf_texture_descriptor,
+    PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sdf, sdf_texture_descriptor,
 };
 use glam::{Quat, Vec3};
 
@@ -14,13 +14,44 @@ use super::{adapter, device, gpu, voxels};
 const HALF_FLOAT: f32 = 1.0 / 2048.0;
 
 fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGrid) -> Vec<f32> {
+    voxelize_counting(device, queue, bvh, grid).0
+}
+
+/// The voxelized field, and how many bricks it took.
+fn voxelize_counting(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bvh: &Bvh,
+    grid: &SdfGrid,
+) -> (Vec<f32>, u32) {
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
     let texture = device.create_texture(&sdf_texture_descriptor(grid));
     let view = texture.create_view(&Default::default());
-    let mut encoder = device.create_command_encoder(&Default::default());
-    voxelizer.voxelize(device, &mut encoder, bvh, grid, &view);
-    queue.submit([encoder.finish()]);
-    read_sdf(device, queue, &texture, grid).unwrap()
+    let bricks = voxelizer
+        .voxelize(device, queue, bvh, grid, &view)
+        .unwrap_or_else(|e| panic!("{e}"));
+    (read_sdf(device, queue, &texture, grid).unwrap(), bricks)
+}
+
+/// Checks `value`, voxelized, against `expected`, the exact signed distance: the same within
+/// the band about the surface, where bricks hold the field; past it, on the same side,
+/// no nearer than the band and within a cell of the distance.
+fn assert_voxel(grid: &SdfGrid, index: glam::UVec3, value: f32, expected: f32) {
+    let band = BAND_VOXELS * grid.voxel_size;
+    if expected.abs() <= band {
+        assert!(
+            (value - expected).abs() <= 1e-5 * (1.0 + expected.abs()) + HALF_FLOAT * expected.abs(),
+            "voxel {index}: GPU {value}, CPU {expected}"
+        );
+    } else {
+        let cell = BRICK as f32 * grid.voxel_size;
+        assert!(
+            (value < 0.0) == (expected < 0.0)
+                && value.abs() >= band * (1.0 - HALF_FLOAT)
+                && (value - expected).abs() <= cell,
+            "voxel {index}, past the band: GPU {value}, CPU {expected}"
+        );
+    }
 }
 
 /// A cube rotated by `rotation`, faces wound counter-clockwise seen from outside.
@@ -106,30 +137,22 @@ fn cube_matches_the_cpu_reference() {
 
         for index in voxels(&grid) {
             let p = grid.voxel_center(index);
-            let value = values[grid.linear_index(index)];
-            let expected = bvh.closest_distance(p);
-            assert!(
-                (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected) + HALF_FLOAT * expected,
-                "voxel {index}: GPU {value}, CPU {expected}"
-            );
             let local = rotation.inverse() * (p - center);
             let inside = (local.abs() - half).max_element() < 0.0;
-            if expected > 1e-3 {
-                assert_eq!(
-                    value < 0.0,
-                    inside,
-                    "voxel {index} at {p} has the wrong sign ({rotation})"
-                );
+            let distance = bvh.closest_distance(p);
+            let expected = if inside { -distance } else { distance };
+            let value = values[grid.linear_index(index)];
+            if distance > 1e-3 {
+                assert_voxel(&grid, index, value, expected);
             }
         }
     }
 }
 
-/// A grid filled a slab at a time, each in its own submission, holds exactly what one
-/// dispatch over the whole grid writes: slabs of whole layers, and bands of rows within a
-/// layer, of sizes that cut across workgroups.
+/// Bricks sampled a slab at a time, each in its own submission, give exactly what one pass
+/// over them all does.
 #[test]
-fn slabs_fill_the_grid_as_one_dispatch_does() {
+fn brick_slabs_fill_the_grid_as_one_pass_does() {
     let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
@@ -139,41 +162,57 @@ fn slabs_fill_the_grid_as_one_dispatch_does() {
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let texture = device.create_texture(&sdf_texture_descriptor(&grid));
     let view = texture.create_view(&Default::default());
-    let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
-    let n = grid.resolution;
-    let mut slabs = Vec::new();
-    // The first layers in bands of rows, then the rest in runs of layers.
-    for layer in 0..3 {
-        let mut row = 0;
-        for size in [1, 6, 3, 9].into_iter().cycle() {
-            if row >= n.y {
-                break;
-            }
-            slabs.push(Slab {
-                rows: row..(row + size).min(n.y),
-                layers: layer..layer + 1,
-            });
-            row += size;
-        }
-    }
-    let mut layer = 3;
-    for size in [1, 6, 3, 9].into_iter().cycle() {
-        if layer >= n.z {
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let count = voxelizer.record_cells(&mut encoder, &voxelization);
+    queue.submit([encoder.finish()]);
+    count.start();
+    let count = count.wait(&device).unwrap();
+    assert!(count > 4, "{count} bricks");
+    voxelizer
+        .give_pool(&device, &mut voxelization, count)
+        .unwrap();
+    let mut first = 0;
+    for size in [1, 3, 2].into_iter().cycle() {
+        if first >= count {
             break;
         }
-        slabs.push(Slab {
-            rows: 0..n.y,
-            layers: layer..layer + size,
-        });
-        layer += size;
-    }
-    for slab in &slabs {
         let mut encoder = device.create_command_encoder(&Default::default());
-        voxelizer.record(&device, &mut encoder, &voxelization, slab, None);
+        voxelizer.record_bricks(
+            &device,
+            &mut encoder,
+            &voxelization,
+            first..first + size,
+            None,
+        );
         queue.submit([encoder.finish()]);
+        first += size;
     }
+    let mut encoder = device.create_command_encoder(&Default::default());
+    voxelizer.record_densify(&device, &mut encoder, &voxelization);
+    queue.submit([encoder.finish()]);
     let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
-    assert!(whole == slabs, "the slabs differ from one dispatch");
+    assert!(whole == slabs, "the slabs differ from one pass");
+}
+
+/// Far from a mesh, cells get no bricks: a small cube in a large grid takes few.
+#[test]
+fn bricks_are_sampled_only_near_the_surface() {
+    let (device, queue) = gpu();
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.25, Quat::IDENTITY), 4).unwrap();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 128, 4).unwrap();
+    let (values, bricks) = voxelize_counting(&device, &queue, &bvh, &grid);
+    let cells = ((grid.resolution + BRICK - 1) / BRICK).element_product();
+    assert!(bricks > 0 && bricks * 10 < cells, "{bricks} of {cells}");
+    for index in voxels(&grid) {
+        let p = grid.voxel_center(index);
+        let inside = (p.abs() - 0.25).max_element() < 0.0;
+        let distance = bvh.closest_distance(p);
+        let expected = if inside { -distance } else { distance };
+        if distance > 1e-3 {
+            assert_voxel(&grid, index, values[grid.linear_index(index)], expected);
+        }
+    }
 }
 
 /// A timed slab answers only once the GPU has run it, and then with how long it took.
@@ -189,15 +228,17 @@ fn a_timed_slab_says_how_long_it_took() {
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let texture = device.create_texture(&sdf_texture_descriptor(&grid));
     let view = texture.create_view(&Default::default());
-    let voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, &view);
     let mut encoder = device.create_command_encoder(&Default::default());
-    voxelizer.record(
-        &device,
-        &mut encoder,
-        &voxelization,
-        &Slab::whole(&grid),
-        Some(&timer),
-    );
+    let count = voxelizer.record_cells(&mut encoder, &voxelization);
+    queue.submit([encoder.finish()]);
+    count.start();
+    let count = count.wait(&device).unwrap();
+    voxelizer
+        .give_pool(&device, &mut voxelization, count)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    voxelizer.record_bricks(&device, &mut encoder, &voxelization, 0..count, Some(&timer));
     queue.submit([encoder.finish()]);
     timer.start_reading();
     assert!(timer.took().is_none(), "answered before the GPU was polled");
@@ -226,12 +267,15 @@ fn a_box_grid_matches_the_cpu_reference() {
 
     for index in voxels(&grid) {
         let p = grid.voxel_center(index);
-        let value = values[grid.linear_index(index)];
-        let expected = bvh.closest_distance(p);
-        assert!(
-            (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected) + HALF_FLOAT * expected,
-            "voxel {index}: GPU {value}, CPU {expected}"
-        );
+        let distance = bvh.closest_distance(p);
+        let expected = if bvh.winding_number(p).abs() > 0.5 {
+            -distance
+        } else {
+            distance
+        };
+        if distance > 1e-3 {
+            assert_voxel(&grid, index, values[grid.linear_index(index)], expected);
+        }
     }
 }
 
@@ -312,4 +356,36 @@ fn the_sdf_format_needs_the_adapter_specific_feature() {
         check_sdf_format(&adapter, &without),
         Err(SdfFormatError::MissingFeature)
     );
+}
+
+/// At its surface, where the bricks hold it exactly, the voxelized field is as steep as a
+/// distance, which is how the preview marches the voxelized mesh; past the band it is a
+/// cell's corners interpolated, which the steepness measure leaves out. A tilted cube has
+/// sharp edges and corners, where interpolating a distance errs most.
+#[test]
+fn the_voxelized_field_is_about_as_steep_as_a_distance() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    for (triangles, resolution) in [
+        (cube(Vec3::ZERO, 0.5, tilt), 96),
+        (uv_sphere(1.0, 64, 32), 96),
+    ] {
+        let bvh = Bvh::build(&triangles, 4).unwrap();
+        let grid = SdfGrid::fit(&bvh.bounds(), resolution, 16).unwrap();
+        let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let texture = device.create_texture(&sdf_texture_descriptor(&grid));
+        let view = texture.create_view(&Default::default());
+        voxelizer
+            .voxelize(&device, &queue, &bvh, &grid, &view)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let check = distill_gpu::SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let probe = check
+            .record(&device, &mut encoder, &grid, &[&view])
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        probe.start();
+        let steepness = probe.wait(&device).unwrap()[0];
+        assert!(steepness <= 1.05, "steepness {steepness}");
+    }
 }

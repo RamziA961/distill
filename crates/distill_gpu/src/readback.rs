@@ -166,6 +166,11 @@ impl WordProbe {
         }
     }
 
+    /// The buffer the words are read back from.
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
     /// Starts reading the words back, after the work submitted so far.
     pub(crate) fn start(&self) {
         let mapped = self.mapped.clone();

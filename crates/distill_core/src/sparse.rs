@@ -12,15 +12,15 @@
 //! Through [`Field`], a sparse field answers as the dense one it was made from does
 //! wherever a brick holds the voxels the answer reads: within the band, and so at the
 //! surface and its normals. For a field no steeper than a distance that is certain; for a
-//! steeper one it rests on the steepness about each cell. Elsewhere it interpolates the coarse grid, held to the side of the band its
-//! cell is on, so it has the dense field's sign everywhere and is never nearer the surface
-//! than the band. The solid's surface, its volume, extent and every ray's crossings are
+//! steeper one it rests on the steepness about each cell. Elsewhere it interpolates the
+//! corners of the voxel's cell, all a band's width or more from the surface on one side, so
+//! it has the dense field's sign everywhere and is never nearer the surface than the band. The solid's surface, its volume, extent and every ray's crossings are
 //! the dense field's.
 
 use glam::{IVec3, UVec3};
 
 use crate::{
-    field::{Field, filled, trilinear},
+    field::{Field, filled},
     grid::SdfGrid,
 };
 
@@ -49,7 +49,7 @@ pub struct SparseField {
     grid: SdfGrid,
     /// Cells along each axis: the fine resolution over [`BRICK`], rounded up.
     cells: UVec3,
-    /// One value per cell, in the cells' storage order.
+    /// The field at the cells' corners, `cells + 1` of them along each axis, x fastest.
     coarse: Vec<f32>,
     /// Each cell's brick, as its place in `bricks`, or [`EMPTY`].
     table: Vec<u32>,
@@ -66,7 +66,7 @@ impl SparseField {
         let mut sparse = Self {
             grid,
             cells,
-            coarse: Vec::with_capacity(cells.element_product() as usize),
+            coarse: Vec::with_capacity((cells + 1).element_product() as usize),
             table: Vec::with_capacity(cells.element_product() as usize),
             bricks: Vec::new(),
         };
@@ -91,8 +91,10 @@ impl SparseField {
                 EMPTY
             };
             sparse.table.push(slot);
-            sparse.coarse.push(field.at((origin + BRICK / 2).min(last)));
         }
+        sparse.coarse = box_indices(cells + 1)
+            .map(|corner| field.at(corner_voxel(corner, last)))
+            .collect();
         sparse
     }
 
@@ -142,19 +144,61 @@ impl SparseField {
         self.far(index, cell)
     }
 
-    /// The field at voxel `index`, in `cell`, which has no brick: the coarse grid
-    /// interpolated there, held at least the band's width from the surface on the side the
-    /// cell is on, as every value in it is.
+    /// The field at voxel `index`, in `cell`, which has no brick: its corners interpolated.
+    /// Every value in the cell is a band's width or more from the surface, on one side, so
+    /// its corners are too, and so is what lies between them.
     fn far(&self, index: UVec3, cell: UVec3) -> f32 {
-        // Coarse values are at each cell's voxel `BRICK / 2`.
-        let at = (index.as_vec3() - (BRICK / 2) as f32) / BRICK as f32;
-        let value = trilinear(self.cells, at, |cell| self.coarse[self.cell_index(cell)]);
-        let band = BAND_VOXELS * self.grid.voxel_size;
-        if self.coarse[self.cell_index(cell)] < 0.0 {
-            value.min(-band)
-        } else {
-            value.max(band)
+        let last = self.grid.resolution - 1;
+        let low = corner_voxel(cell, last);
+        let high = corner_voxel(cell + 1, last);
+        let span = (high - low).max(UVec3::ONE).as_vec3();
+        let t = ((index - low).as_vec3() / span).clamp(glam::Vec3::ZERO, glam::Vec3::ONE);
+        let corners = self.cells + 1;
+        let at = |corner: UVec3| {
+            self.coarse
+                [(corner.x + corner.y * corners.x + corner.z * corners.x * corners.y) as usize]
+        };
+        let mut value = 0.0;
+        for step in box_indices(UVec3::splat(2)) {
+            let weight = glam::Vec3::select(step.cmpeq(UVec3::ONE), t, 1.0 - t);
+            value += weight.element_product() * at(cell + step);
         }
+        // Each face of the cell a neighbour's brick holds bounds the field here: it changes
+        // no faster than a distance, so it is within the distance to the face of the value
+        // there, straight across.
+        let h = self.grid.voxel_size;
+        let (mut low_bound, mut high_bound) = (f32::NEG_INFINITY, f32::INFINITY);
+        for axis in 0..3 {
+            for high in [false, true] {
+                let Some(neighbour) = (if high {
+                    Some(cell[axis] + 1).filter(|&next| next < self.cells[axis])
+                } else {
+                    cell[axis].checked_sub(1)
+                }) else {
+                    continue;
+                };
+                let mut next = cell;
+                next[axis] = neighbour;
+                if self.table[self.cell_index(next)] == EMPTY {
+                    continue;
+                }
+                let mut face = index;
+                face[axis] = if high {
+                    (cell[axis] + 1) * BRICK
+                } else {
+                    cell[axis] * BRICK
+                };
+                if face[axis] > last[axis] {
+                    continue;
+                }
+                let local = face - next * BRICK;
+                let held = self.in_brick(next, local).expect("has a brick");
+                let across = face[axis].abs_diff(index[axis]) as f32 * h;
+                low_bound = low_bound.max(held - across);
+                high_bound = high_bound.min(held + across);
+            }
+        }
+        value.clamp(low_bound.min(high_bound), high_bound)
     }
 
     /// How many voxels are solid, as [`Field::volume`] counts them: voxel by voxel in
@@ -169,7 +213,7 @@ impl SparseField {
             let own = (self.grid.resolution - origin).min(UVec3::splat(BRICK));
             let slot = self.table[self.cell_index(cell)];
             total += if slot == EMPTY {
-                if self.coarse[self.cell_index(cell)] < 0.0 {
+                if self.far(origin, cell) < 0.0 {
                     f64::from(own.element_product())
                 } else {
                     0.0
@@ -214,6 +258,12 @@ fn near_surface(values: &[f32], voxel_size: f32) -> bool {
     }
     let steepness = (step / voxel_size).max(1.0);
     low.abs().min(high.abs()) <= BAND_VOXELS * voxel_size * steepness
+}
+
+/// The voxel at the corner of cells `corner` away from the grid's first: the corner's own,
+/// or the last along an axis where the grid ends before it.
+fn corner_voxel(corner: UVec3, last: UVec3) -> UVec3 {
+    (corner * BRICK).min(last)
 }
 
 /// Every index in a box of `size`, x fastest.

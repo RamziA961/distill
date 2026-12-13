@@ -72,3 +72,20 @@ fn a_field_sloping_across_the_axes_is_as_steep_as_its_whole_slope() {
     assert!((found[0] - 1.0).abs() < 2e-3, "{found:?}");
     assert!((found[1] - 4.0).abs() < 8e-3, "{found:?}");
 }
+
+/// Only the field about its surface is measured: away from it a field may be steeper, as
+/// a voxelized mesh's coarse grid interpolated can be, without slowing the march; and a
+/// field with no surface measures nothing.
+#[test]
+fn only_the_field_about_the_surface_is_measured() {
+    let ball = |p: Vec3| p.length() - 1.0;
+    // A distance at the surface, five times as steep from 0.3 away out.
+    let steep_away = |p: Vec3| {
+        let d = ball(p);
+        if d > 0.3 { 0.3 + 5.0 * (d - 0.3) } else { d }
+    };
+    let no_surface = |p: Vec3| ball(p) + 10.0;
+    let found = steepness(&grid(), &[&steep_away, &no_surface]);
+    assert!((found[0] - 1.0).abs() < 1e-3, "{found:?}");
+    assert_eq!(found[1], 0.0, "{found:?}");
+}
