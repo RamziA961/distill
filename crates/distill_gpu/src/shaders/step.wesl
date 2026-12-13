@@ -19,31 +19,20 @@ var<storage, read_write> dispatch: array<u32, 3>;
 const BAND_VOXELS: f32 = 3.0;
 const REACH: u32 = 1u;
 
-// A cell gets a brick if the input had one there, or within `reach_cells` of it, where the
-// step may have moved the surface; or if its corners lie on both sides of the surface; or
-// unless a corner shows the surface cannot come within the band of any voxel the brick is
-// chosen by, those of the brick and REACH past it, the output changing no faster than its
-// assumed steepness. The input's bricks catch detail the corners cannot see, such as noise
-// on the surface; the corners catch surface the step makes away from the input's, such as
-// a shell's inner wall. A cell past the pool's capacity gets none, but is counted, so the
-// run can be redone with a larger pool.
+// A cell gets a brick if the input had one there; or if its corners lie on both sides of
+// the surface; or unless a corner shows the surface cannot come within the band of any
+// voxel the brick is chosen by, those of the brick and REACH past it, the output changing
+// no faster than its assumed steepness. The corners find surface a step makes or moves,
+// such as a shell's inner wall or an offset; the input's bricks keep detail the corners
+// cannot see, such as noise on the surface, where the step leaves it. A cell past the
+// pool's capacity gets none, but is counted, so the run can be redone with a larger pool.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
     if (any(cell >= n)) {
         return;
     }
-    var near = false;
-    let r = vec3<u32>(step_settings.reach_cells);
-    let low = cell - min(cell, r);
-    let high = min(cell + r, n - 1u);
-    for (var z = low.z; z <= high.z && !near; z++) {
-        for (var y = low.y; y <= high.y && !near; y++) {
-            for (var x = low.x; x <= high.x && !near; x++) {
-                near = field_table[cell_index_of(vec3<u32>(x, y, z), n)] != EMPTY;
-            }
-        }
-    }
+    var near = field_table[cell_index_of(cell, n)] != EMPTY;
     if (!near) {
         let origin = vec3<i32>(cell * BRICK);
         let last = vec3<i32>(grid.resolution) - 1;

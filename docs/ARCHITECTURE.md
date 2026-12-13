@@ -241,8 +241,7 @@ flowchart LR
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields` by
   the image that stands for each. `distill_gpu`'s `StepRunner` runs a step in three
   passes in one encoder: the script at every cell's corners; `choose`, which gives a brick
-  to each cell whose input had one within the step's reach, whose corners lie on both
-  sides of the surface, or which no corner proves far from it at the steepness last
+  to each cell whose input had one, whose corners lie on both sides of the surface, or which no corner proves far from it at the steepness last
   measured; and the script in those bricks, dispatched indirectly from the count. Only the
   result and the previewed output are written out dense, into their images, for the
   preview and for reading back; the scratch field's image is a placeholder. Each step's

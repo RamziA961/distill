@@ -15,7 +15,6 @@
 use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
 
 use bytemuck::{Pod, Zeroable};
-use distill_core::BRICK;
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -36,11 +35,6 @@ pub const REACH_PARAMETER: &str = "reach";
 /// Must match `@workgroup_size` of `distill_script_corners` in [`HOST_ENTRY`] and of
 /// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
-
-/// The most cells about a cell with an input brick that get one too, however far a step
-/// says it reaches: each more costs every cell a shell of table reads, and a surface moved
-/// far moves smoothly, where the corners find it.
-const MOST_REACH_CELLS: u32 = 2;
 
 /// Appended to every script: runs its `sdf` at every corner of the grid's cells, then at
 /// every voxel of the bricks `step.wesl` gives out. Appended rather than prepended so
@@ -441,8 +435,6 @@ fn literal_value(literal: Literal) -> Option<f64> {
 pub struct ScriptStep {
     corners: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
-    /// How far, in model units, it says it moves the surface outward.
-    reach: f32,
 }
 
 impl ScriptStep {
@@ -455,7 +447,9 @@ impl ScriptStep {
         values: &[(&str, f64)],
     ) -> Result<Self, ScriptError> {
         script.check_values(values)?;
-        let reach = script.reach(values).transpose()?.unwrap_or(0.0) as f32;
+        // Only the grid's room reads the reach, but values it cannot be worked out from
+        // are refused here as any other bad value is.
+        script.reach(values).transpose()?;
         // The checks above should leave nothing for wgpu to refuse, but if it does, report
         // it here rather than leave a broken pipeline to fail when it runs.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -481,11 +475,7 @@ impl ScriptStep {
         if let Some(error) = futures_lite::future::block_on(scope.pop()) {
             return Err(ScriptError::Pipeline(error.to_string()));
         }
-        Ok(Self {
-            corners,
-            bricks,
-            reach,
-        })
+        Ok(Self { corners, bricks })
     }
 }
 
@@ -494,7 +484,6 @@ impl ScriptStep {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuStepSettings {
     steepness: f32,
-    reach_cells: u32,
 }
 
 /// Runs script steps from one sparse field into another: see `script.wesl` and
@@ -610,14 +599,12 @@ impl StepRunner {
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let cell_width = BRICK as f32 * grid.voxel_size;
         let settings = GpuStepSettings {
             steepness: if steepness.is_finite() {
                 steepness.max(1.0)
             } else {
                 1.0
             },
-            reach_cells: ((step.reach / cell_width).ceil() as u32).min(MOST_REACH_CELLS),
         };
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("distill step settings"),

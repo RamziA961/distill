@@ -78,10 +78,9 @@ var<storage, read_write> output_count: atomic<u32>;
 var output_pool: texture_storage_3d<r16float, write>;
 
 // How `step.wesl` chooses the cells that get bricks: the steepness the output is assumed
-// to have, at least 1, and how many cells about a cell with an input brick get one too.
+// to have, at least 1.
 struct StepSettings {
     steepness: f32,
-    reach_cells: u32,
 }
 
 @group(1) @binding(5)
