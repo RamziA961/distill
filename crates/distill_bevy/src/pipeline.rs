@@ -1,6 +1,6 @@
 //! Pipelines: steps run one after another on each voxelized mesh, giving its
-//! [`crate::SdfData`]. Each step is a script with its values; its output is kept, so a
-//! change reruns only from the step it touches.
+//! [`crate::SdfData`]. Each step is a script with its values. A change reruns every step
+//! from the voxelized mesh, keeping only the result and the previewed step's output.
 
 use bevy::prelude::*;
 

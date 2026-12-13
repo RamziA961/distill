@@ -33,40 +33,32 @@ fn status(world: &World, entity: Entity) -> &PipelineStatus {
     world.get::<PipelineStatus>(entity).unwrap()
 }
 
-/// Whether the last run the main world heard of started at `step`. The GPU may have written
-/// the result a frame before the main world hears, so tests wait for both.
-fn ran_from(world: &World, entity: Entity, step: usize) -> bool {
-    status(world, entity).last_run_from() == Some(step)
-}
-
 #[test]
 fn each_step_reads_what_the_one_before_wrote() {
     let mut app = headless_app();
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     assert_offset(app.world(), piped, 0.75);
-    assert_eq!(status(app.world(), piped).last_run_from(), Some(0));
 }
 
 /// The same script runs in both steps; each keeps its own values.
 #[test]
-fn changing_a_later_step_reruns_from_it() {
+fn changing_a_step_reruns_the_pipeline() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
     // Values that reach about as far, so the grid keeps its room and is not voxelized
-    // again, which would rerun every step.
+    // again.
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[1].values = vec![("amount".into(), 0.4)];
     });
-    update_until(&mut app, "the second step to rerun", |world| {
-        ran_from(world, piped, 1) && is_offset(world, piped, 0.65)
+    update_until(&mut app, "the second step's change to run", |world| {
+        is_offset(world, piped, 0.65)
     });
-
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amount".into(), 0.15)];
     });
-    update_until(&mut app, "both steps to rerun", |world| {
-        ran_from(world, piped, 0) && is_offset(world, piped, 0.55)
+    update_until(&mut app, "the first step's change to run", |world| {
+        is_offset(world, piped, 0.55)
     });
 }
 
@@ -104,7 +96,7 @@ fn steps_after_one_that_cannot_run_still_run() {
 }
 
 #[test]
-fn adding_and_removing_steps_reruns_from_where_they_change() {
+fn adding_and_removing_steps_reruns_the_pipeline() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     let script = add_script(&mut app, OFFSET);
@@ -116,14 +108,14 @@ fn adding_and_removing_steps_reruns_from_where_they_change() {
             .push(PipelineStep::new(script).with_values([("amount", -0.125)]));
     });
     update_until(&mut app, "the added step to run", |world| {
-        ran_from(world, piped, 2) && is_offset(world, piped, 0.625)
+        is_offset(world, piped, 0.625)
     });
 
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps.remove(0);
     });
     update_until(&mut app, "the steps to rerun without the first", |world| {
-        ran_from(world, piped, 0) && is_offset(world, piped, 0.375)
+        is_offset(world, piped, 0.375)
     });
 }
 
@@ -228,7 +220,7 @@ fn an_example_pipeline_loads_from_its_file() {
         .entity_mut(piped)
         .insert(SdfPipeline::new(pipeline));
     update_until(&mut app, "the pipeline to run", |world| {
-        is_computed(world, piped) && status(world, piped).last_run_from().is_some()
+        is_computed(world, piped) && status(world, piped).is_settled()
     });
     let status = status(app.world(), piped);
     assert!(status.error().is_none());
@@ -300,4 +292,113 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     });
     // Both steps run the edited script: twice 0.25, then twice 0.5.
     assert_offset(app.world(), piped, 1.5);
+}
+
+/// How many images of an SDF's size there are: the voxelized mesh and the steps' outputs.
+fn fields(world: &World, piped: Entity) -> usize {
+    let size = world.get::<SdfData>(piped).unwrap().grid.resolution;
+    world
+        .resource::<Assets<Image>>()
+        .iter()
+        .filter(|(_, image)| {
+            let extent = image.texture_descriptor.size;
+            [extent.width, extent.height, extent.depth_or_array_layers] == size.to_array()
+        })
+        .count()
+}
+
+/// A long pipeline keeps its result, not an output a step, and computes the others again
+/// when they are read.
+#[test]
+fn a_long_pipeline_keeps_few_fields() {
+    let mut app = headless_app();
+    let script = add_script(&mut app, OFFSET);
+    let steps = (0..8)
+        .map(|_| PipelineStep::new(script.clone()).with_values([("amount", 0.0625)]))
+        .collect();
+    let pipeline = add_pipeline(&mut app, steps);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    update_until(&mut app, "the pipeline to settle", |world| {
+        status(world, piped).is_settled()
+    });
+    assert_offset(app.world(), piped, 0.5);
+    // The voxelized mesh, the result and the scratch field.
+    assert_eq!(fields(app.world(), piped), 3);
+    let middle = read_back_at(app.world(), piped, FieldAt::Step(3));
+    let plain = read_back_at(app.world(), piped, FieldAt::Source);
+    assert!(
+        plain
+            .iter()
+            .zip(&middle)
+            .all(|(&p, &s)| offset_by(p, 0.25, s))
+    );
+}
+
+/// A value dragged on a step, changed every frame, so each run is asked for before the
+/// last is heard of, ends with the last value's result.
+fn drag_a_value(app: &mut App) {
+    let script = add_script(app, OFFSET);
+    let steps = (0..3)
+        .map(|_| PipelineStep::new(script.clone()).with_values([("amount", 0.125)]))
+        .collect();
+    let pipeline = add_pipeline(app, steps);
+    let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
+    for frame in 0..12 {
+        // Shrinking, so the grid keeps its room.
+        let amount = 0.125 - 0.005 * f64::from(frame);
+        edit_pipeline(app, &pipeline, |p| {
+            p.steps[2].values = vec![("amount".into(), amount)];
+        });
+        update(app);
+    }
+    update_until(app, "the dragged value to settle", |world| {
+        status(world, piped).is_settled()
+    });
+    assert_offset(app.world(), piped, 0.25 + 0.125 - 0.055);
+}
+
+#[test]
+fn a_value_dragged_every_frame_ends_with_its_last_result() {
+    drag_a_value(&mut headless_app());
+}
+
+/// As the window has it: the render world runs a frame behind the main world, so a run is
+/// heard of a frame later still.
+#[test]
+fn a_value_dragged_with_pipelined_rendering_ends_with_its_last_result() {
+    drag_a_value(&mut super::pipelined_headless_app());
+}
+
+/// Previewing a step whose output needs no field of its own, the last step's, which is the
+/// result, or one before any step that runs, which is the voxelized mesh, shows it at once,
+/// without waiting for a run.
+#[test]
+fn previewing_the_result_or_the_mesh_needs_no_run() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    let preview = |app: &mut App, step: Option<usize>| {
+        app.world_mut()
+            .get_mut::<SdfPipeline>(piped)
+            .unwrap()
+            .preview = step;
+        update(app);
+        let sdf = app.world().get::<SdfData>(piped).unwrap();
+        (sdf.preview.clone(), sdf.sdf.clone())
+    };
+    let (step_0, _) = preview(&mut app, Some(0));
+    update_until(&mut app, "step 0 to be shown", |world| {
+        world.get::<SdfData>(piped).unwrap().preview != step_0
+    });
+    let step_0 = app.world().get::<SdfData>(piped).unwrap().preview.clone();
+    let (shown, result) = preview(&mut app, Some(1));
+    assert_eq!(shown, result);
+
+    // Step 0 switched off: previewing it shows the voxelized mesh, neither the result nor
+    // the field step 0 had.
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
+    update_until(&mut app, "the first step to be skipped", |world| {
+        is_offset(world, piped, 0.5)
+    });
+    let (shown, result) = preview(&mut app, Some(0));
+    assert!(shown != result && shown != step_0);
 }

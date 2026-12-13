@@ -37,28 +37,40 @@ const MAX_FRAMES: u32 = 200;
 /// distill_bevy's plugins, without a window, logging or pipelined rendering, so
 /// each `update` runs one main-world and one render-world frame.
 fn headless_app() -> App {
+    app(false)
+}
+
+/// [`headless_app`] with pipelined rendering, as the window has it: the render world runs
+/// on its own thread, a frame behind the main world.
+fn pipelined_headless_app() -> App {
+    app(true)
+}
+
+fn app(pipelined: bool) -> App {
     let mut app = App::new();
-    app.add_plugins((
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            // The app's assets, for the example scripts.
-            .set(AssetPlugin {
-                file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(),
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::log::LogPlugin>()
-            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
-        DistillPlugins,
-    ));
+    let plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: None,
+            exit_condition: ExitCondition::DontExit,
+            ..default()
+        })
+        // The app's assets, for the example scripts.
+        .set(AssetPlugin {
+            file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(),
+            ..default()
+        })
+        .set(RenderPlugin {
+            synchronous_pipeline_compilation: true,
+            ..default()
+        })
+        .disable::<WinitPlugin>()
+        .disable::<bevy::log::LogPlugin>();
+    let plugins = if pipelined {
+        plugins
+    } else {
+        plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+    };
+    app.add_plugins((plugins, DistillPlugins));
     // The resolution the tests' limits were measured at: their probes and the facets of
     // their spheres are sized in voxels of it.
     app.insert_resource(VoxelResolution(128));
