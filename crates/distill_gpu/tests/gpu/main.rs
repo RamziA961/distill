@@ -47,19 +47,3 @@ fn device(adapter: &wgpu::Adapter, features: wgpu::Features) -> (wgpu::Device, w
 fn voxels(grid: &SdfGrid) -> impl Iterator<Item = UVec3> + '_ {
     grid.indices()
 }
-
-/// Writes `values`, in model units and [`SdfGrid::linear_index`] order, to `texture`, an
-/// SDF texture for `grid` that allows copying to.
-fn write_sdf(queue: &wgpu::Queue, texture: &wgpu::Texture, grid: &SdfGrid, values: &[f32]) {
-    let n = grid.resolution;
-    queue.write_texture(
-        texture.as_image_copy(),
-        &distill_gpu::sdf_texels(grid, values),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(n.x * distill_gpu::SDF_TEXEL_BYTES),
-            rows_per_image: Some(n.y),
-        },
-        texture.size(),
-    );
-}

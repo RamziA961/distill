@@ -1,4 +1,4 @@
-//! Copying an SDF texture, or a sparse field, back to the CPU.
+//! Copying a sparse field back to the CPU.
 
 use std::sync::{Arc, OnceLock};
 
@@ -21,41 +21,9 @@ pub enum ReadbackError {
     Poll(wgpu::PollError),
 }
 
-/// Copies an SDF texture made from [`crate::sdf_texture_descriptor`] for `grid` to the
-/// CPU, in [`SdfGrid::linear_index`] order. Blocks until the GPU has finished all work
-/// submitted to `queue` so far.
-pub fn read_sdf(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    grid: &SdfGrid,
-) -> Result<Vec<f32>, ReadbackError> {
-    let (pending, submission) = start(device, queue, texture, grid);
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(ReadbackError::Poll)?;
-    pending.finish()
-}
-
-/// Starts copying an SDF texture made from [`crate::sdf_texture_descriptor`] for `grid`
-/// to the CPU, after all work submitted to `queue` so far, without waiting for it: see
-/// [`PendingRead`].
-pub fn start_read_sdf(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    grid: &SdfGrid,
-) -> PendingRead {
-    start(device, queue, texture, grid).0
-}
-
-/// An SDF on its way back from the GPU, from [`start_read_sdf`]. Once
-/// [`Self::is_ready`], [`Self::finish`] gives its values without waiting; it can be sent
-/// to another thread to do so, as copying them out takes a while on a large grid.
-pub struct PendingRead {
+/// A texture of [`crate::SDF_FORMAT`] on its way back from the GPU: a sparse field's pool.
+/// Once its buffer is mapped, [`Self::finish`] gives its values without waiting.
+pub(crate) struct PendingRead {
     buffer: wgpu::Buffer,
     grid: SdfGrid,
     row_bytes: u32,
@@ -65,22 +33,12 @@ pub struct PendingRead {
 }
 
 impl PendingRead {
-    /// Whether the copy has arrived, or failed to: checks `device` without waiting.
-    pub fn is_ready(&self, device: &wgpu::Device) -> Result<bool, ReadbackError> {
-        if self.mapped.get().is_none() {
-            device
-                .poll(wgpu::PollType::Poll)
-                .map_err(ReadbackError::Poll)?;
-        }
-        Ok(self.mapped.get().is_some())
-    }
-
     /// The values, in [`SdfGrid::linear_index`] order.
     ///
     /// # Panics
     ///
-    /// Before [`Self::is_ready`] says so.
-    pub fn finish(self) -> Result<Vec<f32>, ReadbackError> {
+    /// Before the buffer is mapped.
+    pub(crate) fn finish(self) -> Result<Vec<f32>, ReadbackError> {
         self.mapped
             .get()
             .expect("the copy has arrived")
@@ -97,22 +55,6 @@ impl PendingRead {
         }
         Ok(values)
     }
-}
-
-/// Starts the copy, giving it with the submission that makes it.
-fn start(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    grid: &SdfGrid,
-) -> (PendingRead, wgpu::SubmissionIndex) {
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("distill sdf readback"),
-    });
-    let pending = PendingRead::record(device, &mut encoder, texture, grid);
-    let submission = queue.submit([encoder.finish()]);
-    pending.map();
-    (pending, submission)
 }
 
 impl PendingRead {

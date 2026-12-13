@@ -4,8 +4,7 @@
 //
 // `sample_coarse` samples the field at every cell's corners; `choose` gives a brick to
 // each cell the surface may come within the band of; `sample_bricks` samples every voxel
-// of the bricks. `densify.wesl` writes the field out dense. Mirrors
-// `distill_core::SparseField`.
+// of the bricks. Mirrors `distill_core::SparseField`.
 //
 // Each pass binds only what it uses, as a stage may have at most 8 storage buffers.
 

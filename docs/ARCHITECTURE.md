@@ -81,7 +81,7 @@ flowchart TD
 - `crates/distill_bevy`: one Bevy plugin per stage of turning a mesh into a model, each
   giving the model's entity a component; `DistillPlugins` adds them all.
 - `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, sparse
-  fields and writing them out dense, reading a texture back) and the shared WESL modules.
+  fields, reading them back) and the shared WESL modules.
 - `crates/distill_core`: plain Rust: geometry, the BVH, the grid, meshing, mesh writers and
   questions about a field.
 - `crates/distill_protocol`: what the running app can be asked and what it answers, shared
@@ -153,13 +153,11 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   long the one before took, to about a tenth of a second. Slabs are timed on the GPU, by
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
   waits a frame for the next; where it cannot write them, by the wall clock, which can
-  count a wait for a frame, so slabs then go one at a time and grow more slowly. A
-  `Densifier` writes a field out as a dense texture, from the bricks, and elsewhere from
-  the cell's corners interpolated. Within 3 voxels
-  of the surface the texture holds the exact distance; past that it is a cell's corners
-  interpolated, held within a voxel per voxel of the bricks on the cell's faces, as a
-  distance must be, so it meets them without a jump.
-- **Field textures**: every SDF texture holds a half float per voxel, in voxels rather than
+  count a wait for a frame, so slabs then go one at a time and grow more slowly. Within 3
+  voxels of the surface the field holds the exact distance; past that it is a cell's
+  corners interpolated, held within a voxel per voxel of the bricks on the cell's faces, as
+  a distance must be, so it meets them without a jump.
+- **Field textures**: every brick pool holds a half float per voxel, in voxels rather than
   model units: half the memory of 32-bit floats, rounded to nearest by at most 1/2048 of a value, so
   finest near the surface, and in range whatever the mesh's units. Shaders convert at each
   read and write with `sdf_from_texel` and `sdf_to_texel` in `common_types.wesl`, and
@@ -168,7 +166,7 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, which Bevy asks for by default. At startup
   `check_sdf_format` checks both; without them the app reports why and voxelizes nothing.
 - **Pipeline**: the steps run over the voxelized sparse field; see *Pipelines and
-  scripts*. Without steps, the SDF is the voxelized texture.
+  scripts*. Without steps, the SDF is the voxelized field.
 - **Reading back**: exports and the control server's measuring read a sparse field back
   as a `SparseField` with `distill_gpu::read_sparse`, which waits for the GPU; the
   editor's measuring uses `start_read_sparse`, which does not. Each reads it through
@@ -200,8 +198,8 @@ submitted or once the GPU has done it. Voxelizing and pipeline runs are its two 
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
 `crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
-sparse fields and densifying in `crates/distill_gpu/src/sparse.rs`, and reading back, a
-texture or a sparse field into a `SparseField`, in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
+sparse fields in `crates/distill_gpu/src/sparse.rs`, and reading a sparse field back into
+a `SparseField` in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
 in `crates/distill_core/src/`; exports in `src/output.rs`.
 
 ### Pipelines and scripts

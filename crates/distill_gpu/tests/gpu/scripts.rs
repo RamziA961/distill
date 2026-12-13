@@ -1,10 +1,7 @@
 //! Scripts run on the GPU, from an exact sphere field, checked against what they compute.
 
 use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
-use distill_gpu::{
-    BrickTally, Densifier, Script, ScriptStep, SparseSdf, StepRunner, read_sdf, read_sparse,
-    sdf_texture_descriptor,
-};
+use distill_gpu::{BrickTally, Script, ScriptStep, SparseSdf, StepRunner, read_sparse};
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
 use super::{gpu, voxels};
@@ -22,7 +19,8 @@ fn sphere(p: Vec3) -> f32 {
 }
 
 /// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
-/// reading the field the last one wrote, and reads the result back written out dense.
+/// reading the field the last one wrote, and reads the result back, as its value at
+/// every voxel.
 fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
@@ -45,18 +43,10 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
         runner.run(&device, &mut encoder, &step, &fields[last], &fields[output]);
         last = output;
     }
-    let texture = device.create_texture(&sdf_texture_descriptor(grid));
-    let view = texture.create_view(&Default::default());
-    Densifier::new(&device).unwrap().record(
-        &device,
-        &mut encoder,
-        &fields[last],
-        &view,
-        0..u32::MAX,
-        None,
-    );
     queue.submit([encoder.finish()]);
-    read_sdf(&device, &queue, &texture, grid).unwrap()
+    let read = read_sparse(&device, &queue, &fields[last]).unwrap();
+    let field = Field::sparse(&read);
+    voxels(grid).map(|v| field.at(v)).collect()
 }
 
 /// Checks every voxel against `expected`, skipping those it returns `None` for. Within the
@@ -95,12 +85,14 @@ fn assert_field(
 
 /// Steps that pass their input through keep it exactly, however many there are: a value
 /// that comes back from model units a hair under what it was is still rounded back to it,
-/// not lowered a half-float step each time, as a GPU that truncates would.
+/// not lowered a half-float step each time, as a GPU that truncates would. Compared with
+/// one such step rather than the input: the input's corners hold exact distances, and a
+/// step reads a corner in a brick as the brick holds it, a half float.
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
-    let input = run(&grid, &[]);
     let identity = ("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[][..]);
+    let input = run(&grid, &[identity]);
     let values = run(&grid, &[identity; 8]);
     for (i, (value, input)) in values.iter().zip(&input).enumerate() {
         assert_eq!(

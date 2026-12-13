@@ -3,10 +3,7 @@
 use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
-use distill_gpu::{
-    PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sdf, read_sparse,
-    sdf_texture_descriptor,
-};
+use distill_gpu::{PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sparse};
 use glam::{Quat, Vec3};
 
 use super::{adapter, device, gpu, voxels};
@@ -18,7 +15,7 @@ fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGri
     voxelize_counting(device, queue, bvh, grid).0
 }
 
-/// The voxelized field, and how many bricks it took.
+/// The voxelized field, as its value at every voxel, and how many bricks it took.
 fn voxelize_counting(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -26,12 +23,12 @@ fn voxelize_counting(
     grid: &SdfGrid,
 ) -> (Vec<f32>, u32) {
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
-    let texture = device.create_texture(&sdf_texture_descriptor(grid));
-    let view = texture.create_view(&Default::default());
-    let (_, bricks) = voxelizer
-        .voxelize(device, queue, bvh, grid, &view)
+    let (field, bricks) = voxelizer
+        .voxelize(device, queue, bvh, grid)
         .unwrap_or_else(|e| panic!("{e}"));
-    (read_sdf(device, queue, &texture, grid).unwrap(), bricks)
+    let read = read_sparse(device, queue, &field).unwrap();
+    let field = Field::sparse(&read);
+    (voxels(grid).map(|v| field.at(v)).collect(), bricks)
 }
 
 /// Checks `value`, voxelized, against `expected`, the exact signed distance: the same within
@@ -150,9 +147,8 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
-/// The coarse grid's layers, the bricks and the dense field's layers each recorded a part
-/// at a time, the bricks and the dense layers each in its own submission, give exactly
-/// what one pass over each does.
+/// The coarse grid's layers and the bricks each recorded a part at a time, the bricks each
+/// in its own submission, give exactly what one pass over each does.
 #[test]
 fn parts_fill_the_grid_as_one_pass_each_does() {
     let (device, queue) = gpu();
@@ -162,8 +158,6 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     let whole = voxelize(&device, &queue, &bvh, &grid);
 
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
-    let view = texture.create_view(&Default::default());
     let mut voxelization = voxelizer.prepare(&device, &bvh, &grid);
     let mut encoder = device.create_command_encoder(&Default::default());
     let (corner_layers, _) = voxelization.coarse_layers();
@@ -194,17 +188,9 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
         queue.submit([encoder.finish()]);
         first += size;
     }
-    // The field's layers written out in parts too.
-    let field = voxelization.into_field();
-    for layer in 0..grid.resolution.z.div_ceil(5) {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let layers = layer * 5..layer * 5 + 5;
-        voxelizer
-            .densifier()
-            .record(&device, &mut encoder, &field, &view, layers, None);
-        queue.submit([encoder.finish()]);
-    }
-    let slabs = read_sdf(&device, &queue, &texture, &grid).unwrap();
+    let read = read_sparse(&device, &queue, &voxelization.into_field()).unwrap();
+    let field = Field::sparse(&read);
+    let slabs: Vec<f32> = voxels(&grid).map(|v| field.at(v)).collect();
     assert!(whole == slabs, "the slabs differ from one pass");
 }
 
@@ -411,10 +397,8 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
         let bvh = Bvh::build(&triangles, 4).unwrap();
         let grid = SdfGrid::fit(&bvh.bounds(), resolution, 16).unwrap();
         let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-        let texture = device.create_texture(&sdf_texture_descriptor(&grid));
-        let view = texture.create_view(&Default::default());
         let (field, _) = voxelizer
-            .voxelize(&device, &queue, &bvh, &grid, &view)
+            .voxelize(&device, &queue, &bvh, &grid)
             .unwrap_or_else(|e| panic!("{e}"));
         let check = distill_gpu::SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -426,31 +410,19 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
     }
 }
 
-/// A voxelized field read back sparse answers as the dense texture written from it: the
-/// same at every voxel, up to the half float the dense texture rounds far values to.
+/// A voxelized field read back holds as many bricks as the voxelizer counted, in only
+/// some of its cells.
 #[test]
-fn a_field_read_back_sparse_matches_its_dense_texture() {
+fn a_field_read_back_holds_the_bricks_counted() {
     let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.5, tilt), 4).unwrap();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 45, 4).unwrap();
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let texture = device.create_texture(&sdf_texture_descriptor(&grid));
-    let view = texture.create_view(&Default::default());
     let (field, bricks) = voxelizer
-        .voxelize(&device, &queue, &bvh, &grid, &view)
+        .voxelize(&device, &queue, &bvh, &grid)
         .unwrap_or_else(|e| panic!("{e}"));
-    let dense = read_sdf(&device, &queue, &texture, &grid).unwrap();
     let sparse = read_sparse(&device, &queue, &field).unwrap();
     assert_eq!(sparse.brick_count(), bricks as usize);
     assert!(bricks > 0 && (bricks as usize) < sparse.cell_count());
-    let read = Field::sparse(&sparse);
-    for index in voxels(&grid) {
-        let value = dense[grid.linear_index(index)];
-        let sampled = read.sample(grid.voxel_center(index));
-        assert!(
-            (sampled - value).abs() <= HALF_FLOAT * value.abs() + 1e-5 * grid.voxel_size,
-            "voxel {index}: sparse {sampled}, dense {value}"
-        );
-    }
 }

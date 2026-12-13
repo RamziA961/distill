@@ -7,7 +7,7 @@ use distill_core::{Bvh, SdfGrid};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    Densifier, PassTimer, ReadbackError,
+    PassTimer, ReadbackError,
     readback::WordProbe,
     shaders::{self, ShaderError},
     sparse::{self, BrickCount, SparseSdf, TooManyBricks},
@@ -102,27 +102,6 @@ impl From<&SdfGrid> for GpuSdfGrid {
     }
 }
 
-/// A texture the voxelizer can write and shaders can sample, holding one texel per voxel
-/// of `grid`.
-pub fn sdf_texture_descriptor(grid: &SdfGrid) -> wgpu::TextureDescriptor<'static> {
-    wgpu::TextureDescriptor {
-        label: Some("distill sdf"),
-        size: wgpu::Extent3d {
-            width: grid.resolution.x,
-            height: grid.resolution.y,
-            depth_or_array_layers: grid.resolution.z,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D3,
-        format: SDF_FORMAT,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    }
-}
-
 /// Must match the `@workgroup_size` of `voxelize.wesl`'s passes over cells and corners.
 const WORKGROUP_SIZE: u32 = 4;
 
@@ -141,7 +120,6 @@ pub struct Voxelizer {
     brick_cells_layout: wgpu::BindGroupLayout,
     part_layout: wgpu::BindGroupLayout,
     bricks_layout: wgpu::BindGroupLayout,
-    densifier: Densifier,
 }
 
 /// A mesh made ready to voxelize into a field of its own, in parts that can be spread over
@@ -299,13 +277,11 @@ impl Voxelizer {
             brick_cells_layout,
             part_layout,
             bricks_layout,
-            densifier: Densifier::new(device)?,
         })
     }
 
-    /// Voxelizes `bvh`'s mesh on `grid` and writes it out dense into `target`, which must
-    /// view a texture made from [`sdf_texture_descriptor`] for `grid`, waiting for the GPU
-    /// to count the bricks between the passes. For tests and tools that block; see
+    /// Voxelizes `bvh`'s mesh on `grid`, waiting for the GPU to count the bricks between
+    /// the passes. For tests and tools that block; see
     /// [`Self::prepare`] to spread the work over frames. Returns the field and how many
     /// bricks it took.
     pub fn voxelize(
@@ -314,7 +290,6 @@ impl Voxelizer {
         queue: &wgpu::Queue,
         bvh: &Bvh,
         grid: &SdfGrid,
-        target: &wgpu::TextureView,
     ) -> Result<(SparseSdf, u32), VoxelizeError> {
         let mut voxelization = self.prepare(device, bvh, grid);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -326,16 +301,8 @@ impl Voxelizer {
         self.give_pool(device, &mut voxelization, count)?;
         let mut encoder = device.create_command_encoder(&Default::default());
         self.record_bricks(device, &mut encoder, &voxelization, 0..count, None);
-        let field = voxelization.into_field();
-        self.densifier
-            .record(device, &mut encoder, &field, target, 0..u32::MAX, None);
         queue.submit([encoder.finish()]);
-        Ok((field, count))
-    }
-
-    /// What writes the fields it makes out dense.
-    pub fn densifier(&self) -> &Densifier {
-        &self.densifier
+        Ok((voxelization.into_field(), count))
     }
 
     /// Uploads `bvh`'s mesh to voxelize on `grid`.

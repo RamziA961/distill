@@ -2,17 +2,15 @@
 //! bricks of fine voxels in the cells near the surface. See `sparse.wesl`, and
 //! `distill_core::SparseField`, which reads the same field on the CPU.
 
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
-use bytemuck::{Pod, Zeroable};
 use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
 use wgpu::util::DeviceExt;
 
 use crate::{
-    PassTimer, ReadbackError,
+    ReadbackError,
     readback::WordProbe,
-    shaders::{self, ShaderError},
     voxelize::{GpuSdfGrid, SDF_FORMAT},
 };
 
@@ -22,9 +20,6 @@ pub const BRICK_SIDE: u32 = BRICK + 1;
 
 /// Values each brick holds.
 pub const BRICK_VOXELS: u32 = BRICK_SIDE * BRICK_SIDE * BRICK_SIDE;
-
-/// Must match the `@workgroup_size` of `densify.wesl`.
-const WORKGROUP_SIZE: u32 = 4;
 
 /// Cells along each axis of `grid`.
 pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
@@ -475,145 +470,13 @@ impl Pool {
     }
 }
 
-/// `Layers` in `densify.wesl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuLayers {
-    first: u32,
-    end: u32,
-}
-
-/// Writes a [`SparseSdf`] out as a dense texture, for what still reads one.
-pub struct Densifier {
-    pipeline: wgpu::ComputePipeline,
-    read_layout: wgpu::BindGroupLayout,
-    write_layout: wgpu::BindGroupLayout,
-}
-
-impl Densifier {
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
-        let module = shaders::compile(shaders::DENSIFY)?;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("distill densify"),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-        });
-        let read_layout = SparseSdf::read_layout(device);
-        let write_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill densify"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: SDF_FORMAT,
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("distill densify"),
-            bind_group_layouts: &[Some(&read_layout), Some(&write_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("distill densify"),
-            layout: Some(&layout),
-            module: &shader,
-            entry_point: Some("densify"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        Ok(Self {
-            pipeline,
-            read_layout,
-            write_layout,
-        })
-    }
-
-    /// Records a pass writing `layers` of `field`, along z, into `target`, which must view
-    /// a texture made from [`crate::sdf_texture_descriptor`] for its grid; timed by `timer`
-    /// if given.
-    pub fn record(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        field: &SparseSdf,
-        target: &wgpu::TextureView,
-        layers: Range<u32>,
-        timer: Option<&PassTimer>,
-    ) {
-        let n = field.grid.resolution;
-        let layers = layers.start..layers.end.min(n.z);
-        if layers.is_empty() {
-            return;
-        }
-        let read = field.read_group(device, &self.read_layout);
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill densify layers"),
-            contents: bytemuck::bytes_of(&GpuLayers {
-                first: layers.start,
-                end: layers.end,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let write = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill densify"),
-            layout: &self.write_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(target),
-                },
-            ],
-        });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill densify"),
-            timestamp_writes: timer.map(PassTimer::writes),
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &read, &[]);
-        pass.set_bind_group(1, &write, &[]);
-        pass.dispatch_workgroups(
-            n.x.div_ceil(WORKGROUP_SIZE),
-            n.y.div_ceil(WORKGROUP_SIZE),
-            (layers.len() as u32).div_ceil(WORKGROUP_SIZE),
-        );
-        drop(pass);
-        if let Some(timer) = timer {
-            timer.resolve(encoder);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::tests::binding_size;
+    use crate::shaders::{self, tests::binding_size};
 
     #[test]
-    fn densify_validates_and_matches_uploaded_layouts() {
-        let module = shaders::compile(shaders::DENSIFY).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            binding_size(&module, "layers") as usize,
-            size_of::<GpuLayers>()
-        );
+    fn the_field_bindings_match_uploaded_layouts() {
         // Imported, the field's bindings are renamed: check them in their own module.
         let sparse = shaders::LIBRARY
             .into_iter()

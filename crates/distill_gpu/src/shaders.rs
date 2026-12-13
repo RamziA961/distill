@@ -61,7 +61,6 @@ pub const LIBRARY: [ShaderFile; 9] = [
 ];
 
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
-pub(crate) const DENSIFY: ShaderFile = shader_file!("densify");
 pub(crate) const STEP: ShaderFile = shader_file!("step");
 pub(crate) const FACES: ShaderFile = shader_file!("faces");
 pub(crate) const STEEPNESS: ShaderFile = shader_file!("steepness");
@@ -174,10 +173,7 @@ fn compile_module(
     extra: Option<(ModulePath, &str)>,
 ) -> Result<naga::Module, ShaderError> {
     let mut resolver = VirtualResolver::new();
-    for file in LIBRARY
-        .iter()
-        .chain([&VOXELIZE, &DENSIFY, &STEP, &FACES, &STEEPNESS])
-    {
+    for file in LIBRARY.iter().chain([&VOXELIZE, &STEP, &FACES, &STEEPNESS]) {
         resolver.add_module(file.module_path(), file.source.into());
     }
     if let Some((path, source)) = extra {
