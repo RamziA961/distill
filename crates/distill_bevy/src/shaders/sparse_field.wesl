@@ -22,3 +22,8 @@ var field_pool: texture_3d<f32>;
 // Samples the pool linearly, within one brick at a time.
 @group(constants::MATERIAL_BIND_GROUP) @binding(101)
 var field_sampler: sampler;
+
+// The field's counter: the bricks given out, its flags, and two words the preview does not
+// read. See distill_gpu's `FieldFlags`.
+@group(constants::MATERIAL_BIND_GROUP) @binding(111)
+var<storage, read> field_counter: array<u32, 4>;

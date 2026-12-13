@@ -10,9 +10,13 @@
 //! again only when its grid changes, as the room its steps need does.
 //!
 //! Fields are sparse, held in the render world's [`crate::SparseFields`] and named in the
-//! main world by a [`crate::FieldHandle`] each. Each step's output has a pool of bricks the main world sizes, at first from the voxelized mesh's: a run whose
-//! steps need more is run again with room for them, once their counts come back, and a
-//! mesh whose steps need more than the brick budget is voxelized coarser. After each run, a
+//! main world by a [`crate::FieldHandle`] each. Each step's output has a pool of bricks
+//! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
+//! run again with room for them, once their counts come back, and a mesh whose steps need
+//! more than the brick budget is voxelized coarser. A run whose steps read the field before
+//! where it holds no brick, or whose surface reached past its bricks, is run again with
+//! bricks there, the voxelized mesh extended where the first step read it, until every
+//! field is exact or a few rounds have passed. After each run, a
 //! check of the result's faces says whether the result reaches the grid's edge.
 
 use std::{
@@ -38,7 +42,7 @@ use super::{Pipeline, SdfPipeline};
 use crate::{
     Coarsened, GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts,
     VoxelResolution, VoxelizationSystems, VoxelizedSdf,
-    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
+    render_jobs::{Encoder, JobsDone, RecordJobs, RenderJob, add_render_jobs},
     sdf::{
         Demands, FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields,
         StepRecipe,
@@ -59,7 +63,15 @@ pub enum StepError {
     NoVersionCompiles,
     #[error(transparent)]
     Script(#[from] ScriptError),
+    /// What runs steps could not be built on this GPU; the error is in the log.
+    #[error("no step can run on this GPU; see the log")]
+    Unavailable,
 }
+
+/// In the main world when what runs steps could not be built on the GPU: no step runs, and
+/// each pipeline's result is its voxelized mesh.
+#[derive(Resource)]
+struct StepsUnavailable;
 
 /// How an entity's pipeline went.
 #[derive(Component, Debug, Default)]
@@ -421,7 +433,8 @@ impl RenderJob for Run {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
-        let steps = steps.as_ref()?.0.clone();
+        // Without it, `queue_runs` plans no pass.
+        let steps = steps.as_ref().map(|steps| steps.0.clone());
         // Not before the voxelizer has given the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
@@ -431,6 +444,7 @@ impl RenderJob for Run {
         let mut tally = BrickTally::new(device.wgpu_device(), job.passes.len() as u32);
         let mut input_demand = job.demand.source.clone();
         for pass in &job.passes {
+            let steps = steps.as_ref()?;
             let input = fields.get(pass.input)?.clone();
             // Exactly as large as the run says, so a step computed again gives the bricks it
             // did here.
@@ -511,6 +525,7 @@ impl Plugin for RunPlugin {
         app.add_systems(
             Update,
             (
+                forget_old_grid,
                 add_sdf,
                 queue_runs,
                 receive_runs,
@@ -532,18 +547,22 @@ impl Plugin for RunPlugin {
         let device = render_app.world().resource::<RenderDevice>().clone();
         render_app.init_resource::<SparseFields>().add_systems(
             Render,
+            // Before any job takes the fields it reads, or adds those it writes.
             forget_fields
                 .after(RenderSystems::PrepareAssets)
+                .before(RecordJobs)
                 .before(RenderSystems::Render),
         );
-        match GpuSteps::new(&device) {
+        let steps_unavailable = match GpuSteps::new(&device) {
             Ok(steps) => {
                 render_app.insert_resource(SharedSteps(Arc::new(steps)));
+                false
             }
             Err(error) => {
                 error!("Cannot build what runs steps; no pipeline will run: {error}");
+                true
             }
-        }
+        };
         match FaceCheck::new(device.wgpu_device()) {
             Ok(check) => {
                 render_app.insert_resource(GpuFaceCheck(check));
@@ -562,6 +581,9 @@ impl Plugin for RunPlugin {
                      every field as a distance: {error}"
                 );
             }
+        }
+        if steps_unavailable {
+            app.insert_resource(StepsUnavailable);
         }
     }
 }
@@ -688,6 +710,34 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
     }
 }
 
+/// Lets go of the fields of an entity whose mesh is to be voxelized again, on a grid grown
+/// for its steps' room or coarsened or restored for their bricks, but for the one its
+/// preview draws until the new grid's first run is back: the voxelized mesh's, the steps'
+/// outputs, and those kept to compute them again. So while it is voxelized again the GPU
+/// holds the new grid's fields and that one, not every field of both.
+fn forget_old_grid(
+    mut commands: Commands,
+    mut removed: RemovedComponents<VoxelizedSdf>,
+    mut query: Query<(&mut SdfData, &mut StepOutputs)>,
+) {
+    for entity in removed.read() {
+        let Ok((mut sdf, mut outputs)) = query.get_mut(entity) else {
+            continue;
+        };
+        let preview = sdf.preview.id();
+        sdf.fields.retain(|id, _| *id == preview);
+        sdf.replay = None;
+        sdf.kept.clear();
+        // Its handles name the old grid's fields, which the render world then forgets.
+        *outputs = StepOutputs {
+            generation: outputs.generation,
+            ..default()
+        };
+        // A run on the old grid not yet back is not wanted.
+        commands.entity(entity).remove::<PendingRun>();
+    }
+}
+
 /// What `queue_runs` reads and writes of each entity.
 type RunState<'a> = (
     Entity,
@@ -707,6 +757,7 @@ fn queue_runs(
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
     limit: BrickLimit,
+    unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
     for (entity, voxelized, mut status, mut outputs, pipeline, pending, room) in query.iter_mut() {
@@ -732,12 +783,19 @@ fn queue_runs(
             settle(&mut status, false);
             continue;
         };
-        let Some(Wanted { error, steps }) =
+        let Some(Wanted { error, mut steps }) =
             wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
         else {
             settle(&mut status, false);
             continue;
         };
+        if unavailable.is_some() {
+            for (_, plan) in &mut steps {
+                if matches!(plan, StepPlan::Run { .. }) {
+                    *plan = StepPlan::Pass(Some(StepError::Unavailable));
+                }
+            }
+        }
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
         if outputs.asked.as_ref() != Some(&keys) {
             outputs.asked = Some(keys.clone());

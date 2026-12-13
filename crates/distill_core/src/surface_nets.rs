@@ -29,7 +29,8 @@ const CELL_EDGES: [(usize, usize); 12] = [
 
 /// Meshes the surface where `field` changes sign; negative is inside. Positions are in
 /// the grid's space. Only cells that can hold the surface are visited: of a sparse field,
-/// those in its bricks.
+/// those in its bricks. A sparse field missing a brick where the surface is, which a field
+/// that is not whole can be, meshes with a hole there.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
     let grid = &field.grid;
     let n = grid.resolution;
@@ -88,8 +89,13 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
                 let mut c = a;
                 c[u] = c[u] + du - 1;
                 c[v] = c[v] + dv - 1;
-                cell_vertex[&c]
+                cell_vertex.get(&c).copied()
             });
+            // A cell around it was not visited, as its brick is missing.
+            let [Some(q0), Some(q1), Some(q2), Some(q3)] = around else {
+                continue;
+            };
+            let around = [q0, q1, q2, q3];
             // Counter-clockwise around +axis. The outside lies towards +axis when `a` is
             // inside, so reverse the quad otherwise.
             let [q0, q1, q2, q3] = if inside {
@@ -150,6 +156,41 @@ mod tests {
             assert_eq!(count, 1, "edge {a}->{b} is used {count} times");
             assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}->{b} has no twin");
         }
+    }
+
+    /// A sparse field missing bricks where the surface is meshes with holes there, rather
+    /// than failing.
+    #[test]
+    fn a_field_missing_bricks_meshes_with_holes() {
+        let (center, radius) = (Vec3::ZERO, 1.0);
+        let bounds = Aabb::new(center - radius, center + radius);
+        let grid = SdfGrid::fit(&bounds, 48, 4).unwrap();
+        let values = sample(&grid, |p| (p - center).length() - radius);
+        let whole = SparseField::from_dense(&Field::new(grid, &values).unwrap());
+        // Every other brick taken away.
+        let mut held = 0;
+        let table = whole
+            .table()
+            .iter()
+            .map(|&slot| {
+                if slot == u32::MAX {
+                    return slot;
+                }
+                held += 1;
+                if held % 2 == 0 { u32::MAX } else { slot }
+            })
+            .collect();
+        let holed = SparseField::from_parts(
+            grid,
+            whole.coarse().to_vec(),
+            table,
+            whole.bricks().to_vec(),
+        )
+        .unwrap();
+        let mesh = surface_nets(&Field::sparse(&holed));
+        let all = surface_nets(&Field::sparse(&whole));
+        assert!(!mesh.is_empty());
+        assert!(mesh.triangles.len() < all.triangles.len());
     }
 
     #[test]

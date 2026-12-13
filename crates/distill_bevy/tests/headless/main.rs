@@ -172,21 +172,18 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
 
 /// Copies an entity's field `at` back to the CPU, as its value at every voxel.
 fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
-    try_read_back_at(world, entity, at).expect("the field is whole")
+    try_read_back_at(world, entity, at).expect("the field is computed and whole")
 }
 
 /// Copies an entity's field `at` back to the CPU, as its value at every voxel; `None` while
-/// a run that ran out of bricks, or leaked past them, is still being done again.
+/// its mesh is voxelized again, or a run that ran out of bricks, or leaked past them, is
+/// still being done again.
 fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f32>> {
-    let read = world
-        .get::<SdfData>(entity)
-        .unwrap()
-        .read_back_at(
-            at,
-            world.resource::<RenderDevice>(),
-            world.resource::<RenderQueue>(),
-        )
-        .expect("the SDF is computed");
+    let read = world.get::<SdfData>(entity).unwrap().read_back_at(
+        at,
+        world.resource::<RenderDevice>(),
+        world.resource::<RenderQueue>(),
+    )?;
     let read = match read {
         Err(distill_gpu::ReadbackError::NotWhole) => return None,
         read => read.unwrap(),
@@ -242,7 +239,9 @@ fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
 /// voxel.
 fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
     let grid = world.get::<SdfData>(piped).unwrap().grid;
-    let plain = read_back_at(world, piped, FieldAt::Source);
+    let Some(plain) = try_read_back_at(world, piped, FieldAt::Source) else {
+        return false;
+    };
     let Some(piped) = try_read_back_at(world, piped, FieldAt::Result) else {
         return false;
     };

@@ -104,8 +104,7 @@ var pool: texture_storage_3d<r16float, write>;
 const REACH: u32 = 1u;
 
 // A bound on how much the winding number changes over any straight path of `reach` from
-// `p`, in model units, every point of it at least `clear` from the mesh; or a negative
-// number if none can be given, the path reaching the boundary.
+// `p`, in model units, every point of it at least `clear`, more than 0, from the mesh.
 fn winding_change(p: vec3<f32>, reach: f32, clear: f32) -> f32 {
     var change = 0.0;
     for (var i = 0u; i < arrayLength(&boundary); i++) {
@@ -113,9 +112,6 @@ fn winding_change(p: vec3<f32>, reach: f32, clear: f32) -> f32 {
         // The boundary is part of the mesh, so it is no nearer than `clear` either.
         let away = max(distance(p, piece.center) - piece.radius - reach, clear);
         if (piece.length > 0.0) {
-            if (away <= 0.0) {
-                return -1.0;
-            }
             change += piece.length / (away * away);
         }
     }
@@ -252,7 +248,7 @@ fn one_sided(at: vec3<u32>, value: f32, winding: f32) -> bool {
     }
     let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
     let change = winding_change(p, WINDOW_REACH * grid.voxel_size, clear);
-    return change >= 0.0 && abs(abs(winding) - 0.5) > change + WINDING_MARGIN;
+    return abs(abs(winding) - 0.5) > change + WINDING_MARGIN;
 }
 
 @compute @workgroup_size(4, 4, 4)

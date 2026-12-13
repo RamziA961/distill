@@ -16,6 +16,10 @@
 //! corners of the voxel's cell, all a band's width or more from the surface on one side, so
 //! it has the dense field's sign everywhere and is never nearer the surface than the band.
 //! The solid's surface, its volume, extent and every ray's crossings are the dense field's.
+//! A sparse field made otherwise, as the GPU makes one from its parts
+//! ([`SparseField::from_parts`]), answers so only if its bricks are where these rules put
+//! them: one missing bricks where the surface is, as a step that ran out of them leaves,
+//! has the coarse grid's sign there, and the surface can be lost.
 
 use glam::{IVec3, UVec3};
 

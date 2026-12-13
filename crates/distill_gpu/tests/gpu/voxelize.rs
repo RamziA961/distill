@@ -3,8 +3,8 @@
 use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
-use distill_gpu::{PassTimer, SdfFormatError, Voxelizer, check_sdf_format, read_sparse};
-use glam::{Quat, Vec3};
+use distill_gpu::{PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse};
+use glam::{Quat, UVec3, Vec3};
 
 use super::{adapter, device, gpu, voxels};
 
@@ -425,4 +425,24 @@ fn a_field_read_back_holds_the_bricks_counted() {
     let sparse = read_sparse(&device, &queue, &field).unwrap();
     assert_eq!(sparse.brick_count(), bricks as usize);
     assert!(bricks > 0 && (bricks as usize) < sparse.cell_count());
+}
+
+/// A field is made only for a grid whose coarse grid fits the GPU's largest storage
+/// binding: a fine one does, one past it by a cell along each axis does not.
+#[test]
+fn a_field_fits_only_a_grid_the_gpu_binds() {
+    let (device, _) = gpu();
+    let grid = |side: u32| SdfGrid {
+        min: Vec3::ZERO,
+        voxel_size: 1.0,
+        resolution: UVec3::splat(side),
+    };
+    assert!(SparseSdf::fits(&device, &grid(512)));
+    let limits = device.limits();
+    let most = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    // Corners along each axis whose cube of words just passes the limit.
+    let corners = ((most / 4) as f64).cbrt().ceil() as u32 + 1;
+    assert!(!SparseSdf::fits(&device, &grid((corners - 1) * 8)));
 }

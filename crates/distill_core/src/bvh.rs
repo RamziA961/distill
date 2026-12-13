@@ -456,7 +456,7 @@ fn side(triangles: &[Triangle], side: u32) -> (Vec3, Vec3) {
 /// The edges of `triangles` no other runs back along, as the side each was first met on
 /// (see [`side`]) and how many times it is left unmatched, signed. Edges are matched by
 /// their ends' exact positions, so a crack between faces whose corners differ, however
-/// slightly, counts as boundary.
+/// slightly, counts as boundary; 0 and -0 are the same position.
 fn unmatched_edges(triangles: &[Triangle]) -> Vec<(u32, i32)> {
     type Edge = ([u32; 3], [u32; 3]);
     // Each edge once, by its lesser end: run one way it counts up, the other down.
@@ -465,8 +465,8 @@ fn unmatched_edges(triangles: &[Triangle]) -> Vec<(u32, i32)> {
     for number in 0..triangles.len() as u32 * 3 {
         let (a, b) = side(triangles, number);
         let (a, b) = (
-            a.to_array().map(f32::to_bits),
-            b.to_array().map(f32::to_bits),
+            a.to_array().map(|x| (x + 0.0).to_bits()),
+            b.to_array().map(|x| (x + 0.0).to_bits()),
         );
         let (edge, way) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
         net.entry(edge).or_insert((number, 0)).1 += way;

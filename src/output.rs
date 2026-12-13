@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::SdfData;
+use distill_bevy::{ReadbackError, SdfData};
 use distill_core::SparseField;
 
 use crate::{command::CommandError, object::OpenObject};
@@ -74,6 +74,9 @@ fn read_back(
     for (entity, sdf) in sdfs.iter() {
         match sdf.read_back(device, queue) {
             None => problems.push(format!("{entity} is not computed yet.")),
+            Some(Err(ReadbackError::NotWhole)) => problems.push(format!(
+                "{entity}'s steps are still being run again; try once they settle."
+            )),
             Some(Err(error)) => problems.push(format!("Cannot read the SDF of {entity}: {error}")),
             Some(Ok(field)) => read.push((entity, field)),
         }

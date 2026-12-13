@@ -18,7 +18,7 @@ something specific here, and change it when its meaning does.
   it more, and the preview then takes shorter steps.
 - **Voxel**: one cell of the grid, holding the field's value at its centre. Detail finer
   than about two voxels is lost.
-- **Resolution**: the side of a cube with as many voxels as the grid, 256 by default; the
+- **Resolution**: the side of a cube with as many voxels as the grid, 512 by default; the
   grid spends them on the box around the mesh, so a long or flat mesh gets smaller voxels
   than a round one of the same length.
 - **Model units**: the mesh's own units, in which the grid, scripts, measurements and

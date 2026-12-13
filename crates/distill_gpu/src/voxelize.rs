@@ -323,9 +323,9 @@ impl Voxelizer {
     }
 
     /// Voxelizes `bvh`'s mesh on `grid`, waiting for the GPU to count the bricks between
-    /// the passes. For tests and tools that block; see
-    /// [`Self::prepare`] to spread the work over frames. Returns the field and how many
-    /// bricks it took.
+    /// the passes. For tests and tools that block; see [`Self::prepare`] to spread the work
+    /// over frames. Returns the field and how many bricks it took, as many as the mesh
+    /// needs: no budget limits them here, only the GPU's largest pool, past which it fails.
     pub fn voxelize(
         &self,
         device: &wgpu::Device,

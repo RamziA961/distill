@@ -20,7 +20,7 @@ use super::{
 use distill_bevy::{
     BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
     RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
-    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelizeTargetMarker,
+    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -72,6 +72,8 @@ struct Setup {
     /// The point the camera looks at, in the shape's own space; the camera is
     /// `camera_offset` from it.
     target: Vec3,
+    /// The resolution the shape is voxelized at, if not the tests' own.
+    resolution: Option<u32>,
 }
 
 /// What is voxelized and drawn.
@@ -95,6 +97,7 @@ impl Default for Setup {
             script: None,
             shape: Shape::Sphere,
             target: Vec3::ZERO,
+            resolution: None,
         }
     }
 }
@@ -177,6 +180,8 @@ struct Rendered {
     view: View,
     /// Voxel size in the sphere's space.
     voxel: f32,
+    /// Voxels along each axis of the grid.
+    resolution: UVec3,
     raymarched: Image,
     reference: Image,
 }
@@ -187,6 +192,9 @@ fn render(setup: &Setup) -> Rendered {
     app.insert_resource(ClearColor(CLEAR))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(setup.view);
+    if let Some(resolution) = setup.resolution {
+        app.insert_resource(VoxelResolution(resolution));
+    }
     let sphere = match setup.shape {
         Shape::Sphere => spawn_sphere(&mut app, Vec3::ZERO, RADIUS),
         Shape::Torus => spawn_mesh(&mut app, torus()),
@@ -322,6 +330,7 @@ fn render(setup: &Setup) -> Rendered {
     Rendered {
         view,
         voxel: grid.voxel_size,
+        resolution: grid.resolution,
         raymarched,
         reference,
     }
@@ -881,6 +890,17 @@ fn shades_a_thin_tube_like_the_mesh() {
 /// steepness gives bricks, cross the empty cells about it in about a sample a cell.
 #[test]
 fn rays_cross_cells_without_bricks_in_one_step() {
+    rays_cross_cells_in_one_step_at(None);
+}
+
+/// As [`rays_cross_cells_without_bricks_in_one_step`], on a grid of a cell's voxels and one
+/// more, whose last cell is a single layer the cell before it reads.
+#[test]
+fn rays_cross_the_last_cells_of_a_grid_of_8k_plus_1_voxels_in_one_step() {
+    rays_cross_cells_in_one_step_at(Some(129));
+}
+
+fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
     let steep_near_the_surface = Some(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {
              return select(d, 8.0 * d, abs(d) < 0.05);
@@ -888,13 +908,18 @@ fn rays_cross_cells_without_bricks_in_one_step() {
     );
     assert_drawn_like_the_mesh(&Setup {
         script: steep_near_the_surface,
+        resolution,
         ..default()
     });
     let rendered = render(&Setup {
         view: PreviewView::StepCount,
         script: steep_near_the_surface,
+        resolution,
         ..default()
     });
+    if let Some(resolution) = resolution {
+        assert_eq!(rendered.resolution, UVec3::splat(resolution));
+    }
     let view = &rendered.view;
     let voxel = rendered.voxel;
     let samples = |(x, y): (u32, u32)| {

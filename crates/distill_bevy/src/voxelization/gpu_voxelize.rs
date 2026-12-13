@@ -3,9 +3,11 @@
 //! count of its bricks.
 //!
 //! The mesh is sampled sparsely: at every cell's corners, then finely only in the cells
-//! near its surface, its bricks, which the GPU counts first. A heavy mesh on a fine grid can still take the GPU
-//! seconds, longer than drivers let one job run before they reset the GPU, so each part is
-//! recorded a slab a frame, each sized from how long the one before took.
+//! near its surface, its bricks, which the GPU counts first. A heavy mesh on a fine grid
+//! can still take the GPU seconds, longer than drivers let one job run before they reset
+//! the GPU, so each part is recorded a slab a frame, each sized from how long the one
+//! before took. A voxelized field is extended, with bricks for the cells its pipeline's
+//! first step read without one, into a field of its own that replaces it once made.
 
 use std::{
     collections::VecDeque,
@@ -554,6 +556,7 @@ fn queue_voxelization(
     unavailable: Option<Res<VoxelizerUnavailable>>,
     resolution: Res<VoxelResolution>,
     budget: Res<BrickBudget>,
+    device: Option<Res<RenderDevice>>,
 ) {
     for (entity, BvhData(bvh), room, coarsened) in meshes.iter() {
         let resolution = Coarsened::resolution(coarsened, *resolution);
@@ -570,7 +573,28 @@ fn queue_voxelization(
             continue;
         }
 
-        let grid = match SdfGrid::fit(&room.around(&bvh.bounds()), resolution, EDGE_MARGIN) {
+        let bounds = room.around(&bvh.bounds());
+        let mut fitted = SdfGrid::fit(&bounds, resolution, EDGE_MARGIN);
+        // Finer than the GPU's buffers hold the field at: as fine as they do.
+        let fits = |grid: &SdfGrid| {
+            device
+                .as_ref()
+                .is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
+        };
+        let mut most = resolution;
+        while let Ok(grid) = &fitted
+            && !fits(grid)
+        {
+            most = most * 15 / 16;
+            fitted = SdfGrid::fit(&bounds, most, EDGE_MARGIN);
+        }
+        if most < resolution {
+            warn!(
+                "Entity {entity:?}'s field is too fine at resolution {resolution} for this \
+                 GPU's buffers; voxelizing it at {most}."
+            );
+        }
+        let grid = match fitted {
             Ok(grid) => grid,
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");

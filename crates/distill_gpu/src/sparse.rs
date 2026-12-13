@@ -26,6 +26,13 @@ pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
+/// Bytes of the largest buffer a field for `grid` keeps, or a demand on it: its coarse
+/// grid, a value at each cell's corners, or the demand's mark for each cell.
+fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
+    let cells = cells(grid).as_u64vec3();
+    ((cells + 1).element_product() * 4).max(DEMAND_HEADER_BYTES + cells.element_product() * 4)
+}
+
 /// How many bricks a field's cells asked for, on its way back from the GPU: more than a
 /// pool's capacity if it ran out.
 #[derive(Clone)]
@@ -308,6 +315,12 @@ impl SparseSdf {
         grid: &SdfGrid,
         capacity: u32,
     ) -> Result<Self, TooManyBricks> {
+        assert!(
+            Self::fits(device, grid),
+            "a field for a grid of {} voxels takes buffers larger than the GPU binds; \
+             see SparseSdf::fits",
+            grid.resolution
+        );
         let cells = cells(grid);
         // Copied to read back, or written from the CPU.
         let storage = wgpu::BufferUsages::STORAGE
@@ -454,6 +467,17 @@ impl SparseSdf {
         BrickCount(Arc::new(WordProbe::new(readback)))
     }
 
+    /// Whether a field for `grid` fits `device`: whether the largest buffer it, or a
+    /// step's demand on it, keeps, its coarse grid, fits the GPU's largest storage binding.
+    /// A field is made only for a grid that fits.
+    pub fn fits(device: &wgpu::Device, grid: &SdfGrid) -> bool {
+        let limits = device.limits();
+        let most = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        largest_buffer_bytes(grid) <= most
+    }
+
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does.
     pub fn most_bricks(device: &wgpu::Device) -> u32 {
         let most = device.limits().max_texture_dimension_3d / BRICK_SIDE;
@@ -485,7 +509,9 @@ impl SparseSdf {
         &self.brick_cells
     }
 
-    pub(crate) fn counter(&self) -> &wgpu::Buffer {
+    /// Its counter, `COUNTER_BYTES` long: the bricks given out, and the flags of what the
+    /// step that wrote it found, as [`FieldFlags`].
+    pub fn counter(&self) -> &wgpu::Buffer {
         &self.counter
     }
 

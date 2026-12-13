@@ -13,11 +13,13 @@ use bevy::render::render_resource::{
 use distill_gpu::SparseSdf;
 
 /// The bindings `shaders/sparse_field.wesl` gives the field, besides the grid, which the
-/// material binds as a value: the pool, its sampler, the coarse grid and the table.
+/// material binds as a value: the pool, its sampler, the coarse grid, the table and the
+/// counter, whose flags say whether the field is whole.
 const POOL: u32 = 100;
 const SAMPLER: u32 = 101;
 const COARSE: u32 = 109;
 const TABLE: u32 = 110;
+const COUNTER: u32 = 111;
 
 /// The field a material draws, or none until a run has made one. Two are the same if they
 /// are the same field on the GPU.
@@ -36,7 +38,7 @@ impl PartialEq for FieldBinding {
 
 impl FieldBinding {
     /// The layout's entries for the field, seen by fragment shaders.
-    pub(crate) fn layout_entries() -> [BindGroupLayoutEntry; 4] {
+    pub(crate) fn layout_entries() -> [BindGroupLayoutEntry; 5] {
         let entry = |binding, ty| BindGroupLayoutEntry {
             binding,
             visibility: ShaderStages::FRAGMENT,
@@ -65,11 +67,12 @@ impl FieldBinding {
             entry(SAMPLER, BindingType::Sampler(SamplerBindingType::Filtering)),
             storage(COARSE),
             storage(TABLE),
+            storage(COUNTER),
         ]
     }
 
     /// The field's resources, by binding, or `None` before there is a field.
-    pub(crate) fn resources(&self) -> Option<[(u32, UnpreparedBindingResource); 4]> {
+    pub(crate) fn resources(&self) -> Option<[(u32, UnpreparedBindingResource); 5]> {
         let field = self.0.as_ref()?;
         Some([
             (
@@ -93,6 +96,10 @@ impl FieldBinding {
             (
                 TABLE,
                 UnpreparedBindingResource::Buffer(field.table().clone().into()),
+            ),
+            (
+                COUNTER,
+                UnpreparedBindingResource::Buffer(field.counter().clone().into()),
             ),
         ])
     }

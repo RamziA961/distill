@@ -113,7 +113,10 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   any axis, leaving the room the steps need and 4 voxels more on every side. A mesh whose
   bricks (see below) would pass the `BrickBudget` resource, 256 MiB by default, or what
   the GPU's 3D textures hold, is voxelized again at a resolution scaled to fit, as bricks
-  go with the square of it, and keeps a `Coarsened` component saying so.
+  go with the square of it, and keeps a `Coarsened` component saying so. A grid is never
+  finer than the GPU's largest storage binding holds its coarse grid at
+  (`SparseSdf::fits`). While a mesh is voxelized again, its entity keeps only the field
+  its preview draws of the old grid's.
 - **Room**: a script says how far it can move the surface outward with
   `override reach: f32`, worked out on the CPU from its other parameters
   (`Script::reach`). The room on every side is the enabled steps' reach added up, less
@@ -186,7 +189,10 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   cells after them, so a sample reads one brick. A sparse field gives the dense field's
   values wherever a brick holds them, and elsewhere its cell's corners interpolated, so its
   surface, volume, extent and ray crossings are the dense field's. The CPU builds one from
-  a dense field read back; the voxelizer builds one on the GPU, choosing bricks by bounds.
+  a dense field; the voxelizer and the steps build one on the GPU, choosing bricks by
+  bounds, which reading back copies a layer of bricks at a time. Surface nets mesh a field
+  missing bricks with holes there; reading back refuses a field that is not whole (see
+  below), so export, slices and measuring report it rather than read it.
 
 Work done for an entity in the render world goes through `render_jobs`: a kind of work
 implements `RenderJob`, saying which component asks for it, what tells a request from one
@@ -239,19 +245,32 @@ flowchart LR
   runs as one that returns its input, and its error is on the entity's `PipelineStatus`.
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields`,
   each named in the main world by a `FieldHandle`; the render world forgets a field once
-  every handle to it is dropped, as a new grid or another step previewed leaves it. `distill_gpu`'s `StepRunner` runs a step in three
-  passes in one encoder: the script at every cell's corners; `choose`, which gives a brick
-  to each cell whose input had one, whose corners lie on both sides of the surface, or
-  which no corner proves far from it, at the steepness its corners show along its edges
-  and at least a distance's; and the script in those bricks, dispatched indirectly from
-  the count. Bricks thus depend only on the step and its input. No field is written out
-  dense: the preview, the checks and reading back all read them sparse. Each step's pool
-  holds at
-  first twice the voxelized mesh's bricks, within the budget and the GPU. The run's
-  `BrickTally` copies each step's count as it runs, as a later step may write the same
-  field, and reads back the most; a run that ran out runs again with room for a quarter
-  more. A cell past its pool keeps no brick, so such a run shows its corners interpolated
-  until the next one. The run's source and capacity are kept as a `Replay`, so a step's
+  every handle to it is dropped, as a new grid or another step previewed leaves it.
+  `distill_gpu`'s `StepRunner` runs a step in passes in one encoder: the script at every
+  cell's corners; `choose`, which gives a brick to each cell whose input had one, which
+  the step after read in the last run or the one before, whose corners lie on both sides
+  of the surface, or which no corner proves far from it, at the steepness its corners show
+  (each corner's gradient from its three edges) and at least a distance's; the script in
+  those bricks, dispatched indirectly from the count; then a check of the faces each brick
+  shares with a cell without one, which gives that cell a brick where the surface reaches
+  it, in up to two more rounds. No field is written out dense: the preview, the checks
+  and reading back all read them sparse. Each step's pool holds at first twice the
+  voxelized mesh's bricks, within the budget and the GPU.
+- **Demand and flags**: a step reads its input wherever it likes; where the input has no
+  brick, the value is its cell's corners interpolated, which can be off by a few voxels.
+  Each step marks the cells of its input it reads in a `Demand`, one per step and one on
+  the voxelized mesh, each mark the run's generation. Each field's counter holds its
+  bricks and `FieldFlags`: overflowed, read without a brick, leaked past its bricks, and
+  whether it is whole (every brick it needs) and exact (whole, and read only from bricks),
+  both passed on to the steps after. The run's `BrickTally` copies each step's count and
+  flags as it runs. `read_counts` then runs it again with room for a quarter more when it
+  ran out; runs it again when a step read the step before without a brick or leaked, the
+  cells marked now given bricks; and when the first step read the voxelized mesh without
+  one, extends the mesh's field: a field of its own with the mesh's bricks copied and
+  bricks sampled for the cells marked, which replaces it once made. After eight rounds it
+  lets the field be, with a warning. The pipeline is not settled until then. A field that
+  is not whole is drawn by marching its cells without bricks by their values, and is not
+  read back. The run's source, capacity and demand are kept as a `Replay`, so a step's
   output it did not keep is computed again as it was.
 - **Resolution follows demand**: the latest run's bricks, its mesh's and its steps',
   decide the mesh's resolution. Past the budget it is voxelized coarser, keeping a
@@ -267,7 +286,9 @@ flowchart LR
   do not read those values to step: they cross a cell without a brick in one step.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its fields measured,
-  and the check of its result's faces back without asking for more room.
+  its counts back without asking for another run or an extended mesh, and the check of
+  its result's faces back without asking for more room. The control server and headless
+  mode wait for it before exporting or measuring.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
@@ -420,7 +441,7 @@ processes, as a script would; its benchmark checks the objects in `assets/benchm
 flowchart LR
     file["Mesh file<br/>OBJ, glTF"] --> tris["Triangles"] --> bvh["BVH"]
     bvh --> vox["Voxelize<br/>closest distance<br/>winding-number sign"]
-    vox --> grid["SDF grid<br/>3D texture on GPU<br/>one domain per pipeline"]
+    vox --> grid["Sparse SDF on the GPU<br/>coarse grid and bricks<br/>one domain per pipeline"]
     empty["Empty grid<br/>(later)"] -.-> s1
     grid --> s1["Script 1"] --> s2["Script 2"] --> sn["Script n"]
     sn --> mesher["Mesher<br/>surface nets"] --> out["OBJ / STL file"]

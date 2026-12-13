@@ -115,3 +115,19 @@ fn load_shader_library(app: &mut App) {
         .collect();
     app.insert_resource(ShaderLibrary(handles));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app's `sparse_field` takes the place of one of distill_gpu's library, so a module
+    /// renamed there is not loaded beside it.
+    #[test]
+    fn the_apps_sparse_field_replaces_the_librarys() {
+        let replaced = distill_gpu::shaders::LIBRARY
+            .iter()
+            .filter(|file| file.name == SPARSE_FIELD.name)
+            .count();
+        assert_eq!(replaced, 1);
+    }
+}

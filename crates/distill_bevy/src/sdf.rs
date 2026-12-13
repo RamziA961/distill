@@ -141,7 +141,8 @@ impl std::fmt::Debug for GpuSteps {
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
     pub(crate) source: Arc<SparseSdf>,
-    pub(crate) steps: Arc<GpuSteps>,
+    /// What runs the steps, if the GPU could build it: without, none ran.
+    pub(crate) steps: Option<Arc<GpuSteps>>,
     pub(crate) capacity: u32,
     pub(crate) demand: Demands,
     pub(crate) generation: u32,
@@ -311,6 +312,7 @@ impl SdfData {
         if let Some((_, field)) = self.kept.iter().find(|(s, _)| *s == last) {
             return Some(field.clone());
         }
+        let steps = steps?;
         // From the voxelized mesh, never from a kept output: a run asked for since the last
         // one heard of may be writing those over with its own steps' outputs.
         let spare = [(); 2].map(|()| {

@@ -2,8 +2,11 @@
 // `sparse` reader, how steep it is, sampled linearly, and its surface normal from a smooth
 // fit to it. Everything is in the grid's space.
 
-import distill::sparse::{BRICK, EMPTY, cell_index_of, cells_of, field_sample};
-import distill::sparse_field::{field_table, grid};
+import distill::sparse::{
+    BRICK, EMPTY, NOT_WHOLE, cell_index_of, cells_of, field_sample, last_sample_cell,
+    sample_cell,
+};
+import distill::sparse_field::{field_counter, field_table, grid};
 
 // How much steeper than a distance the field is, 1 or more: its values overstate how far
 // the surface is by up to this much, so a march divides its steps by it.
@@ -32,26 +35,25 @@ const PAST_CELL_VOXELS: f32 = 0.01;
 // Where the ray from `origin` along `dir` leaves the cell it is in at `t`, if that cell has
 // no brick: no surface comes within it, as a cell gets a brick wherever the surface might,
 // so the ray crosses it in one step, whatever its interpolated values say. `t` itself if
-// the cell has a brick. The cell is the one `field_sample` reads at that point: cell k
-// spans voxels 8k to 8k + 8, the first and last stretching to the grid's faces.
+// the cell has a brick, or if the field is not whole: a step that ran out of bricks, or
+// whose surface reached past them, may have left the surface in a cell without one, and
+// the ray is marched through it by its values until the step is run again. The cell is
+// the one `field_sample` reads at that point: cell k spans voxels 8k to 8k + 8, the first
+// and last it reads stretching to the grid's faces.
 fn far_cell_exit(origin: vec3<f32>, dir: vec3<f32>, t: f32) -> f32 {
+    if ((field_counter[1] & NOT_WHOLE) != 0u) {
+        return t;
+    }
     let resolution = grid.resolution;
-    let at = clamp(
-        voxel_coord(origin + dir * t),
-        vec3<f32>(0.0),
-        vec3<f32>(resolution - 1u),
-    );
-    let low = min(vec3<u32>(floor(at)), max(resolution, vec3<u32>(2u)) - 2u);
-    let cell = low / BRICK;
-    let cells = cells_of(resolution);
-    if (field_table[cell_index_of(cell, cells)] != EMPTY) {
+    let cell = sample_cell(voxel_coord(origin + dir * t), resolution);
+    if (field_table[cell_index_of(cell, cells_of(resolution))] != EMPTY) {
         return t;
     }
     // The cell's box in the grid's space, out to the grid's faces at its ends.
     var lo = grid.min + (vec3<f32>(cell * BRICK) + 0.5) * grid.voxel_size;
     var hi = lo + f32(BRICK) * grid.voxel_size;
     lo = select(lo, grid.min, cell == vec3<u32>(0u));
-    hi = select(hi, grid.min + grid_extent(), cell + 1u >= cells);
+    hi = select(hi, grid.min + grid_extent(), cell >= last_sample_cell(resolution));
     let toward = select(lo, hi, dir > vec3<f32>(0.0));
     // Along an axis the ray does not move, it never leaves through those faces.
     let across = select(
