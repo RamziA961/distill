@@ -53,7 +53,7 @@ fn assert_voxel(grid: &SdfGrid, index: glam::UVec3, value: f32, expected: f32) {
 }
 
 /// A cube rotated by `rotation`, faces wound counter-clockwise seen from outside.
-fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
+pub(super) fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
     let corner = |i: u32| {
         center
             + rotation

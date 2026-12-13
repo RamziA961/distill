@@ -1,7 +1,9 @@
 //! Scripts run on the GPU, from an exact sphere field, checked against what they compute.
 
 use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
-use distill_gpu::{BrickTally, Script, ScriptStep, SparseSdf, StepRunner, read_sparse};
+use distill_gpu::{
+    BrickTally, Demand, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
+};
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
 use super::{gpu, voxels};
@@ -16,6 +18,24 @@ fn grid() -> SdfGrid {
 
 fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
+}
+
+/// Demand on the source and on each of `steps` steps' outputs, stamped for a run of
+/// `generation` in `encoder`.
+fn demands(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    grid: &SdfGrid,
+    steps: usize,
+    generation: u32,
+) -> Vec<Demand> {
+    (0..=steps)
+        .map(|_| {
+            let demand = Demand::new(device, grid);
+            demand.stamp(device, encoder, generation);
+            demand
+        })
+        .collect()
 }
 
 /// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
@@ -34,13 +54,22 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     ];
     let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
+    let demand = demands(&device, &mut encoder, grid, steps.len(), 1);
     let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step =
             ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
         let output = 1 + i % 2;
-        runner.run(&device, &mut encoder, &step, &fields[last], &fields[output]);
+        runner.run(
+            &device,
+            &mut encoder,
+            &step,
+            &fields[last],
+            &fields[output],
+            &demand[i + 1],
+            &demand[i],
+        );
         last = output;
     }
     queue.submit([encoder.finish()]);
@@ -662,7 +691,8 @@ fn error_scopes_on_different_threads_are_apart() {
 }
 
 /// A step whose bricks pass its pool's capacity fills the pool and counts every brick it
-/// wanted, so the run can be redone with room for them, and leaves a sound field meanwhile.
+/// wanted, so the run can be redone with room for them; it flags its field as not whole,
+/// which is not read back, as its cells without a brick may hold surface.
 #[test]
 fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let (device, queue) = gpu();
@@ -680,34 +710,41 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
         .unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    runner.run(&device, &mut encoder, &step, &source, &roomy);
-    runner.run(&device, &mut encoder, &step, &source, &cramped);
-    let counts = [&roomy, &cramped].map(|field| field.record_count(&device, &mut encoder));
-    queue.submit([encoder.finish()]);
-    let [wanted, counted] = counts.map(|count| {
-        count.start();
-        count.wait(&device).unwrap()
-    });
-    assert!(wanted > cramped.capacity(), "{wanted} bricks");
-    assert_eq!(counted, wanted);
-    let cramped = read_sparse(&device, &queue, &cramped).unwrap();
-    assert_eq!(cramped.brick_count(), 4);
-    // Cells left without a brick read their corners: within a couple of voxels about the
-    // surface, which they cross, and past the band as any far cell is, on the same side
-    // and within a cell.
-    let field = Field::sparse(&cramped);
-    let band = BAND_VOXELS * grid.voxel_size;
-    for voxel in voxels(&grid) {
-        let p = grid.voxel_center(voxel);
-        let (value, expected) = (field.sample(p), sphere(p) - 0.1);
-        let sound = if expected.abs() <= band {
-            (value - expected).abs() <= 2.0 * grid.voxel_size
-        } else {
-            (value < 0.0) == (expected < 0.0)
-                && (value - expected).abs() <= BRICK as f32 * grid.voxel_size
-        };
-        assert!(sound, "voxel {voxel} at {p}: {value}, expected {expected}");
+    let demand = demands(&device, &mut encoder, &grid, 1, 1);
+    let mut tally = BrickTally::new(&device, 2);
+    for output in [&roomy, &cramped] {
+        runner.run(
+            &device,
+            &mut encoder,
+            &step,
+            &source,
+            output,
+            &demand[1],
+            &demand[0],
+        );
+        tally.record(&mut encoder, output);
     }
+    let counts = tally.finish();
+    queue.submit([encoder.finish()]);
+    counts.start();
+    let [roomy_count, cramped_count] = counts.wait(&device).unwrap()[..] else {
+        panic!("two steps");
+    };
+    let wanted = roomy_count.bricks;
+    assert!(wanted > cramped.capacity(), "{wanted} bricks");
+    assert_eq!(cramped_count.bricks, wanted);
+    assert!(roomy_count.flags.is_whole(), "{:?}", roomy_count.flags);
+    assert!(
+        cramped_count.flags.overflowed(),
+        "{:?}",
+        cramped_count.flags
+    );
+    assert!(!cramped_count.flags.is_whole(), "{:?}", cramped_count.flags);
+    assert!(matches!(
+        read_sparse(&device, &queue, &cramped),
+        Err(ReadbackError::NotWhole)
+    ));
+    assert!(read_sparse(&device, &queue, &roomy).is_ok());
 }
 
 /// A step's own corners say how steep it is: a step twenty times as steep as a distance,
@@ -748,7 +785,16 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     let step =
         ScriptStep::new(&device, &runner, &script, &values).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    runner.run(&device, &mut encoder, &step, &source, &output);
+    let demand = demands(&device, &mut encoder, &grid, 1, 1);
+    runner.run(
+        &device,
+        &mut encoder,
+        &step,
+        &source,
+        &output,
+        &demand[1],
+        &demand[0],
+    );
     queue.submit([encoder.finish()]);
     let field = read_sparse(&device, &queue, &output).unwrap();
     let value = Field::sparse(&field).sample(centre);
@@ -781,19 +827,35 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     );
     let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
     let mut encoder = device.create_command_encoder(&Default::default());
+    let demand = demands(&device, &mut encoder, &grid, 1, 1);
     let mut tally = BrickTally::new(&device, 2);
-    runner.run(&device, &mut encoder, &slabs, &source, &output);
+    runner.run(
+        &device,
+        &mut encoder,
+        &slabs,
+        &source,
+        &output,
+        &demand[1],
+        &demand[0],
+    );
     tally.record(&mut encoder, &output);
-    let many = output.record_count(&device, &mut encoder);
-    runner.run(&device, &mut encoder, &identity, &source, &output);
+    runner.run(
+        &device,
+        &mut encoder,
+        &identity,
+        &source,
+        &output,
+        &demand[1],
+        &demand[0],
+    );
     tally.record(&mut encoder, &output);
-    let few = output.record_count(&device, &mut encoder);
-    let most = tally.finish();
+    let last = output.record_count(&device, &mut encoder);
+    let counts = tally.finish();
     queue.submit([encoder.finish()]);
-    let [many, few, most] = [many, few, most].map(|count| {
-        count.start();
-        count.wait(&device).unwrap()
-    });
+    counts.start();
+    last.start();
+    let counts = counts.wait(&device).unwrap();
+    let (many, few) = (counts[0].bricks, counts[1].bricks);
     assert!(few < many, "{few} bricks after {many}");
-    assert_eq!(most, many);
+    assert_eq!(last.wait(&device).unwrap(), few);
 }

@@ -8,9 +8,12 @@
 // that returns the new field at `p`, negative inside, given the input field `d` there.
 // `p` is a voxel's centre in model units, the mesh's own. The host runs it at the corners
 // of every cell of 8³ voxels, then at every voxel of the cells the surface comes near;
-// elsewhere the field is its cell's corners interpolated, so a detail smaller than a cell
-// made far from both the surface and the surface before the step can be lost. It reads
-// one field and writes another, so the result never depends on the order points run in.
+// elsewhere the field is its cell's corners interpolated. Where it reads the input there
+// without a brick, the steps before, and the voxelized mesh, are given bricks there and
+// the step runs again, so the surface it makes is computed from exact values; and where
+// its surface reaches a cell its corners showed far, that cell is given a brick too. It
+// reads one field and writes another, so the result never depends on the order points
+// run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
@@ -55,7 +58,8 @@
 
 import package::common_types::sdf_to_texel;
 import package::sparse::{
-    BRICK, SIDE, atlas_origin, cell_at, cells_of, corner_index_of, corner_voxel_of, field_at,
+    BRICK, Counter, Demand, MISSED, SIDE, atlas_origin, cell_at, cell_index_of, cells_of,
+    corner_index_of, corner_voxel_of, field_at_held,
 };
 import package::sparse_field::grid;
 
@@ -70,12 +74,48 @@ var<storage, read_write> output_table: array<u32>;
 @group(1) @binding(2)
 var<storage, read_write> output_brick_cells: array<u32>;
 
-// How many cells asked for a brick, which can pass the pool's capacity.
+// How many cells asked for a brick, which can pass the pool's capacity, and what the step
+// found.
 @group(1) @binding(3)
-var<storage, read_write> output_count: atomic<u32>;
+var<storage, read_write> output_counter: Counter;
 
 @group(1) @binding(4)
 var output_pool: texture_storage_3d<r16float, write>;
+
+// Which cells of the output the step after this one read, which get bricks.
+@group(3) @binding(0)
+var<storage, read_write> output_demand: Demand;
+
+// Which cells of the input this step read, as it runs in its bricks: marked here, so the
+// step before, or the voxelizer, gives them bricks.
+@group(3) @binding(1)
+var<storage, read_write> input_demand: Demand;
+
+// Whether the script now runs in the output's bricks, where what it reads of the input
+// decides the surface, rather than at its corners.
+var<private> in_bricks: bool;
+
+// Sets that the script now runs in the output's bricks: see `in_bricks`.
+fn begin_bricks() {
+    in_bricks = true;
+}
+
+// The input field at voxel `id`, in voxels. In the output's bricks, its cell is marked as
+// read, and a value the input's corners give rather than a brick flags the output as
+// inexact: the step before, or the voxelizer, then gives the cell a brick, and the step
+// runs again.
+fn input_at(id: vec3<u32>) -> f32 {
+    var held = false;
+    let value = field_at_held(id, &held);
+    if (in_bricks) {
+        let cell = cell_index_of(id / BRICK, cells_of(grid.resolution));
+        atomicMax(&input_demand.marks[cell], input_demand.generation);
+        if (!held) {
+            atomicOr(&output_counter.flags, MISSED);
+        }
+    }
+    return value;
+}
 
 
 /// The width of one voxel, in model units.
@@ -98,14 +138,14 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let i0 = vec3<u32>(clamp(vec3<i32>(base), vec3<i32>(0), last));
     let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
 
-    let c000 = field_at(vec3<u32>(i0.x, i0.y, i0.z));
-    let c100 = field_at(vec3<u32>(i1.x, i0.y, i0.z));
-    let c010 = field_at(vec3<u32>(i0.x, i1.y, i0.z));
-    let c110 = field_at(vec3<u32>(i1.x, i1.y, i0.z));
-    let c001 = field_at(vec3<u32>(i0.x, i0.y, i1.z));
-    let c101 = field_at(vec3<u32>(i1.x, i0.y, i1.z));
-    let c011 = field_at(vec3<u32>(i0.x, i1.y, i1.z));
-    let c111 = field_at(vec3<u32>(i1.x, i1.y, i1.z));
+    let c000 = input_at(vec3<u32>(i0.x, i0.y, i0.z));
+    let c100 = input_at(vec3<u32>(i1.x, i0.y, i0.z));
+    let c010 = input_at(vec3<u32>(i0.x, i1.y, i0.z));
+    let c110 = input_at(vec3<u32>(i1.x, i1.y, i0.z));
+    let c001 = input_at(vec3<u32>(i0.x, i0.y, i1.z));
+    let c101 = input_at(vec3<u32>(i1.x, i0.y, i1.z));
+    let c011 = input_at(vec3<u32>(i0.x, i1.y, i1.z));
+    let c111 = input_at(vec3<u32>(i1.x, i1.y, i1.z));
 
     let x00 = mix(c000, c100, f.x);
     let x10 = mix(c010, c110, f.x);
@@ -130,7 +170,7 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
 
 // The input field at voxel `id`'s centre, in model units.
 fn input(id: vec3<u32>) -> f32 {
-    return field_at(id) * grid.voxel_size;
+    return input_at(id) * grid.voxel_size;
 }
 
 // Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that
@@ -172,10 +212,16 @@ fn pool_capacity() -> u32 {
     return atlas.x * atlas.y * atlas.z;
 }
 
+// The brick the `group`th workgroup of a dispatch over the latest round of bricks given
+// runs in: see `arguments` in `step.wesl`.
+fn brick_slot(group: vec3<u32>) -> u32 {
+    return output_counter.first + group.x + group.y * 65535u;
+}
+
 // Whether brick `slot` was given out and fits in the pool; the host runs workgroups past
 // the last.
 fn is_brick(slot: u32) -> bool {
-    return slot < min(atomicLoad(&output_count), pool_capacity());
+    return slot < min(atomicLoad(&output_counter.count), pool_capacity());
 }
 
 // The voxel `texel` holds in brick `slot`: past the grid's far faces, the last voxel's,

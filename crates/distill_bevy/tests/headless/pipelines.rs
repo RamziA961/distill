@@ -472,8 +472,12 @@ fn the_resolution_follows_the_bricks_the_steps_need() {
          }",
     );
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
-    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    app.world_mut()
+        .entity_mut(piped)
+        .insert(SdfPipeline::new(pipeline.clone()));
     let voxel_size = |world: &World| world.get::<SdfData>(piped).unwrap().grid.voxel_size;
+    // Before its steps are counted, at the resolution set.
     update_until(&mut app, "the mesh to be voxelized", |world| {
         world.get::<SdfData>(piped).is_some()
     });

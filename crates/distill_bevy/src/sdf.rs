@@ -17,8 +17,8 @@ use distill_core::{SdfGrid, SparseField};
 
 use crate::preview::FieldBinding;
 use distill_gpu::{
-    BrickTally, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
-    StepRunner,
+    BrickTally, Demand, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep,
+    SparseSdf, StepRunner,
 };
 
 /// Names a field of a pipeline, which the render world holds in [`SparseFields`]: the
@@ -100,8 +100,10 @@ impl GpuSteps {
     }
 
     /// Records running `script` with `values` from `input` into `output`, and counting
-    /// the bricks it asks for into `tally` if given. A script the GPU refuses passes its
-    /// input through, and its error is returned.
+    /// the bricks it asks for into `tally` if given. `demand` marks the cells of the output
+    /// the step after reads, which get bricks; `input_demand` is marked with those of the
+    /// input this step reads: see [`Demand`]. A script the GPU refuses passes its input
+    /// through, and its error is returned.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run(
         &self,
@@ -109,15 +111,16 @@ impl GpuSteps {
         encoder: &mut CommandEncoder,
         script: &Script,
         values: &[(String, f64)],
-        input: &SparseSdf,
-        output: &SparseSdf,
+        (input, input_demand): (&SparseSdf, &Demand),
+        (output, demand): (&SparseSdf, &Demand),
         tally: Option<&mut BrickTally>,
     ) -> Result<(), ScriptError> {
         let device = device.wgpu_device();
         let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let built = ScriptStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity);
-        self.runner.run(device, encoder, step, input, output);
+        self.runner
+            .run(device, encoder, step, input, output, demand, input_demand);
         if let Some(tally) = tally {
             tally.record(encoder, output);
         }
@@ -133,12 +136,38 @@ impl std::fmt::Debug for GpuSteps {
 
 /// How a run computed its steps' outputs, so one it did not keep can be computed again as
 /// it was: from the voxelized mesh's sparse field, by what runs steps, into fields of the
-/// run's capacity, the cells past it left without a brick as in the run.
+/// run's capacity, the cells past it left without a brick as in the run, with the demand
+/// on each step's output and the mesh's as the run's generation reads them.
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
     pub(crate) source: Arc<SparseSdf>,
     pub(crate) steps: Arc<GpuSteps>,
     pub(crate) capacity: u32,
+    pub(crate) demand: Demands,
+    pub(crate) generation: u32,
+}
+
+/// The demand on a pipeline's fields, kept between its runs: on the voxelized mesh's, and on
+/// each step's output, by step. See [`Demand`].
+#[derive(Clone, Debug)]
+pub(crate) struct Demands {
+    pub(crate) source: Arc<Demand>,
+    pub(crate) steps: Arc<[Arc<Demand>]>,
+}
+
+impl Demands {
+    /// Records stamping each with the generation a run records next: see
+    /// [`Demand::stamp`].
+    pub(crate) fn stamp(
+        &self,
+        device: &RenderDevice,
+        encoder: &mut CommandEncoder,
+        generation: u32,
+    ) {
+        for demand in std::iter::once(&self.source).chain(self.steps.iter()) {
+            demand.stamp(device.wgpu_device(), encoder, generation);
+        }
+    }
 }
 
 /// The render world's [`GpuSteps`], shared with the main world, which reads back steps'
@@ -264,6 +293,8 @@ impl SdfData {
             source,
             steps,
             capacity,
+            demand,
+            generation,
         } = self.replay.clone()?;
         let step = match at {
             FieldAt::Source => return Some(source),
@@ -288,16 +319,29 @@ impl SdfData {
                 .expect("the run made fields as large")
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        let mut input = source;
-        let running = self.recipe[..=last].iter().flatten();
-        for (index, (script, values)) in running.enumerate() {
+        demand.stamp(device, &mut encoder, generation);
+        let mut input = (source, demand.source.clone());
+        let running = self.recipe[..=last]
+            .iter()
+            .enumerate()
+            .filter_map(|(step, recipe)| Some((step, recipe.as_ref()?)));
+        for (index, (step, (script, values))) in running.enumerate() {
             // Each writes the spare the one before did not, giving bricks to the cells the
-            // run's did, which the step's input and its own corners alone decide. One the
-            // GPU refuses passes its input through, as in the run.
-            let output = spare[index % 2].clone();
-            _ = steps.run(device, &mut encoder, script, values, &input, &output, None);
+            // run's did, which the step's input, its own corners and the demand on it
+            // decide. One the GPU refuses passes its input through, as in the run.
+            let output = (spare[index % 2].clone(), demand.steps[step].clone());
+            _ = steps.run(
+                device,
+                &mut encoder,
+                script,
+                values,
+                (&input.0, &input.1),
+                (&output.0, &output.1),
+                None,
+            );
             input = output;
         }
+        let input = input.0;
         queue.submit([encoder.finish()]);
         Some(input)
     }

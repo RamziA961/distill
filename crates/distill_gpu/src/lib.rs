@@ -20,7 +20,10 @@ pub use script::{
     StepRunner,
 };
 pub use shaders::{ShaderError, SourceLocation};
-pub use sparse::{BRICK_SIDE, BRICK_VOXELS, BrickCount, BrickTally, SparseSdf, TooManyBricks};
+pub use sparse::{
+    BRICK_SIDE, BRICK_VOXELS, BrickCount, BrickTally, Demand, FieldFlags, SparseSdf, StepCount,
+    StepCounts, TooManyBricks, demand_generation,
+};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
 pub use voxelize::{

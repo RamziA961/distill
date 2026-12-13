@@ -27,8 +27,8 @@ use bevy::{
 };
 
 use distill_bevy::{
-    BvhTargetMarker, DistillPlugins, FieldAt, Pipeline, PipelineStep, ScriptSource, SdfData,
-    SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
+    BvhTargetMarker, DistillPlugins, FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
+    SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
 
 /// Frames to wait for each stage before giving up.
@@ -172,6 +172,12 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
 
 /// Copies an entity's field `at` back to the CPU, as its value at every voxel.
 fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
+    try_read_back_at(world, entity, at).expect("the field is whole")
+}
+
+/// Copies an entity's field `at` back to the CPU, as its value at every voxel; `None` while
+/// a run that ran out of bricks, or leaked past them, is still being done again.
+fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f32>> {
     let read = world
         .get::<SdfData>(entity)
         .unwrap()
@@ -180,10 +186,13 @@ fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
             world.resource::<RenderDevice>(),
             world.resource::<RenderQueue>(),
         )
-        .expect("the SDF is computed")
-        .unwrap();
+        .expect("the SDF is computed");
+    let read = match read {
+        Err(distill_gpu::ReadbackError::NotWhole) => return None,
+        read => read.unwrap(),
+    };
     let field = distill_core::Field::sparse(&read);
-    field.grid.indices().map(|index| field.at(index)).collect()
+    Some(field.grid.indices().map(|index| field.at(index)).collect())
 }
 
 /// Grows the shape by `amount`, 0.25 unless set, and says so, so the grid leaves room.
@@ -220,8 +229,11 @@ fn edit_pipeline(app: &mut App, pipeline: &Handle<Pipeline>, edit: impl FnOnce(&
 fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
     let piped = spawn_sphere(app, Vec3::ZERO, 1.0);
     app.world_mut().entity_mut(piped).insert(pipeline);
-    update_until(app, "the sphere to be computed", |world| {
+    update_until(app, "the sphere's steps to settle", |world| {
         is_computed(world, piped)
+            && world
+                .get::<PipelineStatus>(piped)
+                .is_some_and(PipelineStatus::is_settled)
     });
     piped
 }
@@ -231,7 +243,9 @@ fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
 fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
     let grid = world.get::<SdfData>(piped).unwrap().grid;
     let plain = read_back_at(world, piped, FieldAt::Source);
-    let piped = read_back(world, piped);
+    let Some(piped) = try_read_back_at(world, piped, FieldAt::Result) else {
+        return false;
+    };
     plain.len() == piped.len()
         && plain
             .iter()

@@ -1,5 +1,5 @@
 //! Voxelizing: the grid each mesh is sampled on, and the voxelizer run in the render
-//! world into a 3D texture.
+//! world into a sparse field.
 
 use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
 use distill_gpu::SparseSdf;
@@ -8,6 +8,7 @@ mod gpu_voxelize;
 mod room;
 
 pub use gpu_voxelize::VoxelizedSdf;
+pub(crate) use gpu_voxelize::extend_voxelized;
 pub(crate) use room::free_reach;
 pub use room::{GridRoom, Sides};
 

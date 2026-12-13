@@ -679,7 +679,7 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
     let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
 
     let misses: Vec<_> = away_from_probes()
-        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 4.0 * voxel)
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 32.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!misses.is_empty(), "no ray that misses the sphere is drawn");
@@ -877,8 +877,8 @@ fn shades_a_thin_tube_like_the_mesh() {
 
 /// A ray crosses a cell without a brick in one step, however steep the field is near the
 /// surface: a field eight times as steep as a distance within a few voxels of the sphere
-/// is marched eight times as carefully, but rays far from the sphere cross the empty cells
-/// about it in about a sample a cell.
+/// is marched eight times as carefully, but rays far from the sphere, past the cells its
+/// steepness gives bricks, cross the empty cells about it in about a sample a cell.
 #[test]
 fn rays_cross_cells_without_bricks_in_one_step() {
     let steep_near_the_surface = Some(
@@ -903,7 +903,7 @@ fn rays_cross_cells_without_bricks_in_one_step() {
     };
     let far: Vec<_> = pixels()
         .filter(|&(x, y)| !near_probe(x, y))
-        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 32.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!far.is_empty(), "no ray far from the sphere is drawn");

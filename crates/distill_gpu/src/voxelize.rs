@@ -10,7 +10,7 @@ use crate::{
     PassTimer, ReadbackError,
     readback::WordProbe,
     shaders::{self, ShaderError},
-    sparse::{self, BrickCount, SparseSdf, TooManyBricks},
+    sparse::{self, BrickCount, Demand, SparseSdf, TooManyBricks},
 };
 
 /// Texel format of SDF textures: one half float per voxel, holding the field in voxels
@@ -113,6 +113,10 @@ pub struct Voxelizer {
     coarse: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
+    extend: wgpu::ComputePipeline,
+    copy: wgpu::ComputePipeline,
+    extend_layout: wgpu::BindGroupLayout,
+    copy_layout: wgpu::BindGroupLayout,
     mesh_layout: wgpu::BindGroupLayout,
     corners_layout: wgpu::BindGroupLayout,
     grid_layout: wgpu::BindGroupLayout,
@@ -140,6 +144,16 @@ pub struct Voxelization {
     count: Arc<WordProbe>,
     /// Bricks in the pool, once it is given one.
     bricks: Option<u32>,
+    /// The field this one extends, whose bricks keep their slots, if it does.
+    base: Option<Base>,
+}
+
+/// A field a [`Voxelization`] extends with more bricks: its bricks, and the group `extend`
+/// reads its table and the demand on it through.
+struct Base {
+    field: Arc<SparseSdf>,
+    bricks: u32,
+    cells: wgpu::BindGroup,
 }
 
 /// `Part` in `voxelize.wesl`.
@@ -217,6 +231,27 @@ impl Voxelizer {
             &[storage(0, false), storage(1, false), storage(2, false)],
         );
         let brick_cells_layout = layout("distill voxelize brick cells", &[storage(1, false)]);
+        let extend_layout = layout(
+            "distill voxelize extend",
+            &[
+                storage(0, false),
+                storage(1, false),
+                storage(2, false),
+                storage(3, true),
+                storage(4, true),
+            ],
+        );
+        let copy_layout = layout(
+            "distill voxelize copy",
+            &[entry(
+                5,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+            )],
+        );
         let part_layout = layout("distill voxelize part", &[uniform(0)]);
         let bricks_layout = layout(
             "distill voxelize bricks",
@@ -270,6 +305,13 @@ impl Voxelizer {
                     Some(&bricks_layout),
                 ],
             ),
+            extend: pipeline("extend", &[None, Some(&grid_layout), Some(&extend_layout)]),
+            copy: pipeline(
+                "copy_bricks",
+                &[None, None, Some(&copy_layout), Some(&bricks_layout)],
+            ),
+            extend_layout,
+            copy_layout,
             mesh_layout,
             corners_layout,
             grid_layout,
@@ -403,7 +445,125 @@ impl Voxelizer {
             field,
             count: Arc::new(WordProbe::new(readback)),
             bricks: None,
+            base: None,
         }
+    }
+
+    /// Makes ready to extend `base`, a field voxelized from the same mesh on the same grid
+    /// holding `bricks` bricks, with bricks for the cells `demand` marks that have none.
+    /// Record [`Self::record_extend`] in place of the coarse grid and choosing, then give
+    /// the pool, [`Self::record_copy_base`], and the bricks from
+    /// [`Voxelization::first_new_brick`] on.
+    pub fn prepare_extension(
+        &self,
+        device: &wgpu::Device,
+        bvh: &Bvh,
+        base: Arc<SparseSdf>,
+        bricks: u32,
+        demand: &Demand,
+    ) -> Voxelization {
+        let mut voxelization = self.prepare(device, bvh, base.grid());
+        let field = &voxelization.field;
+        let cells = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize extend"),
+            layout: &self.extend_layout,
+            entries: &[
+                (0, field.table()),
+                (1, field.brick_cells()),
+                (2, field.counter()),
+                (3, base.table()),
+                (4, demand.buffer()),
+            ]
+            .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }),
+        });
+        voxelization.base = Some(Base {
+            field: base,
+            bricks,
+            cells,
+        });
+        voxelization
+    }
+
+    /// Records giving the cells of an extension their bricks, the field extended's in
+    /// their slots and those marked after: see [`Self::prepare_extension`]. Once the
+    /// encoder is submitted, start reading the count it returns, of all the bricks.
+    ///
+    /// # Panics
+    ///
+    /// If `voxelization` extends no field.
+    pub fn record_extend(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+    ) -> BrickCount {
+        let base = voxelization.base.as_ref().expect("an extension");
+        let field = &voxelization.field;
+        encoder.copy_buffer_to_buffer(base.field.coarse(), 0, field.coarse(), 0, None);
+        encoder.copy_buffer_to_buffer(base.field.counter(), 0, field.counter(), 0, 4);
+        let n = sparse::cells(field.grid());
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize extend"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.extend);
+        pass.set_bind_group(1, &voxelization.grid, &[]);
+        pass.set_bind_group(2, &base.cells, &[]);
+        pass.dispatch_workgroups(
+            n.x.div_ceil(WORKGROUP_SIZE),
+            n.y.div_ceil(WORKGROUP_SIZE),
+            n.z.div_ceil(WORKGROUP_SIZE),
+        );
+        drop(pass);
+        encoder.copy_buffer_to_buffer(field.counter(), 0, voxelization.count.buffer(), 0, 4);
+        BrickCount::from_probe(voxelization.count.clone())
+    }
+
+    /// Records copying the bricks of the field an extension extends into its pool, once
+    /// given: nothing for a field voxelized afresh.
+    pub fn record_copy_base(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        voxelization: &Voxelization,
+    ) {
+        let Some(base) = &voxelization.base else {
+            return;
+        };
+        if base.bricks == 0 {
+            return;
+        }
+        let from = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("distill voxelize copy"),
+            layout: &self.copy_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(base.field.pool_view()),
+            }],
+        });
+        let group = self.part_group(
+            device,
+            &self.bricks_layout,
+            0..base.bricks,
+            &[wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(voxelization.field.pool_view()),
+            }],
+        );
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill voxelize copy"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.copy);
+        pass.set_bind_group(2, &from, &[]);
+        pass.set_bind_group(3, &group, &[]);
+        pass.dispatch_workgroups(
+            base.bricks.min(MAX_WORKGROUPS),
+            base.bricks.div_ceil(MAX_WORKGROUPS),
+            1,
+        );
     }
 
     /// The bind group saying which `part` of the work a pass does, with `entries` after it.
@@ -566,6 +726,16 @@ impl Voxelization {
     pub fn coarse_layers(&self) -> (u32, u64) {
         let n = sparse::cells(self.field.grid()) + 1;
         (n.z, u64::from(n.x) * u64::from(n.y))
+    }
+
+    /// The first brick to sample: past those of the field this extends, if it does.
+    pub fn first_new_brick(&self) -> u32 {
+        self.base.as_ref().map_or(0, |base| base.bricks)
+    }
+
+    /// Whether this extends a field voxelized before, rather than voxelizing afresh.
+    pub fn is_extension(&self) -> bool {
+        self.base.is_some()
     }
 
     /// The field, once every brick is recorded.

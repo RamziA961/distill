@@ -26,8 +26,8 @@ pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
-/// How many bricks a field's cells asked for, or the most any of a run's steps' did, on
-/// its way back from the GPU: more than a pool's capacity if it ran out.
+/// How many bricks a field's cells asked for, on its way back from the GPU: more than a
+/// pool's capacity if it ran out.
 #[derive(Clone)]
 pub struct BrickCount(Arc<WordProbe>);
 
@@ -43,20 +43,101 @@ impl BrickCount {
 
     /// The count, once it is back, without waiting.
     pub fn poll(&self, device: &wgpu::Device) -> Option<Result<u32, ReadbackError>> {
-        Some(self.0.poll(device)?.map(most))
+        Some(self.0.poll(device)?.map(|words| words[0]))
     }
 
     /// Waits for the count. For tests and tools that block.
     pub fn wait(&self, device: &wgpu::Device) -> Result<u32, ReadbackError> {
-        self.0.wait(device).map(most)
+        self.0.wait(device).map(|words| words[0])
     }
 }
 
-fn most(words: Vec<u32>) -> u32 {
-    words.into_iter().max().unwrap_or(0)
+/// What a step found as it wrote a field, kept beside the field's brick count: whether its
+/// pool ran out, whether it read its input where the input holds no brick, and whether its
+/// surface reaches into a cell it gave no brick; and, from the steps before too, whether
+/// the field is whole and exact. Mirrors the flags in `sparse.wesl`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FieldFlags(pub u32);
+
+impl FieldFlags {
+    /// The step asked for more bricks than its pool holds.
+    pub const OVERFLOWED: u32 = 1;
+    /// The step read its input, at a voxel it gave a brick, where the input holds no
+    /// brick, so from the input's corners: a value that may be off by a few voxels.
+    pub const MISSED: u32 = 2;
+    /// The step's surface comes within the band of a cell it gave no brick, even after
+    /// giving bricks to the cells it found so.
+    pub const LEAKED: u32 = 4;
+    /// The field, or one a step before read, may have surface in a cell without a brick:
+    /// it overflowed or leaked. A march cannot cross its empty cells in one step.
+    pub const NOT_WHOLE: u32 = 8;
+    /// The field, or one a step before wrote, was computed from values read off corners.
+    pub const INEXACT: u32 = 16;
+
+    pub fn overflowed(self) -> bool {
+        self.0 & Self::OVERFLOWED != 0
+    }
+
+    pub fn missed(self) -> bool {
+        self.0 & Self::MISSED != 0
+    }
+
+    pub fn leaked(self) -> bool {
+        self.0 & Self::LEAKED != 0
+    }
+
+    /// Whether every cell the surface comes near has a brick.
+    pub fn is_whole(self) -> bool {
+        self.0 & Self::NOT_WHOLE == 0
+    }
+
+    /// Whether every brick was computed from values bricks held.
+    pub fn is_exact(self) -> bool {
+        self.0 & Self::INEXACT == 0
+    }
 }
 
-/// The bricks each of a run's steps asked for, each copied as its step is recorded: a
+/// What one of a run's steps asked for and found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepCount {
+    /// Bricks its cells asked for: more than its pool's capacity if it ran out.
+    pub bricks: u32,
+    pub flags: FieldFlags,
+}
+
+/// The counts of a run's steps, on their way back from the GPU.
+#[derive(Clone)]
+pub struct StepCounts(Arc<WordProbe>);
+
+impl StepCounts {
+    /// Starts reading them back, once the encoder that wrote them is submitted.
+    pub fn start(&self) {
+        self.0.start();
+    }
+
+    /// The counts, in the order the steps were recorded, once back, without waiting.
+    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<Vec<StepCount>, ReadbackError>> {
+        Some(self.0.poll(device)?.map(step_counts))
+    }
+
+    /// Waits for the counts. For tests and tools that block.
+    pub fn wait(&self, device: &wgpu::Device) -> Result<Vec<StepCount>, ReadbackError> {
+        self.0.wait(device).map(step_counts)
+    }
+}
+
+fn step_counts(words: Vec<u32>) -> Vec<StepCount> {
+    let (pairs, _) = words.as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|&[bricks, flags]| StepCount {
+            bricks,
+            flags: FieldFlags(flags),
+        })
+        .collect()
+}
+
+/// The bricks and flags each of a run's steps gave, each copied as its step is recorded: a
 /// field's counter holds only the count of the step that wrote it last, and a run writes
 /// its fields in turn.
 pub struct BrickTally {
@@ -70,7 +151,7 @@ impl BrickTally {
     pub fn new(device: &wgpu::Device, steps: u32) -> Self {
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("distill brick count readback"),
-            size: 4 * u64::from(steps.max(1)),
+            size: COUNT_BYTES * u64::from(steps.max(1)),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -81,23 +162,97 @@ impl BrickTally {
         }
     }
 
-    /// Records copying how many bricks `field`'s cells asked for, after the work recorded
-    /// before it in `encoder`: right after the step that wrote it.
+    /// Records copying how many bricks `field`'s cells asked for, and its flags, after the
+    /// work recorded before it in `encoder`: right after the step that wrote it.
     pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, field: &SparseSdf) {
         assert!(
             self.recorded < self.steps,
             "more steps than the tally holds"
         );
-        let offset = 4 * u64::from(self.recorded);
-        encoder.copy_buffer_to_buffer(&field.counter, 0, &self.readback, offset, 4);
+        let offset = COUNT_BYTES * u64::from(self.recorded);
+        encoder.copy_buffer_to_buffer(&field.counter, 0, &self.readback, offset, COUNT_BYTES);
         self.recorded += 1;
     }
 
-    /// The most bricks any step recorded asked for, to read back once the encoder is
-    /// submitted.
-    pub fn finish(self) -> BrickCount {
-        BrickCount(Arc::new(WordProbe::new(self.readback)))
+    /// The counts, to read back once the encoder is submitted.
+    pub fn finish(self) -> StepCounts {
+        StepCounts(Arc::new(WordProbe::new(self.readback)))
     }
+}
+
+/// Bytes of a field's count and flags, as a tally copies them.
+const COUNT_BYTES: u64 = 8;
+
+/// Bytes of a field's counter: its count, flags, the first brick of the latest round of
+/// bricks given, and padding. Mirrors `Counter` in `sparse.wesl`.
+const COUNTER_BYTES: u64 = 16;
+
+/// Bytes before a [`Demand`]'s marks: the generation of the run marking, and padding.
+/// Mirrors `Demand` in `sparse.wesl`.
+const DEMAND_HEADER_BYTES: u64 = 16;
+
+/// Which cells of a step's output the steps after it read, and so need bricks in: each
+/// cell marked with the generation of the run that read it. Belongs to a step's place in a
+/// pipeline, not to a field, so a step computed again into another field is given the same
+/// bricks, and to the voxelized mesh, whose field is then given bricks there too.
+pub struct Demand {
+    buffer: wgpu::Buffer,
+    grid: SdfGrid,
+}
+
+impl Demand {
+    /// Marks for `grid`'s cells, none marked.
+    pub fn new(device: &wgpu::Device, grid: &SdfGrid) -> Self {
+        let cells = cells(grid).as_u64vec3().element_product();
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("distill demand"),
+                size: DEMAND_HEADER_BYTES + 4 * cells.max(1),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            grid: *grid,
+        }
+    }
+
+    pub fn grid(&self) -> &SdfGrid {
+        &self.grid
+    }
+
+    /// Records setting the generation the run recorded next marks with, and so which
+    /// marks it takes as wanted: its own and the run's before. `generation` must not be 0,
+    /// which marks nothing.
+    pub fn stamp(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        generation: u32,
+    ) {
+        assert_ne!(generation, 0, "generation 0 marks nothing");
+        let source = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill demand generation"),
+            contents: bytemuck::bytes_of(&[generation, 0, 0, 0]),
+            usage: wgpu::BufferUsages::COPY_SRC,
+        });
+        encoder.copy_buffer_to_buffer(&source, 0, &self.buffer, 0, DEMAND_HEADER_BYTES);
+    }
+
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+}
+
+impl std::fmt::Debug for Demand {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Demand").field("grid", &self.grid).finish()
+    }
+}
+
+/// A run's generation as [`Demand`] marks it: never 0, which marks nothing.
+pub fn demand_generation(generation: u64) -> u32 {
+    (generation % u64::from(u32::MAX)) as u32 + 1
 }
 
 /// Why a pool could not be made.
@@ -119,7 +274,8 @@ pub struct SparseSdf {
     table: wgpu::Buffer,
     /// Each brick's cell, as many as there are cells.
     brick_cells: wgpu::Buffer,
-    /// How many bricks were given out, which can pass the pool's capacity.
+    /// How many bricks were given out, which can pass the pool's capacity, and the flags
+    /// of the step that wrote it: see [`FieldFlags`].
     counter: wgpu::Buffer,
     /// The workgroups of an indirect dispatch over the bricks in the pool.
     dispatch: wgpu::Buffer,
@@ -177,7 +333,7 @@ impl SparseSdf {
             coarse: words("distill coarse", corners),
             table: words("distill brick table", cell_count),
             brick_cells: words("distill brick cells", cell_count),
-            counter: words("distill brick count", 1),
+            counter: words("distill brick count", COUNTER_BYTES / 4),
             dispatch: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("distill brick dispatch"),
                 size: 12,
@@ -219,7 +375,7 @@ impl SparseSdf {
             }
         }
         queue.write_buffer(&sdf.brick_cells, 0, bytemuck::cast_slice(&brick_cells));
-        queue.write_buffer(&sdf.counter, 0, bytemuck::bytes_of(&count));
+        queue.write_buffer(&sdf.counter, 0, bytemuck::bytes_of(&[count, 0, 0, 0]));
         let size = sdf.pool.texture.size();
         let n = UVec3::new(size.width, size.height, size.depth_or_array_layers);
         let atlas = n / BRICK_SIDE;
@@ -288,9 +444,14 @@ impl SparseSdf {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
     ) -> BrickCount {
-        let mut tally = BrickTally::new(device, 1);
-        tally.record(encoder, self);
-        tally.finish()
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("distill brick count readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(&self.counter, 0, &readback, 0, 4);
+        BrickCount(Arc::new(WordProbe::new(readback)))
     }
 
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does.
@@ -424,6 +585,17 @@ impl SparseSdf {
     }
 }
 
+/// The bricks along x, y and z of an atlas holding at least `capacity` bricks, one at the
+/// least, at most `most` along any axis: as few layers as it can be, then as few rows in
+/// each, then as few bricks in each row, so it holds less than a row more than asked.
+fn atlas(capacity: u32, most: u32) -> (u32, u32, u32) {
+    let capacity = capacity.max(1);
+    let deep = capacity.div_ceil(most * most).max(1);
+    let down = capacity.div_ceil(most * deep).clamp(1, most);
+    let across = capacity.div_ceil(down * deep).clamp(1, most);
+    (across, down, deep)
+}
+
 impl Pool {
     /// A pool of at least `capacity` bricks, at least one, laid out as an atlas no wider than
     /// the device's largest 3D texture along any axis.
@@ -436,15 +608,7 @@ impl Pool {
                 side,
             });
         }
-        let across = capacity.clamp(1, most);
-        let down = capacity.div_ceil(across).clamp(1, most);
-        let deep = capacity.div_ceil(across * down).max(1);
-        if deep > most {
-            return Err(TooManyBricks {
-                count: capacity,
-                side,
-            });
-        }
+        let (across, down, deep) = atlas(capacity, most);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("distill brick pool"),
             size: wgpu::Extent3d {
@@ -474,6 +638,36 @@ impl Pool {
 mod tests {
     use super::*;
     use crate::shaders::{self, tests::binding_size};
+
+    /// An atlas holds what it is asked for, and less than a row of its widest layer more:
+    /// one brick past a full layer takes a second layer of one row, not a whole one.
+    #[test]
+    fn an_atlas_holds_what_it_is_asked_for_and_little_more() {
+        let most = 227;
+        for capacity in [
+            0,
+            1,
+            2,
+            226,
+            227,
+            228,
+            51_529,
+            51_530,
+            184_112,
+            206_116,
+            most * most * most,
+        ] {
+            let (across, down, deep) = atlas(capacity, most);
+            assert!(across <= most && down <= most && deep <= most, "{capacity}");
+            let held = across * down * deep;
+            assert!(held >= capacity.max(1), "{capacity}: holds {held}");
+            assert!(
+                held - capacity.max(1) < across * deep,
+                "{capacity}: holds {held}"
+            );
+        }
+        assert_eq!(atlas(51_530, most), (227, 114, 2));
+    }
 
     #[test]
     fn the_field_bindings_match_uploaded_layouts() {

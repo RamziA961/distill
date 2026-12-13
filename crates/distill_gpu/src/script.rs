@@ -18,6 +18,7 @@ use crate::{
     SparseSdf,
     shaders::{self, ShaderError},
     sparse,
+    sparse::Demand,
     voxelize::SDF_FORMAT,
 };
 
@@ -53,10 +54,11 @@ fn distill_script_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
-    let slot = group.x + group.y * 65535u;
+    let slot = distill::script::brick_slot(group);
     if (!distill::script::is_brick(slot)) {
         return;
     }
+    distill::script::begin_bricks();
     for (var z = 0u; z < 9u; z++) {
         let texel = vec3<u32>(local.xy, z);
         let id = distill::script::brick_voxel(slot, texel);
@@ -482,10 +484,37 @@ pub struct StepRunner {
     read_layout: wgpu::BindGroupLayout,
     write_layout: wgpu::BindGroupLayout,
     dispatch_layout: wgpu::BindGroupLayout,
+    propagate_layout: wgpu::BindGroupLayout,
+    demand_layout: wgpu::BindGroupLayout,
+    /// The layout of the passes that run the script, or choose bricks: the input to read,
+    /// the output to write, and the demand on both.
     layout: wgpu::PipelineLayout,
     choose: wgpu::ComputePipeline,
+    begin_round: wgpu::ComputePipeline,
+    choose_marked: wgpu::ComputePipeline,
     arguments: wgpu::ComputePipeline,
+    leaks: wgpu::ComputePipeline,
+    propagate: wgpu::ComputePipeline,
 }
+
+/// A compute pass in `encoder` with `groups` set, each at its index.
+fn begin<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: &str,
+    groups: &[(u32, &wgpu::BindGroup)],
+) -> wgpu::ComputePass<'a> {
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: None,
+    });
+    for &(index, group) in groups {
+        pass.set_bind_group(index, group, &[]);
+    }
+    pass
+}
+
+/// Rounds of bricks a step gives to cells its surface leaked into, after the first.
+const LEAK_ROUNDS: u32 = 2;
 
 impl StepRunner {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
@@ -501,23 +530,29 @@ impl StepRunner {
             ty,
             count: None,
         };
-        let storage = |binding| {
+        let storage = |binding, read_only| {
             entry(
                 binding,
                 wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    ty: wgpu::BufferBindingType::Storage { read_only },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
             )
         };
-        let write_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill step output"),
-            entries: &[
-                storage(0),
-                storage(1),
-                storage(2),
-                storage(3),
+        let group_layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let write_layout = group_layout(
+            "distill step output",
+            &[
+                storage(0, false),
+                storage(1, false),
+                storage(2, false),
+                storage(3, false),
                 entry(
                     4,
                     wgpu::BindingType::StorageTexture {
@@ -527,11 +562,13 @@ impl StepRunner {
                     },
                 ),
             ],
-        });
-        let dispatch_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill step dispatch"),
-            entries: &[storage(0)],
-        });
+        );
+        let dispatch_layout = group_layout("distill step dispatch", &[storage(0, false)]);
+        let propagate_layout = group_layout("distill step input counter", &[storage(1, true)]);
+        let demand_layout = group_layout(
+            "distill step demand",
+            &[storage(0, false), storage(1, false)],
+        );
         let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("distill step"),
@@ -539,11 +576,20 @@ impl StepRunner {
                 immediate_size: 0,
             })
         };
-        let layout = pipeline_layout(&[Some(&read_layout), Some(&write_layout)]);
-        let arguments_layout = pipeline_layout(&[
+        let layout = pipeline_layout(&[
             Some(&read_layout),
             Some(&write_layout),
-            Some(&dispatch_layout),
+            None,
+            Some(&demand_layout),
+        ]);
+        let arguments_layout =
+            pipeline_layout(&[None, Some(&write_layout), Some(&dispatch_layout)]);
+        let leaks_layout = pipeline_layout(&[Some(&read_layout), None, None, Some(&demand_layout)]);
+        let propagate_pipeline_layout = pipeline_layout(&[
+            None,
+            Some(&write_layout),
+            Some(&propagate_layout),
+            Some(&demand_layout),
         ]);
         let pipeline = |entry_point, layout| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -557,17 +603,28 @@ impl StepRunner {
         };
         Ok(Self {
             choose: pipeline("choose", &layout),
+            begin_round: pipeline("begin_round", &layout),
+            choose_marked: pipeline("choose_marked", &layout),
             arguments: pipeline("arguments", &arguments_layout),
+            leaks: pipeline("leaks", &leaks_layout),
+            propagate: pipeline("propagate", &propagate_pipeline_layout),
             read_layout,
             write_layout,
             dispatch_layout,
+            propagate_layout,
+            demand_layout,
             layout,
         })
     }
 
     /// Records the passes running `step` from `input` into `output`, two fields on the
     /// same grid: the script at every corner, the cells near the output's surface given
-    /// bricks, and the script at every voxel of those the pool holds, all on the GPU.
+    /// bricks, and the script at every voxel of those the pool holds; then rounds giving
+    /// bricks to cells the surface leaked into, all on the GPU. `demand` marks which of
+    /// the output's cells the step after it reads, which get bricks too, and
+    /// `input_demand` is marked with those of the input this step reads. Both must be
+    /// stamped with the run's generation first: see [`Demand::stamp`].
+    #[allow(clippy::too_many_arguments)]
     pub fn run(
         &self,
         device: &wgpu::Device,
@@ -575,79 +632,120 @@ impl StepRunner {
         step: &ScriptStep,
         input: &SparseSdf,
         output: &SparseSdf,
+        demand: &Demand,
+        input_demand: &Demand,
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
+        debug_assert_eq!(grid, demand.grid(), "demand is on the step's grid");
+        let bind = |label, layout, entries: &[(u32, wgpu::BindingResource)]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &entries
+                    .iter()
+                    .map(|(binding, resource)| wgpu::BindGroupEntry {
+                        binding: *binding,
+                        resource: resource.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            })
+        };
         let read = input.read_group(device, &self.read_layout);
-        let write = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill step output"),
-            layout: &self.write_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: output.coarse().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: output.table().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: output.brick_cells().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: output.counter().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(output.pool_view()),
-                },
+        let read_output = output.read_group(device, &self.read_layout);
+        let write = bind(
+            "distill step output",
+            &self.write_layout,
+            &[
+                (0, output.coarse().as_entire_binding()),
+                (1, output.table().as_entire_binding()),
+                (2, output.brick_cells().as_entire_binding()),
+                (3, output.counter().as_entire_binding()),
+                (4, wgpu::BindingResource::TextureView(output.pool_view())),
             ],
-        });
-        encoder.clear_buffer(output.counter(), 0, None);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill step"),
-            timestamp_writes: None,
-        });
-        pass.set_bind_group(0, &read, &[]);
-        pass.set_bind_group(1, &write, &[]);
+        );
+        let dispatch = bind(
+            "distill step dispatch",
+            &self.dispatch_layout,
+            &[(0, output.dispatch().as_entire_binding())],
+        );
+        let counted = bind(
+            "distill step input counter",
+            &self.propagate_layout,
+            &[(1, input.counter().as_entire_binding())],
+        );
+        let demands = bind(
+            "distill step demand",
+            &self.demand_layout,
+            &[
+                (0, demand.buffer().as_entire_binding()),
+                (1, input_demand.buffer().as_entire_binding()),
+            ],
+        );
         let cells = sparse::cells(grid);
         let corners = cells + 1;
+        let over = |n: glam::UVec3| {
+            (
+                n.x.div_ceil(WORKGROUP_SIZE),
+                n.y.div_ceil(WORKGROUP_SIZE),
+                n.z.div_ceil(WORKGROUP_SIZE),
+            )
+        };
+        encoder.clear_buffer(output.counter(), 0, None);
+        // Each pass sets only the groups its pipelines read, so a pool written in one pass
+        // can be read in a later one.
+        let script_groups = [(0, &read), (1, &write), (3, &demands)];
+        let bricks = |encoder: &mut wgpu::CommandEncoder| {
+            let mut pass = begin(
+                encoder,
+                "distill step arguments",
+                &[(1, &write), (2, &dispatch)],
+            );
+            pass.set_pipeline(&self.arguments);
+            pass.dispatch_workgroups(1, 1, 1);
+            drop(pass);
+            // A pass of its own, as a dispatch cannot read its workgroups from a buffer
+            // bound for writing.
+            let mut pass = begin(encoder, "distill step bricks", &script_groups);
+            pass.set_pipeline(&step.bricks);
+            pass.dispatch_workgroups_indirect(output.dispatch(), 0);
+            drop(pass);
+            let mut pass = begin(
+                encoder,
+                "distill step leaks",
+                &[(0, &read_output), (3, &demands)],
+            );
+            pass.set_pipeline(&self.leaks);
+            let (x, y, z) = over(cells);
+            pass.dispatch_workgroups(x, y, z);
+        };
+
+        let mut pass = begin(encoder, "distill step", &script_groups);
         pass.set_pipeline(&step.corners);
-        pass.dispatch_workgroups(
-            corners.x.div_ceil(WORKGROUP_SIZE),
-            corners.y.div_ceil(WORKGROUP_SIZE),
-            corners.z.div_ceil(WORKGROUP_SIZE),
-        );
+        let (x, y, z) = over(corners);
+        pass.dispatch_workgroups(x, y, z);
         pass.set_pipeline(&self.choose);
-        pass.dispatch_workgroups(
-            cells.x.div_ceil(WORKGROUP_SIZE),
-            cells.y.div_ceil(WORKGROUP_SIZE),
-            cells.z.div_ceil(WORKGROUP_SIZE),
-        );
-        let dispatch = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill step dispatch"),
-            layout: &self.dispatch_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: output.dispatch().as_entire_binding(),
-            }],
-        });
-        pass.set_pipeline(&self.arguments);
-        pass.set_bind_group(2, &dispatch, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        let (x, y, z) = over(cells);
+        pass.dispatch_workgroups(x, y, z);
         drop(pass);
-        // A pass of its own, as a dispatch cannot read its workgroups from a buffer bound
-        // for writing.
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill step bricks"),
-            timestamp_writes: None,
-        });
-        pass.set_bind_group(0, &read, &[]);
-        pass.set_bind_group(1, &write, &[]);
-        pass.set_pipeline(&step.bricks);
-        pass.dispatch_workgroups_indirect(output.dispatch(), 0);
+        bricks(encoder);
+        for _ in 0..LEAK_ROUNDS {
+            let mut pass = begin(encoder, "distill step round", &script_groups);
+            pass.set_pipeline(&self.begin_round);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.choose_marked);
+            let (x, y, z) = over(cells);
+            pass.dispatch_workgroups(x, y, z);
+            drop(pass);
+            bricks(encoder);
+        }
+        let mut pass = begin(
+            encoder,
+            "distill step flags",
+            &[(1, &write), (2, &counted), (3, &demands)],
+        );
+        pass.set_pipeline(&self.propagate);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 }
 

@@ -16,6 +16,42 @@ const SIDE: u32 = 9u;
 // A cell with no brick.
 const EMPTY: u32 = 0xffffffffu;
 
+// Same as distill_core's sparse BAND_VOXELS: how near the surface, in voxels, a voxel is
+// held in a brick.
+const BAND_VOXELS: f32 = 3.0;
+
+// What a step found as it wrote a field, in its counter: see distill_gpu's `FieldFlags`.
+const OVERFLOWED: u32 = 1u;
+const MISSED: u32 = 2u;
+const LEAKED: u32 = 4u;
+const NOT_WHOLE: u32 = 8u;
+const INEXACT: u32 = 16u;
+
+// A field's count of bricks given out, which can pass its pool's capacity; its flags; and
+// the first brick of the latest round of bricks given. Same as distill_gpu's COUNTER_BYTES.
+struct Counter {
+    count: atomic<u32>,
+    flags: atomic<u32>,
+    first: u32,
+    pad: u32,
+}
+
+// Which cells of a field the step after it read: each marked with the generation of the
+// run that read it, which `generation` holds for the run recorded now; 0 is never read.
+// Same as distill_gpu's `Demand`.
+struct Demand {
+    generation: u32,
+    leaks: atomic<u32>,
+    pad0: u32,
+    pad1: u32,
+    marks: array<atomic<u32>>,
+}
+
+// Whether `mark` is of the run `generation` or the one before.
+fn is_wanted(mark: u32, generation: u32) -> bool {
+    return mark != 0u && mark + 1u >= generation;
+}
+
 // Cells along each axis of a grid of `resolution` voxels.
 fn cells_of(resolution: vec3<u32>) -> vec3<u32> {
     return (resolution + BRICK - 1u) / BRICK;
@@ -129,6 +165,12 @@ fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
 // cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
 // grid. Mirrors SparseField::at.
 fn field_at(id: vec3<u32>) -> f32 {
+    var held = false;
+    return field_at_held(id, &held);
+}
+
+// `field_at`, saying in `held` whether a brick held it, rather than the coarse grid.
+fn field_at_held(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
     let cell = id / BRICK;
     let local = id % BRICK;
     let back = (local == vec3<u32>(0u)) & (cell > vec3<u32>(0u));
@@ -140,10 +182,29 @@ fn field_at(id: vec3<u32>) -> f32 {
         var found = false;
         let value = field_in_brick(cell - step, local + step * BRICK, &found);
         if (found) {
+            *held = true;
             return value;
         }
     }
+    *held = false;
     return field_far(vec3<f32>(id), cell);
+}
+
+// The cell whose brick, or corners, `field_sample` reads at `at`, in voxels from the first
+// voxel's centre, within a grid of `resolution`: the cell of the first voxel of the span
+// about it, one short of the last so the span fits. Cell k is read from voxel 8k up to
+// 8k + 8, the first from the grid's near faces and `last_sample_cell` to its far faces.
+fn sample_cell(at: vec3<f32>, resolution: vec3<u32>) -> vec3<u32> {
+    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
+    let low = min(vec3<u32>(floor(clamped)), max(resolution, vec3<u32>(2u)) - 2u);
+    return low / BRICK;
+}
+
+// The last cell `sample_cell` gives along each axis of a grid of `resolution`: one short
+// of the last cell where the grid is 8k + 1 voxels, whose last cell is a single layer the
+// cell before reads.
+fn last_sample_cell(resolution: vec3<u32>) -> vec3<u32> {
+    return (max(resolution, vec3<u32>(2u)) - 2u) / BRICK;
 }
 
 // The field at `at`, in voxels from the first voxel's centre, linearly between voxels as
@@ -153,9 +214,7 @@ fn field_at(id: vec3<u32>) -> f32 {
 fn field_sample(at: vec3<f32>) -> f32 {
     let resolution = grid.resolution;
     let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
-    // The first voxel of the span about it, one short of the last so the span fits.
-    let low = min(vec3<u32>(floor(clamped)), max(resolution, vec3<u32>(2u)) - 2u);
-    let cell = low / BRICK;
+    let cell = sample_cell(clamped, resolution);
     let slot = field_table[cell_index_of(cell, cells_of(resolution))];
     if (slot == EMPTY) {
         return field_far(clamped, cell);
