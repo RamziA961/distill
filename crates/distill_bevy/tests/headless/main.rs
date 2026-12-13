@@ -208,7 +208,7 @@ fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
         && plain
             .iter()
             .zip(&piped)
-            .all(|(p, s)| (p - amount - s).abs() <= 1e-5)
+            .all(|(&p, &s)| offset_by(p, amount, s))
 }
 
 fn assert_offset(world: &World, piped: Entity, amount: f32) {
@@ -217,8 +217,15 @@ fn assert_offset(world: &World, piped: Entity, amount: f32) {
     assert_eq!(plain.len(), piped.len());
     for (i, (p, s)) in plain.iter().zip(&piped).enumerate() {
         assert!(
-            (p - amount - s).abs() <= 1e-5,
+            offset_by(*p, amount, *s),
             "voxel {i}: {s}, expected {p} - {amount}"
         );
     }
+}
+
+/// Whether `s` is `p` less `amount`, as fields store them: each step rounds its values to
+/// half floats, by up to 1/2048 of each, so two steps that offset `p` by `amount` between
+/// them can be out by up to 1/1024 of `p`'s size and `amount` together.
+fn offset_by(p: f32, amount: f32, s: f32) -> bool {
+    (p - amount - s).abs() <= (p.abs() + amount.abs()) / 1024.0
 }

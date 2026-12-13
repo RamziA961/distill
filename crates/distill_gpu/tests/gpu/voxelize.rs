@@ -3,10 +3,15 @@
 use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{Aabb, Bvh, SdfGrid, Triangle, surface_nets};
-use distill_gpu::{PassTimer, Slab, Voxelizer, read_sdf, sdf_texture_descriptor};
+use distill_gpu::{
+    PassTimer, SdfFormatError, Slab, Voxelizer, check_sdf_format, read_sdf, sdf_texture_descriptor,
+};
 use glam::{Quat, Vec3};
 
-use super::{gpu, voxels};
+use super::{adapter, device, gpu, voxels};
+
+/// The most, as a share of a value, that storing it as a half float moves it.
+const HALF_FLOAT: f32 = 1.0 / 2048.0;
 
 fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGrid) -> Vec<f32> {
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
@@ -104,7 +109,7 @@ fn cube_matches_the_cpu_reference() {
             let value = values[grid.linear_index(index)];
             let expected = bvh.closest_distance(p);
             assert!(
-                (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected),
+                (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected) + HALF_FLOAT * expected,
                 "voxel {index}: GPU {value}, CPU {expected}"
             );
             let local = rotation.inverse() * (p - center);
@@ -224,7 +229,7 @@ fn a_box_grid_matches_the_cpu_reference() {
         let value = values[grid.linear_index(index)];
         let expected = bvh.closest_distance(p);
         assert!(
-            (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected),
+            (value.abs() - expected).abs() <= 1e-5 * (1.0 + expected) + HALF_FLOAT * expected,
             "voxel {index}: GPU {value}, CPU {expected}"
         );
     }
@@ -291,5 +296,20 @@ fn large_sphere_round_trips() {
     assert!(
         (volume - expected).abs() / expected < 0.02,
         "volume {volume}, expected {expected}"
+    );
+}
+
+#[test]
+fn the_sdf_format_needs_the_adapter_specific_feature() {
+    let adapter = adapter();
+    let (with, _) = device(
+        &adapter,
+        wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+    );
+    assert_eq!(check_sdf_format(&adapter, &with), Ok(()));
+    let (without, _) = device(&adapter, wgpu::Features::empty());
+    assert_eq!(
+        check_sdf_format(&adapter, &without),
+        Err(SdfFormatError::MissingFeature)
     );
 }

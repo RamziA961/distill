@@ -95,9 +95,17 @@ fn a_rod_stood_upright_comes_out_whole() {
     let world = app.world();
     let room = room(world, rod);
     assert_eq!(room.cut(), [false; 6]);
-    // Room for the 0.4 it reaches past the mesh's bounds on ±y, and none on ±x.
+    // Room on ±y, where it reaches 0.4 past the mesh's bounds, so the grid holds it with
+    // about two voxels to spare, and none on ±x.
     let applied = room.applied().unwrap();
-    assert!(applied.low.y >= 0.4 && applied.high.y >= 0.4, "{applied:?}");
+    let grid = world.get::<SdfData>(rod).unwrap().grid;
+    let spare = 1.5 * grid.voxel_size;
+    let bounds = grid.bounds();
+    assert!(
+        bounds.min.y < -0.5 - spare && bounds.max.y > 0.5 + spare,
+        "{applied:?} gives {bounds:?}"
+    );
+    assert!(applied.low.y > 0.0 && applied.high.y > 0.0, "{applied:?}");
     assert_eq!((applied.low.x, applied.high.x), (0.0, 0.0), "{applied:?}");
 
     let values = read_back(world, rod);
@@ -178,8 +186,10 @@ fn room_a_passing_edit_grew_is_taken_back() {
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the moved sphere to settle");
+    // Room for the 1 it moved, to within the voxel the grid's margin holds.
     let grown = room(app.world(), sphere).grown();
-    assert!(grown.high.x >= 1.0, "{grown:?}");
+    let voxel = app.world().get::<SdfData>(sphere).unwrap().grid.voxel_size;
+    assert!(grown.high.x >= 1.0 - voxel, "{grown:?}");
     assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
 
     app.world_mut()
@@ -277,4 +287,32 @@ fn a_part_shrunk_to_nothing_after_a_move_settles() {
     }
     assert_eq!(room(app.world(), model).applied(), settled);
     assert_eq!(room(app.world(), model).cut(), [false; 6]);
+}
+
+/// A model squashed flat with its field scaled down to match, which reads past the grid's
+/// edge above it and keeps only a quarter of every distance, so its values at the faces
+/// are small and depend on the grid's room. Room judged from those values grew for a
+/// solid nowhere near the faces, and grew and shrank in turn for ever; the solid needs
+/// none.
+#[test]
+fn a_result_whose_values_depend_on_the_room_settles() {
+    let mut app = headless_app();
+    let flatten = add_script(
+        &mut app,
+        "import distill::script::sample_sdf;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let q = vec3<f32>(p.x, -1.0 + (p.y + 1.0) / 0.25, p.z);
+             return sample_sdf(q) * 0.25;
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(flatten)]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    settle(&mut app, sphere, "the flattened sphere to settle");
+    let settled = room(app.world(), sphere).applied();
+    assert_eq!(room(app.world(), sphere).grown(), Sides::ZERO);
+    for _ in 0..60 {
+        super::update(&mut app);
+    }
+    assert_eq!(room(app.world(), sphere).applied(), settled);
+    assert!(room(app.world(), sphere).is_settled());
 }

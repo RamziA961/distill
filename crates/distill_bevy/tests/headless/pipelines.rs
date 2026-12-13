@@ -11,7 +11,8 @@ use distill_bevy::{
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
-    is_offset, piped_sphere, read_back, read_back_at, spawn_sphere, update, update_until,
+    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, update,
+    update_until,
 };
 
 /// A sphere running two offset steps, by `first` then by `second`.
@@ -186,7 +187,7 @@ fn each_steps_field_reads_back() {
         let values = read(at).unwrap();
         for (p, s) in plain.iter().zip(&values) {
             assert!(
-                (p - amount - s).abs() <= 1e-5,
+                offset_by(*p, amount, *s),
                 "{at:?}: {s}, expected {p} - {amount}"
             );
         }

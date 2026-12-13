@@ -4,36 +4,29 @@ use distill_core::SdfGrid;
 use distill_gpu::{read_sdf, sdf_texture_descriptor, start_read_sdf};
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels};
+use super::{gpu, voxels, write_sdf};
 
 #[test]
 fn a_copy_started_without_waiting_arrives_whole() {
     let (device, queue) = gpu();
-    // Rows of 20 values are 80 bytes, padded to 256 in the copy; a box, so rows, layers
-    // and their counts cannot be confused.
+    // Rows of 20 values are 40 bytes, padded to 256 in the copy; a box, so rows, layers
+    // and their counts cannot be confused. Voxels not a unit wide, so the conversion
+    // between model units and voxels shows.
     let grid = SdfGrid {
         min: Vec3::ZERO,
-        voxel_size: 1.0,
+        voxel_size: 0.25,
         resolution: UVec3::new(20, 13, 7),
     };
     let mut descriptor = sdf_texture_descriptor(&grid);
     // The test writes the field from the CPU, which the app never does.
     descriptor.usage |= wgpu::TextureUsages::COPY_DST;
     let texture = device.create_texture(&descriptor);
+    // Each voxel's index, in voxels: whole numbers under 2048, which half floats hold
+    // exactly, and each different.
     let field: Vec<f32> = voxels(&grid)
-        .map(|v| grid.voxel_center(v).dot(Vec3::new(1.0, 100.0, 10_000.0)))
+        .map(|v| grid.linear_index(v) as f32 * grid.voxel_size)
         .collect();
-    let n = grid.resolution;
-    queue.write_texture(
-        texture.as_image_copy(),
-        bytemuck::cast_slice(&field),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(n.x * 4),
-            rows_per_image: Some(n.y),
-        },
-        texture.size(),
-    );
+    write_sdf(&queue, &texture, &grid, &field);
 
     let pending = start_read_sdf(&device, &queue, &texture, &grid);
     let mut polls = 0;

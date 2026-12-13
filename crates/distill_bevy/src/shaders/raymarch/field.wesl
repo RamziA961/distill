@@ -1,7 +1,7 @@
 // The field the raymarcher draws: its texture and grid, how steep it is, sampled linearly,
 // and its surface normal from a smooth fit to it. Everything is in the grid's space.
 
-import distill::common_types::SdfGrid;
+import distill::common_types::{SdfGrid, sdf_from_texel};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var sdf_texture: texture_3d<f32>;
@@ -25,7 +25,7 @@ fn grid_extent() -> vec3<f32> {
 // The field at `p`, in the grid's space. Outside the grid the sampler clamps to the edge.
 fn sdf(p: vec3<f32>) -> f32 {
     let uvw = (p - grid.min) / grid_extent();
-    return textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r;
+    return sdf_from_texel(textureSampleLevel(sdf_texture, sdf_sampler, uvw, 0.0).r, grid);
 }
 
 // Outward surface normal at `p` in the grid's space: the direction of steepest rise of the

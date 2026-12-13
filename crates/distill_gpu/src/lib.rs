@@ -12,7 +12,7 @@ mod steepness;
 mod timer;
 mod voxelize;
 
-pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport, NEAR_VOXELS};
+pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingRead, ReadbackError, read_sdf, start_read_sdf};
 pub use script::{
     ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
@@ -20,4 +20,7 @@ pub use script::{
 pub use shaders::{ShaderError, SourceLocation};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
-pub use voxelize::{SDF_FORMAT, Slab, Voxelization, Voxelizer, sdf_texture_descriptor};
+pub use voxelize::{
+    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Slab, Voxelization, Voxelizer, check_sdf_format,
+    sdf_texels, sdf_texture_descriptor,
+};

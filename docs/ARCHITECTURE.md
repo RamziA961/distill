@@ -115,12 +115,15 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   what the grid's margin already holds, in steps of a sixteenth of the mesh's longest
   side; it grows at once and shrinks only once it is two steps more than needed. After
   each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of the
-  grid and the box of its voxels within `NEAR_VOXELS` of its surface or inside it. A side
-  the result comes that near gets room grown on it, doubling up to twice the longest side;
-  once the result is clear, grown room is cut back to what holds that box, the same
-  measure, so growing and cutting never undo each other. A side still reached with all its
-  room is unbounded, as under a ground plane: its grown room is given back and the face is
-  reported as cut. A new room voxelizes the mesh again and reruns every step.
+  grid and the box of its voxels inside the solid, from their sign alone. Room follows the
+  solid, not the values around it, which can be steeper or shallower than distances and,
+  for a step that reads past the grid's edge or scales its field down, depend on the grid
+  itself: a side the solid does not reach gets room set straight to what holds that box,
+  up or down, and the grid's margin keeps the surface two voxels clear of the face. A side
+  the solid reaches has its grown room doubled, up to twice the longest side, as how far it
+  goes on is unknown. A side still reached with all its room is unbounded, as under a
+  ground plane: its grown room is given back and the face is reported as cut. A new room
+  voxelizes the mesh again and reruns every step.
 - **Voxelizing**: `distill_gpu`'s voxelizer writes each voxel's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It runs in the render world into a 3D texture that
@@ -131,6 +134,14 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   timestamps it writes as each begins and ends, and two are kept in flight so the GPU never
   waits a frame for the next; where it cannot write them, by the wall clock, which can
   count a wait for a frame, so slabs then go one at a time and grow more slowly.
+- **Field textures**: every SDF texture holds a half float per voxel, in voxels rather than
+  model units: half the memory of 32-bit floats, rounded to nearest by at most 1/2048 of a value, so
+  finest near the surface, and in range whatever the mesh's units. Shaders convert at each
+  read and write with `sdf_from_texel` and `sdf_to_texel` in `common_types.wesl`, and
+  readback converts back to model units, so scripts and `Field` see model units as before.
+  Writing half floats from a shader needs the adapter's support and
+  `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, which Bevy asks for by default. At startup
+  `check_sdf_format` checks both; without them the app reports why and voxelizes nothing.
 - **Pipeline**: the steps run over the voxelized texture; see *Pipelines and scripts*.
   Without steps, the SDF is the voxelized texture.
 - **Reading back**: exports and the control server's measuring read the SDF back with

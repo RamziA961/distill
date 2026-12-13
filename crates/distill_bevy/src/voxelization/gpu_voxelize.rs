@@ -21,12 +21,12 @@ use bevy::{
         RenderApp,
         render_asset::RenderAssets,
         render_resource::{TextureUsages, WgpuFeatures},
-        renderer::{RenderDevice, RenderQueue},
+        renderer::{RenderAdapter, RenderDevice, RenderQueue},
         texture::GpuImage,
     },
 };
 use distill_core::{Bvh, SdfGrid};
-use distill_gpu::{PassTimer, Slab, Voxelization, Voxelizer};
+use distill_gpu::{PassTimer, Slab, Voxelization, Voxelizer, check_sdf_format};
 
 use crate::{
     bvh::BvhData,
@@ -353,6 +353,12 @@ impl Plugin for GpuVoxelizePlugin {
             return;
         };
         let device = render_app.world().resource::<RenderDevice>();
+        let adapter = render_app.world().resource::<RenderAdapter>();
+        if let Err(error) = check_sdf_format(adapter, device.wgpu_device()) {
+            error!("Cannot hold SDFs on this GPU; no mesh will be voxelized: {error}");
+            app.insert_resource(VoxelizerUnavailable);
+            return;
+        }
         match Voxelizer::new(device.wgpu_device()) {
             Ok(voxelizer) => {
                 render_app.insert_resource(GpuVoxelizer(voxelizer));
