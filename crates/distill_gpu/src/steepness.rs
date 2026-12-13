@@ -1,21 +1,17 @@
 //! How steep a field is, so that what marches it can tell how far its values can be
 //! trusted as distances.
 
-use distill_core::SdfGrid;
-use wgpu::util::DeviceExt;
-
 use crate::{
-    ReadbackError,
+    ReadbackError, SparseSdf,
     readback::WordProbe,
     shaders::{self, ShaderError},
-    voxelize::GpuSdfGrid,
 };
 
 /// Must match `@workgroup_size` in `steepness.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 const WORD: u64 = size_of::<u32>() as u64;
 
-/// Finds how steep SDF textures are: the most each one's value changes per voxel width,
+/// Finds how steep sparse fields are: the most each one's value changes per voxel width,
 /// the larger of the biggest change to a neighbour along an axis and the length of the
 /// field's gradient, however it slopes across the axes. A true distance is about 1; a
 /// field a script made twice as steep is 2, and marching it by its values would step twice
@@ -23,6 +19,7 @@ const WORD: u64 = size_of::<u32>() as u64;
 /// both measures are taken.
 pub struct SteepnessCheck {
     pipeline: wgpu::ComputePipeline,
+    read_layout: wgpu::BindGroupLayout,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -33,44 +30,23 @@ impl SteepnessCheck {
             label: Some("distill steepness"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
         });
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty,
-            count: None,
-        };
+        let read_layout = SparseSdf::read_layout(device);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("distill steepness"),
-            entries: &[
-                entry(
-                    0,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                ),
-                entry(
-                    1,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(
-                    2,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-            ],
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("distill steepness"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&read_layout), Some(&layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -81,35 +57,33 @@ impl SteepnessCheck {
             compilation_options: Default::default(),
             cache: None,
         });
-        Ok(Self { pipeline, layout })
+        Ok(Self {
+            pipeline,
+            read_layout,
+            layout,
+        })
     }
 
-    /// Records passes that find how steep each of `fields` is, textures made from
-    /// [`crate::sdf_texture_descriptor`] for `grid`, in order. Once the encoder is
-    /// submitted, [`SteepnessProbe::start`] reads the result back. `None` without fields.
+    /// Records passes that find how steep each of `fields` is, in order. Once the encoder
+    /// is submitted, [`SteepnessProbe::start`] reads the result back. `None` without
+    /// fields.
     pub fn record(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        grid: &SdfGrid,
-        fields: &[&wgpu::TextureView],
+        fields: &[&SparseSdf],
     ) -> Option<SteepnessProbe> {
         if fields.is_empty() {
             return None;
         }
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill steepness grid"),
-            contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("distill steepness readback"),
             size: fields.len() as u64 * WORD,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
         for (slot, field) in fields.iter().enumerate() {
+            let groups = field.grid().resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
             let steepest = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("distill steepness"),
                 size: WORD,
@@ -121,20 +95,10 @@ impl SteepnessCheck {
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("distill steepness"),
                 layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(field),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: steepest.as_entire_binding(),
-                    },
-                ],
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: steepest.as_entire_binding(),
+                }],
             });
             // Cleared to zero: none found yet, see `steepness.wesl`.
             encoder.clear_buffer(&steepest, 0, None);
@@ -144,7 +108,8 @@ impl SteepnessCheck {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
+                pass.set_bind_group(0, &field.read_group(device, &self.read_layout), &[]);
+                pass.set_bind_group(1, &bind_group, &[]);
                 pass.dispatch_workgroups(groups.x, groups.y, groups.z);
             }
             encoder.copy_buffer_to_buffer(&steepest, 0, &readback, slot as u64 * WORD, WORD);
@@ -183,14 +148,10 @@ fn floats(words: &[u32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::tests::binding_size;
 
+    /// The field's bindings, its grid among them, are `sparse_field`'s, checked with it.
     #[test]
-    fn kernel_validates_and_matches_uploaded_layouts() {
-        let module = shaders::compile(shaders::STEEPNESS).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            binding_size(&module, "grid") as usize,
-            size_of::<GpuSdfGrid>()
-        );
+    fn kernel_validates() {
+        shaders::compile(shaders::STEEPNESS).unwrap_or_else(|e| panic!("{e}"));
     }
 }

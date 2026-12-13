@@ -119,7 +119,7 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   (`Script::reach`). The room on every side is the enabled steps' reach added up, less
   what the grid's margin already holds, in steps of a sixteenth of the mesh's longest
   side; it grows at once and shrinks only once it is two steps more than needed. After
-  each run, `distill_gpu`'s `FaceCheck` finds the result's lowest value on each face of the
+  each run, `distill_gpu`'s `FaceCheck` reads the result's sparse field for its lowest value on each face of the
   grid and the box of its voxels inside the solid, from their sign alone. Room follows the
   solid, not the values around it, which can be steeper or shallower than distances and,
   for a step that reads past the grid's edge or scales its field down, depend on the grid
@@ -258,9 +258,10 @@ flowchart LR
   `Coarsened`; once they would fit at the resolution set, it is voxelized there again.
   That happens once for the same steps, so a mesh that does not fit after all is not
   voxelized back and forth.
-- **Steepness**: each run measures how steep every kept image it wrote is, with
-  `distill_gpu`'s `SteepnessCheck`, read back without waiting into `SdfData`; the preview
-  shortens its steps by it. Only voxels beside a change of sign are measured: past the band
+- **Steepness**: each run measures how steep every kept field it wrote is, reading its
+  sparse field with `distill_gpu`'s `SteepnessCheck`, read back without waiting into
+  `SdfData`; the preview shortens its steps by it. Only voxels beside a change of sign
+  are measured, which lie in cells with bricks, so the others are passed over by cell: past the band
   about the surface a voxelized mesh is its coarse grid interpolated, which can overstate
   a distance near sharp features and would make the whole field march slowly. Marches
   do not read those values to step: they cross a cell without a brick in one step.

@@ -3,13 +3,11 @@
 
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
-use wgpu::util::DeviceExt;
 
 use crate::{
-    ReadbackError,
+    ReadbackError, SparseSdf,
     readback::WordProbe,
     shaders::{self, ShaderError},
-    voxelize::GpuSdfGrid,
 };
 
 /// Must match `@workgroup_size` of `faces` in `faces.wesl`.
@@ -65,11 +63,12 @@ impl FaceReport {
     }
 }
 
-/// Finds the lowest value of an SDF texture on each face of its grid, the lowest it heads
+/// Finds the lowest value of a sparse field on each face of its grid, the lowest it heads
 /// for a voxel past each, and the box of its voxels inside.
 pub struct FaceCheck {
     faces: wgpu::ComputePipeline,
     solid: wgpu::ComputePipeline,
+    read_layout: wgpu::BindGroupLayout,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -80,44 +79,23 @@ impl FaceCheck {
             label: Some("distill faces"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
         });
+        let read_layout = SparseSdf::read_layout(device);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("distill faces"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
+                count: None,
+            }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("distill faces"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&read_layout), Some(&layout)],
             immediate_size: 0,
         });
         let pipeline = |entry_point| {
@@ -133,26 +111,21 @@ impl FaceCheck {
         Ok(Self {
             faces: pipeline("faces"),
             solid: pipeline("solid"),
+            read_layout,
             layout,
         })
     }
 
-    /// Records passes that find the lowest value of `field`, a texture made from
-    /// [`crate::sdf_texture_descriptor`] for `grid`, on each face of the grid, and the box
-    /// of its voxels inside. Once the encoder is submitted,
-    /// [`FaceProbe::start`] reads the result back.
+    /// Records passes that find the lowest value of `field` on each face of its grid, and
+    /// the box of its voxels inside. Once the encoder is submitted, [`FaceProbe::start`]
+    /// reads the result back.
     pub fn record(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        grid: &SdfGrid,
-        field: &wgpu::TextureView,
+        field: &SparseSdf,
     ) -> FaceProbe {
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill faces grid"),
-            contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let grid = field.grid();
         let lowest = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("distill faces"),
             size: FOUND_BYTES,
@@ -170,20 +143,10 @@ impl FaceCheck {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("distill faces"),
             layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(field),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: lowest.as_entire_binding(),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: lowest.as_entire_binding(),
+            }],
         });
 
         // Cleared to zero: no value yet, see `faces.wesl`.
@@ -193,7 +156,8 @@ impl FaceCheck {
                 label: Some("distill faces"),
                 timestamp_writes: None,
             });
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, &field.read_group(device, &self.read_layout), &[]);
+            pass.set_bind_group(1, &bind_group, &[]);
             pass.set_pipeline(&self.faces);
             let side = grid.resolution.max_element().div_ceil(FACE_WORKGROUP_SIZE);
             pass.dispatch_workgroups(side, side, 6);
@@ -255,7 +219,6 @@ fn from_key(key: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::tests::binding_size;
 
     /// `order_key` in `faces.wesl`.
     fn order_key(value: f32) -> u32 {
@@ -280,12 +243,9 @@ mod tests {
         assert_eq!(from_key(!0), f32::INFINITY);
     }
 
+    /// The field's bindings, its grid among them, are `sparse_field`'s, checked with it.
     #[test]
-    fn kernel_validates_and_matches_uploaded_layouts() {
-        let module = shaders::compile(shaders::FACES).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            binding_size(&module, "grid") as usize,
-            size_of::<GpuSdfGrid>()
-        );
+    fn kernel_validates() {
+        shaders::compile(shaders::FACES).unwrap_or_else(|e| panic!("{e}"));
     }
 }

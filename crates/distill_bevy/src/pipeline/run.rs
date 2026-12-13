@@ -478,29 +478,18 @@ impl RenderJob for Run {
                 None,
             );
         }
+        let field = |id: &AssetId<Image>| fields.0.get(id).cloned();
         let faces = face_check
             .as_ref()
             .filter(|_| job.check_faces)
-            .map(|check| {
-                check.0.record(
-                    device.wgpu_device(),
-                    encoder.get(),
-                    &job.grid,
-                    &result.texture_view,
-                )
-            });
+            .zip(field(&job.result))
+            .map(|(check, result)| check.0.record(device.wgpu_device(), encoder.get(), &result));
         let steepness = steepness_check.as_ref().and_then(|check| {
-            let views: Vec<_> = job
-                .measure
-                .iter()
-                .map(|id| Some(&images.get(*id)?.texture_view))
-                .collect::<Option<_>>()?;
-            let probe = check.0.record(
-                device.wgpu_device(),
-                encoder.get(),
-                &job.grid,
-                &views.iter().map(|view| &***view).collect::<Vec<_>>(),
-            )?;
+            let measured: Vec<_> = job.measure.iter().map(field).collect::<Option<_>>()?;
+            let measured: Vec<&SparseSdf> = measured.iter().map(|field| &**field).collect();
+            let probe = check
+                .0
+                .record(device.wgpu_device(), encoder.get(), &measured)?;
             Some((probe, job.measure.clone()))
         });
         Some(RunDone {

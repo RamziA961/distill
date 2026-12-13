@@ -413,14 +413,12 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
         let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
         let texture = device.create_texture(&sdf_texture_descriptor(&grid));
         let view = texture.create_view(&Default::default());
-        voxelizer
+        let (field, _) = voxelizer
             .voxelize(&device, &queue, &bvh, &grid, &view)
             .unwrap_or_else(|e| panic!("{e}"));
         let check = distill_gpu::SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
         let mut encoder = device.create_command_encoder(&Default::default());
-        let probe = check
-            .record(&device, &mut encoder, &grid, &[&view])
-            .unwrap();
+        let probe = check.record(&device, &mut encoder, &[&field]).unwrap();
         queue.submit([encoder.finish()]);
         probe.start();
         let steepness = probe.wait(&device).unwrap()[0];
