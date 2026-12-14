@@ -9,7 +9,8 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::SdfData;
+use distill_bevy::{ReadbackError, SdfData};
+use distill_core::SparseField;
 
 use crate::{command::CommandError, object::OpenObject};
 
@@ -59,22 +60,25 @@ fn export_names(
         .collect())
 }
 
-/// A computed SDF and its values, read back from the GPU.
-type ReadBack<'a> = (Entity, &'a SdfData, Vec<f32>);
+/// A computed SDF's entity and its field, read back from the GPU.
+type ReadBack = (Entity, SparseField);
 
-/// Every computed SDF's values, read back from the GPU. Refused if none can be read.
-fn read_back<'a>(
-    sdfs: &'a Query<(Entity, &SdfData)>,
+/// Every computed SDF's field, read back from the GPU. Refused if none can be read.
+fn read_back(
+    sdfs: &Query<(Entity, &SdfData)>,
     device: &RenderDevice,
     queue: &RenderQueue,
-) -> Result<Vec<ReadBack<'a>>, CommandError> {
+) -> Result<Vec<ReadBack>, CommandError> {
     let mut read = Vec::new();
     let mut problems = Vec::new();
     for (entity, sdf) in sdfs.iter() {
         match sdf.read_back(device, queue) {
             None => problems.push(format!("{entity} is not computed yet.")),
+            Some(Err(ReadbackError::NotWhole)) => problems.push(format!(
+                "{entity}'s steps are still being run again; try once they settle."
+            )),
             Some(Err(error)) => problems.push(format!("Cannot read the SDF of {entity}: {error}")),
-            Some(Ok(values)) => read.push((entity, sdf, values)),
+            Some(Ok(field)) => read.push((entity, field)),
         }
     }
     if read.is_empty() {

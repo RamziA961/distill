@@ -1,5 +1,5 @@
-//! User scripts: a WESL function run once per voxel, reading one SDF texture and writing
-//! another.
+//! User scripts: a WESL function run at the points of a sparse field, reading one field
+//! and writing another.
 //!
 //! A script defines
 //!
@@ -12,38 +12,64 @@
 //! `distill::sdf` and `distill::noise` for primitives, combinators and noise. Its parameters
 //! are WGSL `override` declarations, set by name when the step is built.
 
-use distill_core::SdfGrid;
 use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
+use wgpu::util::DeviceExt;
 
 use crate::{
+    SparseSdf,
     shaders::{self, ShaderError},
-    voxelize::{GpuSdfGrid, SDF_FORMAT},
+    sparse,
+    sparse::Band,
+    voxelize::SDF_FORMAT,
 };
-use wgpu::util::DeviceExt;
 
 /// The function every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
 /// The parameter a script declares to say how far, in model units, it can move the surface
 /// outward: `override reach: f32 = amount;`. The grid leaves that much room around the
-/// mesh for it.
+/// mesh for it, and its input holds exact values that far outside its surface.
 pub const REACH_PARAMETER: &str = "reach";
 
-/// Must match `@workgroup_size` in [`HOST_ENTRY`].
+/// The parameter a script declares to say how far, in model units, it can make surface
+/// inside its input's: `override depth: f32 = thickness;`. Its input holds exact values
+/// that far inside its surface.
+pub const DEPTH_PARAMETER: &str = "depth";
+
+/// Must match `@workgroup_size` of `distill_script_corners` in [`HOST_ENTRY`] and of
+/// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// Appended to every script: runs its `sdf` once per voxel. Appended rather than prepended
-/// so errors in the script keep its own line numbers.
+/// Appended to every script: runs its `sdf` at every corner of the grid's cells, then at
+/// every voxel of the bricks `step.wesl` gives out. Appended rather than prepended so
+/// errors in the script keep its own line numbers.
 const HOST_ENTRY: &str = "
 
 @compute @workgroup_size(4, 4, 4)
-fn distill_script_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (!distill::script::in_grid(id)) {
+fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!distill::script::is_corner(corner)) {
         return;
     }
-    let d = distill::script::input_at(id);
-    let value = sdf(distill::script::voxel_center(id), d);
-    distill::script::write_output(id, value, d);
+    let id = distill::script::corner_voxel(corner);
+    let d = distill::script::input(id);
+    distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
+}
+
+@compute @workgroup_size(9, 9, 1)
+fn distill_script_bricks(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+) {
+    let slot = distill::script::brick_slot(group);
+    if (!distill::script::is_brick(slot)) {
+        return;
+    }
+    for (var z = 0u; z < 9u; z++) {
+        let texel = vec3<u32>(local.xy, z);
+        let id = distill::script::brick_voxel(slot, texel);
+        let d = distill::script::input(id);
+        distill::script::write_brick(slot, texel, sdf(distill::script::voxel_center(id), d), d);
+    }
 }
 ";
 
@@ -72,10 +98,10 @@ pub enum ScriptError {
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
     UnsupportedParameter { name: String, ty: String },
     #[error(
-        "`override {REACH_PARAMETER}` must be an f32 worked out from numbers and the script's \
-         other parameters, with + - * /, abs, min, max and clamp"
+        "`override {0}` must be an f32 worked out from numbers and the script's other \
+         parameters, with + - * /, abs, min, max and clamp"
     )]
-    Reach,
+    Declared(&'static str),
     /// The GPU refused the step. Checks before it should have caught any mistake in the
     /// script or its values, so this is a bug in distill or the driver.
     #[error("the GPU refused the script: {0}")]
@@ -143,6 +169,8 @@ pub struct Parameter {
 pub struct Script {
     module: Module,
     parameters: Vec<Parameter>,
+    /// Whether its `sdf` reads its input: `d`, or the input field through `sample_sdf`.
+    reads_input: bool,
 }
 
 impl Script {
@@ -158,14 +186,24 @@ impl Script {
         // such rather than as an error in the host's entry point.
         let alone = shaders::compile_source(source)?;
         check_entry(&alone)?;
+        let reads_input = reads_input(&alone);
 
         let module = shaders::compile_source(&format!("{source}{HOST_ENTRY}"))?;
         let parameters = parameters(&module)?;
-        let script = Self { module, parameters };
+        let script = Self {
+            module,
+            parameters,
+            reads_input,
+        };
         // Worked out from the defaults, with a value of 0 for parameters that have none,
-        // to refuse a reach that cannot be worked out on the CPU.
-        if script.reach(&[]).is_some_and(|reach| reach.is_err()) {
-            return Err(ScriptError::Reach);
+        // to refuse a reach or depth that cannot be worked out on the CPU.
+        for name in [REACH_PARAMETER, DEPTH_PARAMETER] {
+            if script
+                .declared(name, &[])
+                .is_some_and(|value| value.is_err())
+            {
+                return Err(ScriptError::Declared(name));
+            }
         }
         Ok(script)
     }
@@ -174,20 +212,43 @@ impl Script {
     /// `values` for its parameters, from its [`REACH_PARAMETER`]: `None` if it declares
     /// none. A reach below zero, or not a number, is zero.
     pub fn reach(&self, values: &[(&str, f64)]) -> Option<Result<f64, ScriptError>> {
-        let (_, reach) = self
+        self.declared(REACH_PARAMETER, values)
+    }
+
+    /// How far, in model units, the script says it can make surface inside its input's
+    /// with `values` for its parameters, from its [`DEPTH_PARAMETER`]: `None` if it
+    /// declares none. A depth below zero, or not a number, is zero.
+    pub fn depth(&self, values: &[(&str, f64)]) -> Option<Result<f64, ScriptError>> {
+        self.declared(DEPTH_PARAMETER, values)
+    }
+
+    /// Whether its `sdf` reads its input, `d` or the field through `sample_sdf`: a script
+    /// that makes a shape of its own asks nothing of the field before it.
+    pub fn reads_input(&self) -> bool {
+        self.reads_input
+    }
+
+    /// The value of the override `name`, worked out with `values` for the parameters,
+    /// at least zero: `None` if it declares none.
+    fn declared(
+        &self,
+        name: &'static str,
+        values: &[(&str, f64)],
+    ) -> Option<Result<f64, ScriptError>> {
+        let (_, declared) = self
             .module
             .overrides
             .iter()
-            .find(|(_, o)| o.name.as_deref() == Some(REACH_PARAMETER))?;
+            .find(|(_, o)| o.name.as_deref() == Some(name))?;
         let is_f32 = matches!(
-            self.module.types[reach.ty].inner,
+            self.module.types[declared.ty].inner,
             TypeInner::Scalar(naga::Scalar::F32)
         );
         let given = values
             .iter()
-            .find(|(name, _)| *name == REACH_PARAMETER)
+            .find(|(given, _)| *given == name)
             .map(|&(_, value)| value);
-        let value = match (is_f32, given, reach.init) {
+        let value = match (is_f32, given, declared.init) {
             (false, _, _) => None,
             (true, Some(value), _) => Some(value),
             (true, None, Some(init)) => evaluate(&self.module, init, values),
@@ -195,8 +256,8 @@ impl Script {
         };
         Some(
             value
-                .map(|reach| if reach > 0.0 { reach } else { 0.0 })
-                .ok_or(ScriptError::Reach),
+                .map(|value| if value > 0.0 { value } else { 0.0 })
+                .ok_or(ScriptError::Declared(name)),
         )
     }
 
@@ -228,6 +289,39 @@ impl Script {
             None => Ok(()),
         }
     }
+}
+
+/// Whether the `sdf` of `module`, a script alone, reads its input: uses its `d`, or reads
+/// a storage buffer or texture, which only the input field's bindings are. Yes if that
+/// cannot be told.
+fn reads_input(module: &Module) -> bool {
+    let Some((handle, function)) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_deref() == Some(ENTRY_FUNCTION))
+    else {
+        return true;
+    };
+    let Ok(info) = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::default(),
+    )
+    .validate(module) else {
+        return true;
+    };
+    // Its uses include those of the functions it calls.
+    let info = &info[handle];
+    let reads_d = function.expressions.iter().any(|(expression, kind)| {
+        matches!(kind, Expression::FunctionArgument(1)) && info[expression].ref_count > 0
+    });
+    let reads_field = module.global_variables.iter().any(|(global, variable)| {
+        let field = matches!(
+            variable.space,
+            naga::AddressSpace::Storage { .. } | naga::AddressSpace::Handle
+        );
+        field && !info[global].is_empty()
+    });
+    reads_d || reads_field
 }
 
 /// Checks that the script's `sdf` takes a point and a distance and returns a distance.
@@ -408,21 +502,27 @@ fn literal_value(literal: Literal) -> Option<f64> {
     })
 }
 
-/// A script built for the GPU with its parameter values, ready to run on any grid.
+/// A script built for the GPU with its parameter values, ready to run on any grid by a
+/// [`StepRunner`].
 pub struct ScriptStep {
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
+    corners: wgpu::ComputePipeline,
+    bricks: wgpu::ComputePipeline,
 }
 
 impl ScriptStep {
-    /// Builds `script` with `values` for its parameters. Parameters left out take their
-    /// defaults.
+    /// Builds `script` with `values` for its parameters, for `runner`. Parameters left out
+    /// take their defaults.
     pub fn new(
         device: &wgpu::Device,
+        runner: &StepRunner,
         script: &Script,
         values: &[(&str, f64)],
     ) -> Result<Self, ScriptError> {
         script.check_values(values)?;
+        // Only the grid's room and the bands read the reach and depth, but values they
+        // cannot be worked out from are refused here as any other bad value is.
+        script.reach(values).transpose()?;
+        script.depth(values).transpose()?;
         // The checks above should leave nothing for wgpu to refuse, but if it does, report
         // it here rather than leave a broken pipeline to fail when it runs.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -430,108 +530,307 @@ impl ScriptStep {
             label: Some("distill script"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill script"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        // Read with textureLoad and interpolated in the shader, so the
-                        // format needs no filtering support.
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
+        let pipeline = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&runner.layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: values,
+                    ..Default::default()
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
+                cache: None,
+            })
+        };
+        let corners = pipeline("distill_script_corners");
+        let bricks = pipeline("distill_script_bricks");
+        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+            return Err(ScriptError::Pipeline(error.to_string()));
+        }
+        Ok(Self { corners, bricks })
+    }
+}
+
+/// Runs script steps from one sparse field into another: see `script.wesl` and
+/// `step.wesl`. Steps are built for it with [`ScriptStep::new`].
+pub struct StepRunner {
+    read_layout: wgpu::BindGroupLayout,
+    write_layout: wgpu::BindGroupLayout,
+    dispatch_layout: wgpu::BindGroupLayout,
+    propagate_layout: wgpu::BindGroupLayout,
+    marks_layout: wgpu::BindGroupLayout,
+    /// The layout of the passes that run the script, or choose bricks: the input to read,
+    /// the output to write, and the output's marks and band.
+    layout: wgpu::PipelineLayout,
+    choose: wgpu::ComputePipeline,
+    begin_round: wgpu::ComputePipeline,
+    choose_marked: wgpu::ComputePipeline,
+    arguments: wgpu::ComputePipeline,
+    leaks: wgpu::ComputePipeline,
+    propagate: wgpu::ComputePipeline,
+}
+
+/// A compute pass in `encoder` with `groups` set, each at its index.
+fn begin<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: &str,
+    groups: &[(u32, &wgpu::BindGroup)],
+) -> wgpu::ComputePass<'a> {
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: None,
+    });
+    for &(index, group) in groups {
+        pass.set_bind_group(index, group, &[]);
+    }
+    pass
+}
+
+/// Rounds of bricks a step gives to cells its surface leaked into, after the first. A
+/// round with nothing to do dispatches no bricks, and costs a check of the bricks' faces.
+const LEAK_ROUNDS: u32 = 6;
+
+impl StepRunner {
+    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+        let module = shaders::compile(shaders::STEP)?;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("distill step"),
+            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+        });
+        let read_layout = SparseSdf::read_layout(device);
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let storage = |binding, read_only| {
+            entry(
+                binding,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )
+        };
+        let group_layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let write_layout = group_layout(
+            "distill step output",
+            &[
+                storage(0, false),
+                storage(1, false),
+                storage(2, false),
+                storage(3, false),
+                entry(
+                    4,
+                    wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
                         format: SDF_FORMAT,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
+                ),
+            ],
+        );
+        let dispatch_layout = group_layout("distill step dispatch", &[storage(0, false)]);
+        let propagate_layout = group_layout("distill step input counter", &[storage(1, true)]);
+        let marks_layout = group_layout(
+            "distill step marks",
+            &[
+                storage(0, false),
+                entry(
+                    1,
+                    wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    count: None,
-                },
+                ),
             ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("distill script"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("distill script"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("distill_script_main"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: values,
-                ..Default::default()
-            },
-            cache: None,
-        });
-        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-            return Err(ScriptError::Pipeline(error.to_string()));
-        }
-        Ok(Self { pipeline, layout })
+        );
+        let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("distill step"),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        let layout = pipeline_layout(&[
+            Some(&read_layout),
+            Some(&write_layout),
+            None,
+            Some(&marks_layout),
+        ]);
+        let arguments_layout =
+            pipeline_layout(&[None, Some(&write_layout), Some(&dispatch_layout)]);
+        let leaks_layout = pipeline_layout(&[Some(&read_layout), None, None, Some(&marks_layout)]);
+        let propagate_pipeline_layout = pipeline_layout(&[
+            None,
+            Some(&write_layout),
+            Some(&propagate_layout),
+            Some(&marks_layout),
+        ]);
+        let pipeline = |entry_point, layout| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(layout),
+                module: &shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Ok(Self {
+            choose: pipeline("choose", &layout),
+            begin_round: pipeline("begin_round", &layout),
+            choose_marked: pipeline("choose_marked", &layout),
+            arguments: pipeline("arguments", &arguments_layout),
+            leaks: pipeline("leaks", &leaks_layout),
+            propagate: pipeline("propagate", &propagate_pipeline_layout),
+            read_layout,
+            write_layout,
+            dispatch_layout,
+            propagate_layout,
+            marks_layout,
+            layout,
+        })
     }
 
-    /// Records a pass that runs the script on every voxel of `grid`, reading `input` and
-    /// writing `output`. Both must view textures made from [`crate::sdf_texture_descriptor`]
-    /// for the same grid, and must not be the same texture.
+    /// Records the passes running `step` from `input` into `output`, two fields on the
+    /// same grid: the script at every corner, the cells where the output may come within
+    /// `band` given bricks, and the script at every voxel of those the pool holds; then
+    /// rounds giving bricks to cells the surface leaked into, all on the GPU.
     pub fn run(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        grid: &SdfGrid,
-        input: &wgpu::TextureView,
-        output: &wgpu::TextureView,
+        step: &ScriptStep,
+        input: &SparseSdf,
+        output: &SparseSdf,
+        band: Band,
     ) {
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill script grid"),
-            contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
+        let grid = input.grid();
+        debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
+        let bind = |label, layout, entries: &[(u32, wgpu::BindingResource)]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &entries
+                    .iter()
+                    .map(|(binding, resource)| wgpu::BindGroupEntry {
+                        binding: *binding,
+                        resource: resource.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            })
+        };
+        let read = input.read_group(device, &self.read_layout);
+        let read_output = output.read_group(device, &self.read_layout);
+        let write = bind(
+            "distill step output",
+            &self.write_layout,
+            &[
+                (0, output.coarse().as_entire_binding()),
+                (1, output.table().as_entire_binding()),
+                (2, output.brick_cells().as_entire_binding()),
+                (3, output.counter().as_entire_binding()),
+                (4, wgpu::BindingResource::TextureView(output.pool_view())),
+            ],
+        );
+        let dispatch = bind(
+            "distill step dispatch",
+            &self.dispatch_layout,
+            &[(0, output.dispatch().as_entire_binding())],
+        );
+        let counted = bind(
+            "distill step input counter",
+            &self.propagate_layout,
+            &[(1, input.counter().as_entire_binding())],
+        );
+        let band = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("distill step band"),
+            contents: bytemuck::bytes_of(&band),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill script"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(input),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(output),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: uniform.as_entire_binding(),
-                },
+        let marks = bind(
+            "distill step marks",
+            &self.marks_layout,
+            &[
+                (0, output.marks().as_entire_binding()),
+                (1, band.as_entire_binding()),
             ],
-        });
+        );
+        let cells = sparse::cells(grid);
+        let corners = cells + 1;
+        let over = |n: glam::UVec3| {
+            (
+                n.x.div_ceil(WORKGROUP_SIZE),
+                n.y.div_ceil(WORKGROUP_SIZE),
+                n.z.div_ceil(WORKGROUP_SIZE),
+            )
+        };
+        encoder.clear_buffer(output.counter(), 0, None);
+        encoder.clear_buffer(output.marks(), 0, None);
+        // Each pass sets only the groups its pipelines read, so a pool written in one pass
+        // can be read in a later one.
+        let script_groups = [(0, &read), (1, &write), (3, &marks)];
+        let bricks = |encoder: &mut wgpu::CommandEncoder| {
+            let mut pass = begin(
+                encoder,
+                "distill step arguments",
+                &[(1, &write), (2, &dispatch)],
+            );
+            pass.set_pipeline(&self.arguments);
+            pass.dispatch_workgroups(1, 1, 1);
+            drop(pass);
+            // A pass of its own, as a dispatch cannot read its workgroups from a buffer
+            // bound for writing.
+            let mut pass = begin(encoder, "distill step bricks", &script_groups);
+            pass.set_pipeline(&step.bricks);
+            pass.dispatch_workgroups_indirect(output.dispatch(), 0);
+            drop(pass);
+            let mut pass = begin(
+                encoder,
+                "distill step leaks",
+                &[(0, &read_output), (3, &marks)],
+            );
+            pass.set_pipeline(&self.leaks);
+            let (x, y, z) = over(cells);
+            pass.dispatch_workgroups(x, y, z);
+        };
 
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill script"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        let groups = grid.resolution.map(|n| n.div_ceil(WORKGROUP_SIZE));
-        pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        let mut pass = begin(encoder, "distill step", &script_groups);
+        pass.set_pipeline(&step.corners);
+        let (x, y, z) = over(corners);
+        pass.dispatch_workgroups(x, y, z);
+        pass.set_pipeline(&self.choose);
+        let (x, y, z) = over(cells);
+        pass.dispatch_workgroups(x, y, z);
+        drop(pass);
+        bricks(encoder);
+        for _ in 0..LEAK_ROUNDS {
+            let mut pass = begin(encoder, "distill step round", &script_groups);
+            pass.set_pipeline(&self.begin_round);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.choose_marked);
+            let (x, y, z) = over(cells);
+            pass.dispatch_workgroups(x, y, z);
+            drop(pass);
+            bricks(encoder);
+        }
+        let mut pass = begin(
+            encoder,
+            "distill step flags",
+            &[(1, &write), (2, &counted), (3, &marks)],
+        );
+        pass.set_pipeline(&self.propagate);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 }
 
@@ -541,6 +840,72 @@ mod tests {
 
     fn compile(source: &str) -> Result<Script, ScriptError> {
         Script::compile(source)
+    }
+
+    /// A script reads its input if it uses `d` or samples the field, and not if it only
+    /// makes a shape of its own, even one that reads the grid.
+    #[test]
+    fn a_script_reads_its_input_only_if_it_uses_it() {
+        let reads = |source: &str| {
+            compile(source)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .reads_input()
+        };
+        assert!(reads(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.1; }"
+        ));
+        assert!(reads(
+            "import distill::script::sample_sdf;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(p + vec3<f32>(0.1)); }"
+        ));
+        assert!(!reads(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.0; }"
+        ));
+        assert!(!reads(
+            "import distill::script::voxel_size;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - voxel_size(); }"
+        ));
+        // Read only by a function it calls.
+        assert!(reads(
+            "fn grow(d: f32) -> f32 { return d - 0.1; }
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return grow(d); }"
+        ));
+    }
+
+    /// A depth is worked out from the script's parameters, as a reach is.
+    #[test]
+    fn a_depth_follows_the_parameters_it_is_worked_out_from() {
+        let script = compile(
+            "override thickness: f32 = 0.2;
+             override depth: f32 = thickness * 2.0;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
+        )
+        .unwrap();
+        assert_eq!(script.depth(&[]).unwrap().unwrap(), 0.4000000059604645);
+        assert_eq!(script.depth(&[("thickness", 0.5)]).unwrap().unwrap(), 1.0);
+        assert!(script.reach(&[]).is_none());
+        assert!(
+            compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
+                .unwrap()
+                .depth(&[])
+                .is_none()
+        );
+    }
+
+    /// An offset by a signed amount reads as deep as it shrinks and reaches as far as it
+    /// grows; a negative one counts as none.
+    #[test]
+    fn a_signed_offset_works_out_its_reach_and_depth() {
+        let script = compile(
+            "override amount: f32 = 0.5;
+             override reach: f32 = amount;
+             override depth: f32 = -amount;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
+        )
+        .unwrap();
+        assert_eq!(script.reach(&[]).unwrap().unwrap(), 0.5);
+        assert_eq!(script.depth(&[]).unwrap().unwrap(), 0.0);
+        assert_eq!(script.depth(&[("amount", -0.25)]).unwrap().unwrap(), 0.25);
     }
 
     #[test]
@@ -696,7 +1061,10 @@ mod tests {
                  fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return d - amount; }}"
             ))
             .unwrap_err();
-            assert!(matches!(error, ScriptError::Reach), "{reach}: {error}");
+            assert!(
+                matches!(error, ScriptError::Declared(REACH_PARAMETER)),
+                "{reach}: {error}"
+            );
         }
     }
 

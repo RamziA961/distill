@@ -9,7 +9,7 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::SdfData;
-use distill_core::{TriangleMesh, surface_nets};
+use distill_core::{Field, TriangleMesh, surface_nets};
 
 use super::{export_names, output_dir, read_back};
 use crate::{
@@ -31,8 +31,8 @@ pub fn export_mesh(
     let dir = output_dir(dir, "export")?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
-    for ((entity, sdf, values), name) in read.into_iter().zip(names) {
-        let mesh = surface_nets(&sdf.grid, &values);
+    for ((entity, read), name) in read.into_iter().zip(names) {
+        let mesh = surface_nets(&Field::sparse(&read));
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));
             continue;

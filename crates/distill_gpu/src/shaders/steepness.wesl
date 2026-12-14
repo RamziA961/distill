@@ -1,5 +1,11 @@
-// How steep a field is: the most its value can change per voxel width, which is 1 for a
-// true distance and 2 for a field twice as steep. One invocation per voxel of the grid.
+// How steep a sparse field is at its surface: the most its value can change per voxel
+// width there, which is 1 for a true distance and 2 for a field twice as steep. One
+// invocation per voxel of the grid; only voxels beside a change of sign are measured,
+// which lie in cells with bricks, so the others are passed over at their cell. That is where
+// a march needs to trust the field's values. A voxelized mesh is exact there, and past the
+// band about its surface is its coarse grid interpolated, which can overstate a distance
+// near sharp features by a voxel or so: measured, that would make the march slow for the
+// whole field.
 //
 // Two measures are taken at each voxel, and the larger kept:
 //
@@ -16,17 +22,12 @@
 // march overstates its distances by no more than the rounding then, a small share of
 // them, which a march can afford.
 
-import package::common_types::{SdfGrid, sdf_from_texel};
-
-@group(0) @binding(0)
-var field: texture_3d<f32>;
-
-@group(0) @binding(1)
-var<uniform> grid: SdfGrid;
+import package::sparse::{BRICK, EMPTY, cell_index_of, cells_of, field_at};
+import package::sparse_field::{field_table, grid};
 
 /// The steepness, as the bits of a float that is not negative, which order as the floats
 /// do; cleared to zero, for none found yet.
-@group(0) @binding(2)
+@group(1) @binding(0)
 var<storage, read_write> steepest: atomic<u32>;
 
 var<workgroup> group_steepest: atomic<u32>;
@@ -36,7 +37,13 @@ var<workgroup> group_steepest: atomic<u32>;
 const INFINITE_BITS: u32 = 0x7f800000u;
 
 fn value_at(voxel: vec3<u32>) -> f32 {
-    return sdf_from_texel(textureLoad(field, vec3<i32>(voxel), 0).r, grid);
+    return field_at(voxel) * grid.voxel_size;
+}
+
+// Whether `id` lies in a cell with a brick, where any change of sign is.
+fn in_brick(id: vec3<u32>) -> bool {
+    let cells = cells_of(grid.resolution);
+    return field_table[cell_index_of(id / BRICK, cells)] != EMPTY;
 }
 
 // The most that storing `value` as a half float can have moved it: `sdf_to_texel` rounds
@@ -58,6 +65,32 @@ fn keep(steepness: f32) {
     }
 }
 
+// Whether the field changes sign at voxel `id` or between it and a neighbour: the voxels
+// about the surface, where the field is held exactly; see the top of this file.
+fn at_surface(id: vec3<u32>) -> bool {
+    let inside = value_at(id) < 0.0;
+    for (var axis = 0u; axis < 3u; axis++) {
+        for (var side = 0u; side < 2u; side++) {
+            var next = id;
+            if side == 1u {
+                next[axis] += 1u;
+                if next[axis] >= grid.resolution[axis] {
+                    continue;
+                }
+            } else {
+                if id[axis] == 0u {
+                    continue;
+                }
+                next[axis] -= 1u;
+            }
+            if (value_at(next) < 0.0) != inside {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn main(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -67,7 +100,7 @@ fn main(
         atomicStore(&group_steepest, 0u);
     }
     workgroupBarrier();
-    if all(id < grid.resolution) {
+    if all(id < grid.resolution) && in_brick(id) && at_surface(id) {
         let here = value_at(id);
         var gradient = vec3<f32>(0.0);
         var central = true;

@@ -20,7 +20,7 @@ mod shader_tests;
 mod voxelization;
 
 pub use bvh::{BvhData, BvhPlugin, BvhTargetMarker};
-pub use distill_gpu::{PendingRead, ReadbackError};
+pub use distill_gpu::{PendingSparseRead, ReadbackError};
 pub use pipeline::{
     PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline,
     StepError,
@@ -35,10 +35,10 @@ pub use preview::{
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
-pub use sdf::{FieldAt, SdfData};
+pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use voxelization::{
-    GridRoom, Sides, VoxelResolution, VoxelizationPlugin, VoxelizationSystems,
-    VoxelizeTargetMarker, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution,
+    VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };
 
 /// Every distill plugin: BVHs, voxelization, scripts, pipelines and the preview.

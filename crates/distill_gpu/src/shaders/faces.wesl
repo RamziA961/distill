@@ -6,13 +6,8 @@
 // shallower than a distance, and far from its surface can depend on the grid itself, but
 // which voxels are inside is what the result is.
 
-import package::common_types::{SdfGrid, sdf_from_texel};
-
-@group(0) @binding(0)
-var field: texture_3d<f32>;
-
-@group(0) @binding(1)
-var<uniform> grid: SdfGrid;
+import package::sparse::field_at;
+import package::sparse_field::grid;
 
 /// What both passes find, in a buffer cleared to zero, which stands for nothing found yet.
 struct Found {
@@ -29,7 +24,7 @@ struct Found {
     solid_max: array<atomic<u32>, 3>,
 }
 
-@group(0) @binding(2)
+@group(1) @binding(0)
 var<storage, read_write> found: Found;
 
 /// `value`'s bits, reordered so that unsigned integers sort as the floats do.
@@ -59,14 +54,14 @@ fn faces(@builtin(global_invocation_id) id: vec3<u32>) {
     voxel[across.x] = id.x;
     voxel[across.y] = id.y;
     voxel[axis] = select(0u, n[axis] - 1u, face % 2u == 1u);
-    let value = sdf_from_texel(textureLoad(field, vec3<i32>(voxel), 0).r, grid);
+    let value = field_at(voxel) * grid.voxel_size;
     atomicMax(&found.lowest[face], ~order_key(value));
     if n[axis] < 2u {
         return;
     }
     var inner = voxel;
     inner[axis] = select(1u, n[axis] - 2u, face % 2u == 1u);
-    let inside = sdf_from_texel(textureLoad(field, vec3<i32>(inner), 0).r, grid);
+    let inside = field_at(inner) * grid.voxel_size;
     atomicMax(&found.past[face], ~order_key(2.0 * value - inside));
 }
 
@@ -86,8 +81,7 @@ fn solid(
         atomicStore(&group_max[local], 0u);
     }
     workgroupBarrier();
-    // A texel has its value's sign.
-    if all(id < grid.resolution) && textureLoad(field, vec3<i32>(id), 0).r < 0.0 {
+    if all(id < grid.resolution) && field_at(id) < 0.0 {
         for (var axis = 0u; axis < 3u; axis++) {
             atomicMax(&group_min[axis], ~id[axis]);
             atomicMax(&group_max[axis], id[axis] + 1u);

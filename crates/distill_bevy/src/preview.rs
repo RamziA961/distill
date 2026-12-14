@@ -3,11 +3,13 @@
 
 use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 
+mod field_binding;
 mod raymarch;
 mod raymarch_material;
 mod raymarch_systems;
 mod section_plane;
 
+pub use field_binding::FieldBinding;
 pub use raymarch::RaymarchRenderTarget;
 pub use raymarch_material::{
     MAX_MARCH_STEEPNESS, PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS,
@@ -68,6 +70,12 @@ impl Plugin for PreviewPlugin {
     }
 }
 
+/// `distill::sparse_field`, bound in a material's group.
+const SPARSE_FIELD: distill_gpu::shaders::ShaderFile = distill_gpu::shaders::ShaderFile {
+    name: "sparse_field",
+    source: include_str!("shaders/sparse_field.wesl"),
+};
+
 /// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
 /// name and source.
 const RAYMARCH_MODULES: [(&str, &str); 5] = [
@@ -80,7 +88,8 @@ const RAYMARCH_MODULES: [(&str, &str); 5] = [
 
 /// Keeps distill_gpu's shared WESL modules and the raymarcher's own modules loaded, so
 /// `import distill::...` resolves in the raymarcher and in any other shader the app loads,
-/// and `import distill_bevy::raymarch::...` in the raymarcher.
+/// and `import distill_bevy::raymarch::...` in the raymarcher. `distill::sparse_field` is
+/// the app's own, binding the sparse field in a material's group.
 #[derive(Resource)]
 struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
 
@@ -88,7 +97,12 @@ fn load_shader_library(app: &mut App) {
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
     let library = distill_gpu::shaders::LIBRARY
         .iter()
-        .map(|file| Shader::from_wesl(file.source, file.embedded_path()));
+        .filter(|file| file.name != SPARSE_FIELD.name)
+        .map(|file| Shader::from_wesl(file.source, file.embedded_path()))
+        .chain([Shader::from_wesl(
+            SPARSE_FIELD.source,
+            SPARSE_FIELD.embedded_path(),
+        )]);
     let raymarch = RAYMARCH_MODULES.iter().map(|(name, source)| {
         Shader::from_wesl(
             *source,
@@ -100,4 +114,20 @@ fn load_shader_library(app: &mut App) {
         .map(|shader| shaders.add(shader))
         .collect();
     app.insert_resource(ShaderLibrary(handles));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app's `sparse_field` takes the place of one of distill_gpu's library, so a module
+    /// renamed there is not loaded beside it.
+    #[test]
+    fn the_apps_sparse_field_replaces_the_librarys() {
+        let replaced = distill_gpu::shaders::LIBRARY
+            .iter()
+            .filter(|file| file.name == SPARSE_FIELD.name)
+            .count();
+        assert_eq!(replaced, 1);
+    }
 }

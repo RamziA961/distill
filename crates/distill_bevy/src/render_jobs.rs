@@ -123,6 +123,10 @@ impl<J: RenderJob> Default for Jobs<J> {
     }
 }
 
+/// Where every job is recorded in the render world, after assets are prepared.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RecordJobs;
+
 /// Sets up `J`'s queue, its extraction and its recording, and [`JobsDone<J>`] in the main
 /// world. Without a render world nothing is ever done.
 pub(crate) fn add_render_jobs<J: RenderJob>(app: &mut App) {
@@ -138,6 +142,7 @@ pub(crate) fn add_render_jobs<J: RenderJob>(app: &mut App) {
         .add_systems(
             Render,
             record_jobs::<J>
+                .in_set(RecordJobs)
                 .after(RenderSystems::PrepareAssets)
                 .before(RenderSystems::Render),
         );

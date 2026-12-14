@@ -5,6 +5,7 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::SdfData;
+use distill_core::Field;
 use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
@@ -41,13 +42,13 @@ pub fn export_slices(
     let names = export_names(name, object.as_deref(), read.len())?;
     let dir = output_dir(dir, "snapshot")?;
     let mut count = 0;
-    for ((entity, sdf, voxels), name) in read.into_iter().zip(names) {
-        let n = sdf.grid.resolution;
+    for ((entity, read), name) in read.into_iter().zip(names) {
+        let field = Field::sparse(&read);
         let SliceStack(slices) = match kind {
-            SliceKind::Occupancy => occupancy_visualization(&voxels, n),
-            SliceKind::SignedDistance => signed_distance_visualization(&voxels, n),
-            SliceKind::AbsoluteDistance => absolute_distance_visualization(&voxels, n),
-            SliceKind::MaximumSurfaceProjection => max_surface_projection(&voxels, n),
+            SliceKind::Occupancy => occupancy_visualization(&field),
+            SliceKind::SignedDistance => signed_distance_visualization(&field),
+            SliceKind::AbsoluteDistance => absolute_distance_visualization(&field),
+            SliceKind::MaximumSurfaceProjection => max_surface_projection(&field),
         };
         for (i, slice) in slices.iter().enumerate() {
             let path = dir.join(format!("{name}_{}_{i:03}.png", file_tag(kind)));
@@ -61,15 +62,16 @@ pub fn export_slices(
     Ok(Outcome::Slices { dir, count })
 }
 
-/// Where voxel `(x, y, z)` of a grid of `n` voxels is stored, as `SdfGrid::linear_index`.
-fn voxel_index(n: UVec3, x: u32, y: u32, z: u32) -> usize {
-    x as usize + (y as usize + z as usize * n.y as usize) * n.x as usize
+/// Every value of `field`, one a voxel.
+fn values<'a>(field: &'a Field) -> impl Iterator<Item = f32> + 'a {
+    field.grid.indices().map(|index| field.at(index))
 }
 
-fn signed_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
+fn signed_distance_visualization(field: &Field) -> SliceStack {
+    let n = field.grid.resolution;
     // Find min/max for normalization
-    let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
-    let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let min_val = values(field).fold(f32::INFINITY, f32::min);
+    let max_val = values(field).fold(f32::NEG_INFINITY, f32::max);
     let abs_max = min_val.abs().max(max_val.abs());
     info!(min = min_val, max = max_val, abs_max = abs_max);
 
@@ -80,8 +82,7 @@ fn signed_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
 
         for z in 0..n.z {
             for x in 0..n.x {
-                let index = voxel_index(n, x, y, z);
-                let value = voxels[index];
+                let value = field.at(UVec3::new(x, y, z));
 
                 // Normalize value to [-1.0, 1.0]
                 let normalized = (value / abs_max).clamp(-1.0, 1.0);
@@ -106,17 +107,12 @@ fn signed_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     SliceStack(slices)
 }
 
-fn absolute_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
-    let unsigned_voxels = voxels.iter().map(|f| f.abs()).collect::<Vec<_>>();
-
+fn absolute_distance_visualization(field: &Field) -> SliceStack {
+    let n = field.grid.resolution;
     // Find min/max for normalization
-    let min_val = unsigned_voxels
-        .iter()
-        .cloned()
-        .fold(f32::INFINITY, f32::min);
-    let max_val = unsigned_voxels
-        .iter()
-        .cloned()
+    let min_val = values(field).map(f32::abs).fold(f32::INFINITY, f32::min);
+    let max_val = values(field)
+        .map(f32::abs)
         .fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
@@ -127,8 +123,7 @@ fn absolute_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
 
         for z in 0..n.z {
             for x in 0..n.x {
-                let index = voxel_index(n, x, y, z);
-                let value = unsigned_voxels[index];
+                let value = field.at(UVec3::new(x, y, z)).abs();
 
                 // Normalize to 0..255
                 let normalized = ((value - min_val) / (max_val - min_val)).clamp(0.0, 1.0);
@@ -145,10 +140,11 @@ fn absolute_distance_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     SliceStack(slices)
 }
 
-fn occupancy_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
+fn occupancy_visualization(field: &Field) -> SliceStack {
+    let n = field.grid.resolution;
     // Find min/max for normalization
-    let min_val = voxels.iter().cloned().fold(f32::INFINITY, f32::min);
-    let max_val = voxels.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let min_val = values(field).fold(f32::INFINITY, f32::min);
+    let max_val = values(field).fold(f32::NEG_INFINITY, f32::max);
     info!(min = min_val, max = max_val);
 
     let mut slices = Vec::with_capacity(n.y as usize);
@@ -158,8 +154,7 @@ fn occupancy_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
 
         for z in 0..n.z {
             for x in 0..n.x {
-                let index = voxel_index(n, x, y, z);
-                let value = voxels[index];
+                let value = field.at(UVec3::new(x, y, z));
 
                 // Normalize to 0..255
                 let normalized = if value < 0.0 { 0.0 } else { 1.0 };
@@ -176,7 +171,8 @@ fn occupancy_visualization(voxels: &[f32], n: UVec3) -> SliceStack {
     SliceStack(slices)
 }
 
-fn max_surface_projection(voxels: &[f32], n: UVec3) -> SliceStack {
+fn max_surface_projection(field: &Field) -> SliceStack {
+    let n = field.grid.resolution;
     let mut img = GrayImage::new(n.z, n.x);
 
     for z in 0..n.z {
@@ -184,8 +180,7 @@ fn max_surface_projection(voxels: &[f32], n: UVec3) -> SliceStack {
             let mut max_density = 0.0f32;
 
             for y in 0..n.y {
-                let index = voxel_index(n, x, y, z);
-                let d = voxels[index].abs();
+                let d = field.at(UVec3::new(x, y, z)).abs();
 
                 // surface-enhanced density
                 let density = 1.0 / (d + 1e-3);

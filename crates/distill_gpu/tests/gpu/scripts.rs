@@ -1,10 +1,12 @@
 //! Scripts run on the GPU, from an exact sphere field, checked against what they compute.
 
-use distill_core::{Aabb, SdfGrid};
-use distill_gpu::{Script, ScriptStep, read_sdf, sdf_texture_descriptor};
+use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
+use distill_gpu::{
+    Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
+};
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
-use super::{gpu, voxels, write_sdf};
+use super::{gpu, voxels};
 
 const RADIUS: f32 = 1.0;
 
@@ -18,46 +20,57 @@ fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
 }
 
-/// Fills a texture with the sphere's field, runs `steps` one after another, each reading
-/// the texture the last one wrote, and reads the result back.
+/// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
+/// reading the field the last one wrote, and reads the result back, as its value at
+/// every voxel.
 fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
-    // The test writes the input from the CPU, which the app never does.
-    let mut descriptor = sdf_texture_descriptor(grid);
-    descriptor.usage |= wgpu::TextureUsages::COPY_DST;
-    let textures = [(); 2].map(|()| device.create_texture(&descriptor));
-    let views = textures
-        .each_ref()
-        .map(|t| t.create_view(&Default::default()));
-
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
-    write_sdf(&queue, &textures[0], grid, &input);
-
+    let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
+    // Room for a brick in every cell, so no step runs out.
+    let cells = input.cell_count() as u32;
+    let fields = [
+        SparseSdf::upload(&device, &queue, &input).unwrap(),
+        SparseSdf::new(&device, grid, cells).unwrap(),
+        SparseSdf::new(&device, grid, cells).unwrap(),
+    ];
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
+    let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let step = ScriptStep::new(&device, &script, values).unwrap_or_else(|e| panic!("{e}"));
-        step.run(
+        let step =
+            ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
+        let output = 1 + i % 2;
+        runner.run(
             &device,
             &mut encoder,
-            grid,
-            &views[i % 2],
-            &views[(i + 1) % 2],
+            &step,
+            &fields[last],
+            &fields[output],
+            Band::SURFACE,
         );
+        last = output;
     }
     queue.submit([encoder.finish()]);
-    read_sdf(&device, &queue, &textures[steps.len() % 2], grid).unwrap()
+    let read = read_sparse(&device, &queue, &fields[last]).unwrap();
+    let field = Field::sparse(&read);
+    voxels(grid).map(|v| field.at(v)).collect()
 }
 
-/// Checks every voxel against `expected`, skipping those it returns `None` for, to within
-/// `tolerance` and what storing the input and the output as half floats can move them: up
-/// to 1/2048 of each, carried through the script.
+/// Checks every voxel against `expected`, skipping those it returns `None` for. Within the
+/// band about the surface, where bricks hold the output, to within `tolerance` and what
+/// storing the input and the output as half floats can move them: up to 1/2048 of each,
+/// carried through the script. Past it, where the output is its cells' corners
+/// interpolated, on the same side and within a cell.
 fn assert_field(
     grid: &SdfGrid,
     values: &[f32],
     tolerance: f32,
     expected: impl Fn(UVec3, Vec3) -> Option<f32>,
 ) {
+    let band = BAND_VOXELS * grid.voxel_size;
+    let cell = BRICK as f32 * grid.voxel_size;
     for voxel in voxels(grid) {
         let p = grid.voxel_center(voxel);
         let Some(expected) = expected(voxel, p) else {
@@ -65,6 +78,13 @@ fn assert_field(
         };
         let value = values[grid.linear_index(voxel)];
         let rounding = 2.0 * expected.abs().max(sphere(p).abs()) / 2048.0;
+        if expected.abs() > band + tolerance + rounding {
+            assert!(
+                (value < 0.0) == (expected < 0.0) && (value - expected).abs() <= cell + tolerance,
+                "voxel {voxel} at {p}, past the band: {value}, expected {expected}"
+            );
+            continue;
+        }
         assert!(
             (value - expected).abs() <= tolerance + rounding,
             "voxel {voxel} at {p}: {value}, expected {expected}"
@@ -74,12 +94,14 @@ fn assert_field(
 
 /// Steps that pass their input through keep it exactly, however many there are: a value
 /// that comes back from model units a hair under what it was is still rounded back to it,
-/// not lowered a half-float step each time, as a GPU that truncates would.
+/// not lowered a half-float step each time, as a GPU that truncates would. Compared with
+/// one such step rather than the input: the input's corners hold exact distances, and a
+/// step reads a corner in a brick as the brick holds it, a half float.
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
-    let input = run(&grid, &[]);
     let identity = ("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[][..]);
+    let input = run(&grid, &[identity]);
     let values = run(&grid, &[identity; 8]);
     for (i, (value, input)) in values.iter().zip(&input).enumerate() {
         assert_eq!(
@@ -105,8 +127,16 @@ fn values_that_are_not_finite_are_made_so() {
     ";
     let values = run(&grid, &[(script, &[])]);
     let diagonal = grid.extent().length();
-    assert_field(&grid, &values, 1e-4 * diagonal, |_, p| {
-        Some(if p.x < -0.3 {
+    // The field jumps, so between corners far from the surface it is not what the script
+    // gives there: check where the script ran, at the corners and in the bricks, which
+    // the input's surface keeps.
+    let last = grid.resolution - 1;
+    let ran = |v: UVec3, p: Vec3| {
+        let corner = (v % BRICK).cmpeq(UVec3::ZERO) | v.cmpeq(last);
+        corner.all() || sphere(p).abs() <= BAND_VOXELS * grid.voxel_size
+    };
+    assert_field(&grid, &values, 1e-4 * diagonal, |v, p| {
+        ran(v, p).then_some(if p.x < -0.3 {
             sphere(p)
         } else if p.y > 0.3 {
             diagonal
@@ -600,8 +630,9 @@ fn bad_values_are_refused() {
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * f32(count); }",
     )
     .unwrap_or_else(|e| panic!("{e}"));
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     for value in [-1.0, 2.5] {
-        let error = ScriptStep::new(&device, &script, &[("count", value)])
+        let error = ScriptStep::new(&device, &runner, &script, &[("count", value)])
             .err()
             .unwrap_or_else(|| panic!("count = {value} was accepted"));
         assert!(
@@ -637,4 +668,160 @@ fn error_scopes_on_different_threads_are_apart() {
         popped.wait();
         assert!(ours.expect("popping a scope panicked").is_none());
     });
+}
+
+/// A step whose bricks pass its pool's capacity fills the pool and counts every brick it
+/// wanted, so the run can be redone with room for them; it flags its field as not whole,
+/// which is not read back, as its cells without a brick may hold surface.
+#[test]
+fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
+    let (device, queue) = gpu();
+    let grid = grid();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    let cells = input.cell_count() as u32;
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let roomy = SparseSdf::new(&device, &grid, cells).unwrap();
+    let cramped = SparseSdf::new(&device, &grid, 4).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let script = Script::compile(OFFSET).unwrap_or_else(|e| panic!("{e}"));
+    let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut tally = BrickTally::new(&device, 2);
+    for output in [&roomy, &cramped] {
+        runner.run(&device, &mut encoder, &step, &source, output, Band::SURFACE);
+        tally.record(&mut encoder, output);
+    }
+    let counts = tally.finish();
+    queue.submit([encoder.finish()]);
+    counts.start();
+    let [roomy_count, cramped_count] = counts.wait(&device).unwrap()[..] else {
+        panic!("two steps");
+    };
+    let wanted = roomy_count.bricks;
+    assert!(wanted > cramped.capacity(), "{wanted} bricks");
+    assert_eq!(cramped_count.bricks, wanted);
+    assert!(roomy_count.flags.is_whole(), "{:?}", roomy_count.flags);
+    assert!(
+        cramped_count.flags.overflowed(),
+        "{:?}",
+        cramped_count.flags
+    );
+    assert!(!cramped_count.flags.is_whole(), "{:?}", cramped_count.flags);
+    assert!(matches!(
+        read_sparse(&device, &queue, &cramped),
+        Err(ReadbackError::NotWhole)
+    ));
+    assert!(read_sparse(&device, &queue, &roomy).is_ok());
+}
+
+/// A step's own corners say how steep it is: a step twenty times as steep as a distance,
+/// making a small ball far from the input's surface, gets a brick where the ball is, which
+/// a step taken to be no steeper than a distance would judge too far from its corners.
+#[test]
+fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 64, 4).unwrap();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    // Off the middle of the cell about the sphere's centre, a quarter of the way in, so its
+    // corners are not all as far from the ball.
+    let centre_voxel = ((Vec3::ZERO - grid.voxel_center(UVec3::ZERO)) / grid.voxel_size)
+        .round()
+        .as_uvec3();
+    let voxel = centre_voxel / BRICK * BRICK + BRICK / 4;
+    let centre = grid.voxel_center(voxel);
+    let radius = 1.5 * grid.voxel_size;
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let script = Script::compile(
+        "override x: f32; override y: f32; override z: f32; override radius: f32;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return 20.0 * (length(p - vec3<f32>(x, y, z)) - radius);
+         }",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let values = [
+        ("x", f64::from(centre.x)),
+        ("y", f64::from(centre.y)),
+        ("z", f64::from(centre.z)),
+        ("radius", f64::from(radius)),
+    ];
+    let step =
+        ScriptStep::new(&device, &runner, &script, &values).unwrap_or_else(|e| panic!("{e}"));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    runner.run(
+        &device,
+        &mut encoder,
+        &step,
+        &source,
+        &output,
+        Band::SURFACE,
+    );
+    queue.submit([encoder.finish()]);
+    let field = read_sparse(&device, &queue, &output).unwrap();
+    let value = Field::sparse(&field).sample(centre);
+    let expected = -20.0 * radius;
+    assert!(
+        (value - expected).abs() <= expected.abs() / 100.0,
+        "at the ball's centre: {value}, expected {expected}"
+    );
+}
+
+/// A tally keeps each step's count as it is recorded: a step that needed many bricks
+/// still counts once a later step has written the same field over with fewer.
+#[test]
+fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
+    let (device, queue) = gpu();
+    let grid = grid();
+    let input: Vec<f32> = voxels(&grid)
+        .map(|v| sphere(grid.voxel_center(v)))
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let step = |source: &str| {
+        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        ScriptStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let slabs = step(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 4.0) - 0.5) / 4.0 - 0.01; }",
+    );
+    let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut tally = BrickTally::new(&device, 2);
+    runner.run(
+        &device,
+        &mut encoder,
+        &slabs,
+        &source,
+        &output,
+        Band::SURFACE,
+    );
+    tally.record(&mut encoder, &output);
+    runner.run(
+        &device,
+        &mut encoder,
+        &identity,
+        &source,
+        &output,
+        Band::SURFACE,
+    );
+    tally.record(&mut encoder, &output);
+    let last = output.record_count(&device, &mut encoder);
+    let counts = tally.finish();
+    queue.submit([encoder.finish()]);
+    counts.start();
+    last.start();
+    let counts = counts.wait(&device).unwrap();
+    let (many, few) = (counts[0].bricks, counts[1].bricks);
+    assert!(few < many, "{few} bricks after {many}");
+    assert_eq!(last.wait(&device).unwrap(), few);
 }

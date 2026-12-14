@@ -20,7 +20,7 @@ use super::{
 use distill_bevy::{
     BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
     RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
-    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelizeTargetMarker,
+    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
 
 const RADIUS: f32 = 1.0;
@@ -72,6 +72,8 @@ struct Setup {
     /// The point the camera looks at, in the shape's own space; the camera is
     /// `camera_offset` from it.
     target: Vec3,
+    /// The resolution the shape is voxelized at, if not the tests' own.
+    resolution: Option<u32>,
 }
 
 /// What is voxelized and drawn.
@@ -95,6 +97,7 @@ impl Default for Setup {
             script: None,
             shape: Shape::Sphere,
             target: Vec3::ZERO,
+            resolution: None,
         }
     }
 }
@@ -177,6 +180,8 @@ struct Rendered {
     view: View,
     /// Voxel size in the sphere's space.
     voxel: f32,
+    /// Voxels along each axis of the grid.
+    resolution: UVec3,
     raymarched: Image,
     reference: Image,
 }
@@ -187,6 +192,9 @@ fn render(setup: &Setup) -> Rendered {
     app.insert_resource(ClearColor(CLEAR))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(setup.view);
+    if let Some(resolution) = setup.resolution {
+        app.insert_resource(VoxelResolution(resolution));
+    }
     let sphere = match setup.shape {
         Shape::Sphere => spawn_sphere(&mut app, Vec3::ZERO, RADIUS),
         Shape::Torus => spawn_mesh(&mut app, torus()),
@@ -322,6 +330,7 @@ fn render(setup: &Setup) -> Rendered {
     Rendered {
         view,
         voxel: grid.voxel_size,
+        resolution: grid.resolution,
         raymarched,
         reference,
     }
@@ -679,7 +688,7 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
     let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
 
     let misses: Vec<_> = away_from_probes()
-        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 4.0 * voxel)
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!misses.is_empty(), "no ray that misses the sphere is drawn");
@@ -872,5 +881,64 @@ fn shades_a_thin_tube_like_the_mesh() {
         tube.into_iter(),
         TUBE_MEAN_SHADING_ERROR,
         TUBE_MAX_SHADING_ERROR,
+    );
+}
+
+/// A ray crosses a cell without a brick in one step, however steep the field is near the
+/// surface: a field eight times as steep as a distance within a few voxels of the sphere
+/// is marched eight times as carefully, but rays far from the sphere, past the cells its
+/// steepness gives bricks, cross the empty cells about it in about a sample a cell.
+#[test]
+fn rays_cross_cells_without_bricks_in_one_step() {
+    rays_cross_cells_in_one_step_at(None);
+}
+
+/// As [`rays_cross_cells_without_bricks_in_one_step`], on a grid of a cell's voxels and one
+/// more, whose last cell is a single layer the cell before it reads.
+#[test]
+fn rays_cross_the_last_cells_of_a_grid_of_8k_plus_1_voxels_in_one_step() {
+    rays_cross_cells_in_one_step_at(Some(129));
+}
+
+fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
+    let steep_near_the_surface = Some(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return select(d, 8.0 * d, abs(d) < 0.05);
+         }",
+    );
+    assert_drawn_like_the_mesh(&Setup {
+        script: steep_near_the_surface,
+        resolution,
+        ..default()
+    });
+    let rendered = render(&Setup {
+        view: PreviewView::StepCount,
+        script: steep_near_the_surface,
+        resolution,
+        ..default()
+    });
+    if let Some(resolution) = resolution {
+        assert_eq!(rendered.resolution, UVec3::splat(resolution));
+    }
+    let view = &rendered.view;
+    let voxel = rendered.voxel;
+    let samples = |(x, y): (u32, u32)| {
+        let c = rendered.raymarched.get_color_at(x, y).unwrap().to_linear();
+        (c.red - c.blue + 1.0) / 2.0 * STEP_COUNT_SCALE as f32
+    };
+    let far: Vec<_> = pixels()
+        .filter(|&(x, y)| !near_probe(x, y))
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
+        .filter(|&p| is_drawn(&rendered.raymarched, p))
+        .collect();
+    assert!(!far.is_empty(), "no ray far from the sphere is drawn");
+    // A sample a cell along the grid's side, and one more to start: these rays cross
+    // the grid's corners, fewer cells than its side has. Marched by the field, at an
+    // eighth of each value, they take nearly twice as many.
+    let cells = (2.0 * RADIUS / voxel / distill_core::BRICK as f32).ceil() + 1.0;
+    let most = far.iter().map(|&p| samples(p)).fold(0.0, f32::max);
+    assert!(
+        most <= cells,
+        "a ray far from the sphere took {most} samples, more than the {cells} cells across"
     );
 }

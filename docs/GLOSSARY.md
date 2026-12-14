@@ -13,12 +13,17 @@ something specific here, and change it when its meaning does.
   states with `override reach: f32`. The grid leaves the steps' reach, added up, as room on
   every side, less what its margin already holds, and more on sides a result comes close
   to.
+- **Depth**: how far inside its surface a step reads `d`, in model units, which a script
+  states with `override depth: f32`, as a shell does its wall's thickness.
+- **Band**: how far from its surface a field holds its values in bricks, exact, inside and
+  outside: a few voxels about the surface, and as far again as the step after it reads,
+  which its depth and reach say. Past it, a field holds only its cells' corners.
 - **Steepness**: how much faster a field changes than a distance does, per voxel width.
   About 1 for a true distance; a script that scales, twists or displaces the field can make
   it more, and the preview then takes shorter steps.
 - **Voxel**: one cell of the grid, holding the field's value at its centre. Detail finer
   than about two voxels is lost.
-- **Resolution**: the side of a cube with as many voxels as the grid, 256 by default; the
+- **Resolution**: the side of a cube with as many voxels as the grid, 512 by default; the
   grid spends them on the box around the mesh, so a long or flat mesh gets smaller voxels
   than a round one of the same length.
 - **Model units**: the mesh's own units, in which the grid, scripts, measurements and

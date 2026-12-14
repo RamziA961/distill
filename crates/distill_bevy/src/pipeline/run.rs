@@ -4,11 +4,19 @@
 //! voxelizing, and a run that starts from nothing it did not make cannot be thrown off by
 //! another, dropped or still on its way. A run keeps only the result, and the output the
 //! preview shows when that is another step's: its steps write the result and one scratch
-//! image in turn, so a pipeline holds two or three fields however many steps it has. Other
+//! field in turn, so a pipeline holds two or three fields however many steps it has. Other
 //! steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
-//! switched off, or one that cannot run, passes its input through without a pass of its
-//! own. The mesh is voxelized again only when its grid changes, as the room its steps need
-//! does. After each run, a check of the result's faces says whether the result reaches the
+//! switched off passes its input through without a pass of its own. The mesh is voxelized
+//! again only when its grid changes, as the room its steps need does.
+//!
+//! Fields are sparse, held in the render world's [`crate::SparseFields`] and named in the
+//! main world by a [`crate::FieldHandle`] each. Each step's output has a pool of bricks
+//! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
+//! run again with room for them, once their counts come back, and a mesh whose steps need
+//! more than the brick budget is voxelized coarser. Each field holds its values in bricks
+//! as far from its surface as the step after it reads, which its `reach` and `depth` say,
+//! the voxelized mesh too, through its [`MeshBand`]; so a step reads exact values in one
+//! run. After each run, a check of the result's faces says whether the result reaches the
 //! grid's edge.
 
 use std::{
@@ -19,28 +27,24 @@ use std::{
 use bevy::{
     ecs::system::{
         SystemParamItem,
-        lifetimeless::{Read, SRes},
+        lifetimeless::{Read, SRes, SResMut},
     },
     prelude::*,
-    render::{
-        RenderApp,
-        render_asset::RenderAssets,
-        render_resource::{Texture, TextureUsages},
-        renderer::RenderDevice,
-        texture::GpuImage,
-    },
+    render::{Render, RenderApp, RenderSystems, renderer::RenderDevice},
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    FaceCheck, FaceProbe, Script, ScriptError, ScriptStep, SteepnessCheck, SteepnessProbe,
+    Band, BrickTally, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
+    SteepnessProbe, StepCounts,
 };
 
 use super::{Pipeline, SdfPipeline};
 use crate::{
-    GridRoom, MAX_MARCH_STEEPNESS, ScriptSource, ScriptSystems, Scripts, VoxelizationSystems,
-    VoxelizedSdf,
-    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-    sdf::{SdfData, StepRecipe, sdf_image},
+    Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSource, ScriptSystems, Scripts,
+    VoxelResolution, VoxelizationSystems, VoxelizedSdf,
+    render_jobs::{Encoder, JobsDone, RecordJobs, RenderJob, add_render_jobs},
+    sdf::{FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe},
+    voxelization::BrickLimit,
 };
 
 /// Why a step, or the pipeline, could not run. A step that cannot run passes its input
@@ -56,7 +60,15 @@ pub enum StepError {
     NoVersionCompiles,
     #[error(transparent)]
     Script(#[from] ScriptError),
+    /// What runs steps could not be built on this GPU; the error is in the log.
+    #[error("no step can run on this GPU; see the log")]
+    Unavailable,
 }
+
+/// In the main world when what runs steps could not be built on the GPU: no step runs, and
+/// each pipeline's result is its voxelized mesh.
+#[derive(Resource)]
+struct StepsUnavailable;
 
 /// How an entity's pipeline went.
 #[derive(Component, Debug, Default)]
@@ -160,7 +172,7 @@ enum StepPlan {
     },
 }
 
-/// An image a run reads or writes.
+/// A field a run reads or writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     /// The voxelized mesh, which every run starts from.
@@ -227,50 +239,58 @@ fn plan(running: &[bool], preview: Option<usize>) -> Vec<(usize, Field, Field)> 
 struct StepOutputs {
     /// The grid the fields are for; a new grid needs new fields.
     grid: Option<SdfGrid>,
-    result: Option<Handle<Image>>,
-    scratch: Option<Handle<Image>>,
+    result: Option<FieldHandle>,
+    scratch: Option<FieldHandle>,
     /// The field holding the output the preview shows, with its step: a new one for each
     /// step shown, so a field never holds two steps' outputs.
-    preview: Option<(usize, Handle<Image>)>,
+    preview: Option<(usize, FieldHandle)>,
     /// Which steps run, as last asked for.
     running: Vec<bool>,
     /// The step whose output the last run asked for kept for the preview.
     requested_preview: Option<usize>,
     /// The step whose output the preview field holds after the last run heard of, and
     /// the field.
-    previewed: Option<(usize, Handle<Image>)>,
+    previewed: Option<(usize, FieldHandle)>,
     /// The voxelized mesh the last run heard of started from, on the SDF's grid: the mesh
     /// being voxelized again may be half written, or on another grid.
-    mesh: Option<Handle<Image>>,
-    /// How steep each image a step wrote is, as last measured, which the status reports.
+    mesh: Option<FieldHandle>,
+    /// How steep each field a step wrote is, as last measured, which the status reports.
     /// The voxelized mesh is a true distance, so it is not measured.
-    steepness: HashMap<AssetId<Image>, f32>,
-    /// The images a run has been asked to write since they were last measured, whose
+    steepness: HashMap<FieldId, f32>,
+    /// The fields a run has been asked to write since they were last measured, whose
     /// measure says nothing of what they now hold. The preview marches them as carefully
     /// as any field until a measure of what they hold comes back.
-    unmeasured: HashSet<AssetId<Image>>,
+    unmeasured: HashSet<FieldId>,
     /// Counts the runs asked for, so a measure can be told from one of an older run.
     generation: u64,
-    /// The run that last wrote each image, by its generation.
-    written: HashMap<AssetId<Image>, u64>,
-    /// Measures of how steep the images runs wrote are, on their way back from the GPU,
-    /// each with its run's generation and the images in the order it measures them.
-    measuring: Vec<(u64, SteepnessProbe, Vec<AssetId<Image>>)>,
+    /// The run that last wrote each field, by its generation.
+    written: HashMap<FieldId, u64>,
+    /// Measures of how steep the fields runs wrote are, on their way back from the GPU,
+    /// each with its run's generation and the fields in the order it measures them.
+    measuring: Vec<(u64, SteepnessProbe, Vec<FieldId>)>,
+    /// The bricks a step's output may hold, once a run has needed more than the first
+    /// guess.
+    capacity: Option<u32>,
+    /// The bricks each step's output of the last run asked for held.
+    asked_capacity: u32,
+    /// What each step of a run asked for and found, on its way back from the GPU, with the
+    /// run's generation and its capacity.
+    counting: Vec<(u64, u32, StepCounts)>,
 }
 
 impl StepOutputs {
-    /// Takes how steep `images`, written by run `generation`, are: `None` where they could
-    /// not be measured. Only a measure of what an image holds now counts.
-    fn measured(&mut self, generation: u64, images: &[AssetId<Image>], found: Option<Vec<f32>>) {
-        for (index, image) in images.iter().enumerate() {
-            if self.written.get(image) != Some(&generation) {
+    /// Takes how steep `fields`, written by run `generation`, are: `None` where they could
+    /// not be measured. Only a measure of what a field holds now counts.
+    fn measured(&mut self, generation: u64, fields: &[FieldId], found: Option<Vec<f32>>) {
+        for (index, field) in fields.iter().enumerate() {
+            if self.written.get(field) != Some(&generation) {
                 continue;
             }
             // Not measured: left marched as carefully as any field, and reported as last
             // measured.
             if let Some(&steepness) = found.as_ref().and_then(|found| found.get(index)) {
-                self.steepness.insert(*image, steepness);
-                self.unmeasured.remove(image);
+                self.steepness.insert(*field, steepness);
+                self.unmeasured.remove(field);
             }
         }
     }
@@ -286,17 +306,19 @@ struct PendingRun {
     /// What each step computes.
     recipe: Arc<[StepRecipe]>,
     /// The pipeline's result: the last step's, or the voxelized mesh without steps.
-    result: Handle<Image>,
+    result: FieldHandle,
     /// The step whose output it keeps for the preview, and the field.
-    preview: Option<(usize, Handle<Image>)>,
+    preview: Option<(usize, FieldHandle)>,
     /// The fields it keeps, by the step whose output each holds, for reading back.
-    kept: Vec<(usize, AssetId<Image>)>,
+    kept: Vec<(usize, FieldId)>,
     /// The fields it keeps, to measure how steep they are.
-    measure: Vec<AssetId<Image>>,
+    measure: Vec<FieldId>,
     /// The voxelized mesh the pipeline starts from.
-    source: Handle<Image>,
+    source: FieldHandle,
     /// Which run this is, as [`StepOutputs::generation`] counts them.
     generation: u64,
+    /// The bricks each step's output holds, within the budget and what the GPU holds.
+    capacity: u32,
 }
 
 #[derive(Clone)]
@@ -304,8 +326,11 @@ struct Pass {
     step: usize,
     script: Arc<Script>,
     values: Vec<(String, f64)>,
-    input: AssetId<Image>,
-    output: AssetId<Image>,
+    /// How far from its surface its output holds values in bricks.
+    band: Band,
+    input: FieldId,
+    /// Held while the run is, so the field it writes is not forgotten meanwhile.
+    output: FieldHandle,
 }
 
 /// Running an entity's [`PendingRun`]: its passes, in order, into one encoder.
@@ -315,17 +340,21 @@ struct Run;
 struct RunDone {
     /// Which run it was, as [`StepOutputs::generation`] counts them.
     generation: u64,
-    texture: Texture,
-    /// The voxelized mesh's texture.
-    source: Texture,
     /// The fields it kept, by the step whose output each holds.
-    kept: Vec<(usize, Texture)>,
+    kept: Vec<(usize, Arc<SparseSdf>)>,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
     /// The check of the result's faces, if one was asked for, to read back once submitted.
     faces: Option<FaceProbe>,
-    /// How steep each image the run wrote is, to read back once submitted, with the images.
-    steepness: Option<(SteepnessProbe, Vec<AssetId<Image>>)>,
+    /// How steep each field the run wrote is, to read back once submitted, with the fields.
+    steepness: Option<(SteepnessProbe, Vec<FieldId>)>,
+    /// What each step asked for and found, in the order they ran, to read back once
+    /// submitted.
+    count: StepCounts,
+    /// How it computed its steps' outputs, to compute again those it did not keep.
+    replay: Replay,
+    /// Each field it read or wrote.
+    fields: HashMap<FieldId, Arc<SparseSdf>>,
 }
 
 struct RunJob {
@@ -333,10 +362,11 @@ struct RunJob {
     passes: Vec<Pass>,
     grid: SdfGrid,
     check_faces: bool,
-    result: AssetId<Image>,
-    source: AssetId<Image>,
-    kept: Vec<(usize, AssetId<Image>)>,
-    measure: Vec<AssetId<Image>>,
+    result: FieldId,
+    source: FieldId,
+    kept: Vec<(usize, FieldId)>,
+    measure: Vec<FieldId>,
+    capacity: u32,
 }
 
 /// The render world's check of a result's faces.
@@ -355,9 +385,10 @@ impl RenderJob for Run {
     type Job = RunJob;
     type Done = RunDone;
     type Param = (
-        SRes<RenderAssets<GpuImage>>,
         Option<SRes<GpuFaceCheck>>,
         Option<SRes<GpuSteepnessCheck>>,
+        SResMut<SparseFields>,
+        Option<SRes<SharedSteps>>,
     );
 
     const LABEL: &'static str = "distill pipeline";
@@ -376,84 +407,90 @@ impl RenderJob for Run {
             source: run.source.id(),
             kept: run.kept.clone(),
             measure: run.measure.clone(),
+            capacity: run.capacity,
         }
     }
 
     fn record(
         job: &mut RunJob,
-        (images, face_check, steepness_check): &mut SystemParamItem<Self::Param>,
+        (face_check, steepness_check, fields, steps): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
-        let texture = |id: AssetId<Image>| Some(images.get(id)?.texture.clone());
-        let kept = job
-            .kept
-            .iter()
-            .map(|(step, id)| Some((*step, texture(*id)?)))
-            .collect::<Option<Vec<_>>>()?;
-        let result = images.get(job.result)?;
-        let source = texture(job.source)?;
-        let pass_images: Vec<_> = job
-            .passes
-            .iter()
-            .map(|pass| Some((images.get(pass.input)?, images.get(pass.output)?)))
-            .collect::<Option<_>>()?;
+        // Without it, `queue_runs` plans no pass.
+        let steps = steps.as_ref().map(|steps| steps.0.clone());
+        // Not before the voxelizer has given the mesh's field.
+        let source_field = fields.get(job.source)?.clone();
+        let capacity = job.capacity;
         let mut errors = Vec::new();
-        for (pass, (input, output)) in job.passes.iter().zip(pass_images) {
-            let values: Vec<_> = pass.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-            match ScriptStep::new(device.wgpu_device(), &pass.script, &values) {
-                Ok(step) => step.run(
-                    device.wgpu_device(),
-                    encoder.get(),
-                    &job.grid,
-                    &input.texture_view,
-                    &output.texture_view,
-                ),
-                Err(error) => {
-                    // Checked before it got here, so this is the GPU refusing the script.
-                    // Pass the input through, as a step that cannot run does.
-                    encoder.get().copy_texture_to_texture(
-                        input.texture.as_image_copy(),
-                        output.texture.as_image_copy(),
-                        input.texture.size(),
-                    );
-                    errors.push((pass.step, error));
+        let mut tally = BrickTally::new(device.wgpu_device(), job.passes.len() as u32);
+        for pass in &job.passes {
+            let steps = steps.as_ref()?;
+            let input = fields.get(pass.input)?.clone();
+            // Exactly as large as the run says, so a step computed again gives the bricks it
+            // did here.
+            let output = fields
+                .get(pass.output.id())
+                .filter(|field| *field.grid() == job.grid && field.capacity() == capacity);
+            let output = match output {
+                Some(output) => output.clone(),
+                None => {
+                    let field = SparseSdf::new(device.wgpu_device(), &job.grid, capacity)
+                        .expect("capacities are kept within what the GPU holds");
+                    let field = Arc::new(field);
+                    fields.insert(&pass.output, field.clone());
+                    field
                 }
+            };
+            if let Err(error) = steps.run(
+                device,
+                encoder.get(),
+                &pass.script,
+                &pass.values,
+                &input,
+                &output,
+                pass.band,
+                Some(&mut tally),
+            ) {
+                // Checked before it got here, so this is the GPU refusing the script.
+                errors.push((pass.step, error));
             }
         }
+        let field = |id: &FieldId| fields.get(*id).cloned();
         let faces = face_check
             .as_ref()
             .filter(|_| job.check_faces)
-            .map(|check| {
-                check.0.record(
-                    device.wgpu_device(),
-                    encoder.get(),
-                    &job.grid,
-                    &result.texture_view,
-                )
-            });
+            .zip(field(&job.result))
+            .map(|(check, result)| check.0.record(device.wgpu_device(), encoder.get(), &result));
         let steepness = steepness_check.as_ref().and_then(|check| {
-            let views: Vec<_> = job
-                .measure
-                .iter()
-                .map(|id| Some(&images.get(*id)?.texture_view))
-                .collect::<Option<_>>()?;
-            let probe = check.0.record(
-                device.wgpu_device(),
-                encoder.get(),
-                &job.grid,
-                &views.iter().map(|view| &***view).collect::<Vec<_>>(),
-            )?;
+            let measured: Vec<_> = job.measure.iter().map(field).collect::<Option<_>>()?;
+            let measured: Vec<&SparseSdf> = measured.iter().map(|field| &**field).collect();
+            let probe = check
+                .0
+                .record(device.wgpu_device(), encoder.get(), &measured)?;
             Some((probe, job.measure.clone()))
         });
         Some(RunDone {
             generation: job.generation,
             faces,
             steepness,
-            texture: result.texture.clone(),
-            source,
-            kept,
+            kept: job
+                .kept
+                .iter()
+                .map(|&(step, id)| Some((step, fields.get(id)?.clone())))
+                .collect::<Option<_>>()
+                .expect("written by a pass, or the voxelized mesh's"),
             errors,
+            count: tally.finish(),
+            fields: std::iter::once(job.source)
+                .chain(job.passes.iter().map(|pass| pass.output.id()))
+                .filter_map(|id| Some((id, fields.get(id)?.clone())))
+                .collect(),
+            replay: Replay {
+                source: source_field,
+                steps,
+                capacity,
+            },
         })
     }
 }
@@ -465,11 +502,20 @@ impl Plugin for RunPlugin {
         add_render_jobs::<Run>(app);
         app.add_systems(
             Update,
+            size_mesh_bands
+                .after(ScriptSystems)
+                // So a mesh is voxelized as deep as its first step reads.
+                .before(VoxelizationSystems),
+        );
+        app.add_systems(
+            Update,
             (
+                forget_old_grid,
                 add_sdf,
                 queue_runs,
                 receive_runs,
                 read_steepness,
+                read_counts,
                 update_preview,
             )
                 .chain()
@@ -484,6 +530,24 @@ impl Plugin for RunPlugin {
             return;
         };
         let device = render_app.world().resource::<RenderDevice>().clone();
+        render_app.init_resource::<SparseFields>().add_systems(
+            Render,
+            // Before any job takes the fields it reads, or adds those it writes.
+            forget_fields
+                .after(RenderSystems::PrepareAssets)
+                .before(RecordJobs)
+                .before(RenderSystems::Render),
+        );
+        let steps_unavailable = match GpuSteps::new(&device) {
+            Ok(steps) => {
+                render_app.insert_resource(SharedSteps(Arc::new(steps)));
+                false
+            }
+            Err(error) => {
+                error!("Cannot build what runs steps; no pipeline will run: {error}");
+                true
+            }
+        };
         match FaceCheck::new(device.wgpu_device()) {
             Ok(check) => {
                 render_app.insert_resource(GpuFaceCheck(check));
@@ -503,7 +567,16 @@ impl Plugin for RunPlugin {
                 );
             }
         }
+        if steps_unavailable {
+            app.insert_resource(StepsUnavailable);
+        }
     }
+}
+
+/// Forgets the sparse fields no handle names any more, as a new grid or a step previewed
+/// in place of another leaves them.
+fn forget_fields(mut fields: ResMut<SparseFields>) {
+    fields.forget_dropped();
 }
 
 /// What an entity's pipeline should compute now, or `None` while the pipeline or a script
@@ -607,18 +680,46 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
         commands.entity(entity).insert((
             SdfData {
                 grid: voxelized.grid,
-                sdf: voxelized.image.clone(),
-                preview: voxelized.image.clone(),
+                sdf: voxelized.field.clone(),
+                preview: voxelized.field.clone(),
                 steepness: 1.0,
                 preview_steepness: 1.0,
-                texture: None,
-                source_texture: None,
+                replay: None,
+                fields: default(),
                 recipe: Arc::new([]),
                 kept: Vec::new(),
             },
             PipelineStatus::default(),
             StepOutputs::default(),
         ));
+    }
+}
+
+/// Lets go of the fields of an entity whose mesh is to be voxelized again, on a grid grown
+/// for its steps' room or coarsened or restored for their bricks, but for the one its
+/// preview draws until the new grid's first run is back: the voxelized mesh's, the steps'
+/// outputs, and those kept to compute them again. So while it is voxelized again the GPU
+/// holds the new grid's fields and that one, not every field of both.
+fn forget_old_grid(
+    mut commands: Commands,
+    mut removed: RemovedComponents<VoxelizedSdf>,
+    mut query: Query<(&mut SdfData, &mut StepOutputs)>,
+) {
+    for entity in removed.read() {
+        let Ok((mut sdf, mut outputs)) = query.get_mut(entity) else {
+            continue;
+        };
+        let preview = sdf.preview.id();
+        sdf.fields.retain(|id, _| *id == preview);
+        sdf.replay = None;
+        sdf.kept.clear();
+        // Its handles name the old grid's fields, which the render world then forgets.
+        *outputs = StepOutputs {
+            generation: outputs.generation,
+            ..default()
+        };
+        // A run on the old grid not yet back is not wanted.
+        commands.entity(entity).remove::<PendingRun>();
     }
 }
 
@@ -633,13 +734,15 @@ type RunState<'a> = (
     Option<&'a GridRoom>,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn queue_runs(
     mut commands: Commands,
     pipelines: Res<Assets<Pipeline>>,
     scripts: Res<Scripts>,
     sources: Res<Assets<ScriptSource>>,
     asset_server: Res<AssetServer>,
-    mut images: ResMut<Assets<Image>>,
+    limit: BrickLimit,
+    unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
     for (entity, voxelized, mut status, mut outputs, pipeline, pending, room) in query.iter_mut() {
@@ -657,13 +760,25 @@ fn queue_runs(
             };
             status.requested = None;
         }
-        let Some(Wanted { error, steps }) =
+        let Some(Wanted { error, mut steps }) =
             wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
         else {
             settle(&mut status, false);
             continue;
         };
+        if unavailable.is_some() {
+            for (_, plan) in &mut steps {
+                if matches!(plan, StepPlan::Run { .. }) {
+                    *plan = StepPlan::Pass(Some(StepError::Unavailable));
+                }
+            }
+        }
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
+        let bands: Vec<Band> = bands(&steps)
+            .0
+            .into_iter()
+            .map(|band| band.on(&voxelized.grid))
+            .collect();
         let running: Vec<bool> = steps
             .iter()
             .map(|(_, plan)| matches!(plan, StepPlan::Run { .. }))
@@ -683,7 +798,8 @@ fn queue_runs(
             let compiled =
                 scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
             let room_settled = room.is_none_or(GridRoom::is_settled);
-            let measured = outputs.measuring.is_empty();
+            // A run's brick counts may yet ask for it again with room for more.
+            let measured = outputs.measuring.is_empty() && outputs.counting.is_empty();
             settle(
                 &mut status,
                 pending.is_none() && compiled && room_settled && measured,
@@ -693,70 +809,70 @@ fn queue_runs(
         settle(&mut status, false);
 
         let grid = voxelized.grid;
-        let mut new_field = || images.add(sdf_image(&grid, TextureUsages::COPY_DST));
         let passes = plan(&running, preview);
-        if outputs.result.is_none() {
-            outputs.result = Some(new_field());
-        }
-        if passes
-            .iter()
-            .any(|(_, _, output)| *output == Field::Scratch)
-            && outputs.scratch.is_none()
-        {
-            outputs.scratch = Some(new_field());
-        }
+        let last_output = outputs.result.get_or_insert_with(FieldHandle::new).clone();
+        let scratch = outputs.scratch.get_or_insert_with(FieldHandle::new).clone();
         if let Some(step) = preview
             && outputs
                 .preview
                 .as_ref()
                 .is_none_or(|(held, _)| *held != step)
         {
-            outputs.preview = Some((step, new_field()));
+            outputs.preview = Some((step, FieldHandle::new()));
         }
         let field = |field: Field| match field {
-            Field::Mesh => voxelized.image.clone(),
-            Field::Result => outputs.result.clone().expect("made above"),
-            Field::Scratch => outputs.scratch.clone().expect("made above"),
+            Field::Mesh => voxelized.field.clone(),
+            Field::Result => last_output.clone(),
+            Field::Scratch => scratch.clone(),
             Field::Preview => outputs.preview.as_ref().expect("made above").1.clone(),
         };
         let recipe: Arc<[StepRecipe]> = steps
             .iter()
-            .map(|(_, plan)| match plan {
+            .zip(&bands)
+            .map(|((_, plan), band)| match plan {
                 StepPlan::Pass(_) => None,
-                StepPlan::Run { script, values } => Some((script.clone(), values.clone())),
+                StepPlan::Run { script, values } => Some((script.clone(), values.clone(), *band)),
             })
             .collect();
         let run_passes: Vec<Pass> = passes
             .iter()
             .map(|&(step, input, output)| {
-                let (script, values) = recipe[step].clone().expect("only steps that run run");
+                let (script, values, band) = recipe[step].clone().expect("only steps that run run");
                 Pass {
                     step,
                     script,
                     values,
+                    band,
                     input: field(input).id(),
-                    output: field(output).id(),
+                    output: field(output),
                 }
             })
             .collect();
         let last = passes.last().map(|(step, _, _)| *step);
         let result = match last {
             Some(_) => field(Field::Result),
-            None => voxelized.image.clone(),
+            None => voxelized.field.clone(),
         };
         let kept_preview = preview.map(|step| (step, field(Field::Preview)));
-        let kept: Vec<(usize, Handle<Image>)> = last
+        let kept: Vec<(usize, FieldHandle)> = last
             .map(|step| (step, result.clone()))
             .into_iter()
             .chain(kept_preview.clone())
             .collect();
 
+        // At first, twice the voxelized mesh's: steps that add surface need more.
+        let capacity = outputs
+            .capacity
+            .unwrap_or_else(|| voxelized.bricks.saturating_mul(2))
+            .clamp(1, limit.most());
+        outputs.asked_capacity = capacity;
+
         outputs.generation += 1;
         let generation = outputs.generation;
         // From now on the GPU may be writing them.
-        for (_, image) in &kept {
-            outputs.written.insert(image.id(), generation);
-            outputs.unmeasured.insert(image.id());
+        for (_, field) in &kept {
+            outputs.written.insert(field.id(), generation);
+            outputs.unmeasured.insert(field.id());
         }
 
         status.error = error;
@@ -778,12 +894,127 @@ fn queue_runs(
             preview: kept_preview,
             kept: kept
                 .iter()
-                .map(|(step, image)| (*step, image.id()))
+                .map(|(step, field)| (*step, field.id()))
                 .collect(),
-            measure: kept.iter().map(|(_, image)| image.id()).collect(),
-            source: voxelized.image.clone(),
+            measure: kept.iter().map(|(_, field)| field.id()).collect(),
+            source: voxelized.field.clone(),
             generation,
+            capacity,
         });
+    }
+}
+
+/// How much further from its surface than the band every field holds each step's output
+/// holds its values in bricks, by step, and the voxelized mesh, in model units. From the
+/// result back: the result holds only the surface's band, and each field as far as the
+/// step after it reads, which is where its output's band is and as far again as the step
+/// says its surface moves in or out. A step that does not read its input asks nothing of
+/// it.
+fn bands(steps: &[(StepKey, StepPlan)]) -> (Vec<MeshBand>, MeshBand) {
+    let mut bands = vec![MeshBand::default(); steps.len()];
+    let mut read = MeshBand::default();
+    for ((_, plan), band) in steps.iter().zip(&mut bands).rev() {
+        let StepPlan::Run { script, values } = plan else {
+            continue;
+        };
+        *band = read;
+        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        // One that cannot be worked out is refused when the script compiles.
+        let units = |declared: Option<Result<f64, ScriptError>>| {
+            declared.and_then(Result::ok).unwrap_or(0.0).max(0.0) as f32
+        };
+        read = if script.reads_input() {
+            let either = read.inside.max(read.outside);
+            MeshBand {
+                inside: either + units(script.depth(&values)),
+                outside: either + units(script.reach(&values)),
+            }
+        } else {
+            MeshBand::default()
+        };
+    }
+    (bands, read)
+}
+
+/// Voxels by which the voxelized mesh's band may hold more than its first step reads
+/// before it is voxelized again to hold less: two cells, so a value dragged back and
+/// forth does not voxelize it on every change.
+const BAND_SLACK: f32 = 2.0 * distill_core::BRICK as f32;
+
+/// The band a voxelized mesh on `grid` holding `held` should hold for its first step to
+/// read `wanted`, if it should change: when it holds less, or more than [`BAND_SLACK`]
+/// more. Rounded up to whole cells, which bricks are given by.
+fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<MeshBand> {
+    let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
+    // Within a hundredth of a voxel, as a band rounded to cells comes back from voxels.
+    let side = |held: f32, wanted: f32| {
+        let (held, wanted) = (voxels(held), voxels(wanted));
+        held < wanted - 0.01 || held > wanted + BAND_SLACK
+    };
+    if !side(held.inside, wanted.inside) && !side(held.outside, wanted.outside) {
+        return None;
+    }
+    let cell = distill_core::BRICK as f32;
+    let cells = |units: f32| (voxels(units) / cell - 0.01).ceil().max(0.0) * cell * grid.voxel_size;
+    let band = MeshBand {
+        inside: cells(wanted.inside),
+        outside: cells(wanted.outside),
+    };
+    (band != held).then_some(band)
+}
+
+/// What `size_mesh_bands` reads and writes of each entity.
+type Banding<'a> = (
+    Entity,
+    &'a SdfPipeline,
+    Option<&'a MeshBand>,
+    Option<&'a VoxelizedSdf>,
+    Option<&'a mut PipelineStatus>,
+);
+
+/// Sets each mesh's [`MeshBand`] from how far its first step reads it, before the mesh is
+/// voxelized, which waits on its [`GridRoom`] until its steps are known; and voxelizes it
+/// again when its first step reads further than it holds, or far less far.
+fn size_mesh_bands(
+    mut commands: Commands,
+    pipelines: Res<Assets<Pipeline>>,
+    scripts: Res<Scripts>,
+    sources: Res<Assets<ScriptSource>>,
+    asset_server: Res<AssetServer>,
+    mut query: Query<Banding>,
+) {
+    for (entity, pipeline, band, voxelized, status) in query.iter_mut() {
+        let Some(Wanted { steps, .. }) = wanted_steps(
+            Some(pipeline),
+            &pipelines,
+            &scripts,
+            &sources,
+            &asset_server,
+        ) else {
+            continue;
+        };
+        let wanted = bands(&steps).1;
+        let Some(voxelized) = voxelized else {
+            if band != Some(&wanted) {
+                commands.entity(entity).insert(wanted);
+            }
+            continue;
+        };
+        let Some(band) = wanted_mesh_band(voxelized.band, &voxelized.grid, wanted) else {
+            continue;
+        };
+        debug!(
+            "Voxelizing entity {entity:?}'s mesh again to hold {} in and {} out past its \
+             surface's band, as its first step reads.",
+            band.inside, band.outside
+        );
+        if let Some(mut status) = status {
+            settle(&mut status, false);
+        }
+        commands
+            .entity(entity)
+            .remove::<VoxelizedSdf>()
+            .insert(band);
     }
 }
 
@@ -801,12 +1032,13 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         entity,
         RunDone {
             generation,
-            texture,
-            source,
             kept,
             errors,
             faces,
             steepness,
+            count,
+            replay,
+            fields,
         },
     ) in done.take()
     {
@@ -824,9 +1056,9 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             room.probe(probe, pending.grid);
         }
         match steepness {
-            Some((probe, images)) => {
+            Some((probe, fields)) => {
                 probe.start();
-                outputs.measuring.push((pending.generation, probe, images));
+                outputs.measuring.push((pending.generation, probe, fields));
             }
             // Nothing measures them: trusted as distances, as the measure's absence says.
             None => {
@@ -838,10 +1070,14 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         outputs.mesh = Some(pending.source.clone());
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
-        sdf.texture = Some(texture);
-        sdf.source_texture = Some(source);
         sdf.recipe = pending.recipe.clone();
         sdf.kept = kept;
+        sdf.replay = Some(replay);
+        sdf.fields = fields;
+        count.start();
+        outputs
+            .counting
+            .push((pending.generation, pending.capacity, count));
         for (step, error) in errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             if let Some(slot) = status.steps.get_mut(step) {
@@ -852,7 +1088,168 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
     }
 }
 
-/// Reads back each measure of how steep a run's images are that has arrived. An image whose
+/// What an entity's resolution should become once a run at `current` has needed `bricks`
+/// in its mesh and its steps, at most, given the resolution set and the most bricks a
+/// field may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    Keep,
+    /// Coarser, to fit.
+    Coarsen(u32),
+    /// Back to the resolution set, where they now fit.
+    Restore,
+}
+
+fn fit(current: u32, set: u32, bricks: u32, most: u32, deep: f32) -> Fit {
+    if bricks > most {
+        Fit::Coarsen(Coarsened::refit(current, bricks, most, deep))
+    } else if current < set && Coarsened::finest(current, bricks, most, deep) >= set {
+        Fit::Restore
+    } else {
+        Fit::Keep
+    }
+}
+
+/// On an entity voxelized back at the resolution set, the steps it was for: it is not
+/// restored again for the same steps, should the mesh, sampled finer, not fit after all.
+#[derive(Component)]
+struct Restored(Vec<StepKey>);
+
+/// What `read_counts` reads and writes of each entity.
+type Counted<'a> = (
+    Entity,
+    &'a mut StepOutputs,
+    &'a mut PipelineStatus,
+    &'a VoxelizedSdf,
+    Option<&'a Coarsened>,
+    Option<&'a Restored>,
+);
+
+/// Reads back what each run's steps asked for and found. The resolution follows what the
+/// latest run needs, its mesh's bricks and its steps': coarser when they pass the brick
+/// limit, and back to the resolution set when they fit there, once for the same steps. At
+/// the same resolution, a run that needed more than the pools now hold runs again with
+/// room. A step whose surface still reached past its bricks after its rounds is reported.
+fn read_counts(
+    mut commands: Commands,
+    limit: BrickLimit,
+    set: Res<VoxelResolution>,
+    mut query: Query<Counted>,
+) {
+    let Some(device) = limit.device() else {
+        return;
+    };
+    let device = device.wgpu_device();
+    let most = limit.most();
+    for (entity, mut outputs, mut status, voxelized, coarsened, restored) in query.iter_mut() {
+        let latest = outputs.generation;
+        let mut overflowed = None;
+        let mut found = None;
+        outputs.counting.retain(|(generation, capacity, count)| {
+            let Some(counted) = count.poll(device) else {
+                return true;
+            };
+            match counted {
+                Ok(counts) => {
+                    let bricks = counts.iter().map(|count| count.bricks).max();
+                    if let Some(bricks) = bricks.filter(|bricks| bricks > capacity) {
+                        overflowed = overflowed.max(Some(bricks));
+                    }
+                    // An older run's steps are not the ones asked for now.
+                    if *generation == latest {
+                        found = Some(counts);
+                    }
+                }
+                Err(error) => error!(
+                    "Cannot read back how many bricks entity {entity:?}'s steps took: {error}"
+                ),
+            }
+            false
+        });
+        let needed = found
+            .as_ref()
+            .map(|counts| counts.iter().map(|count| count.bricks).max().unwrap_or(0));
+        let current = voxelized.resolution();
+        let deep = voxelized.band.deep_cells(&voxelized.grid);
+        let resolution = needed.map_or(Fit::Keep, |steps| {
+            fit(current, set.0, steps.max(voxelized.bricks), most, deep)
+        });
+        let keys = status.requested.clone();
+        // Restored once for the same steps, and only from a resolution coarsened to fit.
+        let restorable = coarsened.is_some()
+            && keys.is_some()
+            && restored.is_none_or(|restored| Some(&restored.0) != keys.as_ref());
+        let resolution = match resolution {
+            Fit::Restore if !restorable => Fit::Keep,
+            fit => fit,
+        };
+        // Voxelized again: not settled until its steps have run on the new grid, which
+        // `queue_runs` sees only once the mesh is voxelized.
+        if resolution != Fit::Keep {
+            settle(&mut status, false);
+        }
+        match resolution {
+            Fit::Coarsen(resolution) => {
+                let bricks = needed.unwrap_or_default().max(voxelized.bricks);
+                warn!(
+                    bricks,
+                    most,
+                    "Entity {entity:?}'s steps take {bricks} bricks at resolution {current}, \
+                     more than the {most} allowed; voxelizing it at {resolution} instead."
+                );
+                commands
+                    .entity(entity)
+                    .remove::<VoxelizedSdf>()
+                    .insert(Coarsened {
+                        resolution,
+                        bricks,
+                        most,
+                    });
+                continue;
+            }
+            Fit::Restore => {
+                info!(
+                    "Entity {entity:?}'s steps now fit at resolution {}; voxelizing it there \
+                     again.",
+                    set.0
+                );
+                commands
+                    .entity(entity)
+                    .remove::<(VoxelizedSdf, Coarsened)>()
+                    .insert(Restored(keys.expect("checked above")));
+                continue;
+            }
+            Fit::Keep => {}
+        }
+        // Past what the pools now hold: a later run may already have asked for more.
+        if let Some(bricks) = overflowed.filter(|&bricks| bricks > outputs.asked_capacity) {
+            // A little more than asked for, so a value dragged a little further fits too.
+            let capacity = bricks.saturating_add(bricks / 4).min(most);
+            info!(
+                "Entity {entity:?}'s steps took {bricks} bricks; running them again with room \
+                 for {capacity}."
+            );
+            outputs.capacity = Some(outputs.capacity.unwrap_or(0).max(capacity));
+            // Asked for again, as if its steps had changed.
+            status.requested = None;
+            continue;
+        }
+        let leaked = found
+            .iter()
+            .flatten()
+            .filter(|count| count.flags.leaked())
+            .count();
+        if leaked > 0 {
+            warn!(
+                "{leaked} of entity {entity:?}'s steps still reach past their bricks after \
+                 giving them more; the preview marches them carefully, and their surface may \
+                 have holes where it is finer than a cell."
+            );
+        }
+    }
+}
+
+/// Reads back each measure of how steep a run's fields are that has arrived. A field whose
 /// measure cannot be read stays marched as carefully as any field is.
 fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &mut StepOutputs)>) {
     let Some(device) = device else {
@@ -863,25 +1260,25 @@ fn read_steepness(device: Option<Res<RenderDevice>>, mut query: Query<(Entity, &
             continue;
         }
         let mut arrived = Vec::new();
-        outputs.measuring.retain(|(generation, probe, images)| {
+        outputs.measuring.retain(|(generation, probe, fields)| {
             match probe.poll(device.wgpu_device()) {
                 None => return true,
-                Some(Ok(found)) => arrived.push((*generation, images.clone(), Some(found))),
+                Some(Ok(found)) => arrived.push((*generation, fields.clone(), Some(found))),
                 Some(Err(error)) => {
                     error!("Cannot measure how steep entity {entity:?}'s fields are: {error}");
-                    arrived.push((*generation, images.clone(), None));
+                    arrived.push((*generation, fields.clone(), None));
                 }
             }
             false
         });
-        for (generation, images, found) in arrived {
-            outputs.measured(generation, &images, found);
+        for (generation, fields, found) in arrived {
+            outputs.measured(generation, &fields, found);
         }
     }
 }
 
 /// Points the preview at the chosen step's output, once a run has kept it, and says how
-/// steep it and the result are. An image a run has been asked to write since it was last
+/// steep it and the result are. A field a run has been asked to write since it was last
 /// measured is marched as carefully as any field is, and reported as last measured, or as
 /// a distance before its first measure.
 fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
@@ -891,13 +1288,13 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
             Shown::Result => sdf.sdf.clone(),
             Shown::Mesh => outputs.mesh.clone().unwrap_or_else(|| sdf.preview.clone()),
             Shown::Step(step) => match &outputs.previewed {
-                Some((kept, image)) if *kept == step => image.clone(),
+                Some((kept, field)) if *kept == step => field.clone(),
                 // Until a run keeps it, the preview shows what it showed.
                 _ => sdf.preview.clone(),
             },
         };
         // Not measured: the voxelized mesh, which is a true distance, or not back yet.
-        let measured = |image: &Handle<Image>| *outputs.steepness.get(&image.id()).unwrap_or(&1.0);
+        let measured = |field: &FieldHandle| *outputs.steepness.get(&field.id()).unwrap_or(&1.0);
         let result = measured(&sdf.sdf);
         let previewed = if outputs.unmeasured.contains(&preview.id()) {
             MAX_MARCH_STEEPNESS
@@ -918,24 +1315,114 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 mod tests {
     use super::*;
 
-    fn image(n: u128) -> AssetId<Image> {
-        AssetId::Uuid {
-            uuid: bevy::asset::uuid::Uuid::from_u128(n),
+    fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
+        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let values = values.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        let plan = StepPlan::Run {
+            script: Arc::new(script),
+            values,
+        };
+        (StepKey::Pass, plan)
+    }
+
+    fn grid() -> SdfGrid {
+        SdfGrid {
+            min: bevy::math::Vec3::ZERO,
+            voxel_size: 0.1,
+            resolution: bevy::math::UVec3::splat(100),
         }
     }
 
-    /// `outputs` once run `generation` has been asked to write `images`, as `queue_runs`
+    const SHELL: &str = "override thickness: f32 = 1.0;
+        override depth: f32 = thickness;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }";
+    const OFFSET: &str = "override amount: f32 = 0.5;
+        override reach: f32 = amount;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
+    const SHAPE: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.0; }";
+
+    fn band(inside: f32, outside: f32) -> MeshBand {
+        MeshBand { inside, outside }
+    }
+
+    /// Each field holds as far as the step after it reads, adding up back to the mesh; a
+    /// step that makes a shape of its own asks nothing of the field before it, and a step
+    /// switched off passes on what the step after asks.
+    #[test]
+    fn each_field_holds_as_far_as_the_step_after_reads() {
+        let none = MeshBand::default();
+        let (fields, mesh) = bands(&[run(SHAPE, &[]), run(SHELL, &[])]);
+        assert_eq!(fields, [band(1.0, 0.0), none]);
+        assert_eq!(mesh, none);
+
+        let off = (StepKey::Pass, StepPlan::Pass(None));
+        let (fields, mesh) = bands(&[run(OFFSET, &[]), off, run(SHELL, &[])]);
+        assert_eq!(fields, [band(1.0, 0.0), none, none]);
+        assert_eq!(mesh, band(1.0, 1.5));
+
+        // The values set, not the defaults.
+        let (_, mesh) = bands(&[run(SHELL, &[("thickness", 2.0)])]);
+        assert_eq!(mesh, band(2.0, 0.0));
+        // On a grid, past the surface's band.
+        assert_eq!(
+            mesh.on(&grid()),
+            Band {
+                inside: 23.0,
+                outside: 3.0
+            }
+        );
+    }
+
+    /// The mesh is voxelized again for a band it does not hold, rounded up to whole cells,
+    /// and for one more than two cells shallower than it holds, not for one a little less.
+    #[test]
+    fn the_meshs_band_grows_at_once_and_shrinks_with_slack() {
+        let grid = grid();
+        let none = MeshBand::default();
+        assert_eq!(wanted_mesh_band(none, &grid, none), None);
+        // A voxel in, at 0.1 a voxel: a cell.
+        let grown = wanted_mesh_band(none, &grid, band(0.1, 0.0)).unwrap();
+        assert!((grown.inside - 0.8).abs() < 1e-5, "{grown:?}");
+        assert_eq!(grown.outside, 0.0);
+        assert_eq!(wanted_mesh_band(grown, &grid, band(0.1, 0.0)), None);
+        assert_eq!(wanted_mesh_band(grown, &grid, band(0.8, 0.0)), None);
+        // Two cells shallower is within the slack.
+        assert_eq!(wanted_mesh_band(grown, &grid, none), None);
+        let deeper = wanted_mesh_band(grown, &grid, band(2.0, 0.0)).unwrap();
+        assert!((deeper.inside - 2.4).abs() < 1e-5, "{deeper:?}");
+        assert_eq!(wanted_mesh_band(deeper, &grid, none), Some(none));
+    }
+
+    /// The resolution follows the bricks a run needs: coarser past the limit, back to the
+    /// one set once they fit there with room to spare, and otherwise kept, so a little
+    /// more or less does not voxelize the mesh again.
+    #[test]
+    fn the_resolution_follows_the_bricks_a_run_needs() {
+        assert_eq!(fit(512, 512, 400_000, 100_000, 0.0), Fit::Coarsen(243));
+        assert_eq!(fit(512, 512, 90_000, 100_000, 0.0), Fit::Keep);
+        // At 256, a quarter of the bricks they would take at 512.
+        assert_eq!(fit(256, 512, 20_000, 100_000, 0.0), Fit::Restore);
+        assert_eq!(fit(256, 512, 24_000, 100_000, 0.0), Fit::Keep);
+        assert_eq!(fit(256, 512, 90_000, 100_000, 0.0), Fit::Keep);
+    }
+
+    /// A field's name, kept by nothing.
+    fn field() -> FieldId {
+        FieldHandle::new().id()
+    }
+
+    /// `outputs` once run `generation` has been asked to write `fields`, as `queue_runs`
     /// leaves them.
-    fn ask_to_write(outputs: &mut StepOutputs, generation: u64, images: &[AssetId<Image>]) {
-        for &image in images {
-            outputs.written.insert(image, generation);
-            outputs.unmeasured.insert(image);
+    fn ask_to_write(outputs: &mut StepOutputs, generation: u64, fields: &[FieldId]) {
+        for &field in fields {
+            outputs.written.insert(field, generation);
+            outputs.unmeasured.insert(field);
         }
     }
 
     #[test]
-    fn an_image_asked_to_be_written_again_waits_for_its_own_measure() {
-        let (a, b) = (image(1), image(2));
+    fn a_field_asked_to_be_written_again_waits_for_its_own_measure() {
+        let (a, b) = (field(), field());
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a, b]);
         outputs.measured(1, &[a, b], Some(vec![1.0, 2.0]));
@@ -960,7 +1447,7 @@ mod tests {
 
     #[test]
     fn measures_count_whatever_order_they_arrive_in() {
-        let a = image(1);
+        let a = field();
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a]);
         ask_to_write(&mut outputs, 2, &[a]);
@@ -971,8 +1458,8 @@ mod tests {
     }
 
     #[test]
-    fn a_measure_that_fails_leaves_the_image_unmeasured_and_its_last_measure_reported() {
-        let a = image(1);
+    fn a_measure_that_fails_leaves_the_field_unmeasured_and_its_last_measure_reported() {
+        let a = field();
         let mut outputs = StepOutputs::default();
         ask_to_write(&mut outputs, 1, &[a]);
         outputs.measured(1, &[a], Some(vec![2.0]));

@@ -8,8 +8,8 @@ use super::{
     run::{settle, wanted_steps},
 };
 use crate::{
-    BvhData, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution, VoxelizationSystems,
-    VoxelizedSdf, voxelization::free_reach,
+    BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
+    VoxelizationSystems, VoxelizedSdf, voxelization::free_reach,
 };
 
 pub(super) struct RoomPlugin;
@@ -93,6 +93,7 @@ type Sizing<'a> = (
     &'a BvhData,
     Option<&'a VoxelizedSdf>,
     Option<&'a mut PipelineStatus>,
+    Option<&'a Coarsened>,
 );
 
 /// Sets each room from how far the steps that run say they reach, and voxelizes the mesh
@@ -107,7 +108,7 @@ fn size_rooms(
     resolution: Res<VoxelResolution>,
     mut query: Query<Sizing>,
 ) {
-    for (entity, pipeline, mut room, bvh, voxelized, status) in query.iter_mut() {
+    for (entity, pipeline, mut room, bvh, voxelized, status, coarsened) in query.iter_mut() {
         // Until every script has loaded, the room it needs is not known.
         let Some(wanted) = wanted_steps(
             Some(pipeline),
@@ -119,7 +120,10 @@ fn size_rooms(
             continue;
         };
         room.set_steps(wanted.fingerprint());
-        let free = free_reach(&bvh.0.bounds(), resolution.0);
+        let free = free_reach(
+            &bvh.0.bounds(),
+            Coarsened::resolution(coarsened, *resolution),
+        );
         room.set_stated(wanted.reach() as f32, longest(bvh), free);
         let refit = voxelized.is_some_and(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status

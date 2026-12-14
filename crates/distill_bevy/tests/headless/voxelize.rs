@@ -3,11 +3,11 @@
 use bevy::prelude::*;
 use distill_core::surface_nets;
 
-use super::{headless_app, is_computed, read_back, spawn_sphere, update_until};
-use distill_bevy::{SdfData, VoxelResolution};
+use super::{headless_app, is_computed, matches_distance, read_back, spawn_sphere, update_until};
+use distill_bevy::{BRICK_BYTES, BrickBudget, Coarsened, SdfData, VoxelResolution};
 
-/// Checks an entity's SDF against a sphere: every voxel within one voxel of the true
-/// distance, negative inside, and the surface nets mesh within one voxel of the surface.
+/// Checks an entity's SDF against a sphere: every voxel close to the true distance (see
+/// [`matches_distance`]), and the surface nets mesh within one voxel of the surface.
 fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
     let grid = world.get::<SdfData>(entity).unwrap().grid;
     let values = read_back(world, entity);
@@ -19,12 +19,12 @@ fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
         let value = values[grid.linear_index(voxel)];
         let expected = p.distance(center) - radius;
         assert!(
-            (value - expected).abs() < tolerance,
+            matches_distance(&grid, value, expected),
             "voxel at {p}: {value}, expected {expected}"
         );
     }
 
-    let mesh = surface_nets(&grid, &values);
+    let mesh = surface_nets(&distill_core::Field::new(grid, &values).unwrap());
     assert!(!mesh.is_empty());
     for &p in &mesh.positions {
         assert!(
@@ -75,6 +75,26 @@ fn a_mesh_is_voxelized_at_the_resolution_set() {
     assert_eq!(
         app.world().get::<SdfData>(sphere).unwrap().grid.resolution,
         UVec3::splat(64)
+    );
+    assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
+}
+
+/// A mesh whose bricks pass the budget is voxelized again on coarser voxels, as far as it
+/// needs, and says so.
+#[test]
+fn a_mesh_over_the_brick_budget_is_voxelized_coarser() {
+    let mut app = headless_app();
+    app.insert_resource(VoxelResolution(64));
+    app.insert_resource(BrickBudget(100 * BRICK_BYTES));
+    let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    update_until(&mut app, "the SDF", |world| is_computed(world, sphere));
+    let coarsened = *app.world().get::<Coarsened>(sphere).unwrap();
+    assert!(coarsened.resolution < 64, "{coarsened:?}");
+    assert_eq!(coarsened.most, 100);
+    assert!(coarsened.bricks > 100, "{coarsened:?}");
+    assert_eq!(
+        app.world().get::<SdfData>(sphere).unwrap().grid.resolution,
+        UVec3::splat(coarsened.resolution)
     );
     assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
 }

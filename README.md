@@ -56,8 +56,9 @@ Undo and Redo, below the steps, take back and put back changes to the steps, the
 and their values. History lists every change since the object was opened, marking those an
 agent made; click one to go back, or forward, to just after it.
 
-Sizes are in model units, the mesh's own. The grid is 256³ voxels over the mesh, so details
-thinner than about two voxels are lost.
+Sizes are in model units, the mesh's own. The grid is 512³ voxels over the mesh, or coarser
+for a mesh whose surface would take more than the brick budget, so details thinner than
+about two voxels are lost.
 
 ### Scripts
 

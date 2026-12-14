@@ -2,8 +2,10 @@
 //! with `distill measure`, its result measured against what the task asks for. A failure
 //! says a command, a library function or the field no longer does what a task needs.
 //!
-//! The grid is 256 voxels a side, the mesh spanning 206 of them along its longest side, so
-//! a voxel is that side / 206. Places on the surface are checked to within a voxel.
+//! Places on the surface are checked to within the mesh's longest side / 206: a voxel of
+//! the grid of 256 voxels a side these were written for, where the mesh spanned 206 of
+//! them. At the default resolution, 512, it spans about twice as many, so they are checked
+//! to within about two voxels.
 
 use std::{f32::consts::PI, path::PathBuf};
 

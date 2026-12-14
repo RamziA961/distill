@@ -16,6 +16,9 @@ members = [
 bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
 glam = "0.33"
+# A fast hash for maps keyed by small values, such as a mesh's edges; the version Bevy
+# pulls in.
+rustc-hash = "2.1"
 thiserror = "2"
 # The versions Bevy uses.
 ron = "0.12"

@@ -12,7 +12,10 @@ pub mod mesh;
 pub mod sparse;
 pub mod surface_nets;
 
-pub use bvh::{Bvh, BvhError, GpuBvhNode, GpuDipole, GpuTriangle, WINDING_FAR_FIELD};
+pub use bvh::{
+    Bvh, BvhError, GpuBoundary, GpuBvhNode, GpuDipole, GpuTriangle, MOST_BOUNDARY_PIECES,
+    WINDING_FAR_FIELD,
+};
 pub use field::{Field, Hit};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};

@@ -1,10 +1,10 @@
 //! Finding where a field reaches its grid's faces.
 
-use distill_core::SdfGrid;
-use distill_gpu::{FaceCheck, FaceReport, sdf_texture_descriptor};
+use distill_core::{Field, SdfGrid, SparseField};
+use distill_gpu::{FaceCheck, FaceReport, SparseSdf};
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels, write_sdf};
+use super::{gpu, voxels};
 
 /// A box of a grid, so the faces' sizes differ and an axis mixed up shows.
 const GRID: SdfGrid = SdfGrid {
@@ -13,19 +13,16 @@ const GRID: SdfGrid = SdfGrid {
     resolution: UVec3::new(20, 13, 7),
 };
 
-/// What a [`FaceCheck`] finds of `field` sampled on `grid`.
+/// What a [`FaceCheck`] finds of `field` sampled on `grid`, held sparse.
 fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> FaceReport {
     let (device, queue) = gpu();
-    let mut descriptor = sdf_texture_descriptor(grid);
-    descriptor.usage |= wgpu::TextureUsages::COPY_DST;
-    let texture = device.create_texture(&descriptor);
     let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
-    write_sdf(&queue, &texture, grid, &values);
+    let sparse = SparseField::from_dense(&Field::new(*grid, &values).unwrap());
+    let sparse = SparseSdf::upload(&device, &queue, &sparse).unwrap();
 
     let check = FaceCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    let view = texture.create_view(&Default::default());
-    let probe = check.record(&device, &mut encoder, grid, &view);
+    let probe = check.record(&device, &mut encoder, &sparse);
     queue.submit([encoder.finish()]);
     probe.start();
     probe.wait(&device).unwrap()

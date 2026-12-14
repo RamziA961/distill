@@ -5,9 +5,11 @@
 //! edge the surface crosses becomes a quad joining the four cells around that edge. The
 //! result is closed wherever the surface stays inside the grid.
 
+use std::collections::HashMap;
+
 use glam::{UVec3, Vec3};
 
-use crate::{grid::SdfGrid, mesh::TriangleMesh};
+use crate::{field::Field, mesh::TriangleMesh};
 
 /// The 12 edges of a cell as pairs of corner numbers; corner bit 0 is +x, bit 1 +y, bit 2 +z.
 const CELL_EDGES: [(usize, usize); 12] = [
@@ -25,116 +27,109 @@ const CELL_EDGES: [(usize, usize); 12] = [
     (3, 7),
 ];
 
-/// Meshes the surface where `values` changes sign. `values` holds one value per voxel of
-/// `grid`, in [`SdfGrid::linear_index`] order; negative is inside. Positions are in the
-/// grid's space.
-///
-/// # Panics
-///
-/// If `values` does not hold exactly one value per voxel.
-pub fn surface_nets(grid: &SdfGrid, values: &[f32]) -> TriangleMesh {
-    assert_eq!(
-        values.len(),
-        grid.voxel_count(),
-        "one value per voxel is needed"
-    );
-
+/// Meshes the surface where `field` changes sign; negative is inside. Positions are in
+/// the grid's space. Only cells that can hold the surface are visited: of a sparse field,
+/// those in its bricks. A sparse field missing a brick where the surface is, which a field
+/// that is not whole can be, meshes with a hole there.
+pub fn surface_nets(field: &Field) -> TriangleMesh {
+    let grid = &field.grid;
     let n = grid.resolution;
     if n.min_element() < 2 {
         return TriangleMesh::default();
     }
-    let cells = n - 1;
-    let value = |p: UVec3| values[grid.linear_index(p)];
-    let cell_index = |c: UVec3| {
-        c.x as usize + (c.y as usize + c.z as usize * cells.y as usize) * cells.x as usize
-    };
-
     let mut mesh = TriangleMesh::default();
-    let mut cell_vertex = vec![u32::MAX; cells.as_usizevec3().element_product()];
+    // Each cell the surface passes through, by its lowest voxel, and its vertex.
+    let mut cell_vertex: HashMap<UVec3, u32> = HashMap::new();
+    let mut crossed = Vec::new();
 
     // One vertex per cell the surface passes through.
-    for z in 0..cells.z {
-        for y in 0..cells.y {
-            for x in 0..cells.x {
-                let cell = UVec3::new(x, y, z);
-                let corners: [UVec3; 8] = std::array::from_fn(|i| {
-                    cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
-                });
-                let corner_values = corners.map(value);
+    for cell in field.cells_that_may_cross() {
+        let corners: [UVec3; 8] = std::array::from_fn(|i| {
+            cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
+        });
+        let corner_values = corners.map(|corner| field.at(corner));
 
-                let mut sum = Vec3::ZERO;
-                let mut crossings = 0;
-                for (a, b) in CELL_EDGES {
-                    let (va, vb) = (corner_values[a], corner_values[b]);
-                    if (va < 0.0) != (vb < 0.0) {
-                        let pa = grid.voxel_center(corners[a]);
-                        let pb = grid.voxel_center(corners[b]);
-                        sum += pa + (pb - pa) * (va / (va - vb));
-                        crossings += 1;
-                    }
-                }
-
-                if crossings > 0 {
-                    cell_vertex[cell_index(cell)] = mesh.positions.len() as u32;
-                    mesh.positions.push(sum / crossings as f32);
-                }
+        let mut sum = Vec3::ZERO;
+        let mut crossings = 0;
+        for (a, b) in CELL_EDGES {
+            let (va, vb) = (corner_values[a], corner_values[b]);
+            if (va < 0.0) != (vb < 0.0) {
+                let pa = grid.voxel_center(corners[a]);
+                let pb = grid.voxel_center(corners[b]);
+                sum += pa + (pb - pa) * (va / (va - vb));
+                crossings += 1;
             }
+        }
+
+        if crossings > 0 {
+            cell_vertex.insert(cell, mesh.positions.len() as u32);
+            mesh.positions.push(sum / crossings as f32);
+            crossed.push(cell);
         }
     }
 
-    // One quad per voxel edge the surface crosses, joining the four cells around it.
-    for z in 0..n.z {
-        for y in 0..n.y {
-            for x in 0..n.x {
-                let a = UVec3::new(x, y, z);
-                let inside = value(a) < 0.0;
-
-                for axis in 0..3 {
-                    // (axis, u, v) is a cyclic order, so u × v points along +axis.
-                    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                    if a[axis] + 1 >= n[axis]
-                        || a[u] == 0
-                        || a[v] == 0
-                        || a[u] >= n[u] - 1
-                        || a[v] >= n[v] - 1
-                    {
-                        continue;
-                    }
-                    let mut b = a;
-                    b[axis] += 1;
-                    if inside == (value(b) < 0.0) {
-                        continue;
-                    }
-
-                    let around = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
-                        let mut c = a;
-                        c[u] = c[u] + du - 1;
-                        c[v] = c[v] + dv - 1;
-                        cell_vertex[cell_index(c)]
-                    });
-                    // Counter-clockwise around +axis. The outside lies towards +axis when
-                    // `a` is inside, so reverse the quad otherwise.
-                    let [q0, q1, q2, q3] = if inside {
-                        around
-                    } else {
-                        [around[0], around[3], around[2], around[1]]
-                    };
-                    mesh.triangles.push([q0, q1, q2]);
-                    mesh.triangles.push([q0, q2, q3]);
-                }
+    // One quad per voxel edge the surface crosses, joining the four cells around it. Each
+    // edge leads from a cell's lowest voxel, so it is one of a crossed cell's.
+    for &a in &crossed {
+        let inside = field.at(a) < 0.0;
+        for axis in 0..3 {
+            // (axis, u, v) is a cyclic order, so u × v points along +axis.
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            // The cells around it are `a`'s and those before it across the edge.
+            if a[u] == 0 || a[v] == 0 {
+                continue;
             }
+            let mut b = a;
+            b[axis] += 1;
+            if inside == (field.at(b) < 0.0) {
+                continue;
+            }
+
+            let around = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
+                let mut c = a;
+                c[u] = c[u] + du - 1;
+                c[v] = c[v] + dv - 1;
+                cell_vertex.get(&c).copied()
+            });
+            // A cell around it was not visited, as its brick is missing.
+            let [Some(q0), Some(q1), Some(q2), Some(q3)] = around else {
+                continue;
+            };
+            let around = [q0, q1, q2, q3];
+            // Counter-clockwise around +axis. The outside lies towards +axis when `a` is
+            // inside, so reverse the quad otherwise.
+            let [q0, q1, q2, q3] = if inside {
+                around
+            } else {
+                [around[0], around[3], around[2], around[1]]
+            };
+            mesh.triangles.push([q0, q1, q2]);
+            mesh.triangles.push([q0, q2, q3]);
         }
     }
-
     mesh
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::geometry::Aabb;
+    use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
+
+    /// Meshes `values` on `grid`, as it is and held sparse, which must agree.
+    fn mesh(grid: &SdfGrid, values: &[f32]) -> TriangleMesh {
+        let dense = Field::new(*grid, values).unwrap();
+        let mesh = surface_nets(&dense);
+        let sparse = SparseField::from_dense(&dense);
+        let from_sparse = surface_nets(&Field::sparse(&sparse));
+        assert_eq!(mesh.triangles.len(), from_sparse.triangles.len());
+        let mut a = mesh.positions.clone();
+        let mut b = from_sparse.positions.clone();
+        for positions in [&mut a, &mut b] {
+            positions.sort_by(|p, q| p.to_array().partial_cmp(&q.to_array()).unwrap());
+        }
+        assert_eq!(a, b, "the sparse field meshes otherwise");
+        mesh
+    }
 
     /// Samples `f` at every voxel center of `grid`.
     fn sample(grid: &SdfGrid, f: impl Fn(Vec3) -> f32) -> Vec<f32> {
@@ -145,7 +140,7 @@ mod tests {
         let bounds = Aabb::new(center - radius, center + radius);
         let grid = SdfGrid::fit(&bounds, resolution, 4).unwrap();
         let values = sample(&grid, |p| (p - center).length() - radius);
-        (grid, surface_nets(&grid, &values))
+        (grid, mesh(&grid, &values))
     }
 
     /// Every directed edge appears once and its reverse once: the mesh is closed and its
@@ -161,6 +156,41 @@ mod tests {
             assert_eq!(count, 1, "edge {a}->{b} is used {count} times");
             assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}->{b} has no twin");
         }
+    }
+
+    /// A sparse field missing bricks where the surface is meshes with holes there, rather
+    /// than failing.
+    #[test]
+    fn a_field_missing_bricks_meshes_with_holes() {
+        let (center, radius) = (Vec3::ZERO, 1.0);
+        let bounds = Aabb::new(center - radius, center + radius);
+        let grid = SdfGrid::fit(&bounds, 48, 4).unwrap();
+        let values = sample(&grid, |p| (p - center).length() - radius);
+        let whole = SparseField::from_dense(&Field::new(grid, &values).unwrap());
+        // Every other brick taken away.
+        let mut held = 0;
+        let table = whole
+            .table()
+            .iter()
+            .map(|&slot| {
+                if slot == u32::MAX {
+                    return slot;
+                }
+                held += 1;
+                if held % 2 == 0 { u32::MAX } else { slot }
+            })
+            .collect();
+        let holed = SparseField::from_parts(
+            grid,
+            whole.coarse().to_vec(),
+            table,
+            whole.bricks().to_vec(),
+        )
+        .unwrap();
+        let mesh = surface_nets(&Field::sparse(&holed));
+        let all = surface_nets(&Field::sparse(&whole));
+        assert!(!mesh.is_empty());
+        assert!(mesh.triangles.len() < all.triangles.len());
     }
 
     #[test]
@@ -196,7 +226,7 @@ mod tests {
         let values = sample(&grid, |p| {
             ((p - a).length() - 1.0).min((p - b).length() - 1.0)
         });
-        let mesh = surface_nets(&grid, &values);
+        let mesh = mesh(&grid, &values);
 
         assert_closed_and_oriented(&mesh);
         assert!(mesh.positions.iter().all(|p| p.x.abs() > 0.4));
@@ -222,7 +252,7 @@ mod tests {
                 .map(|c| (p - *c).length() - radius)
                 .fold(f32::MAX, f32::min)
         });
-        let mesh = surface_nets(&grid, &values);
+        let mesh = mesh(&grid, &values);
 
         assert_closed_and_oriented(&mesh);
         for p in &mesh.positions {
@@ -246,7 +276,7 @@ mod tests {
     #[test]
     fn field_without_a_surface_gives_an_empty_mesh() {
         let grid = SdfGrid::fit(&Aabb::new(Vec3::ZERO, Vec3::ONE), 8, 1).unwrap();
-        assert!(surface_nets(&grid, &vec![1.0; grid.voxel_count()]).is_empty());
-        assert!(surface_nets(&grid, &vec![-1.0; grid.voxel_count()]).is_empty());
+        assert!(mesh(&grid, &vec![1.0; grid.voxel_count()]).is_empty());
+        assert!(mesh(&grid, &vec![-1.0; grid.voxel_count()]).is_empty());
     }
 }

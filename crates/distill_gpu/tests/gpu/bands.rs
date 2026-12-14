@@ -1,0 +1,260 @@
+//! How far from its surface a field holds its values in bricks: as far as the step after it
+//! reads, so a step whose surface lies deep inside its input's reads exact values in one
+//! run. A step whose surface reaches into a cell its corners proved far gives that cell a
+//! brick within the run.
+
+use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
+use distill_gpu::{
+    Band, BrickTally, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
+};
+use glam::{Quat, UVec3, Vec3};
+
+use super::{gpu, voxelize::cube, voxels};
+
+/// A step's script, its values, and the band its output holds.
+type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);
+
+/// Steps from a source, each reading what the one before wrote, with the band each one's
+/// output holds.
+struct Pipeline {
+    runner: StepRunner,
+    steps: Vec<(ScriptStep, Band)>,
+    outputs: Vec<SparseSdf>,
+}
+
+impl Pipeline {
+    fn new(device: &wgpu::Device, grid: &SdfGrid, scripts: &[PipelineStep]) -> Self {
+        let runner = StepRunner::new(device).unwrap_or_else(|e| panic!("{e}"));
+        let steps = scripts
+            .iter()
+            .map(|(source, values, band)| {
+                let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+                let step = ScriptStep::new(device, &runner, &script, values)
+                    .unwrap_or_else(|e| panic!("{e}"));
+                (step, *band)
+            })
+            .collect();
+        let cells = (grid.resolution / BRICK + 1).element_product();
+        Self {
+            outputs: scripts
+                .iter()
+                .map(|_| SparseSdf::new(device, grid, cells).unwrap())
+                .collect(),
+            runner,
+            steps,
+        }
+    }
+
+    /// Runs every step from `source`, giving what each found.
+    fn run(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &SparseSdf,
+    ) -> Vec<StepCount> {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut tally = BrickTally::new(device, self.steps.len() as u32);
+        for (i, (step, band)) in self.steps.iter().enumerate() {
+            let input = if i == 0 { source } else { &self.outputs[i - 1] };
+            self.runner
+                .run(device, &mut encoder, step, input, &self.outputs[i], *band);
+            tally.record(&mut encoder, &self.outputs[i]);
+        }
+        let counts = tally.finish();
+        queue.submit([encoder.finish()]);
+        counts.start();
+        counts.wait(device).unwrap()
+    }
+}
+
+/// A shell's inner wall, 24 voxels in, lies far past the band about the voxelized cube's
+/// surface. With the shell's depth declared, the step before it, which passes the cube
+/// through, and the voxelized cube hold bricks that deep, and in one run the wall is where
+/// the exact distance puts it, as a dense field would.
+#[test]
+fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let (half, centre) = (0.75, Vec3::ZERO);
+    let bvh = Bvh::build(&cube(centre, half, tilt), 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
+    let depth = 24.0;
+    let thickness = depth * grid.voxel_size;
+    // The shell's output holds the surface's band; the step before it as deep as the
+    // shell reads; the cube as deep as that step reads, which is no further.
+    let shell = Band::SURFACE;
+    let passed = shell.read_by(depth, 0.0);
+    let mesh = passed.read_by(0.0, 0.0);
+    let pipeline = Pipeline::new(
+        &device,
+        &grid,
+        &[
+            (
+                "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+                &[],
+                passed,
+            ),
+            (
+                "override thickness: f32;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
+                &[("thickness", f64::from(thickness))],
+                shell,
+            ),
+        ],
+    );
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let (source, _) = voxelizer
+        .voxelize(&device, &queue, &bvh, &grid, mesh)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let counts = pipeline.run(&device, &queue, &source);
+    assert!(
+        counts
+            .iter()
+            .all(|count| count.flags.is_whole() && !count.flags.leaked()),
+        "{counts:?}"
+    );
+
+    let read = read_sparse(&device, &queue, &pipeline.outputs[1]).unwrap();
+    let field = Field::sparse(&read);
+    let band = BAND_VOXELS * grid.voxel_size;
+    let mut inner = 0;
+    for voxel in voxels(&grid) {
+        let p = grid.voxel_center(voxel);
+        let local = tilt.inverse() * (p - centre);
+        let distance = bvh.closest_distance(p);
+        let d = if (local.abs() - half).max_element() < 0.0 {
+            -distance
+        } else {
+            distance
+        };
+        let expected = d.max(-d - thickness);
+        if expected.abs() > band {
+            continue;
+        }
+        inner += usize::from(d < -thickness / 2.0);
+        let value = field.at(voxel);
+        // Half floats, in voxels, at up to about the thickness from the surface.
+        let rounding = 2.0 * (thickness + band) / 2048.0;
+        assert!(
+            (value - expected).abs() <= rounding + 1e-5,
+            "voxel {voxel} at {p}: {value}, expected {expected}"
+        );
+    }
+    assert!(inner > 100, "only {inner} voxels about the inner wall");
+}
+
+/// The same shell with no depth declared reads its wall off the cube's corners, a voxel
+/// or more off: what declaring it is for.
+#[test]
+fn a_shell_deeper_than_its_band_is_read_off_corners() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let (half, centre) = (0.75, Vec3::ZERO);
+    let bvh = Bvh::build(&cube(centre, half, tilt), 4).unwrap();
+    let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
+    let thickness = 24.0 * grid.voxel_size;
+    let pipeline = Pipeline::new(
+        &device,
+        &grid,
+        &[(
+            "override thickness: f32;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
+            &[("thickness", f64::from(thickness))],
+            Band::SURFACE,
+        )],
+    );
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let (source, _) = voxelizer
+        .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
+        .unwrap_or_else(|e| panic!("{e}"));
+    pipeline.run(&device, &queue, &source);
+    let read = read_sparse(&device, &queue, &pipeline.outputs[0]).unwrap();
+    let field = Field::sparse(&read);
+    let worst = voxels(&grid)
+        .filter_map(|voxel| {
+            let p = grid.voxel_center(voxel);
+            let local = tilt.inverse() * (p - centre);
+            let inside = (local.abs() - half).max_element() < 0.0;
+            let distance = bvh.closest_distance(p);
+            let d = if inside { -distance } else { distance };
+            // About the inner wall.
+            let expected = d.max(-d - thickness);
+            (d < -thickness / 2.0 && expected.abs() < grid.voxel_size)
+                .then(|| (field.at(voxel) - expected).abs())
+        })
+        .fold(0.0, f32::max);
+    assert!(
+        worst > 0.5 * grid.voxel_size,
+        "the wall read off corners is within {worst} of exact"
+    );
+}
+
+/// A thin column rising from a sphere, too thin for any cell's corners to see, reaches
+/// cells the corners prove far. The bricks below it show its solid crossing into them, so
+/// they are given bricks, round by round within the run, until it leaks no further. Its
+/// top is then where the script puts it.
+#[test]
+fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 96, 4).unwrap();
+    // A small sphere low in the grid, with room above it for the column.
+    let (centre, radius) = (Vec3::new(0.0, -0.5, 0.0), 0.4);
+    let dense: Vec<f32> = voxels(&grid)
+        .map(|v| (grid.voxel_center(v) - centre).length() - radius)
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &dense).unwrap());
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    // On the middle voxel of a cell across, so no corner is in the column.
+    let first = grid.voxel_center(UVec3::ZERO);
+    let axis_voxel =
+        ((centre - first) / grid.voxel_size).round().as_uvec3() / BRICK * BRICK + BRICK / 2;
+    let axis = grid.voxel_center(axis_voxel);
+    // Past where the corners can see it: they prove cells far only about 19 voxels from
+    // the sphere, at the most a cell's corner can be from its window.
+    let height = 30.0 * grid.voxel_size;
+    let pipeline = Pipeline::new(
+        &device,
+        &grid,
+        &[(
+            "override x: f32; override y: f32; override z: f32; override width: f32;
+             override height: f32;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 let column = length(p.xz - vec2<f32>(x, z)) < width && p.y > y;
+                 return select(d, d - height, column);
+             }",
+            &[
+                ("x", f64::from(axis.x)),
+                ("y", f64::from(centre.y)),
+                ("z", f64::from(axis.z)),
+                ("width", f64::from(1.5 * grid.voxel_size)),
+                ("height", f64::from(height)),
+            ],
+            Band::SURFACE,
+        )],
+    );
+    let counts = pipeline.run(&device, &queue, &source);
+    assert!(
+        !counts[0].flags.leaked() && counts[0].flags.is_whole(),
+        "{counts:?}"
+    );
+    let read = read_sparse(&device, &queue, &pipeline.outputs[0]).unwrap();
+    let field = Field::sparse(&read);
+    // Inside the column a few voxels below its top, and outside it a few voxels above.
+    let top = centre.y + radius + height;
+    assert!(
+        top + 8.0 * grid.voxel_size < grid.bounds().max.y,
+        "the column leaves the grid"
+    );
+    let below = Vec3::new(axis.x, top - 4.0 * grid.voxel_size, axis.z);
+    let above = Vec3::new(axis.x, top + 4.0 * grid.voxel_size, axis.z);
+    assert!(
+        field.sample(below) < 0.0,
+        "below the top: {}",
+        field.sample(below)
+    );
+    assert!(
+        field.sample(above) > 0.0,
+        "above the top: {}",
+        field.sample(above)
+    );
+}

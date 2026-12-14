@@ -51,13 +51,11 @@ pub fn measure(
             )));
         }
     };
-    let values = sdf
+    let read = sdf
         .read_back_at(at, &device, &queue)
         .ok_or_else(|| MeasureError::Refused("The model's field is not computed yet.".into()))?
         .map_err(|error| MeasureError::Failed(error.to_string()))?;
-    let field = Field::new(sdf.grid, &values)
-        .ok_or_else(|| MeasureError::Failed("The field read back does not fit its grid.".into()))?;
-    Ok(answer_with(&field, &params))
+    Ok(answer_with(&Field::sparse(&read), &params))
 }
 
 fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {

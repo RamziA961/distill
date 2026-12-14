@@ -8,19 +8,25 @@ mod faces;
 mod readback;
 mod script;
 pub mod shaders;
+mod sparse;
 mod steepness;
 mod timer;
 mod voxelize;
 
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
-pub use readback::{PendingRead, ReadbackError, read_sdf, start_read_sdf};
+pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{
-    ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
+    DEPTH_PARAMETER, ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script,
+    ScriptError, ScriptStep, StepRunner,
 };
 pub use shaders::{ShaderError, SourceLocation};
+pub use sparse::{
+    BRICK_SIDE, BRICK_VOXELS, Band, BrickCount, BrickTally, FieldFlags, SparseSdf, StepCount,
+    StepCounts, TooManyBricks,
+};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
 pub use voxelize::{
-    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Slab, Voxelization, Voxelizer, check_sdf_format,
-    sdf_texels, sdf_texture_descriptor,
+    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Voxelization, VoxelizeError, Voxelizer,
+    check_sdf_format, sdf_texels,
 };

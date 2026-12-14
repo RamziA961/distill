@@ -13,6 +13,7 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 
+use super::field_binding::{FieldBinding, field_material};
 use crate::{
     gpu_types::GpuSdfGrid,
     preview::{RaymarchRenderTarget, SectionView},
@@ -45,20 +46,37 @@ impl SectionPlane {
 
 /// Draws the field where the plane crosses the grid: opaque inside the solid, partly see-through
 /// outside it.
-#[derive(Asset, Clone, Debug, AsBindGroup, TypePath)]
+#[derive(Asset, Clone, Debug, TypePath)]
 pub struct SectionPlaneMaterial {
-    /// The field's values, bound as the raymarcher binds them.
-    #[texture(100, dimension = "3d")]
-    #[sampler(101)]
-    pub sdf_texture: Handle<Image>,
+    /// The sparse field, bound as the raymarcher binds it.
+    pub field: FieldBinding,
 
-    #[uniform(102)]
     pub grid: GpuSdfGrid,
 
     /// Maps world space to the grid's space: the inverse of the preview's transform.
-    #[uniform(103)]
     pub local_from_world: Mat4,
 }
+
+/// The section plane's bindings other than its field's.
+#[derive(AsBindGroup)]
+#[doc(hidden)]
+pub struct SectionPlaneValues {
+    #[uniform(102)]
+    grid: GpuSdfGrid,
+    #[uniform(103)]
+    local_from_world: Mat4,
+}
+
+impl SectionPlaneMaterial {
+    fn values(&self) -> SectionPlaneValues {
+        SectionPlaneValues {
+            grid: self.grid,
+            local_from_world: self.local_from_world,
+        }
+    }
+}
+
+field_material!(SectionPlaneMaterial, values: SectionPlaneValues);
 
 impl Material for SectionPlaneMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -119,7 +137,7 @@ pub(super) fn spawn_section_planes(
             plane,
             Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
             MeshMaterial3d(materials.add(SectionPlaneMaterial {
-                sdf_texture: sdf.preview.clone(),
+                field: sdf.preview_field(),
                 grid: GpuSdfGrid::from(sdf.grid),
                 // Set again once the transform propagates.
                 local_from_world: target_transform.to_matrix().inverse(),
@@ -160,10 +178,10 @@ pub(super) fn update_section_plane_textures(
         let moved = plane.grid != sdf.grid;
         if materials
             .get(handle)
-            .is_some_and(|material| material.sdf_texture != sdf.preview || moved)
+            .is_some_and(|material| material.field != sdf.preview_field() || moved)
             && let Some(mut material) = materials.get_mut(handle)
         {
-            material.sdf_texture = sdf.preview.clone();
+            material.field = sdf.preview_field();
             material.grid = GpuSdfGrid::from(sdf.grid);
         }
         if moved {
