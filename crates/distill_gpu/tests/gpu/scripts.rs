@@ -47,6 +47,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
             &mut encoder,
             &step,
             &fields[last],
+            Band::SURFACE,
             &fields[output],
             Band::SURFACE,
         );
@@ -692,7 +693,15 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
     for output in [&roomy, &cramped] {
-        runner.run(&device, &mut encoder, &step, &source, output, Band::SURFACE);
+        runner.run(
+            &device,
+            &mut encoder,
+            &step,
+            &source,
+            Band::SURFACE,
+            output,
+            Band::SURFACE,
+        );
         tally.record(&mut encoder, output);
     }
     let counts = tally.finish();
@@ -761,6 +770,7 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
         &mut encoder,
         &step,
         &source,
+        Band::SURFACE,
         &output,
         Band::SURFACE,
     );
@@ -802,6 +812,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
         &mut encoder,
         &slabs,
         &source,
+        Band::SURFACE,
         &output,
         Band::SURFACE,
     );
@@ -811,6 +822,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
         &mut encoder,
         &identity,
         &source,
+        Band::SURFACE,
         &output,
         Band::SURFACE,
     );

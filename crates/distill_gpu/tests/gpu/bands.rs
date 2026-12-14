@@ -45,19 +45,31 @@ impl Pipeline {
         }
     }
 
-    /// Runs every step from `source`, giving what each found.
+    /// Runs every step from `source`, which holds `source_band`, giving what each found.
     fn run(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         source: &SparseSdf,
+        source_band: Band,
     ) -> Vec<StepCount> {
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut tally = BrickTally::new(device, self.steps.len() as u32);
         for (i, (step, band)) in self.steps.iter().enumerate() {
-            let input = if i == 0 { source } else { &self.outputs[i - 1] };
-            self.runner
-                .run(device, &mut encoder, step, input, &self.outputs[i], *band);
+            let (input, input_band) = if i == 0 {
+                (source, source_band)
+            } else {
+                (&self.outputs[i - 1], self.steps[i - 1].1)
+            };
+            self.runner.run(
+                device,
+                &mut encoder,
+                step,
+                input,
+                input_band,
+                &self.outputs[i],
+                *band,
+            );
             tally.record(&mut encoder, &self.outputs[i]);
         }
         let counts = tally.finish();
@@ -106,7 +118,7 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     let (source, _) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, mesh)
         .unwrap_or_else(|e| panic!("{e}"));
-    let counts = pipeline.run(&device, &queue, &source);
+    let counts = pipeline.run(&device, &queue, &source, mesh);
     assert!(
         counts
             .iter()
@@ -167,7 +179,7 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
     let (source, _) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));
-    pipeline.run(&device, &queue, &source);
+    pipeline.run(&device, &queue, &source, Band::SURFACE);
     let read = read_sparse(&device, &queue, &pipeline.outputs[0]).unwrap();
     let field = Field::sparse(&read);
     let worst = voxels(&grid)
@@ -232,7 +244,7 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
             Band::SURFACE,
         )],
     );
-    let counts = pipeline.run(&device, &queue, &source);
+    let counts = pipeline.run(&device, &queue, &source, Band::SURFACE);
     assert!(
         !counts[0].flags.leaked() && counts[0].flags.is_whole(),
         "{counts:?}"
@@ -284,7 +296,7 @@ fn a_surface_moved_away_takes_its_bricks_with_it() {
             (sphere, &on_right, Band::SURFACE),
         ],
     );
-    let counts = pipeline.run(&device, &queue, &source);
+    let counts = pipeline.run(&device, &queue, &source, Band::SURFACE);
     assert!(counts.iter().all(|c| c.flags.is_whole()), "{counts:?}");
     // The same sphere, moved: its bricks, as many as the one before, give or take its
     // place among the cells.
@@ -296,4 +308,55 @@ fn a_surface_moved_away_takes_its_bricks_with_it() {
     let read = read_sparse(&device, &queue, &pipeline.outputs[1]).unwrap();
     let field = Field::sparse(&read);
     assert!(field.sample(right) < 0.0 && field.sample(left) > 0.0);
+}
+
+/// A brick its field's corners cannot account for, a speck of solid in a cell whose
+/// corners all lie far outside, as a step steeper than its corners show can leave, holds
+/// detail too fine for corners to see: a step after it that changes every corner keeps it.
+#[test]
+fn detail_finer_than_corners_is_carried_through_a_step() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::ZERO, Vec3::ONE), 32, 0).unwrap();
+    let h = grid.voxel_size;
+    let cells = grid.resolution / BRICK;
+    let corners = cells + 1;
+    let far = 30.0 * h;
+    let coarse = vec![far; corners.element_product() as usize];
+    // One brick, in the cell at (1, 1, 1), with a speck at its middle.
+    let speck = UVec3::ONE;
+    let mut table = vec![u32::MAX; cells.element_product() as usize];
+    table[(speck.x + speck.y * cells.x + speck.z * cells.x * cells.y) as usize] = 0;
+    let side = BRICK + 1;
+    let middle = Vec3::splat(BRICK as f32 / 2.0);
+    let bricks = (0..side.pow(3))
+        .map(|i| {
+            let at = UVec3::new(i % side, i / side % side, i / (side * side)).as_vec3();
+            // Steeper than a distance: far, as the corners say, but at the speck.
+            let distance = at.distance(middle) - 1.5;
+            if distance < 1.0 { distance * h } else { far }
+        })
+        .collect();
+    let input = SparseField::from_parts(grid, coarse, table, bricks).unwrap();
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    let centre = grid.voxel_center(speck * BRICK + BRICK / 2);
+    assert!(Field::sparse(&input).sample(centre) < 0.0);
+
+    let pipeline = Pipeline::new(
+        &device,
+        &grid,
+        &[(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.001; }",
+            &[],
+            Band::SURFACE,
+        )],
+    );
+    pipeline.run(&device, &queue, &source, Band::SURFACE);
+    let read = read_sparse(&device, &queue, &pipeline.outputs[0]).unwrap();
+    eprintln!(
+        "DEBUG bricks={} table={:?}",
+        read.brick_count(),
+        read.table().iter().filter(|&&s| s != u32::MAX).count()
+    );
+    let value = Field::sparse(&read).sample(centre);
+    assert!(value < 0.0, "the speck is gone: {value}");
 }

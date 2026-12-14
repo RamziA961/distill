@@ -258,8 +258,9 @@ flowchart LR
   cell's corners; `choose`, which gives a brick to each cell whose corners lie on both
   sides of the surface, or which no corner proves outside the output's `Band`, at the
   steepness its corners show (each corner's gradient from its three edges) and at least a
-  distance's, or whose input had one where the step left its corners as they were, so a
-  step's bricks follow its own surface, not every step's before it; the script in those bricks, dispatched indirectly from the
+  distance's, so a step's bricks follow its own surface, not every step's before it; or
+  whose input had one that the input's own corners, against the band the input holds,
+  would have proved far, which holds detail too fine for corners, such as noise; the script in those bricks, dispatched indirectly from the
   count; then a check of the faces each brick shares with a cell without one, which gives
   that cell a brick where the band reaches it, in up to six more rounds. No field is written out dense: the preview, the checks
   and reading back all read them sparse. Each step's pool holds at first twice the

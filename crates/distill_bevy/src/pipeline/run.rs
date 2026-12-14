@@ -313,8 +313,10 @@ struct PendingRun {
     kept: Vec<(usize, FieldId)>,
     /// The fields it keeps, to measure how steep they are.
     measure: Vec<FieldId>,
-    /// The voxelized mesh the pipeline starts from.
+    /// The voxelized mesh the pipeline starts from, and how far from its surface it holds
+    /// values in bricks.
     source: FieldHandle,
+    source_band: Band,
     /// Which run this is, as [`StepOutputs::generation`] counts them.
     generation: u64,
     /// The bricks each step's output holds, within the budget and what the GPU holds.
@@ -329,6 +331,8 @@ struct Pass {
     /// How far from its surface its output holds values in bricks.
     band: Band,
     input: FieldId,
+    /// How far from its surface its input holds values in bricks.
+    input_band: Band,
     /// Held while the run is, so the field it writes is not forgotten meanwhile.
     output: FieldHandle,
 }
@@ -364,6 +368,7 @@ struct RunJob {
     check_faces: bool,
     result: FieldId,
     source: FieldId,
+    source_band: Band,
     kept: Vec<(usize, FieldId)>,
     measure: Vec<FieldId>,
     capacity: u32,
@@ -405,6 +410,7 @@ impl RenderJob for Run {
             check_faces: run.check_faces,
             result: run.result.id(),
             source: run.source.id(),
+            source_band: run.source_band,
             kept: run.kept.clone(),
             measure: run.measure.clone(),
             capacity: run.capacity,
@@ -448,6 +454,7 @@ impl RenderJob for Run {
                 &pass.script,
                 &pass.values,
                 &input,
+                pass.input_band,
                 &output,
                 pass.band,
                 Some(&mut tally),
@@ -488,6 +495,7 @@ impl RenderJob for Run {
                 .collect(),
             replay: Replay {
                 source: source_field,
+                source_band: job.source_band,
                 steps,
                 capacity,
             },
@@ -834,16 +842,21 @@ fn queue_runs(
                 StepPlan::Run { script, values } => Some((script.clone(), values.clone(), *band)),
             })
             .collect();
+        // Each pass reads what the one before wrote, the first the voxelized mesh.
+        let source_band = voxelized.band.on(&grid);
+        let mut input_band = source_band;
         let run_passes: Vec<Pass> = passes
             .iter()
             .map(|&(step, input, output)| {
                 let (script, values, band) = recipe[step].clone().expect("only steps that run run");
+                let input_band = std::mem::replace(&mut input_band, band);
                 Pass {
                     step,
                     script,
                     values,
                     band,
                     input: field(input).id(),
+                    input_band,
                     output: field(output),
                 }
             })
@@ -898,6 +911,7 @@ fn queue_runs(
                 .collect(),
             measure: kept.iter().map(|(_, field)| field.id()).collect(),
             source: voxelized.field.clone(),
+            source_band,
             generation,
             capacity,
         });
