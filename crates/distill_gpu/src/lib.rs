@@ -16,13 +16,13 @@ mod voxelize;
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{
-    ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script, ScriptError, ScriptStep,
-    StepRunner,
+    DEPTH_PARAMETER, ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script,
+    ScriptError, ScriptStep, StepRunner,
 };
 pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{
-    BRICK_SIDE, BRICK_VOXELS, BrickCount, BrickTally, Demand, FieldFlags, SparseSdf, StepCount,
-    StepCounts, TooManyBricks, demand_generation,
+    BRICK_SIDE, BRICK_VOXELS, Band, BrickCount, BrickTally, FieldFlags, SparseSdf, StepCount,
+    StepCounts, TooManyBricks,
 };
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;

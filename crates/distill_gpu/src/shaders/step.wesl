@@ -1,18 +1,17 @@
 // The passes of a script step that do not run the script: `choose` gives bricks to the
 // cells near the output's surface, once the script has run at every corner, and
 // `arguments` sizes the dispatch that runs it in those bricks. Then `leaks` finds cells
-// without a brick that the bricks' faces show the surface comes near, and a round of
-// `begin_round`, `choose_marked`, `arguments` and the script gives them bricks. Last,
+// without a brick that the bricks' faces show the surface comes near, and rounds of
+// `begin_round`, `choose_marked`, `arguments` and the script give them bricks. Last,
 // `propagate` sets the flags the output's readers go by. See `script.wesl`.
 
 import package::sparse::{
-    BAND_VOXELS, BRICK, EMPTY, INEXACT, LEAKED, MISSED, NOT_WHOLE, OVERFLOWED, SIDE,
-    atlas_origin, cell_index_of, cells_of, corner_index_of, corner_voxel_of, is_wanted,
+    BRICK, Band, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
+    cell_index_of, cells_of, corner_index_of, corner_voxel_of, may_reach,
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
 import package::script::{
-    output_brick_cells, output_coarse, output_counter, output_demand, output_table,
-    pool_capacity,
+    output_brick_cells, output_coarse, output_counter, output_table, pool_capacity,
 };
 
 // The workgroups of the dispatch running the script in the bricks, which reads them from
@@ -31,6 +30,15 @@ struct Counted {
 @group(2) @binding(1)
 var<storage, read> input_counter: Counted;
 
+// The cells of the output its surface leaked into, cleared as the step starts.
+@group(3) @binding(0)
+var<storage, read_write> marks: Marks;
+
+// How far from its surface the output holds its values in bricks: as far as the step
+// after it reads.
+@group(3) @binding(1)
+var<uniform> band: Band;
+
 // Same as distill_core's sparse REACH.
 const REACH: u32 = 1u;
 
@@ -44,10 +52,9 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// A cell gets a brick if the input had one there; or if the step after this one read it
-// in this run or the one before; or if its corners lie on both sides of the surface; or
-// unless a corner shows the surface cannot come within the band of any voxel the brick is
-// chosen by, those of the brick and REACH past it. The output changes no faster than its
+// A cell gets a brick if the input had one there; or if its corners lie on both sides of
+// the surface; or unless a corner shows the output cannot come within its band of any
+// voxel the brick is chosen by, those of the brick and REACH past it. The output changes no faster than its
 // gradient at a corner, as the corner's three edges show it, and at least as fast as a
 // distance. Steepness finer than a cell, which the corners cannot show, is checked
 // afterwards: see `leaks`. The corners find surface a step makes or moves, such as a
@@ -61,8 +68,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         return;
     }
     let index = cell_index_of(cell, n);
-    var near = field_table[index] != EMPTY
-        || is_wanted(atomicLoad(&output_demand.marks[index]), output_demand.generation);
+    var near = field_table[index] != EMPTY;
     if (!near) {
         let origin = vec3<i32>(cell * BRICK);
         let last = vec3<i32>(grid.resolution) - 1;
@@ -91,7 +97,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         var inside = 0u;
         for (var corner = 0u; corner < 8u; corner++) {
             let farthest = length(vec3<f32>(max(at[corner] - first, end - at[corner])));
-            far = far || abs(values[corner]) > steepness * (BAND_VOXELS + farthest);
+            far = far || !may_reach(values[corner] / steepness, band, farthest);
             inside += u32(values[corner] < 0.0);
         }
         near = !far || (inside != 0u && inside != 8u);
@@ -107,12 +113,12 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
 @compute @workgroup_size(1)
 fn begin_round() {
     output_counter.first = min(atomicLoad(&output_counter.count), pool_capacity());
-    atomicStore(&output_demand.leaks, 0u);
+    atomicStore(&marks.leaks, 0u);
 }
 
-// Gives a brick to each cell without one that is marked as wanted: by `leaks`, or by the
-// step after this one in a run before. Not once the pool has run out: its cells without a
-// brick leak as a matter of course, and the run is done again with room.
+// Gives a brick to each cell without one that `leaks` marked. Not once the pool has run
+// out: its cells without a brick leak as a matter of course, and the run is done again
+// with room.
 @compute @workgroup_size(4, 4, 4)
 fn choose_marked(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -120,8 +126,7 @@ fn choose_marked(@builtin(global_invocation_id) cell: vec3<u32>) {
         return;
     }
     let index = cell_index_of(cell, n);
-    if (output_table[index] == EMPTY
-        && is_wanted(atomicLoad(&output_demand.marks[index]), output_demand.generation)) {
+    if (output_table[index] == EMPTY && atomicLoad(&marks.cells[index]) != 0u) {
         give_brick(cell, index);
     }
 }
@@ -148,8 +153,8 @@ fn corners_at(cell: vec3<u32>, at: vec3<u32>) -> f32 {
 // output bound as the field `sparse_field.wesl` reads. Each cell with a brick looks at
 // its faces shared with cells without one, values the brick holds. A value within the
 // band, or on the other side of the surface from the corners of the cell across, marks
-// that cell as wanted and counts a leak: a cell proved far has every voxel of its faces
-// past the band, on the side of all its corners.
+// that cell and counts a leak: a cell proved far has every voxel of its faces past the
+// band, on the side of all its corners.
 @compute @workgroup_size(4, 4, 4)
 fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -195,34 +200,28 @@ fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
                     let value = textureLoad(field_pool, origin + texel, 0).x;
                     let voxel = min(cell * BRICK + texel, last);
                     let across = corners_at(next, voxel);
-                    near = near || abs(value) < BAND_VOXELS || (value < 0.0) != (across < 0.0);
+                    near = near || may_reach(value, band, 0.0) || (value < 0.0) != (across < 0.0);
                 }
             }
-            if (near) {
-                atomicMax(&output_demand.marks[index], output_demand.generation);
-                atomicAdd(&output_demand.leaks, 1u);
+            if (near && atomicMax(&marks.cells[index], 1u) == 0u) {
+                atomicAdd(&marks.leaks, 1u);
             }
         }
     }
 }
 
 // Sets the output's flags from what its passes found and its input's flags: see
-// distill_gpu's `FieldFlags`.
+// distill_gpu's `FieldFlags`. A field the latest round still found leaks in may have its
+// surface in a cell without a brick; one that ran out of bricks, or read a field that did,
+// is not whole.
 @compute @workgroup_size(1)
 fn propagate() {
-    var flags = atomicLoad(&output_counter.flags) & MISSED;
+    var flags = input_counter.flags & NOT_WHOLE;
     if (atomicLoad(&output_counter.count) > pool_capacity()) {
-        flags |= OVERFLOWED;
+        flags |= OVERFLOWED | NOT_WHOLE;
     }
-    if (atomicLoad(&output_demand.leaks) != 0u) {
+    if (atomicLoad(&marks.leaks) != 0u) {
         flags |= LEAKED;
-    }
-    flags |= input_counter.flags & (NOT_WHOLE | INEXACT);
-    if ((flags & (OVERFLOWED | LEAKED)) != 0u) {
-        flags |= NOT_WHOLE;
-    }
-    if ((flags & MISSED) != 0u) {
-        flags |= INEXACT;
     }
     atomicStore(&output_counter.flags, flags);
 }

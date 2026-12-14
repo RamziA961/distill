@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use bytemuck::{Pod, Zeroable};
 use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
 use wgpu::util::DeviceExt;
@@ -26,11 +27,11 @@ pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
-/// Bytes of the largest buffer a field for `grid` keeps, or a demand on it: its coarse
-/// grid, a value at each cell's corners, or the demand's mark for each cell.
+/// Bytes of the largest buffer a field for `grid` keeps: its coarse grid, a value at each
+/// cell's corners, or its marks, one for each cell.
 fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
     let cells = cells(grid).as_u64vec3();
-    ((cells + 1).element_product() * 4).max(DEMAND_HEADER_BYTES + cells.element_product() * 4)
+    ((cells + 1).element_product() * 4).max(MARKS_HEADER_BYTES + cells.element_product() * 4)
 }
 
 /// How many bricks a field's cells asked for, on its way back from the GPU: more than a
@@ -60,47 +61,34 @@ impl BrickCount {
 }
 
 /// What a step found as it wrote a field, kept beside the field's brick count: whether its
-/// pool ran out, whether it read its input where the input holds no brick, and whether its
-/// surface reaches into a cell it gave no brick; and, from the steps before too, whether
-/// the field is whole and exact. Mirrors the flags in `sparse.wesl`.
+/// pool ran out, and whether its surface reaches into a cell it gave no brick; and, from
+/// the steps before too, whether the field is whole. Mirrors the flags in `sparse.wesl`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FieldFlags(pub u32);
 
 impl FieldFlags {
     /// The step asked for more bricks than its pool holds.
     pub const OVERFLOWED: u32 = 1;
-    /// The step read its input, at a voxel it gave a brick, where the input holds no
-    /// brick, so from the input's corners: a value that may be off by a few voxels.
-    pub const MISSED: u32 = 2;
     /// The step's surface comes within the band of a cell it gave no brick, even after
-    /// giving bricks to the cells it found so.
+    /// its rounds of giving bricks to the cells it found so: a march cannot cross its
+    /// empty cells in one step, but it is read back, a hole there at worst.
     pub const LEAKED: u32 = 4;
-    /// The field, or one a step before read, may have surface in a cell without a brick:
-    /// it overflowed or leaked. A march cannot cross its empty cells in one step.
+    /// The field, or one a step before read, ran out of bricks: cells near its surface
+    /// may have none at all. Not read back until the run is done again with room.
     pub const NOT_WHOLE: u32 = 8;
-    /// The field, or one a step before wrote, was computed from values read off corners.
-    pub const INEXACT: u32 = 16;
 
     pub fn overflowed(self) -> bool {
         self.0 & Self::OVERFLOWED != 0
-    }
-
-    pub fn missed(self) -> bool {
-        self.0 & Self::MISSED != 0
     }
 
     pub fn leaked(self) -> bool {
         self.0 & Self::LEAKED != 0
     }
 
-    /// Whether every cell the surface comes near has a brick.
+    /// Whether it, and every field a step before read, had bricks for every cell that
+    /// asked for one.
     pub fn is_whole(self) -> bool {
         self.0 & Self::NOT_WHOLE == 0
-    }
-
-    /// Whether every brick was computed from values bricks held.
-    pub fn is_exact(self) -> bool {
-        self.0 & Self::INEXACT == 0
     }
 }
 
@@ -194,72 +182,53 @@ const COUNT_BYTES: u64 = 8;
 /// bricks given, and padding. Mirrors `Counter` in `sparse.wesl`.
 const COUNTER_BYTES: u64 = 16;
 
-/// Bytes before a [`Demand`]'s marks: the generation of the run marking, and padding.
-/// Mirrors `Demand` in `sparse.wesl`.
-const DEMAND_HEADER_BYTES: u64 = 16;
+/// Bytes before a field's marks: how many cells the latest round of a step found leaks
+/// in, and padding. Mirrors `Marks` in `sparse.wesl`.
+const MARKS_HEADER_BYTES: u64 = 16;
 
-/// Which cells of a step's output the steps after it read, and so need bricks in: each
-/// cell marked with the generation of the run that read it. Belongs to a step's place in a
-/// pipeline, not to a field, so a step computed again into another field is given the same
-/// bricks, and to the voxelized mesh, whose field is then given bricks there too.
-pub struct Demand {
-    buffer: wgpu::Buffer,
-    grid: SdfGrid,
+/// How far from its surface a field holds its values in bricks, in voxels: inside it and
+/// outside it. A field a step reads holds as far as the step reads it. Mirrors `Band` in
+/// `sparse.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct Band {
+    pub inside: f32,
+    pub outside: f32,
 }
 
-impl Demand {
-    /// Marks for `grid`'s cells, none marked.
-    pub fn new(device: &wgpu::Device, grid: &SdfGrid) -> Self {
-        let cells = cells(grid).as_u64vec3().element_product();
+impl Band {
+    /// As far as reading the surface and its normals needs, and no further: the band
+    /// `distill_core`'s sparse fields hold.
+    pub const SURFACE: Self = Self {
+        inside: distill_core::sparse::BAND_VOXELS,
+        outside: distill_core::sparse::BAND_VOXELS,
+    };
+
+    /// The band a step's input holds for the step, whose output holds `self`, and whose
+    /// surface can lie `depth` voxels inside its input's and `reach` outside it: the step
+    /// reads its input where its output's band is, and there the input is within the
+    /// output's band, either way, and the depth or reach further.
+    pub fn read_by(self, depth: f32, reach: f32) -> Self {
+        let either = self.inside.max(self.outside);
         Self {
-            buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("distill demand"),
-                size: DEMAND_HEADER_BYTES + 4 * cells.max(1),
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
-            grid: *grid,
+            inside: either + depth.max(0.0),
+            outside: either + reach.max(0.0),
         }
     }
 
-    pub fn grid(&self) -> &SdfGrid {
-        &self.grid
-    }
-
-    /// Records setting the generation the run recorded next marks with, and so which
-    /// marks it takes as wanted: its own and the run's before. `generation` must not be 0,
-    /// which marks nothing.
-    pub fn stamp(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        generation: u32,
-    ) {
-        assert_ne!(generation, 0, "generation 0 marks nothing");
-        let source = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill demand generation"),
-            contents: bytemuck::bytes_of(&[generation, 0, 0, 0]),
-            usage: wgpu::BufferUsages::COPY_SRC,
-        });
-        encoder.copy_buffer_to_buffer(&source, 0, &self.buffer, 0, DEMAND_HEADER_BYTES);
-    }
-
-    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
-        &self.buffer
+    /// The band holding both `self` and `other`.
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            inside: self.inside.max(other.inside),
+            outside: self.outside.max(other.outside),
+        }
     }
 }
 
-impl std::fmt::Debug for Demand {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("Demand").field("grid", &self.grid).finish()
+impl Default for Band {
+    fn default() -> Self {
+        Self::SURFACE
     }
-}
-
-/// A run's generation as [`Demand`] marks it: never 0, which marks nothing.
-pub fn demand_generation(generation: u64) -> u32 {
-    (generation % u64::from(u32::MAX)) as u32 + 1
 }
 
 /// Why a pool could not be made.
@@ -286,6 +255,9 @@ pub struct SparseSdf {
     counter: wgpu::Buffer,
     /// The workgroups of an indirect dispatch over the bricks in the pool.
     dispatch: wgpu::Buffer,
+    /// The cells a step writing it found its surface leaked into, and how many: see
+    /// `Marks` in `sparse.wesl`.
+    marks: wgpu::Buffer,
     pool: Pool,
     /// Samples the pool linearly, within one brick at a time.
     sampler: wgpu::Sampler,
@@ -347,6 +319,7 @@ impl SparseSdf {
             table: words("distill brick table", cell_count),
             brick_cells: words("distill brick cells", cell_count),
             counter: words("distill brick count", COUNTER_BYTES / 4),
+            marks: words("distill leak marks", MARKS_HEADER_BYTES / 4 + cell_count),
             dispatch: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("distill brick dispatch"),
                 size: 12,
@@ -467,8 +440,8 @@ impl SparseSdf {
         BrickCount(Arc::new(WordProbe::new(readback)))
     }
 
-    /// Whether a field for `grid` fits `device`: whether the largest buffer it, or a
-    /// step's demand on it, keeps, its coarse grid, fits the GPU's largest storage binding.
+    /// Whether a field for `grid` fits `device`: whether the largest buffer it keeps, its
+    /// coarse grid, fits the GPU's largest storage binding.
     /// A field is made only for a grid that fits.
     pub fn fits(device: &wgpu::Device, grid: &SdfGrid) -> bool {
         let limits = device.limits();
@@ -513,6 +486,10 @@ impl SparseSdf {
     /// step that wrote it found, as [`FieldFlags`].
     pub fn counter(&self) -> &wgpu::Buffer {
         &self.counter
+    }
+
+    pub(crate) fn marks(&self) -> &wgpu::Buffer {
+        &self.marks
     }
 
     pub(crate) fn dispatch(&self) -> &wgpu::Buffer {

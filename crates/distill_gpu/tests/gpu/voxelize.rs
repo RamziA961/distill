@@ -3,7 +3,9 @@
 use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
-use distill_gpu::{PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse};
+use distill_gpu::{
+    Band, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
+};
 use glam::{Quat, UVec3, Vec3};
 
 use super::{adapter, device, gpu, voxels};
@@ -24,7 +26,7 @@ fn voxelize_counting(
 ) -> (Vec<f32>, u32) {
     let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
     let (field, bricks) = voxelizer
-        .voxelize(device, queue, bvh, grid)
+        .voxelize(device, queue, bvh, grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));
     let read = read_sparse(device, queue, &field).unwrap();
     let field = Field::sparse(&read);
@@ -158,7 +160,7 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     let whole = voxelize(&device, &queue, &bvh, &grid);
 
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE);
     let mut encoder = device.create_command_encoder(&Default::default());
     let (corner_layers, _) = voxelization.coarse_layers();
     for layer in 0..corner_layers {
@@ -225,7 +227,7 @@ fn a_timed_slab_says_how_long_it_took() {
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, Quat::IDENTITY), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 64, 4).unwrap();
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE);
     let mut encoder = device.create_command_encoder(&Default::default());
     voxelizer.record_coarse(&device, &mut encoder, &voxelization, 0..u32::MAX, None);
     let count = voxelizer.record_choose(&mut encoder, &voxelization);
@@ -398,7 +400,7 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
         let grid = SdfGrid::fit(&bvh.bounds(), resolution, 16).unwrap();
         let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
         let (field, _) = voxelizer
-            .voxelize(&device, &queue, &bvh, &grid)
+            .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
             .unwrap_or_else(|e| panic!("{e}"));
         let check = distill_gpu::SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -420,7 +422,7 @@ fn a_field_read_back_holds_the_bricks_counted() {
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 45, 4).unwrap();
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let (field, bricks) = voxelizer
-        .voxelize(&device, &queue, &bvh, &grid)
+        .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));
     let sparse = read_sparse(&device, &queue, &field).unwrap();
     assert_eq!(sparse.brick_count(), bricks as usize);

@@ -688,7 +688,7 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
     let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
 
     let misses: Vec<_> = away_from_probes()
-        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 32.0 * voxel)
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!misses.is_empty(), "no ray that misses the sphere is drawn");
@@ -928,7 +928,7 @@ fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
     };
     let far: Vec<_> = pixels()
         .filter(|&(x, y)| !near_probe(x, y))
-        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 32.0 * voxel)
+        .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!far.is_empty(), "no ray far from the sphere is drawn");

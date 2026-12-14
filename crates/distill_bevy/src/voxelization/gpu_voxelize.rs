@@ -3,11 +3,11 @@
 //! count of its bricks.
 //!
 //! The mesh is sampled sparsely: at every cell's corners, then finely only in the cells
-//! near its surface, its bricks, which the GPU counts first. A heavy mesh on a fine grid
+//! near its surface, its bricks, which the GPU counts first: as far from it as its
+//! [`MeshBand`] says, which its pipeline's first step reads. A heavy mesh on a fine grid
 //! can still take the GPU seconds, longer than drivers let one job run before they reset
 //! the GPU, so each part is recorded a slab a frame, each sized from how long the one
-//! before took. A voxelized field is extended, with bricks for the cells its pipeline's
-//! first step read without one, into a field of its own that replaces it once made.
+//! before took.
 
 use std::{
     collections::VecDeque,
@@ -30,7 +30,7 @@ use bevy::{
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, BrickCount, Demand, PassTimer, ReadbackError, SparseSdf, Voxelization, Voxelizer,
+    BRICK_VOXELS, Band, BrickCount, PassTimer, ReadbackError, SparseSdf, Voxelization, Voxelizer,
     check_sdf_format,
 };
 
@@ -48,7 +48,8 @@ use crate::{
 /// axis, so a surface at the edge of that room stays inside the grid.
 pub(crate) const EDGE_MARGIN: u32 = 4;
 
-/// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and its field. Script steps read it to write the entity's [`crate::SdfData`].
+/// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and its field.
+/// Script steps read it to write the entity's [`crate::SdfData`].
 #[derive(Component, Debug)]
 pub struct VoxelizedSdf {
     pub grid: SdfGrid,
@@ -57,41 +58,19 @@ pub struct VoxelizedSdf {
     /// The resolution the grid was fitted with, and the most bricks it may take.
     resolution: u32,
     most_bricks: u32,
-    /// The bricks its field holds, once voxelized.
+    /// The bricks it took, once voxelized.
     pub(crate) bricks: u32,
-    /// The bricks the mesh itself took, before its field was extended for its steps.
-    pub(crate) mesh_bricks: u32,
+    /// How far from its surface its field holds values in bricks, in model units: the
+    /// entity's [`MeshBand`] as it was voxelized.
+    pub(crate) band: MeshBand,
     pub(crate) field: FieldHandle,
     /// Whether the field has been submitted to the GPU.
     voxelized: bool,
-    /// The field being made from `field` with bricks for more cells, those a pipeline's
-    /// first step read without one, which replaces it once made; `field` serves meanwhile.
-    extension: Option<Extension>,
-}
-
-/// A voxelized field on its way to being extended: see [`VoxelizedSdf`].
-#[derive(Debug)]
-struct Extension {
-    field: FieldHandle,
-    /// Which cells to give bricks.
-    demand: Arc<Demand>,
 }
 
 impl VoxelizedSdf {
     pub fn is_voxelized(&self) -> bool {
         self.voxelized
-    }
-
-    /// Whether its field is being extended with more bricks.
-    pub(crate) fn is_extending(&self) -> bool {
-        self.extension.is_some()
-    }
-
-    /// The field the voxelizer is making: the extension, or the field.
-    fn making(&self) -> &FieldHandle {
-        self.extension
-            .as_ref()
-            .map_or(&self.field, |extension| &extension.field)
     }
 
     /// The resolution its grid was fitted with.
@@ -100,19 +79,31 @@ impl VoxelizedSdf {
     }
 }
 
-/// Extends `entity`'s voxelized field, `voxelized`, with bricks for the cells `demand`
-/// marks: a field of its own, which replaces the field once made.
-pub(crate) fn extend_voxelized(
-    commands: &mut Commands,
-    entity: Entity,
-    voxelized: &mut VoxelizedSdf,
-    demand: Arc<Demand>,
-) {
-    voxelized.extension = Some(Extension {
-        field: FieldHandle::new(),
-        demand,
-    });
-    commands.entity(entity).insert(AwaitingSdf);
+/// How much further from its surface than the band every field holds an entity's voxelized
+/// mesh holds its values in bricks, in model units, inside and outside: as far as its
+/// pipeline's first step reads it. Its pipeline sets it before the mesh is first voxelized,
+/// and voxelizes the mesh again when it changes.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct MeshBand {
+    pub inside: f32,
+    pub outside: f32,
+}
+
+impl MeshBand {
+    /// How many cells deeper than the surface's its band is on `grid`, inside and outside
+    /// together.
+    pub(crate) fn deep_cells(self, grid: &SdfGrid) -> f32 {
+        (self.inside.max(0.0) + self.outside.max(0.0)) / grid.voxel_size / BRICK as f32
+    }
+
+    /// Its band on `grid`, in voxels: the surface's, and as far again as it says.
+    pub(crate) fn on(self, grid: &SdfGrid) -> Band {
+        let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
+        Band {
+            inside: Band::SURFACE.inside + voxels(self.inside),
+            outside: Band::SURFACE.outside + voxels(self.outside),
+        }
+    }
 }
 
 /// Marks an entity whose SDF has been requested but not yet written.
@@ -132,10 +123,8 @@ struct Voxelize;
 struct Job {
     bvh: Bvh,
     grid: SdfGrid,
+    band: Band,
     field: FieldHandle,
-    /// The field this one extends, kept until its bricks are copied, with its bricks and
-    /// the demand on it.
-    base: Option<(FieldHandle, u32, Arc<Demand>)>,
     /// The most bricks the budget allows.
     most_bricks: u32,
     stage: Stage,
@@ -336,18 +325,15 @@ impl RenderJob for Voxelize {
     const LABEL: &'static str = "distill voxelize";
 
     fn key((_, data): &(&BvhData, &VoxelizedSdf)) -> FieldId {
-        data.making().id()
+        data.field.id()
     }
 
     fn job((BvhData(bvh), data): (&BvhData, &VoxelizedSdf)) -> Job {
         Job {
             bvh: bvh.clone(),
             grid: data.grid,
-            field: data.making().clone(),
-            base: data
-                .extension
-                .as_ref()
-                .map(|extension| (data.field.clone(), data.bricks, extension.demand.clone())),
+            band: data.band.on(&data.grid),
+            field: data.field.clone(),
             most_bricks: data.most_bricks,
             stage: Stage::Start,
         }
@@ -365,22 +351,8 @@ impl RenderJob for Voxelize {
         loop {
             match std::mem::replace(&mut job.stage, Stage::Start) {
                 Stage::Start => {
-                    if let Some((base, bricks, demand)) = &job.base {
-                        let base = fields.get(base.id())?.clone();
-                        let voxelization = voxelizer.prepare_extension(
-                            wgpu_device,
-                            &job.bvh,
-                            base,
-                            *bricks,
-                            demand,
-                        );
-                        let count = voxelizer.record_extend(encoder.get(), &voxelization);
-                        let start = count.clone();
-                        encoder.after_submit(move || start.start());
-                        job.stage = Stage::Counting(voxelization, count);
-                        return None;
-                    }
-                    let voxelization = voxelizer.prepare(wgpu_device, &job.bvh, &job.grid);
+                    let voxelization =
+                        voxelizer.prepare(wgpu_device, &job.bvh, &job.grid, job.band);
                     let (layers, points) = voxelization.coarse_layers();
                     job.stage = Stage::Coarse(voxelization, Slabs::new(layers, points));
                 }
@@ -413,21 +385,10 @@ impl RenderJob for Voxelize {
                     }
                     Some(Ok(bricks)) => {
                         let cells = ((job.grid.resolution + BRICK - 1) / BRICK).element_product();
-                        let first = voxelization.first_new_brick();
-                        if voxelization.is_extension() {
-                            info!(
-                                bricks,
-                                cells,
-                                "Sampling the mesh finely in {} more cells, {bricks} of \
-                                 {cells} in all, where its steps read it.",
-                                bricks - first
-                            );
-                        } else {
-                            info!(
-                                bricks,
-                                cells, "Sampling the mesh finely in {bricks} of {cells} cells."
-                            );
-                        }
+                        info!(
+                            bricks,
+                            cells, "Sampling the mesh finely in {bricks} of {cells} cells."
+                        );
                         let most = job.most_bricks.min(SparseSdf::most_bricks(wgpu_device));
                         if bricks > most
                             || voxelizer
@@ -440,30 +401,23 @@ impl RenderJob for Voxelize {
                                 most,
                             });
                         }
-                        voxelizer.record_copy_base(wgpu_device, encoder.get(), &voxelization);
-                        // The bricks a field extended had are copied: only the new ones
-                        // are sampled.
-                        let slabs = Slabs::new(bricks - first, u64::from(BRICK_VOXELS));
+                        let slabs = Slabs::new(bricks, u64::from(BRICK_VOXELS));
                         job.stage = Stage::Bricks(voxelization, slabs);
                     }
                 },
                 Stage::Bricks(voxelization, mut slabs) => {
-                    let first = voxelization.first_new_brick();
                     let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
-                        let part = part.start + first..part.end + first;
                         voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
                     });
                     if last != Some(true) {
                         job.stage = Stage::Bricks(voxelization, slabs);
                         return None;
                     }
+                    // The bricks' slabs were one item a brick.
                     fields.insert(&job.field, Arc::new(voxelization.into_field()));
-                    // The field extended is no longer needed.
-                    job.base = None;
-                    // The bricks' slabs were one item a brick, past those copied.
                     return Some(Voxelized::Done {
                         field: job.field.id(),
-                        bricks: first + slabs.items,
+                        bricks: slabs.items,
                     });
                 }
             }
@@ -550,7 +504,13 @@ impl Plugin for GpuVoxelizePlugin {
 fn queue_voxelization(
     mut commands: Commands,
     meshes: Query<
-        (Entity, &BvhData, Option<&GridRoom>, Option<&Coarsened>),
+        (
+            Entity,
+            &BvhData,
+            Option<&GridRoom>,
+            Option<&Coarsened>,
+            Option<&MeshBand>,
+        ),
         (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>),
     >,
     unavailable: Option<Res<VoxelizerUnavailable>>,
@@ -558,7 +518,7 @@ fn queue_voxelization(
     budget: Res<BrickBudget>,
     device: Option<Res<RenderDevice>>,
 ) {
-    for (entity, BvhData(bvh), room, coarsened) in meshes.iter() {
+    for (entity, BvhData(bvh), room, coarsened, band) in meshes.iter() {
         let resolution = Coarsened::resolution(coarsened, *resolution);
         let room = match room {
             None => Sides::ZERO,
@@ -616,9 +576,8 @@ fn queue_voxelization(
                 resolution,
                 most_bricks: budget.bricks(),
                 bricks: 0,
-                mesh_bricks: 0,
+                band: band.copied().unwrap_or_default(),
                 voxelized: false,
-                extension: None,
             },
             AwaitingSdf,
         ));
@@ -639,7 +598,7 @@ fn receive_voxelized(
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
-        if data.making().id() != field {
+        if data.field.id() != field {
             continue;
         }
         if let Voxelized::Failed { error, .. } = &done {
@@ -647,13 +606,12 @@ fn receive_voxelized(
                 "Cannot voxelize entity {entity:?}'s mesh: its bricks' count did not come \
                  back: {error}"
             );
-            // An extension that failed leaves the field it was to extend.
-            data.extension = None;
             commands.entity(entity).remove::<AwaitingSdf>();
             continue;
         }
         if let Voxelized::TooManyBricks { bricks, most, .. } = done {
-            let resolution = Coarsened::refit(data.resolution, bricks, most);
+            let deep = data.band.deep_cells(&data.grid);
+            let resolution = Coarsened::refit(data.resolution, bricks, most, deep);
             warn!(
                 bricks,
                 most,
@@ -673,10 +631,6 @@ fn receive_voxelized(
         }
         if let Voxelized::Done { bricks, .. } = done {
             data.bricks = bricks;
-        }
-        match data.extension.take() {
-            Some(extension) => data.field = extension.field,
-            None => data.mesh_bricks = data.bricks,
         }
         data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();

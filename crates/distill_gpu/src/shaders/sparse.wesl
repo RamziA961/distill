@@ -17,15 +17,27 @@ const SIDE: u32 = 9u;
 const EMPTY: u32 = 0xffffffffu;
 
 // Same as distill_core's sparse BAND_VOXELS: how near the surface, in voxels, a voxel is
-// held in a brick.
+// held in a brick, unless a field's band says further.
 const BAND_VOXELS: f32 = 3.0;
+
+// How far from the surface, in voxels, a field holds its values in bricks: inside it, and
+// outside it. A step's reader may read further in or out than a normal does, and the
+// field holds that much more. Same as distill_gpu's `Band`.
+struct Band {
+    inside: f32,
+    outside: f32,
+}
+
+// Whether `value`, in voxels, more than `margin` voxels within it, may come within `band`:
+// a field that changes no faster than 1 a voxel.
+fn may_reach(value: f32, band: Band, margin: f32) -> bool {
+    return select(-value <= band.inside + margin, value <= band.outside + margin, value >= 0.0);
+}
 
 // What a step found as it wrote a field, in its counter: see distill_gpu's `FieldFlags`.
 const OVERFLOWED: u32 = 1u;
-const MISSED: u32 = 2u;
 const LEAKED: u32 = 4u;
 const NOT_WHOLE: u32 = 8u;
-const INEXACT: u32 = 16u;
 
 // A field's count of bricks given out, which can pass its pool's capacity; its flags; and
 // the first brick of the latest round of bricks given. Same as distill_gpu's COUNTER_BYTES.
@@ -36,20 +48,15 @@ struct Counter {
     pad: u32,
 }
 
-// Which cells of a field the step after it read: each marked with the generation of the
-// run that read it, which `generation` holds for the run recorded now; 0 is never read.
-// Same as distill_gpu's `Demand`.
-struct Demand {
-    generation: u32,
+// The cells of a field a step's surface leaked into, marked 1 to be given bricks, and how
+// many it leaked into in the latest round. Cleared as each step starts. Same as
+// distill_gpu's MARKS_HEADER_BYTES.
+struct Marks {
     leaks: atomic<u32>,
     pad0: u32,
     pad1: u32,
-    marks: array<atomic<u32>>,
-}
-
-// Whether `mark` is of the run `generation` or the one before.
-fn is_wanted(mark: u32, generation: u32) -> bool {
-    return mark != 0u && mark + 1u >= generation;
+    pad2: u32,
+    cells: array<atomic<u32>>,
 }
 
 // Cells along each axis of a grid of `resolution` voxels.
@@ -165,12 +172,6 @@ fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
 // cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
 // grid. Mirrors SparseField::at.
 fn field_at(id: vec3<u32>) -> f32 {
-    var held = false;
-    return field_at_held(id, &held);
-}
-
-// `field_at`, saying in `held` whether a brick held it, rather than the coarse grid.
-fn field_at_held(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
     let cell = id / BRICK;
     let local = id % BRICK;
     let back = (local == vec3<u32>(0u)) & (cell > vec3<u32>(0u));
@@ -182,11 +183,9 @@ fn field_at_held(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
         var found = false;
         let value = field_in_brick(cell - step, local + step * BRICK, &found);
         if (found) {
-            *held = true;
             return value;
         }
     }
-    *held = false;
     return field_far(vec3<f32>(id), cell);
 }
 

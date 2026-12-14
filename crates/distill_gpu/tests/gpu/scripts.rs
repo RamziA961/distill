@@ -2,7 +2,7 @@
 
 use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
 use distill_gpu::{
-    BrickTally, Demand, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
+    Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
@@ -18,24 +18,6 @@ fn grid() -> SdfGrid {
 
 fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
-}
-
-/// Demand on the source and on each of `steps` steps' outputs, stamped for a run of
-/// `generation` in `encoder`.
-fn demands(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    grid: &SdfGrid,
-    steps: usize,
-    generation: u32,
-) -> Vec<Demand> {
-    (0..=steps)
-        .map(|_| {
-            let demand = Demand::new(device, grid);
-            demand.stamp(device, encoder, generation);
-            demand
-        })
-        .collect()
 }
 
 /// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
@@ -54,7 +36,6 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     ];
     let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    let demand = demands(&device, &mut encoder, grid, steps.len(), 1);
     let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
@@ -67,8 +48,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
             &step,
             &fields[last],
             &fields[output],
-            &demand[i + 1],
-            &demand[i],
+            Band::SURFACE,
         );
         last = output;
     }
@@ -710,18 +690,9 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
         .unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    let demand = demands(&device, &mut encoder, &grid, 1, 1);
     let mut tally = BrickTally::new(&device, 2);
     for output in [&roomy, &cramped] {
-        runner.run(
-            &device,
-            &mut encoder,
-            &step,
-            &source,
-            output,
-            &demand[1],
-            &demand[0],
-        );
+        runner.run(&device, &mut encoder, &step, &source, output, Band::SURFACE);
         tally.record(&mut encoder, output);
     }
     let counts = tally.finish();
@@ -785,15 +756,13 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     let step =
         ScriptStep::new(&device, &runner, &script, &values).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    let demand = demands(&device, &mut encoder, &grid, 1, 1);
     runner.run(
         &device,
         &mut encoder,
         &step,
         &source,
         &output,
-        &demand[1],
-        &demand[0],
+        Band::SURFACE,
     );
     queue.submit([encoder.finish()]);
     let field = read_sparse(&device, &queue, &output).unwrap();
@@ -827,7 +796,6 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     );
     let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
     let mut encoder = device.create_command_encoder(&Default::default());
-    let demand = demands(&device, &mut encoder, &grid, 1, 1);
     let mut tally = BrickTally::new(&device, 2);
     runner.run(
         &device,
@@ -835,8 +803,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
         &slabs,
         &source,
         &output,
-        &demand[1],
-        &demand[0],
+        Band::SURFACE,
     );
     tally.record(&mut encoder, &output);
     runner.run(
@@ -845,8 +812,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
         &identity,
         &source,
         &output,
-        &demand[1],
-        &demand[0],
+        Band::SURFACE,
     );
     tally.record(&mut encoder, &output);
     let last = output.record_count(&device, &mut encoder);

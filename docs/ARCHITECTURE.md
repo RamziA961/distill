@@ -247,33 +247,34 @@ flowchart LR
   each named in the main world by a `FieldHandle`; the render world forgets a field once
   every handle to it is dropped, as a new grid or another step previewed leaves it.
   `distill_gpu`'s `StepRunner` runs a step in passes in one encoder: the script at every
-  cell's corners; `choose`, which gives a brick to each cell whose input had one, which
-  the step after read in the last run or the one before, whose corners lie on both sides
-  of the surface, or which no corner proves far from it, at the steepness its corners show
-  (each corner's gradient from its three edges) and at least a distance's; the script in
-  those bricks, dispatched indirectly from the count; then a check of the faces each brick
-  shares with a cell without one, which gives that cell a brick where the surface reaches
-  it, in up to two more rounds. No field is written out dense: the preview, the checks
+  cell's corners; `choose`, which gives a brick to each cell whose input had one, whose
+  corners lie on both sides of the surface, or which no corner proves outside the output's
+  `Band`, at the steepness its corners show (each corner's gradient from its three edges)
+  and at least a distance's; the script in those bricks, dispatched indirectly from the
+  count; then a check of the faces each brick shares with a cell without one, which gives
+  that cell a brick where the band reaches it, in up to six more rounds. No field is written out dense: the preview, the checks
   and reading back all read them sparse. Each step's pool holds at first twice the
   voxelized mesh's bricks, within the budget and the GPU.
-- **Demand and flags**: a step reads its input wherever it likes; where the input has no
-  brick, the value is its cell's corners interpolated, which can be off by a few voxels.
-  Each step marks the cells of its input it reads in a `Demand`, one per step and one on
-  the voxelized mesh, each mark the run's generation. Each field's counter holds its
-  bricks and `FieldFlags`: overflowed, read without a brick, leaked past its bricks, and
-  whether it is whole (every brick it needs) and exact (whole, and read only from bricks),
-  both passed on to the steps after. The run's `BrickTally` copies each step's count and
-  flags as it runs. `read_counts` then runs it again with room for a quarter more when it
-  ran out; runs it again when a step read the step before without a brick or leaked, the
-  cells marked now given bricks; and when the first step read the voxelized mesh without
-  one, extends the mesh's field: a field of its own with the mesh's bricks copied and
-  bricks sampled for the cells marked, which replaces it once made. After eight rounds it
-  lets the field be, with a warning. The pipeline is not settled until then. A field that
-  is not whole is drawn by marching its cells without bricks by their values, and is not
-  read back. The run's source, capacity and demand are kept as a `Replay`, so a step's
-  output it did not keep is computed again as it was.
-- **Resolution follows demand**: the latest run's bricks, its mesh's and its steps',
-  decide the mesh's resolution. Past the budget it is voxelized coarser, keeping a
+- **Bands**: a step reads its input wherever it likes; where the input has no brick, the
+  value is its cell's corners interpolated, which can be off by a few voxels. So each
+  field holds bricks as far from its surface as the step after it reads, which that
+  step's script declares: `depth` inward and `reach` outward, with the band of its own
+  output (`Band::read_by`); a script that never reads `d`, as naga's validator tells,
+  asks nothing. `queue_runs` works the bands out from the result back, and
+  `size_mesh_bands` sets the voxelized mesh's `MeshBand` from them before it is voxelized,
+  voxelizing it again when its first step reads further, or more than two cells less far.
+  So every step reads exact values in one run.
+- **Flags**: each field's counter holds its bricks and `FieldFlags`: overflowed, leaked
+  past its bricks after its rounds, and whether it is whole (every brick it needs), which
+  the steps after inherit. The run's `BrickTally` copies each step's count and flags as it
+  runs. `read_counts` runs it again with room for a quarter more when it ran out, and
+  warns of a step still leaking. A field that is not whole or leaked is drawn by marching
+  its cells without bricks by their values; one not whole is not read back. The run's
+  source, capacity and bands are kept as a `Replay`, so a step's output it did not keep is
+  computed again as it was.
+- **Resolution follows the bricks**: the latest run's bricks, its mesh's and its steps',
+  decide the mesh's resolution, estimating that a band deeper than the surface's grows
+  nearly as the cube of the resolution. Past the budget it is voxelized coarser, keeping a
   `Coarsened`; once they would fit at the resolution set, it is voxelized there again.
   That happens once for the same steps, so a mesh that does not fit after all is not
   voxelized back and forth.
@@ -286,7 +287,7 @@ flowchart LR
   do not read those values to step: they cross a cell without a brick in one step.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its fields measured,
-  its counts back without asking for another run or an extended mesh, and the check of
+  its counts back without asking for another run, and the check of
   its result's faces back without asking for more room. The control server and headless
   mode wait for it before exporting or measuring.
 

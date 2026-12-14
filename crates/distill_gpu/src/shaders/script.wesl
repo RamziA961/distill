@@ -8,12 +8,11 @@
 // that returns the new field at `p`, negative inside, given the input field `d` there.
 // `p` is a voxel's centre in model units, the mesh's own. The host runs it at the corners
 // of every cell of 8³ voxels, then at every voxel of the cells the surface comes near;
-// elsewhere the field is its cell's corners interpolated. Where it reads the input there
-// without a brick, the steps before, and the voxelized mesh, are given bricks there and
-// the step runs again, so the surface it makes is computed from exact values; and where
-// its surface reaches a cell its corners showed far, that cell is given a brick too. It
-// reads one field and writes another, so the result never depends on the order points
-// run in.
+// elsewhere the field is its cell's corners interpolated, a few voxels off at worst, and
+// where its surface reaches a cell its corners showed far, that cell is given a brick too.
+// Its input holds exact values as far from its surface as the step declares it reads:
+// see `reach` and `depth` below. It reads one field and writes another, so the result
+// never depends on the order points run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
@@ -42,9 +41,19 @@
 //     override amount: f32 = 0.05;
 //     override reach: f32 = amount;
 //
-// Shrinking, cutting and hollowing reach nowhere and need none. A result that still comes
-// near the grid's edge, as one turned or moved can, gets more room after it runs, at the
-// cost of running again on a grid with larger voxels. A result that runs on for ever, such
+// A step that makes surface inside its input's, as hollowing or shrinking does, says how
+// far in with an override named `depth`, worked out the same way:
+//
+//     override thickness: f32 = 0.1;
+//     override depth: f32 = thickness;
+//
+// Its input then holds exact values that far in and out of its surface, where the step
+// reads it, and the steps before and the voxelized mesh hold what that needs. A step
+// that says less reads values between there and the surface interpolated, off by up to a
+// few voxels. A step that never reads `d`, such as one that makes a shape of its own,
+// asks nothing of its input. Cutting reaches nowhere and needs neither. A result that
+// still comes near the grid's edge, as one turned or moved can, gets more room after it
+// runs, at the cost of running again on a grid with larger voxels. A result that runs on for ever, such
 // as a ground plane, gets none and is cut off at the grid's edge: bound it with a box.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
@@ -58,8 +67,8 @@
 
 import package::common_types::sdf_to_texel;
 import package::sparse::{
-    BRICK, Counter, Demand, MISSED, SIDE, atlas_origin, cell_at, cell_index_of, cells_of,
-    corner_index_of, corner_voxel_of, field_at_held,
+    BRICK, Counter, SIDE, atlas_origin, cell_at, cells_of, corner_index_of, corner_voxel_of,
+    field_at,
 };
 import package::sparse_field::grid;
 
@@ -82,42 +91,6 @@ var<storage, read_write> output_counter: Counter;
 @group(1) @binding(4)
 var output_pool: texture_storage_3d<r16float, write>;
 
-// Which cells of the output the step after this one read, which get bricks.
-@group(3) @binding(0)
-var<storage, read_write> output_demand: Demand;
-
-// Which cells of the input this step read, as it runs in its bricks: marked here, so the
-// step before, or the voxelizer, gives them bricks.
-@group(3) @binding(1)
-var<storage, read_write> input_demand: Demand;
-
-// Whether the script now runs in the output's bricks, where what it reads of the input
-// decides the surface, rather than at its corners.
-var<private> in_bricks: bool;
-
-// Sets that the script now runs in the output's bricks: see `in_bricks`.
-fn begin_bricks() {
-    in_bricks = true;
-}
-
-// The input field at voxel `id`, in voxels. In the output's bricks, its cell is marked as
-// read, and a value the input's corners give rather than a brick flags the output as
-// inexact: the step before, or the voxelizer, then gives the cell a brick, and the step
-// runs again.
-fn input_at(id: vec3<u32>) -> f32 {
-    var held = false;
-    let value = field_at_held(id, &held);
-    if (in_bricks) {
-        let cell = cell_index_of(id / BRICK, cells_of(grid.resolution));
-        atomicMax(&input_demand.marks[cell], input_demand.generation);
-        if (!held) {
-            atomicOr(&output_counter.flags, MISSED);
-        }
-    }
-    return value;
-}
-
-
 /// The width of one voxel, in model units.
 fn voxel_size() -> f32 {
     return grid.voxel_size;
@@ -138,14 +111,14 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let i0 = vec3<u32>(clamp(vec3<i32>(base), vec3<i32>(0), last));
     let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
 
-    let c000 = input_at(vec3<u32>(i0.x, i0.y, i0.z));
-    let c100 = input_at(vec3<u32>(i1.x, i0.y, i0.z));
-    let c010 = input_at(vec3<u32>(i0.x, i1.y, i0.z));
-    let c110 = input_at(vec3<u32>(i1.x, i1.y, i0.z));
-    let c001 = input_at(vec3<u32>(i0.x, i0.y, i1.z));
-    let c101 = input_at(vec3<u32>(i1.x, i0.y, i1.z));
-    let c011 = input_at(vec3<u32>(i0.x, i1.y, i1.z));
-    let c111 = input_at(vec3<u32>(i1.x, i1.y, i1.z));
+    let c000 = field_at(vec3<u32>(i0.x, i0.y, i0.z));
+    let c100 = field_at(vec3<u32>(i1.x, i0.y, i0.z));
+    let c010 = field_at(vec3<u32>(i0.x, i1.y, i0.z));
+    let c110 = field_at(vec3<u32>(i1.x, i1.y, i0.z));
+    let c001 = field_at(vec3<u32>(i0.x, i0.y, i1.z));
+    let c101 = field_at(vec3<u32>(i1.x, i0.y, i1.z));
+    let c011 = field_at(vec3<u32>(i0.x, i1.y, i1.z));
+    let c111 = field_at(vec3<u32>(i1.x, i1.y, i1.z));
 
     let x00 = mix(c000, c100, f.x);
     let x10 = mix(c010, c110, f.x);
@@ -170,7 +143,7 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
 
 // The input field at voxel `id`'s centre, in model units.
 fn input(id: vec3<u32>) -> f32 {
-    return input_at(id) * grid.voxel_size;
+    return field_at(id) * grid.voxel_size;
 }
 
 // Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that

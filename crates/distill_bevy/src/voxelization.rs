@@ -7,8 +7,7 @@ use distill_gpu::SparseSdf;
 mod gpu_voxelize;
 mod room;
 
-pub use gpu_voxelize::VoxelizedSdf;
-pub(crate) use gpu_voxelize::extend_voxelized;
+pub use gpu_voxelize::{MeshBand, VoxelizedSdf};
 pub(crate) use room::free_reach;
 pub use room::{GridRoom, Sides};
 
@@ -114,17 +113,33 @@ impl Coarsened {
     }
 
     /// The resolution at which `bricks`, taken at `resolution`, fit in `most`, and always
-    /// coarser.
-    pub fn refit(resolution: u32, bricks: u32, most: u32) -> u32 {
-        Self::finest(resolution, bricks, most).clamp(1, resolution.saturating_sub(1).max(1))
+    /// coarser: see [`Self::finest`].
+    pub fn refit(resolution: u32, bricks: u32, most: u32, deep: f32) -> u32 {
+        Self::finest(resolution, bricks, most, deep).clamp(1, resolution.saturating_sub(1).max(1))
     }
 
-    /// The finest resolution at which `bricks`, taken at `resolution`, fit in `most`:
-    /// bricks cover the surface, so they go as the square of the resolution. A little
-    /// under, so that one change is enough.
-    pub fn finest(resolution: u32, bricks: u32, most: u32) -> u32 {
-        let scale = (f64::from(most) / f64::from(bricks.max(1))).sqrt() * 0.95;
-        ((f64::from(resolution) * scale) as u32).max(1)
+    /// The finest resolution at which `bricks`, taken at `resolution`, fit in `most`, where
+    /// a band `deep` cells deeper than the surface's holds them. Bricks cover the surface,
+    /// so they go as the square of the resolution; a band as deep in model units is that
+    /// many more cells deep at a finer one, so its bricks go as the cube. A little under,
+    /// so that one change is enough.
+    pub fn finest(resolution: u32, bricks: u32, most: u32, deep: f32) -> u32 {
+        // Cells across the surface's band, about the surface.
+        const SURFACE: f64 = 2.0;
+        let deep = f64::from(deep.max(0.0));
+        let grows = |scale: f64| scale * scale * (SURFACE + deep * scale) / (SURFACE + deep);
+        let wanted = f64::from(most) / f64::from(bricks.max(1));
+        // Between the square root and 1: past 1 the band only adds to the square.
+        let (mut low, mut high) = (wanted.sqrt().min(1.0), wanted.sqrt().max(1.0));
+        for _ in 0..64 {
+            let middle = (low + high) / 2.0;
+            if grows(middle) > wanted {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        ((f64::from(resolution) * low * 0.95) as u32).max(1)
     }
 }
 
@@ -151,13 +166,28 @@ mod tests {
         assert_eq!(BrickBudget::default().bricks(), 184_112);
     }
 
+    /// A band far deeper than the surface's goes nearly as the cube of the resolution, so
+    /// fitting it takes less coarsening than the square would ask.
+    #[test]
+    fn coarsening_fits_a_deep_band_as_nearly_the_cube_of_the_resolution() {
+        let square = Coarsened::refit(512, 400_000, 100_000, 0.0);
+        let deep = Coarsened::refit(512, 400_000, 100_000, 40.0);
+        // About the cube root of a quarter, a little under.
+        assert!((295..=310).contains(&deep), "{deep}");
+        assert!(deep > square, "{deep} against {square}");
+        // Each fits: the bricks its estimate gives are within the budget.
+        let scale = f64::from(deep) / 512.0;
+        let estimate = 400_000.0 * scale * scale * (2.0 + 40.0 * scale) / 42.0;
+        assert!(estimate <= 100_000.0, "{estimate}");
+    }
+
     #[test]
     fn coarsening_fits_the_bricks_as_the_square_of_the_resolution() {
         // Four times the bricks allowed: half the resolution, a little under.
-        assert_eq!(Coarsened::refit(512, 400_000, 100_000), 243);
+        assert_eq!(Coarsened::refit(512, 400_000, 100_000, 0.0), 243);
         // Just over: still coarser.
-        assert_eq!(Coarsened::refit(512, 100_001, 100_000), 486);
-        assert_eq!(Coarsened::refit(2, 9, 1), 1);
+        assert_eq!(Coarsened::refit(512, 100_001, 100_000, 0.0), 486);
+        assert_eq!(Coarsened::refit(2, 9, 1, 0.0), 1);
         let coarsened = Coarsened {
             resolution: 243,
             bricks: 400_000,

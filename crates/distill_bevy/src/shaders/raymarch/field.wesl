@@ -3,7 +3,7 @@
 // fit to it. Everything is in the grid's space.
 
 import distill::sparse::{
-    BRICK, EMPTY, NOT_WHOLE, cell_index_of, cells_of, field_sample, last_sample_cell,
+    BRICK, EMPTY, LEAKED, NOT_WHOLE, cell_index_of, cells_of, field_sample, last_sample_cell,
     sample_cell,
 };
 import distill::sparse_field::{field_counter, field_table, grid};
@@ -35,13 +35,13 @@ const PAST_CELL_VOXELS: f32 = 0.01;
 // Where the ray from `origin` along `dir` leaves the cell it is in at `t`, if that cell has
 // no brick: no surface comes within it, as a cell gets a brick wherever the surface might,
 // so the ray crosses it in one step, whatever its interpolated values say. `t` itself if
-// the cell has a brick, or if the field is not whole: a step that ran out of bricks, or
-// whose surface reached past them, may have left the surface in a cell without one, and
-// the ray is marched through it by its values until the step is run again. The cell is
+// the cell has a brick, or if the field is not whole or leaked: a step that ran out of
+// bricks, or whose surface reached past them, may have left the surface in a cell without
+// one, and the ray is marched through it by its values. The cell is
 // the one `field_sample` reads at that point: cell k spans voxels 8k to 8k + 8, the first
 // and last it reads stretching to the grid's faces.
 fn far_cell_exit(origin: vec3<f32>, dir: vec3<f32>, t: f32) -> f32 {
-    if ((field_counter[1] & NOT_WHOLE) != 0u) {
+    if ((field_counter[1] & (NOT_WHOLE | LEAKED)) != 0u) {
         return t;
     }
     let resolution = grid.resolution;

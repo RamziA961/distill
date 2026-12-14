@@ -4,20 +4,16 @@
 //
 // `sample_coarse` samples the field at every cell's corners; `choose` gives a brick to
 // each cell the surface may come within the band of; `sample_bricks` samples every voxel
-// of the bricks. Mirrors `distill_core::SparseField`.
-//
-// A field voxelized before is extended with bricks for the cells a pipeline's first step
-// read without one: `extend` keeps the field's bricks in their slots and gives the cells
-// read the slots after, `copy_bricks` copies the field's bricks over, and
-// `sample_bricks` samples only the new ones. The coarse grid is copied.
+// of the bricks. Mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` either
+// side; here the band can be deeper, as far as a pipeline's first step reads.
 //
 // Each pass binds only what it uses, as a stage may have at most 8 storage buffers.
 
 import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle, sdf_to_texel};
 import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
 import package::sparse::{
-    BAND_VOXELS, BRICK, EMPTY, SIDE, atlas_origin, cell_at, cell_index_of, cells_of,
-    corner_index_of, corner_voxel_of,
+    BRICK, Band, EMPTY, SIDE, atlas_origin, cell_at, cell_index_of, cells_of,
+    corner_index_of, corner_voxel_of, may_reach,
 };
 
 @group(0) @binding(0)
@@ -54,6 +50,10 @@ var<storage, read_write> coarse: array<f32>;
 @group(1) @binding(2)
 var<storage, read_write> sided: array<u32>;
 
+// How far from the surface the field holds its values in bricks.
+@group(1) @binding(3)
+var<uniform> band: Band;
+
 // Each cell's brick, or EMPTY.
 @group(2) @binding(0)
 var<storage, read_write> table: array<u32>;
@@ -65,26 +65,6 @@ var<storage, read_write> brick_cells: array<u32>;
 // How many bricks `choose` gave out.
 @group(2) @binding(2)
 var<storage, read_write> brick_count: atomic<u32>;
-
-// The table of the field `extend` extends.
-@group(2) @binding(3)
-var<storage, read> base_table: array<u32>;
-
-// Which cells a pipeline's first step read: see `Demand` in `sparse.wesl`, read here.
-struct Marks {
-    generation: u32,
-    leaks: u32,
-    pad0: u32,
-    pad1: u32,
-    marks: array<u32>,
-}
-
-@group(2) @binding(4)
-var<storage, read> demand: Marks;
-
-// The pool of the field `extend` extends, for `copy_bricks`.
-@group(2) @binding(5)
-var base_pool: texture_3d<f32>;
 
 // The part of the work a dispatch does, so that heavy work can be spread over frames: the
 // layers of coarse points `sample_coarse` samples, or the bricks `sample_bricks` samples.
@@ -267,8 +247,8 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     sided[index] = u32(one_sided(at, distance, sample.y));
 }
 
-// A cell gets a brick unless a corner shows the surface cannot come within the band of
-// any voxel its brick is chosen by, those of the brick and REACH past it: the field is a
+// A cell gets a brick unless a corner shows the field cannot come within its band at any
+// voxel its brick is chosen by, those of the brick and REACH past it: the field is a
 // distance, so it is no nearer than a corner's value less how far those voxels are from
 // it. Or unless a corner shows the field's sign cannot change over those voxels either: a
 // mesh's holes leave seams where the winding number crosses 0.5, which can lie far from
@@ -295,7 +275,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         let value = coarse[index];
         let at = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
         let farthest = length(vec3<f32>(max(at - low, high - at)));
-        far = far || abs(value) > BAND_VOXELS + farthest;
+        far = far || !may_reach(value, band, farthest);
         fixed_sign = fixed_sign || sided[index] != 0u;
         inside += u32(value < 0.0);
     }
@@ -332,46 +312,5 @@ fn sample_bricks(
         let voxel = min(cell * BRICK + texel, last);
         let value = sdf_to_texel(signed_distance(voxel), grid);
         textureStore(pool, origin + texel, vec4<f32>(value, 0.0, 0.0, 0.0));
-    }
-}
-
-// Gives each cell the brick it had in the field extended, in the same slot, and each cell
-// read without one a slot after those: `brick_count` starts at the field's count.
-@compute @workgroup_size(4, 4, 4)
-fn extend(@builtin(global_invocation_id) cell: vec3<u32>) {
-    let n = cells();
-    if (any(cell >= n)) {
-        return;
-    }
-    let index = cell_index_of(cell, n);
-    let had = base_table[index];
-    if (had != EMPTY) {
-        table[index] = had;
-        brick_cells[had] = index;
-    } else if (demand.marks[index] != 0u) {
-        let slot = atomicAdd(&brick_count, 1u);
-        table[index] = slot;
-        brick_cells[slot] = index;
-    } else {
-        table[index] = EMPTY;
-    }
-}
-
-// Copies the bricks in the slots `part` gives from the field extended into the pool.
-@compute @workgroup_size(9, 9, 1)
-fn copy_bricks(
-    @builtin(workgroup_id) group: vec3<u32>,
-    @builtin(local_invocation_id) local: vec3<u32>,
-) {
-    let slot = part.first + group.x + group.y * 65535u;
-    if (slot >= part.end) {
-        return;
-    }
-    let base = atlas_origin(slot, textureDimensions(base_pool).xy / SIDE);
-    let to = atlas_origin(slot, textureDimensions(pool).xy / SIDE);
-    for (var z = 0u; z < SIDE; z++) {
-        let texel = vec3<u32>(local.xy, z);
-        let value = textureLoad(base_pool, base + texel, 0).x;
-        textureStore(pool, to + texel, vec4<f32>(value, 0.0, 0.0, 0.0));
     }
 }

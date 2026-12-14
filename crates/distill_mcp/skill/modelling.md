@@ -144,6 +144,10 @@ and parsing it costs far more than a call.
   result at its edge, and runs again; `status` shows that as `grown`, and as `cut` where
   even the most room is not enough. A shape that runs on for ever, such as a ground plane
   or an endless rod, gets no room and is cut: intersect it with a box to bound it.
+- A step that reads `d` deep inside the surface, such as a shell's inner wall, declares how
+  deep with `override depth: f32`: `override depth: f32 = thickness;`. The field before it
+  then holds exact values that deep; without it, values there are rough, and a wall comes
+  out uneven.
 
 ## When something looks wrong
 
