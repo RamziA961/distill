@@ -16,7 +16,7 @@ pub use bvh::{
     Bvh, BvhError, GpuBoundary, GpuBvhNode, GpuDipole, GpuTriangle, MOST_BOUNDARY_PIECES,
     WINDING_FAR_FIELD,
 };
-pub use field::{Field, Hit};
+pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
 pub use mesh::TriangleMesh;

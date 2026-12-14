@@ -2,7 +2,9 @@
 
 use std::{f32::consts::PI, time::Duration};
 
-use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, Triangle, sparse::BAND_VOXELS, surface_nets};
+use distill_core::{
+    Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, Triangle, sparse::BAND_VOXELS, surface_nets,
+};
 use distill_gpu::{
     Band, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
 };
@@ -107,8 +109,10 @@ fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Ve
     let mut triangles = Vec::new();
     for ring in open_rings..rings {
         for segment in 0..segments {
-            let (a, b) = (point(ring, segment), point(ring, segment + 1));
-            let (c, d) = (point(ring + 1, segment + 1), point(ring + 1, segment));
+            // The last segment closes on the first's points exactly.
+            let next = (segment + 1) % segments;
+            let (a, b) = (point(ring, segment), point(ring, next));
+            let (c, d) = (point(ring + 1, next), point(ring + 1, segment));
             if ring > 0 {
                 triangles.push(Triangle::new(a, b, d));
             }
@@ -214,6 +218,23 @@ fn bricks_are_sampled_only_near_the_surface() {
             assert_voxel(&grid, index, values[grid.linear_index(index)], expected);
         }
     }
+}
+
+/// The voxelizer judges a cell by its corners alone, but splits the cell's window so each
+/// part is judged from the corners nearest it, and a closed mesh has no seam to rule out:
+/// it takes not much more than the bricks the CPU gives the same field read whole, which
+/// sees every voxel.
+#[test]
+fn a_closed_mesh_takes_about_the_bricks_the_cpu_gives_it() {
+    let (device, queue) = gpu();
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.6, Quat::from_rotation_y(0.3)), 4).unwrap();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 128, 4).unwrap();
+    let (values, bricks) = voxelize_counting(&device, &queue, &bvh, &grid);
+    let cpu = SparseField::from_dense(&Field::new(grid, &values).unwrap()).brick_count();
+    assert!(
+        f64::from(bricks) < 1.3 * cpu as f64,
+        "{bricks} bricks, against {cpu} from the CPU"
+    );
 }
 
 /// A timed slab answers only once the GPU has run it, and then with how long it took.

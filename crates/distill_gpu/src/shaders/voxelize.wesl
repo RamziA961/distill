@@ -13,7 +13,7 @@ import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle, sdf_to_texel}
 import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
 import package::sparse::{
     BRICK, Band, EMPTY, SIDE, atlas_origin, cell_at, cell_index_of, cells_of,
-    corner_index_of, corner_voxel_of, may_reach,
+    corner_index_of, corner_voxel_of, corners_prove_far,
 };
 
 @group(0) @binding(0)
@@ -220,15 +220,26 @@ const WINDOW_REACH: f32 = f32(BRICK + REACH) * 1.7320508;
 // corner of: see `choose`. Sampled once a corner, rather than by each of its eight cells,
 // as summing the boundary's pieces is the heaviest part of choosing.
 fn one_sided(at: vec3<u32>, value: f32, winding: f32) -> bool {
-    // Every point on the way from the corner to those voxels is at least `clear` from the
-    // mesh.
-    let clear = (abs(value) - WINDOW_REACH) * grid.voxel_size;
-    if (clear <= 0.0) {
-        return false;
+    // A closed mesh has no seams: its sign changes only across it, which a cell `choose`
+    // proves far from it never holds.
+    var change = 0.0;
+    if (has_boundary()) {
+        // Every point on the way from the corner to those voxels is at least `clear` from
+        // the mesh.
+        let clear = (abs(value) - WINDOW_REACH) * grid.voxel_size;
+        if (clear <= 0.0) {
+            return false;
+        }
+        let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
+        change = winding_change(p, WINDOW_REACH * grid.voxel_size, clear);
     }
-    let p = grid.min + (vec3<f32>(at) + 0.5) * grid.voxel_size;
-    let change = winding_change(p, WINDOW_REACH * grid.voxel_size, clear);
     return abs(abs(winding) - 0.5) > change + WINDING_MARGIN;
+}
+
+// Whether the mesh has a boundary: its buffer is never empty, and a piece of no length
+// stands for none.
+fn has_boundary() -> bool {
+    return arrayLength(&boundary) > 1u || boundary[0].length > 0.0;
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -247,10 +258,10 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     sided[index] = u32(one_sided(at, distance, sample.y));
 }
 
-// A cell gets a brick unless a corner shows the field cannot come within its band at any
+// A cell gets a brick unless its corners show the field cannot come within its band at any
 // voxel its brick is chosen by, those of the brick and REACH past it: the field is a
-// distance, so it is no nearer than a corner's value less how far those voxels are from
-// it. Or unless a corner shows the field's sign cannot change over those voxels either: a
+// distance, so it is no nearer than a corner's value less how far a voxel is from it (see
+// `corners_prove_far`). Or unless a corner shows the field's sign cannot change over those voxels either: a
 // mesh's holes leave seams where the winding number crosses 0.5, which can lie far from
 // any triangle. Away from the mesh it changes no faster than the boundary's length over
 // 4π times the distance squared, summed over its pieces, so a corner far enough from both
@@ -266,19 +277,19 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let last = vec3<i32>(grid.resolution) - 1;
     let low = clamp(origin - i32(REACH), vec3<i32>(0), last);
     let high = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
-    var far = false;
+    var values: array<f32, 8>;
+    var at: array<vec3<i32>, 8>;
     var fixed_sign = false;
     var inside = 0u;
     for (var corner = 0u; corner < 8u; corner++) {
         let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
         let index = corner_index_of(cell + step, n);
-        let value = coarse[index];
-        let at = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
-        let farthest = length(vec3<f32>(max(at - low, high - at)));
-        far = far || !may_reach(value, band, farthest);
+        values[corner] = coarse[index];
+        at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
         fixed_sign = fixed_sign || sided[index] != 0u;
-        inside += u32(value < 0.0);
+        inside += u32(values[corner] < 0.0);
     }
+    let far = corners_prove_far(values, at, low, high, band);
     // Corners on both sides can only be told apart by a seam the bound missed, as the
     // winding number is summed only roughly far away: a brick there too.
     let near = !(far && fixed_sign) || (inside != 0u && inside != 8u);

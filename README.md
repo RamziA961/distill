@@ -155,6 +155,7 @@ panel to give them back. Ctrl + Z in the script editor undoes typing there inste
 | `mise run run` | Run with developer overlays (FPS counter, wireframes) |
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
+| `mise run profile` | Profile an optimized build with developer overlays in samply |
 | `mise run fmt` | Format all code |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
 | `mise run test` | Run the tests that need no GPU |
@@ -167,6 +168,13 @@ touches GPU code.
 
 The FPS overlay waits for the display's refresh. To see what a frame really costs, run with
 `DISTILL_NO_VSYNC=1`.
+
+`mise run profile` records the app's CPU time with
+[samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
+go to the app, such as an object to open. On Linux, samply reads the kernel's performance
+counters, which most distributions keep from users: allow them until the next reboot with
+`sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply;
+attaching to a running one fails.
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |

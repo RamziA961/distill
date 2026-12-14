@@ -652,6 +652,14 @@ impl StepRunner {
                         min_binding_size: None,
                     },
                 ),
+                entry(
+                    2,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         );
         let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -702,16 +710,19 @@ impl StepRunner {
         })
     }
 
-    /// Records the passes running `step` from `input` into `output`, two fields on the
-    /// same grid: the script at every corner, the cells where the output may come within
-    /// `band` given bricks, and the script at every voxel of those the pool holds; then
-    /// rounds giving bricks to cells the surface leaked into, all on the GPU.
+    /// Records the passes running `step` from `input`, which holds `input_band`, into
+    /// `output`, two fields on the same grid: the script at every corner, the cells where
+    /// the output may come within `band` given bricks, and the script at every voxel of
+    /// those the pool holds; then rounds giving bricks to cells the surface leaked into,
+    /// all on the GPU.
+    #[allow(clippy::too_many_arguments)]
     pub fn run(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         step: &ScriptStep,
         input: &SparseSdf,
+        input_band: Band,
         output: &SparseSdf,
         band: Band,
     ) {
@@ -753,17 +764,22 @@ impl StepRunner {
             &self.propagate_layout,
             &[(1, input.counter().as_entire_binding())],
         );
-        let band = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill step band"),
-            contents: bytemuck::bytes_of(&band),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let uniform = |label, band: Band| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::bytes_of(&band),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let band = uniform("distill step band", band);
+        let input_band = uniform("distill step input band", input_band);
         let marks = bind(
             "distill step marks",
             &self.marks_layout,
             &[
                 (0, output.marks().as_entire_binding()),
                 (1, band.as_entire_binding()),
+                (2, input_band.as_entire_binding()),
             ],
         );
         let cells = sparse::cells(grid);

@@ -140,13 +140,15 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It samples sparsely, in the render world, into buffers
   and textures that exist only on the GPU. It samples the field at the corners of every
-  8³ cell, then gives a brick to each cell unless a corner proves both that the surface
-  cannot come within 3 voxels of it, as its distance bounds, and that the field's sign
-  cannot change across it: a hole leaves a seam where the winding number crosses a half,
-  which can lie far from every triangle, so the corner's winding number must sit further
-  from a half than the boundary's pieces let it change over the cell. Each corner checks
-  that once, as it is sampled, for every cell it bounds. A closed mesh has no boundary, so
-  only distance counts. The GPU counts the bricks, and the job waits a frame or so to read
+  8³ cell, then gives a brick to each cell unless its corners prove that the surface cannot
+  come within 3 voxels of it, as their distances bound (`corners_prove_far`, which the
+  steps share: the cell's window is split into 3³ boxes, each proved by whichever corner
+  is nearest it), and a corner proves that the field's sign cannot change across it: a
+  hole leaves a seam where the winding number crosses a half, which can lie far from every
+  triangle, so the corner's winding number must sit further from a half than the
+  boundary's pieces let it change over the cell. Each corner checks that once, as it is
+  sampled, for every cell it bounds. A closed mesh has no boundary, so only distance
+  counts. The GPU counts the bricks, and the job waits a frame or so to read
   the count back and make a pool that holds them, or has the mesh voxelized coarser if
   they pass the budget. The result is a `SparseSdf`: the coarse grid, the table and the
   pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU, and which
@@ -178,7 +180,8 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **Export**: `distill_core` meshes the SDF with naive surface nets (not manifold where a
   cell holds two sheets) and writes OBJ and binary STL. Surface nets read a `Field` and
   visit only the cells of voxels that may hold the surface: of a sparse field, those in
-  cells with bricks. Slices are PNGs, one per layer of the grid.
+  cells with bricks. Slices are PNGs, one per layer of the grid, filled on every thread,
+  each scaled by the range of the values the field is made of.
 - **Measure**: `distill_core`'s `Field` answers questions about a field on its grid: its
   value anywhere (interpolated as the scripts' `sample_sdf` reads it), the box around the
   solid within a region, and every place a ray crosses the surface. It reads either one
@@ -188,7 +191,12 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   that normals at the surface read bricks only. Bricks share their far faces with the
   cells after them, so a sample reads one brick. A sparse field gives the dense field's
   values wherever a brick holds them, and elsewhere its cell's corners interpolated, so its
-  surface, volume, extent and ray crossings are the dense field's. The CPU builds one from
+  surface, volume, extent and ray crossings are the dense field's. A cell without a brick
+  has one sign throughout, so the sparse field's extent takes such a cell whole and visits
+  a cell's voxels only where they could still grow what is found, surface nets skip it, and
+  a ray crosses one without sampling it, finding hits one at a time (`Field::hits`) so the
+  cursor stops at the first. A field read back from a step that leaked past its bricks
+  says so (`SparseField::leaked`), and is read voxel by voxel instead. The CPU builds one from
   a dense field; the voxelizer and the steps build one on the GPU, choosing bricks by
   bounds, which reading back copies a layer of bricks at a time. Surface nets mesh a field
   missing bricks with holes there; reading back refuses a field that is not whole (see
@@ -247,10 +255,12 @@ flowchart LR
   each named in the main world by a `FieldHandle`; the render world forgets a field once
   every handle to it is dropped, as a new grid or another step previewed leaves it.
   `distill_gpu`'s `StepRunner` runs a step in passes in one encoder: the script at every
-  cell's corners; `choose`, which gives a brick to each cell whose input had one, whose
-  corners lie on both sides of the surface, or which no corner proves outside the output's
-  `Band`, at the steepness its corners show (each corner's gradient from its three edges)
-  and at least a distance's; the script in those bricks, dispatched indirectly from the
+  cell's corners; `choose`, which gives a brick to each cell whose corners lie on both
+  sides of the surface, or which no corner proves outside the output's `Band`, at the
+  steepness its corners show (each corner's gradient from its three edges) and at least a
+  distance's, so a step's bricks follow its own surface, not every step's before it; or
+  whose input had one that the input's own corners, against the band the input holds,
+  would have proved far, which holds detail too fine for corners, such as noise; the script in those bricks, dispatched indirectly from the
   count; then a check of the faces each brick shares with a cell without one, which gives
   that cell a brick where the band reaches it, in up to six more rounds. No field is written out dense: the preview, the checks
   and reading back all read them sparse. Each step's pool holds at first twice the
@@ -284,7 +294,9 @@ flowchart LR
   are measured, which lie in cells with bricks, so the others are passed over by cell: past the band
   about the surface a voxelized mesh is its coarse grid interpolated, which can overstate
   a distance near sharp features and would make the whole field march slowly. Marches
-  do not read those values to step: they cross a cell without a brick in one step.
+  do not read those values to step: they cross a cell without a brick in one step, without
+  sampling it, carrying the sign they had into it, as its values are corners interpolated
+  and cost many reads.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its fields measured,
   its counts back without asking for another run, and the check of

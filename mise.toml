@@ -1,5 +1,7 @@
 [tools]
 rust = { version = "1.100", components = "clippy,rustfmt" }
+# A sampling profiler, for `mise run profile`.
+"cargo:samply" = "0.13.1"
 
 [env]
 RUST_LOG = "info,wgpu=warn,naga=warn"
@@ -15,6 +17,10 @@ run = "cargo run --features remote --"
 [tasks.run-release]
 description = "Run an optimized build without developer overlays"
 run = "cargo run --release --no-default-features --"
+
+[tasks.profile]
+description = "Profile an optimized build with developer overlays in samply, which opens the Firefox Profiler; arguments go to the app"
+run = "cargo build --profile profiling && samply record target/profiling/distill"
 
 [tasks.fmt]
 description = "Format all code"

@@ -71,6 +71,11 @@ debug = false
 [profile.dev.package.distill_core]
 opt-level = 3
 
+# Release, with line numbers for a profiler to name the code it samples.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+
 [features]
 # Developer overlays (FPS counter, wireframes and the source mesh beside the result) and
 # asset hot reload.

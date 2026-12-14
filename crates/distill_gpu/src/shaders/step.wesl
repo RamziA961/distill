@@ -7,7 +7,7 @@
 
 import package::sparse::{
     BRICK, Band, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
-    cell_index_of, cells_of, corner_index_of, corner_voxel_of, may_reach,
+    cell_index_of, cells_of, corner_index_of, corner_voxel_of, corners_prove_far, may_reach,
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
 import package::script::{
@@ -39,6 +39,10 @@ var<storage, read_write> marks: Marks;
 @group(3) @binding(1)
 var<uniform> band: Band;
 
+// How far from its surface the input holds its values in bricks.
+@group(3) @binding(2)
+var<uniform> input_band: Band;
+
 // Same as distill_core's sparse REACH.
 const REACH: u32 = 1u;
 
@@ -52,15 +56,17 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// A cell gets a brick if the input had one there; or if its corners lie on both sides of
-// the surface; or unless a corner shows the output cannot come within its band of any
-// voxel the brick is chosen by, those of the brick and REACH past it. The output changes no faster than its
-// gradient at a corner, as the corner's three edges show it, and at least as fast as a
-// distance. Steepness finer than a cell, which the corners cannot show, is checked
-// afterwards: see `leaks`. The corners find surface a step makes or moves, such as a
-// shell's inner wall or an offset; the input's bricks keep detail the corners cannot see,
-// such as noise on the surface, where the step leaves it. A cell past the pool's capacity
-// gets none, but is counted, so the run can be redone with a larger pool.
+// A cell gets a brick if its corners lie on both sides of the surface; or unless its
+// corners show the output cannot come within its band of any voxel the brick is chosen by,
+// those of the brick and REACH past it (see `corners_prove_far`). The output changes no
+// faster than its gradient at a corner, as the corner's three edges show it, and at least
+// as fast as a distance. Steepness finer than a cell, which the corners cannot show, is
+// checked afterwards: see `leaks`. The corners find surface a step makes or moves, such as
+// a shell's inner wall or an offset, and drop the input's bricks where its surface moved
+// away, so a step's bricks are not every step's before it. But an input brick that the
+// input's own corners would have proved far holds detail too fine for corners to see, such
+// as noise, which the step may carry on: it is kept. A cell past the pool's capacity gets
+// none, but is counted, so the run can be redone with a larger pool.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -68,40 +74,44 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         return;
     }
     let index = cell_index_of(cell, n);
-    var near = field_table[index] != EMPTY;
-    if (!near) {
-        let origin = vec3<i32>(cell * BRICK);
-        let last = vec3<i32>(grid.resolution) - 1;
-        let first = clamp(origin - i32(REACH), vec3<i32>(0), last);
-        let end = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
-        var values: array<f32, 8>;
-        var at: array<vec3<i32>, 8>;
-        for (var corner = 0u; corner < 8u; corner++) {
-            let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
-            values[corner] = output_coarse[corner_index_of(cell + step, n)];
-            at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
-        }
-        // How steep the output is about the cell: the longest gradient its corners show,
-        // each from its three edges, and at least as steep as a distance.
-        var steepness = 1.0;
-        for (var corner = 0u; corner < 8u; corner++) {
-            var gradient = vec3<f32>(0.0);
-            for (var axis = 0u; axis < 3u; axis++) {
-                let other = corner ^ (1u << axis);
-                let span = f32(max(abs(at[other][axis] - at[corner][axis]), 1));
-                gradient[axis] = abs(values[other] - values[corner]) / span;
-            }
-            steepness = max(steepness, length(gradient));
-        }
-        var far = false;
-        var inside = 0u;
-        for (var corner = 0u; corner < 8u; corner++) {
-            let farthest = length(vec3<f32>(max(at[corner] - first, end - at[corner])));
-            far = far || !may_reach(values[corner] / steepness, band, farthest);
-            inside += u32(values[corner] < 0.0);
-        }
-        near = !far || (inside != 0u && inside != 8u);
+    let origin = vec3<i32>(cell * BRICK);
+    let last = vec3<i32>(grid.resolution) - 1;
+    let first = clamp(origin - i32(REACH), vec3<i32>(0), last);
+    let end = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
+    var values: array<f32, 8>;
+    var input: array<f32, 8>;
+    var at: array<vec3<i32>, 8>;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
+        let corner_index = corner_index_of(cell + step, n);
+        values[corner] = output_coarse[corner_index];
+        input[corner] = field_coarse[corner_index];
+        at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
     }
+    // How steep the output is about the cell: the longest gradient its corners show,
+    // each from its three edges, and at least as steep as a distance.
+    var steepness = 1.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        var gradient = vec3<f32>(0.0);
+        for (var axis = 0u; axis < 3u; axis++) {
+            let other = corner ^ (1u << axis);
+            let span = f32(max(abs(at[other][axis] - at[corner][axis]), 1));
+            gradient[axis] = abs(values[other] - values[corner]) / span;
+        }
+        steepness = max(steepness, length(gradient));
+    }
+    var scaled: array<f32, 8>;
+    var inside = 0u;
+    for (var corner = 0u; corner < 8u; corner++) {
+        scaled[corner] = values[corner] / steepness;
+        inside += u32(values[corner] < 0.0);
+    }
+    let far = corners_prove_far(scaled, at, first, end, band);
+    // Judged against the band the input holds, as steep as a distance, so as many such
+    // bricks as may be are kept.
+    let fine_detail =
+        field_table[index] != EMPTY && corners_prove_far(input, at, first, end, input_band);
+    let near = fine_detail || !far || (inside != 0u && inside != 8u);
     output_table[index] = EMPTY;
     if (near) {
         give_brick(cell, index);

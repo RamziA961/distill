@@ -99,8 +99,8 @@ impl GpuSteps {
         Ok(Self { runner, identity })
     }
 
-    /// Records running `script` with `values` from `input` into `output`, its values held
-    /// in bricks as far from its surface as `band` says, and counting the bricks it asks
+    /// Records running `script` with `values` from `input`, which holds `input_band`, into
+    /// `output`, its values held in bricks as far from its surface as `band` says, and counting the bricks it asks
     /// for into `tally` if given. A script the GPU refuses passes its input through, and
     /// its error is returned.
     #[allow(clippy::too_many_arguments)]
@@ -111,6 +111,7 @@ impl GpuSteps {
         script: &Script,
         values: &[(String, f64)],
         input: &SparseSdf,
+        input_band: Band,
         output: &SparseSdf,
         band: Band,
         tally: Option<&mut BrickTally>,
@@ -119,7 +120,8 @@ impl GpuSteps {
         let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let built = ScriptStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity);
-        self.runner.run(device, encoder, step, input, output, band);
+        self.runner
+            .run(device, encoder, step, input, input_band, output, band);
         if let Some(tally) = tally {
             tally.record(encoder, output);
         }
@@ -139,6 +141,8 @@ impl std::fmt::Debug for GpuSteps {
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
     pub(crate) source: Arc<SparseSdf>,
+    /// How far from its surface the voxelized mesh holds values in bricks.
+    pub(crate) source_band: Band,
     /// What runs the steps, if the GPU could build it: without, none ran.
     pub(crate) steps: Option<Arc<GpuSteps>>,
     pub(crate) capacity: u32,
@@ -266,6 +270,7 @@ impl SdfData {
     ) -> Option<Arc<SparseSdf>> {
         let Replay {
             source,
+            source_band,
             steps,
             capacity,
         } = self.replay.clone()?;
@@ -294,6 +299,7 @@ impl SdfData {
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut input = source;
+        let mut input_band = source_band;
         let running = self.recipe[..=last].iter().flatten();
         for (index, (script, values, band)) in running.enumerate() {
             // Each writes the spare the one before did not, giving bricks to the cells the
@@ -306,11 +312,13 @@ impl SdfData {
                 script,
                 values,
                 &input,
+                input_band,
                 &output,
                 *band,
                 None,
             );
             input = output;
+            input_band = *band;
         }
         queue.submit([encoder.finish()]);
         Some(input)
