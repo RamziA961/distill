@@ -289,7 +289,9 @@ flowchart LR
   are measured, which lie in cells with bricks, so the others are passed over by cell: past the band
   about the surface a voxelized mesh is its coarse grid interpolated, which can overstate
   a distance near sharp features and would make the whole field march slowly. Marches
-  do not read those values to step: they cross a cell without a brick in one step.
+  do not read those values to step: they cross a cell without a brick in one step, without
+  sampling it, carrying the sign they had into it, as its values are corners interpolated
+  and cost many reads.
 - **Settled**: `PipelineStatus` says whether the pipeline has settled: every enabled
   step's script compiled as it stands, the last run asked for done, its fields measured,
   its counts back without asking for another run, and the check of
