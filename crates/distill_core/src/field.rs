@@ -61,6 +61,16 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// The sparse field, if a cell without a brick may be taken as of one sign: a reader
+    /// that crosses such cells whole reads a dense field, or one that leaked, voxel by
+    /// voxel instead.
+    fn by_cells(&self) -> Option<&'a SparseField> {
+        match self.values {
+            Values::Sparse(sparse) if sparse.one_sign_without_bricks() => Some(sparse),
+            _ => None,
+        }
+    }
+
     /// The values the field is made of: every voxel's for a dense field; a sparse one's
     /// coarse corners and bricks. Every value [`Self::at`] gives lies between the least and
     /// the greatest of them, as one away from the bricks is its corners interpolated, and
@@ -83,14 +93,15 @@ impl<'a> Field<'a> {
     }
 
     /// The cubes of eight neighbouring voxels, each by its lowest, that the surface may
-    /// pass through: every one of a dense field's grid; of a sparse field's, those in cells
-    /// with bricks. A cube's voxels all lie in one cell's brick, and a cell without one has
-    /// no change of sign across it or to the voxels past it its brick would hold.
+    /// pass through: every one of the grid's; of a sparse field's, those in cells with
+    /// bricks, unless it leaked. A cube's voxels all lie in one cell's brick, and a cell
+    /// without one has no change of sign across it or to the voxels past it its brick
+    /// would hold.
     pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + '_> {
         let cubes = self.grid.resolution.saturating_sub(UVec3::ONE);
-        match self.values {
-            Values::Dense(_) => Box::new(box_indices(cubes)),
-            Values::Sparse(sparse) => Box::new(sparse.brick_cells().flat_map(move |cell| {
+        match self.by_cells() {
+            None => Box::new(box_indices(cubes)),
+            Some(sparse) => Box::new(sparse.brick_cells().flat_map(move |cell| {
                 let origin = cell * BRICK;
                 let own = cubes.saturating_sub(origin).min(UVec3::splat(BRICK));
                 box_indices(own).map(move |local| origin + local)
@@ -216,7 +227,7 @@ impl<'a> Field<'a> {
             }
         };
         let mut found = Aabb::EMPTY;
-        let Values::Sparse(sparse) = self.values else {
+        let Some(sparse) = self.by_cells() else {
             for index in box_indices(last - first + 1) {
                 visit(&mut found, first + index);
             }
@@ -266,11 +277,10 @@ impl<'a> Field<'a> {
     /// brick, whose voxels, and the first layer past it, are all a band's width or more
     /// from the surface on one side. A sample at `p` reads the cube of voxels from the one
     /// at its floor; the distance runs to where that voxel leaves the cell. `None` for a
-    /// dense field, in a cell with a brick, or where the cube is cut by the grid's edge.
+    /// dense field or one that leaked, in a cell with a brick, or where the cube is cut by
+    /// the grid's edge.
     pub(crate) fn uniform_along(&self, p: Vec3, direction: Vec3) -> Option<f32> {
-        let Values::Sparse(sparse) = self.values else {
-            return None;
-        };
+        let sparse = self.by_cells()?;
         let h = self.grid.voxel_size;
         let base = ((p - self.grid.min) / h - 0.5).floor();
         let most = (self.grid.resolution.as_ivec3() - 2).as_vec3();

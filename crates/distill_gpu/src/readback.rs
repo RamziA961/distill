@@ -225,7 +225,8 @@ impl PendingSparseRead {
             layer.read(&self.grid, 0..(count - first).min(per_layer), &mut bricks)?;
         }
         Ok(SparseField::from_parts(self.grid, coarse, table, bricks)
-            .expect("the GPU's field has the layout SparseField reads"))
+            .expect("the GPU's field has the layout SparseField reads")
+            .leaked(flags.leaked()))
     }
 }
 

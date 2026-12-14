@@ -59,6 +59,8 @@ pub struct SparseField {
     table: Vec<u32>,
     /// The bricks, [`SIDE`]³ values each, x fastest.
     bricks: Vec<f32>,
+    /// Whether its surface may reach a cell without a brick: see [`Self::leaked`].
+    leaked: bool,
 }
 
 impl SparseField {
@@ -73,6 +75,7 @@ impl SparseField {
             coarse: Vec::with_capacity((cells + 1).element_product() as usize),
             table: Vec::with_capacity(cells.element_product() as usize),
             bricks: Vec::new(),
+            leaked: false,
         };
         let mut values = Vec::with_capacity(SIDE.pow(3) as usize);
         let mut around = Vec::with_capacity(WINDOW.pow(3) as usize);
@@ -127,7 +130,21 @@ impl SparseField {
             coarse,
             table,
             bricks,
+            leaked: false,
         })
+    }
+
+    /// The field, its surface known to reach cells without a brick, as a step's can that
+    /// is steeper than its corners show and still leaked after its rounds: readers then
+    /// read those cells voxel by voxel, rather than taking each as of one sign.
+    pub fn leaked(self, leaked: bool) -> Self {
+        Self { leaked, ..self }
+    }
+
+    /// Whether every cell without a brick is of one sign, and so are the voxels past it its
+    /// brick would hold: true unless the field [`Self::leaked`].
+    pub(crate) fn one_sign_without_bricks(&self) -> bool {
+        !self.leaked
     }
 
     pub fn grid(&self) -> SdfGrid {
@@ -347,7 +364,7 @@ mod tests {
     use glam::{Vec2, Vec3};
 
     use super::*;
-    use crate::geometry::Aabb;
+    use crate::{geometry::Aabb, surface_nets};
 
     /// A grid whose sides are not whole cells, so the last cells are partial.
     fn grid() -> SdfGrid {
@@ -591,5 +608,37 @@ mod tests {
         // A table pointing past the bricks.
         let side = SIDE.pow(3) as usize;
         assert!(made(coarse, table, bricks[side..].to_vec()).is_none());
+    }
+
+    /// A field whose surface leaked into cells without bricks, here one with none at all and
+    /// a corner inside, is read voxel by voxel: its size, its rays and its mesh are those of
+    /// the same values held dense.
+    #[test]
+    fn a_leaked_field_is_read_voxel_by_voxel() {
+        let grid = SdfGrid::fit(&Aabb::new(Vec3::ZERO, Vec3::ONE), 16, 0).unwrap();
+        let cells = (grid.resolution + BRICK - 1) / BRICK;
+        let corners = cells + 1;
+        let middle = corners / 2;
+        let coarse = box_indices(corners)
+            .map(|corner| if corner == middle { -2.0 } else { 2.0 } * grid.voxel_size)
+            .collect();
+        let table = vec![EMPTY; cells.element_product() as usize];
+        let leaked = SparseField::from_parts(grid, coarse, table, Vec::new())
+            .unwrap()
+            .leaked(true);
+        let values: Vec<f32> = box_indices(grid.resolution).map(|v| leaked.at(v)).collect();
+        let dense = Field::new(grid, &values).unwrap();
+        let sparse = Field::sparse(&leaked);
+        let centre = grid.voxel_center(middle * BRICK);
+        let origin = Vec3::new(centre.x, centre.y, -1.0);
+        assert_eq!(sparse.ray(origin, Vec3::Z), dense.ray(origin, Vec3::Z));
+        assert_eq!(sparse.ray(origin, Vec3::Z).len(), 2);
+        let region = grid.bounds();
+        assert_eq!(sparse.extent(&region), dense.extent(&region));
+        assert_eq!(
+            surface_nets(&sparse).positions,
+            surface_nets(&dense).positions
+        );
+        assert!(!surface_nets(&sparse).is_empty());
     }
 }

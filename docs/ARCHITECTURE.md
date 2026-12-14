@@ -193,9 +193,10 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   values wherever a brick holds them, and elsewhere its cell's corners interpolated, so its
   surface, volume, extent and ray crossings are the dense field's. A cell without a brick
   has one sign throughout, so the sparse field's extent takes such a cell whole and visits
-  a cell's voxels only where they could still grow what is found, and a ray crosses one without
-  sampling it, finding hits one at a time (`Field::hits`) so the cursor stops at the
-  first. The CPU builds one from
+  a cell's voxels only where they could still grow what is found, surface nets skip it, and
+  a ray crosses one without sampling it, finding hits one at a time (`Field::hits`) so the
+  cursor stops at the first. A field read back from a step that leaked past its bricks
+  says so (`SparseField::leaked`), and is read voxel by voxel instead. The CPU builds one from
   a dense field; the voxelizer and the steps build one on the GPU, choosing bricks by
   bounds, which reading back copies a layer of bricks at a time. Surface nets mesh a field
   missing bricks with holes there; reading back refuses a field that is not whole (see
