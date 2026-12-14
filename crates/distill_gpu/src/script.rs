@@ -892,6 +892,22 @@ mod tests {
         );
     }
 
+    /// An offset by a signed amount reads as deep as it shrinks and reaches as far as it
+    /// grows; a negative one counts as none.
+    #[test]
+    fn a_signed_offset_works_out_its_reach_and_depth() {
+        let script = compile(
+            "override amount: f32 = 0.5;
+             override reach: f32 = amount;
+             override depth: f32 = -amount;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
+        )
+        .unwrap();
+        assert_eq!(script.reach(&[]).unwrap().unwrap(), 0.5);
+        assert_eq!(script.depth(&[]).unwrap().unwrap(), 0.0);
+        assert_eq!(script.depth(&[("amount", -0.25)]).unwrap().unwrap(), 0.25);
+    }
+
     #[test]
     fn a_script_compiles_with_the_library() {
         compile(

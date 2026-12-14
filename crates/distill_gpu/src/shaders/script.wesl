@@ -47,6 +47,12 @@
 //     override thickness: f32 = 0.1;
 //     override depth: f32 = thickness;
 //
+// Most steps need one of the two. One that can move the surface either way, as an offset
+// by a signed amount or a displacement does, declares both; a negative one counts as none:
+//
+//     override reach: f32 = amount;
+//     override depth: f32 = -amount;
+//
 // Its input then holds exact values that far in and out of its surface, where the step
 // reads it, and the steps before and the voxelized mesh hold what that needs. A step
 // that says less reads values between there and the surface interpolated, off by up to a

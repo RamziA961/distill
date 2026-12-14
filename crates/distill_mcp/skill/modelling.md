@@ -144,8 +144,10 @@ and parsing it costs far more than a call.
   result at its edge, and runs again; `status` shows that as `grown`, and as `cut` where
   even the most room is not enough. A shape that runs on for ever, such as a ground plane
   or an endless rod, gets no room and is cut: intersect it with a box to bound it.
-- A step that reads `d` deep inside the surface, such as a shell's inner wall, declares how
-  deep with `override depth: f32`: `override depth: f32 = thickness;`. The field before it
+- A step that reads `d` deep inside the surface, such as a shell's inner wall or an offset
+  inward, declares how deep with `override depth: f32`: `override depth: f32 = thickness;`.
+  One that may move the surface either way, as an offset by a signed amount, declares both
+  (`override depth: f32 = -amount;`); a negative one counts as none. The field before it
   then holds exact values that deep; without it, values there are rough, and a wall comes
   out uneven. Exact values cost memory: a depth or reach of many voxels can make the mesh
   voxelized coarser to fit, which `status` shows as a larger voxel size. Declare what the
@@ -168,7 +170,7 @@ and parsing it costs far more than a call.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
 - **Uneven wall or offset**: a distortion runs before it; move the step earlier. Or the
   step does not declare how far it reads: give a shell `override depth: f32 = thickness;`
-  and an offset `override reach: f32 = amount;`.
+  and an offset both `override reach: f32 = amount;` and `override depth: f32 = -amount;`.
 - **Cut off flat at a side**: the model left the grid; move or grow it less.
 - To find which step is to blame, `preview` the steps one by one or switch one off, or
   `measure` with `step` to compare what each one leaves.
