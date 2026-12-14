@@ -52,15 +52,17 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// A cell gets a brick if the input had one there; or if its corners lie on both sides of
-// the surface; or unless a corner shows the output cannot come within its band of any
-// voxel the brick is chosen by, those of the brick and REACH past it. The output changes no faster than its
-// gradient at a corner, as the corner's three edges show it, and at least as fast as a
-// distance. Steepness finer than a cell, which the corners cannot show, is checked
-// afterwards: see `leaks`. The corners find surface a step makes or moves, such as a
-// shell's inner wall or an offset; the input's bricks keep detail the corners cannot see,
-// such as noise on the surface, where the step leaves it. A cell past the pool's capacity
-// gets none, but is counted, so the run can be redone with a larger pool.
+// A cell gets a brick if its corners lie on both sides of the surface; or unless a corner
+// shows the output cannot come within its band of any voxel the brick is chosen by, those
+// of the brick and REACH past it; or if the input had one there and the step left the
+// cell's corners as they were. The output changes no faster than its gradient at a corner,
+// as the corner's three edges show it, and at least as fast as a distance. Steepness finer
+// than a cell, which the corners cannot show, is checked afterwards: see `leaks`. The
+// corners find surface a step makes or moves, such as a shell's inner wall or an offset,
+// and drop the input's bricks where it moved away, so a step's bricks are not every step
+// before it's; the input's bricks keep detail the corners cannot see, such as noise on the
+// surface, where the step leaves it. A cell past the pool's capacity gets none, but is
+// counted, so the run can be redone with a larger pool.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -68,40 +70,40 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         return;
     }
     let index = cell_index_of(cell, n);
-    var near = field_table[index] != EMPTY;
-    if (!near) {
-        let origin = vec3<i32>(cell * BRICK);
-        let last = vec3<i32>(grid.resolution) - 1;
-        let first = clamp(origin - i32(REACH), vec3<i32>(0), last);
-        let end = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
-        var values: array<f32, 8>;
-        var at: array<vec3<i32>, 8>;
-        for (var corner = 0u; corner < 8u; corner++) {
-            let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
-            values[corner] = output_coarse[corner_index_of(cell + step, n)];
-            at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
-        }
-        // How steep the output is about the cell: the longest gradient its corners show,
-        // each from its three edges, and at least as steep as a distance.
-        var steepness = 1.0;
-        for (var corner = 0u; corner < 8u; corner++) {
-            var gradient = vec3<f32>(0.0);
-            for (var axis = 0u; axis < 3u; axis++) {
-                let other = corner ^ (1u << axis);
-                let span = f32(max(abs(at[other][axis] - at[corner][axis]), 1));
-                gradient[axis] = abs(values[other] - values[corner]) / span;
-            }
-            steepness = max(steepness, length(gradient));
-        }
-        var far = false;
-        var inside = 0u;
-        for (var corner = 0u; corner < 8u; corner++) {
-            let farthest = length(vec3<f32>(max(at[corner] - first, end - at[corner])));
-            far = far || !may_reach(values[corner] / steepness, band, farthest);
-            inside += u32(values[corner] < 0.0);
-        }
-        near = !far || (inside != 0u && inside != 8u);
+    let origin = vec3<i32>(cell * BRICK);
+    let last = vec3<i32>(grid.resolution) - 1;
+    let first = clamp(origin - i32(REACH), vec3<i32>(0), last);
+    let end = clamp(origin + i32(BRICK + REACH), vec3<i32>(0), last);
+    var values: array<f32, 8>;
+    var at: array<vec3<i32>, 8>;
+    var unchanged = field_table[index] != EMPTY;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let step = vec3<u32>(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
+        let corner_index = corner_index_of(cell + step, n);
+        values[corner] = output_coarse[corner_index];
+        at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
+        unchanged = unchanged && values[corner] == field_coarse[corner_index];
     }
+    // How steep the output is about the cell: the longest gradient its corners show,
+    // each from its three edges, and at least as steep as a distance.
+    var steepness = 1.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        var gradient = vec3<f32>(0.0);
+        for (var axis = 0u; axis < 3u; axis++) {
+            let other = corner ^ (1u << axis);
+            let span = f32(max(abs(at[other][axis] - at[corner][axis]), 1));
+            gradient[axis] = abs(values[other] - values[corner]) / span;
+        }
+        steepness = max(steepness, length(gradient));
+    }
+    var far = false;
+    var inside = 0u;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let farthest = length(vec3<f32>(max(at[corner] - first, end - at[corner])));
+        far = far || !may_reach(values[corner] / steepness, band, farthest);
+        inside += u32(values[corner] < 0.0);
+    }
+    let near = unchanged || !far || (inside != 0u && inside != 8u);
     output_table[index] = EMPTY;
     if (near) {
         give_brick(cell, index);

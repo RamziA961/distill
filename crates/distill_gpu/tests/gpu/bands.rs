@@ -258,3 +258,42 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
         field.sample(above)
     );
 }
+
+/// A step that moves the solid away leaves no bricks about where it was: its bricks are
+/// its own surface's, not every step's before it.
+#[test]
+fn a_surface_moved_away_takes_its_bricks_with_it() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 96, 4).unwrap();
+    let (left, right, radius) = (Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0), 0.3);
+    let dense: Vec<f32> = voxels(&grid)
+        .map(|v| (grid.voxel_center(v) - left).length() - radius)
+        .collect();
+    let input = SparseField::from_dense(&Field::new(grid, &dense).unwrap());
+    let source = SparseSdf::upload(&device, &queue, &input).unwrap();
+    // A sphere where `x` says, whatever was there before.
+    let sphere = "override x: f32; override radius: f32;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p - vec3<f32>(x, 0.0, 0.0)) - radius; }";
+    let at = |centre: Vec3| [("x", f64::from(centre.x)), ("radius", f64::from(radius))];
+    let (on_left, on_right) = (at(left), at(right));
+    let pipeline = Pipeline::new(
+        &device,
+        &grid,
+        &[
+            (sphere, &on_left, Band::SURFACE),
+            (sphere, &on_right, Band::SURFACE),
+        ],
+    );
+    let counts = pipeline.run(&device, &queue, &source);
+    assert!(counts.iter().all(|c| c.flags.is_whole()), "{counts:?}");
+    // The same sphere, moved: its bricks, as many as the one before, give or take its
+    // place among the cells.
+    let (before, after) = (counts[0].bricks, counts[1].bricks);
+    assert!(
+        f64::from(after) < 1.2 * f64::from(before),
+        "{after} bricks after moving, {before} before"
+    );
+    let read = read_sparse(&device, &queue, &pipeline.outputs[1]).unwrap();
+    let field = Field::sparse(&read);
+    assert!(field.sample(right) < 0.0 && field.sample(left) > 0.0);
+}
