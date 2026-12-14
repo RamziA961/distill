@@ -147,7 +147,9 @@ and parsing it costs far more than a call.
 - A step that reads `d` deep inside the surface, such as a shell's inner wall, declares how
   deep with `override depth: f32`: `override depth: f32 = thickness;`. The field before it
   then holds exact values that deep; without it, values there are rough, and a wall comes
-  out uneven.
+  out uneven. Exact values cost memory: a depth or reach of many voxels can make the mesh
+  voxelized coarser to fit, which `status` shows as a larger voxel size. Declare what the
+  step needs, not more.
 
 ## When something looks wrong
 
@@ -164,7 +166,9 @@ and parsing it costs far more than a call.
 - **The result vanished or is everything**: a sign is flipped, usually an `op_difference`
   with its arguments swapped or a plane whose normal points the wrong way.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
-- **Uneven wall or offset**: a distortion runs before it; move the step earlier.
+- **Uneven wall or offset**: a distortion runs before it; move the step earlier. Or the
+  step does not declare how far it reads: give a shell `override depth: f32 = thickness;`
+  and an offset `override reach: f32 = amount;`.
 - **Cut off flat at a side**: the model left the grid; move or grow it less.
 - To find which step is to blame, `preview` the steps one by one or switch one off, or
   `measure` with `step` to compare what each one leaves.
