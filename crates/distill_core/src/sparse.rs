@@ -162,6 +162,23 @@ impl SparseField {
         (cell.x + cell.y * self.cells.x + cell.z * self.cells.x * self.cells.y) as usize
     }
 
+    /// Cells along each axis.
+    #[cfg(test)]
+    pub(crate) fn cells(&self) -> UVec3 {
+        self.cells
+    }
+
+    /// Whether `cell` has a brick.
+    pub(crate) fn has_brick(&self, cell: UVec3) -> bool {
+        self.table[self.cell_index(cell)] != EMPTY
+    }
+
+    /// Whether `cell`, which has no brick, is inside the solid: every value in it is a
+    /// band's width or more from the surface, on one side.
+    pub(crate) fn far_inside(&self, cell: UVec3) -> bool {
+        self.far(cell * BRICK, cell) < 0.0
+    }
+
     /// The cells with bricks, by their place along each axis.
     pub(crate) fn brick_cells(&self) -> impl Iterator<Item = UVec3> + '_ {
         box_indices(self.cells).filter(|&cell| self.table[self.cell_index(cell)] != EMPTY)
@@ -401,6 +418,16 @@ mod tests {
                 "at {p}: {d} against {s}"
             );
         }
+        // What the sparse field is made of bounds every value it gives.
+        let (low, high) = sparse
+            .values_held()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), v| {
+                (l.min(v), h.max(v))
+            });
+        for index in grid.indices() {
+            let value = sparse.at(index);
+            assert!((low..=high).contains(&value), "voxel {index}: {value}");
+        }
         let (d, s) = (dense.volume(), sparse.volume());
         assert!((d - s).abs() <= d.abs() * 1e-5, "volume {d} against {s}");
         assert_eq!(dense.extent(&grid.bounds()), sparse.extent(&grid.bounds()));
@@ -415,8 +442,16 @@ mod tests {
             );
         }
         let ends = points(&grid, 400);
-        for pair in ends.chunks(2) {
-            let (origin, direction) = (pair[0], pair[1] - pair[0]);
+        // And along each axis, through cells without bricks a long way.
+        let axes = ends[..60].iter().enumerate().map(|(i, &origin)| {
+            let axis = [Vec3::X, Vec3::NEG_Y, Vec3::Z][i % 3];
+            [origin - axis * 3.0, axis]
+        });
+        let pairs = ends
+            .chunks(2)
+            .map(|pair| [pair[0], pair[1] - pair[0]])
+            .chain(axes);
+        for [origin, direction] in pairs {
             assert_eq!(
                 dense.ray(origin, direction),
                 sparse.ray(origin, direction),
@@ -444,6 +479,45 @@ mod tests {
         let dense = Field::new(grid, &values).unwrap();
         let sparse = SparseField::from_dense(&dense);
         answers_alike(dense, Field::sparse(&sparse));
+    }
+
+    /// A solid box fills whole cells without bricks, inside, against bricks on its flat
+    /// faces: its extent, found from those cells and the bricks they meet, is the dense
+    /// field's in every region, each cutting through cells.
+    #[test]
+    fn a_solid_box_has_its_dense_extent_in_every_region() {
+        let grid = grid();
+        let solid = |p: Vec3| {
+            let q = p.abs() - Vec3::new(1.1, 0.9, 0.8);
+            q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
+        };
+        let values = values(&grid, solid);
+        let dense = Field::new(grid, &values).unwrap();
+        let sparse = SparseField::from_dense(&dense);
+        let far_inside = box_indices(sparse.cells())
+            .filter(|&cell| !sparse.has_brick(cell) && sparse.far_inside(cell))
+            .count();
+        assert!(far_inside > 8, "{far_inside} cells wholly inside");
+        // A ray crosses such a cell without sampling it, along an axis or not.
+        let field = Field::sparse(&sparse);
+        let middle = grid.voxel_center(sparse.cells() / 2 * BRICK + BRICK / 2);
+        for direction in [Vec3::X, Vec3::NEG_Z, Vec3::ONE.normalize()] {
+            let uniform = field.uniform_along(middle, direction);
+            assert!(
+                uniform.is_some_and(|uniform| uniform > 2.5 * grid.voxel_size),
+                "along {direction}: {uniform:?}"
+            );
+        }
+        let sparse = Field::sparse(&sparse);
+        let corners = points(&grid, 200);
+        for pair in corners.chunks(2) {
+            let region = Aabb::new(pair[0].min(pair[1]), pair[0].max(pair[1]));
+            assert_eq!(
+                dense.extent(&region),
+                sparse.extent(&region),
+                "in {region:?}"
+            );
+        }
     }
 
     /// A field far steeper than a distance still gets bricks wherever it changes sign, so

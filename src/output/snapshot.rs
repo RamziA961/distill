@@ -62,24 +62,45 @@ pub fn export_slices(
     Ok(Outcome::Slices { dir, count })
 }
 
-/// Every value of `field`, one a voxel.
-fn values<'a>(field: &'a Field) -> impl Iterator<Item = f32> + 'a {
-    field.grid.indices().map(|index| field.at(index))
+/// The least and greatest of `values`.
+fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
+    values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| {
+        (low.min(value), high.max(value))
+    })
+}
+
+/// An image for each of `layers` layers, `layer` making each: on every thread the CPU
+/// offers, as each reads its layer's voxels alone.
+fn in_parallel(layers: u32, layer: impl Fn(u32) -> DynamicImage + Sync) -> Vec<DynamicImage> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let per_thread = layers.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..layers)
+            .step_by(per_thread as usize)
+            .map(|start| {
+                let layer = &layer;
+                scope.spawn(move || {
+                    (start..(start + per_thread).min(layers))
+                        .map(layer)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a slice's thread does not panic"))
+            .collect()
+    })
 }
 
 fn signed_distance_visualization(field: &Field) -> SliceStack {
     let n = field.grid.resolution;
-    // Find min/max for normalization
-    let min_val = values(field).fold(f32::INFINITY, f32::min);
-    let max_val = values(field).fold(f32::NEG_INFINITY, f32::max);
+    let (min_val, max_val) = range(field.values_held());
     let abs_max = min_val.abs().max(max_val.abs());
     info!(min = min_val, max = max_val, abs_max = abs_max);
 
-    let mut slices = Vec::with_capacity(n.y as usize);
-
-    for y in 0..n.y {
+    let slices = in_parallel(n.y, |y| {
         let mut img = RgbImage::new(n.z, n.x);
-
         for z in 0..n.z {
             for x in 0..n.x {
                 let value = field.at(UVec3::new(x, y, z));
@@ -101,26 +122,19 @@ fn signed_distance_visualization(field: &Field) -> SliceStack {
                 img.put_pixel(img_x, img_y, Rgb([r, g, b]));
             }
         }
-        slices.insert(y as usize, img.into());
-    }
+        img.into()
+    });
 
     SliceStack(slices)
 }
 
 fn absolute_distance_visualization(field: &Field) -> SliceStack {
     let n = field.grid.resolution;
-    // Find min/max for normalization
-    let min_val = values(field).map(f32::abs).fold(f32::INFINITY, f32::min);
-    let max_val = values(field)
-        .map(f32::abs)
-        .fold(f32::NEG_INFINITY, f32::max);
+    let (min_val, max_val) = range(field.values_held().map(f32::abs));
     info!(min = min_val, max = max_val);
 
-    let mut slices = Vec::with_capacity(n.y as usize);
-
-    for y in 0..n.y {
+    let slices = in_parallel(n.y, |y| {
         let mut img = GrayImage::new(n.z, n.x);
-
         for z in 0..n.z {
             for x in 0..n.x {
                 let value = field.at(UVec3::new(x, y, z)).abs();
@@ -134,48 +148,38 @@ fn absolute_distance_visualization(field: &Field) -> SliceStack {
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
-        slices.insert(y as usize, img.into());
-    }
+        img.into()
+    });
 
     SliceStack(slices)
 }
 
 fn occupancy_visualization(field: &Field) -> SliceStack {
     let n = field.grid.resolution;
-    // Find min/max for normalization
-    let min_val = values(field).fold(f32::INFINITY, f32::min);
-    let max_val = values(field).fold(f32::NEG_INFINITY, f32::max);
-    info!(min = min_val, max = max_val);
-
-    let mut slices = Vec::with_capacity(n.y as usize);
-
-    for y in 0..n.y {
+    let slices = in_parallel(n.y, |y| {
         let mut img = GrayImage::new(n.z, n.x);
-
         for z in 0..n.z {
             for x in 0..n.x {
                 let value = field.at(UVec3::new(x, y, z));
-
-                // Normalize to 0..255
-                let normalized = if value < 0.0 { 0.0 } else { 1.0 };
-                let pixel_value = (normalized * 255.0) as u8;
+                // White outside, black inside.
+                let pixel_value = if value < 0.0 { 0 } else { 255 };
 
                 let img_x = z;
                 let img_y = n.x - x - 1;
                 img.put_pixel(img_x, img_y, Luma([pixel_value]));
             }
         }
-        slices.insert(y as usize, img.into());
-    }
+        img.into()
+    });
 
     SliceStack(slices)
 }
 
 fn max_surface_projection(field: &Field) -> SliceStack {
     let n = field.grid.resolution;
-    let mut img = GrayImage::new(n.z, n.x);
-
-    for z in 0..n.z {
+    // Each row of the image, across x, on a thread of its own.
+    let rows = in_parallel(n.z, |z| {
+        let mut row = GrayImage::new(1, n.x);
         for x in 0..n.x {
             let mut max_density = 0.0f32;
 
@@ -189,11 +193,15 @@ fn max_surface_projection(field: &Field) -> SliceStack {
             }
 
             let pixel_value = ((max_density / (max_density + 10.0)) * 255.0) as u8;
-
-            let img_x = z;
-            let img_y = n.x - 1 - x;
-
-            img.put_pixel(img_x, img_y, Luma([pixel_value]));
+            row.put_pixel(0, n.x - 1 - x, Luma([pixel_value]));
+        }
+        row.into()
+    });
+    let mut img = GrayImage::new(n.z, n.x);
+    for (z, row) in rows.iter().enumerate() {
+        let row = row.as_luma8().expect("rows are grey");
+        for (_, y, pixel) in row.enumerate_pixels() {
+            img.put_pixel(z as u32, y, *pixel);
         }
     }
 

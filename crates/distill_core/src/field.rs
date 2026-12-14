@@ -61,6 +61,19 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// The values the field is made of: every voxel's for a dense field; a sparse one's
+    /// coarse corners and bricks. Every value [`Self::at`] gives lies between the least and
+    /// the greatest of them, as one away from the bricks is its corners interpolated, and
+    /// they are many fewer than the voxels.
+    pub fn values_held(&self) -> Box<dyn Iterator<Item = f32> + '_> {
+        match self.values {
+            Values::Dense(values) => Box::new(values.iter().copied()),
+            Values::Sparse(sparse) => {
+                Box::new(sparse.coarse().iter().chain(sparse.bricks()).copied())
+            }
+        }
+    }
+
     /// The field at voxel `index`'s centre.
     pub fn at(&self, index: UVec3) -> f32 {
         match self.values {
@@ -179,43 +192,131 @@ impl<'a> Field<'a> {
             glam::IVec3::Z,
             glam::IVec3::NEG_Z,
         ];
-        let mut found = Aabb::EMPTY;
-        for z in first.z..=last.z {
-            for y in first.y..=last.y {
-                for x in first.x..=last.x {
-                    let index = UVec3::new(x, y, z);
-                    let value = self.at(index);
-                    if value >= 0.0 {
-                        continue;
-                    }
-                    let centre = grid.voxel_center(index);
-                    found = found.grow(centre);
-                    for step in neighbours {
-                        let next = index.as_ivec3() + step;
-                        if next.cmplt(glam::IVec3::ZERO).any() || next.cmpge(n.as_ivec3()).any() {
-                            continue;
-                        }
-                        let outside = self.at(next.as_uvec3());
-                        if outside < 0.0 {
-                            continue;
-                        }
-                        let t = value / (value - outside);
-                        let crossing = centre + step.as_vec3() * grid.voxel_size * t;
-                        found = found.grow(crossing.clamp(region.min, region.max));
-                    }
+        // Grows `found` by voxel `index`'s centre, if inside, and by where the surface
+        // crosses to each neighbour outside.
+        let visit = |found: &mut Aabb, index: UVec3| {
+            let value = self.at(index);
+            if value >= 0.0 {
+                return;
+            }
+            let centre = grid.voxel_center(index);
+            *found = found.grow(centre);
+            for step in neighbours {
+                let next = index.as_ivec3() + step;
+                if next.cmplt(glam::IVec3::ZERO).any() || next.cmpge(n.as_ivec3()).any() {
+                    continue;
                 }
+                let outside = self.at(next.as_uvec3());
+                if outside < 0.0 {
+                    continue;
+                }
+                let t = value / (value - outside);
+                let crossing = centre + step.as_vec3() * grid.voxel_size * t;
+                *found = found.grow(crossing.clamp(region.min, region.max));
+            }
+        };
+        let mut found = Aabb::EMPTY;
+        let Values::Sparse(sparse) = self.values else {
+            for index in box_indices(last - first + 1) {
+                visit(&mut found, first + index);
+            }
+            return (!found.is_empty()).then_some(found);
+        };
+
+        // Sparse: a cell without a brick is wholly inside or out. Inside ones first add
+        // their voxels' centres as a box; then each cell that is not wholly outside is
+        // visited voxel by voxel, unless what it could add, its centres and the crossings
+        // within a voxel of them, is already found: inside cells are visited only at the
+        // edge of what is found.
+        let (first_cell, last_cell) = (first / BRICK, last / BRICK);
+        let region_cells =
+            || box_indices(last_cell - first_cell + 1).map(move |cell| first_cell + cell);
+        // The voxels of `cell` whose centres lie in the region.
+        let clipped = |cell: UVec3| {
+            (
+                (cell * BRICK).max(first),
+                ((cell + 1) * BRICK - 1).min(last),
+            )
+        };
+        let inside = |cell: UVec3| !sparse.has_brick(cell) && sparse.far_inside(cell);
+        for (low, high) in region_cells().filter(|&cell| inside(cell)).map(clipped) {
+            found = found
+                .grow(grid.voxel_center(low))
+                .grow(grid.voxel_center(high));
+        }
+        let h = grid.voxel_size;
+        let cells = region_cells().filter(|&cell| sparse.has_brick(cell) || inside(cell));
+        for (low, high) in cells.map(clipped) {
+            let reach = Aabb::new(
+                (grid.voxel_center(low) - h).max(region.min),
+                (grid.voxel_center(high) + h).min(region.max),
+            );
+            if !found.is_empty() && found.contains(&reach) {
+                continue;
+            }
+            for index in box_indices(high - low + 1) {
+                visit(&mut found, low + index);
             }
         }
         (!found.is_empty()).then_some(found)
+    }
+
+    /// How far from `p` along the unit `direction` the field is sampled from voxels of one
+    /// sign, so no sample there shows the surface: within a sparse field's cell without a
+    /// brick, whose voxels, and the first layer past it, are all a band's width or more
+    /// from the surface on one side. A sample at `p` reads the cube of voxels from the one
+    /// at its floor; the distance runs to where that voxel leaves the cell. `None` for a
+    /// dense field, in a cell with a brick, or where the cube is cut by the grid's edge.
+    pub(crate) fn uniform_along(&self, p: Vec3, direction: Vec3) -> Option<f32> {
+        let Values::Sparse(sparse) = self.values else {
+            return None;
+        };
+        let h = self.grid.voxel_size;
+        let base = ((p - self.grid.min) / h - 0.5).floor();
+        let most = (self.grid.resolution.as_ivec3() - 2).as_vec3();
+        if base.cmplt(Vec3::ZERO).any() || base.cmpgt(most).any() {
+            return None;
+        }
+        let cell = base.as_uvec3() / BRICK;
+        if sparse.has_brick(cell) {
+            return None;
+        }
+        // The cube's lowest voxel runs over the cell's, to the grid's last but one.
+        let low = (cell * BRICK).as_vec3();
+        let high = ((cell * BRICK).as_vec3() + (BRICK - 1) as f32).min(most);
+        // Where a sample's floor leaves those voxels, in space.
+        let from = self.grid.min + (low + 0.5) * h;
+        let to = self.grid.min + (high + 1.5) * h;
+        let leave = Vec3::select(direction.cmpgt(Vec3::ZERO), to, from);
+        // Along an axis the ray does not move along, it never leaves.
+        let along = (leave - p) / direction;
+        let along = Vec3::select(direction.cmpeq(Vec3::ZERO), Vec3::INFINITY, along);
+        let distance = along.min_element();
+        (distance > 0.0).then_some(distance)
     }
 
     /// Every place the ray from `origin` along `direction` crosses the surface within the
     /// grid, nearest first, so they alternate between entering and leaving the solid.
     /// `direction` need not be a unit vector; a zero one meets nothing.
     pub fn ray(&self, origin: Vec3, direction: Vec3) -> Vec<Hit> {
-        let mut hits = Vec::new();
+        self.hits(origin, direction).collect()
+    }
+
+    /// The places [`Self::ray`] gives, found one at a time as they are asked for, so a
+    /// caller that wants the first of some kind stops walking the ray there.
+    pub fn hits(&self, origin: Vec3, direction: Vec3) -> Hits<'_> {
+        let none = Hits {
+            field: *self,
+            origin,
+            direction: Vec3::ZERO,
+            enter: 0.0,
+            exit: 0.0,
+            k: 0,
+            t: 0.0,
+            previous: 0.0,
+        };
         let Some(direction) = direction.try_normalize() else {
-            return hits;
+            return none;
         };
         let bounds = self.grid.bounds();
         // Where the ray is within the grid, by the slab method.
@@ -225,38 +326,106 @@ impl<'a> Field<'a> {
         let enter = a.min(b).max_element().max(0.0);
         let exit = a.max(b).min_element();
         if enter > exit {
-            return hits;
+            return none;
         }
+        Hits {
+            field: *self,
+            origin,
+            direction,
+            enter,
+            exit,
+            k: 0,
+            t: enter,
+            previous: self.sample(origin + direction * enter),
+        }
+    }
+}
 
-        let step = self.grid.voxel_size * RAY_STEP_VOXELS;
-        let value = |t: f32| self.sample(origin + direction * t);
-        let mut t = enter;
-        let mut previous = value(t);
-        while t < exit {
-            let next = (t + step).min(exit);
-            let current = value(next);
-            if (previous < 0.0) != (current < 0.0) {
-                let entering = previous >= 0.0;
-                let (mut low, mut high) = (t, next);
-                for _ in 0..BISECTIONS {
-                    let middle = (low + high) / 2.0;
-                    if (value(middle) < 0.0) == entering {
-                        high = middle;
-                    } else {
-                        low = middle;
-                    }
-                }
-                let distance = (low + high) / 2.0;
-                hits.push(Hit {
-                    point: origin + direction * distance,
-                    distance,
-                    entering,
-                });
-            }
-            previous = current;
-            t = next;
+/// Where a ray crosses a field's surface, nearest first: see [`Field::hits`]. Samples are a
+/// step apart from where the ray enters the grid, each placed from its count rather than
+/// added up, so a sparse field skipping some samples finds what a dense one does.
+pub struct Hits<'a> {
+    field: Field<'a>,
+    origin: Vec3,
+    /// Unit length; zero for a ray that meets nothing.
+    direction: Vec3,
+    /// Where the ray enters and leaves the grid.
+    enter: f32,
+    exit: f32,
+    /// The count of the last sample, where it is, and the field there.
+    k: u32,
+    t: f32,
+    previous: f32,
+}
+
+impl Hits<'_> {
+    fn step(&self) -> f32 {
+        self.field.grid.voxel_size * RAY_STEP_VOXELS
+    }
+
+    fn at(&self, k: u32) -> f32 {
+        (self.enter + k as f32 * self.step()).min(self.exit)
+    }
+
+    fn value(&self, t: f32) -> f32 {
+        self.field.sample(self.origin + self.direction * t)
+    }
+}
+
+impl Iterator for Hits<'_> {
+    type Item = Hit;
+
+    fn next(&mut self) -> Option<Hit> {
+        if self.direction == Vec3::ZERO {
+            return None;
         }
-        hits
+        while self.t < self.exit {
+            let t = self.t;
+            // Across a cell without a brick, which has one sign throughout: on to its last
+            // sample, the samples between it and there sharing its sign.
+            if let Some(uniform) = self
+                .field
+                .uniform_along(self.origin + self.direction * t, self.direction)
+            {
+                let last = ((t + uniform - self.enter) / self.step()).floor() as u32;
+                // The last sample strictly before the cell ends, as rounding may place one
+                // on its edge.
+                if let Some(last) = (self.k + 1..=last).rev().find(|&last| {
+                    let t_last = self.at(last);
+                    t_last < t + uniform && t_last < self.exit
+                }) {
+                    self.k = last;
+                    self.t = self.at(last);
+                    self.previous = self.value(self.t);
+                    continue;
+                }
+            }
+            self.k += 1;
+            let next = self.at(self.k);
+            let current = self.value(next);
+            let previous = std::mem::replace(&mut self.previous, current);
+            self.t = next;
+            if (previous < 0.0) == (current < 0.0) {
+                continue;
+            }
+            let entering = previous >= 0.0;
+            let (mut low, mut high) = (t, next);
+            for _ in 0..BISECTIONS {
+                let middle = (low + high) / 2.0;
+                if (self.value(middle) < 0.0) == entering {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            let distance = (low + high) / 2.0;
+            return Some(Hit {
+                point: self.origin + self.direction * distance,
+                distance,
+                entering,
+            });
+        }
+        None
     }
 }
 

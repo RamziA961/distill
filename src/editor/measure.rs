@@ -576,10 +576,11 @@ fn surface_hit(
             });
         }
     }
+    // Hits come nearest first: none past `end` can be the one.
     field
-        .ray(origin, direction)
-        .into_iter()
-        .find(|hit| hit.entering && (start..=end).contains(&hit.distance))
+        .hits(origin, direction)
+        .take_while(|hit| hit.distance <= end)
+        .find(|hit| hit.entering && hit.distance >= start)
         .map(|hit| Surface {
             point: hit.point,
             cut_face: false,

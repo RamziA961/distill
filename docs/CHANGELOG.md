@@ -84,3 +84,4 @@ what changed and where, in a sentence or two; test-only changes and small fixes 
 | 2026-12-13 | A step's surface that reaches past its bricks gets bricks in the same run. |
 | 2026-12-13 | Each sparse field's counter carries `FieldFlags`: a field that ran out of bricks is not whole and is not read back, and one that ran out or leaked is marched without skipping cells; a run is not settled until its fields are whole. |
 | 2026-12-14 | Scripts declare how deep inside the surface they read `d` with `override depth`, as `reach` says how far out; each field, the voxelized mesh's too, holds exact values as far as the step after it reads, so steps read exact values in one run and a mesh is voxelized once. |
+| 2026-12-14 | The editor works out a model's size from a sparse field's cells rather than every voxel, so the app no longer keeps a core busy for tens of seconds after each change; rays cross empty cells in one step, and slices export about ten times faster. |

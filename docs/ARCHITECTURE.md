@@ -178,7 +178,8 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 - **Export**: `distill_core` meshes the SDF with naive surface nets (not manifold where a
   cell holds two sheets) and writes OBJ and binary STL. Surface nets read a `Field` and
   visit only the cells of voxels that may hold the surface: of a sparse field, those in
-  cells with bricks. Slices are PNGs, one per layer of the grid.
+  cells with bricks. Slices are PNGs, one per layer of the grid, filled on every thread,
+  each scaled by the range of the values the field is made of.
 - **Measure**: `distill_core`'s `Field` answers questions about a field on its grid: its
   value anywhere (interpolated as the scripts' `sample_sdf` reads it), the box around the
   solid within a region, and every place a ray crosses the surface. It reads either one
@@ -188,7 +189,11 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   that normals at the surface read bricks only. Bricks share their far faces with the
   cells after them, so a sample reads one brick. A sparse field gives the dense field's
   values wherever a brick holds them, and elsewhere its cell's corners interpolated, so its
-  surface, volume, extent and ray crossings are the dense field's. The CPU builds one from
+  surface, volume, extent and ray crossings are the dense field's. A cell without a brick
+  has one sign throughout, so the sparse field's extent takes such a cell whole and visits
+  a cell's voxels only where they could still grow what is found, and a ray crosses one without
+  sampling it, finding hits one at a time (`Field::hits`) so the cursor stops at the
+  first. The CPU builds one from
   a dense field; the voxelizer and the steps build one on the GPU, choosing bricks by
   bounds, which reading back copies a layer of bricks at a time. Surface nets mesh a field
   missing bricks with holes there; reading back refuses a field that is not whole (see
