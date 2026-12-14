@@ -34,6 +34,39 @@ fn may_reach(value: f32, band: Band, margin: f32) -> bool {
     return select(-value <= band.inside + margin, value <= band.outside + margin, value >= 0.0);
 }
 
+// Boxes along each axis that `corners_prove_far` splits a window into.
+const SPLIT: u32 = 3u;
+
+// Whether a cell's corners, `values` at voxels `at`, prove a field that changes no faster
+// than 1 a voxel cannot come within `band` of any voxel from `low` to `high`. The window
+// is split into SPLIT³ boxes, and each must be proved by one corner or another, as far from
+// it as the box's farthest point: much nearer than the window's farthest from any one
+// corner, which a single corner would have to prove the whole window by.
+fn corners_prove_far(
+    values: array<f32, 8>,
+    at: array<vec3<i32>, 8>,
+    low: vec3<i32>,
+    high: vec3<i32>,
+    band: Band,
+) -> bool {
+    let size = vec3<f32>(high - low) / f32(SPLIT);
+    for (var box = 0u; box < SPLIT * SPLIT * SPLIT; box++) {
+        let i = vec3<u32>(box % SPLIT, (box / SPLIT) % SPLIT, box / (SPLIT * SPLIT));
+        let box_low = vec3<f32>(low) + size * vec3<f32>(i);
+        let box_high = box_low + size;
+        var proved = false;
+        for (var corner = 0u; corner < 8u; corner++) {
+            let point = vec3<f32>(at[corner]);
+            let farthest = length(max(abs(box_low - point), abs(box_high - point)));
+            proved = proved || !may_reach(values[corner], band, farthest);
+        }
+        if (!proved) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // What a step found as it wrote a field, in its counter: see distill_gpu's `FieldFlags`.
 const OVERFLOWED: u32 = 1u;
 const LEAKED: u32 = 4u;

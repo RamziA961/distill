@@ -7,7 +7,7 @@
 
 import package::sparse::{
     BRICK, Band, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
-    cell_index_of, cells_of, corner_index_of, corner_voxel_of, may_reach,
+    cell_index_of, cells_of, corner_index_of, corner_voxel_of, corners_prove_far, may_reach,
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
 import package::script::{
@@ -52,9 +52,9 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// A cell gets a brick if its corners lie on both sides of the surface; or unless a corner
-// shows the output cannot come within its band of any voxel the brick is chosen by, those
-// of the brick and REACH past it; or if the input had one there and the step left the
+// A cell gets a brick if its corners lie on both sides of the surface; or unless its
+// corners show the output cannot come within its band of any voxel the brick is chosen by,
+// those of the brick and REACH past it (see `corners_prove_far`); or if the input had one there and the step left the
 // cell's corners as they were. The output changes no faster than its gradient at a corner,
 // as the corner's three edges show it, and at least as fast as a distance. Steepness finer
 // than a cell, which the corners cannot show, is checked afterwards: see `leaks`. The
@@ -96,13 +96,13 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         }
         steepness = max(steepness, length(gradient));
     }
-    var far = false;
+    var scaled: array<f32, 8>;
     var inside = 0u;
     for (var corner = 0u; corner < 8u; corner++) {
-        let farthest = length(vec3<f32>(max(at[corner] - first, end - at[corner])));
-        far = far || !may_reach(values[corner] / steepness, band, farthest);
+        scaled[corner] = values[corner] / steepness;
         inside += u32(values[corner] < 0.0);
     }
+    let far = corners_prove_far(scaled, at, first, end, band);
     let near = unchanged || !far || (inside != 0u && inside != 8u);
     output_table[index] = EMPTY;
     if (near) {

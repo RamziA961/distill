@@ -140,13 +140,15 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It samples sparsely, in the render world, into buffers
   and textures that exist only on the GPU. It samples the field at the corners of every
-  8³ cell, then gives a brick to each cell unless a corner proves both that the surface
-  cannot come within 3 voxels of it, as its distance bounds, and that the field's sign
-  cannot change across it: a hole leaves a seam where the winding number crosses a half,
-  which can lie far from every triangle, so the corner's winding number must sit further
-  from a half than the boundary's pieces let it change over the cell. Each corner checks
-  that once, as it is sampled, for every cell it bounds. A closed mesh has no boundary, so
-  only distance counts. The GPU counts the bricks, and the job waits a frame or so to read
+  8³ cell, then gives a brick to each cell unless its corners prove that the surface cannot
+  come within 3 voxels of it, as their distances bound (`corners_prove_far`, which the
+  steps share: the cell's window is split into 3³ boxes, each proved by whichever corner
+  is nearest it), and a corner proves that the field's sign cannot change across it: a
+  hole leaves a seam where the winding number crosses a half, which can lie far from every
+  triangle, so the corner's winding number must sit further from a half than the
+  boundary's pieces let it change over the cell. Each corner checks that once, as it is
+  sampled, for every cell it bounds. A closed mesh has no boundary, so only distance
+  counts. The GPU counts the bricks, and the job waits a frame or so to read
   the count back and make a pool that holds them, or has the mesh voxelized coarser if
   they pass the budget. The result is a `SparseSdf`: the coarse grid, the table and the
   pool, on the GPU, which `sparse.wesl` reads as `SparseField` does on the CPU, and which
