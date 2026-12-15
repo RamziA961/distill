@@ -278,7 +278,8 @@ flowchart LR
   past its bricks after its rounds, and whether it is whole (every brick it needs), which
   the steps after inherit. The run's `BrickTally` copies each step's count and flags as it
   runs. `read_counts` runs it again with room for a quarter more when it ran out, and
-  warns of a step still leaking. A field that is not whole or leaked is drawn by marching
+  marks each step still leaking on the entity's `PipelineStatus`, which the status reports,
+  matching counts to steps by the run's passes, as steps that run nothing are not counted. A field that is not whole or leaked is drawn by marching
   its cells without bricks by their values; one not whole is not read back. The run's
   source, capacity and bands are kept as a `Replay`, so a step's output it did not keep is
   computed again as it was.
@@ -420,7 +421,8 @@ flowchart LR
   localhost:15702 with `distill/` methods beside Bevy's, reading and answering with
   `distill_protocol`'s types: `command` and `action` change things; `status`, `render`,
   `screenshot`, `measure` and `library` read them; `view` and `camera` set how the model is
-  shown. `distill/render` draws from a camera of its own onto render layers that hold only
+  shown. The status says where a field is not exact: a step that leaked past its bricks,
+  and a grid coarsened to fit the brick budget, with the resolution set and the one used. `distill/render` draws from a camera of its own onto render layers that hold only
   its subject. `scripts/brp` calls a method from the shell.
 - **The MCP server** runs over stdio on `rmcp` and tokio, registered in `.mcp.json`. Each
   tool is a call to the control server, run on tokio's blocking threads; its schemas are

@@ -10,7 +10,7 @@ use bevy::{
 };
 use distill_bevy::{
     BRICK_BYTES, BrickBudget, Coarsened, FieldAt, Pipeline, PipelineStatus, PipelineStep,
-    ScriptSource, SdfData, SdfPipeline, SparseFields,
+    ScriptSource, SdfData, SdfPipeline, SparseFields, VoxelResolution,
 };
 
 use super::{
@@ -493,5 +493,59 @@ fn the_resolution_follows_the_bricks_the_steps_need() {
         world.get::<Coarsened>(piped).is_none()
             && status(world, piped).is_settled()
             && voxel_size(world) == fine
+    });
+}
+
+/// A tunnel through a sphere, too thin for any cell's corners to see, leaks past its
+/// bricks further than the rounds that give it more can follow: each gives bricks a cell
+/// further in from each end. The status says so of its step, by its index in the pipeline,
+/// and not of the step switched off before it, which runs nothing and is counted by
+/// nothing.
+#[test]
+fn a_step_that_leaks_past_its_bricks_says_so() {
+    let mut app = headless_app();
+    // Fine enough that the sphere is many more cells across than the rounds reach.
+    app.insert_resource(VoxelResolution(256));
+    let off = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+    );
+    let tunnel = add_script(
+        &mut app,
+        "override x: f32; override z: f32; override width: f32;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return select(d, -d, length(p.xz - vec2<f32>(x, z)) < width);
+         }",
+    );
+    let mut off = PipelineStep::new(off);
+    off.enabled = false;
+    let pipeline = add_pipeline(
+        &mut app,
+        vec![
+            off,
+            PipelineStep::new(tunnel).with_values([("x", 0.0), ("z", 0.0), ("width", 0.0)]),
+        ],
+    );
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    // On the middle voxel of a cell across, so no corner is in the tunnel.
+    let grid = app.world().get::<SdfData>(piped).unwrap().grid;
+    let first = grid.voxel_center(UVec3::ZERO);
+    let middle = (-first / grid.voxel_size).round().as_uvec3() / 8 * 8 + 4;
+    let axis = grid.voxel_center(middle);
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps[1].values = vec![
+            ("x".into(), f64::from(axis.x)),
+            ("z".into(), f64::from(axis.z)),
+            ("width".into(), f64::from(1.5 * grid.voxel_size)),
+        ];
+    });
+    update_until(&mut app, "the tunnel's run to be counted", |world| {
+        status(world, piped).is_settled() && status(world, piped).leaked(1)
+    });
+    assert!(!status(app.world(), piped).leaked(0));
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
+    update_until(&mut app, "the tunnel to be switched off", |world| {
+        status(world, piped).is_settled() && !status(world, piped).leaked(1)
     });
 }
