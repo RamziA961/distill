@@ -2,10 +2,8 @@
 //! with `distill measure`, its result measured against what the task asks for. A failure
 //! says a command, a library function or the field no longer does what a task needs.
 //!
-//! Places on the surface are checked to within the mesh's longest side / 206: a voxel of
-//! the grid of 256 voxels a side these were written for, where the mesh spanned 206 of
-//! them. At the default resolution, 512, it spans about twice as many, so they are checked
-//! to within about two voxels.
+//! Places on the surface are checked to within a voxel of the grid they were measured on,
+//! as `distill measure` gives it.
 
 use std::{f32::consts::PI, path::PathBuf};
 
@@ -26,11 +24,6 @@ fn object(name: &str, edit: Option<(&str, &str)>) -> PathBuf {
     let edited = folder(&format!("benchmark_{name}")).join(format!("{name}.distill.ron"));
     std::fs::write(&edited, text.replacen(from, to, 1)).unwrap();
     edited
-}
-
-/// The width of a voxel on a grid around a mesh whose longest side is `longest`.
-fn voxel(longest: f32) -> f32 {
-    longest / 206.0
 }
 
 /// A point or direction as `distill measure` reads it.
@@ -88,7 +81,6 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let solid = object("hollow", Some(("enabled: true", "enabled: false")));
     let source = measure(&solid, &box_and_volume());
     let (min, max) = extent(&source);
-    let voxel = voxel((0..3).map(|i| max[i] - min[i]).fold(0.0, f32::max));
 
     // Points on top of the bunny, and the way the surface faces there, from rays straight
     // down over it.
@@ -102,6 +94,7 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
         &hollow,
         &box_and_volume().into_iter().chain(rays).collect::<Vec<_>>(),
     );
+    let voxel = looked.voxel_size.max(source.voxel_size);
     let outside_moved = moved(extent(&looked), extent(&source));
     assert!(outside_moved < voxel, "the outside moved {outside_moved}");
     let (before, after) = (source.volume.unwrap(), looked.volume.unwrap());
@@ -126,33 +119,58 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     // Where each ray leaves the wall, and a voxel further on: inside the bunny before it
     // was hollowed, the ray has reached the cavity. Elsewhere it went through a part too
     // thin to hollow, such as an ear, and left the bunny.
-    let walls: Vec<(f32, Vec3)> = crossed
+    // Each with the way the wall's far side faces, out of the solid.
+    let leaving: Vec<(Vec3, Vec3, Vec3)> = crossed
         .rays
         .iter()
         .zip(&surface)
         .filter(|(hits, _)| hits.len() >= 2)
         .map(|(hits, &(_, n))| {
-            let past = Vec3::from(hits[1].point) - voxel * n;
-            (hits[1].distance - hits[0].distance, past)
+            let normal = Vec3::from(hits[1].normal.unwrap());
+            (Vec3::from(hits[1].point), n, normal)
         })
         .collect();
-    let past: Vec<String> = walls
+    let past: Vec<String> = leaving
         .iter()
-        .flat_map(|(_, past)| ["--point".into(), vector(past.to_array())])
+        .flat_map(|&(point, n, _)| ["--point".into(), vector((point - voxel * n).to_array())])
         .collect();
     let before_hollowing = measure(&solid, &past);
-    let to_cavity: Vec<f32> = walls
+    let cavity: Vec<(Vec3, Vec3)> = leaving
         .iter()
         .zip(&before_hollowing.distances)
         .filter(|&(_, &d)| d < 0.0)
-        .map(|(&(wall, _), _)| wall)
+        .map(|(&(point, _, normal), _)| (point, normal))
         .collect();
     assert!(
-        to_cavity.len() > 30,
+        cavity.len() > 30,
         "only {} of {} rays in reach the cavity",
-        to_cavity.len(),
-        walls.len()
+        cavity.len(),
+        leaving.len()
     );
+
+    // Back out from where each reached the cavity, against the cavity's normal there: a
+    // shell's inner surface lies the wall's thickness from the outside, along its own
+    // normal, so this crosses the wall square on. The ray in need not: along the outside's
+    // normal it can cross the wall aslant where the nearest outside lies another way.
+    let found = measure(
+        &hollow,
+        &cavity
+            .iter()
+            .flat_map(|&(point, normal)| {
+                ray(
+                    (point + 2.0 * voxel * normal).to_array(),
+                    (-normal).to_array(),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let to_cavity: Vec<f32> = found
+        .rays
+        .iter()
+        .filter(|hits| hits.len() >= 2)
+        .map(|hits| hits[1].distance - hits[0].distance)
+        .collect();
+    assert_eq!(to_cavity.len(), cavity.len(), "rays out from the cavity");
     let off: Vec<f32> = to_cavity
         .iter()
         .copied()
@@ -172,11 +190,11 @@ fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
 #[test]
 fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
     let (radius, bottom, top, wall) = (30.0, -50.0, 40.0, 3.0);
-    let voxel = voxel(100.0);
     let mut asked = box_and_volume();
     asked.extend(down(0.0, 0.0, 60.0));
     asked.extend(ray([-40.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
     let vase = measure(&object("vase", None), &asked);
+    let voxel = vase.voxel_size;
 
     let expected = ([-radius, bottom, -radius], [radius, top, radius]);
     let off = moved(extent(&vase), expected);
@@ -220,7 +238,6 @@ fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
 #[test]
 fn a_fillet_is_the_shape_and_size_asked_for() {
     let (k, post, plate_top) = (6.0, 10.0, -20.0);
-    let voxel = voxel(80.0);
     let mut asked = box_and_volume();
     asked.extend(down(post + k / 4.0, 0.0, 40.0));
     asked.extend(down(post + k + 1.0, 0.0, 40.0));
@@ -233,6 +250,7 @@ fn a_fillet_is_the_shape_and_size_asked_for() {
         &asked,
     );
 
+    let voxel = filleted.voxel_size.max(sharp.voxel_size);
     let off = moved(extent(&filleted), extent(&sharp));
     assert!(off < voxel, "the fillet moved the outside {off}");
     let quarter = first(&filleted.rays[0]).point[1];
@@ -269,7 +287,6 @@ fn a_fillet_is_the_shape_and_size_asked_for() {
 #[test]
 fn embossed_studs_stand_where_and_as_high_as_asked_for() {
     let (radius, height, spacing, plate_top) = (3.0, 1.5, 12.0, 4.0);
-    let voxel = voxel(80.0);
     let centres: Vec<(f32, f32)> = (-2..=2)
         .flat_map(|i| (-2..=2).map(move |j| (i as f32 * spacing, j as f32 * spacing)))
         .collect();
@@ -290,6 +307,7 @@ fn embossed_studs_stand_where_and_as_high_as_asked_for() {
         ),
         &asked,
     );
+    let voxel = embossed.voxel_size.max(plain.voxel_size);
 
     for (hits, centre) in embossed.rays.iter().zip(&centres) {
         let y = first(hits).point[1];

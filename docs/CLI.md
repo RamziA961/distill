@@ -100,7 +100,7 @@ left open:
 
 ```sh
 $ distill measure assets/objects/cow.distill.ron --volume --extent y=0.5.. --ray 0,10,0 0,-1,0
-{"extents":[{"min":[-3.94,0.5,-1.49],"max":[6.04,2.77,1.49],"size":[9.98,2.27,2.99]}],"rays":[[{"point":[0.0,1.75,0.0],"distance":8.25,"entering":true,"normal":[0.01,1.0,0.0]},{"point":[0.0,-1.82,0.0],"distance":11.82,"entering":false,"normal":[0.2,-0.98,0.0]}]],"distances":[],"volume":56.92}
+{"extents":[{"min":[-3.94,0.5,-1.49],"max":[6.04,2.77,1.49],"size":[9.98,2.27,2.99]}],"rays":[[{"point":[0.0,1.75,0.0],"distance":8.25,"entering":true,"normal":[0.01,1.0,0.0]},{"point":[0.0,-1.82,0.0],"distance":11.82,"entering":false,"normal":[0.2,-0.98,0.0]}]],"distances":[],"volume":56.92,"voxel_size":0.02}
 ```
 
 (Numbers shortened here.) The answer holds:
@@ -111,6 +111,7 @@ $ distill measure assets/objects/cow.distill.ron --volume --extent y=0.5.. --ray
 | `rays` | Per `--ray`, its crossings. Each has its `point`, its `distance` from the origin, whether the ray is `entering` the solid there or leaving it, and the surface's `normal`, a unit vector out of the solid. They alternate between entering and leaving, so the distances between them are the thicknesses of walls and the widths of gaps. |
 | `distances` | Per `--point`, the distance to the surface. Outside the grid it is the value at the grid's edge, so less than the true distance. |
 | `volume` | With `--volume`, the volume. Left out otherwise. |
+| `voxel_size` | A voxel's side on the grid it was measured on. Places on the surface are found to within about one. |
 
 A ray in along the reverse of a crossing's normal crosses the wall there square on, the
 shortest way: the way to measure a wall's thickness.

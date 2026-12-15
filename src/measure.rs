@@ -90,6 +90,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
             .map(|point| field.sample(Vec3::from(*point)))
             .collect(),
         volume: params.volume.then(|| field.volume()),
+        voxel_size: field.grid.voxel_size,
     }
 }
 
