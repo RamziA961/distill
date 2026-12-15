@@ -92,6 +92,26 @@ pub struct Grid {
     /// as a ground plane, is cut there with no room grown: bound it with a box to keep it
     /// in the grid.
     pub cut: Vec<String>,
+    /// Set when the mesh is voxelized coarser than the resolution set, as its exact values
+    /// near the surface, or those its steps hold, would pass the memory allowed for them.
+    /// Its voxels are then larger, and details finer than one are lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coarsened: Option<Coarsened>,
+}
+
+/// Why and how far a mesh is voxelized coarser than the resolution set. Steps that read
+/// `d` deep inside the surface or reach far out, through `override depth` or
+/// `override reach`, take more memory the further they declare.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Coarsened {
+    /// Voxels along the grid's longest side, as set.
+    pub resolution_set: u32,
+    /// Voxels along its longest side, as used instead.
+    pub resolution_used: u32,
+    /// The bricks of exact values the mesh or its steps took at the resolution before,
+    /// and the most allowed.
+    pub bricks: u32,
+    pub most_bricks: u32,
 }
 
 /// A distance on each side of a box, in model units: `low` below its minimum on each axis,
@@ -133,6 +153,13 @@ pub struct StepStatus {
     pub compile_error: Option<CompileError>,
     /// Why it could not run with its values; it then passes its input through.
     pub step_error: Option<String>,
+    /// Whether its surface came further from its input's surface than the field holds
+    /// exact values, even after giving it more: there its output is interpolated from
+    /// values 8 voxels apart, so its surface may sit off by a voxel or more, or have holes,
+    /// and measurements there are approximate. A step that reads `d` deep inside the
+    /// surface should declare how deep with `override depth`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leaked: bool,
     /// The parameters of the last version of its script that compiled, with the values
     /// the step gives them.
     pub parameters: Vec<Parameter>,

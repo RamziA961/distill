@@ -32,9 +32,10 @@ use bevy::{
 };
 use distill_bevy::{
     GridRoom, Pipeline, PipelineStatus as RunStatus, ScriptSource, Scripts, SdfData, SdfPipeline,
+    VoxelResolution,
 };
 use distill_protocol::{
-    Bounds, COMMAND_FAILED, CameraParams, CameraState, CompileError, Grid, ModelStatus,
+    Bounds, COMMAND_FAILED, CameraParams, CameraState, Coarsened, CompileError, Grid, ModelStatus,
     ObjectStatus, Parameter, PipelineStatus, REFUSED, Screenshot, ScreenshotParams, Sides, Status,
     StatusParams, StepStatus, method,
 };
@@ -190,6 +191,7 @@ type Model = (
     Option<&'static Aabb>,
     Option<&'static SdfData>,
     Option<&'static GridRoom>,
+    Option<&'static distill_bevy::Coarsened>,
 );
 
 fn status(
@@ -199,7 +201,7 @@ fn status(
     pipelines: Res<Assets<Pipeline>>,
     sources: Res<Assets<ScriptSource>>,
     scripts: Res<Scripts>,
-    diagnostics: Option<Res<DiagnosticsStore>>,
+    (resolution, diagnostics): (Res<VoxelResolution>, Option<Res<DiagnosticsStore>>),
 ) -> BrpResult {
     let StatusParams {
         scripts: with_scripts,
@@ -212,7 +214,7 @@ fn status(
         redo: history.to_redo().map(|entry| entry.change.clone()),
     });
     let target = targets.iter().next();
-    let model = target.and_then(|(_, _, aabb, sdf, room)| {
+    let model = target.and_then(|(_, _, aabb, sdf, room, coarsened)| {
         // The mesh's own bounds: its entity's transform only scales it for the view.
         let aabb = aabb?;
         let (min, max) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
@@ -239,11 +241,19 @@ fn status(
                             .map(|(name, _)| name.to_string())
                             .collect()
                     }),
+                    coarsened: coarsened
+                        .filter(|coarsened| coarsened.resolution < resolution.0)
+                        .map(|coarsened| Coarsened {
+                            resolution_set: resolution.0,
+                            resolution_used: coarsened.resolution,
+                            bricks: coarsened.bricks,
+                            most_bricks: coarsened.most,
+                        }),
                 }
             }),
         })
     });
-    let pipeline = target.map(|(target, run, _, sdf, _)| {
+    let pipeline = target.map(|(target, run, _, sdf, _, _)| {
         let steps = pipelines
             .get(&target.pipeline)
             .map_or(Vec::new(), |pipeline| {
@@ -274,6 +284,7 @@ fn status(
                             step_error: run
                                 .and_then(|run| run.step_error(index))
                                 .map(ToString::to_string),
+                            leaked: run.is_some_and(|run| run.leaked(index)),
                             parameters: declared
                                 .iter()
                                 .map(|parameter| Parameter {

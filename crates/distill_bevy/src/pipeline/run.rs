@@ -79,6 +79,9 @@ pub struct PipelineStatus {
     error: Option<StepError>,
     /// Why each step could not run, by step.
     steps: Vec<Option<StepError>>,
+    /// Whether each step's surface still reached past its bricks after its rounds, by
+    /// step, as the latest run's counts found; empty until they are back.
+    leaked: Vec<bool>,
     /// Whether the SDF is what the pipeline now asks for; see [`Self::is_settled`].
     settled: bool,
 }
@@ -95,6 +98,14 @@ impl PipelineStatus {
     /// keeps running its last version that did.
     pub fn step_error(&self, step: usize) -> Option<&StepError> {
         self.steps.get(step)?.as_ref()
+    }
+
+    /// Whether step `step`'s surface still reached past its bricks after the rounds that
+    /// give it more, in the latest run whose counts are back. Its output's values there
+    /// are its cells' corners interpolated, so the surface may have holes or sit off where
+    /// it is finer than a cell.
+    pub fn leaked(&self, step: usize) -> bool {
+        self.leaked.get(step).copied().unwrap_or(false)
     }
 
     /// Whether the SDF is what the pipeline now asks for: the mesh is voxelized, every
@@ -274,8 +285,8 @@ struct StepOutputs {
     /// The bricks each step's output of the last run asked for held.
     asked_capacity: u32,
     /// What each step of a run asked for and found, on its way back from the GPU, with the
-    /// run's generation and its capacity.
-    counting: Vec<(u64, u32, StepCounts)>,
+    /// run's generation, its capacity and the steps counted, in the order it counts them.
+    counting: Vec<(u64, u32, StepCounts, Vec<usize>)>,
 }
 
 impl StepOutputs {
@@ -889,6 +900,7 @@ fn queue_runs(
         }
 
         status.error = error;
+        status.leaked = Vec::new();
         status.steps = steps
             .into_iter()
             .map(|(_, plan)| match plan {
@@ -1089,9 +1101,10 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         sdf.replay = Some(replay);
         sdf.fields = fields;
         count.start();
+        let counted = pending.passes.iter().map(|pass| pass.step).collect();
         outputs
             .counting
-            .push((pending.generation, pending.capacity, count));
+            .push((pending.generation, pending.capacity, count, counted));
         for (step, error) in errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             if let Some(slot) = status.steps.get_mut(step) {
@@ -1159,30 +1172,43 @@ fn read_counts(
         let latest = outputs.generation;
         let mut overflowed = None;
         let mut found = None;
-        outputs.counting.retain(|(generation, capacity, count)| {
-            let Some(counted) = count.poll(device) else {
-                return true;
-            };
-            match counted {
-                Ok(counts) => {
-                    let bricks = counts.iter().map(|count| count.bricks).max();
-                    if let Some(bricks) = bricks.filter(|bricks| bricks > capacity) {
-                        overflowed = overflowed.max(Some(bricks));
+        outputs
+            .counting
+            .retain(|(generation, capacity, count, steps)| {
+                let Some(counted) = count.poll(device) else {
+                    return true;
+                };
+                match counted {
+                    Ok(counts) => {
+                        let bricks = counts.iter().map(|count| count.bricks).max();
+                        if let Some(bricks) = bricks.filter(|bricks| bricks > capacity) {
+                            overflowed = overflowed.max(Some(bricks));
+                        }
+                        // An older run's steps are not the ones asked for now.
+                        if *generation == latest {
+                            found = Some((counts, steps.clone()));
+                        }
                     }
-                    // An older run's steps are not the ones asked for now.
-                    if *generation == latest {
-                        found = Some(counts);
-                    }
+                    Err(error) => error!(
+                        "Cannot read back how many bricks entity {entity:?}'s steps took: {error}"
+                    ),
                 }
-                Err(error) => error!(
-                    "Cannot read back how many bricks entity {entity:?}'s steps took: {error}"
-                ),
+                false
+            });
+        if let Some((counts, counted)) = &found {
+            let mut leaked = vec![false; status.steps.len()];
+            for (&step, count) in counted.iter().zip(counts) {
+                if let Some(slot) = leaked.get_mut(step) {
+                    *slot = count.flags.leaked();
+                }
             }
-            false
-        });
+            if status.leaked != leaked {
+                status.leaked = leaked;
+            }
+        }
         let needed = found
             .as_ref()
-            .map(|counts| counts.iter().map(|count| count.bricks).max().unwrap_or(0));
+            .map(|(counts, _)| counts.iter().map(|count| count.bricks).max().unwrap_or(0));
         let current = voxelized.resolution();
         let deep = voxelized.band.deep_cells(&voxelized.grid);
         let resolution = needed.map_or(Fit::Keep, |steps| {
@@ -1250,7 +1276,7 @@ fn read_counts(
         }
         let leaked = found
             .iter()
-            .flatten()
+            .flat_map(|(counts, _)| counts)
             .filter(|count| count.flags.leaked())
             .count();
         if leaked > 0 {

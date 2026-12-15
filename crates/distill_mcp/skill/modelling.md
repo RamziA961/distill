@@ -23,6 +23,8 @@ This guide is the judgement around them.
    - the grid's `room` on each side of the bounds: as far as the enabled steps say they
      reach, plus `grown`, room added where a result came close to the grid's edge. More
      room means larger voxels.
+   - `coarsened`, if the grid has it: the mesh is voxelized at fewer voxels than set, as
+     the exact values its steps need would not fit in memory, so details are coarser.
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,
    side, top: `pitch` near -1.5 looks straight down) to learn where its features are. The
    mesh has no labels: "the back", "the ears", "the base" are found by relating renders to
@@ -150,8 +152,8 @@ and parsing it costs far more than a call.
   (`override depth: f32 = -amount;`); a negative one counts as none. The field before it
   then holds exact values that deep; without it, values there are rough, and a wall comes
   out uneven. Exact values cost memory: a depth or reach of many voxels can make the mesh
-  voxelized coarser to fit, which `status` shows as a larger voxel size. Declare what the
-  step needs, not more.
+  voxelized coarser to fit, which `status` shows as the grid's `coarsened`, with the
+  resolution set and the one used. Declare what the step needs, not more.
 
 ## When something looks wrong
 
@@ -172,6 +174,11 @@ and parsing it costs far more than a call.
   step does not declare how far it reads: give a shell `override depth: f32 = thickness;`
   and an offset both `override reach: f32 = amount;` and `override depth: f32 = -amount;`.
 - **Cut off flat at a side**: the model left the grid; move or grow it less.
+- **A step is `leaked` in the status**: its surface lies further from its input's surface
+  than the field holds exact values, in detail finer than the field's cells, such as a
+  thin cut or rod far from the model. There it can sit off by a voxel or more or break
+  up, and measurements of it are approximate. Make the detail thicker, or declare how far
+  the step reads with `depth` or `reach`.
 - To find which step is to blame, `preview` the steps one by one or switch one off, or
   `measure` with `step` to compare what each one leaves.
 
