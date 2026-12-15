@@ -64,6 +64,9 @@ pub struct Measurement {
     /// is close even for a coarse grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<f32>,
+    /// A voxel's side on the grid it was measured on: places on the surface are found to
+    /// within about one.
+    pub voxel_size: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
