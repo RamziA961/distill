@@ -230,7 +230,8 @@ impl GridRoom {
     }
 
     /// Waits for a rough look at what the steps compute before the room changes again. A
-    /// check of the faces on its way, of a run of the same steps, is read once it is in.
+    /// check of the faces on its way, of a run of the same steps, is read once it is in,
+    /// if the look left the room as it was.
     pub(crate) fn look(&mut self) {
         self.looking = true;
     }

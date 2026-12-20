@@ -37,8 +37,8 @@ fn longest(BvhData(bvh): &BvhData) -> f32 {
     (bounds.max - bounds.min).max_element()
 }
 
-/// Reads back each check of a result's faces that has arrived, giving the sides it came
-/// close to more room.
+/// Reads back each check of a result's faces that has arrived, fitting each side's room to
+/// the solid it found.
 fn read_face_checks(
     device: Option<Res<RenderDevice>>,
     mut rooms: Query<(Entity, &mut GridRoom, &BvhData, Option<&VoxelizedSdf>)>,

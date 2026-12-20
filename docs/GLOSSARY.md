@@ -14,8 +14,9 @@ something specific here, and change it when its meaning does.
   its surface, and the grid leaves at least the steps' reach, added up, as room on every
   side, less what its margin already holds.
 - **Room**: what the grid leaves around the mesh for the result: as far as a rough look
-  finds the result goes, before the mesh is voxelized, and more on sides a run finds it
-  comes close to.
+  finds the result goes, before the mesh is voxelized, then as far as each run finds its
+  solid goes. A side a run finds the result reaching, which the look missed, gets all the
+  room a side may have, once; reached again, it is cut.
 - **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
   may take, the steps run there at corners, and where the result reaches read back from
   them, to fit the grid before voxelizing the mesh.
