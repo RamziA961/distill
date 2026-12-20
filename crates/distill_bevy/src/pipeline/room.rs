@@ -3,6 +3,8 @@
 //! changes. The look also measures how far each step reads, for [`StepReads`].
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
+use distill_core::Aabb;
+use distill_gpu::{CornerExtent, Reads};
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
@@ -108,8 +110,14 @@ pub(super) fn read_rough_looks(
                 );
                 let mesh = bvh.0.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
-                room.rough(&extent, &mesh, free);
-                reads.take_look(steps, &found);
+                if let Err(error) =
+                    take_look(&mut room, &mut reads, steps, &extent, found, &mesh, free)
+                {
+                    warn!(
+                        "Cannot read back how far entity {entity:?}'s steps read in its rough \
+                         look; each run finds it alone: {error}"
+                    );
+                }
             }
             Err(error) => {
                 warn!(
@@ -120,6 +128,25 @@ pub(super) fn read_rough_looks(
             }
         }
     }
+}
+
+/// Fits `room` to a rough look's `extent` at `steps`, over a mesh with bounds `mesh` and
+/// `free` reach, and takes how far it found each step reads, `found`, into `reads`. Where
+/// the result reaches does not wait on how far the steps read: if that could not be read
+/// back, the room is fitted all the same, `reads` keeps what it had, and the error is
+/// returned.
+fn take_look(
+    room: &mut GridRoom,
+    reads: &mut StepReads,
+    steps: u64,
+    extent: &CornerExtent,
+    found: Result<Vec<Reads>, String>,
+    mesh: &Aabb,
+    free: f32,
+) -> Result<(), String> {
+    room.rough(extent, mesh, free);
+    reads.take_look(steps, &found?);
+    Ok(())
 }
 
 /// Warns of faces the field newly heads below zero just past, as a part lying outside the
@@ -226,5 +253,46 @@ fn size_rooms(
             );
             commands.entity(entity).remove::<VoxelizedSdf>();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look whose readings could not be read back still fits the room to where the result
+    /// reaches, and leaves the readings as they were; one whose readings came back takes
+    /// them.
+    #[test]
+    fn a_look_fits_the_room_whether_or_not_its_readings_came_back() {
+        let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        // The result reaches half a unit past the mesh on +x.
+        let extent = CornerExtent {
+            lowest: [1.0; 6],
+            solid: Some(Aabb::new(Vec3::splat(-1.0), Vec3::new(1.5, 1.0, 1.0))),
+        };
+        let look = |found| {
+            let (mut room, mut reads) = (GridRoom::default(), StepReads::default());
+            room.set_steps(1);
+            room.look();
+            reads.set_steps(1, 1);
+            let result = take_look(&mut room, &mut reads, 1, &extent, found, &mesh, 0.0);
+            (room, reads, result)
+        };
+
+        let (room, reads, result) = look(Err("lost".into()));
+        assert_eq!(result, Err("lost".into()));
+        assert!(!room.is_looking());
+        assert_eq!(room.reached().face(1), 0.5);
+        assert_eq!(reads.reads(), vec![Reads::default()]);
+
+        let found = Reads {
+            inside: 0.25,
+            outside: 0.0,
+        };
+        let (room, reads, result) = look(Ok(vec![found]));
+        assert_eq!(result, Ok(()));
+        assert_eq!(room.reached().face(1), 0.5);
+        assert_eq!(reads.reads(), vec![found]);
     }
 }

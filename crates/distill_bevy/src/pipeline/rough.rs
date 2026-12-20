@@ -86,12 +86,12 @@ pub(super) struct Job {
     extent: Option<CornerExtent>,
 }
 
-/// How a rough look ended: for the steps it was asked for, where the result reaches and
-/// how far past its output's band each step that runs reads, in order, or why they could
-/// not be found.
+/// How a rough look ended: for the steps it was asked for, where the result reaches, or
+/// why it could not be found, and with it how far past its output's band each step that
+/// runs reads, in order, or why that could not be read back.
 pub(super) struct Looked {
     pub(super) steps: u64,
-    pub(super) found: Result<(CornerExtent, Vec<Reads>), String>,
+    pub(super) found: Result<(CornerExtent, Result<Vec<Reads>, String>), String>,
 }
 
 impl RenderJob for Look {
@@ -141,13 +141,11 @@ impl RenderJob for Look {
                     Err(error) => return done(Err(error.to_string())),
                 }
             }
-            let reads = counts.poll(wgpu_device)?;
-            let extent = job.extent.expect("read above");
-            return done(
-                reads
-                    .map(|counts| (extent, counts.iter().map(|count| count.reads).collect()))
-                    .map_err(|error| error.to_string()),
-            );
+            let reads = counts
+                .poll(wgpu_device)?
+                .map(|counts| counts.iter().map(|count| count.reads).collect())
+                .map_err(|error| error.to_string());
+            return done(Ok((job.extent.expect("read above"), reads)));
         }
         let (Some(voxelizer), Some(steps), Some(check)) = (voxelizer, steps, check) else {
             return done(Err(
