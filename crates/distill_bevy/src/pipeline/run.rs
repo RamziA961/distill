@@ -36,7 +36,7 @@ use bevy::{
 use distill_core::SdfGrid;
 use distill_gpu::{
     Band, BrickTally, FaceCheck, FaceProbe, Reads, Script, ScriptError, SparseSdf, SteepnessCheck,
-    SteepnessProbe, StepCounts,
+    SteepnessProbe, StepCount, StepCounts,
 };
 
 use super::reads::StepReads;
@@ -1008,6 +1008,17 @@ fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<Reads> {
     })
 }
 
+/// How many of a run's steps, from the first, read inputs with every brick they asked for,
+/// given what each counted: past a step whose output is not whole, the step after reads
+/// interpolated values where bricks are missing, and would count them as values its input
+/// should hold, though the run with room for them will hold them.
+fn read_whole_inputs(counts: &[StepCount]) -> usize {
+    counts
+        .iter()
+        .position(|count| !count.flags.is_whole())
+        .map_or(counts.len(), |step| step + 1)
+}
+
 /// Voxels by which the voxelized mesh's band may hold more than its first step reads
 /// before it is voxelized again to hold less: two cells, so a value dragged back and
 /// forth does not voxelize it on every change.
@@ -1271,7 +1282,8 @@ fn read_counts(
             // inputs hold more, and `queue_runs` runs them again with the bands that gives.
             if let (Some(reads), Some(keys)) = (step_reads.as_mut(), &status.requested) {
                 let steps = fingerprint(keys);
-                for (running, (&(step, band), count)) in counted.iter().zip(counts).enumerate() {
+                let trusted = counted.iter().zip(counts).take(read_whole_inputs(counts));
+                for (running, (&(step, band), count)) in trusted.enumerate() {
                     if reads.take_run(steps, running, count.reads, band, &voxelized.grid) {
                         debug!(
                             "Step {step} of entity {entity:?} read {:?} past its input; \
@@ -1430,6 +1442,7 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 #[cfg(test)]
 mod tests {
     use super::*;
+    use distill_gpu::FieldFlags;
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
@@ -1466,6 +1479,23 @@ mod tests {
     /// Each field holds as far as the step after it reads, adding up back to the mesh; a
     /// step that makes a shape of its own asks nothing of the field before it, and a step
     /// switched off passes on what the step after asks.
+    /// Readings count up to and including the first step that ran out of bricks, whose
+    /// own input was whole, and not from the steps after, whose inputs were not.
+    #[test]
+    fn readings_count_only_from_steps_whose_inputs_were_whole() {
+        let count = |flags| StepCount {
+            flags: FieldFlags(flags),
+            ..default()
+        };
+        let whole = count(0);
+        let overflowed = count(FieldFlags::OVERFLOWED | FieldFlags::NOT_WHOLE);
+        let after = count(FieldFlags::NOT_WHOLE);
+        assert_eq!(read_whole_inputs(&[whole, whole]), 2);
+        assert_eq!(read_whole_inputs(&[whole, overflowed, after, after]), 2);
+        assert_eq!(read_whole_inputs(&[overflowed, after]), 1);
+        assert_eq!(read_whole_inputs(&[]), 0);
+    }
+
     #[test]
     fn each_field_holds_as_far_as_the_step_after_reads() {
         let none = MeshBand::default();
