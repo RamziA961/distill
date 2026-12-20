@@ -141,9 +141,10 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   for a step that reads past the grid's edge or scales its field down, depend on the grid
   itself: a side the solid does not reach gets room set straight to what holds that box,
   up or down, and the grid's margin keeps the surface two voxels clear of the face. A side
-  the solid reaches has its grown room doubled, up to twice the longest side, as how far it
-  goes on is unknown. A side still reached with all its room is unbounded, as under a
-  ground plane: its grown room is given back and the face is reported as cut. A part
+  the solid reaches, which the look did not, holds detail finer than its cells: it gets all
+  the room a side may have, twice the longest side, at once and once for the same steps. A
+  side reached again is unbounded, as under a ground plane: its grown room is given back
+  and the face is reported as cut. A part
   wholly outside the grid leaves no voxel inside for room to follow; where the field heads
   below zero within a voxel past a face, extrapolated from the face and the voxel inside
   it, the face is reported in the console rather than grown, as values outside the solid
