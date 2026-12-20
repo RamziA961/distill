@@ -120,15 +120,14 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   where the result goes (`pipeline/rough.rs`): the mesh voxelized at cells' corners alone
   over the largest box the grid may take, the steps run there at corners, and
   `ExtentCheck` reading back where the solid reaches. The room waits for it, so the mesh
-  is voxelized once, on a grid that already holds the result, whatever the steps declare;
-  on the example cow the look takes about 12 ms where voxelizing takes about 310. After
+  is voxelized once, on a grid that already holds the result; on the example cow the look takes about 12 ms where voxelizing takes about 310. After
   each run, `FaceCheck` finds the solid on the fitted grid and room follows it, for detail
   finer than the look's cells. Room follows the solid, never the values around it, which
   can depend on the grid itself and so would grow and shrink it for ever. A result
   unbounded past a side, such as a ground plane, gets no room there and is reported as
   cut. Room comes in whole steps and shrinks only once well past what is needed, so
-  dragging a value rarely voxelizes again, and a step's declared `reach` is the least
-  room. A new room voxelizes the mesh again and reruns every step.
+  dragging a value rarely voxelizes again. A new room voxelizes the mesh again and reruns
+  every step.
 - **Voxelizing**: `distill_gpu`'s voxelizer samples each point's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It samples sparsely, in the render world, into buffers
@@ -239,13 +238,18 @@ flowchart LR
   voxelized mesh's bricks, within the budget and the GPU.
 - **Bands**: a step reads its input wherever it likes; where the input has no brick, the
   value is its cell's corners interpolated, which can be off by a few voxels. So each
-  field holds bricks as far from its surface as the step after it reads, which that
-  step's script declares: `depth` inward and `reach` outward, with the band of its own
-  output (`Band::read_by`); a script that never reads `d`, as naga's validator tells,
-  asks nothing. `queue_runs` works the bands out from the result back, and
-  `size_mesh_bands` sets the voxelized mesh's `MeshBand` from them before it is voxelized,
-  voxelizing it again when its first step reads further, or more than two cells less far.
-  So every step reads exact values in one run.
+  field holds bricks as far from its surface as the step after it reads past the band of
+  its own output, inward and outward; a script that never reads `d`, as naga's validator
+  tells, asks nothing. How far each step reads is measured, never declared: the rough
+  look notes the furthest reads where nudging what was read, by as much as interpolating
+  it can be off, moves the result, and runs check reads outside the input's bricks the
+  same way, leaving the furthest in the output's counter. The entity's `StepReads` keeps both for its steps as they are, and only raises them for
+  the same steps, so runs settle; until a look is in, new steps read as far as those
+  before. `queue_runs` works the bands out from the result back, running again when a run
+  found a step reading further, and `size_mesh_bands` sets the voxelized mesh's
+  `MeshBand` from them before it is voxelized, voxelizing it again when its first step
+  reads further, or more than two cells less far. So a step reads exact values in one
+  run, or once a run has found it reading further, the next.
 - **Flags**: each field's counter holds its bricks and `FieldFlags`: overflowed, leaked
   past its bricks after its rounds, and whether it is whole (every brick it needs), which
   the steps after inherit. The run's `BrickTally` copies each step's count and flags as it

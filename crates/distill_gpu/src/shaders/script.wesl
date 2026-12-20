@@ -10,9 +10,9 @@
 // of every cell of 8³ voxels, then at every voxel of the cells the surface comes near;
 // elsewhere the field is its cell's corners interpolated, a few voxels off at worst, and
 // where its surface reaches a cell its corners showed far, that cell is given a brick too.
-// Its input holds exact values as far from its surface as the step declares it reads:
-// see `reach` and `depth` below. It reads one field and writes another, so the result
-// never depends on the order points run in.
+// Its input holds exact values as far from its surface as the step reads where that
+// matters: see below. It reads one field and writes another, so the result never depends
+// on the order points run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
@@ -34,37 +34,17 @@
 // matters: the base is cut before hollowing so the cut face gets a wall, a closed floor;
 // hollowed first, the base is left open.
 //
-// A step that moves its input's surface outward, as an offset does, says how far, in model
-// units, with an override named `reach`, worked out from its other parameters with + - * /,
-// abs, min, max and clamp:
-//
-//     override amount: f32 = 0.05;
-//     override reach: f32 = amount;
-//
-// A step that makes surface inside its input's, as hollowing or shrinking does, says how
-// far in with an override named `depth`, worked out the same way:
-//
-//     override thickness: f32 = 0.1;
-//     override depth: f32 = thickness;
-//
-// Most steps need one of the two. One that can move the surface either way, as an offset
-// by a signed amount or a displacement does, declares both; a negative one counts as none:
-//
-//     override reach: f32 = amount;
-//     override depth: f32 = -amount;
-//
-// Its input then holds exact values that far in and out of its surface, where the step
-// reads it, and the steps before and the voxelized mesh hold what that needs. A step
-// that says less reads values between there and the surface interpolated, off by up to a
-// few voxels. A step that never reads `d`, such as one that makes a shape of its own,
-// asks nothing of its input. Cutting reaches nowhere and needs neither.
-//
-// The grid is fitted to where the result goes, which a rough look at cells' corners finds
-// before the mesh is voxelized, so a step that turns or moves the model, or adds a shape
-// beyond it, needs no reach for room; a declared reach is the least room the grid leaves.
-// Detail finer than a cell that the look misses gets room after a run, at the cost of
-// running again on a grid with larger voxels. A result that runs on for ever, such as a
-// ground plane, gets none and is cut off at the grid's edge: bound it with a box.
+// A step says nothing of how far it reads or moves the surface: both are measured. Before
+// the steps run, a rough look runs them at the corners of cells over the largest box the
+// grid may take, and sees how far from its input's surface each reads where its result
+// depends on what it read, and where the result goes. Each field then holds exact values
+// as far from its surface as the step after it reads, the voxelized mesh too, and the
+// grid leaves room for the result. A value that matters only by a hair, such as `d` where
+// a far shape is the surface of `min(d, shape)`, does not count. As a step runs, each
+// value it reads outside its input's exact values, where its result must be exact, is
+// checked: if nudging it by as much as interpolating it can be off moves the result, the
+// input holds it next time, and the steps run again. A result that runs on for ever, such
+// as a ground plane, is cut off at the grid's edge: bound it with a box.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.

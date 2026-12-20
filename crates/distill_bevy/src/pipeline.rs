@@ -30,7 +30,9 @@ impl Plugin for PipelinePlugin {
 /// [`crate::VoxelizeTargetMarker`]. Without this component the SDF is the voxelized mesh.
 ///
 /// Its grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says: as
-/// far as they say they reach, and more on any side their result comes close to.
+/// far as a rough look finds their result reaches, and more on any side a run's result
+/// comes close to. Each field holds exact values as far from its surface as the step after
+/// it is measured to read.
 #[derive(Component, Clone, Debug)]
 #[require(crate::GridRoom, reads::StepReads)]
 pub struct SdfPipeline {

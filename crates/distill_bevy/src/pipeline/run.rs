@@ -14,9 +14,9 @@
 //! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
 //! run again with room for them, once their counts come back, and a mesh whose steps need
 //! more than the brick budget is voxelized coarser. Each field holds its values in bricks
-//! as far from its surface as the step after it reads, which its `reach` and `depth` say,
-//! the voxelized mesh too, through its [`MeshBand`]; so a step reads exact values in one
-//! run. After each run, a check of the result's faces says whether the result reaches the
+//! as far from its surface as the step after it is measured to read, as its entity's
+//! `StepReads` keep it, the voxelized mesh too, through its [`MeshBand`]; so a step reads
+//! exact values in one run, or, should it read further than measured, the next. After each run, a check of the result's faces says whether the result reaches the
 //! grid's edge.
 
 use std::{

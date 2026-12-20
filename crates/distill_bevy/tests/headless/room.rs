@@ -1,5 +1,5 @@
-//! The room a grid leaves around its mesh: as far as the steps say they reach, and more on
-//! any side their result comes close to.
+//! The room a grid leaves around its mesh: as far as a rough look finds the steps' result
+//! reaches, and more on any side a run's result comes close to.
 
 use bevy::prelude::*;
 use distill_bevy::{
@@ -88,9 +88,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     assert!(world.get::<SdfData>(sphere).unwrap().grid.voxel_size < grid.voxel_size);
 }
 
-/// A rod lying along x, stood upright by a step that turns it and does not say how far it
-/// reaches. The result reaches the grid's faces on ±y, which grow until it fits, then
-/// shrink to just hold it.
+/// A rod lying along x, stood upright by a step that turns it. The result reaches the
+/// grid's faces on ±y, which grow until it fits, then shrink to just hold it.
 #[test]
 fn a_rod_stood_upright_comes_out_whole() {
     let mut app = headless_app();
@@ -370,11 +369,11 @@ fn a_part_just_past_the_grid_is_reported() {
     assert_eq!(room(app.world(), sphere).applied(), applied);
 }
 
-/// A stud standing on a plate, half a unit above the plate's mesh, by a step that does not
-/// say how far it reaches. A rough look at the result finds the stud before the grid is
-/// fitted, so the mesh is voxelized once, on a grid that holds it.
+/// A stud standing on a plate, half a unit above the plate's mesh, added by a step. A rough
+/// look at the result finds the stud before the grid is fitted, so the mesh is voxelized
+/// once, on a grid that holds it.
 #[test]
-fn a_step_growing_the_model_unsaid_voxelizes_it_once() {
+fn a_step_growing_the_model_voxelizes_it_once() {
     let mut app = headless_app();
     let plate = spawn_mesh(&mut app, Cuboid::new(4.0, 1.0, 4.0).into());
     // A cylinder of radius 0.4 from y = 0.4 to 1.0, on the plate's top at 0.5.

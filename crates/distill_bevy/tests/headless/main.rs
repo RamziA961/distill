@@ -193,10 +193,9 @@ fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f3
     Some(field.grid.indices().map(|index| field.at(index)).collect())
 }
 
-/// Grows the shape by `amount`, 0.25 unless set, and says so, so the grid leaves room.
+/// Grows the shape by `amount`, 0.25 unless set.
 const OFFSET: &str = "
     override amount: f32 = 0.25;
-    override reach: f32 = amount;
     fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }
 ";
 

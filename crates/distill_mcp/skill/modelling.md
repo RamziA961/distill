@@ -20,9 +20,8 @@ This guide is the judgement around them.
      distance you choose depends on it.
    - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
      slot or detail you plan against it.
-   - the grid's `room` on each side of the bounds: as far as the result goes past them,
-     and at least as far as the enabled steps say they reach; `grown` is the part past
-     what they say. More room means larger voxels.
+   - the grid's `room` on each side of the bounds: as far as the result goes past them.
+     More room means larger voxels.
    - `coarsened`, if the grid has it: the mesh is voxelized at fewer voxels than set, as
      the exact values its steps need would not fit in memory, so details are coarser.
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,
@@ -142,23 +141,16 @@ and parsing it costs far more than a call.
   finer, say the grid cannot hold it.
 - Smooth unions and differences take a blend width `k` in model units; a few percent of
   the smaller part's size reads as a fillet, much more melts the parts together.
-- A step that moves its input's surface outward, reading `d` there (an offset, a shell
-  grown outward), declares how far with `override reach: f32`, worked out from its
-  parameters: `override reach: f32 = amount;`. The field before it then holds exact
-  values that far out; without it they are rough, and the offset comes out uneven.
-- The grid finds where the result goes before the mesh is voxelized, and leaves room for
-  it, so a step that turns or moves the model, or adds a shape beyond it, needs no reach.
-  `status` shows room past what the steps declare as `grown`, and `cut` where even the
-  most room is not enough. A shape that runs on for ever, such as a ground plane or an
-  endless rod, gets no room and is cut: intersect it with a box to bound it.
-- A step that reads `d` deep inside the surface, such as a shell's inner wall or an offset
-  inward, declares how deep with `override depth: f32`: `override depth: f32 = thickness;`.
-  One that may move the surface either way, as an offset by a signed amount, declares both
-  (`override depth: f32 = -amount;`); a negative one counts as none. The field before it
-  then holds exact values that deep; without it, values there are rough, and a wall comes
-  out uneven. Exact values cost memory: a depth or reach of many voxels can make the mesh
-  voxelized coarser to fit, which `status` shows as the grid's `coarsened`, with the
-  resolution set and the one used. Declare what the step needs, not more.
+- A step declares nothing about how far it moves the surface or reads `d`: both are
+  measured. Before the mesh is voxelized, a rough look at the result finds where it goes,
+  so the grid leaves room for a step that turns or moves the model or adds a shape beyond
+  it, and how far from its input's surface each step reads, so the field before it holds
+  exact values that far, as a shell's inner wall or an offset needs. `status` shows `cut`
+  where even the most room is not enough. A shape that runs on for ever, such as a ground
+  plane or an endless rod, gets no room and is cut: intersect it with a box to bound it.
+- Exact values cost memory: a step that reads many voxels from its input's surface, such
+  as a thick shell or a large offset, can make the mesh voxelized coarser to fit, which
+  `status` shows as the grid's `coarsened`, with the resolution set and the one used.
 
 ## When something looks wrong
 
@@ -175,15 +167,12 @@ and parsing it costs far more than a call.
 - **The result vanished or is everything**: a sign is flipped, usually an `op_difference`
   with its arguments swapped or a plane whose normal points the wrong way.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
-- **Uneven wall or offset**: a distortion runs before it; move the step earlier. Or the
-  step does not declare how far it reads: give a shell `override depth: f32 = thickness;`
-  and an offset both `override reach: f32 = amount;` and `override depth: f32 = -amount;`.
+- **Uneven wall or offset**: a distortion runs before it; move the step earlier.
 - **Cut off flat at a side**: the model left the grid; move or grow it less.
 - **A step is `leaked` in the status**: its surface lies further from its input's surface
   than the field holds exact values, in detail finer than the field's cells, such as a
   thin cut or rod far from the model. There it can sit off by a voxel or more or break
-  up, and measurements of it are approximate. Make the detail thicker, or declare how far
-  the step reads with `depth` or `reach`.
+  up, and measurements of it are approximate. Make the detail thicker.
 - To find which step is to blame, `preview` the steps one by one or switch one off, or
   `measure` with `step` to compare what each one leaves.
 

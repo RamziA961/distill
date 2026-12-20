@@ -9,10 +9,8 @@
 // Turning and mirroring keep a true distance. Twisting and bending stretch the field, more
 // as their rate and the model's size grow, so steps after them that rely on true
 // distances, such as `shell`, come out uneven; put those first. Read past the grid's
-// edge, the input field holds the edge's value. A step that turns or moves the model
-// should say how far it can carry the surface outward with `override reach`; a turn about
-// the model's middle reaches about half its longest side. Without it the grid grows only
-// once a run finds the result at its edge, and runs again.
+// edge, the input field holds the edge's value. The grid leaves room for a model turned
+// or moved past its mesh's bounds, as a rough look at the result finds it.
 
 /// The point a shape is evaluated at to show turned by `angle` radians about `axis`, a unit
 /// vector through the origin, right-handed: counterclockwise looking down the axis.

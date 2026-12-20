@@ -1,6 +1,6 @@
-//! Keeps each pipeline's [`GridRoom`] in step with how far its steps say they reach, where
-//! a rough look finds their result reaches, and how far it did once run, and voxelizes the
-//! mesh again when the room changes.
+//! Keeps each pipeline's [`GridRoom`] in step with where a rough look finds its steps'
+//! result reaches and how far it did once run, and voxelizes the mesh again when the room
+//! changes. The look also measures how far each step reads, for [`StepReads`].
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 
@@ -149,8 +149,8 @@ type Sizing<'a> = (
     Option<&'a Coarsened>,
 );
 
-/// Sets each room from how far the steps that run say they reach, asks for a rough look at
-/// their result whenever they change, and voxelizes the mesh again once the room changes.
+/// Fits each room to the mesh, asks for a rough look at the steps' result whenever they
+/// change, and voxelizes the mesh again once the room changes.
 #[allow(clippy::too_many_arguments)]
 fn size_rooms(
     mut commands: Commands,

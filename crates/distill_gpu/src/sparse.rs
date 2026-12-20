@@ -227,15 +227,15 @@ impl Band {
         outside: distill_core::sparse::BAND_VOXELS,
     };
 
-    /// The band a step's input holds for the step, whose output holds `self`, and whose
-    /// surface can lie `depth` voxels inside its input's and `reach` outside it: the step
-    /// reads its input where its output's band is, and there the input is within the
-    /// output's band, either way, and the depth or reach further.
-    pub fn read_by(self, depth: f32, reach: f32) -> Self {
+    /// The band a step's input holds for the step, whose output holds `self`, and which
+    /// reads its input up to `inside` voxels further inside its surface and `outside`
+    /// further outside: the step reads its input where its output's band is, and there the
+    /// input is within the output's band, either way, and that much further.
+    pub fn read_by(self, inside: f32, outside: f32) -> Self {
         let either = self.inside.max(self.outside);
         Self {
-            inside: either + depth.max(0.0),
-            outside: either + reach.max(0.0),
+            inside: either + inside.max(0.0),
+            outside: either + outside.max(0.0),
         }
     }
 
