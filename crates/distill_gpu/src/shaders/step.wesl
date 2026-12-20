@@ -118,6 +118,17 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
+// Leaves every cell of the output without a brick, in place of `choose`: a step run at
+// its corners alone, over a field of corners alone, as a rough look at its result needs.
+@compute @workgroup_size(4, 4, 4)
+fn no_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
+    let n = cells_of(grid.resolution);
+    if (any(cell >= n)) {
+        return;
+    }
+    output_table[cell_index_of(cell, n)] = EMPTY;
+}
+
 // Starts a round of bricks for cells `leaks` marked: the round's bricks come after those
 // given so far, and its leaks are counted afresh.
 @compute @workgroup_size(1)

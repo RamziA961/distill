@@ -9,10 +9,17 @@ something specific here, and change it when its meaning does.
   the CPU, for measuring.
 - **Grid**: the box of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the
   mesh and the room its steps need. Everything outside it is unknown.
-- **Reach**: how far a step can move the surface outward, in model units, which a script
-  states with `override reach: f32`. The grid leaves the steps' reach, added up, as room on
-  every side, less what its margin already holds, and more on sides a result comes close
-  to.
+- **Reach**: how far a step can move its input's surface outward, in model units, which a
+  script states with `override reach: f32`. Its input holds exact values that far outside
+  its surface, and the grid leaves at least the steps' reach, added up, as room on every
+  side, less what its margin already holds.
+- **Room**: what the grid leaves around the mesh for the result: as far as a rough look
+  finds the result goes, before the mesh is voxelized, then as far as each run finds its
+  solid goes. A side a run finds the result reaching, which the look missed, gets all the
+  room a side may have, once; reached again, it is cut.
+- **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
+  may take, the steps run there at corners, and where the result reaches read back from
+  them, to fit the grid before voxelizing the mesh.
 - **Depth**: how far inside its surface a step reads `d`, in model units, which a script
   states with `override depth: f32`, as a shell does its wall's thickness.
 - **Band**: how far from its surface a field holds its values in bricks, exact, inside and

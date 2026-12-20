@@ -4,6 +4,7 @@
 //! CI has no GPU, so these run only locally.
 
 mod bands;
+mod extent;
 mod faces;
 mod readback;
 mod scripts;

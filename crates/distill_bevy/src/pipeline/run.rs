@@ -138,6 +138,9 @@ enum StepKey {
     },
 }
 
+/// A step's script and its values.
+pub(super) type StepScript = (Arc<Script>, Vec<(String, f64)>);
+
 /// What an entity's pipeline should compute now.
 pub(super) struct Wanted {
     /// Why the pipeline itself cannot run, if it cannot.
@@ -155,6 +158,17 @@ impl Wanted {
             key.hash(&mut hasher);
         }
         hasher.finish()
+    }
+
+    /// The script and values of each step that runs, in order.
+    pub(super) fn scripts(&self) -> Vec<StepScript> {
+        self.steps
+            .iter()
+            .filter_map(|(_, plan)| match plan {
+                StepPlan::Pass(_) => None,
+                StepPlan::Run { script, values } => Some((script.clone(), values.clone())),
+            })
+            .collect()
     }
 
     /// How far the steps that run say they reach, together, in model units: each reads

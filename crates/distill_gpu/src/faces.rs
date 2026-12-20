@@ -6,6 +6,7 @@ use glam::UVec3;
 
 use crate::{
     ReadbackError, SparseSdf,
+    field_pass::FieldPass,
     readback::WordProbe,
     shaders::{self, ShaderError},
 };
@@ -16,7 +17,7 @@ const FACE_WORKGROUP_SIZE: u32 = 8;
 const SOLID_WORKGROUP_SIZE: u32 = 4;
 /// `Found` in `faces.wesl`: six face keys, six keys a voxel past them, then three lowest
 /// and three highest indices.
-const FOUND_BYTES: u64 = 18 * size_of::<u32>() as u64;
+const FOUND_WORDS: usize = 18;
 
 /// The lowest value of a field on each face of its grid, in the order -x, +x, -y, +y, -z,
 /// +z. A value under zero means the solid reaches that face, and is cut off there.
@@ -65,55 +66,18 @@ impl FaceReport {
 
 /// Finds the lowest value of a sparse field on each face of its grid, the lowest it heads
 /// for a voxel past each, and the box of its voxels inside.
-pub struct FaceCheck {
-    faces: wgpu::ComputePipeline,
-    solid: wgpu::ComputePipeline,
-    read_layout: wgpu::BindGroupLayout,
-    layout: wgpu::BindGroupLayout,
-}
+pub struct FaceCheck(FieldPass);
 
 impl FaceCheck {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
-        let module = shaders::compile(shaders::FACES)?;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("distill faces"),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-        });
-        let read_layout = SparseSdf::read_layout(device);
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill faces"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("distill faces"),
-            bind_group_layouts: &[Some(&read_layout), Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |entry_point| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&pipeline_layout),
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        Ok(Self {
-            faces: pipeline("faces"),
-            solid: pipeline("solid"),
-            read_layout,
-            layout,
-        })
+        FieldPass::new(
+            device,
+            shaders::FACES,
+            "distill faces",
+            &["faces", "solid"],
+            FOUND_WORDS,
+        )
+        .map(Self)
     }
 
     /// Records passes that find the lowest value of `field` on each face of its grid, and
@@ -125,47 +89,15 @@ impl FaceCheck {
         encoder: &mut wgpu::CommandEncoder,
         field: &SparseSdf,
     ) -> FaceProbe {
-        let grid = field.grid();
-        let lowest = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill faces"),
-            size: FOUND_BYTES,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill faces readback"),
-            size: FOUND_BYTES,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill faces"),
-            layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: lowest.as_entire_binding(),
-            }],
-        });
-
-        // Cleared to zero: no value yet, see `faces.wesl`.
-        encoder.clear_buffer(&lowest, 0, None);
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("distill faces"),
-                timestamp_writes: None,
-            });
-            pass.set_bind_group(0, &field.read_group(device, &self.read_layout), &[]);
-            pass.set_bind_group(1, &bind_group, &[]);
-            pass.set_pipeline(&self.faces);
-            let side = grid.resolution.max_element().div_ceil(FACE_WORKGROUP_SIZE);
-            pass.dispatch_workgroups(side, side, 6);
-            pass.set_pipeline(&self.solid);
-            let groups = grid.resolution.map(|n| n.div_ceil(SOLID_WORKGROUP_SIZE));
-            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
-        }
-        encoder.copy_buffer_to_buffer(&lowest, 0, &readback, 0, FOUND_BYTES);
+        let n = field.grid().resolution;
+        let side = n.max_element().div_ceil(FACE_WORKGROUP_SIZE);
+        let workgroups = [
+            UVec3::new(side, side, 6),
+            n.map(|n| n.div_ceil(SOLID_WORKGROUP_SIZE)),
+        ];
+        let readback = self.0.readback(device, 1);
+        self.0
+            .record(device, encoder, field, &workgroups, &readback, 0);
         FaceProbe(WordProbe::new(readback))
     }
 }
@@ -204,7 +136,7 @@ fn report(words: &[u32]) -> FaceReport {
 
 /// The float whose `order_key` in `faces.wesl` is `key`. A face with no voxels, whose key
 /// is all ones, gives infinity.
-fn from_key(key: u32) -> f32 {
+pub(crate) fn from_key(key: u32) -> f32 {
     if key == u32::MAX {
         return f32::INFINITY;
     }

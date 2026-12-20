@@ -20,9 +20,9 @@ This guide is the judgement around them.
      distance you choose depends on it.
    - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
      slot or detail you plan against it.
-   - the grid's `room` on each side of the bounds: as far as the enabled steps say they
-     reach, plus `grown`, room added where a result came close to the grid's edge. More
-     room means larger voxels.
+   - the grid's `room` on each side of the bounds: as far as the result goes past them,
+     and at least as far as the enabled steps say they reach; `grown` is the part past
+     what they say. More room means larger voxels.
    - `coarsened`, if the grid has it: the mesh is voxelized at fewer voxels than set, as
      the exact values its steps need would not fit in memory, so details are coarser.
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,
@@ -142,13 +142,15 @@ and parsing it costs far more than a call.
   finer, say the grid cannot hold it.
 - Smooth unions and differences take a blend width `k` in model units; a few percent of
   the smaller part's size reads as a fillet, much more melts the parts together.
-- A step that moves the surface outward (an offset, a shell grown outward, a shape added
-  beyond the model) or turns or moves the model declares how far with
-  `override reach: f32`, worked out from its parameters: `override reach: f32 = amount;`.
-  The grid then leaves that room. Without it, the grid grows only after a run finds the
-  result at its edge, and runs again; `status` shows that as `grown`, and as `cut` where
-  even the most room is not enough. A shape that runs on for ever, such as a ground plane
-  or an endless rod, gets no room and is cut: intersect it with a box to bound it.
+- A step that moves its input's surface outward, reading `d` there (an offset, a shell
+  grown outward), declares how far with `override reach: f32`, worked out from its
+  parameters: `override reach: f32 = amount;`. The field before it then holds exact
+  values that far out; without it they are rough, and the offset comes out uneven.
+- The grid finds where the result goes before the mesh is voxelized, and leaves room for
+  it, so a step that turns or moves the model, or adds a shape beyond it, needs no reach.
+  `status` shows room past what the steps declare as `grown`, and `cut` where even the
+  most room is not enough. A shape that runs on for ever, such as a ground plane or an
+  endless rod, gets no room and is cut: intersect it with a box to bound it.
 - A step that reads `d` deep inside the surface, such as a shell's inner wall or an offset
   inward, declares how deep with `override depth: f32`: `override depth: f32 = thickness;`.
   One that may move the surface either way, as an offset by a signed amount, declares both

@@ -4,7 +4,9 @@
 //! The wgpu version must match Bevy's, so that Bevy's device, queue and textures can be
 //! passed straight in.
 
+mod extent;
 mod faces;
+mod field_pass;
 mod readback;
 mod script;
 pub mod shaders;
@@ -13,6 +15,7 @@ mod steepness;
 mod timer;
 mod voxelize;
 
+pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{

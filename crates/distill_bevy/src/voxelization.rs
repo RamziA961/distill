@@ -7,9 +7,10 @@ use distill_gpu::SparseSdf;
 mod gpu_voxelize;
 mod room;
 
+pub(crate) use gpu_voxelize::GpuVoxelizer;
 pub use gpu_voxelize::{MeshBand, VoxelizedSdf};
-pub(crate) use room::free_reach;
 pub use room::{GridRoom, Sides};
+pub(crate) use room::{free_reach, rough_grid};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,
 /// into a [`VoxelizedSdf`] that [`crate::ScriptPlugin`] turns into the entity's
@@ -86,6 +87,12 @@ impl BrickLimit<'_> {
     pub(crate) fn device(&self) -> Option<&RenderDevice> {
         self.device.as_deref()
     }
+}
+
+/// Whether a field for `grid` fits the GPU's buffers (see [`SparseSdf::fits`]): any grid
+/// does without a GPU.
+pub(crate) fn fits_gpu(device: Option<&RenderDevice>, grid: &distill_core::SdfGrid) -> bool {
+    device.is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
 }
 
 /// Bytes a brick takes: its voxels, as half floats.

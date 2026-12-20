@@ -3,12 +3,13 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides,
+    GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides, VoxelizedSdf,
 };
+use distill_core::SdfGrid;
 
 use super::{
     OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_offset, piped_sphere,
-    read_back, spawn_mesh, update_until,
+    read_back, spawn_mesh, spawn_sphere, update_until,
 };
 
 fn room(world: &World, entity: Entity) -> &GridRoom {
@@ -21,6 +22,23 @@ fn settle(app: &mut App, entity: Entity, what: &str) {
             .get::<PipelineStatus>(entity)
             .is_some_and(PipelineStatus::is_settled)
     });
+}
+
+/// Settles `entity`'s pipeline as [`settle`] does, giving each grid its mesh was voxelized
+/// on, in turn.
+fn settle_counting_grids(app: &mut App, entity: Entity, what: &str) -> Vec<SdfGrid> {
+    let mut grids: Vec<SdfGrid> = Vec::new();
+    update_until(app, what, |world| {
+        if let Some(voxelized) = world.get::<VoxelizedSdf>(entity)
+            && grids.last() != Some(&voxelized.grid)
+        {
+            grids.push(voxelized.grid);
+        }
+        world
+            .get::<PipelineStatus>(entity)
+            .is_some_and(PipelineStatus::is_settled)
+    });
+    grids
 }
 
 /// Each face's lowest value in `values`, a field on `entity`'s grid, in the order -x, +x,
@@ -351,4 +369,94 @@ fn a_part_just_past_the_grid_is_reported() {
         [false, true, false, false, false, false]
     );
     assert_eq!(room(app.world(), sphere).applied(), applied);
+}
+
+/// A stud standing on a plate, half a unit above the plate's mesh, by a step that does not
+/// say how far it reaches. A rough look at the result finds the stud before the grid is
+/// fitted, so the mesh is voxelized once, on a grid that holds it.
+#[test]
+fn a_step_growing_the_model_unsaid_voxelizes_it_once() {
+    let mut app = headless_app();
+    let plate = spawn_mesh(&mut app, Cuboid::new(4.0, 1.0, 4.0).into());
+    // A cylinder of radius 0.4 from y = 0.4 to 1.0, on the plate's top at 0.5.
+    let stud = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let w = vec2<f32>(length(p.xz) - 0.4, abs(p.y - 0.7) - 0.3);
+             return min(d, min(max(w.x, w.y), 0.0) + length(max(w, vec2<f32>(0.0))));
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(stud)]);
+    app.world_mut()
+        .entity_mut(plate)
+        .insert(SdfPipeline::new(pipeline));
+    let grids = settle_counting_grids(&mut app, plate, "the plate and stud to settle");
+    assert_eq!(grids.len(), 1, "voxelized on {grids:?}");
+    let world = app.world();
+    let room = room(world, plate);
+    assert_eq!(room.cut(), [false; 6]);
+    let grid = world.get::<SdfData>(plate).unwrap().grid;
+    assert!(
+        grid.bounds().max.y > 1.0 + grid.voxel_size,
+        "{:?}",
+        grid.bounds()
+    );
+    // Room only above, where the stud is.
+    let applied = room.applied().unwrap();
+    assert!(applied.high.y >= 0.5, "{applied:?}");
+    assert_eq!(
+        applied.high.x + applied.low.x + applied.low.y,
+        0.0,
+        "{applied:?}"
+    );
+    let minimums = face_minimums(world, plate, &read_back(world, plate));
+    assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
+}
+
+/// A ground plane is found to run out of the largest grid before the mesh is voxelized:
+/// the mesh is voxelized once, on a grid fitted to it, and those sides are cut.
+#[test]
+fn a_ground_plane_is_cut_without_growing_the_grid() {
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, p.y + 0.5); }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    app.world_mut()
+        .entity_mut(sphere)
+        .insert(SdfPipeline::new(pipeline));
+    let grids = settle_counting_grids(&mut app, sphere, "the pipeline to settle");
+    assert_eq!(grids.len(), 1, "voxelized on {grids:?}");
+    let room = room(app.world(), sphere);
+    assert_eq!(room.cut(), [true, true, true, false, true, true]);
+    assert_eq!(room.applied(), Some(Sides::ZERO));
+}
+
+/// An edit that moves the model past the grid is run on the old grid while a rough look
+/// at it is on its way. That run's check of the faces is of a grid the look replaces, so
+/// it grows nothing: the mesh is voxelized once more, on the grid the look asks for.
+#[test]
+fn an_edit_moving_the_model_voxelizes_it_once_more() {
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = "import distill::script::sample_sdf;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                     return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
+                 }"
+    .into();
+    let grids = settle_counting_grids(&mut app, sphere, "the moved sphere to settle");
+    assert_eq!(grids.len(), 2, "voxelized on {grids:?}");
+    assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
+    assert!(room(app.world(), sphere).applied().unwrap().high.x >= 1.0);
 }
