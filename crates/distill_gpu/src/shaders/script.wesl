@@ -90,37 +90,34 @@ var<uniform> band: Band;
 @group(3) @binding(2)
 var<uniform> input_band: Band;
 
-// How far a value read outside the input's bricks may lie from the field's own, in model
-// units: how far interpolating it from its cell's corners can be off on the grid the step
-// runs on, by which it is nudged to see whether the result depends on it.
+// How far each value read outside the input's bricks is nudged, up and down, to see
+// whether the result depends on it, in model units: as far as interpolating it from its
+// cell's corners can be off on the grid the step runs on.
 @group(3) @binding(3)
-var<uniform> read_error: f32;
+var<uniform> read_nudge: f32;
 
-// What the script has read of its input at the point it runs at, by `read_input`: how
-// many values it read outside the input's bricks, the first `NOTED_READS` of them as read,
-// how many it read the first time it ran there, and the furthest inside and outside the
-// input's surface of those its result depends on (see `mark_read`), in model units.
-var<private> read_count: u32;
-var<private> read_values: array<f32, NOTED_READS>;
-var<private> read_first: u32;
-var<private> read_inside: f32;
-var<private> read_outside: f32;
-// How values read are nudged (see `nudge_one` and `nudge_all`): not at all, all of them,
-// or only the one `read_target` counts; up or down.
-var<private> read_nudge: u32;
-var<private> read_target: u32;
-var<private> read_up: bool;
-// Whether every value read counts as outside the input's bricks, as in a rough look,
-// whose input has none.
-var<private> read_all: bool;
+// What the script has read of its input at the point it runs at, through `note_read`:
+// how many values it read outside the input's bricks, the first `NOTED_READS` of them as
+// read, and the furthest inside and outside the input's surface of those its result
+// depends on, in model units (see `depends_on_read`).
+var<private> unheld_reads: u32;
+var<private> noted_reads: array<f32, NOTED_READS>;
+var<private> furthest_inside: f32;
+var<private> furthest_outside: f32;
+// How far values read are nudged, 0 while they are noted rather than nudged, and which of
+// them: its index among those read outside the input's bricks, or `ALL_READS`.
+var<private> nudge_amount: f32;
+var<private> nudged_read: u32;
+// Whether values read from the input's bricks count too, as in a rough look, whose input
+// has none.
+var<private> count_held_reads: bool;
 
 // Values read at a point that are each nudged on their own to see whether the result
 // depends on them; past these, only all of them together are.
 const NOTED_READS: u32 = 16u;
 
-const NUDGE_NONE: u32 = 0u;
-const NUDGE_ONE: u32 = 1u;
-const NUDGE_ALL: u32 = 2u;
+// Stands for every value read, in `nudge`.
+const ALL_READS: u32 = 0xffffffffu;
 
 // Cells within which of its surface a rough look's corner counts what it read: those
 // about the surface, a corner from it, and no further.
@@ -147,29 +144,20 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
 
     var held = true;
-    var each = false;
-    let c000 = field_held_at(vec3<u32>(i0.x, i0.y, i0.z), &each);
-    held = held && each;
-    let c100 = field_held_at(vec3<u32>(i1.x, i0.y, i0.z), &each);
-    held = held && each;
-    let c010 = field_held_at(vec3<u32>(i0.x, i1.y, i0.z), &each);
-    held = held && each;
-    let c110 = field_held_at(vec3<u32>(i1.x, i1.y, i0.z), &each);
-    held = held && each;
-    let c001 = field_held_at(vec3<u32>(i0.x, i0.y, i1.z), &each);
-    held = held && each;
-    let c101 = field_held_at(vec3<u32>(i1.x, i0.y, i1.z), &each);
-    held = held && each;
-    let c011 = field_held_at(vec3<u32>(i0.x, i1.y, i1.z), &each);
-    held = held && each;
-    let c111 = field_held_at(vec3<u32>(i1.x, i1.y, i1.z), &each);
-    held = held && each;
+    let c000 = field_held_at(vec3<u32>(i0.x, i0.y, i0.z), &held);
+    let c100 = field_held_at(vec3<u32>(i1.x, i0.y, i0.z), &held);
+    let c010 = field_held_at(vec3<u32>(i0.x, i1.y, i0.z), &held);
+    let c110 = field_held_at(vec3<u32>(i1.x, i1.y, i0.z), &held);
+    let c001 = field_held_at(vec3<u32>(i0.x, i0.y, i1.z), &held);
+    let c101 = field_held_at(vec3<u32>(i1.x, i0.y, i1.z), &held);
+    let c011 = field_held_at(vec3<u32>(i0.x, i1.y, i1.z), &held);
+    let c111 = field_held_at(vec3<u32>(i1.x, i1.y, i1.z), &held);
 
     let x00 = mix(c000, c100, f.x);
     let x10 = mix(c010, c110, f.x);
     let x01 = mix(c001, c101, f.x);
     let x11 = mix(c011, c111, f.x);
-    return read_input(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size, held);
+    return note_read(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size, held);
 }
 
 /// The input field averaged over `p` and six points `radius` model units away along the
@@ -191,115 +179,99 @@ fn input(id: vec3<u32>) -> f32 {
     return field_at(id) * grid.voxel_size;
 }
 
-// The input field at voxel `id`'s centre, in model units, read as the script reads it, for
-// `d`: see `read`.
-fn input_read(id: vec3<u32>) -> f32 {
-    var held = false;
+// The input field at voxel `id`'s centre, in model units, as the script reads it for `d`:
+// through `note_read`.
+fn input_as_read(id: vec3<u32>) -> f32 {
+    var held = true;
     let value = field_held_at(id, &held) * grid.voxel_size;
-    return read_input(value, held);
+    return note_read(value, held);
 }
 
 // `value`, read from the input, `held` in a brick or else its cell's corners interpolated.
-// One that is not held is counted, noted the first time the script runs at a point, and
-// nudged as `nudge_one` or `nudge_all` says; in a run nothing is asked, and it is passed
-// through.
-fn read_input(value: f32, held: bool) -> f32 {
-    if (held && !read_all) {
+// One not held, or any in a rough look, is counted and noted, or nudged as `nudge` asked.
+fn note_read(value: f32, held: bool) -> f32 {
+    if (held && !count_held_reads) {
         return value;
     }
-    let index = read_count;
-    read_count += 1u;
-    let error = select(-1.0, 1.0, read_up) * read_error;
-    switch read_nudge {
-        case NUDGE_ONE: {
-            return value + select(0.0, error, index == read_target);
-        }
-        case NUDGE_ALL: {
-            return value + error;
-        }
-        default: {
-            if (index < NOTED_READS) {
-                read_values[index] = value;
-            }
-            return value;
-        }
+    let index = unheld_reads;
+    unheld_reads += 1u;
+    if (nudge_amount != 0.0) {
+        let nudged = nudged_read == ALL_READS || nudged_read == index;
+        return value + select(0.0, nudge_amount, nudged);
     }
+    if (index < NOTED_READS) {
+        noted_reads[index] = value;
+    }
+    return value;
 }
 
-// Starts noting what the script reads at a point; with `all`, every value read counts as
-// outside the input's bricks.
-fn begin_reads(all: bool) {
-    read_count = 0u;
-    read_first = 0u;
-    read_inside = 0.0;
-    read_outside = 0.0;
-    read_nudge = NUDGE_NONE;
-    read_all = all;
+// Starts noting what the script reads at a point; with `count_held`, values read from the
+// input's bricks count too.
+fn begin_reads(count_held: bool) {
+    unheld_reads = 0u;
+    furthest_inside = 0.0;
+    furthest_outside = 0.0;
+    nudge_amount = 0.0;
+    count_held_reads = count_held;
 }
 
-// How many values outside the input's bricks the script read the first time it ran at
-// the point, kept from here on; each is then nudged on its own (see `nudge_one`).
-fn reads_noted() -> u32 {
-    read_first = read_count;
-    return min(read_first, NOTED_READS);
+// How many of the values read outside the input's bricks were noted, each to be nudged on
+// its own.
+fn noted_read_count() -> u32 {
+    return min(unheld_reads, NOTED_READS);
 }
 
-// Nudges the `index`th value read outside the input's bricks, and no other, by
-// `read_error`, up or down, from the next time the script runs.
-fn nudge_one(index: u32, up: bool) {
-    read_nudge = NUDGE_ONE;
-    read_target = index;
-    read_up = up;
-    read_count = 0u;
-}
-
-// Nudges every value read outside the input's bricks together, up or down: for a result
-// that moves only when several move, as one comparing their sum does.
-fn nudge_all(up: bool) {
-    read_nudge = NUDGE_ALL;
-    read_up = up;
-    read_count = 0u;
+// Nudges the `index`th value read outside the input's bricks, and no other, or all of them
+// for `ALL_READS`, by `read_nudge`, up or down, from the next time the script runs.
+fn nudge(index: u32, up: bool) {
+    nudge_amount = select(-read_nudge, read_nudge, up);
+    nudged_read = index;
+    unheld_reads = 0u;
 }
 
 // Whether `nudged`, the script's result with values it read nudged, differs from `value`,
 // its result as read, by more than a quarter of a voxel.
-fn moved(value: f32, nudged: f32) -> bool {
+fn result_moved(value: f32, nudged: f32) -> bool {
     return abs(nudged - value) > 0.25 * grid.voxel_size || is_number(nudged) != is_number(value);
 }
 
-// Counts the `index`th value read outside the input's bricks among those the result
-// depends on.
-fn mark_read(index: u32) {
-    let value = read_values[index];
-    read_inside = max(read_inside, -value);
-    read_outside = max(read_outside, value);
+// Counts the `index`th noted value among those the result depends on.
+fn depends_on_read(index: u32) {
+    let value = noted_reads[index];
+    furthest_inside = max(furthest_inside, -value);
+    furthest_outside = max(furthest_outside, value);
 }
 
-// Counts every value read outside the input's bricks that was noted among those the
-// result depends on.
-fn mark_all_reads() {
-    for (var index = 0u; index < min(read_first, NOTED_READS); index++) {
-        mark_read(index);
+// Counts the first `count` noted values among those the result depends on.
+fn depends_on_reads(count: u32) {
+    for (var index = 0u; index < count; index++) {
+        depends_on_read(index);
     }
 }
 
 // Whether `value`, the script's result at a voxel of a brick, read values outside the
 // input's bricks there and lies within the output's band, where it must be exact: then
 // whether those values matter is checked by nudging them.
-fn reads_to_check(value: f32) -> bool {
+fn reads_need_checking(value: f32) -> bool {
     let voxels = value / grid.voxel_size;
-    return read_count > 0u && voxels >= -band.inside && voxels <= band.outside;
+    return unheld_reads > 0u && voxels >= -band.inside && voxels <= band.outside;
 }
 
-// Notes how far from the input's surface the values the result depends on lay, of those
+// Leaves in the output's counter how far `inside` and `outside` its input's surface the
+// step read where it mattered, in model units, if further than any point reported.
+fn report_reads(inside: f32, outside: f32) {
+    atomicMax(&output_counter.read_inside, bitcast<u32>(max(inside, 0.0)));
+    atomicMax(&output_counter.read_outside, bitcast<u32>(max(outside, 0.0)));
+}
+
+// Reports how far from the input's surface the values the result depends on lay, of those
 // read outside the input's bricks at a voxel within the output's band: the input must hold
 // values in bricks that far out, which the run reads back and runs again for.
-fn note_run_reads() {
-    atomicMax(&output_counter.read_inside, bitcast<u32>(max(read_inside, 0.0)));
-    atomicMax(&output_counter.read_outside, bitcast<u32>(max(read_outside, 0.0)));
+fn report_run_reads() {
+    report_reads(furthest_inside, furthest_outside);
 }
 
-// Notes what a rough look read at a corner, where its result is `value`: if the corner
+// Reports what a rough look read at a corner, where its result is `value`: if the corner
 // lies within `LOOK_WINDOW_CELLS` of the result's surface, how far inside and outside the
 // input's surface the values its result depends on lay, less how far the result is from
 // its own surface. The step reads its input that much further from the input's surface
@@ -307,15 +279,12 @@ fn note_run_reads() {
 // as an offset or a shell does, from the corners on the side where both grow together, and
 // more for a step that makes the field steeper or shallower; the run's check finds any it
 // misses.
-fn note_look_reads(value: f32) {
+fn report_look_reads(value: f32) {
     let window = LOOK_WINDOW_CELLS * f32(BRICK) * grid.voxel_size;
     if (!is_number(value) || abs(value) > window) {
         return;
     }
-    let inside = max(read_inside - abs(value), 0.0);
-    let outside = max(read_outside - abs(value), 0.0);
-    atomicMax(&output_counter.read_inside, bitcast<u32>(inside));
-    atomicMax(&output_counter.read_outside, bitcast<u32>(outside));
+    report_reads(furthest_inside - abs(value), furthest_outside - abs(value));
 }
 
 // Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that

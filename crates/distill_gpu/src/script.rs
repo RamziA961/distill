@@ -52,31 +52,33 @@ fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
 }
 
-// Runs `sdf` at `p`, voxel `id`'s centre, where it gave `value`, with each value it read
-// outside its input's bricks nudged in turn, then all together, and marks those that move
-// it: see `script.wesl`. Whether any did.
-fn distill_mark_reads(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
-    let noted = distill::script::reads_noted();
+// Whether `sdf` at `p`, voxel `id`'s centre, where it gave `value`, moves with the
+// `index`th value it read outside its input's bricks nudged up or down, or all of them for
+// `ALL_READS`.
+fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32) -> bool {
+    distill::script::nudge(index, true);
+    if (distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)))) {
+        return true;
+    }
+    distill::script::nudge(index, false);
+    return distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
+}
+
+// Finds which values `sdf` read outside its input's bricks at `p`, voxel `id`'s centre,
+// where it gave `value`, its result depends on: each noted value nudged on its own, then,
+// should none matter alone, all together. Whether any did.
+fn distill_find_reads_that_matter(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
+    let noted = distill::script::noted_read_count();
     var any = false;
     for (var index = 0u; index < noted; index++) {
-        distill::script::nudge_one(index, true);
-        var moved = distill::script::moved(value, sdf(p, distill::script::input_read(id)));
-        distill::script::nudge_one(index, false);
-        moved = moved || distill::script::moved(value, sdf(p, distill::script::input_read(id)));
-        if (moved) {
-            distill::script::mark_read(index);
+        if (distill_moves_when_nudged(p, id, value, index)) {
+            distill::script::depends_on_read(index);
             any = true;
         }
     }
-    if (!any) {
-        distill::script::nudge_all(true);
-        var moved = distill::script::moved(value, sdf(p, distill::script::input_read(id)));
-        distill::script::nudge_all(false);
-        moved = moved || distill::script::moved(value, sdf(p, distill::script::input_read(id)));
-        if (moved) {
-            distill::script::mark_all_reads();
-            any = true;
-        }
+    if (!any && distill_moves_when_nudged(p, id, value, distill::script::ALL_READS)) {
+        distill::script::depends_on_reads(noted);
+        any = true;
     }
     return any;
 }
@@ -95,9 +97,10 @@ fn distill_script_bricks(
         let id = distill::script::brick_voxel(slot, texel);
         let p = distill::script::voxel_center(id);
         distill::script::begin_reads(false);
-        let value = sdf(p, distill::script::input_read(id));
-        if (distill::script::reads_to_check(value) && distill_mark_reads(p, id, value)) {
-            distill::script::note_run_reads();
+        let value = sdf(p, distill::script::input_as_read(id));
+        if (distill::script::reads_need_checking(value)
+            && distill_find_reads_that_matter(p, id, value)) {
+            distill::script::report_run_reads();
         }
         distill::script::write_brick(slot, texel, value, distill::script::input(id));
     }
@@ -111,9 +114,9 @@ fn distill_script_look(@builtin(global_invocation_id) corner: vec3<u32>) {
     let id = distill::script::corner_voxel(corner);
     let p = distill::script::voxel_center(id);
     distill::script::begin_reads(true);
-    let value = sdf(p, distill::script::input_read(id));
-    if (distill_mark_reads(p, id, value)) {
-        distill::script::note_look_reads(value);
+    let value = sdf(p, distill::script::input_as_read(id));
+    if (distill_find_reads_that_matter(p, id, value)) {
+        distill::script::report_look_reads(value);
     }
     distill::script::write_corner(corner, value, distill::script::input(id));
 }
@@ -693,8 +696,14 @@ impl StepRunner {
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, input_band, output, band, read_error(grid));
+        let ScriptGroups { read, write, marks } = self.script_groups(
+            device,
+            input,
+            input_band,
+            output,
+            band,
+            interpolation_error(grid),
+        );
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = bind(
             device,
@@ -771,8 +780,8 @@ impl StepRunner {
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
     /// How far from its input's surface it reads where that matters is left in the
     /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
-    /// it reads matters where nudging it by `error` moves the result, which should be
-    /// [`read_error`] on the grid the step will run on, as it does there.
+    /// it reads matters where nudging it by `nudge` moves the result, which should be the
+    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges.
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
@@ -780,12 +789,12 @@ impl StepRunner {
         step: &LookStep,
         input: &SparseSdf,
         output: &SparseSdf,
-        error: f32,
+        nudge: f32,
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE, error);
+            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE, nudge);
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
             encoder,
@@ -800,7 +809,7 @@ impl StepRunner {
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
     /// read, `output` to write, and the output's marks with both bands and how far to nudge
-    /// values read outside the input's bricks, `error`, in model units.
+    /// values read outside the input's bricks, `nudge`, in model units.
     fn script_groups(
         &self,
         device: &wgpu::Device,
@@ -808,7 +817,7 @@ impl StepRunner {
         input_band: Band,
         output: &SparseSdf,
         band: Band,
-        error: f32,
+        nudge: f32,
     ) -> ScriptGroups {
         let uniform = |label, contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -820,9 +829,9 @@ impl StepRunner {
         let band = uniform("distill step band", bytemuck::bytes_of(&band));
         let input_band = uniform("distill step input band", bytemuck::bytes_of(&input_band));
         // Padded to the 16 bytes a uniform buffer may need to be.
-        let error = uniform(
-            "distill step read error",
-            bytemuck::bytes_of(&[error, 0.0, 0.0, 0.0]),
+        let nudge = uniform(
+            "distill step read nudge",
+            bytemuck::bytes_of(&[nudge, 0.0, 0.0, 0.0]),
         );
         ScriptGroups {
             read: input.read_group(device, &self.read_layout),
@@ -846,7 +855,7 @@ impl StepRunner {
                     (0, output.marks().as_entire_binding()),
                     (1, band.as_entire_binding()),
                     (2, input_band.as_entire_binding()),
-                    (3, error.as_entire_binding()),
+                    (3, nudge.as_entire_binding()),
                 ],
             ),
         }
@@ -857,7 +866,7 @@ impl StepRunner {
 /// own, for a field that changes no faster than a distance, in model units: the distance
 /// to its nearest corner, at most half a cell's diagonal. A run nudges each value its step
 /// reads outside its input's bricks by this much to see whether the result depends on it.
-pub fn read_error(grid: &distill_core::SdfGrid) -> f32 {
+pub fn interpolation_error(grid: &distill_core::SdfGrid) -> f32 {
     0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
 }
 

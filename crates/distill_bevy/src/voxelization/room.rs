@@ -383,12 +383,12 @@ pub(crate) fn free_reach(mesh: &Aabb, resolution: u32) -> f32 {
 /// How far a value interpolated from its cell's corners can be off on the grid a mesh with
 /// bounds `mesh` is voxelized on at about `resolution`, with no room: what a rough look
 /// nudges each value a step reads by to see whether its result depends on it, as a run
-/// there does (see [`distill_gpu::read_error`]). Room only makes the voxels coarser, and a
-/// run checks against its own grid. `None` for a mesh with no size.
-pub(crate) fn expected_read_error(mesh: &Aabb, resolution: u32) -> Option<f32> {
+/// there does (see [`distill_gpu::interpolation_error`]). Room only makes the voxels
+/// coarser, and a run checks against its own grid. `None` for a mesh with no size.
+pub(crate) fn expected_interpolation_error(mesh: &Aabb, resolution: u32) -> Option<f32> {
     SdfGrid::fit(mesh, resolution, EDGE_MARGIN)
         .ok()
-        .map(|grid| distill_gpu::read_error(&grid))
+        .map(|grid| distill_gpu::interpolation_error(&grid))
 }
 
 /// How far `solid` reaches past `mesh` on face `face`, in [`Sides::face`] order: negative

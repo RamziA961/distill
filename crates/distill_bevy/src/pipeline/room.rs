@@ -14,7 +14,7 @@ use crate::{
     BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
     VoxelizationSystems, VoxelizedSdf,
     render_jobs::JobsDone,
-    voxelization::{expected_read_error, fits_gpu, free_reach, rough_grid},
+    voxelization::{expected_interpolation_error, fits_gpu, free_reach, rough_grid},
 };
 
 pub(super) struct RoomPlugin;
@@ -108,7 +108,7 @@ pub(super) fn read_rough_looks(
                 let mesh = bvh.0.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
                 room.rough(&extent, &mesh, free);
-                reads.looked(steps, &found);
+                reads.take_look(steps, &found);
             }
             Err(error) => {
                 warn!(
@@ -178,15 +178,16 @@ fn size_rooms(
             let scripts = wanted.scripts();
             let mesh = bvh.0.bounds();
             let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
-            let error = expected_read_error(&mesh, Coarsened::resolution(coarsened, *resolution));
-            match grid.zip(error).filter(|_| !scripts.is_empty()) {
-                Some((grid, error)) => {
+            let nudge =
+                expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
+            match grid.zip(nudge).filter(|_| !scripts.is_empty()) {
+                Some((grid, nudge)) => {
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,
                         grid,
                         scripts: scripts.into(),
-                        error,
+                        nudge,
                     });
                 }
                 None => {

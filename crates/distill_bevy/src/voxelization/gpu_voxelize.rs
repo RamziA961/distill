@@ -96,14 +96,6 @@ pub struct MeshBand {
 }
 
 impl MeshBand {
-    /// The band holding both `self` and `other`.
-    pub(crate) fn max(self, other: Self) -> Self {
-        Self {
-            inside: self.inside.max(other.inside),
-            outside: self.outside.max(other.outside),
-        }
-    }
-
     /// How many cells deeper than the surface's its band is on `grid`, inside and outside
     /// together.
     pub(crate) fn deep_cells(self, grid: &SdfGrid) -> f32 {

@@ -16,8 +16,9 @@
 //! more than the brick budget is voxelized coarser. Each field holds its values in bricks
 //! as far from its surface as the step after it is measured to read, as its entity's
 //! `StepReads` keep it, the voxelized mesh too, through its [`MeshBand`]; so a step reads
-//! exact values in one run, or, should it read further than measured, the next. After each run, a check of the result's faces says whether the result reaches the
-//! grid's edge.
+//! exact values in one run, or, should it read further than measured, the next. After
+//! each run, a check of the result's faces says whether the result reaches the grid's
+//! edge.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -34,7 +35,7 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Band, BrickTally, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
+    Band, BrickTally, FaceCheck, FaceProbe, Reads, Script, ScriptError, SparseSdf, SteepnessCheck,
     SteepnessProbe, StepCounts,
 };
 
@@ -970,7 +971,7 @@ fn queue_runs(
 /// result back: the result holds only the surface's band, and each field as far as the
 /// step after it reads, which is where its output's band is and as far again as it reads
 /// past that. A step that does not read its input asks nothing of it.
-fn bands(steps: &[(StepKey, StepPlan)], reads: &[MeshBand]) -> (Vec<MeshBand>, MeshBand) {
+fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
     let mut bands = vec![MeshBand::default(); steps.len()];
     let mut read = MeshBand::default();
     let mut past = reads.iter().rev();
@@ -995,7 +996,7 @@ fn bands(steps: &[(StepKey, StepPlan)], reads: &[MeshBand]) -> (Vec<MeshBand>, M
 
 /// How far each step of `wanted` that runs reads past its output's band, as `reads` knows
 /// it for these steps; nothing for an entity without them.
-fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<MeshBand> {
+fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<Reads> {
     reads.map_or_else(Vec::new, |mut reads| {
         reads.set_steps(wanted.fingerprint(), wanted.running());
         reads.reads()
@@ -1227,10 +1228,10 @@ fn read_counts(
             |Counting {
                  generation,
                  capacity,
-                 counts: count,
+                 counts,
                  steps,
              }| {
-                let Some(counted) = count.poll(device) else {
+                let Some(counted) = counts.poll(device) else {
                     return true;
                 };
                 match counted {
@@ -1266,7 +1267,7 @@ fn read_counts(
             if let (Some(reads), Some(keys)) = (step_reads.as_mut(), &status.requested) {
                 let steps = fingerprint(keys);
                 for (running, (&(step, band), count)) in counted.iter().zip(counts).enumerate() {
-                    if reads.ran(steps, running, count.reads, band, &voxelized.grid) {
+                    if reads.take_run(steps, running, count.reads, band, &voxelized.grid) {
                         debug!(
                             "Step {step} of entity {entity:?} read {:?} past its input; \
                              running it again with its input holding that.",
@@ -1449,6 +1450,10 @@ mod tests {
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
     const SHAPE: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.0; }";
 
+    fn reads(inside: f32, outside: f32) -> Reads {
+        Reads { inside, outside }
+    }
+
     fn band(inside: f32, outside: f32) -> MeshBand {
         MeshBand { inside, outside }
     }
@@ -1459,20 +1464,23 @@ mod tests {
     #[test]
     fn each_field_holds_as_far_as_the_step_after_reads() {
         let none = MeshBand::default();
-        let (fields, mesh) = bands(&[run(SHAPE, &[]), run(SHELL, &[])], &[none, band(1.0, 0.0)]);
+        let (fields, mesh) = bands(
+            &[run(SHAPE, &[]), run(SHELL, &[])],
+            &[Reads::default(), reads(1.0, 0.0)],
+        );
         assert_eq!(fields, [band(1.0, 0.0), none]);
         assert_eq!(mesh, none);
 
         let off = (StepKey::Pass, StepPlan::Pass(None));
         let (fields, mesh) = bands(
             &[run(OFFSET, &[]), off, run(SHELL, &[])],
-            &[band(0.0, 0.5), band(1.0, 0.0)],
+            &[reads(0.0, 0.5), reads(1.0, 0.0)],
         );
         assert_eq!(fields, [band(1.0, 0.0), none, none]);
         assert_eq!(mesh, band(1.0, 1.5));
 
         // On a grid, past the surface's band.
-        let (_, mesh) = bands(&[run(SHELL, &[])], &[band(2.0, 0.0)]);
+        let (_, mesh) = bands(&[run(SHELL, &[])], &[reads(2.0, 0.0)]);
         assert_eq!(
             mesh.on(&grid()),
             Band {

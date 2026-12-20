@@ -116,6 +116,16 @@ pub struct Reads {
     pub outside: f32,
 }
 
+impl Reads {
+    /// As far as either `self` or `other` reads, each way.
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            inside: self.inside.max(other.inside),
+            outside: self.outside.max(other.outside),
+        }
+    }
+}
+
 /// The counts of a run's steps, on their way back from the GPU.
 #[derive(Clone)]
 pub struct StepCounts(Arc<WordProbe>);

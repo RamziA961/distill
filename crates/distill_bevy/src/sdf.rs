@@ -140,7 +140,7 @@ impl GpuSteps {
     }
 
     /// Records running `script` with `values` from `input` into `output` at their cells'
-    /// corners alone, nudging what it reads by `error`: see [`StepRunner::run_corners`]. A
+    /// corners alone, nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A
     /// script the GPU refuses passes its input through, and its error is returned.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_corners(
@@ -151,14 +151,13 @@ impl GpuSteps {
         values: &[(String, f64)],
         input: &SparseSdf,
         output: &SparseSdf,
-        error: f32,
+        nudge: f32,
     ) -> Result<(), ScriptError> {
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let device = device.wgpu_device();
-        let built = LookStep::new(device, &self.runner, script, &values);
+        let built = LookStep::new(device, &self.runner, script, &borrowed(values));
         let step = built.as_ref().unwrap_or(&self.identity_look);
         self.runner
-            .run_corners(device, encoder, step, input, output, error);
+            .run_corners(device, encoder, step, input, output, nudge);
         built.map(|_| ())
     }
 
@@ -169,9 +168,18 @@ impl GpuSteps {
         script: &Script,
         values: &[(String, f64)],
     ) -> Result<ScriptStep, ScriptError> {
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        ScriptStep::new(device.wgpu_device(), &self.runner, script, &values)
+        ScriptStep::new(
+            device.wgpu_device(),
+            &self.runner,
+            script,
+            &borrowed(values),
+        )
     }
+}
+
+/// `values` as steps are built with them.
+fn borrowed(values: &[(String, f64)]) -> Vec<(&str, f64)> {
+    values.iter().map(|(n, v)| (n.as_str(), *v)).collect()
 }
 
 impl std::fmt::Debug for GpuSteps {

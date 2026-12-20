@@ -8,8 +8,6 @@ use bevy::prelude::*;
 use distill_core::SdfGrid;
 use distill_gpu::{Band, Reads};
 
-use crate::MeshBand;
-
 /// How far each of an entity's steps that run reads its input past its output's band, in
 /// model units, in the order they run.
 #[derive(Component, Debug, Default)]
@@ -17,11 +15,11 @@ pub(crate) struct StepReads {
     /// What the steps compute, as [`super::run::Wanted::fingerprint`] gives it.
     steps: Option<u64>,
     /// What a rough look at these steps found, once it is in.
-    looked: Option<Vec<MeshBand>>,
+    from_look: Option<Vec<Reads>>,
     /// Until then, what the steps before read, if as many ran.
-    carried: Vec<MeshBand>,
+    from_before: Vec<Reads>,
     /// What runs of these steps found they read past what they were given.
-    raised: Vec<MeshBand>,
+    from_runs: Vec<Reads>,
 }
 
 impl StepReads {
@@ -33,47 +31,40 @@ impl StepReads {
             return;
         }
         let before = self.reads();
-        self.carried = if before.len() == running {
+        self.from_before = if before.len() == running {
             before
         } else {
-            vec![MeshBand::default(); running]
+            vec![Reads::default(); running]
         };
-        self.looked = None;
-        self.raised = vec![MeshBand::default(); running];
+        self.from_look = None;
+        self.from_runs = vec![Reads::default(); running];
         self.steps = Some(steps);
     }
 
     /// How far each step that runs reads past its output's band.
-    pub(crate) fn reads(&self) -> Vec<MeshBand> {
-        let base = self.looked.as_ref().unwrap_or(&self.carried);
-        base.iter()
-            .zip(&self.raised)
-            .map(|(base, raised)| base.max(*raised))
+    pub(crate) fn reads(&self) -> Vec<Reads> {
+        let estimate = self.from_look.as_ref().unwrap_or(&self.from_before);
+        estimate
+            .iter()
+            .zip(&self.from_runs)
+            .map(|(estimate, found)| estimate.max(*found))
             .collect()
     }
 
     /// Takes what a rough look at `steps` found each step that runs reads, in model units,
     /// if they are still the steps.
-    pub(crate) fn looked(&mut self, steps: u64, found: &[Reads]) {
-        if self.steps != Some(steps) || found.len() != self.raised.len() {
+    pub(crate) fn take_look(&mut self, steps: u64, found: &[Reads]) {
+        if self.steps != Some(steps) || found.len() != self.from_runs.len() {
             return;
         }
-        self.looked = Some(
-            found
-                .iter()
-                .map(|reads| MeshBand {
-                    inside: reads.inside,
-                    outside: reads.outside,
-                })
-                .collect(),
-        );
+        self.from_look = Some(found.to_vec());
     }
 
     /// Takes what a run of `steps` found its `step`th step that runs read past its input,
     /// on `grid`, where its output held `band`: as far from its input's surface as its
     /// input should hold values, in model units, or none. Returns whether the step now
     /// reads further, if they are still the steps.
-    pub(crate) fn ran(
+    pub(crate) fn take_run(
         &mut self,
         steps: u64,
         step: usize,
@@ -85,7 +76,7 @@ impl StepReads {
             return false;
         }
         let before = self.reads();
-        let Some(raised) = self.raised.get_mut(step) else {
+        let Some(from_run) = self.from_runs.get_mut(step) else {
             return false;
         };
         // The input should hold a voxel past the furthest value read. A step's input holds
@@ -99,7 +90,7 @@ impl StepReads {
                 0.0
             }
         };
-        *raised = raised.max(MeshBand {
+        *from_run = from_run.max(Reads {
             inside: past(found.inside),
             outside: past(found.outside),
         });
@@ -110,10 +101,6 @@ impl StepReads {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn band(inside: f32, outside: f32) -> MeshBand {
-        MeshBand { inside, outside }
-    }
 
     fn reads(inside: f32, outside: f32) -> Reads {
         Reads { inside, outside }
@@ -129,19 +116,19 @@ mod tests {
     fn new_steps_read_as_far_as_those_before_until_a_look_says() {
         let mut steps = StepReads::default();
         steps.set_steps(1, 2);
-        assert_eq!(steps.reads(), vec![MeshBand::default(); 2]);
-        steps.looked(1, &[reads(1.0, 0.0), reads(0.0, 2.0)]);
-        assert_eq!(steps.reads(), vec![band(1.0, 0.0), band(0.0, 2.0)]);
+        assert_eq!(steps.reads(), vec![Reads::default(); 2]);
+        steps.take_look(1, &[reads(1.0, 0.0), reads(0.0, 2.0)]);
+        assert_eq!(steps.reads(), vec![reads(1.0, 0.0), reads(0.0, 2.0)]);
         // A value dragged: as far as before, till its look is in, which may say less.
         steps.set_steps(2, 2);
-        assert_eq!(steps.reads(), vec![band(1.0, 0.0), band(0.0, 2.0)]);
-        steps.looked(2, &[reads(0.5, 0.0), reads(0.0, 2.0)]);
-        assert_eq!(steps.reads(), vec![band(0.5, 0.0), band(0.0, 2.0)]);
+        assert_eq!(steps.reads(), vec![reads(1.0, 0.0), reads(0.0, 2.0)]);
+        steps.take_look(2, &[reads(0.5, 0.0), reads(0.0, 2.0)]);
+        assert_eq!(steps.reads(), vec![reads(0.5, 0.0), reads(0.0, 2.0)]);
         // Another number of steps starts from nothing; a look at steps gone is ignored.
         steps.set_steps(3, 1);
-        assert_eq!(steps.reads(), vec![MeshBand::default()]);
-        steps.looked(2, &[reads(4.0, 4.0), reads(4.0, 4.0)]);
-        assert_eq!(steps.reads(), vec![MeshBand::default()]);
+        assert_eq!(steps.reads(), vec![Reads::default()]);
+        steps.take_look(2, &[reads(4.0, 4.0), reads(4.0, 4.0)]);
+        assert_eq!(steps.reads(), vec![Reads::default()]);
     }
 
     /// A run that read 4 inside its input, past an output band of 3 voxels, needs its
@@ -150,18 +137,18 @@ mod tests {
     fn a_run_raises_what_a_step_reads_and_only_ever_raises_it() {
         let mut steps = StepReads::default();
         steps.set_steps(1, 1);
-        steps.looked(1, &[reads(1.0, 0.0)]);
+        steps.take_look(1, &[reads(1.0, 0.0)]);
         let output = Band::SURFACE;
-        assert!(steps.ran(1, 0, reads(4.0, 0.0), output, &GRID));
+        assert!(steps.take_run(1, 0, reads(4.0, 0.0), output, &GRID));
         let raised = 4.0 + GRID.voxel_size - 3.0 * GRID.voxel_size;
-        assert_eq!(steps.reads(), vec![band(raised, 0.0)]);
+        assert_eq!(steps.reads(), vec![reads(raised, 0.0)]);
         // Less, or nothing, leaves it.
-        assert!(!steps.ran(1, 0, reads(2.0, 0.0), output, &GRID));
-        assert!(!steps.ran(1, 0, Reads::default(), output, &GRID));
+        assert!(!steps.take_run(1, 0, reads(2.0, 0.0), output, &GRID));
+        assert!(!steps.take_run(1, 0, Reads::default(), output, &GRID));
         // A later look does not lower it for the same steps.
-        steps.looked(1, &[reads(0.0, 0.0)]);
-        assert_eq!(steps.reads(), vec![band(raised, 0.0)]);
+        steps.take_look(1, &[reads(0.0, 0.0)]);
+        assert_eq!(steps.reads(), vec![reads(raised, 0.0)]);
         // A run of steps gone counts for nothing.
-        assert!(!steps.ran(2, 0, reads(9.0, 9.0), output, &GRID));
+        assert!(!steps.take_run(2, 0, reads(9.0, 9.0), output, &GRID));
     }
 }

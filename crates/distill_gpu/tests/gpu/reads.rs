@@ -5,7 +5,7 @@
 use distill_core::{Aabb, BRICK, Bvh, SdfGrid};
 use distill_gpu::{
     Band, BrickTally, LookStep, Reads, Script, ScriptStep, SparseSdf, StepRunner, Voxelizer,
-    read_error,
+    interpolation_error,
 };
 use glam::{Quat, Vec3};
 
@@ -94,7 +94,7 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
         &step,
         &input,
         &output,
-        read_error(&fine),
+        interpolation_error(&fine),
     );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();

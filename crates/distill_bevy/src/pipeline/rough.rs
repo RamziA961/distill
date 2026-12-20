@@ -39,8 +39,8 @@ pub(super) struct RoughLook {
     /// The script and values of each step that runs, in order.
     pub(super) scripts: Arc<[StepScript]>,
     /// How far to nudge each value a step reads to see whether its result depends on it:
-    /// see [`crate::voxelization::expected_read_error`].
-    pub(super) error: f32,
+    /// see [`crate::voxelization::expected_interpolation_error`].
+    pub(super) nudge: f32,
 }
 
 /// The render world's check of where a field of corners reaches.
@@ -170,7 +170,7 @@ impl RenderJob for Look {
                 values,
                 &field,
                 &output,
-                job.look.error,
+                job.look.nudge,
             );
             tally.record(commands, &output);
             // The encoder keeps what it uses until the GPU is done with it.
