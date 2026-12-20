@@ -55,9 +55,12 @@ fn read_face_checks(
             continue;
         };
         let grid = *grid;
-        // A check of a grid since replaced says nothing of the room the new one needs;
-        // the new grid's run is checked in turn.
-        if voxelized.is_none_or(|voxelized| voxelized.grid != grid) {
+        // A check of a grid since replaced, or about to be as the room it was fitted to is
+        // no longer the room asked for, says nothing of the room the new one needs; the new
+        // grid's run is checked in turn.
+        if voxelized.is_none_or(|voxelized| {
+            voxelized.grid != grid || Some(voxelized.room) != room.applied()
+        }) {
             room.drop_probe();
             continue;
         }
@@ -81,11 +84,12 @@ fn read_face_checks(
 fn read_rough_looks(
     mut commands: Commands,
     done: Res<JobsDone<Look>>,
-    mut rooms: Query<(&mut GridRoom, &BvhData)>,
+    resolution: Res<VoxelResolution>,
+    mut rooms: Query<(&mut GridRoom, &BvhData, Option<&Coarsened>)>,
 ) {
     for (entity, Looked { steps, found }) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut room, bvh)) = rooms.get_mut(entity) else {
+        let Ok((mut room, bvh, coarsened)) = rooms.get_mut(entity) else {
             continue;
         };
         // Steps changed since: their own look is on its way.
@@ -96,7 +100,9 @@ fn read_rough_looks(
         match found {
             Ok(extent) => {
                 debug!(?extent, "A rough look at entity {entity:?}'s result is in.");
-                room.rough(&extent, &bvh.0.bounds());
+                let mesh = bvh.0.bounds();
+                let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
+                room.rough(&extent, &mesh, free);
             }
             Err(error) => {
                 warn!(

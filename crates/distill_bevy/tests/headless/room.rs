@@ -433,3 +433,30 @@ fn a_ground_plane_is_cut_without_growing_the_grid() {
     assert_eq!(room.cut(), [true, true, true, false, true, true]);
     assert_eq!(room.applied(), Some(Sides::ZERO));
 }
+
+/// An edit that moves the model past the grid is run on the old grid while a rough look
+/// at it is on its way. That run's check of the faces is of a grid the look replaces, so
+/// it grows nothing: the mesh is voxelized once more, on the grid the look asks for.
+#[test]
+fn an_edit_moving_the_model_voxelizes_it_once_more() {
+    let mut app = headless_app();
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    app.world_mut()
+        .resource_mut::<Assets<ScriptSource>>()
+        .get_mut(&script)
+        .unwrap()
+        .text = "import distill::script::sample_sdf;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                     return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
+                 }"
+    .into();
+    let grids = settle_counting_grids(&mut app, sphere, "the moved sphere to settle");
+    assert_eq!(grids.len(), 2, "voxelized on {grids:?}");
+    assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
+    assert!(room(app.world(), sphere).applied().unwrap().high.x >= 1.0);
+}

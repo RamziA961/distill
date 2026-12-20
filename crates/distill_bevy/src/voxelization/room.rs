@@ -263,7 +263,9 @@ impl GridRoom {
     }
 
     /// Sets each side's grown room from `extent`, a rough look at the result over the grid
-    /// [`rough_grid`] gave for the mesh's bounds `mesh`.
+    /// [`rough_grid`] gave for the mesh's bounds `mesh`, and the room from it, less `free`
+    /// as for [`Self::set_stated`]: at once, so a check of the faces of a run on the grid
+    /// it replaces is seen to be of another room, and dropped.
     ///
     /// A side whose face the solid does not reach gets as much room as the solid reaches
     /// past the mesh, beyond what the steps say they reach, as the look places it: flat
@@ -273,10 +275,11 @@ impl GridRoom {
     /// face the solid reaches, with all the room a side may have, is unbounded: it gets
     /// none and is cut. The checks of the faces after each run then go on from there, as
     /// for the same steps.
-    pub(crate) fn rough(&mut self, extent: &CornerExtent, mesh: &Aabb) {
+    pub(crate) fn rough(&mut self, extent: &CornerExtent, mesh: &Aabb, free: f32) {
         self.looking = false;
         self.steps_changed = false;
-        let most = MAX_ROOM * (mesh.max - mesh.min).max_element();
+        let longest = (mesh.max - mesh.min).max_element();
+        let most = MAX_ROOM * longest;
         for face in 0..6 {
             self.before_growing[face] = None;
             self.cut[face] = extent.touches(face);
@@ -287,6 +290,7 @@ impl GridRoom {
             };
             *self.grown.face_mut(face) = (past - self.stated).clamp(0.0, most);
         }
+        self.set_stated(self.stated, longest, free);
     }
 
     /// Keeps `probe`, checking the faces of a result on `grid`, until it is back.
@@ -701,11 +705,13 @@ mod tests {
         room.rough(
             &rough_look([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], Some(solid)),
             &MESH,
+            0.0,
         );
         assert!(room.is_settled());
         assert_eq!(faces(room.grown()), [0.0, 0.0, 0.0, 1.5, 0.0, 0.0]);
         assert_eq!(room.cut(), [true, false, false, false, false, false]);
-        assert!(room.set_stated(0.0, 16.0, 0.0));
+        // Applied as the look lands: nothing left for the stated reach to change.
+        assert!(!room.set_stated(0.0, 16.0, 0.0));
         assert_eq!(
             faces(room.applied().unwrap()),
             [0.0, 0.0, 0.0, 2.0, 0.0, 0.0]
@@ -716,7 +722,7 @@ mod tests {
         room.set_steps(1);
         room.look();
         room.set_stated(1.0, 16.0, 0.0);
-        room.rough(&rough_look([5.0; 6], Some(above)), &MESH);
+        room.rough(&rough_look([5.0; 6], Some(above)), &MESH, 0.0);
         assert_eq!(faces(room.grown()), [0.0, 0.0, 0.0, 0.5, 0.0, 0.0]);
         room.set_stated(1.0, 16.0, 0.0);
         assert_eq!(
@@ -733,7 +739,7 @@ mod tests {
         room.set_steps(1);
         room.look();
         let plane = [-1.0, -1.0, -1.0, 5.0, -1.0, -1.0];
-        room.rough(&rough_look(plane, Some(MESH)), &MESH);
+        room.rough(&rough_look(plane, Some(MESH)), &MESH, 0.0);
         room.set_stated(0.0, 16.0, 0.0);
         room.probed(
             report([-0.5, -0.5, -0.5, 5.0, -0.5, -0.5], Some(MESH)),
@@ -758,13 +764,13 @@ mod tests {
         let mut room = GridRoom::default();
         room.set_steps(1);
         room.look();
-        room.rough(&rough_look([-1.0; 6], Some(MESH)), &MESH);
+        room.rough(&rough_look([-1.0; 6], Some(MESH)), &MESH, 0.0);
         assert_eq!(room.cut(), [true; 6]);
         assert!(room.set_steps(2));
         room.mesh_alone();
         assert_eq!(room.cut(), [false; 6]);
         assert_eq!(room.grown(), Sides::ZERO);
-        assert!(room.set_stated(0.0, 16.0, 0.0));
+        room.set_stated(0.0, 16.0, 0.0);
         assert_eq!(room.applied(), Some(Sides::ZERO));
         // The same steps again are not new.
         assert!(!room.set_steps(2));
