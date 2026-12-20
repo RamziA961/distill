@@ -74,16 +74,15 @@ pub(super) struct Look;
 pub(super) struct Job {
     bvh: Bvh,
     look: RoughLook,
-    /// Once recorded: the result on its way back, and the fields it is read from, kept
-    /// until the GPU is done with them.
-    sent: Option<(ExtentProbe, Vec<SparseSdf>)>,
+    /// Once recorded, the result on its way back.
+    sent: Option<ExtentProbe>,
 }
 
-/// How a rough look ended: for the steps it was asked for, where the result reaches on
-/// the grid it looked over, or why it could not be found.
+/// How a rough look ended: for the steps it was asked for, where the result reaches, or
+/// why it could not be found.
 pub(super) struct Looked {
     pub(super) steps: u64,
-    pub(super) found: Result<(CornerExtent, SdfGrid), String>,
+    pub(super) found: Result<CornerExtent, String>,
 }
 
 impl RenderJob for Look {
@@ -125,11 +124,8 @@ impl RenderJob for Look {
             })
         };
         let wgpu_device = device.wgpu_device();
-        if let Some((probe, _)) = &job.sent {
-            return match probe.poll(wgpu_device)? {
-                Ok(extent) => done(Ok((extent, job.look.grid))),
-                Err(error) => done(Err(error.to_string())),
-            };
+        if let Some(probe) = &job.sent {
+            return done(probe.poll(wgpu_device)?.map_err(|error| error.to_string()));
         }
         let (Some(voxelizer), Some(steps), Some(check)) = (voxelizer, steps, check) else {
             return done(Err(
@@ -137,27 +133,23 @@ impl RenderJob for Look {
             ));
         };
         let grid = &job.look.grid;
-        let encoder_ref = encoder.get();
-        let mut fields =
-            vec![
-                voxelizer
-                    .0
-                    .voxelize_corners(wgpu_device, encoder_ref, &job.bvh, grid),
-            ];
+        let commands = encoder.get();
+        let mut field = voxelizer
+            .0
+            .voxelize_corners(wgpu_device, commands, &job.bvh, grid);
         for (script, values) in job.look.scripts.iter() {
             let output = SparseSdf::new(wgpu_device, grid, 0).expect("one brick fits any GPU");
-            let input = fields.last().expect("the mesh's field comes first");
             // One the GPU refuses passes its input through, as in a run; the run reports it.
             _ = steps
                 .0
-                .run_corners(device, encoder_ref, script, values, input, &output);
-            fields.push(output);
+                .run_corners(device, commands, script, values, &field, &output);
+            // The encoder keeps what it uses until the GPU is done with it.
+            field = output;
         }
-        let result = fields.last().expect("the mesh's field comes first");
-        let probe = check.0.record(wgpu_device, encoder_ref, result);
+        let probe = check.0.record(wgpu_device, commands, &field);
         let start = probe.clone();
         encoder.after_submit(move || start.start());
-        job.sent = Some((probe, fields));
+        job.sent = Some(probe);
         None
     }
 }

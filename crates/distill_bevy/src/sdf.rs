@@ -116,9 +116,8 @@ impl GpuSteps {
         band: Band,
         tally: Option<&mut BrickTally>,
     ) -> Result<(), ScriptError> {
+        let built = self.build(device, script, values);
         let device = device.wgpu_device();
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        let built = ScriptStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity);
         self.runner
             .run(device, encoder, step, input, input_band, output, band);
@@ -140,13 +139,23 @@ impl GpuSteps {
         input: &SparseSdf,
         output: &SparseSdf,
     ) -> Result<(), ScriptError> {
+        let built = self.build(device, script, values);
         let device = device.wgpu_device();
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        let built = ScriptStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity);
         self.runner
             .run_corners(device, encoder, step, input, output);
         built.map(|_| ())
+    }
+
+    /// The step running `script` with `values`, or why the GPU refuses it.
+    fn build(
+        &self,
+        device: &RenderDevice,
+        script: &Script,
+        values: &[(String, f64)],
+    ) -> Result<ScriptStep, ScriptError> {
+        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        ScriptStep::new(device.wgpu_device(), &self.runner, script, &values)
     }
 }
 

@@ -262,8 +262,8 @@ impl GridRoom {
         self.before_growing = [None; 6];
     }
 
-    /// Sets each side's grown room from `extent`, a rough look at the result over `grid`,
-    /// which [`rough_grid`] gave for the mesh's bounds `mesh`.
+    /// Sets each side's grown room from `extent`, a rough look at the result over the grid
+    /// [`rough_grid`] gave for the mesh's bounds `mesh`.
     ///
     /// A side whose face the solid does not reach gets as much room as the solid reaches
     /// past the mesh, beyond what the steps say they reach, as the look places it: flat
@@ -273,16 +273,15 @@ impl GridRoom {
     /// face the solid reaches, with all the room a side may have, is unbounded: it gets
     /// none and is cut. The checks of the faces after each run then go on from there, as
     /// for the same steps.
-    pub(crate) fn rough(&mut self, extent: &CornerExtent, grid: &SdfGrid, mesh: &Aabb) {
+    pub(crate) fn rough(&mut self, extent: &CornerExtent, mesh: &Aabb) {
         self.looking = false;
         self.steps_changed = false;
         let most = MAX_ROOM * (mesh.max - mesh.min).max_element();
-        let solid = extent.solid_bounds(grid);
         for face in 0..6 {
             self.before_growing[face] = None;
             self.cut[face] = extent.touches(face);
             self.unbounded[face] = self.cut[face].then_some(extent.lowest[face]);
-            let past = match solid {
+            let past = match extent.solid {
                 Some(solid) if !self.cut[face] => beyond(face, &solid, mesh),
                 _ => 0.0,
             };
@@ -683,14 +682,10 @@ mod tests {
         assert!(!room.set_stated(40.0, 16.0, 0.0));
     }
 
-    /// What a rough look over [`GRID`] finds of a result whose lowest corner value on each
-    /// face is `lowest` and which fills `solid`, in model units.
+    /// What a rough look finds of a result whose lowest corner value on each face is
+    /// `lowest` and which fills `solid`.
     fn rough_look(lowest: [f32; 6], solid: Option<Aabb>) -> CornerExtent {
-        let voxels = |p: Vec3| (p - GRID.min) / GRID.voxel_size - 0.5;
-        CornerExtent {
-            lowest,
-            solid: solid.map(|solid| (voxels(solid.min), voxels(solid.max))),
-        }
+        CornerExtent { lowest, solid }
     }
 
     #[test]
@@ -705,7 +700,6 @@ mod tests {
         let solid = Aabb::new(Vec3::new(-40.0, 0.0, 0.0), Vec3::new(16.0, 17.5, 16.0));
         room.rough(
             &rough_look([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], Some(solid)),
-            &GRID,
             &MESH,
         );
         assert!(room.is_settled());
@@ -722,7 +716,7 @@ mod tests {
         room.set_steps(1);
         room.look();
         room.set_stated(1.0, 16.0, 0.0);
-        room.rough(&rough_look([5.0; 6], Some(above)), &GRID, &MESH);
+        room.rough(&rough_look([5.0; 6], Some(above)), &MESH);
         assert_eq!(faces(room.grown()), [0.0, 0.0, 0.0, 0.5, 0.0, 0.0]);
         room.set_stated(1.0, 16.0, 0.0);
         assert_eq!(
@@ -739,7 +733,7 @@ mod tests {
         room.set_steps(1);
         room.look();
         let plane = [-1.0, -1.0, -1.0, 5.0, -1.0, -1.0];
-        room.rough(&rough_look(plane, Some(MESH)), &GRID, &MESH);
+        room.rough(&rough_look(plane, Some(MESH)), &MESH);
         room.set_stated(0.0, 16.0, 0.0);
         room.probed(
             report([-0.5, -0.5, -0.5, 5.0, -0.5, -0.5], Some(MESH)),
@@ -764,7 +758,7 @@ mod tests {
         let mut room = GridRoom::default();
         room.set_steps(1);
         room.look();
-        room.rough(&rough_look([-1.0; 6], Some(MESH)), &GRID, &MESH);
+        room.rough(&rough_look([-1.0; 6], Some(MESH)), &MESH);
         assert_eq!(room.cut(), [true; 6]);
         assert!(room.set_steps(2));
         room.mesh_alone();

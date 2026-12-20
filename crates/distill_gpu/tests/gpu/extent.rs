@@ -30,15 +30,13 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
 
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut field = voxelizer.voxelize_corners(&device, &mut encoder, &bvh, &grid);
-    let mut steps = Vec::new();
     for source in scripts {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step =
             ScriptStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
         runner.run_corners(&device, &mut encoder, &step, &field, &output);
-        // Kept till the encoder is submitted.
-        steps.push((step, std::mem::replace(&mut field, output)));
+        field = output;
     }
     let probe = check.record(&device, &mut encoder, &field);
     queue.submit([encoder.finish()]);
@@ -62,9 +60,9 @@ const SLACK: f32 = 1e-3;
 /// The mesh alone: its flat faces are found where they are, to within rounding.
 #[test]
 fn a_mesh_seen_at_its_corners_is_boxed() {
-    let (extent, grid) = extent(&[]);
+    let (extent, _) = extent(&[]);
     let cube = cube_bounds(CENTER, HALF);
-    let solid = extent.solid_bounds(&grid).expect("corners inside the cube");
+    let solid = extent.solid.expect("corners inside the cube");
     assert!(within(&solid, &cube, SLACK), "{solid:?} past {cube:?}");
     assert!(within(&cube, &solid, SLACK), "{solid:?} short of {cube:?}");
     assert!((0..6).all(|face| !extent.touches(face)), "{extent:?}");
@@ -81,7 +79,7 @@ fn steps_run_at_corners_move_the_extent() {
     ]);
     // The grown cube's faces reach its box, flat where they do; its edges are rounded.
     let moved = cube_bounds(CENTER + Vec3::Y * 1.5, HALF + 0.4);
-    let solid = extent.solid_bounds(&grid).unwrap();
+    let solid = extent.solid.unwrap();
     // Read through corners by the step that moves it, so within a voxel or so.
     let voxel = grid.voxel_size;
     assert!(within(&solid, &moved, voxel), "{solid:?} past {moved:?}");
@@ -99,7 +97,7 @@ fn a_curved_surface_is_found_nearly_where_it_is() {
     let (extent, grid) =
         extent(&["fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.3; }"]);
     let sphere = Aabb::new(Vec3::splat(-1.3), Vec3::splat(1.3));
-    let solid = extent.solid_bounds(&grid).unwrap();
+    let solid = extent.solid.unwrap();
     let cell = 8.0 * grid.voxel_size;
     assert!(within(&solid, &sphere, SLACK), "{solid:?} past {sphere:?}");
     assert!(

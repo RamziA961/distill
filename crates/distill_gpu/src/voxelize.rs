@@ -545,11 +545,7 @@ impl Voxelizer {
     /// Records the pass leaving every cell without a brick, in place of
     /// [`Self::record_choose`] and the bricks, once every layer of the coarse grid is
     /// recorded: the field is its corners alone. See [`Self::voxelize_corners`].
-    pub fn record_no_bricks(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        voxelization: &Voxelization,
-    ) {
+    fn record_no_bricks(&self, encoder: &mut wgpu::CommandEncoder, voxelization: &Voxelization) {
         let n = sparse::cells(voxelization.field.grid());
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize no bricks"),

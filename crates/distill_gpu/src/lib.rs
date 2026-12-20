@@ -6,6 +6,7 @@
 
 mod extent;
 mod faces;
+mod field_pass;
 mod readback;
 mod script;
 pub mod shaders;

@@ -89,6 +89,12 @@ impl BrickLimit<'_> {
     }
 }
 
+/// Whether a field for `grid` fits the GPU's buffers (see [`SparseSdf::fits`]): any grid
+/// does without a GPU.
+pub(crate) fn fits_gpu(device: Option<&RenderDevice>, grid: &distill_core::SdfGrid) -> bool {
+    device.is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
+}
+
 /// Bytes a brick takes: its voxels, as half floats.
 pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 

@@ -8,13 +8,14 @@
 // steepness, and places a flat surface exactly; a curved one bulging between edges lies a
 // little past the crossings, and detail finer than a cell can lie between corners unseen.
 
+import package::faces::order_key;
 import package::sparse::{cells_of, corner_index_of, corner_voxel_of};
 import package::sparse_field::{field_coarse, grid};
 
 /// What the pass finds, in a buffer cleared to zero, which stands for nothing found yet.
 struct Found {
     /// Each face's lowest corner value, in the order -x, +x, -y, +y, -z, +z, as
-    /// `order_key`, complemented so that the lowest value is the largest.
+    /// `order_key` (in `faces.wesl`), complemented so that the lowest value is the largest.
     lowest: array<atomic<u32>, 6>,
     /// The box's lowest point along each axis, in voxels (a voxel's centre at its index),
     /// as `order_key`, complemented so that the lowest is the largest.
@@ -25,16 +26,6 @@ struct Found {
 
 @group(1) @binding(0)
 var<storage, read_write> found: Found;
-
-/// `value`'s bits, reordered so that unsigned integers sort as the floats do, and none is
-/// zero. Same as `order_key` in `faces.wesl`.
-fn order_key(value: f32) -> u32 {
-    let bits = bitcast<u32>(value);
-    if (bits & 0x80000000u) != 0u {
-        return ~bits;
-    }
-    return bits | 0x80000000u;
-}
 
 // The box of the workgroup's points, kept as `Found` keeps it, so that each workgroup
 // touches the buffer once rather than each corner.

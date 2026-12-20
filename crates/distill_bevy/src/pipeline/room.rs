@@ -3,7 +3,6 @@
 //! mesh again when the room changes.
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_gpu::SparseSdf;
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
@@ -14,7 +13,7 @@ use crate::{
     BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
     VoxelizationSystems, VoxelizedSdf,
     render_jobs::JobsDone,
-    voxelization::{free_reach, rough_grid},
+    voxelization::{fits_gpu, free_reach, rough_grid},
 };
 
 pub(super) struct RoomPlugin;
@@ -95,9 +94,9 @@ fn read_rough_looks(
         }
         commands.entity(entity).remove::<RoughLook>();
         match found {
-            Ok((extent, grid)) => {
+            Ok(extent) => {
                 debug!(?extent, "A rough look at entity {entity:?}'s result is in.");
-                room.rough(&extent, &grid, &bvh.0.bounds());
+                room.rough(&extent, &bvh.0.bounds());
             }
             Err(error) => {
                 warn!(
@@ -164,13 +163,9 @@ fn size_rooms(
         let steps = wanted.fingerprint();
         if room.set_steps(steps) {
             let scripts = wanted.scripts();
-            let fits = |grid: &_| {
-                device
-                    .as_ref()
-                    .is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
-            };
-            match rough_grid(&bvh.0.bounds(), fits) {
-                Some(grid) if !scripts.is_empty() => {
+            let grid = rough_grid(&bvh.0.bounds(), |grid| fits_gpu(device.as_deref(), grid));
+            match grid.filter(|_| !scripts.is_empty()) {
+                Some(grid) => {
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,
@@ -178,12 +173,12 @@ fn size_rooms(
                         scripts: scripts.into(),
                     });
                 }
-                // Nothing to look at but the mesh, or a mesh with no size to look around.
-                _ => {
+                None => {
                     commands.entity(entity).remove::<RoughLook>();
                     if scripts.is_empty() {
                         room.mesh_alone();
                     } else {
+                        // A mesh with no size to look around.
                         room.look_failed();
                     }
                 }

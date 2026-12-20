@@ -747,13 +747,6 @@ impl StepRunner {
         );
         let cells = sparse::cells(grid);
         let corners = cells + 1;
-        let over = |n: glam::UVec3| {
-            (
-                n.x.div_ceil(WORKGROUP_SIZE),
-                n.y.div_ceil(WORKGROUP_SIZE),
-                n.z.div_ceil(WORKGROUP_SIZE),
-            )
-        };
         encoder.clear_buffer(output.counter(), 0, None);
         encoder.clear_buffer(output.marks(), 0, None);
         // Each pass sets only the groups its pipelines read, so a pool written in one pass
@@ -780,17 +773,14 @@ impl StepRunner {
                 &[(0, &read_output), (3, &marks)],
             );
             pass.set_pipeline(&self.leaks);
-            let (x, y, z) = over(cells);
-            pass.dispatch_workgroups(x, y, z);
+            dispatch_over(&mut pass, cells);
         };
 
         let mut pass = begin(encoder, "distill step", &script_groups);
         pass.set_pipeline(&step.corners);
-        let (x, y, z) = over(corners);
-        pass.dispatch_workgroups(x, y, z);
+        dispatch_over(&mut pass, corners);
         pass.set_pipeline(&self.choose);
-        let (x, y, z) = over(cells);
-        pass.dispatch_workgroups(x, y, z);
+        dispatch_over(&mut pass, cells);
         drop(pass);
         bricks(encoder);
         for _ in 0..LEAK_ROUNDS {
@@ -798,8 +788,7 @@ impl StepRunner {
             pass.set_pipeline(&self.begin_round);
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&self.choose_marked);
-            let (x, y, z) = over(cells);
-            pass.dispatch_workgroups(x, y, z);
+            dispatch_over(&mut pass, cells);
             drop(pass);
             bricks(encoder);
         }
@@ -829,7 +818,6 @@ impl StepRunner {
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
         let ScriptGroups { read, write, marks } =
             self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE);
-        let over = |n: glam::UVec3| n.map(|n| n.div_ceil(WORKGROUP_SIZE));
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
             encoder,
@@ -837,11 +825,9 @@ impl StepRunner {
             &[(0, &read), (1, &write), (3, &marks)],
         );
         pass.set_pipeline(&step.corners);
-        let corners = over(sparse::cells(grid) + 1);
-        pass.dispatch_workgroups(corners.x, corners.y, corners.z);
+        dispatch_over(&mut pass, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
-        let cells = over(sparse::cells(grid));
-        pass.dispatch_workgroups(cells.x, cells.y, cells.z);
+        dispatch_over(&mut pass, sparse::cells(grid));
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
@@ -896,6 +882,12 @@ struct ScriptGroups {
     read: wgpu::BindGroup,
     write: wgpu::BindGroup,
     marks: wgpu::BindGroup,
+}
+
+/// Dispatches enough workgroups of [`WORKGROUP_SIZE`]³ to cover `n` points.
+fn dispatch_over(pass: &mut wgpu::ComputePass, n: glam::UVec3) {
+    let groups = n.map(|n| n.div_ceil(WORKGROUP_SIZE));
+    pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }
 
 /// A bind group of `entries`, each at its binding.

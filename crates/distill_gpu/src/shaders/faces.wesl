@@ -27,7 +27,8 @@ struct Found {
 @group(1) @binding(0)
 var<storage, read_write> found: Found;
 
-/// `value`'s bits, reordered so that unsigned integers sort as the floats do.
+/// `value`'s bits, reordered so that unsigned integers sort as the floats do. `extent.wesl`
+/// keeps its box with it too.
 fn order_key(value: f32) -> u32 {
     let bits = bitcast<u32>(value);
     if (bits & 0x80000000u) != 0u {

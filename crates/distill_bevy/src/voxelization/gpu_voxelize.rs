@@ -40,7 +40,7 @@ use crate::{
     sdf::{FieldHandle, FieldId, SparseFields},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationSystems,
-        VoxelizeTargetMarker,
+        VoxelizeTargetMarker, fits_gpu,
     },
 };
 
@@ -536,11 +536,7 @@ fn queue_voxelization(
         let bounds = room.around(&bvh.bounds());
         let mut fitted = SdfGrid::fit(&bounds, resolution, EDGE_MARGIN);
         // Finer than the GPU's buffers hold the field at: as fine as they do.
-        let fits = |grid: &SdfGrid| {
-            device
-                .as_ref()
-                .is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
-        };
+        let fits = |grid: &SdfGrid| fits_gpu(device.as_deref(), grid);
         let mut most = resolution;
         while let Ok(grid) = &fitted
             && !fits(grid)
