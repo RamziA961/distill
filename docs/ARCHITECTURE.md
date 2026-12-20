@@ -222,7 +222,8 @@ replacing it, and how to copy it into the render world and record it. Every job 
 inputs are on the GPU is recorded into one command encoder before the frame draws, and
 what was submitted comes back to the main world through `JobsDone`. A job may record part
 of its work and go on next frame, and can ask for a call once the frame's work is
-submitted or once the GPU has done it. Voxelizing and pipeline runs are its two kinds.
+submitted or once the GPU has done it. Voxelizing, pipeline runs and rough looks are its
+kinds.
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
 `crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
