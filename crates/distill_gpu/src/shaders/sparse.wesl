@@ -79,6 +79,14 @@ struct Counter {
     flags: atomic<u32>,
     first: u32,
     pad: u32,
+    // How far inside and outside its input's surface the step that wrote the field read
+    // where it mattered, in model units, as float bits, which order as unsigned integers
+    // for values of zero and more: see `note_run_reads` and `note_look_reads` in
+    // `script.wesl`.
+    read_inside: atomic<u32>,
+    read_outside: atomic<u32>,
+    pad_2: u32,
+    pad_3: u32,
 }
 
 // The cells of a field a step's surface leaked into, marked 1 to be given bricks, and how
@@ -205,6 +213,14 @@ fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
 // cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
 // grid. Mirrors SparseField::at.
 fn field_at(id: vec3<u32>) -> f32 {
+    var held = false;
+    return field_held_at(id, &held);
+}
+
+// The field at voxel `id`, as `field_at` gives it, saying in `held` whether a brick holds
+// it: if not, it is the coarse grid's corners interpolated.
+fn field_held_at(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
+    *held = true;
     let cell = id / BRICK;
     let local = id % BRICK;
     let back = (local == vec3<u32>(0u)) & (cell > vec3<u32>(0u));
@@ -219,6 +235,7 @@ fn field_at(id: vec3<u32>) -> f32 {
             return value;
         }
     }
+    *held = false;
     return field_far(vec3<f32>(id), cell);
 }
 

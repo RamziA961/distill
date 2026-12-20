@@ -11,7 +11,8 @@ import package::sparse::{
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
 import package::script::{
-    output_brick_cells, output_coarse, output_counter, output_table, pool_capacity,
+    band, input_band, output_brick_cells, output_coarse, output_counter, output_table,
+    pool_capacity,
 };
 
 // The workgroups of the dispatch running the script in the bricks, which reads them from
@@ -33,15 +34,6 @@ var<storage, read> input_counter: Counted;
 // The cells of the output its surface leaked into, cleared as the step starts.
 @group(3) @binding(0)
 var<storage, read_write> marks: Marks;
-
-// How far from its surface the output holds its values in bricks: as far as the step
-// after it reads.
-@group(3) @binding(1)
-var<uniform> band: Band;
-
-// How far from its surface the input holds its values in bricks.
-@group(3) @binding(2)
-var<uniform> input_band: Band;
 
 // Same as distill_core's sparse REACH.
 const REACH: u32 = 1u;

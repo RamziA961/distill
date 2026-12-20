@@ -41,8 +41,15 @@ pub const DEPTH_PARAMETER: &str = "depth";
 const WORKGROUP_SIZE: u32 = 4;
 
 /// Appended to every script: runs its `sdf` at every corner of the grid's cells, then at
-/// every voxel of the bricks `step.wesl` gives out. Appended rather than prepended so
-/// errors in the script keep its own line numbers.
+/// every voxel of the bricks `step.wesl` gives out, or at every corner for a rough look.
+/// Appended rather than prepended so errors in the script keep its own line numbers.
+///
+/// At a voxel of a brick within the output's band, where the script read values outside
+/// its input's bricks, it runs again with each nudged on its own by as much as
+/// interpolating it can be off, up and down, then all together: those that move its result
+/// should have been held, and the step notes how far out they lay. A rough look does the
+/// same with every value it reads, and notes how far from its input's surface the step
+/// read where it matters.
 const HOST_ENTRY: &str = "
 
 @compute @workgroup_size(4, 4, 4)
@@ -53,6 +60,35 @@ fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     let id = distill::script::corner_voxel(corner);
     let d = distill::script::input(id);
     distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
+}
+
+// Runs `sdf` at `p`, voxel `id`'s centre, where it gave `value`, with each value it read
+// outside its input's bricks nudged in turn, then all together, and marks those that move
+// it: see `script.wesl`. Whether any did.
+fn distill_mark_reads(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
+    let noted = distill::script::reads_noted();
+    var any = false;
+    for (var index = 0u; index < noted; index++) {
+        distill::script::nudge_one(index, true);
+        var moved = distill::script::moved(value, sdf(p, distill::script::input_read(id)));
+        distill::script::nudge_one(index, false);
+        moved = moved || distill::script::moved(value, sdf(p, distill::script::input_read(id)));
+        if (moved) {
+            distill::script::mark_read(index);
+            any = true;
+        }
+    }
+    if (!any) {
+        distill::script::nudge_all(true);
+        var moved = distill::script::moved(value, sdf(p, distill::script::input_read(id)));
+        distill::script::nudge_all(false);
+        moved = moved || distill::script::moved(value, sdf(p, distill::script::input_read(id)));
+        if (moved) {
+            distill::script::mark_all_reads();
+            any = true;
+        }
+    }
+    return any;
 }
 
 @compute @workgroup_size(9, 9, 1)
@@ -67,9 +103,29 @@ fn distill_script_bricks(
     for (var z = 0u; z < 9u; z++) {
         let texel = vec3<u32>(local.xy, z);
         let id = distill::script::brick_voxel(slot, texel);
-        let d = distill::script::input(id);
-        distill::script::write_brick(slot, texel, sdf(distill::script::voxel_center(id), d), d);
+        let p = distill::script::voxel_center(id);
+        distill::script::begin_reads(false);
+        let value = sdf(p, distill::script::input_read(id));
+        if (distill::script::reads_to_check(value) && distill_mark_reads(p, id, value)) {
+            distill::script::note_run_reads();
+        }
+        distill::script::write_brick(slot, texel, value, distill::script::input(id));
     }
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn distill_script_look(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!distill::script::is_corner(corner)) {
+        return;
+    }
+    let id = distill::script::corner_voxel(corner);
+    let p = distill::script::voxel_center(id);
+    distill::script::begin_reads(true);
+    let value = sdf(p, distill::script::input_read(id));
+    if (distill_mark_reads(p, id, value)) {
+        distill::script::note_look_reads(value);
+    }
+    distill::script::write_corner(corner, value, distill::script::input(id));
 }
 ";
 
@@ -518,38 +574,73 @@ impl ScriptStep {
         script: &Script,
         values: &[(&str, f64)],
     ) -> Result<Self, ScriptError> {
-        script.check_values(values)?;
-        // Only the grid's room and the bands read the reach and depth, but values they
-        // cannot be worked out from are refused here as any other bad value is.
-        script.reach(values).transpose()?;
-        script.depth(values).transpose()?;
-        // The checks above should leave nothing for wgpu to refuse, but if it does, report
-        // it here rather than leave a broken pipeline to fail when it runs.
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("distill script"),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
-        });
-        let pipeline = |entry_point| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&runner.layout),
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: values,
-                    ..Default::default()
-                },
-                cache: None,
-            })
-        };
-        let corners = pipeline("distill_script_corners");
-        let bricks = pipeline("distill_script_bricks");
-        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-            return Err(ScriptError::Pipeline(error.to_string()));
-        }
+        let [corners, bricks] = build(
+            device,
+            runner,
+            script,
+            values,
+            ["distill_script_corners", "distill_script_bricks"],
+        )?;
         Ok(Self { corners, bricks })
     }
+}
+
+/// A script built for the GPU with its parameter values to take a rough look at what it
+/// makes, at cells' corners alone, noting how far from its input's surface it reads: see
+/// [`StepRunner::run_corners`].
+pub struct LookStep(wgpu::ComputePipeline);
+
+impl LookStep {
+    /// Builds `script` with `values` for its parameters, for `runner`, as
+    /// [`ScriptStep::new`] does.
+    pub fn new(
+        device: &wgpu::Device,
+        runner: &StepRunner,
+        script: &Script,
+        values: &[(&str, f64)],
+    ) -> Result<Self, ScriptError> {
+        let [look] = build(device, runner, script, values, ["distill_script_look"])?;
+        Ok(Self(look))
+    }
+}
+
+/// The pipelines running `script` with `values` from each of `HOST_ENTRY`'s `entry_points`.
+fn build<const N: usize>(
+    device: &wgpu::Device,
+    runner: &StepRunner,
+    script: &Script,
+    values: &[(&str, f64)],
+    entry_points: [&str; N],
+) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
+    script.check_values(values)?;
+    // Only the grid's room and the bands read the reach and depth, but values they
+    // cannot be worked out from are refused here as any other bad value is.
+    script.reach(values).transpose()?;
+    script.depth(values).transpose()?;
+    // The checks above should leave nothing for wgpu to refuse, but if it does, report it
+    // here rather than leave a broken pipeline to fail when it runs.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("distill script"),
+        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
+    });
+    let pipelines = entry_points.map(|entry_point| {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry_point),
+            layout: Some(&runner.layout),
+            module: &shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: values,
+                ..Default::default()
+            },
+            cache: None,
+        })
+    });
+    if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+        return Err(ScriptError::Pipeline(error.to_string()));
+    }
+    Ok(pipelines)
 }
 
 /// Runs script steps from one sparse field into another: see `script.wesl` and
@@ -806,11 +897,13 @@ impl StepRunner {
     /// grid too large for bricks, from an input of corners alone, such as
     /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
+    /// How far from its input's surface it reads where that matters is left in the
+    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`].
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        step: &ScriptStep,
+        step: &LookStep,
         input: &SparseSdf,
         output: &SparseSdf,
     ) {
@@ -824,7 +917,7 @@ impl StepRunner {
             "distill step corners",
             &[(0, &read), (1, &write), (3, &marks)],
         );
-        pass.set_pipeline(&step.corners);
+        pass.set_pipeline(&step.0);
         dispatch_over(&mut pass, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
         dispatch_over(&mut pass, sparse::cells(grid));
