@@ -81,17 +81,14 @@ pub struct Grid {
     /// A voxel's side.
     pub voxel_size: f32,
     /// The room left beyond the mesh's bounds on each side, in model units: as far as the
-    /// result goes past them, and at least as far as the enabled steps say they reach with
-    /// `override reach`, together: that, plus `grown`.
+    /// result goes past them, found before the mesh is voxelized by a rough look at the
+    /// result, or after a run for detail finer than the look sees, which then runs again on
+    /// a larger grid. More room means larger voxels.
     pub room: Sides,
-    /// Room added where the result goes past what the steps say they reach: found before
-    /// the mesh is voxelized, by a rough look at the result, or after a run for detail
-    /// finer than the look sees, which then runs again on a larger grid.
-    pub grown: Sides,
     /// Faces the result still reaches with all the room a side may have, such as "-x" or
-    /// "+y", or reached again after being given it: the result is cut off there. A result that runs on for ever past a side, such
-    /// as a ground plane, is cut there with no room grown: bound it with a box to keep it
-    /// in the grid.
+    /// "+y", or reached again after being given it: the result is cut off there. A result
+    /// that runs on for ever past a side, such as a ground plane, is cut there with no room:
+    /// bound it with a box to keep it in the grid.
     pub cut: Vec<String>,
     /// Set when the mesh is voxelized coarser than the resolution set, as its exact values
     /// near the surface, or those its steps hold, would pass the memory allowed for them.
@@ -101,8 +98,8 @@ pub struct Grid {
 }
 
 /// Why and how far a mesh is voxelized coarser than the resolution set. Steps that read
-/// `d` deep inside the surface or reach far out, through `override depth` or
-/// `override reach`, take more memory the further they declare.
+/// `d` deep inside the surface or far outside it, as a thick shell or a large offset does,
+/// take more memory the further they read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Coarsened {
     /// Voxels along the grid's longest side, as set.
@@ -157,8 +154,7 @@ pub struct StepStatus {
     /// Whether its surface came further from its input's surface than the field holds
     /// exact values, even after giving it more: there its output is interpolated from
     /// values 8 voxels apart, so its surface may sit off by a voxel or more, or have holes,
-    /// and measurements there are approximate. A step that reads `d` deep inside the
-    /// surface should declare how deep with `override depth`.
+    /// and measurements there are approximate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaked: bool,
     /// The parameters of the last version of its script that compiled, with the values

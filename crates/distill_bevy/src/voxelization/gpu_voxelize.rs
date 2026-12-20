@@ -69,6 +69,12 @@ pub struct VoxelizedSdf {
 }
 
 impl VoxelizedSdf {
+    /// How far from its surface its field holds values in bricks, past the band every field
+    /// holds, in model units: as far as the pipeline's first step reads it.
+    pub fn band(&self) -> MeshBand {
+        self.band
+    }
+
     pub fn is_voxelized(&self) -> bool {
         self.voxelized
     }
@@ -90,6 +96,14 @@ pub struct MeshBand {
 }
 
 impl MeshBand {
+    /// The band holding both `self` and `other`.
+    pub(crate) fn max(self, other: Self) -> Self {
+        Self {
+            inside: self.inside.max(other.inside),
+            outside: self.outside.max(other.outside),
+        }
+    }
+
     /// How many cells deeper than the surface's its band is on `grid`, inside and outside
     /// together.
     pub(crate) fn deep_cells(self, grid: &SdfGrid) -> f32 {

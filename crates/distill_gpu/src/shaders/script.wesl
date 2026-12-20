@@ -110,6 +110,12 @@ var<uniform> band: Band;
 @group(3) @binding(2)
 var<uniform> input_band: Band;
 
+// How far a value read outside the input's bricks may lie from the field's own, in model
+// units: how far interpolating it from its cell's corners can be off on the grid the step
+// runs on, by which it is nudged to see whether the result depends on it.
+@group(3) @binding(3)
+var<uniform> read_error: f32;
+
 // What the script has read of its input at the point it runs at, by `read_input`: how
 // many values it read outside the input's bricks, the first `NOTED_READS` of them as read,
 // how many it read the first time it ran there, and the furthest inside and outside the
@@ -223,7 +229,7 @@ fn read_input(value: f32, held: bool) -> f32 {
     }
     let index = read_count;
     read_count += 1u;
-    let error = select(-1.0, 1.0, read_up) * interpolation_error();
+    let error = select(-1.0, 1.0, read_up) * read_error;
     switch read_nudge {
         case NUDGE_ONE: {
             return value + select(0.0, error, index == read_target);
@@ -238,13 +244,6 @@ fn read_input(value: f32, held: bool) -> f32 {
             return value;
         }
     }
-}
-
-// How far a value interpolated from its cell's corners can lie from the field's own, for a
-// field that changes no faster than a distance, in model units: the distance to its
-// nearest corner, at most half a cell's diagonal.
-fn interpolation_error() -> f32 {
-    return 0.5 * sqrt(3.0) * f32(BRICK) * grid.voxel_size;
 }
 
 // Starts noting what the script reads at a point; with `all`, every value read counts as
@@ -265,8 +264,8 @@ fn reads_noted() -> u32 {
     return min(read_first, NOTED_READS);
 }
 
-// Nudges the `index`th value read outside the input's bricks, and no other, by as much as
-// interpolating it can be off, up or down, from the next time the script runs.
+// Nudges the `index`th value read outside the input's bricks, and no other, by
+// `read_error`, up or down, from the next time the script runs.
 fn nudge_one(index: u32, up: bool) {
     read_nudge = NUDGE_ONE;
     read_target = index;

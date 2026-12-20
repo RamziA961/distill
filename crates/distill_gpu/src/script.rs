@@ -752,6 +752,14 @@ impl StepRunner {
                         min_binding_size: None,
                     },
                 ),
+                entry(
+                    3,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         );
         let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -822,7 +830,7 @@ impl StepRunner {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, input_band, output, band);
+            self.script_groups(device, input, input_band, output, band, read_error(grid));
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = bind(
             device,
@@ -898,7 +906,9 @@ impl StepRunner {
     /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
     /// How far from its input's surface it reads where that matters is left in the
-    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`].
+    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
+    /// it reads matters where nudging it by `error` moves the result, which should be
+    /// [`read_error`] on the grid the step will run on, as it does there.
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
@@ -906,11 +916,12 @@ impl StepRunner {
         step: &LookStep,
         input: &SparseSdf,
         output: &SparseSdf,
+        error: f32,
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE);
+            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE, error);
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
             encoder,
@@ -924,7 +935,8 @@ impl StepRunner {
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
-    /// read, `output` to write, and the output's marks with both bands.
+    /// read, `output` to write, and the output's marks with both bands and how far to nudge
+    /// values read outside the input's bricks, `error`, in model units.
     fn script_groups(
         &self,
         device: &wgpu::Device,
@@ -932,16 +944,22 @@ impl StepRunner {
         input_band: Band,
         output: &SparseSdf,
         band: Band,
+        error: f32,
     ) -> ScriptGroups {
-        let uniform = |label, band: Band| {
+        let uniform = |label, contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
-                contents: bytemuck::bytes_of(&band),
+                contents,
                 usage: wgpu::BufferUsages::UNIFORM,
             })
         };
-        let band = uniform("distill step band", band);
-        let input_band = uniform("distill step input band", input_band);
+        let band = uniform("distill step band", bytemuck::bytes_of(&band));
+        let input_band = uniform("distill step input band", bytemuck::bytes_of(&input_band));
+        // Padded to the 16 bytes a uniform buffer may need to be.
+        let error = uniform(
+            "distill step read error",
+            bytemuck::bytes_of(&[error, 0.0, 0.0, 0.0]),
+        );
         ScriptGroups {
             read: input.read_group(device, &self.read_layout),
             write: bind(
@@ -964,10 +982,19 @@ impl StepRunner {
                     (0, output.marks().as_entire_binding()),
                     (1, band.as_entire_binding()),
                     (2, input_band.as_entire_binding()),
+                    (3, error.as_entire_binding()),
                 ],
             ),
         }
     }
+}
+
+/// How far a value interpolated from its cell's corners on `grid` can lie from the field's
+/// own, for a field that changes no faster than a distance, in model units: the distance
+/// to its nearest corner, at most half a cell's diagonal. A run nudges each value its step
+/// reads outside its input's bricks by this much to see whether the result depends on it.
+pub fn read_error(grid: &distill_core::SdfGrid) -> f32 {
+    0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
 }
 
 /// What [`StepRunner::script_groups`] gives.

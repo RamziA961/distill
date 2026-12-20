@@ -20,7 +20,7 @@ pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{
     DEPTH_PARAMETER, ENTRY_FUNCTION, LookStep, Parameter, ParameterType, REACH_PARAMETER, Script,
-    ScriptError, ScriptStep, StepRunner,
+    ScriptError, ScriptStep, StepRunner, read_error,
 };
 pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{

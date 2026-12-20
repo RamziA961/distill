@@ -6,6 +6,7 @@ use bevy::{prelude::*, render::renderer::RenderDevice};
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
+    reads::StepReads,
     rough::{Look, Looked, RoughLook},
     run::{settle, wanted_steps},
 };
@@ -13,7 +14,7 @@ use crate::{
     BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
     VoxelizationSystems, VoxelizedSdf,
     render_jobs::JobsDone,
-    voxelization::{fits_gpu, free_reach, rough_grid},
+    voxelization::{expected_read_error, fits_gpu, free_reach, rough_grid},
 };
 
 pub(super) struct RoomPlugin;
@@ -81,15 +82,15 @@ fn read_face_checks(
 
 /// Sets each room from the rough look at its steps' result that has arrived, if it is for
 /// the steps it now has.
-fn read_rough_looks(
+pub(super) fn read_rough_looks(
     mut commands: Commands,
     done: Res<JobsDone<Look>>,
     resolution: Res<VoxelResolution>,
-    mut rooms: Query<(&mut GridRoom, &BvhData, Option<&Coarsened>)>,
+    mut rooms: Query<(&mut GridRoom, &mut StepReads, &BvhData, Option<&Coarsened>)>,
 ) {
     for (entity, Looked { steps, found }) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut room, bvh, coarsened)) = rooms.get_mut(entity) else {
+        let Ok((mut room, mut reads, bvh, coarsened)) = rooms.get_mut(entity) else {
             continue;
         };
         // Steps changed since: their own look is on its way.
@@ -98,15 +99,21 @@ fn read_rough_looks(
         }
         commands.entity(entity).remove::<RoughLook>();
         match found {
-            Ok(extent) => {
-                debug!(?extent, "A rough look at entity {entity:?}'s result is in.");
+            Ok((extent, found)) => {
+                debug!(
+                    ?extent,
+                    ?found,
+                    "A rough look at entity {entity:?}'s result is in."
+                );
                 let mesh = bvh.0.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
                 room.rough(&extent, &mesh, free);
+                reads.looked(steps, &found);
             }
             Err(error) => {
                 warn!(
-                    "Cannot look roughly at entity {entity:?}'s result; its grid will grow only                      after each run: {error}"
+                    "Cannot look roughly at entity {entity:?}'s result; its room and how far \
+                     its steps read follow each run alone: {error}"
                 );
                 room.look_failed();
             }
@@ -169,14 +176,17 @@ fn size_rooms(
         let steps = wanted.fingerprint();
         if room.set_steps(steps) {
             let scripts = wanted.scripts();
-            let grid = rough_grid(&bvh.0.bounds(), |grid| fits_gpu(device.as_deref(), grid));
-            match grid.filter(|_| !scripts.is_empty()) {
-                Some(grid) => {
+            let mesh = bvh.0.bounds();
+            let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
+            let error = expected_read_error(&mesh, Coarsened::resolution(coarsened, *resolution));
+            match grid.zip(error).filter(|_| !scripts.is_empty()) {
+                Some((grid, error)) => {
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,
                         grid,
                         scripts: scripts.into(),
+                        error,
                     });
                 }
                 None => {
@@ -194,7 +204,7 @@ fn size_rooms(
             &bvh.0.bounds(),
             Coarsened::resolution(coarsened, *resolution),
         );
-        room.set_stated(wanted.reach() as f32, longest(bvh), free);
+        room.fit(longest(bvh), free);
         let refit = voxelized.is_some_and(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status
             && (refit || !room.is_settled())

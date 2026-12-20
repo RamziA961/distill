@@ -32,7 +32,7 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step = LookStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
-        runner.run_corners(&device, &mut encoder, &step, &field, &output);
+        runner.run_corners(&device, &mut encoder, &step, &field, &output, 0.01);
         field = output;
     }
     let probe = check.record(&device, &mut encoder, &field);

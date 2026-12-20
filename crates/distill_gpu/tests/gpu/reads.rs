@@ -5,6 +5,7 @@
 use distill_core::{Aabb, BRICK, Bvh, SdfGrid};
 use distill_gpu::{
     Band, BrickTally, LookStep, Reads, Script, ScriptStep, SparseSdf, StepRunner, Voxelizer,
+    read_error,
 };
 use glam::{Quat, Vec3};
 
@@ -71,7 +72,8 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
 }
 
 /// How far `source`, with `values`, reads where it matters, as a rough look at the cube
-/// over a grid of cells about 0.094 a side finds it.
+/// over a grid of cells about 0.094 a side finds it, for a run on a grid with voxels a
+/// tenth as wide.
 fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let (device, queue) = gpu();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 512, 2).unwrap();
@@ -82,7 +84,18 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let input = voxelizer.voxelize_corners(&device, &mut encoder, &bvh(), &grid);
     let output = SparseSdf::new(&device, &grid, 0).unwrap();
     let mut tally = BrickTally::new(&device, 1);
-    runner.run_corners(&device, &mut encoder, &step, &input, &output);
+    let fine = SdfGrid {
+        voxel_size: grid.voxel_size / 10.0,
+        ..grid
+    };
+    runner.run_corners(
+        &device,
+        &mut encoder,
+        &step,
+        &input,
+        &output,
+        read_error(&fine),
+    );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();
     queue.submit([encoder.finish()]);

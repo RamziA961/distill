@@ -5,6 +5,7 @@
 
 mod pipelines;
 mod raymarch;
+mod reads;
 mod room;
 mod scripts;
 mod section;

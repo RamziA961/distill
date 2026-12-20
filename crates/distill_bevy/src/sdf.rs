@@ -140,8 +140,9 @@ impl GpuSteps {
     }
 
     /// Records running `script` with `values` from `input` into `output` at their cells'
-    /// corners alone: see [`StepRunner::run_corners`]. A script the GPU refuses passes its
-    /// input through, and its error is returned.
+    /// corners alone, nudging what it reads by `error`: see [`StepRunner::run_corners`]. A
+    /// script the GPU refuses passes its input through, and its error is returned.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_corners(
         &self,
         device: &RenderDevice,
@@ -150,13 +151,14 @@ impl GpuSteps {
         values: &[(String, f64)],
         input: &SparseSdf,
         output: &SparseSdf,
+        error: f32,
     ) -> Result<(), ScriptError> {
         let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let device = device.wgpu_device();
         let built = LookStep::new(device, &self.runner, script, &values);
         let step = built.as_ref().unwrap_or(&self.identity_look);
         self.runner
-            .run_corners(device, encoder, step, input, output);
+            .run_corners(device, encoder, step, input, output, error);
         built.map(|_| ())
     }
 

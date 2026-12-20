@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 mod assets;
+mod reads;
 mod room;
 mod rough;
 mod run;
@@ -31,7 +32,7 @@ impl Plugin for PipelinePlugin {
 /// Its grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says: as
 /// far as they say they reach, and more on any side their result comes close to.
 #[derive(Component, Clone, Debug)]
-#[require(crate::GridRoom)]
+#[require(crate::GridRoom, reads::StepReads)]
 pub struct SdfPipeline {
     pub pipeline: Handle<Pipeline>,
     /// The step whose output the preview draws, counted from 0; the last step's if `None`
