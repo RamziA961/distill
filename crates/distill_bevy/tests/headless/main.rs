@@ -35,8 +35,9 @@ use distill_bevy::{
 /// Frames to wait for each stage before giving up.
 const MAX_FRAMES: u32 = 200;
 
-/// distill_bevy's plugins, without a window, logging or pipelined rendering, so
-/// each `update` runs one main-world and one render-world frame.
+/// distill_bevy's plugins, without a window or pipelined rendering, so each `update` runs
+/// one main-world and one render-world frame. Logs go to stderr as `DISTILL_TEST_LOG`
+/// asks: see [`log_as_asked`].
 fn headless_app() -> App {
     app(false)
 }
@@ -47,7 +48,27 @@ fn pipelined_headless_app() -> App {
     app(true)
 }
 
+/// Sends logs to stderr, filtered by `DISTILL_TEST_LOG` as `RUST_LOG` would filter them,
+/// once for every test in the binary: Bevy's `LogPlugin` would set the global subscriber
+/// again for each test's app. Not `RUST_LOG`, which `mise.toml` sets for every command, so
+/// tests stay quiet unless asked. Written to stderr directly, which the test harness does
+/// not capture: run one test, or with `--test-threads=1`, to keep a test's logs together,
+/// as in `DISTILL_TEST_LOG=distill_bevy=debug cargo test ... -- --test-threads=1`.
+fn log_as_asked() {
+    use bevy::log::tracing_subscriber::{EnvFilter, fmt};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(filter) = EnvFilter::try_from_env("DISTILL_TEST_LOG") {
+            let _ = fmt()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .try_init();
+        }
+    });
+}
+
 fn app(pipelined: bool) -> App {
+    log_as_asked();
     let mut app = App::new();
     let plugins = DefaultPlugins
         .set(WindowPlugin {

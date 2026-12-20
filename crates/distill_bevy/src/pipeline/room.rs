@@ -95,6 +95,7 @@ pub(super) fn read_rough_looks(
         };
         // Steps changed since: their own look is on its way.
         if room.steps() != Some(steps) || !room.is_looking() {
+            debug!("Dropping a rough look at entity {entity:?}'s steps as they were.");
             continue;
         }
         commands.entity(entity).remove::<RoughLook>();
@@ -182,6 +183,12 @@ fn size_rooms(
                 expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
             match grid.zip(nudge).filter(|_| !scripts.is_empty()) {
                 Some((grid, nudge)) => {
+                    debug!(
+                        resolution = ?grid.resolution,
+                        nudge,
+                        "Taking a rough look at entity {entity:?}'s {} steps.",
+                        scripts.len()
+                    );
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,

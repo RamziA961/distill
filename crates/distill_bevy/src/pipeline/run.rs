@@ -942,6 +942,11 @@ fn queue_runs(
                 StepPlan::Run { .. } => None,
             })
             .collect();
+        debug!(
+            ?bands,
+            ?reads,
+            "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
+        );
         status.requested = Some(keys);
         outputs.requested_bands = bands.clone();
         outputs.requested_preview = preview;

@@ -424,4 +424,6 @@ need a GPU are whole test targets, `crates/distill_gpu/tests/gpu/`,
 crate's `gpu-tests` feature: `mise run test`, which CI runs, leaves them out, and
 `mise run test-gpu` runs them. The app's `tests/headless/` runs its commands as separate
 processes, as a script would; its benchmark checks the objects in `assets/benchmark/` with
-`distill measure` against what each modelling task asks for.
+`distill measure` against what each modelling task asks for. Tests log only as
+`DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would be: `distill_bevy`'s headless tests
+to stderr, and the app's into each process's output, shown with the test's.

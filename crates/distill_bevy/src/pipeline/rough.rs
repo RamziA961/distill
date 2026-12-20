@@ -65,8 +65,8 @@ impl Plugin for RoughPlugin {
             }
             Err(error) => {
                 error!(
-                    "Cannot build the rough look at a result; grids will grow only after \
-                     each run: {error}"
+                    "Cannot build the rough look at a result; room and how far steps read \
+                     will follow each run alone: {error}"
                 );
             }
         }
