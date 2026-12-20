@@ -303,6 +303,17 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
+// Leaves every cell without a brick, in place of `choose`: the field is its corners alone,
+// as a rough look at a mesh over a large grid needs, and no bricks are counted.
+@compute @workgroup_size(4, 4, 4)
+fn no_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
+    let n = cells();
+    if (any(cell >= n)) {
+        return;
+    }
+    table[cell_index_of(cell, n)] = EMPTY;
+}
+
 // One workgroup a brick, of a row of its texels each along z; workgroups past 65535 along
 // x go on along y.
 @compute @workgroup_size(9, 9, 1)

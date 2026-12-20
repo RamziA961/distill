@@ -88,7 +88,7 @@ pub(super) fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
 }
 
 /// A UV sphere with `segments` around and `rings` from pole to pole.
-fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
+pub(super) fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
     open_uv_sphere(radius, segments, rings, 0)
 }
 

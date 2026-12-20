@@ -204,7 +204,7 @@ fn report(words: &[u32]) -> FaceReport {
 
 /// The float whose `order_key` in `faces.wesl` is `key`. A face with no voxels, whose key
 /// is all ones, gives infinity.
-fn from_key(key: u32) -> f32 {
+pub(crate) fn from_key(key: u32) -> f32 {
     if key == u32::MAX {
         return f32::INFINITY;
     }

@@ -564,6 +564,7 @@ pub struct StepRunner {
     /// the output to write, and the output's marks and band.
     layout: wgpu::PipelineLayout,
     choose: wgpu::ComputePipeline,
+    no_bricks: wgpu::ComputePipeline,
     begin_round: wgpu::ComputePipeline,
     choose_marked: wgpu::ComputePipeline,
     arguments: wgpu::ComputePipeline,
@@ -696,6 +697,7 @@ impl StepRunner {
         };
         Ok(Self {
             choose: pipeline("choose", &layout),
+            no_bricks: pipeline("no_bricks", &layout),
             begin_round: pipeline("begin_round", &layout),
             choose_marked: pipeline("choose_marked", &layout),
             arguments: pipeline("arguments", &arguments_layout),
@@ -728,59 +730,20 @@ impl StepRunner {
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let bind = |label, layout, entries: &[(u32, wgpu::BindingResource)]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &entries
-                    .iter()
-                    .map(|(binding, resource)| wgpu::BindGroupEntry {
-                        binding: *binding,
-                        resource: resource.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-            })
-        };
-        let read = input.read_group(device, &self.read_layout);
+        let ScriptGroups { read, write, marks } =
+            self.script_groups(device, input, input_band, output, band);
         let read_output = output.read_group(device, &self.read_layout);
-        let write = bind(
-            "distill step output",
-            &self.write_layout,
-            &[
-                (0, output.coarse().as_entire_binding()),
-                (1, output.table().as_entire_binding()),
-                (2, output.brick_cells().as_entire_binding()),
-                (3, output.counter().as_entire_binding()),
-                (4, wgpu::BindingResource::TextureView(output.pool_view())),
-            ],
-        );
         let dispatch = bind(
+            device,
             "distill step dispatch",
             &self.dispatch_layout,
             &[(0, output.dispatch().as_entire_binding())],
         );
         let counted = bind(
+            device,
             "distill step input counter",
             &self.propagate_layout,
             &[(1, input.counter().as_entire_binding())],
-        );
-        let uniform = |label, band: Band| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::bytes_of(&band),
-                usage: wgpu::BufferUsages::UNIFORM,
-            })
-        };
-        let band = uniform("distill step band", band);
-        let input_band = uniform("distill step input band", input_band);
-        let marks = bind(
-            "distill step marks",
-            &self.marks_layout,
-            &[
-                (0, output.marks().as_entire_binding()),
-                (1, band.as_entire_binding()),
-                (2, input_band.as_entire_binding()),
-            ],
         );
         let cells = sparse::cells(grid);
         let corners = cells + 1;
@@ -848,6 +811,111 @@ impl StepRunner {
         pass.set_pipeline(&self.propagate);
         pass.dispatch_workgroups(1, 1, 1);
     }
+
+    /// Records the passes running `step` from `input` into `output` at their cells'
+    /// corners alone, giving no cell a brick: a rough look at what the step makes over a
+    /// grid too large for bricks, from an input of corners alone, such as
+    /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
+    /// step reads its input through the corners, so detail finer than a cell is smoothed.
+    pub fn run_corners(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        step: &ScriptStep,
+        input: &SparseSdf,
+        output: &SparseSdf,
+    ) {
+        let grid = input.grid();
+        debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
+        let ScriptGroups { read, write, marks } =
+            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE);
+        let over = |n: glam::UVec3| n.map(|n| n.div_ceil(WORKGROUP_SIZE));
+        encoder.clear_buffer(output.counter(), 0, None);
+        let mut pass = begin(
+            encoder,
+            "distill step corners",
+            &[(0, &read), (1, &write), (3, &marks)],
+        );
+        pass.set_pipeline(&step.corners);
+        let corners = over(sparse::cells(grid) + 1);
+        pass.dispatch_workgroups(corners.x, corners.y, corners.z);
+        pass.set_pipeline(&self.no_bricks);
+        let cells = over(sparse::cells(grid));
+        pass.dispatch_workgroups(cells.x, cells.y, cells.z);
+    }
+
+    /// The groups the passes running a script, or choosing its bricks, bind: `input` to
+    /// read, `output` to write, and the output's marks with both bands.
+    fn script_groups(
+        &self,
+        device: &wgpu::Device,
+        input: &SparseSdf,
+        input_band: Band,
+        output: &SparseSdf,
+        band: Band,
+    ) -> ScriptGroups {
+        let uniform = |label, band: Band| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::bytes_of(&band),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let band = uniform("distill step band", band);
+        let input_band = uniform("distill step input band", input_band);
+        ScriptGroups {
+            read: input.read_group(device, &self.read_layout),
+            write: bind(
+                device,
+                "distill step output",
+                &self.write_layout,
+                &[
+                    (0, output.coarse().as_entire_binding()),
+                    (1, output.table().as_entire_binding()),
+                    (2, output.brick_cells().as_entire_binding()),
+                    (3, output.counter().as_entire_binding()),
+                    (4, wgpu::BindingResource::TextureView(output.pool_view())),
+                ],
+            ),
+            marks: bind(
+                device,
+                "distill step marks",
+                &self.marks_layout,
+                &[
+                    (0, output.marks().as_entire_binding()),
+                    (1, band.as_entire_binding()),
+                    (2, input_band.as_entire_binding()),
+                ],
+            ),
+        }
+    }
+}
+
+/// What [`StepRunner::script_groups`] gives.
+struct ScriptGroups {
+    read: wgpu::BindGroup,
+    write: wgpu::BindGroup,
+    marks: wgpu::BindGroup,
+}
+
+/// A bind group of `entries`, each at its binding.
+fn bind(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    entries: &[(u32, wgpu::BindingResource)],
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries
+            .iter()
+            .map(|(binding, resource)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: resource.clone(),
+            })
+            .collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]

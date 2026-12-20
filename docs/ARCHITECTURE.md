@@ -81,7 +81,11 @@ flowchart TD
 - `crates/distill_bevy`: one Bevy plugin per stage of turning a mesh into a model, each
   giving the model's entity a component; `DistillPlugins` adds them all.
 - `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, sparse
-  fields, reading them back) and the shared WESL modules.
+  fields, reading them back) and the shared WESL modules. The voxelizer and the script
+  runner can also work at cells' corners alone, giving no bricks
+  (`Voxelizer::voxelize_corners`, `StepRunner::run_corners`), and `ExtentCheck` finds
+  where such a field reaches from its corners: a rough look at a result over a grid too
+  large for bricks. The app does not use them yet.
 - `crates/distill_core`: plain Rust: geometry, the BVH, the grid, meshing, mesh writers and
   questions about a field.
 - `crates/distill_protocol`: what the running app can be asked and what it answers, shared
@@ -469,5 +473,9 @@ What the Current does not do yet:
 - Meshes also come in as glTF.
 - A pipeline can start from an empty grid rather than a mesh.
 - A built-in re-distance step can be inserted where a script needs true distances.
+- Room is found before the grid is fitted: the mesh voxelized at corners over the largest
+  box the grid may take, the steps run there at corners, and the result's extent read
+  from them, so a step that grows the model without declaring its reach costs no extra
+  voxelizing. The face check after the run stays as the fallback.
 - The slicer samples the result at the printer's layers and pixels, not at the grid's
   voxels, so model units need a scale in millimetres.
