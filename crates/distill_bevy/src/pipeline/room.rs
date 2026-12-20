@@ -1,11 +1,14 @@
-//! Keeps each pipeline's [`GridRoom`] in step with how far its steps say they reach, where
-//! a rough look finds their result reaches, and how far it did once run, and voxelizes the
-//! mesh again when the room changes.
+//! Keeps each pipeline's [`GridRoom`] in step with where a rough look finds its steps'
+//! result reaches and how far it did once run, and voxelizes the mesh again when the room
+//! changes. The look also measures how far each step reads, for [`StepReads`].
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
+use distill_core::Aabb;
+use distill_gpu::{CornerExtent, Reads};
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
+    reads::StepReads,
     rough::{Look, Looked, RoughLook},
     run::{settle, wanted_steps},
 };
@@ -13,7 +16,7 @@ use crate::{
     BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
     VoxelizationSystems, VoxelizedSdf,
     render_jobs::JobsDone,
-    voxelization::{fits_gpu, free_reach, rough_grid},
+    voxelization::{expected_interpolation_error, fits_gpu, free_reach, rough_grid},
 };
 
 pub(super) struct RoomPlugin;
@@ -81,37 +84,69 @@ fn read_face_checks(
 
 /// Sets each room from the rough look at its steps' result that has arrived, if it is for
 /// the steps it now has.
-fn read_rough_looks(
+pub(super) fn read_rough_looks(
     mut commands: Commands,
     done: Res<JobsDone<Look>>,
     resolution: Res<VoxelResolution>,
-    mut rooms: Query<(&mut GridRoom, &BvhData, Option<&Coarsened>)>,
+    mut rooms: Query<(&mut GridRoom, &mut StepReads, &BvhData, Option<&Coarsened>)>,
 ) {
     for (entity, Looked { steps, found }) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut room, bvh, coarsened)) = rooms.get_mut(entity) else {
+        let Ok((mut room, mut reads, bvh, coarsened)) = rooms.get_mut(entity) else {
             continue;
         };
         // Steps changed since: their own look is on its way.
         if room.steps() != Some(steps) || !room.is_looking() {
+            debug!("Dropping a rough look at entity {entity:?}'s steps as they were.");
             continue;
         }
         commands.entity(entity).remove::<RoughLook>();
         match found {
-            Ok(extent) => {
-                debug!(?extent, "A rough look at entity {entity:?}'s result is in.");
+            Ok((extent, found)) => {
+                debug!(
+                    ?extent,
+                    ?found,
+                    "A rough look at entity {entity:?}'s result is in."
+                );
                 let mesh = bvh.0.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
-                room.rough(&extent, &mesh, free);
+                if let Err(error) =
+                    take_look(&mut room, &mut reads, steps, &extent, found, &mesh, free)
+                {
+                    warn!(
+                        "Cannot read back how far entity {entity:?}'s steps read in its rough \
+                         look; each run finds it alone: {error}"
+                    );
+                }
             }
             Err(error) => {
                 warn!(
-                    "Cannot look roughly at entity {entity:?}'s result; its grid will grow only                      after each run: {error}"
+                    "Cannot look roughly at entity {entity:?}'s result; its room and how far \
+                     its steps read follow each run alone: {error}"
                 );
                 room.look_failed();
             }
         }
     }
+}
+
+/// Fits `room` to a rough look's `extent` at `steps`, over a mesh with bounds `mesh` and
+/// `free` reach, and takes how far it found each step reads, `found`, into `reads`. Where
+/// the result reaches does not wait on how far the steps read: if that could not be read
+/// back, the room is fitted all the same, `reads` keeps what it had, and the error is
+/// returned.
+fn take_look(
+    room: &mut GridRoom,
+    reads: &mut StepReads,
+    steps: u64,
+    extent: &CornerExtent,
+    found: Result<Vec<Reads>, String>,
+    mesh: &Aabb,
+    free: f32,
+) -> Result<(), String> {
+    room.rough(extent, mesh, free);
+    reads.take_look(steps, &found?);
+    Ok(())
 }
 
 /// Warns of faces the field newly heads below zero just past, as a part lying outside the
@@ -142,8 +177,8 @@ type Sizing<'a> = (
     Option<&'a Coarsened>,
 );
 
-/// Sets each room from how far the steps that run say they reach, asks for a rough look at
-/// their result whenever they change, and voxelizes the mesh again once the room changes.
+/// Fits each room to the mesh, asks for a rough look at the steps' result whenever they
+/// change, and voxelizes the mesh again once the room changes.
 #[allow(clippy::too_many_arguments)]
 fn size_rooms(
     mut commands: Commands,
@@ -169,14 +204,24 @@ fn size_rooms(
         let steps = wanted.fingerprint();
         if room.set_steps(steps) {
             let scripts = wanted.scripts();
-            let grid = rough_grid(&bvh.0.bounds(), |grid| fits_gpu(device.as_deref(), grid));
-            match grid.filter(|_| !scripts.is_empty()) {
-                Some(grid) => {
+            let mesh = bvh.0.bounds();
+            let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
+            let nudge =
+                expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
+            match grid.zip(nudge).filter(|_| !scripts.is_empty()) {
+                Some((grid, nudge)) => {
+                    debug!(
+                        resolution = ?grid.resolution,
+                        nudge,
+                        "Taking a rough look at entity {entity:?}'s {} steps.",
+                        scripts.len()
+                    );
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,
                         grid,
                         scripts: scripts.into(),
+                        nudge,
                     });
                 }
                 None => {
@@ -194,7 +239,7 @@ fn size_rooms(
             &bvh.0.bounds(),
             Coarsened::resolution(coarsened, *resolution),
         );
-        room.set_stated(wanted.reach() as f32, longest(bvh), free);
+        room.fit(longest(bvh), free);
         let refit = voxelized.is_some_and(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status
             && (refit || !room.is_settled())
@@ -208,5 +253,46 @@ fn size_rooms(
             );
             commands.entity(entity).remove::<VoxelizedSdf>();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look whose readings could not be read back still fits the room to where the result
+    /// reaches, and leaves the readings as they were; one whose readings came back takes
+    /// them.
+    #[test]
+    fn a_look_fits_the_room_whether_or_not_its_readings_came_back() {
+        let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        // The result reaches half a unit past the mesh on +x.
+        let extent = CornerExtent {
+            lowest: [1.0; 6],
+            solid: Some(Aabb::new(Vec3::splat(-1.0), Vec3::new(1.5, 1.0, 1.0))),
+        };
+        let look = |found| {
+            let (mut room, mut reads) = (GridRoom::default(), StepReads::default());
+            room.set_steps(1);
+            room.look();
+            reads.set_steps(1, 1);
+            let result = take_look(&mut room, &mut reads, 1, &extent, found, &mesh, 0.0);
+            (room, reads, result)
+        };
+
+        let (room, reads, result) = look(Err("lost".into()));
+        assert_eq!(result, Err("lost".into()));
+        assert!(!room.is_looking());
+        assert_eq!(room.reached().face(1), 0.5);
+        assert_eq!(reads.reads(), vec![Reads::default()]);
+
+        let found = Reads {
+            inside: 0.25,
+            outside: 0.0,
+        };
+        let (room, reads, result) = look(Ok(vec![found]));
+        assert_eq!(result, Ok(()));
+        assert_eq!(room.reached().face(1), 0.5);
+        assert_eq!(reads.reads(), vec![found]);
     }
 }

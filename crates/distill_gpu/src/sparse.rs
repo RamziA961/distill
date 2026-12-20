@@ -93,11 +93,37 @@ impl FieldFlags {
 }
 
 /// What one of a run's steps asked for and found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StepCount {
     /// Bricks its cells asked for: more than its pool's capacity if it ran out.
     pub bricks: u32,
     pub flags: FieldFlags,
+    /// How far from its input's surface it read where that mattered: see [`Reads`].
+    pub reads: Reads,
+}
+
+/// How far inside and outside its input's surface a step read where what it read changed
+/// its result, in model units.
+///
+/// In a run, of the values it read outside its input's bricks, at voxels within its
+/// output's band: none if its input held all it needed, and otherwise as far as its input
+/// should hold values in bricks for it to be exact (see `script.wesl`). In a rough look,
+/// how much further from its input's surface it read, near its own, than it was from its
+/// own surface: how much further than its output's band its input should hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Reads {
+    pub inside: f32,
+    pub outside: f32,
+}
+
+impl Reads {
+    /// As far as either `self` or `other` reads, each way.
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            inside: self.inside.max(other.inside),
+            outside: self.outside.max(other.outside),
+        }
+    }
 }
 
 /// The counts of a run's steps, on their way back from the GPU.
@@ -122,12 +148,16 @@ impl StepCounts {
 }
 
 fn step_counts(words: Vec<u32>) -> Vec<StepCount> {
-    let (pairs, _) = words.as_chunks::<2>();
-    pairs
+    let (counts, _) = words.as_chunks::<{ COUNT_BYTES as usize / 4 }>();
+    counts
         .iter()
-        .map(|&[bricks, flags]| StepCount {
+        .map(|&[bricks, flags, _, _, inside, outside]| StepCount {
             bricks,
             flags: FieldFlags(flags),
+            reads: Reads {
+                inside: f32::from_bits(inside),
+                outside: f32::from_bits(outside),
+            },
         })
         .collect()
 }
@@ -157,8 +187,9 @@ impl BrickTally {
         }
     }
 
-    /// Records copying how many bricks `field`'s cells asked for, and its flags, after the
-    /// work recorded before it in `encoder`: right after the step that wrote it.
+    /// Records copying how many bricks `field`'s cells asked for, its flags and how far its
+    /// step read, after the work recorded before it in `encoder`: right after the step
+    /// that wrote it.
     pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, field: &SparseSdf) {
         assert!(
             self.recorded < self.steps,
@@ -175,12 +206,14 @@ impl BrickTally {
     }
 }
 
-/// Bytes of a field's count and flags, as a tally copies them.
-const COUNT_BYTES: u64 = 8;
+/// Bytes of a field's counter a tally copies: its count, flags, the two words between
+/// and how far its step read.
+const COUNT_BYTES: u64 = 24;
 
 /// Bytes of a field's counter: its count, flags, the first brick of the latest round of
-/// bricks given, and padding. Mirrors `Counter` in `sparse.wesl`.
-const COUNTER_BYTES: u64 = 16;
+/// bricks given, padding, how far its step read inside and outside its input's surface, and
+/// padding. Mirrors `Counter` in `sparse.wesl`.
+const COUNTER_BYTES: u64 = 32;
 
 /// Bytes before a field's marks: how many cells the latest round of a step found leaks
 /// in, and padding. Mirrors `Marks` in `sparse.wesl`.
@@ -204,15 +237,15 @@ impl Band {
         outside: distill_core::sparse::BAND_VOXELS,
     };
 
-    /// The band a step's input holds for the step, whose output holds `self`, and whose
-    /// surface can lie `depth` voxels inside its input's and `reach` outside it: the step
-    /// reads its input where its output's band is, and there the input is within the
-    /// output's band, either way, and the depth or reach further.
-    pub fn read_by(self, depth: f32, reach: f32) -> Self {
+    /// The band a step's input holds for the step, whose output holds `self`, and which
+    /// reads its input up to `inside` voxels further inside its surface and `outside`
+    /// further outside: the step reads its input where its output's band is, and there the
+    /// input is within the output's band, either way, and that much further.
+    pub fn read_by(self, inside: f32, outside: f32) -> Self {
         let either = self.inside.max(self.outside);
         Self {
-            inside: either + depth.max(0.0),
-            outside: either + reach.max(0.0),
+            inside: either + inside.max(0.0),
+            outside: either + outside.max(0.0),
         }
     }
 
@@ -361,7 +394,11 @@ impl SparseSdf {
             }
         }
         queue.write_buffer(&sdf.brick_cells, 0, bytemuck::cast_slice(&brick_cells));
-        queue.write_buffer(&sdf.counter, 0, bytemuck::bytes_of(&[count, 0, 0, 0]));
+        queue.write_buffer(
+            &sdf.counter,
+            0,
+            bytemuck::bytes_of(&[count, 0, 0, 0, 0, 0, 0, 0]),
+        );
         let size = sdf.pool.texture.size();
         let n = UVec3::new(size.width, size.height, size.depth_or_array_layers);
         let atlas = n / BRICK_SIDE;

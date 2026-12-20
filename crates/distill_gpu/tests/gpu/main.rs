@@ -7,6 +7,7 @@ mod bands;
 mod extent;
 mod faces;
 mod readback;
+mod reads;
 mod scripts;
 mod steepness;
 mod voxelize;

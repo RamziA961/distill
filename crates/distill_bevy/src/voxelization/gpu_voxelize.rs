@@ -69,6 +69,12 @@ pub struct VoxelizedSdf {
 }
 
 impl VoxelizedSdf {
+    /// How far from its surface its field holds values in bricks, past the band every field
+    /// holds, in model units: as far as the pipeline's first step reads it.
+    pub fn band(&self) -> MeshBand {
+        self.band
+    }
+
     pub fn is_voxelized(&self) -> bool {
         self.voxelized
     }

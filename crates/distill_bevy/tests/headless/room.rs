@@ -1,5 +1,5 @@
-//! The room a grid leaves around its mesh: as far as the steps say they reach, and more on
-//! any side their result comes close to.
+//! The room a grid leaves around its mesh: as far as a rough look finds the steps' result
+//! reaches, and more on any side a run's result comes close to.
 
 use bevy::prelude::*;
 use distill_bevy::{
@@ -56,7 +56,7 @@ fn face_minimums(world: &World, entity: Entity, values: &[f32]) -> [f32; 6] {
 }
 
 #[test]
-fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
+fn a_step_that_grows_the_model_gets_that_much_room() {
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let pipeline = add_pipeline(
@@ -68,7 +68,6 @@ fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
     // A sphere 2 across grown by 1 on every side: room in steps of an eighth of it.
     let world = app.world();
     assert_eq!(room(world, sphere).applied(), Some(Sides::splat(1.0)));
-    assert_eq!(room(world, sphere).grown(), Sides::ZERO);
     assert!(is_offset(world, sphere, 1.0));
     let grid = world.get::<SdfData>(sphere).unwrap().grid;
     assert!(grid.extent().min_element() > 4.0, "{:?}", grid.extent());
@@ -89,9 +88,8 @@ fn a_step_that_says_how_far_it_reaches_gets_that_much_room() {
     assert!(world.get::<SdfData>(sphere).unwrap().grid.voxel_size < grid.voxel_size);
 }
 
-/// A rod lying along x, stood upright by a step that turns it and does not say how far it
-/// reaches. The result reaches the grid's faces on ±y, which grow until it fits, then
-/// shrink to just hold it.
+/// A rod lying along x, stood upright by a step that turns it. The result reaches the
+/// grid's faces on ±y, which grow until it fits, then shrink to just hold it.
 #[test]
 fn a_rod_stood_upright_comes_out_whole() {
     let mut app = headless_app();
@@ -205,9 +203,9 @@ fn room_a_passing_edit_grew_is_taken_back() {
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the moved sphere to settle");
     // Room for the 1 it moved, to within the voxel the grid's margin holds.
-    let grown = room(app.world(), sphere).grown();
+    let reached = room(app.world(), sphere).reached();
     let voxel = app.world().get::<SdfData>(sphere).unwrap().grid.voxel_size;
-    assert!(grown.high.x >= 1.0 - voxel, "{grown:?}");
+    assert!(reached.high.x >= 1.0 - voxel, "{reached:?}");
     assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
 
     app.world_mut()
@@ -217,35 +215,35 @@ fn room_a_passing_edit_grew_is_taken_back() {
         .text = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }".into();
     // Back to within an eighth of the sphere's width.
     update_until(&mut app, "the grown room to be taken back", |world| {
-        room(world, sphere).grown().high.max_element() <= 0.25
+        room(world, sphere).reached().high.max_element() <= 0.25
     });
     settle(&mut app, sphere, "the sphere to settle");
     assert!(is_offset(app.world(), sphere, 0.0));
 }
 
-/// A reach changed every frame, as a dragged value does, changes the room while the mesh
+/// An offset changed every frame, as a dragged value does, changes the room while the mesh
 /// is being voxelized and its result checked. Once it settles, the result is still the
-/// voxelized mesh, not a texture left unfilled, and the room is what the last reach asks.
+/// voxelized mesh, not a texture left unfilled, and the room is what the last offset asks.
 #[test]
 fn a_room_changed_every_frame_settles_on_the_mesh() {
     let mut app = headless_app();
     let script = add_script(
         &mut app,
-        "override reach: f32 = 0.0;
-         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
+        "override amount: f32 = 0.0;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
     );
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     for frame in 0..40 {
         // Up and down by more than the band a room shrinks within.
-        let reach = [0.0, 0.6, 1.2, 0.3][frame % 4];
+        let amount = [0.0, 0.6, 1.2, 0.3][frame % 4];
         edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].values = vec![("reach".into(), reach)];
+            p.steps[0].values = vec![("amount".into(), amount)];
         });
         super::update(&mut app);
     }
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("reach".into(), 0.0)];
+        p.steps[0].values = vec![("amount".into(), 0.0)];
     });
     settle(&mut app, sphere, "the pipeline to settle");
     let world = app.world();
@@ -262,7 +260,7 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
             p.length() - 1.0
         );
     }
-    assert_eq!(room(world, sphere).grown(), Sides::ZERO);
+    assert_eq!(room(world, sphere).reached(), Sides::ZERO);
 }
 
 /// A body with a thin plate on top, moved up past the grid and then shrunk: the shrink
@@ -327,7 +325,7 @@ fn a_result_whose_values_depend_on_the_room_settles() {
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the flattened sphere to settle");
     let settled = room(app.world(), sphere).applied();
-    assert_eq!(room(app.world(), sphere).grown(), Sides::ZERO);
+    assert_eq!(room(app.world(), sphere).reached(), Sides::ZERO);
     for _ in 0..60 {
         super::update(&mut app);
     }
@@ -371,11 +369,11 @@ fn a_part_just_past_the_grid_is_reported() {
     assert_eq!(room(app.world(), sphere).applied(), applied);
 }
 
-/// A stud standing on a plate, half a unit above the plate's mesh, by a step that does not
-/// say how far it reaches. A rough look at the result finds the stud before the grid is
-/// fitted, so the mesh is voxelized once, on a grid that holds it.
+/// A stud standing on a plate, half a unit above the plate's mesh, added by a step. A rough
+/// look at the result finds the stud before the grid is fitted, so the mesh is voxelized
+/// once, on a grid that holds it.
 #[test]
-fn a_step_growing_the_model_unsaid_voxelizes_it_once() {
+fn a_step_growing_the_model_voxelizes_it_once() {
     let mut app = headless_app();
     let plate = spawn_mesh(&mut app, Cuboid::new(4.0, 1.0, 4.0).into());
     // A cylinder of radius 0.4 from y = 0.4 to 1.0, on the plate's top at 0.5.

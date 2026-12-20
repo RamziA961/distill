@@ -14,10 +14,11 @@
 //! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
 //! run again with room for them, once their counts come back, and a mesh whose steps need
 //! more than the brick budget is voxelized coarser. Each field holds its values in bricks
-//! as far from its surface as the step after it reads, which its `reach` and `depth` say,
-//! the voxelized mesh too, through its [`MeshBand`]; so a step reads exact values in one
-//! run. After each run, a check of the result's faces says whether the result reaches the
-//! grid's edge.
+//! as far from its surface as the step after it is measured to read, as its entity's
+//! `StepReads` keep it, the voxelized mesh too, through its [`MeshBand`]; so a step reads
+//! exact values in one run, or, should it read further than measured, the next. After
+//! each run, a check of the result's faces says whether the result reaches the grid's
+//! edge.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -34,10 +35,11 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Band, BrickTally, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
-    SteepnessProbe, StepCounts,
+    Band, BrickTally, FaceCheck, FaceProbe, Reads, Script, ScriptError, SparseSdf, SteepnessCheck,
+    SteepnessProbe, StepCount, StepCounts,
 };
 
+use super::reads::StepReads;
 use super::{Pipeline, SdfPipeline};
 use crate::{
     Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSource, ScriptSystems, Scripts,
@@ -152,12 +154,15 @@ pub(super) struct Wanted {
 impl Wanted {
     /// A number that changes whenever what the steps compute does.
     pub(super) fn fingerprint(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::hash::DefaultHasher::new();
-        for (key, _) in &self.steps {
-            key.hash(&mut hasher);
-        }
-        hasher.finish()
+        fingerprint(self.steps.iter().map(|(key, _)| key))
+    }
+
+    /// How many steps run.
+    pub(super) fn running(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|(_, plan)| matches!(plan, StepPlan::Run { .. }))
+            .count()
     }
 
     /// The script and values of each step that runs, in order.
@@ -170,22 +175,16 @@ impl Wanted {
             })
             .collect()
     }
+}
 
-    /// How far the steps that run say they reach, together, in model units: each reads
-    /// what the one before left, so their reaches add up.
-    pub(super) fn reach(&self) -> f64 {
-        self.steps
-            .iter()
-            .filter_map(|(_, plan)| match plan {
-                StepPlan::Pass(_) => None,
-                StepPlan::Run { script, values } => {
-                    let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-                    // A reach that cannot be worked out is refused when the script compiles.
-                    script.reach(&values)?.ok()
-                }
-            })
-            .sum()
+/// A number that changes whenever `keys`, what the steps compute, do.
+fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    for key in keys {
+        key.hash(&mut hasher);
     }
+    hasher.finish()
 }
 
 /// What a step does, and why not if it passes its input through.
@@ -298,9 +297,11 @@ struct StepOutputs {
     capacity: Option<u32>,
     /// The bricks each step's output of the last run asked for held.
     asked_capacity: u32,
-    /// What each step of a run asked for and found, on its way back from the GPU, with the
-    /// run's generation, its capacity and the steps counted, in the order it counts them.
-    counting: Vec<(u64, u32, StepCounts, Vec<usize>)>,
+    /// What each step of the runs asked for and found, on its way back from the GPU.
+    counting: Vec<Counting>,
+    /// How far from its surface each step's output held values in bricks in the last run
+    /// asked for, by step.
+    requested_bands: Vec<Band>,
 }
 
 impl StepOutputs {
@@ -319,6 +320,17 @@ impl StepOutputs {
             }
         }
     }
+}
+
+/// What each step of a run asked for and found, on its way back from the GPU.
+struct Counting {
+    /// Which run it was, as [`StepOutputs::generation`] counts them.
+    generation: u64,
+    /// The bricks each step's output could hold.
+    capacity: u32,
+    counts: StepCounts,
+    /// The steps counted, in the order they are, each with the band its output held.
+    steps: Vec<(usize, Band)>,
 }
 
 /// A run the main world wants, until the render world reports back.
@@ -537,6 +549,8 @@ impl Plugin for RunPlugin {
             Update,
             size_mesh_bands
                 .after(ScriptSystems)
+                // So the mesh's band follows how far a rough look finds its steps read.
+                .after(super::room::read_rough_looks)
                 // So a mesh is voxelized as deep as its first step reads.
                 .before(VoxelizationSystems),
         );
@@ -765,6 +779,7 @@ type RunState<'a> = (
     Option<&'a SdfPipeline>,
     Option<&'a PendingRun>,
     Option<&'a GridRoom>,
+    Option<&'a mut StepReads>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -778,7 +793,9 @@ fn queue_runs(
     unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
-    for (entity, voxelized, mut status, mut outputs, pipeline, pending, room) in query.iter_mut() {
+    for (entity, voxelized, mut status, mut outputs, pipeline, pending, room, step_reads) in
+        query.iter_mut()
+    {
         if !voxelized.is_voxelized() {
             settle(&mut status, false);
             continue;
@@ -793,12 +810,13 @@ fn queue_runs(
             };
             status.requested = None;
         }
-        let Some(Wanted { error, mut steps }) =
-            wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
+        let Some(wanted) = wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
         else {
             settle(&mut status, false);
             continue;
         };
+        let reads = reads_of(step_reads, &wanted);
+        let Wanted { error, mut steps } = wanted;
         if unavailable.is_some() {
             for (_, plan) in &mut steps {
                 if matches!(plan, StepPlan::Run { .. }) {
@@ -807,7 +825,7 @@ fn queue_runs(
             }
         }
         let keys: Vec<StepKey> = steps.iter().map(|(key, _)| key.clone()).collect();
-        let bands: Vec<Band> = bands(&steps)
+        let bands: Vec<Band> = bands(&steps, &reads)
             .0
             .into_iter()
             .map(|band| band.on(&voxelized.grid))
@@ -825,7 +843,9 @@ fn queue_runs(
             }
         };
         outputs.running = running.clone();
+        // Bands change as the steps are found to read further, and the steps run again.
         let unchanged = status.requested.as_ref() == Some(&keys)
+            && outputs.requested_bands == bands
             && preview.is_none_or(|step| outputs.requested_preview == Some(step));
         if unchanged {
             let compiled =
@@ -922,7 +942,13 @@ fn queue_runs(
                 StepPlan::Run { .. } => None,
             })
             .collect();
+        debug!(
+            ?bands,
+            ?reads,
+            "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
+        );
         status.requested = Some(keys);
+        outputs.requested_bands = bands.clone();
         outputs.requested_preview = preview;
         commands.entity(entity).insert(PendingRun {
             grid,
@@ -945,35 +971,52 @@ fn queue_runs(
 }
 
 /// How much further from its surface than the band every field holds each step's output
-/// holds its values in bricks, by step, and the voxelized mesh, in model units. From the
+/// holds its values in bricks, by step, and the voxelized mesh, in model units, given how
+/// far each step that runs reads past its output's band, in the order they run. From the
 /// result back: the result holds only the surface's band, and each field as far as the
-/// step after it reads, which is where its output's band is and as far again as the step
-/// says its surface moves in or out. A step that does not read its input asks nothing of
-/// it.
-fn bands(steps: &[(StepKey, StepPlan)]) -> (Vec<MeshBand>, MeshBand) {
+/// step after it reads, which is where its output's band is and as far again as it reads
+/// past that. A step that does not read its input asks nothing of it.
+fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
     let mut bands = vec![MeshBand::default(); steps.len()];
     let mut read = MeshBand::default();
+    let mut past = reads.iter().rev();
     for ((_, plan), band) in steps.iter().zip(&mut bands).rev() {
-        let StepPlan::Run { script, values } = plan else {
+        let StepPlan::Run { script, .. } = plan else {
             continue;
         };
         *band = read;
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        // One that cannot be worked out is refused when the script compiles.
-        let units = |declared: Option<Result<f64, ScriptError>>| {
-            declared.and_then(Result::ok).unwrap_or(0.0).max(0.0) as f32
-        };
+        let reads = past.next().copied().unwrap_or_default();
         read = if script.reads_input() {
             let either = read.inside.max(read.outside);
             MeshBand {
-                inside: either + units(script.depth(&values)),
-                outside: either + units(script.reach(&values)),
+                inside: either + reads.inside.max(0.0),
+                outside: either + reads.outside.max(0.0),
             }
         } else {
             MeshBand::default()
         };
     }
     (bands, read)
+}
+
+/// How far each step of `wanted` that runs reads past its output's band, as `reads` knows
+/// it for these steps; nothing for an entity without them.
+fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<Reads> {
+    reads.map_or_else(Vec::new, |mut reads| {
+        reads.set_steps(wanted.fingerprint(), wanted.running());
+        reads.reads()
+    })
+}
+
+/// How many of a run's steps, from the first, read inputs with every brick they asked for,
+/// given what each counted: past a step whose output is not whole, the step after reads
+/// interpolated values where bricks are missing, and would count them as values its input
+/// should hold, though the run with room for them will hold them.
+fn read_whole_inputs(counts: &[StepCount]) -> usize {
+    counts
+        .iter()
+        .position(|count| !count.flags.is_whole())
+        .map_or(counts.len(), |step| step + 1)
 }
 
 /// Voxels by which the voxelized mesh's band may hold more than its first step reads
@@ -1010,6 +1053,7 @@ type Banding<'a> = (
     Option<&'a MeshBand>,
     Option<&'a VoxelizedSdf>,
     Option<&'a mut PipelineStatus>,
+    Option<&'a mut StepReads>,
 );
 
 /// Sets each mesh's [`MeshBand`] from how far its first step reads it, before the mesh is
@@ -1023,8 +1067,8 @@ fn size_mesh_bands(
     asset_server: Res<AssetServer>,
     mut query: Query<Banding>,
 ) {
-    for (entity, pipeline, band, voxelized, status) in query.iter_mut() {
-        let Some(Wanted { steps, .. }) = wanted_steps(
+    for (entity, pipeline, band, voxelized, status, step_reads) in query.iter_mut() {
+        let Some(wanted) = wanted_steps(
             Some(pipeline),
             &pipelines,
             &scripts,
@@ -1033,7 +1077,8 @@ fn size_mesh_bands(
         ) else {
             continue;
         };
-        let wanted = bands(&steps).1;
+        let reads = reads_of(step_reads, &wanted);
+        let wanted = bands(&wanted.steps, &reads).1;
         let Some(voxelized) = voxelized else {
             if band != Some(&wanted) {
                 commands.entity(entity).insert(wanted);
@@ -1115,10 +1160,16 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         sdf.replay = Some(replay);
         sdf.fields = fields;
         count.start();
-        let counted = pending.passes.iter().map(|pass| pass.step).collect();
-        outputs
-            .counting
-            .push((pending.generation, pending.capacity, count, counted));
+        outputs.counting.push(Counting {
+            generation: pending.generation,
+            capacity: pending.capacity,
+            counts: count,
+            steps: pending
+                .passes
+                .iter()
+                .map(|pass| (pass.step, pass.band))
+                .collect(),
+        });
         for (step, error) in errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             if let Some(slot) = status.steps.get_mut(step) {
@@ -1164,6 +1215,7 @@ type Counted<'a> = (
     &'a VoxelizedSdf,
     Option<&'a Coarsened>,
     Option<&'a Restored>,
+    Option<&'a mut StepReads>,
 );
 
 /// Reads back what each run's steps asked for and found. The resolution follows what the
@@ -1182,14 +1234,20 @@ fn read_counts(
     };
     let device = device.wgpu_device();
     let most = limit.most();
-    for (entity, mut outputs, mut status, voxelized, coarsened, restored) in query.iter_mut() {
+    for (entity, mut outputs, mut status, voxelized, coarsened, restored, mut step_reads) in
+        query.iter_mut()
+    {
         let latest = outputs.generation;
         let mut overflowed = None;
         let mut found = None;
-        outputs
-            .counting
-            .retain(|(generation, capacity, count, steps)| {
-                let Some(counted) = count.poll(device) else {
+        outputs.counting.retain(
+            |Counting {
+                 generation,
+                 capacity,
+                 counts,
+                 steps,
+             }| {
+                let Some(counted) = counts.poll(device) else {
                     return true;
                 };
                 match counted {
@@ -1208,16 +1266,32 @@ fn read_counts(
                     ),
                 }
                 false
-            });
+            },
+        );
         if let Some((counts, counted)) = &found {
             let mut leaked = vec![false; status.steps.len()];
-            for (&step, count) in counted.iter().zip(counts) {
+            for (&(step, _), count) in counted.iter().zip(counts) {
                 if let Some(slot) = leaked.get_mut(step) {
                     *slot = count.flags.leaked();
                 }
             }
             if status.leaked != leaked {
                 status.leaked = leaked;
+            }
+            // Steps that read values their input did not hold, where those mattered: their
+            // inputs hold more, and `queue_runs` runs them again with the bands that gives.
+            if let (Some(reads), Some(keys)) = (step_reads.as_mut(), &status.requested) {
+                let steps = fingerprint(keys);
+                let trusted = counted.iter().zip(counts).take(read_whole_inputs(counts));
+                for (running, (&(step, band), count)) in trusted.enumerate() {
+                    if reads.take_run(steps, running, count.reads, band, &voxelized.grid) {
+                        debug!(
+                            "Step {step} of entity {entity:?} read {:?} past its input; \
+                             running it again with its input holding that.",
+                            count.reads
+                        );
+                    }
+                }
             }
         }
         let needed = found
@@ -1368,6 +1442,7 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
 #[cfg(test)]
 mod tests {
     use super::*;
+    use distill_gpu::FieldFlags;
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
@@ -1388,12 +1463,14 @@ mod tests {
     }
 
     const SHELL: &str = "override thickness: f32 = 1.0;
-        override depth: f32 = thickness;
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }";
     const OFFSET: &str = "override amount: f32 = 0.5;
-        override reach: f32 = amount;
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
     const SHAPE: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.0; }";
+
+    fn reads(inside: f32, outside: f32) -> Reads {
+        Reads { inside, outside }
+    }
 
     fn band(inside: f32, outside: f32) -> MeshBand {
         MeshBand { inside, outside }
@@ -1402,22 +1479,43 @@ mod tests {
     /// Each field holds as far as the step after it reads, adding up back to the mesh; a
     /// step that makes a shape of its own asks nothing of the field before it, and a step
     /// switched off passes on what the step after asks.
+    /// Readings count up to and including the first step that ran out of bricks, whose
+    /// own input was whole, and not from the steps after, whose inputs were not.
+    #[test]
+    fn readings_count_only_from_steps_whose_inputs_were_whole() {
+        let count = |flags| StepCount {
+            flags: FieldFlags(flags),
+            ..default()
+        };
+        let whole = count(0);
+        let overflowed = count(FieldFlags::OVERFLOWED | FieldFlags::NOT_WHOLE);
+        let after = count(FieldFlags::NOT_WHOLE);
+        assert_eq!(read_whole_inputs(&[whole, whole]), 2);
+        assert_eq!(read_whole_inputs(&[whole, overflowed, after, after]), 2);
+        assert_eq!(read_whole_inputs(&[overflowed, after]), 1);
+        assert_eq!(read_whole_inputs(&[]), 0);
+    }
+
     #[test]
     fn each_field_holds_as_far_as_the_step_after_reads() {
         let none = MeshBand::default();
-        let (fields, mesh) = bands(&[run(SHAPE, &[]), run(SHELL, &[])]);
+        let (fields, mesh) = bands(
+            &[run(SHAPE, &[]), run(SHELL, &[])],
+            &[Reads::default(), reads(1.0, 0.0)],
+        );
         assert_eq!(fields, [band(1.0, 0.0), none]);
         assert_eq!(mesh, none);
 
         let off = (StepKey::Pass, StepPlan::Pass(None));
-        let (fields, mesh) = bands(&[run(OFFSET, &[]), off, run(SHELL, &[])]);
+        let (fields, mesh) = bands(
+            &[run(OFFSET, &[]), off, run(SHELL, &[])],
+            &[reads(0.0, 0.5), reads(1.0, 0.0)],
+        );
         assert_eq!(fields, [band(1.0, 0.0), none, none]);
         assert_eq!(mesh, band(1.0, 1.5));
 
-        // The values set, not the defaults.
-        let (_, mesh) = bands(&[run(SHELL, &[("thickness", 2.0)])]);
-        assert_eq!(mesh, band(2.0, 0.0));
         // On a grid, past the surface's band.
+        let (_, mesh) = bands(&[run(SHELL, &[])], &[reads(2.0, 0.0)]);
         assert_eq!(
             mesh.on(&grid()),
             Band {

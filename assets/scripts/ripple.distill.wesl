@@ -9,10 +9,6 @@
 override amplitude: f32 = 0.02;
 // Ripples per model unit.
 override frequency: f32 = 6.0;
-// The surface moves out by up to the amplitude, so the grid leaves room for it, and in as
-// far, so the field before holds exact values that deep.
-override reach: f32 = abs(amplitude);
-override depth: f32 = abs(amplitude);
 
 const TAU: f32 = 6.28318530718;
 

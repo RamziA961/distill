@@ -17,8 +17,8 @@ use distill_core::{SdfGrid, SparseField};
 
 use crate::preview::FieldBinding;
 use distill_gpu::{
-    Band, BrickTally, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep, SparseSdf,
-    StepRunner,
+    Band, BrickTally, LookStep, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep,
+    SparseSdf, StepRunner,
 };
 
 /// Names a field of a pipeline, which the render world holds in [`SparseFields`]: the
@@ -85,18 +85,30 @@ impl SparseFields {
 /// What runs steps from one sparse field into another.
 pub(crate) struct GpuSteps {
     runner: StepRunner,
-    /// What a step that cannot run does instead: pass its input through.
+    /// What a step that cannot run does instead: pass its input through, in a run and in
+    /// a rough look.
     identity: ScriptStep,
+    identity_look: LookStep,
 }
 
 impl GpuSteps {
     pub(crate) fn new(device: &RenderDevice) -> Result<Self, String> {
         let device = device.wgpu_device();
         let runner = StepRunner::new(device).map_err(|e| e.to_string())?;
-        let identity = Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
-            .and_then(|script| ScriptStep::new(device, &runner, &script, &[]))
-            .map_err(|e| e.to_string())?;
-        Ok(Self { runner, identity })
+        let (identity, identity_look) =
+            Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
+                .and_then(|script| {
+                    Ok((
+                        ScriptStep::new(device, &runner, &script, &[])?,
+                        LookStep::new(device, &runner, &script, &[])?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+        Ok(Self {
+            runner,
+            identity,
+            identity_look,
+        })
     }
 
     /// Records running `script` with `values` from `input`, which holds `input_band`, into
@@ -128,8 +140,9 @@ impl GpuSteps {
     }
 
     /// Records running `script` with `values` from `input` into `output` at their cells'
-    /// corners alone: see [`StepRunner::run_corners`]. A script the GPU refuses passes its
-    /// input through, and its error is returned.
+    /// corners alone, nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A
+    /// script the GPU refuses passes its input through, and its error is returned.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_corners(
         &self,
         device: &RenderDevice,
@@ -138,12 +151,13 @@ impl GpuSteps {
         values: &[(String, f64)],
         input: &SparseSdf,
         output: &SparseSdf,
+        nudge: f32,
     ) -> Result<(), ScriptError> {
-        let built = self.build(device, script, values);
         let device = device.wgpu_device();
-        let step = built.as_ref().unwrap_or(&self.identity);
+        let built = LookStep::new(device, &self.runner, script, &borrowed(values));
+        let step = built.as_ref().unwrap_or(&self.identity_look);
         self.runner
-            .run_corners(device, encoder, step, input, output);
+            .run_corners(device, encoder, step, input, output, nudge);
         built.map(|_| ())
     }
 
@@ -154,9 +168,18 @@ impl GpuSteps {
         script: &Script,
         values: &[(String, f64)],
     ) -> Result<ScriptStep, ScriptError> {
-        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        ScriptStep::new(device.wgpu_device(), &self.runner, script, &values)
+        ScriptStep::new(
+            device.wgpu_device(),
+            &self.runner,
+            script,
+            &borrowed(values),
+        )
     }
+}
+
+/// `values` as steps are built with them.
+fn borrowed(values: &[(String, f64)]) -> Vec<(&str, f64)> {
+    values.iter().map(|(n, v)| (n.as_str(), *v)).collect()
 }
 
 impl std::fmt::Debug for GpuSteps {

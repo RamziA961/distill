@@ -80,7 +80,7 @@ impl Pipeline {
 }
 
 /// A shell's inner wall, 24 voxels in, lies far past the band about the voxelized cube's
-/// surface. With the shell's depth declared, the step before it, which passes the cube
+/// surface. Held as deep as the shell reads, the step before it, which passes the cube
 /// through, and the voxelized cube hold bricks that deep, and in one run the wall is where
 /// the exact distance puts it, as a dense field would.
 #[test]
@@ -155,8 +155,8 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     assert!(inner > 100, "only {inner} voxels about the inner wall");
 }
 
-/// The same shell with no depth declared reads its wall off the cube's corners, a voxel
-/// or more off: what declaring it is for.
+/// The same shell, its input held no deeper than the band about its surface, reads its
+/// wall off the cube's corners, a voxel or more off: what holding it deeper is for.
 #[test]
 fn a_shell_deeper_than_its_band_is_read_off_corners() {
     let (device, queue) = gpu();

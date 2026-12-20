@@ -233,7 +233,6 @@ fn status(
                     resolution: grid.resolution.to_array(),
                     voxel_size: grid.voxel_size,
                     room: sides(room.and_then(GridRoom::applied).unwrap_or_default()),
-                    grown: sides(room.map(GridRoom::grown).unwrap_or_default()),
                     cut: room.map_or(Vec::new(), |room| {
                         let names = ["-x", "+x", "-y", "+y", "-z", "+z"];
                         (names.iter().zip(room.cut()))

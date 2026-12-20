@@ -26,23 +26,20 @@ use crate::{
 /// The function every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
-/// The parameter a script declares to say how far, in model units, it can move the surface
-/// outward: `override reach: f32 = amount;`. Its input holds exact values that far outside
-/// its surface, and the grid leaves at least that much room around the mesh.
-pub const REACH_PARAMETER: &str = "reach";
-
-/// The parameter a script declares to say how far, in model units, it can make surface
-/// inside its input's: `override depth: f32 = thickness;`. Its input holds exact values
-/// that far inside its surface.
-pub const DEPTH_PARAMETER: &str = "depth";
-
 /// Must match `@workgroup_size` of `distill_script_corners` in [`HOST_ENTRY`] and of
 /// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
 /// Appended to every script: runs its `sdf` at every corner of the grid's cells, then at
-/// every voxel of the bricks `step.wesl` gives out. Appended rather than prepended so
-/// errors in the script keep its own line numbers.
+/// every voxel of the bricks `step.wesl` gives out, or at every corner for a rough look.
+/// Appended rather than prepended so errors in the script keep its own line numbers.
+///
+/// At a voxel of a brick within the output's band, where the script read values outside
+/// its input's bricks, it runs again with each nudged on its own by as much as
+/// interpolating it can be off, up and down, then all together: those that move its result
+/// should have been held, and the step notes how far out they lay. A rough look does the
+/// same with every value it reads, and notes how far from its input's surface the step
+/// read where it matters.
 const HOST_ENTRY: &str = "
 
 @compute @workgroup_size(4, 4, 4)
@@ -53,6 +50,37 @@ fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     let id = distill::script::corner_voxel(corner);
     let d = distill::script::input(id);
     distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
+}
+
+// Whether `sdf` at `p`, voxel `id`'s centre, where it gave `value`, moves with the
+// `index`th value it read outside its input's bricks nudged up or down, or all of them for
+// `ALL_READS`.
+fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32) -> bool {
+    distill::script::nudge(index, true);
+    if (distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)))) {
+        return true;
+    }
+    distill::script::nudge(index, false);
+    return distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
+}
+
+// Finds which values `sdf` read outside its input's bricks at `p`, voxel `id`'s centre,
+// where it gave `value`, its result depends on: each noted value nudged on its own, then,
+// should none matter alone, all together. Whether any did.
+fn distill_find_reads_that_matter(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
+    let noted = distill::script::noted_read_count();
+    var any = false;
+    for (var index = 0u; index < noted; index++) {
+        if (distill_moves_when_nudged(p, id, value, index)) {
+            distill::script::depends_on_read(index);
+            any = true;
+        }
+    }
+    if (!any && distill_moves_when_nudged(p, id, value, distill::script::ALL_READS)) {
+        distill::script::depends_on_reads(noted);
+        any = true;
+    }
+    return any;
 }
 
 @compute @workgroup_size(9, 9, 1)
@@ -67,9 +95,30 @@ fn distill_script_bricks(
     for (var z = 0u; z < 9u; z++) {
         let texel = vec3<u32>(local.xy, z);
         let id = distill::script::brick_voxel(slot, texel);
-        let d = distill::script::input(id);
-        distill::script::write_brick(slot, texel, sdf(distill::script::voxel_center(id), d), d);
+        let p = distill::script::voxel_center(id);
+        distill::script::begin_reads(false);
+        let value = sdf(p, distill::script::input_as_read(id));
+        if (distill::script::reads_need_checking(value)
+            && distill_find_reads_that_matter(p, id, value)) {
+            distill::script::report_run_reads();
+        }
+        distill::script::write_brick(slot, texel, value, distill::script::input(id));
     }
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn distill_script_look(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!distill::script::is_corner(corner)) {
+        return;
+    }
+    let id = distill::script::corner_voxel(corner);
+    let p = distill::script::voxel_center(id);
+    distill::script::begin_reads(true);
+    let value = sdf(p, distill::script::input_as_read(id));
+    if (distill_find_reads_that_matter(p, id, value)) {
+        distill::script::report_look_reads(value);
+    }
+    distill::script::write_corner(corner, value, distill::script::input(id));
 }
 ";
 
@@ -97,11 +146,6 @@ pub enum ScriptError {
     ParameterId(String),
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
     UnsupportedParameter { name: String, ty: String },
-    #[error(
-        "`override {0}` must be an f32 worked out from numbers and the script's other \
-         parameters, with + - * /, abs, min, max and clamp"
-    )]
-    Declared(&'static str),
     /// The GPU refused the step. Checks before it should have caught any mistake in the
     /// script or its values, so this is a bug in distill or the driver.
     #[error("the GPU refused the script: {0}")]
@@ -190,75 +234,17 @@ impl Script {
 
         let module = shaders::compile_source(&format!("{source}{HOST_ENTRY}"))?;
         let parameters = parameters(&module)?;
-        let script = Self {
+        Ok(Self {
             module,
             parameters,
             reads_input,
-        };
-        // Worked out from the defaults, with a value of 0 for parameters that have none,
-        // to refuse a reach or depth that cannot be worked out on the CPU.
-        for name in [REACH_PARAMETER, DEPTH_PARAMETER] {
-            if script
-                .declared(name, &[])
-                .is_some_and(|value| value.is_err())
-            {
-                return Err(ScriptError::Declared(name));
-            }
-        }
-        Ok(script)
-    }
-
-    /// How far, in model units, the script says it can move the surface outward with
-    /// `values` for its parameters, from its [`REACH_PARAMETER`]: `None` if it declares
-    /// none. A reach below zero, or not a number, is zero.
-    pub fn reach(&self, values: &[(&str, f64)]) -> Option<Result<f64, ScriptError>> {
-        self.declared(REACH_PARAMETER, values)
-    }
-
-    /// How far, in model units, the script says it can make surface inside its input's
-    /// with `values` for its parameters, from its [`DEPTH_PARAMETER`]: `None` if it
-    /// declares none. A depth below zero, or not a number, is zero.
-    pub fn depth(&self, values: &[(&str, f64)]) -> Option<Result<f64, ScriptError>> {
-        self.declared(DEPTH_PARAMETER, values)
+        })
     }
 
     /// Whether its `sdf` reads its input, `d` or the field through `sample_sdf`: a script
     /// that makes a shape of its own asks nothing of the field before it.
     pub fn reads_input(&self) -> bool {
         self.reads_input
-    }
-
-    /// The value of the override `name`, worked out with `values` for the parameters,
-    /// at least zero: `None` if it declares none.
-    fn declared(
-        &self,
-        name: &'static str,
-        values: &[(&str, f64)],
-    ) -> Option<Result<f64, ScriptError>> {
-        let (_, declared) = self
-            .module
-            .overrides
-            .iter()
-            .find(|(_, o)| o.name.as_deref() == Some(name))?;
-        let is_f32 = matches!(
-            self.module.types[declared.ty].inner,
-            TypeInner::Scalar(naga::Scalar::F32)
-        );
-        let given = values
-            .iter()
-            .find(|(given, _)| *given == name)
-            .map(|&(_, value)| value);
-        let value = match (is_f32, given, declared.init) {
-            (false, _, _) => None,
-            (true, Some(value), _) => Some(value),
-            (true, None, Some(init)) => evaluate(&self.module, init, values),
-            (true, None, None) => Some(0.0),
-        };
-        Some(
-            value
-                .map(|value| if value > 0.0 { value } else { 0.0 })
-                .ok_or(ScriptError::Declared(name)),
-        )
     }
 
     pub fn parameters(&self) -> &[Parameter] {
@@ -430,65 +416,6 @@ fn parameters(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
         .collect()
 }
 
-/// The value of `expression`, an override's initializer, with `values` for the script's
-/// parameters and their defaults otherwise; a parameter with neither is 0. `None` if it
-/// uses anything but numbers, parameters, arithmetic, `abs`, `min`, `max` and `clamp`.
-fn evaluate(
-    module: &Module,
-    expression: naga::Handle<Expression>,
-    values: &[(&str, f64)],
-) -> Option<f64> {
-    use naga::{BinaryOperator as B, MathFunction as M, UnaryOperator as U};
-    let eval = |expression| evaluate(module, expression, values);
-    Some(match module.global_expressions[expression] {
-        Expression::Literal(literal) => literal_value(literal)?,
-        Expression::ZeroValue(_) => 0.0,
-        Expression::Constant(constant) => eval(module.constants[constant].init)?,
-        Expression::Override(handle) => {
-            let o = &module.overrides[handle];
-            let given = values
-                .iter()
-                .find(|(name, _)| o.name.as_deref() == Some(*name))
-                .map(|&(_, value)| value);
-            match (given, o.init) {
-                (Some(value), _) => value,
-                (None, Some(init)) => eval(init)?,
-                (None, None) => 0.0,
-            }
-        }
-        Expression::As { expr, .. } => eval(expr)?,
-        Expression::Unary {
-            op: U::Negate,
-            expr,
-        } => -eval(expr)?,
-        Expression::Binary { op, left, right } => {
-            let (left, right) = (eval(left)?, eval(right)?);
-            match op {
-                B::Add => left + right,
-                B::Subtract => left - right,
-                B::Multiply => left * right,
-                B::Divide => left / right,
-                _ => return None,
-            }
-        }
-        Expression::Math {
-            fun,
-            arg,
-            arg1,
-            arg2,
-            ..
-        } => match (fun, arg1, arg2) {
-            (M::Abs, None, None) => eval(arg)?.abs(),
-            (M::Min, Some(b), None) => eval(arg)?.min(eval(b)?),
-            (M::Max, Some(b), None) => eval(arg)?.max(eval(b)?),
-            // As WGSL's clamp, which takes `high` should `low` be above it.
-            (M::Clamp, Some(low), Some(high)) => eval(arg)?.max(eval(low)?).min(eval(high)?),
-            _ => return None,
-        },
-        _ => return None,
-    })
-}
-
 fn literal_value(literal: Literal) -> Option<f64> {
     Some(match literal {
         Literal::F64(v) => v,
@@ -518,38 +445,69 @@ impl ScriptStep {
         script: &Script,
         values: &[(&str, f64)],
     ) -> Result<Self, ScriptError> {
-        script.check_values(values)?;
-        // Only the grid's room and the bands read the reach and depth, but values they
-        // cannot be worked out from are refused here as any other bad value is.
-        script.reach(values).transpose()?;
-        script.depth(values).transpose()?;
-        // The checks above should leave nothing for wgpu to refuse, but if it does, report
-        // it here rather than leave a broken pipeline to fail when it runs.
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("distill script"),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
-        });
-        let pipeline = |entry_point| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&runner.layout),
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: values,
-                    ..Default::default()
-                },
-                cache: None,
-            })
-        };
-        let corners = pipeline("distill_script_corners");
-        let bricks = pipeline("distill_script_bricks");
-        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-            return Err(ScriptError::Pipeline(error.to_string()));
-        }
+        let [corners, bricks] = build(
+            device,
+            runner,
+            script,
+            values,
+            ["distill_script_corners", "distill_script_bricks"],
+        )?;
         Ok(Self { corners, bricks })
     }
+}
+
+/// A script built for the GPU with its parameter values to take a rough look at what it
+/// makes, at cells' corners alone, noting how far from its input's surface it reads: see
+/// [`StepRunner::run_corners`].
+pub struct LookStep(wgpu::ComputePipeline);
+
+impl LookStep {
+    /// Builds `script` with `values` for its parameters, for `runner`, as
+    /// [`ScriptStep::new`] does.
+    pub fn new(
+        device: &wgpu::Device,
+        runner: &StepRunner,
+        script: &Script,
+        values: &[(&str, f64)],
+    ) -> Result<Self, ScriptError> {
+        let [look] = build(device, runner, script, values, ["distill_script_look"])?;
+        Ok(Self(look))
+    }
+}
+
+/// The pipelines running `script` with `values` from each of `HOST_ENTRY`'s `entry_points`.
+fn build<const N: usize>(
+    device: &wgpu::Device,
+    runner: &StepRunner,
+    script: &Script,
+    values: &[(&str, f64)],
+    entry_points: [&str; N],
+) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
+    script.check_values(values)?;
+    // The check above should leave nothing for wgpu to refuse, but if it does, report it
+    // here rather than leave a broken pipeline to fail when it runs.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("distill script"),
+        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(script.module.clone())),
+    });
+    let pipelines = entry_points.map(|entry_point| {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry_point),
+            layout: Some(&runner.layout),
+            module: &shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: values,
+                ..Default::default()
+            },
+            cache: None,
+        })
+    });
+    if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+        return Err(ScriptError::Pipeline(error.to_string()));
+    }
+    Ok(pipelines)
 }
 
 /// Runs script steps from one sparse field into another: see `script.wesl` and
@@ -661,6 +619,14 @@ impl StepRunner {
                         min_binding_size: None,
                     },
                 ),
+                entry(
+                    3,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         );
         let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -730,8 +696,14 @@ impl StepRunner {
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, input_band, output, band);
+        let ScriptGroups { read, write, marks } = self.script_groups(
+            device,
+            input,
+            input_band,
+            output,
+            band,
+            interpolation_error(grid),
+        );
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = bind(
             device,
@@ -806,32 +778,38 @@ impl StepRunner {
     /// grid too large for bricks, from an input of corners alone, such as
     /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
+    /// How far from its input's surface it reads where that matters is left in the
+    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
+    /// it reads matters where nudging it by `nudge` moves the result, which should be the
+    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges.
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        step: &ScriptStep,
+        step: &LookStep,
         input: &SparseSdf,
         output: &SparseSdf,
+        nudge: f32,
     ) {
         let grid = input.grid();
         debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE);
+            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE, nudge);
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
             encoder,
             "distill step corners",
             &[(0, &read), (1, &write), (3, &marks)],
         );
-        pass.set_pipeline(&step.corners);
+        pass.set_pipeline(&step.0);
         dispatch_over(&mut pass, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
         dispatch_over(&mut pass, sparse::cells(grid));
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
-    /// read, `output` to write, and the output's marks with both bands.
+    /// read, `output` to write, and the output's marks with both bands and how far to nudge
+    /// values read outside the input's bricks, `nudge`, in model units.
     fn script_groups(
         &self,
         device: &wgpu::Device,
@@ -839,16 +817,22 @@ impl StepRunner {
         input_band: Band,
         output: &SparseSdf,
         band: Band,
+        nudge: f32,
     ) -> ScriptGroups {
-        let uniform = |label, band: Band| {
+        let uniform = |label, contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
-                contents: bytemuck::bytes_of(&band),
+                contents,
                 usage: wgpu::BufferUsages::UNIFORM,
             })
         };
-        let band = uniform("distill step band", band);
-        let input_band = uniform("distill step input band", input_band);
+        let band = uniform("distill step band", bytemuck::bytes_of(&band));
+        let input_band = uniform("distill step input band", bytemuck::bytes_of(&input_band));
+        // Padded to the 16 bytes a uniform buffer may need to be.
+        let nudge = uniform(
+            "distill step read nudge",
+            bytemuck::bytes_of(&[nudge, 0.0, 0.0, 0.0]),
+        );
         ScriptGroups {
             read: input.read_group(device, &self.read_layout),
             write: bind(
@@ -871,10 +855,19 @@ impl StepRunner {
                     (0, output.marks().as_entire_binding()),
                     (1, band.as_entire_binding()),
                     (2, input_band.as_entire_binding()),
+                    (3, nudge.as_entire_binding()),
                 ],
             ),
         }
     }
+}
+
+/// How far a value interpolated from its cell's corners on `grid` can lie from the field's
+/// own, for a field that changes no faster than a distance, in model units: the distance
+/// to its nearest corner, at most half a cell's diagonal. A run nudges each value its step
+/// reads outside its input's bricks by this much to see whether the result depends on it.
+pub fn interpolation_error(grid: &distill_core::SdfGrid) -> f32 {
+    0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
 }
 
 /// What [`StepRunner::script_groups`] gives.
@@ -946,42 +939,6 @@ mod tests {
             "fn grow(d: f32) -> f32 { return d - 0.1; }
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return grow(d); }"
         ));
-    }
-
-    /// A depth is worked out from the script's parameters, as a reach is.
-    #[test]
-    fn a_depth_follows_the_parameters_it_is_worked_out_from() {
-        let script = compile(
-            "override thickness: f32 = 0.2;
-             override depth: f32 = thickness * 2.0;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
-        )
-        .unwrap();
-        assert_eq!(script.depth(&[]).unwrap().unwrap(), 0.4000000059604645);
-        assert_eq!(script.depth(&[("thickness", 0.5)]).unwrap().unwrap(), 1.0);
-        assert!(script.reach(&[]).is_none());
-        assert!(
-            compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
-                .unwrap()
-                .depth(&[])
-                .is_none()
-        );
-    }
-
-    /// An offset by a signed amount reads as deep as it shrinks and reaches as far as it
-    /// grows; a negative one counts as none.
-    #[test]
-    fn a_signed_offset_works_out_its_reach_and_depth() {
-        let script = compile(
-            "override amount: f32 = 0.5;
-             override reach: f32 = amount;
-             override depth: f32 = -amount;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
-        )
-        .unwrap();
-        assert_eq!(script.reach(&[]).unwrap().unwrap(), 0.5);
-        assert_eq!(script.depth(&[]).unwrap().unwrap(), 0.0);
-        assert_eq!(script.depth(&[("amount", -0.25)]).unwrap().unwrap(), 0.25);
     }
 
     #[test]
@@ -1097,51 +1054,6 @@ mod tests {
                 (Bool, Some(1.0))
             ]
         );
-    }
-
-    #[test]
-    fn reach_is_worked_out_from_the_values() {
-        let script = compile(
-            "override amount: f32 = 0.25;
-             override reach: f32 = max(abs(amount) * 2.0 - 0.1, 0.0);
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        let reach = |values: &[(&str, f64)]| script.reach(values).unwrap().unwrap();
-        assert!((reach(&[]) - 0.4).abs() < 1e-6);
-        assert!((reach(&[("amount", -1.0)]) - 1.9).abs() < 1e-6);
-        // Shrinking reaches nowhere.
-        assert_eq!(reach(&[("amount", 0.01)]), 0.0);
-        // A value for the reach itself overrides it.
-        assert_eq!(reach(&[("reach", 3.0)]), 3.0);
-        // The reach is a parameter like any other.
-        assert!(script.parameters().iter().any(|p| p.name == "reach"));
-    }
-
-    #[test]
-    fn a_script_without_a_reach_has_none() {
-        let script = compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(script.reach(&[]).is_none());
-    }
-
-    #[test]
-    fn a_reach_the_cpu_cannot_work_out_is_refused() {
-        for reach in [
-            "override reach: f32 = sin(amount);",
-            "override reach: u32 = 1u;",
-        ] {
-            let error = compile(&format!(
-                "override amount: f32 = 0.25;
-                 {reach}
-                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return d - amount; }}"
-            ))
-            .unwrap_err();
-            assert!(
-                matches!(error, ScriptError::Declared(REACH_PARAMETER)),
-                "{reach}: {error}"
-            );
-        }
     }
 
     #[test]

@@ -166,6 +166,10 @@ The tests that need a GPU are built only with the `gpu-tests` feature, and fail 
 one. CI has no GPU, so run `mise run test-gpu` locally before opening a pull request that
 touches GPU code.
 
+Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would be (which
+`mise.toml` sets for every command): `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`.
+Add `-- --test-threads=1` to keep each test's logs together.
+
 The FPS overlay waits for the display's refresh. To see what a frame really costs, run with
 `DISTILL_NO_VSYNC=1`.
 

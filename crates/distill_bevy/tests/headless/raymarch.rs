@@ -803,15 +803,18 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
 }
 
 /// A ray that meets the inside where it leaves the grid is a sign error, drawn red: here a
-/// step makes the far side of the grid inside, as a mesh with a hole can. It says it reaches
-/// a radius past the sphere, so rays beside the sphere leave the grid through that side.
+/// step makes the far side of the grid inside, as a mesh with a hole can, out to a radius
+/// past the sphere, which the grid makes room for, so rays beside the sphere leave the grid
+/// through that side.
 #[test]
 fn the_sign_view_marks_the_inside_at_the_grids_edge() {
     let rendered = render(&Setup {
         view: PreviewView::Sign,
         script: Some(
-            "override reach: f32 = 1.0;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { if (p.z < -0.5) { return -1.0; } return d; }",
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 if (p.z < -0.5 && length(p.xy) < 2.0) { return -1.0; }
+                 return d;
+             }",
         ),
         ..default()
     });

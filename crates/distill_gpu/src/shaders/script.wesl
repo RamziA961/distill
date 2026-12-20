@@ -10,9 +10,9 @@
 // of every cell of 8³ voxels, then at every voxel of the cells the surface comes near;
 // elsewhere the field is its cell's corners interpolated, a few voxels off at worst, and
 // where its surface reaches a cell its corners showed far, that cell is given a brick too.
-// Its input holds exact values as far from its surface as the step declares it reads:
-// see `reach` and `depth` below. It reads one field and writes another, so the result
-// never depends on the order points run in.
+// Its input holds exact values as far from its surface as the step reads where that
+// matters: see below. It reads one field and writes another, so the result never depends
+// on the order points run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses.
@@ -34,37 +34,17 @@
 // matters: the base is cut before hollowing so the cut face gets a wall, a closed floor;
 // hollowed first, the base is left open.
 //
-// A step that moves its input's surface outward, as an offset does, says how far, in model
-// units, with an override named `reach`, worked out from its other parameters with + - * /,
-// abs, min, max and clamp:
-//
-//     override amount: f32 = 0.05;
-//     override reach: f32 = amount;
-//
-// A step that makes surface inside its input's, as hollowing or shrinking does, says how
-// far in with an override named `depth`, worked out the same way:
-//
-//     override thickness: f32 = 0.1;
-//     override depth: f32 = thickness;
-//
-// Most steps need one of the two. One that can move the surface either way, as an offset
-// by a signed amount or a displacement does, declares both; a negative one counts as none:
-//
-//     override reach: f32 = amount;
-//     override depth: f32 = -amount;
-//
-// Its input then holds exact values that far in and out of its surface, where the step
-// reads it, and the steps before and the voxelized mesh hold what that needs. A step
-// that says less reads values between there and the surface interpolated, off by up to a
-// few voxels. A step that never reads `d`, such as one that makes a shape of its own,
-// asks nothing of its input. Cutting reaches nowhere and needs neither.
-//
-// The grid is fitted to where the result goes, which a rough look at cells' corners finds
-// before the mesh is voxelized, so a step that turns or moves the model, or adds a shape
-// beyond it, needs no reach for room; a declared reach is the least room the grid leaves.
-// Detail finer than a cell that the look misses gets room after a run, at the cost of
-// running again on a grid with larger voxels. A result that runs on for ever, such as a
-// ground plane, gets none and is cut off at the grid's edge: bound it with a box.
+// A step says nothing of how far it reads or moves the surface: both are measured. Before
+// the steps run, a rough look runs them at the corners of cells over the largest box the
+// grid may take, and sees how far from its input's surface each reads where its result
+// depends on what it read, and where the result goes. Each field then holds exact values
+// as far from its surface as the step after it reads, the voxelized mesh too, and the
+// grid leaves room for the result. A value that matters only by a hair, such as `d` where
+// a far shape is the surface of `min(d, shape)`, does not count. As a step runs, each
+// value it reads outside its input's exact values, where its result must be exact, is
+// checked: if nudging it by as much as interpolating it can be off moves the result, the
+// input holds it next time, and the steps run again. A result that runs on for ever, such
+// as a ground plane, is cut off at the grid's edge: bound it with a box.
 //
 // Choose sizes from the model's bounds and the grid's voxel size: a detail finer than a
 // voxel is lost. `d` is a true distance only while every step before kept it one.
@@ -77,8 +57,8 @@
 
 import package::common_types::sdf_to_texel;
 import package::sparse::{
-    BRICK, Counter, SIDE, atlas_origin, cell_at, cells_of, corner_index_of, corner_voxel_of,
-    field_at,
+    BRICK, Band, Counter, SIDE, atlas_origin, cell_at, cells_of, corner_index_of,
+    corner_voxel_of, field_at, field_held_at,
 };
 import package::sparse_field::grid;
 
@@ -101,6 +81,48 @@ var<storage, read_write> output_counter: Counter;
 @group(1) @binding(4)
 var output_pool: texture_storage_3d<r16float, write>;
 
+// How far from its surface the output holds its values in bricks, in voxels: as far as the
+// step after it reads.
+@group(3) @binding(1)
+var<uniform> band: Band;
+
+// How far from its surface the input holds its values in bricks, in voxels.
+@group(3) @binding(2)
+var<uniform> input_band: Band;
+
+// How far each value read outside the input's bricks is nudged, up and down, to see
+// whether the result depends on it, in model units: as far as interpolating it from its
+// cell's corners can be off on the grid the step runs on.
+@group(3) @binding(3)
+var<uniform> read_nudge: f32;
+
+// What the script has read of its input at the point it runs at, through `note_read`:
+// how many values it read outside the input's bricks, the first `NOTED_READS` of them as
+// read, and the furthest inside and outside the input's surface of those its result
+// depends on, in model units (see `depends_on_read`).
+var<private> unheld_reads: u32;
+var<private> noted_reads: array<f32, NOTED_READS>;
+var<private> furthest_inside: f32;
+var<private> furthest_outside: f32;
+// How far values read are nudged, 0 while they are noted rather than nudged, and which of
+// them: its index among those read outside the input's bricks, or `ALL_READS`.
+var<private> nudge_amount: f32;
+var<private> nudged_read: u32;
+// Whether values read from the input's bricks count too, as in a rough look, whose input
+// has none.
+var<private> count_held_reads: bool;
+
+// Values read at a point that are each nudged on their own to see whether the result
+// depends on them; past these, only all of them together are.
+const NOTED_READS: u32 = 16u;
+
+// Stands for every value read, in `nudge`.
+const ALL_READS: u32 = 0xffffffffu;
+
+// Cells within which of its surface a rough look's corner counts what it read: those
+// about the surface, a corner from it, and no further.
+const LOOK_WINDOW_CELLS: f32 = 2.0;
+
 /// The width of one voxel, in model units.
 fn voxel_size() -> f32 {
     return grid.voxel_size;
@@ -121,20 +143,21 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     let i0 = vec3<u32>(clamp(vec3<i32>(base), vec3<i32>(0), last));
     let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
 
-    let c000 = field_at(vec3<u32>(i0.x, i0.y, i0.z));
-    let c100 = field_at(vec3<u32>(i1.x, i0.y, i0.z));
-    let c010 = field_at(vec3<u32>(i0.x, i1.y, i0.z));
-    let c110 = field_at(vec3<u32>(i1.x, i1.y, i0.z));
-    let c001 = field_at(vec3<u32>(i0.x, i0.y, i1.z));
-    let c101 = field_at(vec3<u32>(i1.x, i0.y, i1.z));
-    let c011 = field_at(vec3<u32>(i0.x, i1.y, i1.z));
-    let c111 = field_at(vec3<u32>(i1.x, i1.y, i1.z));
+    var held = true;
+    let c000 = field_held_at(vec3<u32>(i0.x, i0.y, i0.z), &held);
+    let c100 = field_held_at(vec3<u32>(i1.x, i0.y, i0.z), &held);
+    let c010 = field_held_at(vec3<u32>(i0.x, i1.y, i0.z), &held);
+    let c110 = field_held_at(vec3<u32>(i1.x, i1.y, i0.z), &held);
+    let c001 = field_held_at(vec3<u32>(i0.x, i0.y, i1.z), &held);
+    let c101 = field_held_at(vec3<u32>(i1.x, i0.y, i1.z), &held);
+    let c011 = field_held_at(vec3<u32>(i0.x, i1.y, i1.z), &held);
+    let c111 = field_held_at(vec3<u32>(i1.x, i1.y, i1.z), &held);
 
     let x00 = mix(c000, c100, f.x);
     let x10 = mix(c010, c110, f.x);
     let x01 = mix(c001, c101, f.x);
     let x11 = mix(c011, c111, f.x);
-    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size;
+    return note_read(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size, held);
 }
 
 /// The input field averaged over `p` and six points `radius` model units away along the
@@ -154,6 +177,114 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
 // The input field at voxel `id`'s centre, in model units.
 fn input(id: vec3<u32>) -> f32 {
     return field_at(id) * grid.voxel_size;
+}
+
+// The input field at voxel `id`'s centre, in model units, as the script reads it for `d`:
+// through `note_read`.
+fn input_as_read(id: vec3<u32>) -> f32 {
+    var held = true;
+    let value = field_held_at(id, &held) * grid.voxel_size;
+    return note_read(value, held);
+}
+
+// `value`, read from the input, `held` in a brick or else its cell's corners interpolated.
+// One not held, or any in a rough look, is counted and noted, or nudged as `nudge` asked.
+fn note_read(value: f32, held: bool) -> f32 {
+    if (held && !count_held_reads) {
+        return value;
+    }
+    let index = unheld_reads;
+    unheld_reads += 1u;
+    if (nudge_amount != 0.0) {
+        let nudged = nudged_read == ALL_READS || nudged_read == index;
+        return value + select(0.0, nudge_amount, nudged);
+    }
+    if (index < NOTED_READS) {
+        noted_reads[index] = value;
+    }
+    return value;
+}
+
+// Starts noting what the script reads at a point; with `count_held`, values read from the
+// input's bricks count too.
+fn begin_reads(count_held: bool) {
+    unheld_reads = 0u;
+    furthest_inside = 0.0;
+    furthest_outside = 0.0;
+    nudge_amount = 0.0;
+    count_held_reads = count_held;
+}
+
+// How many of the values read outside the input's bricks were noted, each to be nudged on
+// its own.
+fn noted_read_count() -> u32 {
+    return min(unheld_reads, NOTED_READS);
+}
+
+// Nudges the `index`th value read outside the input's bricks, and no other, or all of them
+// for `ALL_READS`, by `read_nudge`, up or down, from the next time the script runs.
+fn nudge(index: u32, up: bool) {
+    nudge_amount = select(-read_nudge, read_nudge, up);
+    nudged_read = index;
+    unheld_reads = 0u;
+}
+
+// Whether `nudged`, the script's result with values it read nudged, differs from `value`,
+// its result as read, by more than a quarter of a voxel.
+fn result_moved(value: f32, nudged: f32) -> bool {
+    return abs(nudged - value) > 0.25 * grid.voxel_size || is_number(nudged) != is_number(value);
+}
+
+// Counts the `index`th noted value among those the result depends on.
+fn depends_on_read(index: u32) {
+    let value = noted_reads[index];
+    furthest_inside = max(furthest_inside, -value);
+    furthest_outside = max(furthest_outside, value);
+}
+
+// Counts the first `count` noted values among those the result depends on.
+fn depends_on_reads(count: u32) {
+    for (var index = 0u; index < count; index++) {
+        depends_on_read(index);
+    }
+}
+
+// Whether `value`, the script's result at a voxel of a brick, read values outside the
+// input's bricks there and lies within the output's band, where it must be exact: then
+// whether those values matter is checked by nudging them.
+fn reads_need_checking(value: f32) -> bool {
+    let voxels = value / grid.voxel_size;
+    return unheld_reads > 0u && voxels >= -band.inside && voxels <= band.outside;
+}
+
+// Leaves in the output's counter how far `inside` and `outside` its input's surface the
+// step read where it mattered, in model units, if further than any point reported.
+fn report_reads(inside: f32, outside: f32) {
+    atomicMax(&output_counter.read_inside, bitcast<u32>(max(inside, 0.0)));
+    atomicMax(&output_counter.read_outside, bitcast<u32>(max(outside, 0.0)));
+}
+
+// Reports how far from the input's surface the values the result depends on lay, of those
+// read outside the input's bricks at a voxel within the output's band: the input must hold
+// values in bricks that far out, which the run reads back and runs again for.
+fn report_run_reads() {
+    report_reads(furthest_inside, furthest_outside);
+}
+
+// Reports what a rough look read at a corner, where its result is `value`: if the corner
+// lies within `LOOK_WINDOW_CELLS` of the result's surface, how far inside and outside the
+// input's surface the values its result depends on lay, less how far the result is from
+// its own surface. The step reads its input that much further from the input's surface
+// than its band is from its own. Exact for a step that moves the surface by what it reads,
+// as an offset or a shell does, from the corners on the side where both grow together, and
+// more for a step that makes the field steeper or shallower; the run's check finds any it
+// misses.
+fn report_look_reads(value: f32) {
+    let window = LOOK_WINDOW_CELLS * f32(BRICK) * grid.voxel_size;
+    if (!is_number(value) || abs(value) > window) {
+        return;
+    }
+    report_reads(furthest_inside - abs(value), furthest_outside - abs(value));
 }
 
 // Whether `value` is a number: not NaN. Read from its bits, as a compiler may assume that

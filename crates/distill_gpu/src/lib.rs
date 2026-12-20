@@ -19,13 +19,13 @@ pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{
-    DEPTH_PARAMETER, ENTRY_FUNCTION, Parameter, ParameterType, REACH_PARAMETER, Script,
-    ScriptError, ScriptStep, StepRunner,
+    ENTRY_FUNCTION, LookStep, Parameter, ParameterType, Script, ScriptError, ScriptStep,
+    StepRunner, interpolation_error,
 };
 pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{
-    BRICK_SIDE, BRICK_VOXELS, Band, BrickCount, BrickTally, FieldFlags, SparseSdf, StepCount,
-    StepCounts, TooManyBricks,
+    BRICK_SIDE, BRICK_VOXELS, Band, BrickCount, BrickTally, FieldFlags, Reads, SparseSdf,
+    StepCount, StepCounts, TooManyBricks,
 };
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
