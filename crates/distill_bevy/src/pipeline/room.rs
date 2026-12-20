@@ -1,15 +1,20 @@
-//! Keeps each pipeline's [`GridRoom`] in step with how far its steps say they reach and
-//! how far their result did, and voxelizes the mesh again when the room changes.
+//! Keeps each pipeline's [`GridRoom`] in step with how far its steps say they reach, where
+//! a rough look finds their result reaches, and how far it did once run, and voxelizes the
+//! mesh again when the room changes.
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
+use distill_gpu::SparseSdf;
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
+    rough::{Look, Looked, RoughLook},
     run::{settle, wanted_steps},
 };
 use crate::{
     BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
-    VoxelizationSystems, VoxelizedSdf, voxelization::free_reach,
+    VoxelizationSystems, VoxelizedSdf,
+    render_jobs::JobsDone,
+    voxelization::{free_reach, rough_grid},
 };
 
 pub(super) struct RoomPlugin;
@@ -18,7 +23,7 @@ impl Plugin for RoomPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (read_face_checks, size_rooms)
+            (read_rough_looks, read_face_checks, size_rooms)
                 .chain()
                 .after(ScriptSystems)
                 // So a mesh is voxelized on the grid its room asks for.
@@ -43,6 +48,10 @@ fn read_face_checks(
         return;
     };
     for (entity, mut room, bvh, voxelized) in rooms.iter_mut() {
+        // Read once the rough look on its way has set the room it goes on from.
+        if room.is_looking() {
+            continue;
+        }
         let Some((probe, grid)) = room.pending_probe() else {
             continue;
         };
@@ -63,6 +72,38 @@ fn read_face_checks(
             Some(Err(error)) => {
                 error!("Cannot check where entity {entity:?}'s field reaches its grid: {error}");
                 room.drop_probe();
+            }
+        }
+    }
+}
+
+/// Sets each room from the rough look at its steps' result that has arrived, if it is for
+/// the steps it now has.
+fn read_rough_looks(
+    mut commands: Commands,
+    done: Res<JobsDone<Look>>,
+    mut rooms: Query<(&mut GridRoom, &BvhData)>,
+) {
+    for (entity, Looked { steps, found }) in done.take() {
+        // The entity may have been despawned meanwhile.
+        let Ok((mut room, bvh)) = rooms.get_mut(entity) else {
+            continue;
+        };
+        // Steps changed since: their own look is on its way.
+        if room.steps() != Some(steps) || !room.is_looking() {
+            continue;
+        }
+        commands.entity(entity).remove::<RoughLook>();
+        match found {
+            Ok((extent, grid)) => {
+                debug!(?extent, "A rough look at entity {entity:?}'s result is in.");
+                room.rough(&extent, &grid, &bvh.0.bounds());
+            }
+            Err(error) => {
+                warn!(
+                    "Cannot look roughly at entity {entity:?}'s result; its grid will grow only                      after each run: {error}"
+                );
+                room.look_failed();
             }
         }
     }
@@ -96,11 +137,12 @@ type Sizing<'a> = (
     Option<&'a Coarsened>,
 );
 
-/// Sets each room from how far the steps that run say they reach, and voxelizes the mesh
-/// again once the room changes.
+/// Sets each room from how far the steps that run say they reach, asks for a rough look at
+/// their result whenever they change, and voxelizes the mesh again once the room changes.
 #[allow(clippy::too_many_arguments)]
 fn size_rooms(
     mut commands: Commands,
+    device: Option<Res<RenderDevice>>,
     pipelines: Res<Assets<Pipeline>>,
     scripts: Res<Scripts>,
     sources: Res<Assets<ScriptSource>>,
@@ -119,7 +161,34 @@ fn size_rooms(
         ) else {
             continue;
         };
-        room.set_steps(wanted.fingerprint());
+        let steps = wanted.fingerprint();
+        if room.set_steps(steps) {
+            let scripts = wanted.scripts();
+            let fits = |grid: &_| {
+                device
+                    .as_ref()
+                    .is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
+            };
+            match rough_grid(&bvh.0.bounds(), fits) {
+                Some(grid) if !scripts.is_empty() => {
+                    room.look();
+                    commands.entity(entity).insert(RoughLook {
+                        steps,
+                        grid,
+                        scripts: scripts.into(),
+                    });
+                }
+                // Nothing to look at but the mesh, or a mesh with no size to look around.
+                _ => {
+                    commands.entity(entity).remove::<RoughLook>();
+                    if scripts.is_empty() {
+                        room.mesh_alone();
+                    } else {
+                        room.look_failed();
+                    }
+                }
+            }
+        }
         let free = free_reach(
             &bvh.0.bounds(),
             Coarsened::resolution(coarsened, *resolution),

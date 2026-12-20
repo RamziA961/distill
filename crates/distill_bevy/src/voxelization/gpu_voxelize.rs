@@ -111,7 +111,7 @@ impl MeshBand {
 struct AwaitingSdf;
 
 #[derive(Resource)]
-struct GpuVoxelizer(Voxelizer);
+pub(crate) struct GpuVoxelizer(pub(crate) Voxelizer);
 
 /// Present in the main world when the voxelizer could not be built.
 #[derive(Resource)]

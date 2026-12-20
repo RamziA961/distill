@@ -27,8 +27,8 @@ use crate::{
 pub const ENTRY_FUNCTION: &str = "sdf";
 
 /// The parameter a script declares to say how far, in model units, it can move the surface
-/// outward: `override reach: f32 = amount;`. The grid leaves that much room around the
-/// mesh for it, and its input holds exact values that far outside its surface.
+/// outward: `override reach: f32 = amount;`. Its input holds exact values that far outside
+/// its surface, and the grid leaves at least that much room around the mesh.
 pub const REACH_PARAMETER: &str = "reach";
 
 /// The parameter a script declares to say how far, in model units, it can make surface

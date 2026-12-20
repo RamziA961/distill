@@ -81,11 +81,12 @@ pub struct Grid {
     /// A voxel's side.
     pub voxel_size: f32,
     /// The room left beyond the mesh's bounds on each side, in model units: as far as the
-    /// enabled steps say they reach with `override reach`, together, plus `grown`.
+    /// result goes past them, and at least as far as the enabled steps say they reach with
+    /// `override reach`, together: that, plus `grown`.
     pub room: Sides,
-    /// Room added on sides the result came close to, though no step said it would reach
-    /// there. It is found only after a run, which then runs again on a larger grid: a step
-    /// that moves the surface outward, or turns or moves the model, should say how far.
+    /// Room added where the result goes past what the steps say they reach: found before
+    /// the mesh is voxelized, by a rough look at the result, or after a run for detail
+    /// finer than the look sees, which then runs again on a larger grid.
     pub grown: Sides,
     /// Faces the result still reaches with all the room a side may have, such as "-x" or
     /// "+y": the result is cut off there. A result that runs on for ever past a side, such

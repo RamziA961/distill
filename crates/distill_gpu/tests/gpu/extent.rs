@@ -56,22 +56,17 @@ fn cube_bounds(center: Vec3, half: f32) -> Aabb {
     Aabb::new(center - half, center + half)
 }
 
-/// The mesh alone: its corners inside lie within it, a cell short of it at most, and the
-/// corners near it, grown, hold it.
+/// Rounding the corners' values to half floats moves a crossing by this much at most.
+const SLACK: f32 = 1e-3;
+
+/// The mesh alone: its flat faces are found where they are, to within rounding.
 #[test]
 fn a_mesh_seen_at_its_corners_is_boxed() {
     let (extent, grid) = extent(&[]);
-    let cell = 8.0 * grid.voxel_size;
     let cube = cube_bounds(CENTER, HALF);
     let solid = extent.solid_bounds(&grid).expect("corners inside the cube");
-    assert!(within(&solid, &cube, 0.0), "{solid:?} past {cube:?}");
-    assert!(within(&cube, &solid, cell), "{solid:?} short of {cube:?}");
-    let near = extent.near_bounds(&grid).unwrap();
-    assert!(within(&cube, &near, 0.0), "{near:?} short of {cube:?}");
-    assert!(
-        within(&near, &cube, 2.0 * cell),
-        "{near:?} far past {cube:?}"
-    );
+    assert!(within(&solid, &cube, SLACK), "{solid:?} past {cube:?}");
+    assert!(within(&cube, &solid, SLACK), "{solid:?} short of {cube:?}");
     assert!((0..6).all(|face| !extent.touches(face)), "{extent:?}");
 }
 
@@ -84,15 +79,33 @@ fn steps_run_at_corners_move_the_extent() {
         "import distill::script::sample_sdf;
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(p - vec3<f32>(0.0, 1.5, 0.0)); }",
     ]);
-    let cell = 8.0 * grid.voxel_size;
-    // The grown cube's rounded corners lie inside its box; its faces reach the box.
+    // The grown cube's faces reach its box, flat where they do; its edges are rounded.
     let moved = cube_bounds(CENTER + Vec3::Y * 1.5, HALF + 0.4);
     let solid = extent.solid_bounds(&grid).unwrap();
-    assert!(within(&solid, &moved, 0.0), "{solid:?} past {moved:?}");
-    assert!(within(&moved, &solid, cell), "{solid:?} short of {moved:?}");
-    let near = extent.near_bounds(&grid).unwrap();
-    assert!(within(&moved, &near, 0.0), "{near:?} short of {moved:?}");
+    // Read through corners by the step that moves it, so within a voxel or so.
+    let voxel = grid.voxel_size;
+    assert!(within(&solid, &moved, voxel), "{solid:?} past {moved:?}");
+    assert!(
+        within(&moved, &solid, voxel),
+        "{solid:?} short of {moved:?}"
+    );
     assert!((0..6).all(|face| !extent.touches(face)), "{extent:?}");
+}
+
+/// A sphere bulges between the edges its surface crosses, by little: about a cell's
+/// square over four times its radius.
+#[test]
+fn a_curved_surface_is_found_nearly_where_it_is() {
+    let (extent, grid) =
+        extent(&["fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.3; }"]);
+    let sphere = Aabb::new(Vec3::splat(-1.3), Vec3::splat(1.3));
+    let solid = extent.solid_bounds(&grid).unwrap();
+    let cell = 8.0 * grid.voxel_size;
+    assert!(within(&solid, &sphere, SLACK), "{solid:?} past {sphere:?}");
+    assert!(
+        within(&sphere, &solid, cell * cell / 1.3),
+        "{solid:?} short of {sphere:?}"
+    );
 }
 
 /// A solid that runs on past the grid, as a ground plane does, touches the faces it
@@ -110,7 +123,7 @@ fn a_solid_past_the_grid_touches_its_faces() {
 #[test]
 fn nothing_inside_gives_no_box() {
     let (extent, _) = extent(&["fn sdf(p: vec3<f32>, d: f32) -> f32 { return 10.0; }"]);
-    assert_eq!((extent.solid, extent.near), (None, None), "{extent:?}");
+    assert_eq!(extent.solid, None, "{extent:?}");
     assert!(
         extent.lowest.iter().all(|&lowest| lowest > 9.0),
         "{extent:?}"

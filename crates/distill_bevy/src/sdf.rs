@@ -127,6 +127,27 @@ impl GpuSteps {
         }
         built.map(|_| ())
     }
+
+    /// Records running `script` with `values` from `input` into `output` at their cells'
+    /// corners alone: see [`StepRunner::run_corners`]. A script the GPU refuses passes its
+    /// input through, and its error is returned.
+    pub(crate) fn run_corners(
+        &self,
+        device: &RenderDevice,
+        encoder: &mut CommandEncoder,
+        script: &Script,
+        values: &[(String, f64)],
+        input: &SparseSdf,
+        output: &SparseSdf,
+    ) -> Result<(), ScriptError> {
+        let device = device.wgpu_device();
+        let values: Vec<_> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        let built = ScriptStep::new(device, &self.runner, script, &values);
+        let step = built.as_ref().unwrap_or(&self.identity);
+        self.runner
+            .run_corners(device, encoder, step, input, output);
+        built.map(|_| ())
+    }
 }
 
 impl std::fmt::Debug for GpuSteps {

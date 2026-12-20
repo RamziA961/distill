@@ -3,10 +3,11 @@
 //! [`crate::Voxelizer::voxelize_corners`] and [`crate::StepRunner::run_corners`].
 
 use distill_core::{Aabb, SdfGrid};
-use glam::{UVec3, Vec3};
+use glam::Vec3;
 
 use crate::{
     FaceMinimums, ReadbackError, SparseSdf,
+    faces::from_key,
     readback::WordProbe,
     shaders::{self, ShaderError},
     sparse,
@@ -14,27 +15,23 @@ use crate::{
 
 /// Must match `@workgroup_size` of `extent` in `extent.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
-/// `Found` in `extent.wesl`: six face keys, then the lowest and highest corners inside and
-/// near, three words each.
-const FOUND_WORDS: usize = 18;
-/// Half a cell's diagonal, in voxels: `NEAR` in `extent.wesl`.
-pub const NEAR_VOXELS: f32 = 0.866_025_4 * distill_core::BRICK as f32;
+/// `Found` in `extent.wesl`: six face keys, then the box's lowest and highest points, three
+/// words each.
+const FOUND_WORDS: usize = 12;
 
 /// Where a field reaches, from its cells' corners alone, as an [`ExtentCheck`] finds it.
-/// Detail finer than a cell can lie between corners and be missed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CornerExtent {
     /// The lowest corner value on each face of the grid, in model units, in the order -x,
     /// +x, -y, +y, -z, +z.
     pub lowest: FaceMinimums,
-    /// The corners inside, by their index along each axis: from the lowest to one past the
-    /// highest, or `None` if there are none. From each value's sign alone, so it holds
-    /// however steep the field.
-    pub solid: Option<(UVec3, UVec3)>,
-    /// As `solid`, of the corners inside or less than [`NEAR_VOXELS`] outside: those a
-    /// cell holding some of the solid has at least one of, for a field no steeper than a
-    /// distance.
-    pub near: Option<(UVec3, UVec3)>,
+    /// The box of the corners inside and of where the surface crosses the edges between
+    /// corners, the line between their values passing zero, in voxels (a voxel's centre at
+    /// its index), or `None` if no corner is inside. From signs and where values cross
+    /// zero, so it holds however steep the field. A flat surface is placed exactly; a
+    /// curved one can bulge a little past the crossings, and detail finer than a cell can
+    /// lie between corners unseen.
+    pub solid: Option<(Vec3, Vec3)>,
 }
 
 impl CornerExtent {
@@ -44,29 +41,12 @@ impl CornerExtent {
         self.lowest[face] < 0.0
     }
 
-    /// The box of the corners inside on `grid`, the grid it was found on, in model units,
-    /// through their voxels' centres. The solid can reach up to a cell past it.
+    /// [`Self::solid`] on `grid`, the grid it was found on, in model units.
     pub fn solid_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
-        self.solid.map(|corners| corner_box(grid, corners))
+        let point = |voxels: Vec3| grid.min + (voxels + 0.5) * grid.voxel_size;
+        self.solid
+            .map(|(low, high)| Aabb::new(point(low), point(high)))
     }
-
-    /// The box of the corners [`Self::near`] holds, grown by [`NEAR_VOXELS`], on `grid`,
-    /// the grid it was found on, in model units: for a field no steeper than a distance it
-    /// holds the whole solid, though detail finer than a cell may still be missed.
-    pub fn near_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
-        self.near.map(|corners| {
-            let bounds = corner_box(grid, corners);
-            let grow = Vec3::splat(NEAR_VOXELS * grid.voxel_size);
-            Aabb::new(bounds.min - grow, bounds.max + grow)
-        })
-    }
-}
-
-/// The box through the voxel centres of corners `min` to one before `max`, on `grid`.
-fn corner_box(grid: &SdfGrid, (min, max): (UVec3, UVec3)) -> Aabb {
-    let voxel =
-        |corner: UVec3| grid.voxel_center((corner * distill_core::BRICK).min(grid.resolution - 1));
-    Aabb::new(voxel(min), voxel(max - 1))
 }
 
 /// Finds where a field reaches from its cells' corners: see [`CornerExtent`].
@@ -190,14 +170,13 @@ impl ExtentProbe {
 
 /// What `Found` in `extent.wesl` holds, as words.
 fn report(words: &[u32]) -> CornerExtent {
-    let boxed = |at: usize| {
-        let max = UVec3::from_slice(&words[at + 3..at + 6]);
-        (max.x != 0).then(|| (!UVec3::from_slice(&words[at..at + 3]), max))
-    };
+    let key = |at: usize| Vec3::from_array(std::array::from_fn(|axis| from_key(words[at + axis])));
     CornerExtent {
-        lowest: std::array::from_fn(|face| crate::faces::from_key(!words[face])),
-        solid: boxed(6),
-        near: boxed(12),
+        lowest: std::array::from_fn(|face| from_key(!words[face])),
+        solid: (words[9] != 0).then(|| {
+            let low = Vec3::from_array(std::array::from_fn(|axis| from_key(!words[6 + axis])));
+            (low, key(9))
+        }),
     }
 }
 
@@ -209,10 +188,5 @@ mod tests {
     #[test]
     fn kernel_validates() {
         shaders::compile(shaders::EXTENT).unwrap_or_else(|e| panic!("{e}"));
-    }
-
-    #[test]
-    fn near_matches_the_shader() {
-        assert!((NEAR_VOXELS - 3.0f32.sqrt() / 2.0 * 8.0).abs() < 1e-6);
     }
 }

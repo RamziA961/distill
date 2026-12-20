@@ -82,10 +82,8 @@ flowchart TD
   giving the model's entity a component; `DistillPlugins` adds them all.
 - `crates/distill_gpu`: GPU passes against wgpu (the voxelizer, the script runner, sparse
   fields, reading them back) and the shared WESL modules. The voxelizer and the script
-  runner can also work at cells' corners alone, giving no bricks
-  (`Voxelizer::voxelize_corners`, `StepRunner::run_corners`), and `ExtentCheck` finds
-  where such a field reaches from its corners: a rough look at a result over a grid too
-  large for bricks. The app does not use them yet.
+  runner can also work at cells' corners alone, giving no bricks, and `ExtentCheck` finds
+  where such a field reaches: the rough look that fits a grid (see *Room*).
 - `crates/distill_core`: plain Rust: geometry, the BVH, the grid, meshing, mesh writers and
   questions about a field.
 - `crates/distill_protocol`: what the running app can be asked and what it answers, shared
@@ -123,10 +121,21 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   its preview draws of the old grid's.
 - **Room**: a script says how far it can move the surface outward with
   `override reach: f32`, worked out on the CPU from its other parameters
-  (`Script::reach`). The room on every side is the enabled steps' reach added up, less
-  what the grid's margin already holds, in steps of a sixteenth of the mesh's longest
-  side; it grows at once and shrinks only once it is two steps more than needed. After
-  each run, `distill_gpu`'s `FaceCheck` reads the result's sparse field for its lowest value on each face of the
+  (`Script::reach`). The room on every side is at least the enabled steps' reach added up,
+  less what the grid's margin already holds, in steps of a sixteenth of the mesh's longest
+  side; it grows at once and shrinks only once it is two steps more than needed. Before
+  the mesh is first voxelized, and whenever the steps change, a rough look finds where
+  their result goes (`pipeline/rough.rs`, a render job): the mesh voxelized at cells'
+  corners alone (`Voxelizer::voxelize_corners`) over the largest box the grid may take,
+  the mesh with twice its longest side on every side, the corners a 32nd of that side
+  apart; each step that runs, run there at corners (`StepRunner::run_corners`); and
+  `ExtentCheck` reading back the box of the corners inside and of where the surface
+  crosses the edges between corners, interpolated. The room waits for it, so the mesh is
+  voxelized on a grid that already holds the result, whatever the steps declare: each side
+  gets room for that box, and a side whose face the solid reaches is unbounded and cut.
+  Meanwhile runs go on on the grid there is. On the example cow the look takes the GPU
+  about 12 ms, where voxelizing it takes about 310. It sees only corners, so after each
+  run, `distill_gpu`'s `FaceCheck` reads the result's sparse field for its lowest value on each face of the
   grid and the box of its voxels inside the solid, from their sign alone. Room follows the
   solid, not the values around it, which can be steeper or shallower than distances and,
   for a step that reads past the grid's edge or scales its field down, depend on the grid
@@ -473,9 +482,5 @@ What the Current does not do yet:
 - Meshes also come in as glTF.
 - A pipeline can start from an empty grid rather than a mesh.
 - A built-in re-distance step can be inserted where a script needs true distances.
-- Room is found before the grid is fitted: the mesh voxelized at corners over the largest
-  box the grid may take, the steps run there at corners, and the result's extent read
-  from them, so a step that grows the model without declaring its reach costs no extra
-  voxelizing. The face check after the run stays as the fallback.
 - The slicer samples the result at the printer's layers and pixels, not at the grid's
   voxels, so model units need a scale in millimetres.

@@ -7,9 +7,10 @@ use distill_gpu::SparseSdf;
 mod gpu_voxelize;
 mod room;
 
+pub(crate) use gpu_voxelize::GpuVoxelizer;
 pub use gpu_voxelize::{MeshBand, VoxelizedSdf};
-pub(crate) use room::free_reach;
 pub use room::{GridRoom, Sides};
+pub(crate) use room::{free_reach, rough_grid};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,
 /// into a [`VoxelizedSdf`] that [`crate::ScriptPlugin`] turns into the entity's

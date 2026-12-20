@@ -14,7 +14,7 @@ mod steepness;
 mod timer;
 mod voxelize;
 
-pub use extent::{CornerExtent, ExtentCheck, ExtentProbe, NEAR_VOXELS};
+pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{

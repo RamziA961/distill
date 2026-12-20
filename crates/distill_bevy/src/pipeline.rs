@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 mod assets;
 mod room;
+mod rough;
 mod run;
 
 pub use assets::{PIPELINE_EXTENSION, Pipeline, PipelineStep};
@@ -20,7 +21,7 @@ impl Plugin for PipelinePlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<Pipeline>()
             .register_asset_loader(assets::PipelineLoader)
-            .add_plugins((run::RunPlugin, room::RoomPlugin));
+            .add_plugins((run::RunPlugin, room::RoomPlugin, rough::RoughPlugin));
     }
 }
 
