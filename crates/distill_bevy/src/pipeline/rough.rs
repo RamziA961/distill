@@ -3,8 +3,9 @@
 //! is voxelized at cells' corners alone over the largest box the grid may take, each step
 //! that runs is run there at corners, and where the result reaches is read back.
 //!
-//! The look is recorded in one frame: far from the mesh a corner costs little, and on the
-//! example cow, at the corners' spacing used, it takes the GPU about 12 ms.
+//! Far from the mesh a corner costs little: on the example cow, at the corners' spacing
+//! used, a look takes the GPU about 12 ms. A long pipeline's is spread over frames, as its
+//! runs are.
 
 use std::sync::Arc;
 
@@ -14,7 +15,10 @@ use bevy::{
         lifetimeless::{Read, SRes},
     },
     prelude::*,
-    render::{RenderApp, renderer::RenderDevice},
+    render::{
+        RenderApp,
+        renderer::{RenderDevice, RenderQueue},
+    },
 };
 use distill_core::{Bvh, SdfGrid};
 use distill_gpu::{
@@ -26,6 +30,7 @@ use crate::{
     BvhData,
     render_jobs::{Encoder, RenderJob, add_render_jobs},
     sdf::SharedSteps,
+    slabs::{Slabs, record_slabs},
     voxelization::GpuVoxelizer,
 };
 
@@ -79,11 +84,24 @@ pub(super) struct Look;
 pub(super) struct Job {
     bvh: Bvh,
     look: RoughLook,
+    /// What is recorded so far, until all of it is.
+    recording: Option<Recording>,
     /// Once recorded, where the result reaches and how far each step reads, on their way
     /// back.
     sent: Option<(ExtentProbe, StepCounts)>,
     /// Where the result reaches, once back, while how far each step reads is not.
     extent: Option<CornerExtent>,
+}
+
+/// A rough look partly recorded: its slabs' first item is the mesh, the rest its steps.
+struct Recording {
+    slabs: Slabs,
+    /// What the last item recorded wrote.
+    field: Option<SparseSdf>,
+    /// What the item before it wrote, for the next to write: two fields hold any number of
+    /// steps.
+    spare: Option<SparseSdf>,
+    tally: BrickTally,
 }
 
 /// How a rough look ended: for the steps it was asked for, where the result reaches, or
@@ -104,6 +122,7 @@ impl RenderJob for Look {
         Option<SRes<GpuVoxelizer>>,
         Option<SRes<SharedSteps>>,
         Option<SRes<GpuExtentCheck>>,
+        SRes<RenderQueue>,
     );
 
     const LABEL: &'static str = "distill rough look";
@@ -116,6 +135,7 @@ impl RenderJob for Look {
         Job {
             bvh: bvh.clone(),
             look: look.clone(),
+            recording: None,
             sent: None,
             extent: None,
         }
@@ -123,7 +143,7 @@ impl RenderJob for Look {
 
     fn record(
         job: &mut Job,
-        (voxelizer, steps, check): &mut SystemParamItem<Self::Param>,
+        (voxelizer, steps, check, queue): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Looked> {
@@ -152,29 +172,57 @@ impl RenderJob for Look {
                 "the voxelizer, the steps or the check is unavailable".into()
             ));
         };
-        let grid = &job.look.grid;
-        let commands = encoder.get();
-        let mut field = voxelizer
-            .0
-            .voxelize_corners(wgpu_device, commands, &job.bvh, grid);
-        let mut tally = BrickTally::new(wgpu_device, job.look.scripts.len() as u32);
-        for (script, values) in job.look.scripts.iter() {
-            let output = SparseSdf::new(wgpu_device, grid, 0).expect("one brick fits any GPU");
-            // One the GPU refuses passes its input through, as in a run; the run reports it.
-            _ = steps.0.run_corners(
-                device,
-                commands,
-                script,
-                values,
-                &field,
-                &output,
-                job.look.nudge,
-            );
-            tally.record(commands, &output);
-            // The encoder keeps what it uses until the GPU is done with it.
-            field = output;
+        let look = &job.look;
+        let grid = &look.grid;
+        let recording = job.recording.get_or_insert_with(|| Recording {
+            slabs: Slabs::of_heavy(1 + look.scripts.len() as u32),
+            field: None,
+            spare: None,
+            tally: BrickTally::new(wgpu_device, look.scripts.len() as u32),
+        });
+        let Recording {
+            slabs,
+            field,
+            spare,
+            tally,
+        } = recording;
+        let recorded = record_slabs(slabs, device, queue, encoder, |commands, part, timer| {
+            if let Some(timer) = timer {
+                timer.begin(commands);
+            }
+            for item in part {
+                let output = match (item.checked_sub(1), &*field) {
+                    (Some(step), Some(input)) => {
+                        let (script, values) = &look.scripts[step as usize];
+                        let output = spare.take().unwrap_or_else(|| {
+                            SparseSdf::new(wgpu_device, grid, 0).expect("one brick fits any GPU")
+                        });
+                        // One the GPU refuses passes its input through, as in a run; the run
+                        // reports it.
+                        _ = steps.0.run_corners(
+                            device, commands, script, values, input, &output, look.nudge,
+                        );
+                        tally.record(commands, &output);
+                        output
+                    }
+                    // The first item: the mesh.
+                    _ => voxelizer
+                        .0
+                        .voxelize_corners(wgpu_device, commands, &job.bvh, grid),
+                };
+                *spare = field.replace(output);
+            }
+            if let Some(timer) = timer {
+                timer.end(commands);
+                timer.resolve(commands);
+            }
+        });
+        if !recorded {
+            return None;
         }
-        let probe = check.0.record(wgpu_device, commands, &field);
+        let Recording { field, tally, .. } = job.recording.take().expect("made above");
+        let field = field.expect("the mesh is recorded first");
+        let probe = check.0.record(wgpu_device, encoder.get(), &field);
         let counts = tally.finish();
         let start = (probe.clone(), counts.clone());
         encoder.after_submit(move || {

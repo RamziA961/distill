@@ -23,6 +23,7 @@ mod launch;
 mod measure;
 mod object;
 mod output;
+mod pace;
 #[cfg(feature = "remote")]
 mod remote;
 pub(crate) mod utils;
@@ -74,6 +75,11 @@ fn window(file: Option<std::path::PathBuf>) -> AppExit {
         object::ObjectWindowPlugin { open: file },
     ));
 
+    // To see what drawing really costs, every frame is drawn.
+    if !no_vsync() {
+        app.add_plugins(pace::PacePlugin);
+    }
+
     #[cfg(feature = "remote")]
     app.add_plugins(remote::DistillRemotePlugin);
 
@@ -82,10 +88,15 @@ fn window(file: Option<std::path::PathBuf>) -> AppExit {
     app.run()
 }
 
-/// Frames wait for the display's refresh, unless `DISTILL_NO_VSYNC` is set: then they are
-/// drawn as fast as they can be, so the frame time shows what drawing really costs.
+/// Whether `DISTILL_NO_VSYNC` is set: frames are then drawn as fast as they can be, so the
+/// frame time shows what drawing really costs.
+fn no_vsync() -> bool {
+    std::env::var_os("DISTILL_NO_VSYNC").is_some()
+}
+
+/// Frames wait for the display's refresh, unless [`no_vsync`].
 fn present_mode() -> bevy::window::PresentMode {
-    if std::env::var_os("DISTILL_NO_VSYNC").is_some() {
+    if no_vsync() {
         bevy::window::PresentMode::AutoNoVsync
     } else {
         bevy::window::PresentMode::AutoVsync

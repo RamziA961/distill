@@ -23,7 +23,8 @@ pub struct Status {
     pub model: Option<ModelStatus>,
     /// The open object's pipeline, once its model is there.
     pub pipeline: Option<PipelineStatus>,
-    /// How long a frame takes, smoothed, in milliseconds.
+    /// How long between frames, smoothed, in milliseconds: about 100 while nothing changes, as
+    /// the window is then drawn only ten times a second.
     pub frame_time_ms: Option<f64>,
 }
 

@@ -3,8 +3,9 @@
 //! The main world asks by giving an entity a request, which the render world reads during
 //! extraction. Each frame, every job whose inputs have reached the GPU is recorded into one
 //! command encoder, submitted before the frame draws, and reported back to the main world
-//! over a channel. A job too long for one submission records a part each frame until it is
-//! done. A request is extracted once, unless it is replaced by one with another
+//! over a channel. Other programs' work, the desktop's compositor's too, waits for all
+//! that was submitted before it, so a long job records a part each frame until it is done:
+//! see `slabs`. A request is extracted once, unless it is replaced by one with another
 //! key; jobs for entities that are despawned, or whose request is gone, are forgotten.
 
 use std::sync::{Mutex, mpsc};
@@ -61,11 +62,14 @@ pub(crate) trait RenderJob: Send + Sync + 'static {
 type Then = Box<dyn FnOnce() + Send>;
 
 /// The frame's command encoder, made the first time a job records into it, so a frame with
-/// nothing ready submits nothing.
+/// nothing ready submits nothing. What is recorded runs in order, before the frame draws,
+/// however many submissions [`Self::split`] makes of it.
 pub(crate) struct Encoder<'a> {
     device: &'a RenderDevice,
     label: &'static str,
     encoder: Option<CommandEncoder>,
+    /// What was recorded before each split, in order.
+    split: Vec<CommandEncoder>,
     after_submit: Vec<Then>,
     when_done: Vec<Then>,
 }
@@ -76,6 +80,12 @@ impl Encoder<'_> {
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) })
         })
+    }
+
+    /// Ends the submission recorded so far, if anything was, so what is recorded next goes in
+    /// one of its own. Each can then be timed, and be done, on its own.
+    pub(crate) fn split(&mut self) {
+        self.split.extend(self.encoder.take());
     }
 
     /// Calls `then` once this frame's encoder is submitted.
@@ -183,6 +193,7 @@ fn record_jobs<J: RenderJob>(
         device: &device,
         label: J::LABEL,
         encoder: None,
+        split: Vec::new(),
         after_submit: Vec::new(),
         when_done: Vec::new(),
     };
@@ -196,7 +207,8 @@ fn record_jobs<J: RenderJob>(
             None => true,
         },
     );
-    if let Some(commands) = encoder.encoder {
+    encoder.split();
+    for commands in encoder.split {
         queue.submit([commands.finish()]);
     }
     for then in encoder.after_submit {

@@ -170,8 +170,9 @@ Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would b
 `mise.toml` sets for every command): `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`.
 Add `-- --test-threads=1` to keep each test's logs together.
 
-The FPS overlay waits for the display's refresh. To see what a frame really costs, run with
-`DISTILL_NO_VSYNC=1`.
+The window is drawn at the display's refresh while something changes, and about ten times a
+second while nothing does, which the FPS overlay then shows. To see what a frame really
+costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the time.
 
 `mise run profile` records the app's CPU time with
 [samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
