@@ -9,7 +9,7 @@
 // little past the crossings, and detail finer than a cell can lie between corners unseen.
 
 import package::faces::order_key;
-import package::sparse::{cells_of, corner_index_of, corner_voxel_of};
+import package::sparse::{BRICK, cells_of, corner_index_of, corner_voxel_of};
 import package::sparse_field::{field_coarse, grid};
 
 /// What the pass finds, in a buffer cleared to zero, which stands for nothing found yet.
@@ -22,7 +22,14 @@ struct Found {
     low: array<atomic<u32>, 3>,
     /// The box's highest point along each axis, in voxels, as `order_key`.
     high: array<atomic<u32>, 3>,
+    /// The same of the box of the corners near a surface: within half a cell's diagonal,
+    /// so that a part no corner is inside may lie beside them.
+    near_low: array<atomic<u32>, 3>,
+    near_high: array<atomic<u32>, 3>,
 }
+
+/// Half a cell's diagonal, in voxels: no point is further from its cell's nearest corner.
+const HALF_DIAGONAL: f32 = 0.5 * sqrt(3.0) * f32(BRICK);
 
 @group(1) @binding(0)
 var<storage, read_write> found: Found;
@@ -31,6 +38,8 @@ var<storage, read_write> found: Found;
 // touches the buffer once rather than each corner.
 var<workgroup> group_low: array<atomic<u32>, 3>;
 var<workgroup> group_high: array<atomic<u32>, 3>;
+var<workgroup> group_near_low: array<atomic<u32>, 3>;
+var<workgroup> group_near_high: array<atomic<u32>, 3>;
 
 /// Adds `point`, in voxels, to the workgroup's box.
 fn include(point: vec3<f32>) {
@@ -50,6 +59,8 @@ fn extent(
     if local < 3u {
         atomicStore(&group_low[local], 0u);
         atomicStore(&group_high[local], 0u);
+        atomicStore(&group_near_low[local], 0u);
+        atomicStore(&group_near_high[local], 0u);
     }
     workgroupBarrier();
     let cells = cells_of(grid.resolution);
@@ -58,6 +69,12 @@ fn extent(
         let at = vec3<f32>(corner_voxel_of(corner, grid.resolution));
         if value < 0.0 {
             include(at);
+        }
+        if value < HALF_DIAGONAL {
+            for (var axis = 0u; axis < 3u; axis++) {
+                atomicMax(&group_near_low[axis], ~order_key(at[axis]));
+                atomicMax(&group_near_high[axis], order_key(at[axis]));
+            }
         }
         for (var axis = 0u; axis < 3u; axis++) {
             if corner[axis] == 0u {
@@ -84,6 +101,11 @@ fn extent(
         if high != 0u {
             atomicMax(&found.low[local], atomicLoad(&group_low[local]));
             atomicMax(&found.high[local], high);
+        }
+        let near_high = atomicLoad(&group_near_high[local]);
+        if near_high != 0u {
+            atomicMax(&found.near_low[local], atomicLoad(&group_near_low[local]));
+            atomicMax(&found.near_high[local], near_high);
         }
     }
 }

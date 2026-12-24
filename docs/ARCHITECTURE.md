@@ -119,10 +119,11 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   Before the mesh is first voxelized, and whenever the steps change, a rough look finds
   where the result goes (`pipeline/rough.rs`): the mesh voxelized at cells' corners alone
   over the largest box the grid may take, the steps run there at corners, and
-  `ExtentCheck` reading back where the solid reaches. The room waits for it, so the mesh
+  `ExtentCheck` reading back where the solid reaches. A closer look over the box where it
+  found a surface follows, for parts thinner than its cells. The room waits for both, so the mesh
   is voxelized once, on a grid that already holds the result; on the example cow the look takes about 12 ms where voxelizing takes about 310. After
   each run, `FaceCheck` finds the solid on the fitted grid and room follows it, for detail
-  finer than the look's cells. Room follows the solid, never the values around it, which
+  finer than the closer look's cells. Room follows the solid, never the values around it, which
   can depend on the grid itself and so would grow and shrink it for ever. A result
   unbounded past a side, such as a ground plane, gets no room there and is reported as
   cut. Room comes in whole steps and shrinks only once well past what is needed, so

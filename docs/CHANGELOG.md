@@ -94,3 +94,4 @@ what changed and where, in a sentence or two; test-only changes and small fixes 
 | 2026-12-23 | Voxelizing, runs and rough looks are spread over frames in slabs of about 10 ms (`slabs.rs`), so the desktop keeps drawing meanwhile. Runs write fields nothing shows, which replace the shown ones once done, one run at a time; spare fields are reused, and let go of once settled, so memory does not grow with the steps. |
 | 2026-12-23 | The window is drawn ten times a second while nothing changes (`src/pace.rs`), rather than at every refresh. |
 | 2026-12-24 | GPU memory is given back after a resize: the app takes it in small blocks (`src/gpu.rs`), each step is recorded in one compute pass, as wgpu keeps every pass's command buffers, and the old grid's preview is let go of once replaced. |
+| 2026-12-24 | A second, closer look follows the rough one, over the box where it found a surface, so a part thinner than its cells no longer has the mesh voxelized three times. |

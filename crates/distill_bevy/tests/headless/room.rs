@@ -458,3 +458,31 @@ fn an_edit_moving_the_model_voxelizes_it_once_more() {
     assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
     assert!(room(app.world(), sphere).applied().unwrap().high.x >= 1.0);
 }
+
+/// A spike a step adds, thinner than the cells of a rough look and standing between their
+/// corners, is found by a closer look: the mesh is voxelized once, on a grid that holds it.
+#[test]
+fn a_part_thinner_than_a_rough_looks_cells_voxelizes_the_mesh_once() {
+    let mut app = headless_app();
+    // 0.03 wide, up to about y = 1.6, with cells about 0.06 a side.
+    let spike = add_script(
+        &mut app,
+        "import distill::sdf::capsule;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let a = vec3<f32>(0.035, 0.9, 0.035);
+             return min(d, capsule(p, a, vec3<f32>(0.035, 1.58, 0.035), 0.015));
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(spike)]);
+    let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    app.world_mut()
+        .entity_mut(sphere)
+        .insert(SdfPipeline::new(pipeline));
+    let grids = settle_counting_grids(&mut app, sphere, "the sphere and spike to settle");
+    assert_eq!(grids.len(), 1, "voxelized on {grids:?}");
+    let room = room(app.world(), sphere);
+    assert_eq!(room.cut(), [false; 6]);
+    let applied = room.applied().unwrap();
+    assert!((0.55..0.9).contains(&applied.high.y), "{applied:?}");
+    assert_eq!(applied.high.x + applied.low.y, 0.0, "{applied:?}");
+}

@@ -124,3 +124,19 @@ fn nothing_inside_gives_no_box() {
         "{extent:?}"
     );
 }
+
+/// A rod too thin for any corner to be inside is not in the solid's box, but is in the box
+/// near a surface.
+#[test]
+fn a_part_between_the_corners_is_in_the_box_near_a_surface() {
+    let (extent, grid) = extent(&["import distill::sdf::capsule;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return min(d, capsule(p, vec3<f32>(0.3, 0.0, -0.2), vec3<f32>(0.3, 2.0, -0.2), 0.01));
+         }"]);
+    let (solid, near) = (extent.solid.unwrap(), extent.near.unwrap());
+    assert!(solid.max.y < 1.0, "{solid:?}");
+    assert!(near.max.y >= 2.01, "{near:?}");
+    let cell = 8.0 * grid.voxel_size;
+    assert!(near.max.y < 2.01 + 2.0 * cell, "{near:?}");
+    assert!(within(&cube_bounds(CENTER, HALF), &near, 0.0), "{near:?}");
+}

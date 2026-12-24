@@ -6,15 +6,17 @@
 //! the box of the corners inside the solid and of where its surface crosses the edges
 //! between them read back. Each side gets room for that box, and a side whose face the
 //! solid reaches is unbounded, such as under a ground plane: it gets none and is reported
-//! as cut. So a step that grows or moves the model needs to say nothing for the grid to fit
-//! it, and the mesh is voxelized once.
+//! as cut. A part thinner than those cells, such as a horn's tip, can lie between their
+//! corners, so a closer look follows, its corners [`CLOSER`] times closer together, over
+//! only the box where the first found a surface near. So a step that grows or moves the
+//! model needs to say nothing for the grid to fit it, and the mesh is voxelized once.
 //!
 //! After each run on the fitted grid, a check of its faces finds the result's solid there:
 //! the voxels inside it, which are what the result is however steep its field and wherever
 //! its values away from the surface come from. A side whose face the solid does not reach
 //! gets as much room as keeps the solid [`CLEAR_VOXELS`] from it, set straight to that, up
-//! or down. The rough look sees only corners, so detail finer than a cell can reach a face
-//! it did not: that side goes straight to all the room a side may have, once for these
+//! or down. The looks see only corners, so detail finer than a cell can reach a face
+//! they did not: that side goes straight to all the room a side may have, once for these
 //! steps, and if the solid reaches it again, it is unbounded too, gives the room back, and
 //! is cut. Room comes in steps of [`ROOM_STEP`], and shrinks only once it is two steps
 //! more than needed, so a value dragged back and forth rarely voxelizes the mesh again.
@@ -47,6 +49,11 @@ const MAX_ROOM: f32 = 2.0;
 /// side: half of [`ROOM_STEP`], so it costs little (on the example cow, about 12 ms of
 /// GPU time), and what it misses of a curve's bulge is a small part of a step.
 const ROUGH_SPACING: f32 = 1.0 / 32.0;
+/// How many times closer together the corners of a closer look are.
+const CLOSER: f32 = 4.0;
+/// The most cells a closer look goes over, about as many as a rough look at a cube does:
+/// more, for a result many times the mesh's size, would hold up the run for little.
+const MOST_CLOSER_CELLS: u64 = 1 << 22;
 
 /// A distance on each side of a box: `low` below its minimum on each axis, `high` above
 /// its maximum.
@@ -367,6 +374,74 @@ pub(crate) fn rough_grid(mesh: &Aabb, fits: impl Fn(&SdfGrid) -> bool) -> Option
     }
 }
 
+/// The grid of a closer look at a result, after one on the grid [`rough_grid`] gave found
+/// `extent`: over the box anything of it lies in, its corners [`CLOSER`] times closer
+/// together, or fewer over a large box, so a part thinner than the first look's cells,
+/// which can lie between their corners, is found too. On a side the result is cut off at, only as far as the mesh,
+/// whose bounds are `mesh`. `None` if the first look found nothing, or where no grid finer
+/// than its own is small enough or `fits`.
+pub(crate) fn closer_grid(
+    extent: &CornerExtent,
+    mesh: &Aabb,
+    fits: impl Fn(&SdfGrid) -> bool,
+) -> Option<SdfGrid> {
+    let near = extent.near?;
+    let past = |face| {
+        if extent.touches(face) {
+            0.0
+        } else {
+            beyond(face, &near, mesh)
+        }
+    };
+    let low = Vec3::new(past(0), past(2), past(4));
+    let high = Vec3::new(past(1), past(3), past(5));
+    let bounds = Sides { low, high }.around(mesh);
+    let longest = (mesh.max - mesh.min).max_element();
+    let size = bounds.max - bounds.min;
+    // A result cut off on one side can lie wholly past the mesh there.
+    if size.min_element() <= 0.0 {
+        return None;
+    }
+    let mut closer = CLOSER;
+    while closer > 1.0 {
+        let voxel_size = ROUGH_SPACING / closer * longest / BRICK as f32;
+        let grid = SdfGrid {
+            min: bounds.min,
+            voxel_size,
+            resolution: (size / voxel_size).ceil().as_uvec3().max(UVec3::ONE),
+        };
+        let cells = (grid.resolution / BRICK).as_u64vec3().element_product();
+        if cells <= MOST_CLOSER_CELLS && fits(&grid) {
+            return Some(grid);
+        }
+        closer *= 0.5;
+    }
+    None
+}
+
+/// What two looks found together: `rough`, over the largest grid, and `closer`, over the
+/// box of what it found. A side whose face the solid reaches in the closer look, as only a
+/// field that is no distance has it, goes on for longer than that look can tell: it is
+/// left as the rough one found it, for the check of the faces after the run.
+pub(crate) fn both_looks(rough: CornerExtent, closer: &CornerExtent) -> CornerExtent {
+    let solid = match (rough.solid, closer.solid) {
+        (Some(a), Some(b)) => {
+            let mut both = a;
+            for axis in 0..3 {
+                if !closer.touches(2 * axis) {
+                    both.min[axis] = a.min[axis].min(b.min[axis]);
+                }
+                if !closer.touches(2 * axis + 1) {
+                    both.max[axis] = a.max[axis].max(b.max[axis]);
+                }
+            }
+            Some(both)
+        }
+        (a, b) => a.or(b),
+    };
+    CornerExtent { solid, ..rough }
+}
+
 /// How far a result may reach past `mesh`, the mesh's bounds, on a grid of about
 /// `resolution`³ voxels with no room, and stay more than [`CLEAR_VOXELS`] from the grid's
 /// faces: the margin [`SdfGrid::fit`] leaves, less that many voxels and one more. Reach up to that needs no room.
@@ -649,7 +724,47 @@ mod tests {
     /// What a rough look finds of a result whose lowest corner value on each face is
     /// `lowest` and which fills `solid`.
     fn rough_look(lowest: [f32; 6], solid: Option<Aabb>) -> CornerExtent {
-        CornerExtent { lowest, solid }
+        CornerExtent {
+            lowest,
+            solid,
+            near: solid,
+        }
+    }
+
+    /// A closer look goes over the box a surface was found near, but no further than the mesh
+    /// on a side the result is cut off at, and what it finds adds to the first look's.
+    #[test]
+    fn a_closer_look_adds_what_the_first_missed() {
+        let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let near = Aabb::new(Vec3::splat(-1.25), Vec3::new(1.25, 1.5, 1.25));
+        let rough = CornerExtent {
+            near: Some(near),
+            ..rough_look([-1.0, 1.0, 1.0, 1.0, 1.0, 1.0], Some(mesh))
+        };
+        let grid = closer_grid(&rough, &mesh, |_| true).unwrap();
+        let bounds = grid.bounds();
+        assert_eq!(bounds.min, Vec3::new(-1.0, -1.25, -1.25));
+        assert!((bounds.max - near.max).abs().max_element() < 2.0 * grid.voxel_size);
+        assert_eq!(grid.voxel_size, 2.0 / 128.0 / BRICK as f32);
+        assert!(closer_grid(&rough, &mesh, |_| false).is_none());
+        // Over a large box, less close.
+        let large = CornerExtent {
+            near: Some(Aabb::new(Vec3::splat(-2.5), Vec3::splat(2.5))),
+            ..rough_look([1.0; 6], Some(mesh))
+        };
+        let grid = closer_grid(&large, &mesh, |_| true).unwrap();
+        assert_eq!(grid.voxel_size, 2.0 / 64.0 / BRICK as f32);
+
+        let spike = Aabb::new(Vec3::splat(0.9), Vec3::new(0.95, 1.8, 0.95));
+        let both = both_looks(rough, &rough_look([1.0; 6], Some(spike)));
+        assert_eq!(
+            both.solid,
+            Some(Aabb::new(mesh.min, Vec3::new(1.0, 1.8, 1.0)))
+        );
+        assert_eq!(both.lowest, rough.lowest);
+        // Reaching the top of the closer look's box, it says nothing of how far it goes.
+        let endless = rough_look([1.0, 1.0, 1.0, -1.0, 1.0, 1.0], Some(spike));
+        assert_eq!(both_looks(rough, &endless).solid, Some(mesh));
     }
 
     #[test]
