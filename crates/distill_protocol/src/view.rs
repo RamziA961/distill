@@ -72,6 +72,9 @@ pub struct RenderParams {
     /// The tilt, in radians; negative looks down. By default the app's camera's.
     #[serde(default)]
     pub pitch: Option<f32>,
+    /// Where the light comes from. By default the camera, so any side is well lit.
+    #[serde(default)]
+    pub lighting: Lighting,
     /// The image's width in pixels, at most 4096. By default 1024.
     #[serde(default)]
     pub width: Option<u32>,
@@ -91,6 +94,18 @@ pub enum Subject {
     Source,
     /// Both, side by side, only with the app's `distill-dev` feature.
     Both,
+}
+
+/// Where a render's light comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Lighting {
+    /// Over the camera's shoulder, whichever side it looks from.
+    #[default]
+    Camera,
+    /// The app's own lights, as the user has them: fixed, with the front the brightest side,
+    /// unless they were turned on to follow the app's camera.
+    Scene,
 }
 
 /// Changes how the preview draws the result by whichever fields are given, and answers

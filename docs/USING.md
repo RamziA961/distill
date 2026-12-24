@@ -96,6 +96,8 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
   it, along the surface's normal; click to keep it, read again as the model changes. On a
   section's cut face it measures across the wall the cut shows.
 - **Camera** (🎥): front, side and top views, and framing the model.
+- **Light from the camera** (🔦): has the lights follow the camera, so whatever you look at
+  is well lit. Otherwise they stay where they are, brightest on the model's front.
 
 The key below the 3D view shows the model's size and volume, the size of the solid the
 section cuts, and the colours of the view mode and section when they are on.

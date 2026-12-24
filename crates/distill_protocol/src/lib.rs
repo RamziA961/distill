@@ -27,8 +27,8 @@ pub use status::{
     Sides, Status, StatusParams, StepStatus,
 };
 pub use view::{
-    Axis, CameraParams, CameraState, PreviewMode, RenderParams, Screenshot, ScreenshotParams,
-    SectionParams, SectionState, Subject, ViewParams, ViewState,
+    Axis, CameraParams, CameraState, Lighting, PreviewMode, RenderParams, Screenshot,
+    ScreenshotParams, SectionParams, SectionState, Subject, ViewParams, ViewState,
 };
 
 /// The control server's methods.
