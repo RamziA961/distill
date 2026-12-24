@@ -7,7 +7,7 @@ use super::wanted::{StepPlan, Wanted};
 
 /// Why a step, or the pipeline, could not run. A step that cannot run passes its input
 /// through.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum StepError {
     #[error("the pipeline could not be loaded; see the log")]
     PipelineNotLoaded,
@@ -94,6 +94,22 @@ impl PipelineStatus {
 pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
     if status.settled != settled {
         status.settled = settled;
+    }
+}
+
+/// Takes why the pipeline or any step of `wanted` cannot run where that changes without
+/// anything to run again, as when a step that cannot run is switched off: both pass their
+/// input through. What a step that runs last heard from the GPU stays.
+pub(super) fn explain(status: &mut Mut<PipelineStatus>, wanted: Wanted) {
+    if status.error != wanted.error {
+        status.error = wanted.error;
+    }
+    for (step, (_, plan)) in wanted.steps.into_iter().enumerate() {
+        if let StepPlan::Pass(error) = plan
+            && status.steps.get(step).is_some_and(|known| *known != error)
+        {
+            status.steps[step] = error;
+        }
     }
 }
 

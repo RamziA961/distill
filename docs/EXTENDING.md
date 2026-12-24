@@ -36,9 +36,10 @@ Something done to the open object: an edit to its pipeline, a file operation, an
    not.
 3. If the editor or a key should do it, send it as a message from there, the same command;
    ask for paths and about unsaved changes before sending, never inside it.
-4. The MCP server offers it as a tool by itself. It waits for the pipeline to settle and
-   answers with the status beside the outcome; `crates/distill_mcp/src/tools.rs` makes
-   exports wait first and answer alone, by their `export_` name. Check the tool reads well.
+4. Say what it bears on in `CommandKind::effect`, which does not compile until you do. The
+   MCP server offers it as a tool by itself and goes by that: whether to wait before it, and
+   what to answer with besides what went wrong (`crates/distill_mcp/src/reply.rs`). Check
+   the tool reads well.
 5. Test that it reads from JSON (`command.rs`'s tests) and that it does what it says.
 
 ## A control-server method

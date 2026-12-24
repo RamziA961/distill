@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use distill_protocol::command_schemas;
+use distill_protocol::CommandKind;
 
 use crate::tools;
 
@@ -43,14 +43,10 @@ fn allowed_tools(eval: &Path) -> Vec<String> {
 /// measure it, it always needs.
 #[test]
 fn every_eval_allows_every_tool_that_is_not_a_command() {
-    let commands: Vec<String> = command_schemas()
-        .into_iter()
-        .map(|command| command.name)
-        .collect();
     let needed: Vec<String> = tools::list()
         .into_iter()
         .map(|tool| tool.name.to_string())
-        .filter(|name| !commands.contains(name))
+        .filter(|name| name.parse::<CommandKind>().is_err())
         .collect();
     for eval in evals() {
         let allowed = allowed_tools(&eval);

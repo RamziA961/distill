@@ -90,7 +90,9 @@ rather than coming closer, as a camera close to a part could stand inside anothe
 The MCP server holds no state and no logic of its own. Each tool is a call to the control
 server, with its schema from `distill_protocol`, so tools cannot drift from what the app
 reads. It polls the status to answer a command once the pipeline has settled, and to hold
-exports, renders and measuring until then.
+exports, renders and measuring until then. A command's answer holds what it did and what
+went wrong rather than the status, which grows with every step and which an agent would pay
+to read again on every change.
 
 Its resources are the script library, read from the app, and the modelling guides, built
 into the server so a client gets them with the app running or not. One guide is read before

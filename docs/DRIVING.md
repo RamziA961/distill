@@ -64,9 +64,9 @@ feature.
 cargo run --quiet --package distill_mcp
 ```
 
-Its tools save an agent the waiting: a command answers once the steps have run, with the
-status beside its outcome, and exports, renders and measurements wait for every change
-before them. Renders and screenshots come back as images.
+Its tools save an agent the waiting: a command answers once the steps have run, with its
+outcome and anything that went wrong, and exports, renders and measurements wait for every
+change before them. Renders and screenshots come back as images.
 
 Its resources are the script library, at `distill://library/<module>`, and guides to
 modelling with distill, at `distill://skill/<name>`.

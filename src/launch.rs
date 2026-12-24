@@ -249,6 +249,7 @@ impl From<Slices> for SliceKind {
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
+    use strum::IntoEnumIterator;
 
     use super::*;
 
@@ -427,6 +428,6 @@ mod tests {
             let json = serde_json::to_value(kind).unwrap();
             assert_eq!(name, json);
         }
-        assert_eq!(Slices::value_variants().len(), SliceKind::ALL.len());
+        assert_eq!(Slices::value_variants().len(), SliceKind::iter().count());
     }
 }

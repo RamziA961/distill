@@ -74,7 +74,7 @@ pub use location::SourceLocation;
 pub use reference::{SCRIPT_MODULES, reference, summary};
 
 /// A shader that failed to compile or validate.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShaderError {
     /// What went wrong, in a line.
     pub message: String,

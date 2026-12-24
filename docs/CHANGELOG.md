@@ -105,3 +105,4 @@ none.
 | 2026-12-24 | `distill/render` frames the solid rather than the mesh's bounds or the work box, and takes a `region` to look closely at one part. The grid's outline is a child of the preview (`GridOutline`), so renders leave it out. |
 | 2026-12-24 | The modelling guide is split into pages (`guides.rs`): one read before any modelling, with the coordinates and what every model needs, and others it lists by when to read them. The recipes are pages by kind. |
 | 2026-12-24 | The front view looks from +Z and the side view from +X, as the modelling guide has models face, where they looked from -X and +Z. The source mesh is drawn along -X from the result, still on its left. |
+| 2026-12-24 | The MCP server answers a command with its outcome and what went wrong (`reply.rs`) rather than the whole status, which `status` still gives. |

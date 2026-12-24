@@ -23,6 +23,8 @@ thiserror = "2"
 # The versions Bevy uses.
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
+# An enum's variants, listed and named from the enum itself.
+strum = { version = "0.28", features = ["derive"] }
 # Keep naga, wesl and wgpu on the versions Bevy uses, so their types are Bevy's.
 naga = "30"
 wesl = { version = "0.6", features = ["naga-ext"] }
@@ -47,6 +49,7 @@ image = { version = "0.25.8", default-features = false, features = ["png"] }
 rfd = "0.18.0"
 ron = { workspace = true }
 serde = { workspace = true }
+strum = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
