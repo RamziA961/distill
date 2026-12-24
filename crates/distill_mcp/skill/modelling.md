@@ -67,8 +67,9 @@ count as one.
 ## Looking
 
 - **Measure what can be measured.** A number costs far less than an image and says more
-  about sizes, positions and whether parts touch. Render for what only looking tells: what
-  something reads as, and whether it looks right.
+  about sizes, positions and whether parts touch: `measure` with `shape: true` after a step
+  says how many pieces the model is in, what it rests on, and its size from bottom to top.
+  Render for what only looking tells: what something reads as, and whether it looks right.
 - **Look from the side that shows the change**, at about 1000 pixels a side, as an image
   costs by its size. For a face or a fine part, give `region`, a box around it, from the
   side it is on, rather than a larger image.

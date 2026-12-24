@@ -52,8 +52,8 @@ const OTHERS: [Guide; 9] = [
     guide!(
         "modelling/measuring",
         "Measuring",
-        "Finding where something is, how thick a wall is or whether a hole goes through: what \
-         extents, rays, points and volume tell.",
+        "Finding where something is, how thick a wall is, whether a hole goes through, or whether \
+         a model is in one piece: what the shape, extents, rays, points and volume tell.",
     ),
     guide!(
         "modelling/distances",

@@ -12,6 +12,7 @@ use serde_json::Value;
 mod command;
 mod library;
 mod measure;
+mod shape;
 mod status;
 mod view;
 
@@ -20,6 +21,7 @@ pub use command::{
 };
 pub use library::{Library, LibraryModule};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
+pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
     Sides, Status, StatusParams, StepStatus,
