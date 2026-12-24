@@ -445,20 +445,29 @@ fn rotate_and_mirror_move_a_shape_as_they_say() {
     );
 }
 
-/// A turned box is the box turned: a corner of the box turned by a quarter turn about z
-/// lands where the turn puts it.
+/// A quarter turn takes a box along one axis to the next, as `rotate`'s reference says: each
+/// box starts along +y, +z or +x, centred 0.5 out, with a length of its own to tell them apart.
 #[test]
 fn rotate_turns_counterclockwise_about_its_axis() {
-    // A box from x = 0.2 to 0.8, turned a quarter about z, reaches from y = 0.2 to 0.8.
     check(
-        "import distill::sdf::box;
+        "import distill::sdf::{box, op_union};
          import distill::space::rotate;
          fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let q = rotate(p, vec3<f32>(0.0, 0.0, 1.0), 1.5707963);
-             return box(q - vec3<f32>(0.5, 0.0, 0.0), vec3<f32>(0.3, 0.1, 0.1));
+             let about_x = rotate(p, vec3<f32>(1.0, 0.0, 0.0), 1.5707963);
+             let about_y = rotate(p, vec3<f32>(0.0, 1.0, 0.0), 1.5707963);
+             let about_z = rotate(p, vec3<f32>(0.0, 0.0, 1.0), 1.5707963);
+             let from_y = box(about_x - vec3<f32>(0.0, 0.5, 0.0), vec3<f32>(0.1, 0.3, 0.1));
+             let from_z = box(about_y - vec3<f32>(0.0, 0.0, 0.5), vec3<f32>(0.1, 0.1, 0.2));
+             let from_x = box(about_z - vec3<f32>(0.5, 0.0, 0.0), vec3<f32>(0.25, 0.1, 0.1));
+             return op_union(op_union(from_y, from_z), from_x);
          }",
         1e-5,
-        |p| cuboid(p - Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.1, 0.3, 0.1)),
+        |p| {
+            let to_z = cuboid(p - Vec3::Z * 0.5, Vec3::new(0.1, 0.1, 0.3));
+            let to_x = cuboid(p - Vec3::X * 0.5, Vec3::new(0.2, 0.1, 0.1));
+            let to_y = cuboid(p - Vec3::Y * 0.5, Vec3::new(0.1, 0.25, 0.1));
+            to_z.min(to_x).min(to_y)
+        },
     );
 }
 
