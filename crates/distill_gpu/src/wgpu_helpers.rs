@@ -168,6 +168,12 @@ pub(crate) fn pipeline(
     })
 }
 
+/// Dispatches enough workgroups of `size`³ points to cover `n`.
+pub(crate) fn dispatch_over(pass: &mut wgpu::ComputePass, size: u32, n: glam::UVec3) {
+    let groups = n.map(|n| n.div_ceil(size));
+    pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+}
+
 /// A buffer of `bytes`, zeroed.
 pub(crate) fn buffer(
     device: &wgpu::Device,

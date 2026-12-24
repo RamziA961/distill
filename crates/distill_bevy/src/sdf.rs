@@ -14,7 +14,7 @@ use distill_core::{SdfGrid, SparseField};
 
 use crate::{
     preview::FieldBinding,
-    steps::{Banded, GpuSteps, StepProgram},
+    steps::{GpuSteps, StepProgram},
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
 
@@ -167,7 +167,8 @@ impl SdfData {
     }
 
     /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's
-    /// output that is not kept is computed again first. `None` until the SDF is computed, or for a step there is not.
+    /// output that is not kept is computed again first. `None` until the SDF is computed, or
+    /// for a step there is not.
     pub fn read_back_at(
         &self,
         at: FieldAt,
@@ -247,14 +248,8 @@ impl SdfData {
                 device,
                 &mut encoder,
                 program,
-                Banded {
-                    field: &input,
-                    band: input_band,
-                },
-                Banded {
-                    field: &output,
-                    band: *band,
-                },
+                input.banded(input_band),
+                output.banded(*band),
                 None,
             );
             input = output;

@@ -8,6 +8,7 @@ use crate::{
     sdf::SdfData,
 };
 use bevy::{
+    ecs::system::SystemParam,
     light::NotShadowCaster,
     pbr::{ExtendedMaterial, wireframe::Wireframe},
     prelude::*,
@@ -23,16 +24,44 @@ fn grid_box(grid: &SdfGrid) -> Mesh {
     Mesh::from(Cuboid::from_corners(bounds.min, bounds.max)).translated_by(bounds.center())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// How the preview draws a model.
+#[derive(SystemParam)]
+pub(super) struct Look<'w> {
+    view: Res<'w, PreviewView>,
+    section: Res<'w, SectionView>,
+    thin: Res<'w, ThinWalls>,
+}
+
+impl Look<'_> {
+    /// What draws `sdf`'s preview so, at `world_from_local`.
+    fn material(&self, sdf: &SdfData, world_from_local: Mat4) -> RaymarchMaterial {
+        ExtendedMaterial {
+            base: StandardMaterial {
+                base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
+                ..default()
+            },
+            extension: RaymarchMaterialExtension {
+                field: sdf.preview_field(),
+                grid: GpuSdfGrid::from(sdf.grid),
+                local_from_world: world_from_local.inverse(),
+                world_from_local,
+                view: self.view.shader_value(),
+                section: GpuSection::from(*self.section),
+                thin_wall: self.thin.threshold.unwrap_or(0.0),
+                steepness: march_steepness(sdf.preview_steepness),
+            },
+        }
+    }
+}
+
+/// Spawns what draws the preview of each SDF, once it is computed.
 pub(super) fn spawn_raymarch_render_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     sdfs: Query<(Entity, &SdfData)>,
     existing_targets: Query<&RaymarchRenderTarget>,
-    view: Res<PreviewView>,
-    section: Res<SectionView>,
-    thin: Res<ThinWalls>,
+    look: Look,
 ) {
     for (entity, sdf) in sdfs.iter() {
         if !sdf.is_computed() {
@@ -48,30 +77,13 @@ pub(super) fn spawn_raymarch_render_targets(
         // goes when it does, and however the grid around it changes. The matrices are set
         // again once the transform propagates.
         let transform = Transform::IDENTITY;
-        let world_from_local = transform.to_matrix();
-
         commands.spawn((
             ChildOf(entity),
             RaymarchRenderTarget {
                 source_entity: entity,
             },
             Mesh3d(meshes.add(grid_box(&sdf.grid))),
-            MeshMaterial3d(materials.add(ExtendedMaterial {
-                base: StandardMaterial {
-                    base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
-                    ..Default::default()
-                },
-                extension: RaymarchMaterialExtension {
-                    field: sdf.preview_field(),
-                    grid: GpuSdfGrid::from(sdf.grid),
-                    local_from_world: world_from_local.inverse(),
-                    world_from_local,
-                    view: view.shader_value(),
-                    section: GpuSection::from(*section),
-                    thin_wall: thin.threshold.unwrap_or(0.0),
-                    steepness: march_steepness(sdf.preview_steepness),
-                },
-            })),
+            MeshMaterial3d(materials.add(look.material(sdf, transform.to_matrix()))),
             transform,
             // Shown even where the mesh it stands in for is hidden.
             Visibility::Visible,

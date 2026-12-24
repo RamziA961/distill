@@ -166,9 +166,9 @@ impl Slabs {
 }
 
 /// The size, in items, for the next slab to take about as long as it should by `clock`
-/// ([`SLAB_TIME`] or [`WALL_SLAB_TIME`]), given that `items` took `took`: fewer than `size` when the slab ended the work. It
-/// changes `size` by at most [`MOST_SLAB_CHANGE`], or grows it by
-/// [`MOST_TIMED_SLAB_GROWTH`] when timed on the GPU.
+/// ([`SLAB_TIME`] or [`WALL_SLAB_TIME`]), given that `items` took `took`: fewer than `size`
+/// when the slab ended the work. It changes `size` by at most [`MOST_SLAB_CHANGE`], or grows
+/// it by [`MOST_TIMED_SLAB_GROWTH`] when timed on the GPU.
 fn resized(size: u32, items: u32, took: Duration, clock: Clock) -> u32 {
     let aim = match clock {
         Clock::Gpu => SLAB_TIME,
@@ -209,6 +209,21 @@ fn wall_timing(encoder: &mut Encoder) -> Timing {
         None => Reading::Pending,
         Some(at) => Reading::Took(at.saturating_duration_since(recorded), Clock::Wall),
     })
+}
+
+/// Records several passes with `record`, timed together by `timer` if given.
+pub(crate) fn timed(
+    encoder: &mut CommandEncoder,
+    timer: Option<&PassTimer>,
+    record: impl FnOnce(&mut CommandEncoder),
+) {
+    let Some(timer) = timer else {
+        return record(encoder);
+    };
+    timer.begin(encoder);
+    record(encoder);
+    timer.end(encoder);
+    timer.resolve(encoder);
 }
 
 /// Records as many of `slabs` with `record` as may be in flight, each a submission of its

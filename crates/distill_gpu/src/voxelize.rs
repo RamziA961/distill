@@ -12,8 +12,9 @@ use crate::{
     shaders::{self, ShaderError},
     sparse::{self, SparseSdf, TooManyBricks},
     wgpu_helpers::{
-        buffer, buffer_group, filled_buffer, group, group_layout, pipeline, pipeline_layout, read,
-        read_pool, read_write, readback_buffer, shader, uniform, uniform_buffer, write_pool,
+        buffer, buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline,
+        pipeline_layout, read, read_pool, read_write, readback_buffer, shader, uniform,
+        uniform_buffer, write_pool,
     },
 };
 
@@ -462,7 +463,7 @@ impl Voxelizer {
         pass.set_bind_group(0, &voxelization.mesh, &[]);
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(3, &group, &[]);
-        dispatch_over(&mut pass, n.with_z(layers.len() as u32));
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n.with_z(layers.len() as u32));
         drop(pass);
         if let Some(timer) = timer {
             timer.resolve(encoder);
@@ -487,7 +488,7 @@ impl Voxelizer {
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(2, &voxelization.cells, &[]);
         pass.set_bind_group(3, &voxelization.held, &[]);
-        dispatch_over(&mut pass, n);
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n);
         drop(pass);
         encoder.copy_buffer_to_buffer(
             &voxelization.sorted,
@@ -511,7 +512,7 @@ impl Voxelizer {
         pass.set_pipeline(&self.no_bricks);
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(2, &voxelization.cells, &[]);
-        dispatch_over(&mut pass, n);
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n);
     }
 
     /// Gives `voxelization`'s field a pool for the bricks `chosen`, as [`BrickChoice`] read
@@ -612,12 +613,6 @@ impl Voxelizer {
             timer.resolve(encoder);
         }
     }
-}
-
-/// Dispatches enough workgroups of [`WORKGROUP_SIZE`]³ to cover `n` cells or corners.
-fn dispatch_over(pass: &mut wgpu::ComputePass, n: glam::UVec3) {
-    let groups = n.map(|n| n.div_ceil(WORKGROUP_SIZE));
-    pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }
 
 /// Dispatches a workgroup for each of `count` bricks.

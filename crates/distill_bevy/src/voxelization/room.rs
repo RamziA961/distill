@@ -221,13 +221,13 @@ impl GridRoom {
     /// from the check on its way, found it on `grid`; the mesh's bounds are `mesh`.
     ///
     /// A side whose face the solid does not reach gets as much room as the solid reaches
-    /// past the mesh, which with the grid's margin keeps it more than `fitted::CLEAR_VOXELS` from
-    /// the face: more if the solid comes closer, less if it has gone, such as after a script caught halfway through an
-    /// edit, so the grid is not left large, and its voxels coarse, for good. The solid is
-    /// what the result is, whatever the grid, so room set to hold it is still right on the
-    /// grid it makes: values away from the surface would not be, as a step that reads past
-    /// the grid's edge or scales its field down has them depend on the grid, and room set
-    /// from them could grow and shrink in turn for ever.
+    /// past the mesh, which with the grid's margin keeps it more than `fitted::CLEAR_VOXELS`
+    /// from the face: more if the solid comes closer, less if it has gone, such as after a
+    /// script caught halfway through an edit, so the grid is not left large, and its voxels
+    /// coarse, for good. The solid is what the result is, whatever the grid, so room set to
+    /// hold it is still right on the grid it makes: values away from the surface would not
+    /// be, as a step that reads past the grid's edge or scales its field down has them
+    /// depend on the grid, and room set from them could grow and shrink in turn for ever.
     ///
     /// A side whose face the solid reaches, which the rough look did not find it reaching,
     /// holds detail finer than the look's cells: how far it goes past the face is unknown,

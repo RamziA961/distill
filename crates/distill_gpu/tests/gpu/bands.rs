@@ -65,10 +65,8 @@ impl Pipeline {
                 device,
                 &mut encoder,
                 step,
-                input,
-                input_band,
-                &self.outputs[i],
-                *band,
+                input.banded(input_band),
+                self.outputs[i].banded(*band),
             );
             tally.record(&mut encoder, &self.outputs[i]);
         }

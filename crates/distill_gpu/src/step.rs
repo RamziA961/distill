@@ -2,12 +2,12 @@
 //! taking a rough look at what it makes. See `step.wesl` and `script_entry.wesl`.
 
 use crate::{
-    Band, Script, ScriptError, SparseSdf,
+    Band, Banded, Script, ScriptError, SparseSdf,
     shaders::{self, ShaderError},
     sparse,
     wgpu_helpers::{
-        buffer_group, group, group_layout, pipeline, pipeline_layout, read, read_write, shader,
-        uniform, uniform_buffer, write_pool,
+        buffer_group, dispatch_over, group, group_layout, pipeline, pipeline_layout, read,
+        read_write, shader, uniform, uniform_buffer, write_pool,
     },
 };
 
@@ -172,32 +172,22 @@ impl StepRunner {
         })
     }
 
-    /// Records the pass running `step` from `input`, which holds `input_band`, into
-    /// `output`, two fields on the same grid: the script at every corner, the cells where
-    /// the output may come within `band` given bricks, and the script at every voxel of
-    /// those the pool holds; then rounds giving bricks to cells the surface leaked into,
-    /// all on the GPU.
-    #[allow(clippy::too_many_arguments)]
+    /// Records the pass running `step` from `input` into `output`, two fields on the same
+    /// grid: the script at every corner, the cells where the output may come within its
+    /// band given bricks, and the script at every voxel of those the pool holds; then
+    /// rounds giving bricks to cells the surface leaked into, all on the GPU.
     pub fn run(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         step: &ScriptStep,
-        input: &SparseSdf,
-        input_band: Band,
-        output: &SparseSdf,
-        band: Band,
+        input: Banded,
+        output: Banded,
     ) {
-        let grid = input.grid();
-        debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let ScriptGroups { read, write, marks } = self.script_groups(
-            device,
-            input,
-            input_band,
-            output,
-            band,
-            interpolation_error(grid),
-        );
+        let grid = input.field.grid();
+        let ScriptGroups { read, write, marks } =
+            self.script_groups(device, input, output, interpolation_error(grid));
+        let (input, output) = (input.field, output.field);
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = buffer_group(
             device,
@@ -228,21 +218,21 @@ impl StepRunner {
             pass.dispatch_workgroups_indirect(output.dispatch(), 0);
             pass.set_pipeline(&self.leaks);
             pass.set_bind_group(0, &read_output, &[]);
-            dispatch_over(pass, cells);
+            dispatch_over(pass, WORKGROUP_SIZE, cells);
         };
 
         pass.set_bind_group(0, &read, &[]);
         pass.set_pipeline(&step.corners);
-        dispatch_over(&mut pass, corners);
+        dispatch_over(&mut pass, WORKGROUP_SIZE, corners);
         pass.set_pipeline(&self.choose);
-        dispatch_over(&mut pass, cells);
+        dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
         bricks(&mut pass);
         for _ in 0..LEAK_ROUNDS {
             pass.set_bind_group(0, &read, &[]);
             pass.set_pipeline(&self.begin_round);
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&self.choose_marked);
-            dispatch_over(&mut pass, cells);
+            dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
             bricks(&mut pass);
         }
         pass.set_pipeline(&self.propagate);
@@ -269,9 +259,12 @@ impl StepRunner {
         nudge: f32,
     ) {
         let grid = input.grid();
-        debug_assert_eq!(grid, output.grid(), "a step reads and writes one grid");
-        let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, Band::SURFACE, output, Band::SURFACE, nudge);
+        let ScriptGroups { read, write, marks } = self.script_groups(
+            device,
+            input.banded(Band::SURFACE),
+            output.banded(Band::SURFACE),
+            nudge,
+        );
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
             encoder,
@@ -279,9 +272,9 @@ impl StepRunner {
             &[(0, &read), (1, &write), (3, &marks)],
         );
         pass.set_pipeline(&step.0);
-        dispatch_over(&mut pass, sparse::cells(grid) + 1);
+        dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
-        dispatch_over(&mut pass, sparse::cells(grid));
+        dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid));
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
@@ -290,14 +283,18 @@ impl StepRunner {
     fn script_groups(
         &self,
         device: &wgpu::Device,
-        input: &SparseSdf,
-        input_band: Band,
-        output: &SparseSdf,
-        band: Band,
+        input: Banded,
+        output: Banded,
         nudge: f32,
     ) -> ScriptGroups {
-        let band = uniform_buffer(device, "distill step band", &band);
-        let input_band = uniform_buffer(device, "distill step input band", &input_band);
+        let band = uniform_buffer(device, "distill step band", &output.band);
+        let input_band = uniform_buffer(device, "distill step input band", &input.band);
+        let (input, output) = (input.field, output.field);
+        debug_assert_eq!(
+            input.grid(),
+            output.grid(),
+            "a step reads and writes one grid"
+        );
         // Padded to the 16 bytes a uniform buffer may need to be.
         let nudge = uniform_buffer(device, "distill step read nudge", &[nudge, 0.0, 0.0, 0.0]);
         ScriptGroups {
@@ -342,10 +339,4 @@ struct ScriptGroups {
     read: wgpu::BindGroup,
     write: wgpu::BindGroup,
     marks: wgpu::BindGroup,
-}
-
-/// Dispatches enough workgroups of [`WORKGROUP_SIZE`]³ to cover `n` points.
-fn dispatch_over(pass: &mut wgpu::ComputePass, n: glam::UVec3) {
-    let groups = n.map(|n| n.div_ceil(WORKGROUP_SIZE));
-    pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }

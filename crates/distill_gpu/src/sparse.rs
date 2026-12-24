@@ -8,7 +8,7 @@ use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
 
 use crate::{
-    BrickCount,
+    Band, BrickCount,
     format::{GpuSdfGrid, SDF_FORMAT},
     readback::WordProbe,
     wgpu_helpers::{
@@ -44,6 +44,13 @@ const COUNTER_BYTES: u64 = 32;
 /// Bytes before a field's marks: how many cells the latest round of a step found leaks
 /// in, and padding. Mirrors `Marks` in `sparse.wesl`.
 const MARKS_HEADER_BYTES: u64 = 16;
+
+/// A sparse field, and how far from its surface it holds values in bricks.
+#[derive(Clone, Copy, Debug)]
+pub struct Banded<'a> {
+    pub field: &'a SparseSdf,
+    pub band: Band,
+}
 
 /// Why a pool could not be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -202,6 +209,11 @@ impl SparseSdf {
             size,
         );
         Ok(sdf)
+    }
+
+    /// It, as a field holding values in bricks within `band` of its surface.
+    pub fn banded(&self, band: Band) -> Banded<'_> {
+        Banded { field: self, band }
     }
 
     pub fn grid(&self) -> &SdfGrid {

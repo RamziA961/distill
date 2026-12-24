@@ -30,8 +30,8 @@ use crate::{
     VoxelizedSdf,
     render_jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
-    slabs::{Slabs, record_slabs},
-    steps::{Banded, GpuSteps, SharedSteps, StepProgram},
+    slabs::{Slabs, record_slabs, timed},
+    steps::{GpuSteps, SharedSteps, StepProgram},
 };
 
 pub(super) struct RunJobPlugin;
@@ -331,22 +331,32 @@ impl RenderJob for Run {
             tally,
             errors,
         } = recording;
+        let mut record = |commands: &mut CommandEncoder, pass: &Pass| {
+            let steps = steps.as_ref().expect("checked above");
+            let input = (fields.get(pass.input))
+                .expect("the mesh's, or written by the pass before")
+                .clone();
+            let output = pass.output_field(device, fields, &job.grid, capacity);
+            let run = steps.run(
+                device,
+                commands,
+                &pass.program,
+                input.banded(pass.input_band),
+                output.banded(pass.band),
+                Some(tally),
+            );
+            if let Err(error) = run {
+                // Checked before it got here, so this is the GPU refusing the script, which
+                // passes its input through.
+                errors.push((pass.step, error));
+            }
+        };
         let recorded = record_slabs(slabs, device, queue, encoder, |commands, part, timer| {
-            if let Some(timer) = timer {
-                timer.begin(commands);
-            }
-            for pass in &job.passes[part.start as usize..part.end as usize] {
-                let steps = steps.as_ref().expect("checked above");
-                let run = pass.record(steps, device, commands, fields, &job.grid, capacity, tally);
-                if let Err(error) = run {
-                    // Checked before it got here, so this is the GPU refusing the script.
-                    errors.push((pass.step, error));
+            timed(commands, timer, |commands| {
+                for pass in &job.passes[part.start as usize..part.end as usize] {
+                    record(commands, pass);
                 }
-            }
-            if let Some(timer) = timer {
-                timer.end(commands);
-                timer.resolve(commands);
-            }
+            });
         });
         if !recorded {
             return None;
@@ -390,41 +400,6 @@ impl RenderJob for Run {
 }
 
 impl Pass {
-    /// Records it into `encoder` on `grid`, its output holding `capacity` bricks, counting
-    /// those it asks for into `tally`. A script the GPU refuses passes its input through,
-    /// and its error is returned.
-    #[allow(clippy::too_many_arguments)]
-    fn record(
-        &self,
-        steps: &GpuSteps,
-        device: &RenderDevice,
-        encoder: &mut CommandEncoder,
-        fields: &mut SparseFields,
-        grid: &SdfGrid,
-        capacity: u32,
-        tally: &mut BrickTally,
-    ) -> Result<(), ScriptError> {
-        let input = fields
-            .get(self.input)
-            .expect("the mesh's, or written by the pass before")
-            .clone();
-        let output = self.output_field(device, fields, grid, capacity);
-        steps.run(
-            device,
-            encoder,
-            &self.program,
-            Banded {
-                field: &input,
-                band: self.input_band,
-            },
-            Banded {
-                field: &output,
-                band: self.band,
-            },
-            Some(tally),
-        )
-    }
-
     /// The field it writes. Made exactly as large as the run says, so a step computed again
     /// gives the bricks it did here; and one so made is written again, not made anew.
     fn output_field(

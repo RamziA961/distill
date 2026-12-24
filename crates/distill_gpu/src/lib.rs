@@ -28,7 +28,7 @@ pub use format::{SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, check_sdf_format, 
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{ENTRY_FUNCTION, Parameter, ParameterType, Script, ScriptError};
 pub use shaders::{ShaderError, SourceLocation};
-pub use sparse::{BRICK_SIDE, BRICK_VOXELS, SparseSdf, TooManyBricks};
+pub use sparse::{BRICK_SIDE, BRICK_VOXELS, Banded, SparseSdf, TooManyBricks};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use step::{LookStep, ScriptStep, StepRunner, interpolation_error};
 pub use timer::PassTimer;
