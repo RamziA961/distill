@@ -1,4 +1,16 @@
+//! Where the camera stands: around a target, some way off, turned and tilted.
+
+use std::f32::consts::FRAC_PI_2;
+
 use bevy::prelude::*;
+
+/// How far the camera may tilt above or below level, in radians, so it never flips over
+/// the top.
+pub(super) const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
+
+/// How close to its target the camera may go, and how far from it, in world units.
+pub(super) const MIN_DISTANCE: f32 = 0.2;
+pub(super) const MAX_DISTANCE: f32 = 1000.0;
 
 /// A camera that circles a target point: it looks at `target` from `distance` away, turned
 /// `yaw` about the world's Y axis and tilted `pitch` about its own X axis. Negative pitch
@@ -44,11 +56,11 @@ impl OrbitCamera {
         Transform::from_translation(self.eye()).with_rotation(self.rotation())
     }
 
-    /// Turns the camera around the target by `yaw` and `pitch`, in radians, keeping it
-    /// within `pitch_limit` of level so it never flips over the top.
-    pub fn orbit(&mut self, yaw: f32, pitch: f32, pitch_limit: f32) {
+    /// Turns the camera around the target by `yaw` and `pitch`, in radians, as far
+    /// as [`PITCH_LIMIT`] lets it tilt.
+    pub fn orbit(&mut self, yaw: f32, pitch: f32) {
         self.yaw = (self.yaw + yaw).rem_euclid(std::f32::consts::TAU);
-        self.pitch = (self.pitch + pitch).clamp(-pitch_limit, pitch_limit);
+        self.pitch = (self.pitch + pitch).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
     /// Moves the camera and its target together by `offset`.
@@ -58,9 +70,9 @@ impl OrbitCamera {
 
     /// Scales the camera's distance by `factor` about `point`: the camera and its target move
     /// towards `point` (away for a factor above 1), so a point under the cursor stays under
-    /// it. The distance is kept within `min..=max`.
-    pub fn zoom_about(&mut self, point: Vec3, factor: f32, min: f32, max: f32) {
-        let distance = (self.distance * factor).clamp(min, max);
+    /// it. The distance stays from [`MIN_DISTANCE`] to [`MAX_DISTANCE`].
+    pub fn zoom_about(&mut self, point: Vec3, factor: f32) {
+        let distance = (self.distance * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
         if self.distance <= 0.0 {
             self.distance = distance;
             return;
@@ -83,9 +95,6 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f32::consts::FRAC_PI_2;
-
-    const LIMIT: f32 = FRAC_PI_2 - 0.01;
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.abs_diff_eq(b, 1e-4)
@@ -111,7 +120,7 @@ mod tests {
     #[test]
     fn orbiting_keeps_the_distance_and_target() {
         let mut orbit = OrbitCamera::looking_from(Vec3::new(0.0, 0.0, 4.0), Vec3::ONE);
-        orbit.orbit(1.0, -0.5, LIMIT);
+        orbit.orbit(1.0, -0.5);
         assert!((orbit.eye().distance(Vec3::ONE) - orbit.distance).abs() < 1e-4);
         assert!(close(
             orbit.transform().forward().into(),
@@ -122,10 +131,10 @@ mod tests {
     #[test]
     fn pitch_stops_short_of_straight_down() {
         let mut orbit = OrbitCamera::looking_from(Vec3::Z, Vec3::ZERO);
-        orbit.orbit(0.0, -10.0, LIMIT);
-        assert_eq!(orbit.pitch, -LIMIT);
-        orbit.orbit(0.0, 20.0, LIMIT);
-        assert_eq!(orbit.pitch, LIMIT);
+        orbit.orbit(0.0, -10.0);
+        assert_eq!(orbit.pitch, -PITCH_LIMIT);
+        orbit.orbit(0.0, 20.0);
+        assert_eq!(orbit.pitch, PITCH_LIMIT);
     }
 
     #[test]
@@ -133,7 +142,7 @@ mod tests {
         let mut orbit = OrbitCamera::looking_from(Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO);
         let point = Vec3::new(2.0, 1.0, 0.0);
         let before = (point - orbit.eye()).normalize();
-        orbit.zoom_about(point, 0.5, 0.1, 100.0);
+        orbit.zoom_about(point, 0.5);
         assert_eq!(orbit.distance, 5.0);
         assert!(close((point - orbit.eye()).normalize(), before));
         assert!(close(orbit.target, Vec3::new(1.0, 0.5, 0.0)));
@@ -143,11 +152,11 @@ mod tests {
     fn zoom_is_kept_within_its_limits() {
         let mut orbit = OrbitCamera::looking_from(Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO);
         let point = Vec3::new(2.0, 0.0, 0.0);
-        orbit.zoom_about(point, 0.0001, 1.0, 100.0);
-        assert_eq!(orbit.distance, 1.0);
-        assert!(close(orbit.target, Vec3::new(1.8, 0.0, 0.0)));
-        orbit.zoom_about(point, 1000.0, 1.0, 100.0);
-        assert_eq!(orbit.distance, 100.0);
+        orbit.zoom_about(point, 0.0001);
+        assert_eq!(orbit.distance, MIN_DISTANCE);
+        assert!(close(orbit.target, Vec3::new(1.96, 0.0, 0.0)));
+        orbit.zoom_about(point, 1e6);
+        assert_eq!(orbit.distance, MAX_DISTANCE);
     }
 
     #[test]

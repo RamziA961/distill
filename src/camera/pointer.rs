@@ -4,7 +4,7 @@
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
 
-use super::marker::CameraMarkerPrimary;
+use super::MainCamera;
 
 /// Set while something in the 3D view, such as the section's handle, has the pointer: the
 /// camera then starts no drag.
@@ -24,7 +24,7 @@ pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput
 /// The pointer over the app's camera's view.
 #[derive(SystemParam)]
 pub struct ViewPointer<'w, 's> {
-    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<CameraMarkerPrimary>>,
+    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MainCamera>>,
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     egui: Res<'w, EguiWantsInput>,
 }

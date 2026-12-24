@@ -19,10 +19,9 @@ use bevy_egui::{
 };
 
 use crate::{
-    camera::{marker::CameraMarkerPrimary, pointer::pointer_over_view},
+    camera::{MainCamera, pointer::pointer_over_view},
     command::{Command, RunCommand},
     object::{FileCommand, FileRequest},
-    utils::input_utils::is_modifier,
 };
 
 /// Something the user asks the app to do, by key or by button.
@@ -211,7 +210,7 @@ fn view_keys(
     characters: Res<ButtonInput<LogicalKey>>,
     egui: Res<EguiWantsInput>,
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<&Camera, With<CameraMarkerPrimary>>,
+    camera: Single<&Camera, With<MainCamera>>,
     mut actions: MessageWriter<Action>,
 ) {
     if egui.wants_any_keyboard_input() {
@@ -325,6 +324,20 @@ fn draw_help(mut contexts: EguiContexts, mut help: ResMut<HelpOpen>) -> Result {
         help.0 = false;
     }
     Ok(())
+}
+
+/// Whether `key` only changes what other keys do.
+fn is_modifier(key: KeyCode) -> bool {
+    matches!(
+        key,
+        KeyCode::ShiftLeft
+            | KeyCode::ShiftRight
+            | KeyCode::ControlLeft
+            | KeyCode::ControlRight
+            | KeyCode::AltLeft
+            | KeyCode::AltRight
+            | KeyCode::Meta
+    )
 }
 
 #[cfg(test)]

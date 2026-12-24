@@ -4,22 +4,13 @@
 //! change the app. `scripts/brp` calls a method from the shell. The methods' names,
 //! parameters and results are `distill_protocol`'s, which clients share.
 //!
-//! - `distill/screenshot` `{"path"?}`: writes the window, editor included, to a PNG, by
-//!   default in a new `temp/screenshot-NNN` folder, and returns its path. The file appears a
-//!   frame or two later, whole: it is written beside and renamed into place.
-//! - `distill/command` `{"command", ...}`: carries out a [`Command`], such as
-//!   `{"command": "add_step", "script": "..."}`, and answers with its outcome: the step
-//!   added, the path saved at or the files written. A command that cannot be carried out
-//!   answers with why, as an error.
-//! - `distill/action` `{"action"}`: takes a keymap action, as its key or button would, such
-//!   as `"FrameAll"` or `"Help"`. Actions that ask for a path open their dialog.
-//! - `distill/camera` `{"target"?, "distance"?, "yaw"?, "pitch"?}`: moves the orbit camera
-//!   by whichever are given (angles in radians) and returns where it is.
-//! - `distill/measure` `{"step"?, "extents"?, "rays"?, "points"?}`: measures the model as
-//!   the pipeline, or a step, leaves it, from its field read back from the GPU: the solid's
-//!   box within regions, where rays cross the surface, and the distance at points.
-//! - `distill/status`: the open object, its pipeline's steps with their errors, and the
-//!   frame time.
+//! - `command` carries out a [`Command`], and `action` takes a keymap action, as its key or
+//!   button would.
+//! - `status`, `measure` and `library` answer questions, of the open object, its field and
+//!   the modules scripts import.
+//! - `render` and `screenshot` write a PNG, of the model alone or of the whole window. It
+//!   appears a frame or more after the answer, whole: it is written beside and renamed.
+//! - `view` and `camera` set how the model is shown, and answer with how it is.
 
 use std::path::Path;
 
@@ -35,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    camera::{marker::CameraMarkerPrimary, orbit::OrbitCamera},
+    camera::{MainCamera, orbit::OrbitCamera},
     command::{self, Command},
     keymap::Action,
     object::Actor,
@@ -150,7 +141,7 @@ fn action(In(params): In<Option<Value>>, mut actions: MessageWriter<Action>) -> 
 
 fn camera(
     In(params): In<Option<Value>>,
-    mut orbit: Single<&mut OrbitCamera, With<CameraMarkerPrimary>>,
+    mut orbit: Single<&mut OrbitCamera, With<MainCamera>>,
 ) -> BrpResult {
     let CameraParams {
         target,

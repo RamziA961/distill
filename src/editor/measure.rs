@@ -62,7 +62,7 @@ impl Plugin for MeasurePlugin {
                 )
                     .chain()
                     .after(super::section_gizmo::SectionHandles)
-                    .before(crate::camera::plugin::CameraControls),
+                    .before(crate::camera::CameraControls),
             )
             .add_systems(EguiPrimaryContextPass, view::draw_labels);
     }

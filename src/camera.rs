@@ -4,9 +4,33 @@
 //! editor window is. The keymap's view actions frame everything shown and turn the camera
 //! to the front, side and top.
 
-pub(crate) mod configuration;
-pub(crate) mod marker;
+use bevy::prelude::*;
+
+use pointer::ViewPointerTaken;
+
+mod controls;
 pub(crate) mod orbit;
-pub(crate) mod plugin;
 pub(crate) mod pointer;
-pub(crate) mod systems;
+pub(crate) mod views;
+
+/// The camera the 3D view is drawn through, which the mouse orbits.
+#[derive(Component, Clone, Default)]
+pub struct MainCamera;
+
+/// The systems that move the camera. What takes the pointer from them runs before.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CameraControls;
+
+/// Moves the [`MainCamera`] with the mouse and the keymap's view actions.
+pub struct CameraPlugin;
+
+impl Plugin for CameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ViewPointerTaken>().add_systems(
+            Update,
+            (views::turn_or_frame, controls::orbit_with_mouse)
+                .chain()
+                .in_set(CameraControls),
+        );
+    }
+}

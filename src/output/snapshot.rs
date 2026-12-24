@@ -1,3 +1,5 @@
+//! Writing the result as PNG slices, one per layer of the grid.
+
 use std::path::PathBuf;
 
 use bevy::{

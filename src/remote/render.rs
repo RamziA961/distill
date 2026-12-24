@@ -18,9 +18,9 @@ use serde_json::Value;
 use super::{answer, invalid, parse, refused, save_png};
 use crate::{
     camera::{
-        marker::CameraMarkerPrimary,
+        MainCamera,
         orbit::OrbitCamera,
-        systems::views::{framing, world_box},
+        views::{framing, world_box},
     },
     object::SourceView,
     output::new_output_dir,
@@ -159,7 +159,7 @@ pub(super) fn render(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     subjects: Subjects,
-    camera: Single<(&OrbitCamera, &Projection), With<CameraMarkerPrimary>>,
+    camera: Single<(&OrbitCamera, &Projection), With<MainCamera>>,
 ) -> BrpResult {
     let RenderParams {
         path,

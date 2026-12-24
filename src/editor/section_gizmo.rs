@@ -37,7 +37,7 @@ impl Plugin for SectionGizmoPlugin {
                 Update,
                 drag_section
                     .in_set(SectionHandles)
-                    .before(crate::camera::plugin::CameraControls),
+                    .before(crate::camera::CameraControls),
             );
     }
 }

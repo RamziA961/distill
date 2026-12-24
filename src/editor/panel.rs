@@ -14,7 +14,7 @@ use super::{
     toolbar::{Shown, draw_toolbar},
 };
 use crate::{
-    camera::marker::CameraMarkerPrimary,
+    camera::MainCamera,
     command::{Command, RunCommand},
     keymap::Action,
     object::History,
@@ -78,7 +78,7 @@ pub(super) fn draw_panel(
     mut slice_kind: ResMut<PickedSliceKind>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut camera: Single<&mut Camera, With<CameraMarkerPrimary>>,
+    mut camera: Single<&mut Camera, With<MainCamera>>,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
     mut commands: MessageWriter<RunCommand>,
