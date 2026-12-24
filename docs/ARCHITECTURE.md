@@ -228,8 +228,14 @@ flowchart LR
   nothing shows, which replace the shown ones once it is done; those are written by the next
   run, and let go of once the pipeline settles. So memory does not grow with the steps, and
   a settled pipeline holds the voxelized mesh, the result and the previewed output. Runs go
-  one at a time: a change made during one runs after it, so a value dragged shows as it goes. A step switched off passes its input through; one the GPU refuses
-  runs as one that returns its input, and its error is on the entity's `PipelineStatus`.
+  one at a time: a change made during one runs after it, so a value dragged shows as it
+  goes. A step switched off passes its input through; one the GPU refuses runs as one that
+  returns its input, and its error is on the entity's `PipelineStatus`.
+- **Programs**: a step's script and values, with the GPU pipelines built from them, are its
+  `StepProgram`. Building takes from milliseconds to seconds, so a program builds each of
+  its pipelines once, and runs, rough looks and reading back share it. The entity's
+  `StepPrograms` hold those of its steps as they are, so a change builds only the steps it
+  changed; a program no step or run holds goes, with its pipelines.
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields`,
   each named in the main world by a `FieldHandle`; the render world forgets a field once
   every handle to it is dropped, as a new grid or another step previewed leaves it.
@@ -289,7 +295,9 @@ flowchart LR
   mode wait for it before exporting or measuring.
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
-holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
+holds the asset and the status, `crates/distill_bevy/src/pipeline/wanted.rs` works out
+what each step should run, `crates/distill_bevy/src/pipeline/run.rs` runs them,
+`crates/distill_bevy/src/steps.rs` holds their programs, and
 `crates/distill_gpu/src/script.rs` runs one step, its shaders in
 `crates/distill_gpu/src/shaders/script.wesl` and `step.wesl`. `crates/distill_bevy/src/voxelization/room.rs`
 works out the room, and `crates/distill_bevy/src/pipeline/room.rs` keeps it in step with the

@@ -40,18 +40,22 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Band, BrickTally, FaceCheck, FaceProbe, Reads, Script, ScriptError, SparseSdf, SteepnessCheck,
+    Band, BrickTally, FaceCheck, FaceProbe, Reads, ScriptError, SparseSdf, SteepnessCheck,
     SteepnessProbe, StepCount, StepCounts,
 };
 
-use super::reads::StepReads;
-use super::{Pipeline, SdfPipeline};
+use super::{
+    SdfPipeline,
+    reads::StepReads,
+    wanted::{PipelineAssets, StepKey, StepPlan, Wanted, fingerprint},
+};
 use crate::{
-    Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSource, ScriptSystems, Scripts,
-    VoxelizationSystems, VoxelizedSdf,
+    Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSystems, VoxelizationSystems,
+    VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RecordJobs, RenderJob, add_render_jobs},
-    sdf::{FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe},
+    sdf::{FieldHandle, FieldId, Replay, SdfData, SparseFields, StepRecipe},
     slabs::{Slabs, record_slabs},
+    steps::{Banded, GpuSteps, SharedSteps, StepProgram, StepPrograms},
     voxelization::BrickLimit,
 };
 
@@ -131,75 +135,6 @@ pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
     if status.settled != settled {
         status.settled = settled;
     }
-}
-
-/// What a step computes, compared to decide whether it must run again.
-#[derive(Clone, Debug, PartialEq, Hash)]
-enum StepKey {
-    /// Passes its input through: switched off, or unable to run.
-    Pass,
-    Script {
-        script: AssetId<ScriptSource>,
-        revision: u64,
-        /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
-        values: Vec<(String, u64)>,
-    },
-}
-
-/// A step's script and its values.
-pub(super) type StepScript = (Arc<Script>, Vec<(String, f64)>);
-
-/// What an entity's pipeline should compute now.
-pub(super) struct Wanted {
-    /// Why the pipeline itself cannot run, if it cannot.
-    error: Option<StepError>,
-    /// Each step's key and plan.
-    steps: Vec<(StepKey, StepPlan)>,
-}
-
-impl Wanted {
-    /// A number that changes whenever what the steps compute does.
-    pub(super) fn fingerprint(&self) -> u64 {
-        fingerprint(self.steps.iter().map(|(key, _)| key))
-    }
-
-    /// How many steps run.
-    pub(super) fn running(&self) -> usize {
-        self.steps
-            .iter()
-            .filter(|(_, plan)| matches!(plan, StepPlan::Run { .. }))
-            .count()
-    }
-
-    /// The script and values of each step that runs, in order.
-    pub(super) fn scripts(&self) -> Vec<StepScript> {
-        self.steps
-            .iter()
-            .filter_map(|(_, plan)| match plan {
-                StepPlan::Pass(_) => None,
-                StepPlan::Run { script, values } => Some((script.clone(), values.clone())),
-            })
-            .collect()
-    }
-}
-
-/// A number that changes whenever `keys`, what the steps compute, do.
-fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    for key in keys {
-        key.hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
-/// What a step does, and why not if it passes its input through.
-enum StepPlan {
-    Pass(Option<StepError>),
-    Run {
-        script: Arc<Script>,
-        values: Vec<(String, f64)>,
-    },
 }
 
 /// A field a run reads or writes.
@@ -374,8 +309,7 @@ struct PendingRun {
 #[derive(Clone)]
 struct Pass {
     step: usize,
-    script: Arc<Script>,
-    values: Vec<(String, f64)>,
+    program: Arc<StepProgram>,
     /// How far from its surface its output holds values in bricks.
     band: Band,
     input: FieldId,
@@ -530,12 +464,15 @@ impl RenderJob for Run {
                 if let Err(error) = steps.run(
                     device,
                     commands,
-                    &pass.script,
-                    &pass.values,
-                    &input,
-                    pass.input_band,
-                    &output,
-                    pass.band,
+                    &pass.program,
+                    Banded {
+                        field: &input,
+                        band: pass.input_band,
+                    },
+                    Banded {
+                        field: &output,
+                        band: pass.band,
+                    },
                     Some(&mut *tally),
                 ) {
                     // Checked before it got here, so this is the GPU refusing the script.
@@ -678,101 +615,6 @@ fn forget_fields(mut fields: ResMut<SparseFields>) {
     fields.forget_dropped();
 }
 
-/// What an entity's pipeline should compute now, or `None` while the pipeline or a script
-/// is still loading.
-pub(super) fn wanted_steps(
-    pipeline: Option<&SdfPipeline>,
-    pipelines: &Assets<Pipeline>,
-    scripts: &Scripts,
-    sources: &Assets<ScriptSource>,
-    asset_server: &AssetServer,
-) -> Option<Wanted> {
-    let Some(pipeline) = pipeline else {
-        return Some(Wanted {
-            error: None,
-            steps: Vec::new(),
-        });
-    };
-    let id = pipeline.pipeline.id();
-    let Some(pipeline) = pipelines.get(id) else {
-        if asset_server.load_state(id).is_loading() {
-            return None;
-        }
-        return Some(Wanted {
-            error: Some(StepError::PipelineNotLoaded),
-            steps: Vec::new(),
-        });
-    };
-    let mut steps = Vec::with_capacity(pipeline.steps.len());
-    for step in &pipeline.steps {
-        if !step.enabled {
-            steps.push((StepKey::Pass, StepPlan::Pass(None)));
-            continue;
-        }
-        let id = step.script.id();
-        let compiled = scripts.get(id);
-        let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
-            let error = match compiled {
-                // No version has compiled. Wait while one may soon: the script is loading,
-                // or has loaded and compiles this frame.
-                None if sources.contains(id) || asset_server.load_state(id).is_loading() => {
-                    return None;
-                }
-                Some(_) => StepError::NoVersionCompiles,
-                // It failed to load, or was removed.
-                None => StepError::ScriptNotLoaded,
-            };
-            steps.push((StepKey::Pass, StepPlan::Pass(Some(error))));
-            continue;
-        };
-        let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        if let Err(error) = script.check_values(&values) {
-            steps.push((StepKey::Pass, StepPlan::Pass(Some(error.into()))));
-            continue;
-        }
-        let key = StepKey::Script {
-            script: id,
-            revision,
-            values: step
-                .values
-                .iter()
-                .map(|(name, value)| (name.clone(), value.to_bits()))
-                .collect(),
-        };
-        let plan = StepPlan::Run {
-            script: script.clone(),
-            values: step.values.clone(),
-        };
-        steps.push((key, plan));
-    }
-    Some(Wanted { error: None, steps })
-}
-
-/// Whether every enabled step's script has compiled its current text, or failed to: a
-/// script edited this frame compiles in a later one, and until then the steps run its
-/// last version.
-fn scripts_compiled(
-    pipeline: Option<&SdfPipeline>,
-    pipelines: &Assets<Pipeline>,
-    scripts: &Scripts,
-    sources: &Assets<ScriptSource>,
-    asset_server: &AssetServer,
-) -> bool {
-    let Some(pipeline) = pipeline.and_then(|pipeline| pipelines.get(&pipeline.pipeline)) else {
-        return true;
-    };
-    pipeline
-        .steps
-        .iter()
-        .filter(|step| step.enabled)
-        .all(|step| match sources.get(&step.script) {
-            Some(source) => scripts
-                .get(&step.script)
-                .is_some_and(|compiled| compiled.text() == source.text),
-            None => !asset_server.load_state(&step.script).is_loading(),
-        })
-}
-
 /// Gives each voxelized mesh an SDF, at first the voxelized mesh itself.
 fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Without<SdfData>>) {
     for (entity, voxelized) in voxelized.iter() {
@@ -834,21 +676,27 @@ type RunState<'a> = (
     Option<&'a PendingRun>,
     Option<&'a GridRoom>,
     Option<&'a mut StepReads>,
+    Option<&'a mut StepPrograms>,
 );
 
-#[allow(clippy::too_many_arguments)]
 fn queue_runs(
     mut commands: Commands,
-    pipelines: Res<Assets<Pipeline>>,
-    scripts: Res<Scripts>,
-    sources: Res<Assets<ScriptSource>>,
-    asset_server: Res<AssetServer>,
+    assets: PipelineAssets,
     limit: BrickLimit,
     unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
-    for (entity, voxelized, mut status, mut outputs, pipeline, pending, room, step_reads) in
-        query.iter_mut()
+    for (
+        entity,
+        voxelized,
+        mut status,
+        mut outputs,
+        pipeline,
+        pending,
+        room,
+        step_reads,
+        programs,
+    ) in query.iter_mut()
     {
         if !voxelized.is_voxelized() {
             settle(&mut status, false);
@@ -866,8 +714,11 @@ fn queue_runs(
             };
             status.requested = None;
         }
-        let Some(wanted) = wanted_steps(pipeline, &pipelines, &scripts, &sources, &asset_server)
-        else {
+        let wanted = match pipeline.zip(programs) {
+            Some((pipeline, mut programs)) => assets.wanted(pipeline, &mut programs),
+            None => Some(Wanted::default()),
+        };
+        let Some(wanted) = wanted else {
             settle(&mut status, false);
             continue;
         };
@@ -875,7 +726,7 @@ fn queue_runs(
         let Wanted { error, mut steps } = wanted;
         if unavailable.is_some() {
             for (_, plan) in &mut steps {
-                if matches!(plan, StepPlan::Run { .. }) {
+                if plan.program().is_some() {
                     *plan = StepPlan::Pass(Some(StepError::Unavailable));
                 }
             }
@@ -888,7 +739,7 @@ fn queue_runs(
             .collect();
         let running: Vec<bool> = steps
             .iter()
-            .map(|(_, plan)| matches!(plan, StepPlan::Run { .. }))
+            .map(|(_, plan)| plan.program().is_some())
             .collect();
         let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
             Shown::Step(step) => Some(step),
@@ -901,8 +752,7 @@ fn queue_runs(
             && outputs.requested_bands == bands
             && preview.is_none_or(|step| outputs.requested_preview == Some(step));
         if unchanged {
-            let compiled =
-                scripts_compiled(pipeline, &pipelines, &scripts, &sources, &asset_server);
+            let compiled = pipeline.is_none_or(|pipeline| assets.scripts_compiled(pipeline));
             let room_settled = room.is_none_or(GridRoom::is_settled);
             // A run's brick counts may yet ask for it again with room for more.
             let measured = outputs.measuring.is_empty() && outputs.counting.is_empty();
@@ -937,10 +787,7 @@ fn queue_runs(
         let recipe: Arc<[StepRecipe]> = steps
             .iter()
             .zip(&bands)
-            .map(|((_, plan), band)| match plan {
-                StepPlan::Pass(_) => None,
-                StepPlan::Run { script, values } => Some((script.clone(), values.clone(), *band)),
-            })
+            .map(|((_, plan), band)| Some((plan.program()?.clone(), *band)))
             .collect();
         // Each pass reads what the one before wrote, the first the voxelized mesh.
         let source_band = voxelized.band.on(&grid);
@@ -948,12 +795,11 @@ fn queue_runs(
         let run_passes: Vec<Pass> = passes
             .iter()
             .map(|&(step, input, output)| {
-                let (script, values, band) = recipe[step].clone().expect("only steps that run run");
+                let (program, band) = recipe[step].clone().expect("only steps that run run");
                 let input_band = std::mem::replace(&mut input_band, band);
                 Pass {
                     step,
-                    script,
-                    values,
+                    program,
                     band,
                     input: field(input).id(),
                     input_band,
@@ -994,7 +840,7 @@ fn queue_runs(
             .into_iter()
             .map(|(_, plan)| match plan {
                 StepPlan::Pass(error) => error,
-                StepPlan::Run { .. } => None,
+                StepPlan::Run(_) => None,
             })
             .collect();
         debug!(
@@ -1037,12 +883,12 @@ fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, Mesh
     let mut read = MeshBand::default();
     let mut past = reads.iter().rev();
     for ((_, plan), band) in steps.iter().zip(&mut bands).rev() {
-        let StepPlan::Run { script, .. } = plan else {
+        let Some(program) = plan.program() else {
             continue;
         };
         *band = read;
         let reads = past.next().copied().unwrap_or_default();
-        read = if script.reads_input() {
+        read = if program.script().reads_input() {
             let either = read.inside.max(read.outside);
             MeshBand {
                 inside: either + reads.inside.max(0.0),
@@ -1059,7 +905,7 @@ fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, Mesh
 /// it for these steps; nothing for an entity without them.
 fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<Reads> {
     reads.map_or_else(Vec::new, |mut reads| {
-        reads.set_steps(wanted.fingerprint(), wanted.running());
+        reads.set_steps(wanted.fingerprint(), wanted.programs().count());
         reads.reads()
     })
 }
@@ -1106,6 +952,7 @@ fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<
 type Banding<'a> = (
     Entity,
     &'a SdfPipeline,
+    &'a mut StepPrograms,
     Option<&'a MeshBand>,
     Option<&'a VoxelizedSdf>,
     Option<&'a mut PipelineStatus>,
@@ -1115,22 +962,9 @@ type Banding<'a> = (
 /// Sets each mesh's [`MeshBand`] from how far its first step reads it, before the mesh is
 /// voxelized, which waits on its [`GridRoom`] until its steps are known; and voxelizes it
 /// again when its first step reads further than it holds, or far less far.
-fn size_mesh_bands(
-    mut commands: Commands,
-    pipelines: Res<Assets<Pipeline>>,
-    scripts: Res<Scripts>,
-    sources: Res<Assets<ScriptSource>>,
-    asset_server: Res<AssetServer>,
-    mut query: Query<Banding>,
-) {
-    for (entity, pipeline, band, voxelized, status, step_reads) in query.iter_mut() {
-        let Some(wanted) = wanted_steps(
-            Some(pipeline),
-            &pipelines,
-            &scripts,
-            &sources,
-            &asset_server,
-        ) else {
+fn size_mesh_bands(mut commands: Commands, assets: PipelineAssets, mut query: Query<Banding>) {
+    for (entity, pipeline, mut programs, band, voxelized, status, step_reads) in query.iter_mut() {
+        let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
             continue;
         };
         let reads = reads_of(step_reads, &wanted);
@@ -1557,16 +1391,13 @@ fn release_fields(mut query: Query<(&mut SdfData, &mut StepOutputs, &PipelineSta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use distill_gpu::FieldFlags;
+    use distill_gpu::{FieldFlags, Script};
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let values = values.iter().map(|(n, v)| (n.to_string(), *v)).collect();
-        let plan = StepPlan::Run {
-            script: Arc::new(script),
-            values,
-        };
-        (StepKey::Pass, plan)
+        let program = StepProgram::new(Arc::new(script), values);
+        (StepKey::Pass, StepPlan::Run(Arc::new(program)))
     }
 
     fn grid() -> SdfGrid {
@@ -1591,9 +1422,6 @@ mod tests {
         MeshBand { inside, outside }
     }
 
-    /// Each field holds as far as the step after it reads, adding up back to the mesh; a
-    /// step that makes a shape of its own asks nothing of the field before it, and a step
-    /// switched off passes on what the step after asks.
     /// Readings count up to and including the first step that ran out of bricks, whose
     /// own input was whole, and not from the steps after, whose inputs were not.
     #[test]
@@ -1611,6 +1439,9 @@ mod tests {
         assert_eq!(read_whole_inputs(&[]), 0);
     }
 
+    /// Each field holds as far as the step after it reads, adding up back to the mesh; a
+    /// step that makes a shape of its own asks nothing of the field before it, and a step
+    /// switched off passes on what the step after asks.
     #[test]
     fn each_field_holds_as_far_as_the_step_after_reads() {
         let none = MeshBand::default();

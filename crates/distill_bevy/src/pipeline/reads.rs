@@ -12,7 +12,7 @@ use distill_gpu::{Band, Reads};
 /// model units, in the order they run.
 #[derive(Component, Debug, Default)]
 pub(crate) struct StepReads {
-    /// What the steps compute, as [`super::run::Wanted::fingerprint`] gives it.
+    /// What the steps compute, as [`super::wanted::Wanted::fingerprint`] gives it.
     steps: Option<u64>,
     /// What a rough look at these steps found, once it is in.
     from_look: Option<Vec<Reads>>,

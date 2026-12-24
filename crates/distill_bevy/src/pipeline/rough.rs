@@ -27,12 +27,11 @@ use distill_gpu::{
     BrickTally, CornerExtent, ExtentCheck, ExtentProbe, Reads, SparseSdf, StepCounts,
 };
 
-use super::run::StepScript;
 use crate::{
     BvhData,
     render_jobs::{Encoder, RenderJob, add_render_jobs},
-    sdf::SharedSteps,
     slabs::{Slabs, record_slabs},
+    steps::{SharedSteps, StepProgram},
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu},
 };
 
@@ -43,8 +42,8 @@ pub(super) struct RoughLook {
     pub(super) steps: u64,
     /// The grid to look over.
     pub(super) grid: SdfGrid,
-    /// The script and values of each step that runs, in order.
-    pub(super) scripts: Arc<[StepScript]>,
+    /// The program of each step that runs, in order.
+    pub(super) programs: Arc<[Arc<StepProgram>]>,
     /// How far to nudge each value a step reads to see whether its result depends on it:
     /// see [`crate::voxelization::expected_interpolation_error`].
     pub(super) nudge: f32,
@@ -193,10 +192,10 @@ impl RenderJob for Look {
         let look = &job.look;
         let grid = &look.grid;
         let recording = job.recording.get_or_insert_with(|| Recording {
-            slabs: Slabs::of_heavy(1 + look.scripts.len() as u32),
+            slabs: Slabs::of_heavy(1 + look.programs.len() as u32),
             field: None,
             spare: None,
-            tally: BrickTally::new(wgpu_device, look.scripts.len() as u32),
+            tally: BrickTally::new(wgpu_device, look.programs.len() as u32),
         });
         let Recording {
             slabs,
@@ -211,15 +210,15 @@ impl RenderJob for Look {
             for item in part {
                 let output = match (item.checked_sub(1), &*field) {
                     (Some(step), Some(input)) => {
-                        let (script, values) = &look.scripts[step as usize];
+                        let program = &look.programs[step as usize];
                         let output = spare.take().unwrap_or_else(|| {
                             SparseSdf::new(wgpu_device, grid, 0).expect("one brick fits any GPU")
                         });
                         // One the GPU refuses passes its input through, as in a run; the run
                         // reports it.
-                        _ = steps.0.run_corners(
-                            device, commands, script, values, input, &output, look.nudge,
-                        );
+                        _ = steps
+                            .0
+                            .run_corners(device, commands, program, input, &output, look.nudge);
                         tally.record(commands, &output);
                         output
                     }

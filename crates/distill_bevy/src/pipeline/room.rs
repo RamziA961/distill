@@ -2,20 +2,24 @@
 //! result reaches and how far it did once run, and voxelizes the mesh again when the room
 //! changes. The look also measures how far each step reads, for [`StepReads`].
 
+use std::sync::Arc;
+
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::Aabb;
 use distill_gpu::{CornerExtent, Reads};
 
 use super::{
-    Pipeline, PipelineStatus, SdfPipeline,
+    PipelineStatus, SdfPipeline,
     reads::StepReads,
     rough::{Look, Looked, RoughLook},
-    run::{settle, wanted_steps},
+    run::settle,
+    wanted::PipelineAssets,
 };
 use crate::{
-    BvhData, Coarsened, GridRoom, ScriptSource, ScriptSystems, Scripts, VoxelResolution,
-    VoxelizationSystems, VoxelizedSdf,
+    BvhData, Coarsened, GridRoom, ScriptSystems, VoxelResolution, VoxelizationSystems,
+    VoxelizedSdf,
     render_jobs::JobsDone,
+    steps::{StepProgram, StepPrograms},
     voxelization::{expected_interpolation_error, fits_gpu, free_reach, rough_grid},
 };
 
@@ -160,7 +164,7 @@ fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
     if !new.is_empty() {
         warn!(
             "Entity {entity:?}'s field heads below zero just past its grid on {}: a part may \
-             lie outside the grid and be lost. Give the step that moves it there a reach.",
+             lie outside the grid and be lost.",
             new.join(", ")
         );
     }
@@ -170,6 +174,7 @@ fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
 type Sizing<'a> = (
     Entity,
     &'a SdfPipeline,
+    &'a mut StepPrograms,
     &'a mut GridRoom,
     &'a BvhData,
     Option<&'a VoxelizedSdf>,
@@ -179,54 +184,46 @@ type Sizing<'a> = (
 
 /// Fits each room to the mesh, asks for a rough look at the steps' result whenever they
 /// change, and voxelizes the mesh again once the room changes.
-#[allow(clippy::too_many_arguments)]
 fn size_rooms(
     mut commands: Commands,
     device: Option<Res<RenderDevice>>,
-    pipelines: Res<Assets<Pipeline>>,
-    scripts: Res<Scripts>,
-    sources: Res<Assets<ScriptSource>>,
-    asset_server: Res<AssetServer>,
+    assets: PipelineAssets,
     resolution: Res<VoxelResolution>,
     mut query: Query<Sizing>,
 ) {
-    for (entity, pipeline, mut room, bvh, voxelized, status, coarsened) in query.iter_mut() {
+    for (entity, pipeline, mut programs, mut room, bvh, voxelized, status, coarsened) in
+        query.iter_mut()
+    {
         // Until every script has loaded, the room it needs is not known.
-        let Some(wanted) = wanted_steps(
-            Some(pipeline),
-            &pipelines,
-            &scripts,
-            &sources,
-            &asset_server,
-        ) else {
+        let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
             continue;
         };
         let steps = wanted.fingerprint();
         if room.set_steps(steps) {
-            let scripts = wanted.scripts();
+            let programs: Arc<[Arc<StepProgram>]> = wanted.programs().cloned().collect();
             let mesh = bvh.0.bounds();
             let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
             let nudge =
                 expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
-            match grid.zip(nudge).filter(|_| !scripts.is_empty()) {
+            match grid.zip(nudge).filter(|_| !programs.is_empty()) {
                 Some((grid, nudge)) => {
                     debug!(
                         resolution = ?grid.resolution,
                         nudge,
                         "Taking a rough look at entity {entity:?}'s {} steps.",
-                        scripts.len()
+                        programs.len()
                     );
                     room.look();
                     commands.entity(entity).insert(RoughLook {
                         steps,
                         grid,
-                        scripts: scripts.into(),
+                        programs,
                         nudge,
                     });
                 }
                 None => {
                     commands.entity(entity).remove::<RoughLook>();
-                    if scripts.is_empty() {
+                    if programs.is_empty() {
                         room.mesh_alone();
                     } else {
                         // A mesh with no size to look around.
