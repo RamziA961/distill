@@ -1,0 +1,56 @@
+# Developing distill
+
+How to build, check and profile distill. [ARCHITECTURE.md](ARCHITECTURE.md) says how it is
+built, and [EXTENDING.md](EXTENDING.md) how to add to it.
+
+## Tasks
+
+| Task | What it does |
+| --- | --- |
+| `mise run run` | Run with developer overlays (FPS counter, wireframes) |
+| `mise run run-remote` | Run with developer overlays and the control server |
+| `mise run run-release` | Optimized build without developer overlays |
+| `mise run profile` | Profile an optimized build with developer overlays in samply |
+| `mise run fmt` | Format all code |
+| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
+| `mise run test` | Run the tests that need no GPU |
+| `mise run test-gpu` | Run the tests that need a GPU |
+| `mise run ci` | Everything CI runs |
+
+## Tests
+
+Each crate's tests are beside its code or in its `tests/` folder. Those that need a GPU are
+test targets of their own, `gpu` in `distill_gpu` and `headless` in `distill_bevy` and the
+app. They are built only with the `gpu-tests` feature, and fail without a GPU.
+CI has none, so run `mise run test-gpu` before opening a pull request that touches GPU
+code.
+
+Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would be (which
+`mise.toml` sets for every command): `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`.
+Add `-- --test-threads=1` to keep each test's logs together.
+
+The app's `headless` tests run its commands as separate processes, as a script would. Their
+benchmark checks the objects in `assets/benchmark/` against what each modelling task asks
+for. The modelling evals, for agents, are in `crates/distill_mcp/skill/evals/`.
+
+## Profiling
+
+The window is drawn at the display's refresh while something changes, and about ten times a
+second while nothing does, which the FPS overlay then shows. To see what a frame really
+costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the time.
+
+`mise run profile` records the app's CPU time with
+[samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
+go to the app, such as an object to open. On Linux, samply reads the kernel's performance
+counters, which most distributions keep from users: allow them until the next reboot with
+`sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply;
+attaching to a running one fails.
+
+## Cargo features
+
+| Cargo feature | Default | Effect |
+| --- | --- | --- |
+| `distill-dev` | Yes | FPS overlay, wireframes, the source mesh beside the result, and reloading files changed outside the app |
+| `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
+| `remote` | No | The [control server](DRIVING.md#control-server) |
+| `gpu-tests` | No | Builds the tests that need a GPU |

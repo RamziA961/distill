@@ -1,14 +1,26 @@
 # Extending distill
 
 How to add the things most often added, so each new one is reachable everywhere it should
-be. [ARCHITECTURE.md](ARCHITECTURE.md) says where each part's code is, and its
-[rules](ARCHITECTURE.md#rules) say why it is done this way. Change a recipe here
-when the way of doing it changes.
+be. The [architecture's rules](ARCHITECTURE.md#rules) say why it is done this way. Change a
+recipe here when the way of doing it changes.
 
-Whatever you add, update the docs in the same change: [ARCHITECTURE.md](ARCHITECTURE.md)
-and a row in [CHANGELOG.md](CHANGELOG.md) when the structure changes, a `//!` comment for a new
-module, [GLOSSARY.md](GLOSSARY.md) for a new term, [CLI.md](CLI.md) for the command
-line, and the README for what a user runs or calls.
+- [A command](#a-command)
+- [A control-server method](#a-control-server-method)
+- [A command-line command](#a-command-line-command)
+- [A library function for scripts](#a-library-function-for-scripts)
+- [A modelling guide, recipe or eval](#a-modelling-guide-recipe-or-eval)
+
+Whatever you add, update the docs it touches in the same change:
+
+| When you change | Update |
+| --- | --- |
+| How the code is structured, or why | [ARCHITECTURE.md](ARCHITECTURE.md) or the page of its area, and a row in [CHANGELOG.md](CHANGELOG.md) |
+| How a module works, or add one | Its opening `//!` comment |
+| What the window offers, or its keys | [USING.md](USING.md) |
+| The command line | [CLI.md](CLI.md) |
+| The control server or the MCP server | [DRIVING.md](DRIVING.md) |
+| Tasks, tests or Cargo features | [DEVELOPING.md](DEVELOPING.md) |
+| What a word means here | [GLOSSARY.md](GLOSSARY.md) |
 
 ## A command
 
@@ -19,7 +31,7 @@ Something done to the open object: an edit to its pipeline, a file operation, an
    calling it cold: what it does, what each field means, the defaults. If it has something
    to say back, add an `Outcome` variant too.
 2. Carry it out in `command::run` (`src/command.rs`), which hands each kind to a system of
-   its own: step edits in `src/object/steps.rs`, file commands in `src/object.rs`, exports in
+   its own: step edits in `src/object/steps.rs`, file commands in `src/object/files.rs`, exports in
    `src/output.rs`. Answer with an `Outcome`, or a `CommandError` that says why not.
 3. If the editor or a key should do it, send it as a message from there, the same command;
    ask for paths and about unsaved changes before sending, never inside it.
@@ -39,7 +51,7 @@ Something to ask the app that is not a change to the object: looking, measuring,
 2. In the app: a handler in `src/remote.rs`, or `src/remote/<name>.rs` if it is more than a
    few lines, registered with `with_method_main`. Read parameters with `parse`; refuse with
    `invalid` for bad parameters and `refused` for what cannot be done as things stand. List
-   it in `src/remote.rs`'s opening comment and in the README with a `scripts/brp` example.
+   it in `src/remote.rs`'s opening comment and in [DRIVING.md](DRIVING.md).
 3. In the MCP server, `crates/distill_mcp/src/tools.rs`: a `Tool` in `list` with a
    description written for a model, its schema from the protocol type, read-only if it
    changes nothing; and its call in `call`. A method that reads the model waits for
