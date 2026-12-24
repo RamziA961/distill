@@ -36,6 +36,9 @@ fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32
 // where it gave `value`, its result depends on: each noted value nudged on its own, then,
 // should none matter alone, all together. Whether any did.
 fn distill_find_reads_that_matter(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
+    if (!distill::script::reads_can_be_off()) {
+        return false;
+    }
     let noted = distill::script::noted_read_count();
     var any = false;
     for (var index = 0u; index < noted; index++) {

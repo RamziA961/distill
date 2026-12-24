@@ -142,7 +142,7 @@ impl PendingRun {
     ) -> Self {
         let grid = voxelized.grid;
         let source = voxelized.field.clone();
-        let source_band = voxelized.band.on(&grid);
+        let source_band = voxelized.exact_band();
         let recipe: Arc<[StepRecipe]> = (wanted.steps.iter().zip(&asked.bands))
             .map(|((_, plan), band)| Some((plan.program()?.clone(), *band)))
             .collect();
@@ -176,10 +176,9 @@ impl PendingRun {
             .chain(preview.as_ref().map(|(step, field)| (*step, field.id())))
             .collect();
 
-        // At first, twice the voxelized mesh's: steps that add surface need more.
         let capacity = outputs
             .capacity
-            .unwrap_or_else(|| voxelized.bricks().count().saturating_mul(2))
+            .unwrap_or_else(|| voxelized.first_capacity())
             .clamp(1, most_bricks);
         outputs.asked_capacity = capacity;
         Self {

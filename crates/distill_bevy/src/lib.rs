@@ -2,7 +2,7 @@
 //! world, a pipeline of scripts run on it, and a raymarched preview of the result.
 //!
 //! [`DistillPlugins`] adds them all. Each stage is its own plugin and component:
-//! [`BvhPlugin`] gives a [`BvhData`], [`VoxelizationPlugin`] a [`VoxelizedSdf`],
+//! [`BvhPlugin`] gives a mesh's [`FieldSource`], [`VoxelizationPlugin`] a [`VoxelizedSdf`],
 //! [`PipelinePlugin`] the [`SdfData`] everything downstream reads, and [`PreviewPlugin`]
 //! draws it. [`ScriptPlugin`] loads and compiles the scripts pipelines run.
 
@@ -18,10 +18,11 @@ mod sdf;
 #[cfg(test)]
 mod shader_tests;
 mod slabs;
+mod source;
 mod steps;
 mod voxelization;
 
-pub use bvh::{BvhData, BvhPlugin, BvhTargetMarker};
+pub use bvh::{BvhPlugin, BvhTargetMarker};
 pub use distill_gpu::{PendingSparseRead, ReadbackError};
 pub use pipeline::{
     PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline,
@@ -38,6 +39,7 @@ pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
+pub use source::{FieldSource, WorkBox};
 pub use voxelization::{
     BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution,
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,

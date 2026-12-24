@@ -5,6 +5,7 @@
 //! passed straight in.
 
 mod band;
+mod blank;
 mod counts;
 mod extent;
 mod faces;
@@ -22,6 +23,7 @@ mod voxelize;
 mod wgpu_helpers;
 
 pub use band::Band;
+pub use blank::BlankFields;
 pub use counts::{BrickCount, BrickTally, FieldFlags, Reads, StepCount, StepCounts};
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};

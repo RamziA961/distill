@@ -17,6 +17,7 @@ flowchart LR
 - [The grid](#the-grid)
 - [Room for the steps](#room-for-the-steps)
 - [Staying within memory](#staying-within-memory)
+- [Starting from nothing](#starting-from-nothing)
 - [Code](#code)
 
 ## Distance and sign
@@ -88,11 +89,27 @@ after all is not voxelized back and forth.
 While a mesh is voxelized again, its entity keeps only the field its preview draws and, if
 its bricks can be copied, the mesh's own.
 
+## Starting from nothing
+
+An object with no mesh takes the same way with a stand-in for the two things a mesh gives:
+
+- **Bounds: a work box**, a cube about the origin whose size the user sets. The grid, its
+  room and the rough look are fitted to it as to a mesh's bounds, so shapes can reach past
+  it. The grid is not fitted to the result instead, as voxels would then change size with
+  every edit.
+- **A field: the same large distance everywhere**, so a step that adds a shape is the same
+  script as on a mesh. It is finite, as steps that blend compute with it.
+
+That field has no bricks and yet is exact everywhere, so what the first step reads of it
+never asks for more.
+
 ## Code
 
 | Part | Where |
 | --- | --- |
 | BVH | `crates/distill_core/src/bvh.rs`, built for each mesh by `crates/distill_bevy/src/bvh.rs` |
+| What a field starts from | `crates/distill_bevy/src/source.rs` |
+| Empty field | `crates/distill_gpu/src/blank.rs` |
 | Grid | `crates/distill_core/src/grid.rs`, fitted in `crates/distill_bevy/src/voxelization/fitted.rs` |
 | Voxelizer | `crates/distill_gpu/src/voxelize.rs` and `crates/distill_gpu/src/shaders/voxelize.wesl`, run by `crates/distill_bevy/src/voxelization/gpu_voxelize.rs` |
 | Sparse fields | `crates/distill_gpu/src/sparse.rs` on the GPU, `crates/distill_core/src/sparse.rs` on the CPU |

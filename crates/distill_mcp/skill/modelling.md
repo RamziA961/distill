@@ -13,7 +13,9 @@ This guide is the judgement around them.
 
 ## The loop
 
-1. **Orient.** Read `status` (open or import first if nothing is open). Note:
+1. **Orient.** Read `status`. If nothing is open, open or import first, or start with no
+   mesh with `new`, giving a `size` about the model's: steps then add shapes with
+   `op_union`. Note:
    - the model's bounds and size, and what units they are probably in: a bunny 0.155 tall is
      in metres, one 155 tall in millimetres. Convert any size the user gives you. If the
      units are not clear from the size and the object, ask rather than guess, because every

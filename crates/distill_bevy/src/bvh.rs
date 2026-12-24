@@ -6,6 +6,7 @@ use distill_core::{Bvh, BvhError};
 
 mod mesh_triangles;
 
+use crate::FieldSource;
 use mesh_triangles::{MeshTrianglesError, mesh_triangles};
 
 /// Triangles per BVH leaf.
@@ -19,10 +20,6 @@ impl Plugin for BvhPlugin {
         app.add_systems(Update, bvh_system);
     }
 }
-
-/// The BVH built for an entity's mesh.
-#[derive(Component, Debug)]
-pub struct BvhData(pub Bvh);
 
 /// Why a mesh got no BVH.
 #[derive(Debug, thiserror::Error)]
@@ -41,7 +38,7 @@ fn build_bvh(mesh: &Mesh) -> Result<Bvh, BuildError> {
 #[derive(Debug, Clone, Component)]
 pub struct BvhTargetMarker;
 
-type AwaitingBvh = (With<BvhTargetMarker>, Without<BvhData>);
+type AwaitingBvh = (With<BvhTargetMarker>, Without<FieldSource>);
 
 /// Builds a BVH for each mesh that awaits one, once it has loaded.
 fn bvh_system(
@@ -62,7 +59,7 @@ fn bvh_system(
                     nodes = bvh.nodes().len(),
                     "BVH built for entity {entity:?}"
                 );
-                commands.entity(entity).insert(BvhData(bvh));
+                commands.entity(entity).insert(FieldSource::Mesh(bvh));
             }
             Err(error) => {
                 error!("Cannot build a BVH for entity {entity:?}: {error}");

@@ -3,6 +3,7 @@
 //! (`mise run test-gpu`).
 
 mod benchmark;
+mod blank;
 mod export;
 
 use std::{

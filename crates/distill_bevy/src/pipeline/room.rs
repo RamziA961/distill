@@ -16,7 +16,7 @@ use super::{
     wanted::PipelineAssets,
 };
 use crate::{
-    BvhData, Coarsened, GridRoom, ScriptSystems, VoxelResolution, VoxelizationSystems,
+    Coarsened, FieldSource, GridRoom, ScriptSystems, VoxelResolution, VoxelizationSystems,
     VoxelizedSdf,
     render_jobs::JobsDone,
     steps::{StepProgram, StepPrograms},
@@ -38,9 +38,9 @@ impl Plugin for RoomPlugin {
     }
 }
 
-/// The longest side of a mesh's bounds, which room is measured against.
-fn longest(BvhData(bvh): &BvhData) -> f32 {
-    let bounds = bvh.bounds();
+/// The longest side of a source's bounds, which room is measured against.
+fn longest(source: &FieldSource) -> f32 {
+    let bounds = source.bounds();
     (bounds.max - bounds.min).max_element()
 }
 
@@ -48,12 +48,12 @@ fn longest(BvhData(bvh): &BvhData) -> f32 {
 /// the solid it found.
 fn read_face_checks(
     device: Option<Res<RenderDevice>>,
-    mut rooms: Query<(Entity, &mut GridRoom, &BvhData, Option<&VoxelizedSdf>)>,
+    mut rooms: Query<(Entity, &mut GridRoom, &FieldSource, Option<&VoxelizedSdf>)>,
 ) {
     let Some(device) = device else {
         return;
     };
-    for (entity, mut room, bvh, voxelized) in rooms.iter_mut() {
+    for (entity, mut room, source, voxelized) in rooms.iter_mut() {
         // Read once the rough look on its way has set the room it goes on from.
         if room.is_looking() {
             continue;
@@ -75,7 +75,7 @@ fn read_face_checks(
             None => {}
             Some(Ok(report)) => {
                 let before = room.heads_past();
-                room.probed(report, &grid, &bvh.0.bounds());
+                room.probed(report, &grid, &source.bounds());
                 warn_heads_past(entity, before, room.heads_past());
             }
             Some(Err(error)) => {
@@ -92,11 +92,16 @@ pub(super) fn read_rough_looks(
     mut commands: Commands,
     done: Res<JobsDone<Look>>,
     resolution: Res<VoxelResolution>,
-    mut rooms: Query<(&mut GridRoom, &mut StepReads, &BvhData, Option<&Coarsened>)>,
+    mut rooms: Query<(
+        &mut GridRoom,
+        &mut StepReads,
+        &FieldSource,
+        Option<&Coarsened>,
+    )>,
 ) {
     for (entity, Looked { steps, found }) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut room, mut reads, bvh, coarsened)) = rooms.get_mut(entity) else {
+        let Ok((mut room, mut reads, source, coarsened)) = rooms.get_mut(entity) else {
             continue;
         };
         // Steps changed since: their own look is on its way.
@@ -112,7 +117,7 @@ pub(super) fn read_rough_looks(
                     ?found,
                     "A rough look at entity {entity:?}'s result is in."
                 );
-                let mesh = bvh.0.bounds();
+                let mesh = source.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
                 if let Err(error) =
                     take_look(&mut room, &mut reads, steps, &extent, found, &mesh, free)
@@ -176,7 +181,7 @@ type Sizing<'a> = (
     &'a SdfPipeline,
     &'a mut StepPrograms,
     &'a mut GridRoom,
-    &'a BvhData,
+    &'a FieldSource,
     Option<&'a VoxelizedSdf>,
     Option<&'a mut PipelineStatus>,
     Option<&'a Coarsened>,
@@ -191,7 +196,7 @@ fn size_rooms(
     resolution: Res<VoxelResolution>,
     mut query: Query<Sizing>,
 ) {
-    for (entity, pipeline, mut programs, mut room, bvh, voxelized, status, coarsened) in
+    for (entity, pipeline, mut programs, mut room, source, voxelized, status, coarsened) in
         query.iter_mut()
     {
         // Until every script has loaded, the room it needs is not known.
@@ -201,7 +206,7 @@ fn size_rooms(
         let steps = wanted.fingerprint();
         if room.set_steps(steps) {
             let programs: Arc<[Arc<StepProgram>]> = wanted.programs().cloned().collect();
-            let mesh = bvh.0.bounds();
+            let mesh = source.bounds();
             let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
             let nudge =
                 expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
@@ -233,10 +238,10 @@ fn size_rooms(
             }
         }
         let free = free_reach(
-            &bvh.0.bounds(),
+            &source.bounds(),
             Coarsened::resolution(coarsened, *resolution),
         );
-        room.fit(longest(bvh), free);
+        room.fit(longest(source), free);
         let refit = voxelized.filter(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status
             && (refit.is_some() || !room.is_settled())

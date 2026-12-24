@@ -425,7 +425,8 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            mesh: super::super::file::MeshFile::Obj(String::new()),
+            source: super::super::file::SourceFile::Obj(String::new()),
+            saved_size: None,
             pipeline: pipeline.clone(),
             saved: steps(),
             model,
@@ -508,7 +509,8 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            mesh: super::super::file::MeshFile::Obj(String::new()),
+            source: super::super::file::SourceFile::Obj(String::new()),
+            saved_size: None,
             pipeline,
             saved: steps(),
             model,

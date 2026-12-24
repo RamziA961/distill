@@ -3,6 +3,7 @@
 //! Built only with the `gpu-tests` feature (`mise run test-gpu`), and fails without a GPU.
 //! CI has no GPU, so these run only locally.
 
+mod blank;
 mod pipelines;
 mod raymarch;
 mod reads;

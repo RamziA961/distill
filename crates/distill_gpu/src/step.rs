@@ -213,7 +213,12 @@ impl StepRunner {
         output: Banded,
     ) {
         let grid = input.field.grid();
-        let nudge = interpolation_error(grid);
+        // Nothing read from an input exact everywhere can be off.
+        let nudge = if input.band == Band::EVERYWHERE {
+            0.0
+        } else {
+            interpolation_error(grid)
+        };
         let ScriptGroups { read, write, marks } =
             self.script_groups(device, &step.values, input, output, nudge);
         let (input, output) = (input.field, output.field);
@@ -277,7 +282,8 @@ impl StepRunner {
     /// How far from its input's surface it reads where that matters is left in the
     /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
     /// it reads matters where nudging it by `nudge` moves the result, which should be the
-    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges.
+    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges, or 0
+    /// for an input exact everywhere.
     pub fn run_corners(
         &self,
         device: &wgpu::Device,

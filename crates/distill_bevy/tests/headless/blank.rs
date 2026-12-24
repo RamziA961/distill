@@ -1,0 +1,186 @@
+//! Objects with no mesh: a field with nothing in it, for steps to add shapes to.
+
+use bevy::prelude::*;
+use distill_bevy::{
+    FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
+    VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
+};
+
+use super::{
+    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back,
+    update_until,
+};
+
+/// Adds a sphere of radius `r` about `(x, 0, 0)`.
+const SPHERE: &str = "
+    import distill::sdf::{op_union, sphere};
+    override x: f32 = 0.0;
+    override r: f32 = 0.5;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        return op_union(d, sphere(p - vec3<f32>(x, 0.0, 0.0), r));
+    }
+";
+
+/// A blank object in a box of 2, running `steps`, settled.
+fn blank(app: &mut App, steps: Vec<PipelineStep>) -> Entity {
+    let pipeline = add_pipeline(app, steps);
+    let blank = app
+        .world_mut()
+        .spawn((
+            VoxelizeTargetMarker,
+            FieldSource::Blank(WorkBox::default()),
+            SdfPipeline::new(pipeline),
+        ))
+        .id();
+    settle(app, blank);
+    blank
+}
+
+fn settle(app: &mut App, entity: Entity) {
+    update_until(app, "the blank object to settle", |world| {
+        world
+            .get::<PipelineStatus>(entity)
+            .is_some_and(PipelineStatus::is_settled)
+    });
+}
+
+/// Asserts that no step of `entity` failed and that its result is `expected` at each point.
+fn assert_result(world: &World, entity: Entity, expected: impl Fn(Vec3) -> f32) {
+    let status = world.get::<PipelineStatus>(entity).unwrap();
+    assert!(status.error().is_none() && status.step_error(0).is_none());
+    let grid = world.get::<SdfData>(entity).unwrap().grid;
+    for (index, value) in grid.indices().zip(read_back(world, entity)) {
+        let p = grid.voxel_center(index);
+        let expected = expected(p);
+        assert!(
+            matches_distance(&grid, value, expected),
+            "{value} at {p}, expected {expected}"
+        );
+    }
+}
+
+/// Asserts that `entity`'s result has no surface.
+fn assert_nothing(world: &World, entity: Entity) {
+    let lowest = read_back(world, entity)
+        .into_iter()
+        .fold(f32::INFINITY, f32::min);
+    assert!(lowest > 1.0, "{lowest}");
+}
+
+#[test]
+fn a_shape_added_to_nothing_is_that_shape() {
+    let mut app = headless_app();
+    let sphere = add_script(&mut app, SPHERE);
+    let entity = blank(&mut app, vec![PipelineStep::new(sphere)]);
+    assert_result(app.world(), entity, |p| p.length() - 0.5);
+}
+
+/// Two shapes blended and then hollowed, each step reading what the one before left.
+#[test]
+fn shapes_blend_and_hollow_as_worked_out_directly() {
+    let mut app = headless_app();
+    let sphere = add_script(&mut app, SPHERE);
+    let blend = add_script(
+        &mut app,
+        "import distill::sdf::{op_smooth_union, sphere};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return op_smooth_union(d, sphere(p - vec3<f32>(0.4, 0.0, 0.0), 0.4), 0.2);
+         }",
+    );
+    let hollow = add_script(
+        &mut app,
+        "import distill::sdf::shell;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return shell(d, 0.1); }",
+    );
+    let steps = [sphere, blend, hollow].map(PipelineStep::new);
+    let entity = blank(&mut app, steps.into());
+    assert_result(app.world(), entity, |p| {
+        let (a, b) = (p.length() - 0.5, (p - Vec3::X * 0.4).length() - 0.4);
+        let h = (0.5 + 0.5 * (b - a) / 0.2).clamp(0.0, 1.0);
+        let blended = b + (a - b) * h - 0.2 * h * (1.0 - h);
+        blended.max(-blended - 0.1)
+    });
+}
+
+/// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
+#[test]
+fn nothing_stays_nothing_until_a_shape_is_added() {
+    let mut app = headless_app();
+    let entity = blank(&mut app, Vec::new());
+    assert_nothing(app.world(), entity);
+
+    let pipeline = app
+        .world()
+        .get::<SdfPipeline>(entity)
+        .unwrap()
+        .pipeline
+        .clone();
+    for expression in [
+        "d - 0.3",
+        "shell(d, 0.2)",
+        "op_difference(d, sphere(p, 0.5))",
+        "op_intersection(d, sphere(p, 0.5))",
+        "sample_sdf(p + 0.1)",
+    ] {
+        let script = add_script(
+            &mut app,
+            &format!(
+                "import distill::sdf::{{op_difference, op_intersection, shell, sphere}};
+                 import distill::script::sample_sdf;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {expression}; }}"
+            ),
+        );
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps = vec![PipelineStep::new(script)];
+        });
+        app.update();
+        settle(&mut app, entity);
+        assert_nothing(app.world(), entity);
+    }
+}
+
+/// A blank field is exact everywhere, so a step whose surface moves with it asks for no more
+/// of it, as it would of a mesh this far from its surface.
+#[test]
+fn reading_nothing_asks_for_no_more_of_it() {
+    let mut app = headless_app();
+    // The distance is 20 everywhere, so this is a sphere of radius 0.5.
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 0.5 + (d - 20.0); }",
+    );
+    let entity = blank(&mut app, vec![PipelineStep::new(script)]);
+    assert_result(app.world(), entity, |p| p.length() - 0.5);
+    let band = app.world().get::<VoxelizedSdf>(entity).unwrap().band();
+    assert_eq!(band, MeshBand::default());
+    let wanted = app.world().get::<MeshBand>(entity).copied();
+    assert_eq!(wanted.unwrap_or_default(), MeshBand::default());
+}
+
+/// The box is a size to work at, not a wall: a shape past it is whole, on voxels as fine.
+#[test]
+fn a_shape_past_the_box_is_whole() {
+    let mut app = headless_app();
+    let script = add_script(&mut app, SPHERE);
+    let at = |x: f64| PipelineStep::new(script.clone()).with_values([("x", x)]);
+    let entity = blank(&mut app, vec![at(0.0)]);
+    let voxel = app.world().get::<SdfData>(entity).unwrap().grid.voxel_size;
+
+    let pipeline = app
+        .world()
+        .get::<SdfPipeline>(entity)
+        .unwrap()
+        .pipeline
+        .clone();
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.push(at(1.2)));
+    app.update();
+    settle(&mut app, entity);
+    let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+    assert!(grid.bounds().max.x > 1.7, "{:?}", grid.bounds());
+    assert_eq!(grid.voxel_size, voxel);
+    assert_result(app.world(), entity, |p| {
+        p.length().min((p - Vec3::X * 1.2).length()) - 0.5
+    });
+    let room = app.world().get::<GridRoom>(entity).unwrap();
+    assert!(room.is_settled());
+}

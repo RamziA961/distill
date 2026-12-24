@@ -5,9 +5,12 @@ something specific here, and change it when its meaning does.
 
 ## The object
 
-- **Object**: a mesh and its pipeline, opened from and saved to one `.distill.ron` file,
-  scripts included. The app has one open at a time.
-- **Source**: the mesh an object starts from, before any step.
+- **Object**: a mesh, or none, and its pipeline, opened from and saved to one `.distill.ron`
+  file, scripts included. The app has one open at a time.
+- **Source**: what an object starts from, before any step: a mesh, or nothing.
+- **Blank object**: one with no mesh, whose steps add its shapes.
+- **Work box**: the cube about the origin a blank object is worked on in. It stands in for a
+  mesh's bounds, so it sets the voxels' size; shapes can reach past it.
 - **Pipeline**: a model's steps, in order.
 - **Step**: one script with its own values, run over the whole field; it reads what the step
   before left and writes the next. Steps are counted from 0.

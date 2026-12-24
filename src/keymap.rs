@@ -27,6 +27,7 @@ use crate::{
 /// Something the user asks the app to do, by key or by button.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub enum Action {
+    New,
     Open,
     ImportMesh,
     Save,
@@ -60,13 +61,14 @@ pub enum Keys {
 }
 
 /// Each action, its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 13] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 14] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
     const CTRL: Modifiers = Modifiers::COMMAND;
     const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
     [
+        (Action::New, "New", app(CTRL, Key::N)),
         (Action::Open, "Open…", app(CTRL, Key::O)),
         (Action::ImportMesh, "Import mesh…", None),
         (Action::Save, "Save", app(CTRL, Key::S)),
@@ -241,6 +243,7 @@ fn file_actions(
 ) {
     for action in actions.read() {
         let file = match action {
+            Action::New => FileCommand::New,
             Action::Open => FileCommand::Open,
             Action::ImportMesh => FileCommand::ImportMesh,
             Action::Save => FileCommand::Save,

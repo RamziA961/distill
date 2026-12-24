@@ -15,8 +15,25 @@ and [GLOSSARY.md](GLOSSARY.md) the words used here.
 
 The app works on one object at a time: a mesh and the pipeline run on it, saved together in
 a `.distill.ron` file with the source of every script, so it opens anywhere. Started with no
-file, the app opens empty: open an object, or import an OBJ mesh, such as those in
-`assets/models`, with the buttons at the top of the Pipeline window.
+file, the app opens empty. With the buttons at the top of the Pipeline window, open an
+object, import an OBJ mesh, such as those in `assets/models`, or start a new object.
+
+A new object has no mesh: its steps add the shapes. This step adds a ball, to nothing or to
+whatever the steps before it made:
+
+```wgsl
+import distill::sdf::{op_union, sphere};
+
+override radius: f32 = 0.5;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return op_union(d, sphere(p, radius));
+}
+```
+
+It is worked on in a box about the origin, 2 units a side unless you change **Work box** in
+the Pipeline window. The box sets how fine the detail is, so make it about the model's size;
+shapes can still reach past it.
 
 The window's title marks unsaved changes with `*`, and the app asks before losing them.
 
@@ -91,7 +108,7 @@ runs from, its files named after the object: `cow.obj`, `cow_occ_000.png`.
 
 ## Size and detail
 
-Sizes are in model units, the mesh's own.
+Sizes are in model units, the mesh's own if there is one.
 
 The model is held on a grid of voxels, as many as a cube of 512 a side has, spent on the box
 around the mesh. Details thinner than about two voxels are lost. Steps that grow or move the
@@ -108,6 +125,7 @@ ground plane, is cut at the grid's edge.
 | Left-drag | Orbit around the model |
 | Right-drag, middle-drag or Shift + left-drag | Pan |
 | Wheel | Zoom towards the point under the cursor |
+| Ctrl + N | Start a new object |
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
 | Ctrl + Z | Undo a change to the steps; Ctrl + Shift + Z redoes it |

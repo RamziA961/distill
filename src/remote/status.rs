@@ -10,8 +10,8 @@ use bevy::{
     remote::BrpResult,
 };
 use distill_bevy::{
-    GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource, Scripts, SdfData,
-    SdfPipeline, VoxelResolution,
+    FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
+    Scripts, SdfData, SdfPipeline, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -27,7 +27,10 @@ use crate::object::{History, OpenObject};
 pub(super) struct Model {
     pipeline: &'static SdfPipeline,
     run: Option<&'static RunStatus>,
-    /// The mesh's own bounds: the entity's transform only scales it for the view.
+    /// What its steps start from, once a mesh is ready to voxelize.
+    source: Option<&'static FieldSource>,
+    /// The mesh's own bounds, or the work box's: the entity's transform only scales it for the
+    /// view.
     bounds: Option<&'static Aabb>,
     sdf: Option<&'static SdfData>,
     room: Option<&'static GridRoom>,
@@ -84,6 +87,10 @@ fn model_status(model: &ModelItem, resolution: VoxelResolution) -> Option<ModelS
     let (min, max) = (Vec3::from(bounds.min()), Vec3::from(bounds.max()));
     Some(ModelStatus {
         bounds: Bounds::new(min.to_array(), max.to_array()),
+        work_box: match model.source {
+            Some(FieldSource::Blank(work_box)) => Some(work_box.side()),
+            _ => None,
+        },
         grid: model.sdf.map(|sdf| grid_status(sdf, model, resolution)),
     })
 }

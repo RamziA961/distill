@@ -54,6 +54,19 @@ pub(super) fn draw_legends(ctx: &egui::Context, view: egui::Rect, shown: &Shown)
         });
 }
 
+/// Says in the middle of `view` that the object has nothing in it yet, and what to do.
+pub(super) fn draw_empty(ctx: &egui::Context, view: egui::Rect) {
+    egui::Area::new(egui::Id::new("nothing yet"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(view.center())
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::window(ui.style()).show(ui, |ui| {
+                ui.label("Nothing here yet. Add a step that makes a shape.");
+            });
+        });
+}
+
 /// The model's size and volume, in model units: the size's three numbers to the decimals
 /// that give the largest four significant figures. The numbers are dimmed while they are
 /// worked out again.

@@ -10,14 +10,14 @@ use distill_bevy::{Pipeline, PipelineStatus, Scripts, SdfPipeline};
 
 use super::{
     Editor,
-    legends::draw_legends,
+    legends::{draw_empty, draw_legends},
     toolbar::{Shown, draw_toolbar},
 };
 use crate::{
     camera::MainCamera,
     command::{Command, RunCommand},
     keymap::Action,
-    object::History,
+    object::{History, OpenObject},
     output::PickedSliceKind,
 };
 
@@ -54,6 +54,7 @@ struct Actions {
 #[derive(SystemParam)]
 pub(super) struct Model<'w, 's> {
     targets: Query<'w, 's, (&'static SdfPipeline, Option<&'static PipelineStatus>)>,
+    object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
     scripts: Res<'w, Scripts>,
     asset_server: Res<'w, AssetServer>,
@@ -64,6 +65,19 @@ impl Model<'_, '_> {
     fn pipeline(&self) -> Option<&Pipeline> {
         let (target, _) = self.targets.iter().next()?;
         self.pipelines.get(&target.pipeline)
+    }
+
+    /// The size of the box the object is worked on in, if it has no mesh.
+    fn box_size(&self) -> Option<f32> {
+        self.object.as_ref()?.box_size()
+    }
+
+    /// Whether there is nothing to show yet: no mesh, and no step that runs.
+    fn is_empty(&self) -> bool {
+        self.box_size().is_some()
+            && self
+                .pipeline()
+                .is_some_and(|pipeline| pipeline.steps.iter().all(|step| !step.enabled))
     }
 }
 
@@ -90,8 +104,11 @@ pub(super) fn draw_panel(
         pipeline::file_buttons(ui, open, &mut requests);
         pipeline::export_buttons(ui, open, &mut slice_kind, &mut requests);
         if !open {
-            ui.label("Import a mesh or open an object to begin.");
+            ui.label("Start a new object, import a mesh or open an object to begin.");
             return;
+        }
+        if let (Some(size), Some(object)) = (model.box_size(), &model.object) {
+            pipeline::work_box(ui, &mut editor, object.model(), size, &mut actions);
         }
         pipeline::steps(ui, &editor, &model, &mut actions);
         history::changes(ui, &history, &mut requests, &mut actions);
@@ -109,6 +126,9 @@ pub(super) fn draw_panel(
         None => {}
     }
     draw_toolbar(&ctx, view, &mut shown, &mut requests);
+    if model.is_empty() {
+        draw_empty(&ctx, view);
+    }
     draw_legends(&ctx, view, &shown);
 
     apply(&mut editor, actions, &mut commands);

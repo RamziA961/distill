@@ -13,6 +13,9 @@
 //! The grid grows around the mesh in whole cells, its voxels where they were, so a mesh
 //! voxelized again for more room or a deeper band copies the bricks it had, its
 //! [`HeldBricks`], and samples only the rest.
+//!
+//! An object with no mesh takes the same way with a field that is the same everywhere, made
+//! at once.
 
 use std::sync::Arc;
 
@@ -27,14 +30,14 @@ use bevy::{
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
     },
 };
-use distill_core::{BRICK, Bvh, SdfGrid};
+use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, Band, BrickChoice, ChosenBricks, ReadbackError, SparseSdf, Voxelization,
-    Voxelizer, check_sdf_format,
+    BRICK_VOXELS, Band, BlankFields, BrickChoice, ChosenBricks, ReadbackError, ShaderError,
+    SparseSdf, Voxelization, Voxelizer, check_sdf_format,
 };
 
 use crate::{
-    bvh::BvhData,
+    FieldSource,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
     slabs::{Slabs, record_slabs},
@@ -49,7 +52,21 @@ use crate::{
 struct AwaitingSdf;
 
 #[derive(Resource)]
-pub(crate) struct GpuVoxelizer(pub(crate) Voxelizer);
+pub(crate) struct GpuVoxelizer {
+    pub(crate) meshes: Voxelizer,
+    /// What makes the field of an object with no mesh.
+    pub(crate) blanks: BlankFields,
+}
+
+impl GpuVoxelizer {
+    fn new(device: &RenderDevice) -> Result<Self, ShaderError> {
+        let device = device.wgpu_device();
+        Ok(Self {
+            meshes: Voxelizer::new(device)?,
+            blanks: BlankFields::new(device)?,
+        })
+    }
+}
 
 /// Present in the main world when the voxelizer could not be built.
 #[derive(Resource)]
@@ -59,7 +76,7 @@ struct VoxelizerUnavailable;
 struct Voxelize;
 
 struct Job {
-    bvh: Bvh,
+    source: FieldSource,
     grid: SdfGrid,
     band: Band,
     field: FieldHandle,
@@ -125,7 +142,11 @@ enum Recorded {
 }
 
 impl RenderJob for Voxelize {
-    type Request = (Read<BvhData>, Read<VoxelizedSdf>, Option<Read<HeldBricks>>);
+    type Request = (
+        Read<FieldSource>,
+        Read<VoxelizedSdf>,
+        Option<Read<HeldBricks>>,
+    );
     type Filter = With<AwaitingSdf>;
     /// Each field is voxelized once: a new grid comes with a new field.
     type Key = FieldId;
@@ -141,13 +162,13 @@ impl RenderJob for Voxelize {
 
     const LABEL: &'static str = "distill voxelize";
 
-    fn key((_, data, _): &(&BvhData, &VoxelizedSdf, Option<&HeldBricks>)) -> FieldId {
+    fn key((_, data, _): &(&FieldSource, &VoxelizedSdf, Option<&HeldBricks>)) -> FieldId {
         data.field.id()
     }
 
-    fn job((BvhData(bvh), data, held): (&BvhData, &VoxelizedSdf, Option<&HeldBricks>)) -> Job {
+    fn job((source, data, held): (&FieldSource, &VoxelizedSdf, Option<&HeldBricks>)) -> Job {
         Job {
-            bvh: bvh.clone(),
+            source: source.clone(),
             grid: data.grid,
             band: data.band.on(&data.grid),
             field: data.field.clone(),
@@ -164,15 +185,29 @@ impl RenderJob for Voxelize {
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
         // Without a voxelizer the main world never asks; see `queue_voxelization`.
-        let voxelizer = &voxelizer.as_ref()?.0;
+        let voxelizer = voxelizer.as_ref()?;
+        let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
         loop {
             let recorded = match std::mem::take(&mut job.stage) {
                 Stage::Start => {
+                    let bvh = match &job.source {
+                        FieldSource::Mesh(bvh) => bvh,
+                        FieldSource::Blank(work_box) => {
+                            let distance = work_box.blank_distance();
+                            let field =
+                                blanks.record(wgpu_device, encoder.get(), &job.grid, distance);
+                            fields.insert(&job.field, Arc::new(field));
+                            return Some(Voxelized::Done {
+                                field: job.field.id(),
+                                bricks: ChosenBricks::default(),
+                            });
+                        }
+                    };
                     let held = job.held.as_ref().and_then(|held| fields.get(held.id()));
                     let voxelization = voxelizer.prepare(
                         wgpu_device,
-                        &job.bvh,
+                        bvh,
                         &job.grid,
                         job.band,
                         held.map(Arc::as_ref),
@@ -307,9 +342,9 @@ impl Plugin for GpuVoxelizePlugin {
             app.insert_resource(VoxelizerUnavailable);
             return;
         }
-        match Voxelizer::new(device.wgpu_device()) {
+        match GpuVoxelizer::new(device) {
             Ok(voxelizer) => {
-                render_app.insert_resource(GpuVoxelizer(voxelizer));
+                render_app.insert_resource(voxelizer);
             }
             Err(error) => {
                 error!("Cannot build the voxelizer; no mesh will be voxelized: {error}");
@@ -322,14 +357,14 @@ impl Plugin for GpuVoxelizePlugin {
 /// What `queue_voxelization` reads of each entity.
 type Unvoxelized<'a> = (
     Entity,
-    &'a BvhData,
+    &'a FieldSource,
     Option<&'a GridRoom>,
     Option<&'a Coarsened>,
     Option<&'a MeshBand>,
     Option<&'a HeldBricks>,
 );
 
-/// Gives each mesh with a BVH a grid and a field for the render world to fill, once the
+/// Gives each entity with a [`FieldSource`] a grid and a field for the render world to fill, once the
 /// [`GridRoom`] around it is known.
 fn queue_voxelization(
     mut commands: Commands,
@@ -339,7 +374,7 @@ fn queue_voxelization(
     budget: Res<BrickBudget>,
     device: Option<Res<RenderDevice>>,
 ) {
-    for (entity, BvhData(bvh), room, coarsened, band, held) in meshes.iter() {
+    for (entity, source, room, coarsened, band, held) in meshes.iter() {
         let Some(room) = room.map_or(Some(Sides::ZERO), GridRoom::applied) else {
             continue;
         };
@@ -351,7 +386,7 @@ fn queue_voxelization(
         let coarsened = Coarsened::resolution(coarsened, *resolution);
         let asked = resolution.0;
         let fits = |grid: &SdfGrid| fits_gpu(device.as_deref(), grid);
-        let fitted = match FittedGrid::new(&bvh.bounds(), &room, asked, coarsened, fits) {
+        let fitted = match FittedGrid::new(&source.bounds(), &room, asked, coarsened, fits) {
             Ok(fitted) => fitted,
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");
@@ -370,11 +405,16 @@ fn queue_voxelization(
                  resolution {asked}; the finest it can have is {finest}."
             );
         }
+        let triangles = match source {
+            FieldSource::Mesh(bvh) => bvh.triangles().len(),
+            FieldSource::Blank(_) => 0,
+        };
         info!(
-            triangles = bvh.triangles().len(),
+            triangles,
             resolution = %grid.resolution,
             "Voxelizing entity {entity:?}."
         );
+        let blank = matches!(source, FieldSource::Blank(_));
         // Of no use, and memory held, where the voxels differ.
         if held.is_some_and(|held| grid.cells_from(&held.grid).is_none()) {
             commands.entity(entity).remove::<HeldBricks>();
@@ -388,7 +428,9 @@ fn queue_voxelization(
                 finest,
                 most_bricks: budget.bricks(),
                 bricks: ChosenBricks::default(),
-                band: band.copied().unwrap_or_default(),
+                // A blank field has no surface to hold values about.
+                band: band.copied().filter(|_| !blank).unwrap_or_default(),
+                blank,
                 voxelized: false,
             },
             AwaitingSdf,

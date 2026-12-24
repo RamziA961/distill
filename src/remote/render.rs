@@ -11,7 +11,7 @@ use bevy::{
         view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
     },
 };
-use distill_bevy::{RaymarchRenderTarget, SdfPipeline, SectionPlane};
+use distill_bevy::{FieldSource, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
 use distill_protocol::{RenderParams, Screenshot, Subject};
 use serde_json::Value;
 
@@ -99,8 +99,14 @@ pub(super) fn capture_renders(
     }
 }
 
-/// The model's entity, and its mesh's bounds in its own space.
-type Model = (Entity, &'static Aabb);
+/// The model's entity, its mesh's bounds in its own space, what its field starts from, and
+/// its result.
+type Model = (
+    Entity,
+    &'static Aabb,
+    Option<&'static FieldSource>,
+    Option<&'static SdfData>,
+);
 
 /// The source mesh drawn beside the result: whose it is, its bounds and where.
 type Source = (&'static ChildOf, &'static Aabb, &'static GlobalTransform);
@@ -120,18 +126,25 @@ pub(super) struct Subjects<'w, 's> {
 impl Subjects<'_, '_> {
     /// The corners of the box around `subject` in the world.
     fn bounds(&self, subject: Subject) -> Result<(Vec3, Vec3), BrpError> {
-        let (model, aabb) = self
+        let (model, aabb, from, sdf) = self
             .models
             .iter()
             .next()
             .ok_or_else(|| refused("No object is open."))?;
         // On the mesh's bounds where the preview draws them, not on the grid, which pads
-        // them.
+        // them. With no mesh, on the grid, as shapes can be anywhere in it.
+        let framed = match (from, sdf) {
+            (Some(FieldSource::Blank(_)), Some(sdf)) => {
+                let grid = sdf.grid.bounds();
+                Aabb::from_min_max(grid.min, grid.max)
+            }
+            _ => *aabb,
+        };
         let result = || {
             self.previews
                 .iter()
                 .find(|(target, _)| target.source_entity == model)
-                .map(|(_, transform)| world_box(aabb, transform))
+                .map(|(_, transform)| world_box(&framed, transform))
                 .ok_or_else(|| refused("The result is not computed yet."))
         };
         let source = || {
@@ -140,7 +153,10 @@ impl Subjects<'_, '_> {
                 .find(|(of, ..)| of.parent() == model)
                 .map(|(_, aabb, transform)| world_box(aabb, transform))
                 .ok_or_else(|| {
-                    refused("The source mesh is drawn only with the distill-dev feature.")
+                    refused(
+                        "No source mesh is drawn: the object has none, or the app was built \
+                         without the distill-dev feature.",
+                    )
                 })
         };
         match subject {
