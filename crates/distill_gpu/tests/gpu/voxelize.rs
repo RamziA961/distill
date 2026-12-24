@@ -164,7 +164,7 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     let whole = voxelize(&device, &queue, &bvh, &grid);
 
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE, None);
     let mut encoder = device.create_command_encoder(&Default::default());
     let (corner_layers, _) = voxelization.coarse_layers();
     for layer in 0..corner_layers {
@@ -174,9 +174,12 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     queue.submit([encoder.finish()]);
     count.start();
     let count = count.wait(&device).unwrap();
+    let chosen = count;
+    let count = chosen.count();
+    assert_eq!(chosen.held, 0, "no field holds any");
     assert!(count > 4, "{count} bricks");
     voxelizer
-        .give_pool(&device, &mut voxelization, count)
+        .give_pool(&device, &mut voxelization, chosen)
         .unwrap();
     let mut first = 0;
     for size in [1, 3, 2].into_iter().cycle() {
@@ -248,7 +251,7 @@ fn a_timed_slab_says_how_long_it_took() {
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, Quat::IDENTITY), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 64, 4).unwrap();
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE);
+    let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE, None);
     let mut encoder = device.create_command_encoder(&Default::default());
     voxelizer.record_coarse(&device, &mut encoder, &voxelization, 0..u32::MAX, None);
     let count = voxelizer.record_choose(&mut encoder, &voxelization);
@@ -259,7 +262,13 @@ fn a_timed_slab_says_how_long_it_took() {
         .give_pool(&device, &mut voxelization, count)
         .unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
-    voxelizer.record_bricks(&device, &mut encoder, &voxelization, 0..count, Some(&timer));
+    voxelizer.record_bricks(
+        &device,
+        &mut encoder,
+        &voxelization,
+        0..count.fresh,
+        Some(&timer),
+    );
     queue.submit([encoder.finish()]);
     timer.start_reading();
     assert!(timer.took().is_none(), "answered before the GPU was polled");
@@ -468,4 +477,58 @@ fn a_field_fits_only_a_grid_the_gpu_binds() {
     // Corners along each axis whose cube of words just passes the limit.
     let corners = ((most / 4) as f64).cbrt().ceil() as u32 + 1;
     assert!(!SparseSdf::fits(&device, &grid((corners - 1) * 8)));
+}
+
+/// A mesh voxelized again on a grid grown around it, and with a deeper band, copies the
+/// bricks its last field holds and samples only the rest: the field is the one it would be
+/// sampled anew.
+#[test]
+fn bricks_held_before_are_copied_not_sampled() {
+    let (device, queue) = gpu();
+    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
+    // No whole number of cells, so its last ones are partial.
+    let grid = SdfGrid::fit(&bvh.bounds(), 91, 4).unwrap();
+    assert_ne!(grid.resolution.x % BRICK, 0);
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelize = |grid: &SdfGrid, band, held| {
+        voxelizer
+            .voxelize_from(&device, &queue, &bvh, grid, band, held)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let deep = Band {
+        inside: Band::SURFACE.inside,
+        outside: Band::SURFACE.outside + 12.0,
+    };
+    let grown = grid.grown(Vec3::new(0.3, 0.0, 0.1), Vec3::new(0.0, 0.5, 0.0));
+    let (held, first) = voxelize(&grid, Band::SURFACE, None);
+    assert_eq!(first.held, 0);
+    for (what, grid, band) in [
+        ("the same", &grid, Band::SURFACE),
+        ("a larger grid", &grown, Band::SURFACE),
+        ("a deeper band", &grid, deep),
+        ("both", &grown, deep),
+    ] {
+        let (anew, sampled) = voxelize(grid, band, None);
+        let (copied, chosen) = voxelize(grid, band, Some(&held));
+        assert_eq!(chosen.count(), sampled.fresh, "{what}");
+        // All but those at the old grid's far faces, which hold its last voxels past them.
+        assert!(
+            chosen.held * 10 >= first.fresh * 9,
+            "{what}: {chosen:?} of {first:?}"
+        );
+        let read = |field| read_sparse(&device, &queue, field).unwrap();
+        let (anew, copied) = (read(&anew), read(&copied));
+        let (anew, copied) = (Field::sparse(&anew), Field::sparse(&copied));
+        for voxel in voxels(grid) {
+            let (a, b) = (anew.at(voxel), copied.at(voxel));
+            assert!(
+                (a - b).abs() <= 0.01 * grid.voxel_size,
+                "{what}: {b} copied at {voxel}, {a} sampled"
+            );
+        }
+    }
+    // Voxels elsewhere, or of another size, hold nothing of use.
+    let coarser = SdfGrid::fit(&bvh.bounds(), 80, 4).unwrap();
+    assert_eq!(voxelize(&coarser, Band::SURFACE, Some(&held)).1.held, 0);
 }

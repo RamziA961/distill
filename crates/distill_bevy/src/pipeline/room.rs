@@ -240,18 +240,18 @@ fn size_rooms(
             Coarsened::resolution(coarsened, *resolution),
         );
         room.fit(longest(bvh), free);
-        let refit = voxelized.is_some_and(|voxelized| Some(voxelized.room) != room.applied());
+        let refit = voxelized.filter(|voxelized| Some(voxelized.room) != room.applied());
         if let Some(mut status) = status
-            && (refit || !room.is_settled())
+            && (refit.is_some() || !room.is_settled())
         {
             settle(&mut status, false);
         }
-        if refit {
+        if let Some(voxelized) = refit {
             info!(
                 room = ?room.applied(),
                 "The room around entity {entity:?}'s mesh changed; voxelizing it again."
             );
-            commands.entity(entity).remove::<VoxelizedSdf>();
+            voxelized.voxelize_again(&mut commands.entity(entity));
         }
     }
 }

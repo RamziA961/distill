@@ -22,6 +22,7 @@ use distill_bevy::{
     RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
     STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
+use distill_core::SdfGrid;
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -180,8 +181,7 @@ struct Rendered {
     view: View,
     /// Voxel size in the sphere's space.
     voxel: f32,
-    /// Voxels along each axis of the grid.
-    resolution: UVec3,
+    grid: SdfGrid,
     raymarched: Image,
     reference: Image,
 }
@@ -330,7 +330,7 @@ fn render(setup: &Setup) -> Rendered {
     Rendered {
         view,
         voxel: grid.voxel_size,
-        resolution: grid.resolution,
+        grid,
         raymarched,
         reference,
     }
@@ -903,6 +903,26 @@ fn rays_cross_the_last_cells_of_a_grid_of_8k_plus_1_voxels_in_one_step() {
     rays_cross_cells_in_one_step_at(Some(129));
 }
 
+/// How many cells of the grid the ray through `(x, y)` passes through.
+fn cells_crossed(rendered: &Rendered, (x, y): (u32, u32)) -> u32 {
+    let (origin, dir) = rendered.view.local_ray(x, y);
+    let grid = &rendered.grid;
+    let bounds = grid.bounds();
+    let (a, b) = ((bounds.min - origin) / dir, (bounds.max - origin) / dir);
+    let enter = a.min(b).max_element().max(0.0);
+    let exit = a.max(b).min_element();
+    if exit <= enter {
+        return 0;
+    }
+    // Cells start at the first voxel's centre.
+    let cell = |t: f32| {
+        let voxels = (origin + dir * t - bounds.min) / grid.voxel_size - 0.5;
+        (voxels / distill_core::BRICK as f32).floor().as_ivec3()
+    };
+    let crossed = (cell(exit) - cell(enter)).abs();
+    1 + crossed.element_sum() as u32
+}
+
 fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
     let steep_near_the_surface = Some(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {
@@ -921,7 +941,9 @@ fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
         ..default()
     });
     if let Some(resolution) = resolution {
-        assert_eq!(rendered.resolution, UVec3::splat(resolution));
+        // Room adds whole cells, so the last is a single layer still.
+        assert!(rendered.grid.resolution.min_element() >= resolution);
+        assert_eq!(rendered.grid.resolution % distill_core::BRICK, UVec3::ONE);
     }
     let view = &rendered.view;
     let voxel = rendered.voxel;
@@ -935,13 +957,14 @@ fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
         .filter(|&p| is_drawn(&rendered.raymarched, p))
         .collect();
     assert!(!far.is_empty(), "no ray far from the sphere is drawn");
-    // A sample a cell along the grid's side, and one more to start: these rays cross
-    // the grid's corners, fewer cells than its side has. Marched by the field, at an
-    // eighth of each value, they take nearly twice as many.
-    let cells = (2.0 * RADIUS / voxel / distill_core::BRICK as f32).ceil() + 1.0;
-    let most = far.iter().map(|&p| samples(p)).fold(0.0, f32::max);
-    assert!(
-        most <= cells,
-        "a ray far from the sphere took {most} samples, more than the {cells} cells across"
-    );
+    // A sample a cell, and one more to start and one for the colour's rounding. Marched by
+    // the field, at an eighth of each value, they take more.
+    for &(x, y) in &far {
+        let (samples, cells) = (samples((x, y)), cells_crossed(&rendered, (x, y)));
+        assert!(
+            samples <= cells as f32 + 2.0,
+            "the ray at ({x}, {y}), far from the sphere, took {samples} samples to cross \
+             {cells} cells"
+        );
+    }
 }

@@ -1,8 +1,8 @@
 //! The region of space an SDF is sampled over.
 
-use glam::{UVec3, Vec3};
+use glam::{IVec3, UVec3, Vec3};
 
-use crate::geometry::Aabb;
+use crate::{geometry::Aabb, sparse::BRICK};
 
 /// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size`
 /// wide, starting at `min`.
@@ -69,6 +69,34 @@ impl SdfGrid {
             voxel_size,
             resolution,
         })
+    }
+
+    /// This grid with at least `low` and `high` more on each side, in model units, in whole
+    /// cells of [`BRICK`] voxels: the voxels it had stay where they were, and so do the
+    /// cells, so what was sampled in them holds on the larger grid.
+    pub fn grown(&self, low: Vec3, high: Vec3) -> Self {
+        let cell = BRICK as f32 * self.voxel_size;
+        let cells = |room: Vec3| (room.max(Vec3::ZERO) / cell).ceil().as_uvec3();
+        let (low, high) = (cells(low), cells(high));
+        Self {
+            min: self.min - low.as_vec3() * cell,
+            voxel_size: self.voxel_size,
+            resolution: self.resolution + (low + high) * BRICK,
+        }
+    }
+
+    /// How many cells of [`BRICK`] voxels this grid's first lies from `other`'s along each
+    /// axis, if the two have the same voxels where both reach: `cell + offset` in `other` is
+    /// `cell` in this grid. `None` if their voxels differ in size or lie apart.
+    pub fn cells_from(&self, other: &Self) -> Option<IVec3> {
+        if self.voxel_size != other.voxel_size {
+            return None;
+        }
+        let cells = (self.min - other.min) / (BRICK as f32 * self.voxel_size);
+        let whole = cells.round();
+        // Rounding apart: a hundredth of a voxel moves no value by more.
+        let apart = (cells - whole).abs().max_element() * BRICK as f32;
+        (apart < 0.01).then(|| whole.as_ivec3())
     }
 
     /// How far beyond `bounds` [`Self::fit`] leaves its margin on every side, given the
@@ -154,6 +182,33 @@ mod tests {
         let grid = SdfGrid::fit(&needle, 256, 8).unwrap();
         assert!(grid.resolution.max_element() <= MAX_AXIS_VOXELS);
         assert!(grid.bounds().contains(&needle));
+    }
+
+    #[test]
+    fn a_grown_grid_keeps_its_voxels_where_they_were() {
+        let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::new(3.0, 1.0, 1.0));
+        let grid = SdfGrid::fit(&bounds, 100, 4).unwrap();
+        let (low, high) = (Vec3::new(0.3, 0.0, 1.7), Vec3::new(0.0, 0.01, 2.0));
+        let grown = grid.grown(low, high);
+        assert_eq!(grown.voxel_size, grid.voxel_size);
+        assert!((grid.min - grown.min).cmpge(low - 1e-5).all());
+        let gap = grown.bounds().max - grid.bounds().max;
+        assert!(gap.cmpge(high - 1e-5).all(), "{gap}");
+        let offset = grown.cells_from(&grid).unwrap();
+        let voxel = UVec3::new(3, 5, 7);
+        let same = (voxel.as_ivec3() - offset * BRICK as i32).as_uvec3();
+        assert!(
+            grown
+                .voxel_center(same)
+                .abs_diff_eq(grid.voxel_center(voxel), 1e-5)
+        );
+        assert_eq!(grid.grown(Vec3::ZERO, Vec3::ZERO), grid);
+
+        let coarser = SdfGrid::fit(&bounds, 90, 4).unwrap();
+        assert_eq!(coarser.cells_from(&grid), None);
+        let mut apart = grid;
+        apart.min.x += 0.5 * grid.voxel_size;
+        assert_eq!(apart.cells_from(&grid), None);
     }
 
     #[test]

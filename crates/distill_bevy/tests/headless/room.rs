@@ -74,8 +74,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     let minimums = face_minimums(world, sphere, &read_back(world, sphere));
     assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
 
-    // Reaching less, the room shrinks to what it needs, voxels shrink with it, and the
-    // result is still the offset sphere.
+    // Reaching less, the room shrinks to what it needs, the voxels stay as they were, and
+    // the result is still the offset sphere.
     edit_pipeline(&mut app, &pipeline, |p| {
         p.steps[0].values = vec![("amount".into(), 0.0)];
     });
@@ -85,7 +85,50 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     settle(&mut app, sphere, "the pipeline to settle again");
     let world = app.world();
     assert!(is_offset(world, sphere, 0.0));
-    assert!(world.get::<SdfData>(sphere).unwrap().grid.voxel_size < grid.voxel_size);
+    let shrunk = world.get::<SdfData>(sphere).unwrap().grid;
+    assert!(shrunk.resolution.cmplt(grid.resolution).all());
+    assert!(shrunk.cells_from(&grid).is_some(), "{shrunk:?} of {grid:?}");
+}
+
+/// A mesh voxelized again for more room or less, or for a first step that reads further,
+/// samples only bricks it did not hold.
+#[test]
+fn a_mesh_voxelized_again_keeps_its_bricks() {
+    let mut app = headless_app();
+    let script = add_script(&mut app, OFFSET);
+    let pipeline = add_pipeline(
+        &mut app,
+        vec![PipelineStep::new(script).with_values([("amount", 0.0)])],
+    );
+    let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    settle(&mut app, sphere, "the pipeline to settle");
+    let voxelized = |app: &App| {
+        let voxelized = app.world().get::<VoxelizedSdf>(sphere).unwrap();
+        (voxelized.grid, voxelized.band(), voxelized.bricks())
+    };
+    let (mut grid, mut band, first) = voxelized(&app);
+    assert_eq!(first.held, 0);
+    let mut held = first.count();
+    let (mut regrown, mut deepened) = (0, 0);
+    for amount in [0.3, 0.6, 0.0] {
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps[0].values = vec![("amount".into(), amount)];
+        });
+        let grids = settle_counting_grids(&mut app, sphere, "the pipeline to settle again");
+        assert!(is_offset(app.world(), sphere, amount as f32));
+        let (now, now_band, bricks) = voxelized(&app);
+        regrown += u32::from(now != grid);
+        deepened += u32::from(now_band != band);
+        if grids.len() == 1 {
+            // Its first field holds nearly every brick of the smaller of the two.
+            assert!(
+                bricks.held * 10 >= held.min(bricks.count()) * 9,
+                "at {amount}: {bricks:?}, of {held} held"
+            );
+        }
+        (grid, band, held) = (now, now_band, bricks.count());
+    }
+    assert!(regrown > 0 && deepened > 0, "{regrown} {deepened}");
 }
 
 /// A rod lying along x, stood upright by a step that turns it. The result reaches the

@@ -48,7 +48,7 @@ use super::reads::StepReads;
 use super::{Pipeline, SdfPipeline};
 use crate::{
     Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSource, ScriptSystems, Scripts,
-    VoxelResolution, VoxelizationSystems, VoxelizedSdf,
+    VoxelizationSystems, VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RecordJobs, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe},
     slabs::{Slabs, record_slabs},
@@ -976,7 +976,7 @@ fn queue_runs(
         // At first, twice the voxelized mesh's: steps that add surface need more.
         let capacity = outputs
             .capacity
-            .unwrap_or_else(|| voxelized.bricks.saturating_mul(2))
+            .unwrap_or_else(|| voxelized.bricks().count().saturating_mul(2))
             .clamp(1, limit.most());
         outputs.asked_capacity = capacity;
 
@@ -1152,10 +1152,9 @@ fn size_mesh_bands(
         if let Some(mut status) = status {
             settle(&mut status, false);
         }
-        commands
-            .entity(entity)
-            .remove::<VoxelizedSdf>()
-            .insert(band);
+        let mut entity = commands.entity(entity);
+        voxelized.voxelize_again(&mut entity);
+        entity.insert(band);
     }
 }
 
@@ -1258,21 +1257,21 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
 }
 
 /// What an entity's resolution should become once a run at `current` has needed `bricks`
-/// in its mesh and its steps, at most, given the resolution set and the most bricks a
+/// in its mesh and its steps, at most, given the finest its room allows and the most bricks a
 /// field may take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
     Keep,
     /// Coarser, to fit.
     Coarsen(u32),
-    /// Back to the resolution set, where they now fit.
+    /// Back to the finest its room allows, where they now fit.
     Restore,
 }
 
-fn fit(current: u32, set: u32, bricks: u32, most: u32, deep: f32) -> Fit {
+fn fit(current: u32, finest: u32, bricks: u32, most: u32, deep: f32) -> Fit {
     if bricks > most {
         Fit::Coarsen(Coarsened::refit(current, bricks, most, deep))
-    } else if current < set && Coarsened::finest(current, bricks, most, deep) >= set {
+    } else if current < finest && Coarsened::finest(current, bricks, most, deep) >= finest {
         Fit::Restore
     } else {
         Fit::Keep
@@ -1281,6 +1280,7 @@ fn fit(current: u32, set: u32, bricks: u32, most: u32, deep: f32) -> Fit {
 
 /// On an entity voxelized back at the resolution set, the steps it was for: it is not
 /// restored again for the same steps, should the mesh, sampled finer, not fit after all.
+/// It goes once other steps have run, which may have it coarsened anew.
 #[derive(Component)]
 struct Restored(Vec<StepKey>);
 
@@ -1300,12 +1300,7 @@ type Counted<'a> = (
 /// limit, and back to the resolution set when they fit there, once for the same steps. At
 /// the same resolution, a run that needed more than the pools now hold runs again with
 /// room. A step whose surface still reached past its bricks after its rounds is reported.
-fn read_counts(
-    mut commands: Commands,
-    limit: BrickLimit,
-    set: Res<VoxelResolution>,
-    mut query: Query<Counted>,
-) {
+fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: Query<Counted>) {
     let Some(device) = limit.device() else {
         return;
     };
@@ -1377,13 +1372,22 @@ fn read_counts(
         let current = voxelized.resolution();
         let deep = voxelized.band.deep_cells(&voxelized.grid);
         let resolution = needed.map_or(Fit::Keep, |steps| {
-            fit(current, set.0, steps.max(voxelized.bricks), most, deep)
+            fit(
+                current,
+                voxelized.finest(),
+                steps.max(voxelized.bricks().count()),
+                most,
+                deep,
+            )
         });
         let keys = status.requested.clone();
         // Restored once for the same steps, and only from a resolution coarsened to fit.
         let restorable = coarsened.is_some()
             && keys.is_some()
             && restored.is_none_or(|restored| Some(&restored.0) != keys.as_ref());
+        if found.is_some() && restored.is_some_and(|restored| Some(&restored.0) != keys.as_ref()) {
+            commands.entity(entity).remove::<Restored>();
+        }
         let resolution = match resolution {
             Fit::Restore if !restorable => Fit::Keep,
             fit => fit,
@@ -1395,7 +1399,7 @@ fn read_counts(
         }
         match resolution {
             Fit::Coarsen(resolution) => {
-                let bricks = needed.unwrap_or_default().max(voxelized.bricks);
+                let bricks = needed.unwrap_or_default().max(voxelized.bricks().count());
                 warn!(
                     bricks,
                     most,
@@ -1416,7 +1420,7 @@ fn read_counts(
                 info!(
                     "Entity {entity:?}'s steps now fit at resolution {}; voxelizing it there \
                      again.",
-                    set.0
+                    voxelized.finest()
                 );
                 commands
                     .entity(entity)
@@ -1663,6 +1667,10 @@ mod tests {
     fn the_resolution_follows_the_bricks_a_run_needs() {
         assert_eq!(fit(512, 512, 400_000, 100_000, 0.0), Fit::Coarsen(243));
         assert_eq!(fit(512, 512, 90_000, 100_000, 0.0), Fit::Keep);
+        // As fine as its room allows, there is nothing to restore.
+        assert_eq!(fit(204, 204, 10, 100_000, 0.0), Fit::Keep);
+        // Coarsened from there, it is restored though its bricks would not fit at 512.
+        assert_eq!(fit(150, 204, 40_000, 100_000, 0.0), Fit::Restore);
         // At 256, a quarter of the bricks they would take at 512.
         assert_eq!(fit(256, 512, 20_000, 100_000, 0.0), Fit::Restore);
         assert_eq!(fit(256, 512, 24_000, 100_000, 0.0), Fit::Keep);

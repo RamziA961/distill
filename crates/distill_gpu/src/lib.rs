@@ -30,6 +30,6 @@ pub use sparse::{
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use timer::PassTimer;
 pub use voxelize::{
-    SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Voxelization, VoxelizeError, Voxelizer,
-    check_sdf_format, sdf_texels,
+    BrickChoice, ChosenBricks, SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, Voxelization,
+    VoxelizeError, Voxelizer, check_sdf_format, sdf_texels,
 };

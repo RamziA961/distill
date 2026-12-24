@@ -25,8 +25,6 @@ fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-struct SliceStack(Vec<DynamicImage>);
-
 /// Writes every computed SDF as PNG slices of `kind`, or the picked kind, into
 /// `dir` or a new folder in `temp/`, named starting with `name` or after the object.
 pub fn export_slices(
@@ -44,19 +42,16 @@ pub fn export_slices(
     let mut count = 0;
     for ((entity, read), name) in read.into_iter().zip(names) {
         let field = Field::sparse(&read);
-        let SliceStack(slices) = match kind {
-            SliceKind::Occupancy => occupancy_visualization(&field),
-            SliceKind::SignedDistance => signed_distance_visualization(&field),
-            SliceKind::AbsoluteDistance => absolute_distance_visualization(&field),
-            SliceKind::MaximumSurfaceProjection => max_surface_projection(&field),
-        };
-        for (i, slice) in slices.iter().enumerate() {
-            let path = dir.join(format!("{name}_{}_{i:03}.png", file_tag(kind)));
-            slice.save(&path).map_err(|error| {
-                CommandError::new(format!("Cannot write {}: {error}", path.display()))
-            })?;
-            count += 1;
-        }
+        let layers = field.grid.resolution.y;
+        let path = |i: u32| dir.join(format!("{name}_{}_{i:03}.png", file_tag(kind)));
+        count += match kind {
+            SliceKind::Occupancy => write_slices(layers, path, occupancy(&field)),
+            SliceKind::SignedDistance => write_slices(layers, path, signed_distance(&field)),
+            SliceKind::AbsoluteDistance => write_slices(layers, path, absolute_distance(&field)),
+            SliceKind::MaximumSurfaceProjection => {
+                write_slices(1, path, |_| max_surface_projection(&field))
+            }
+        }?;
         info!("Slices for entity {entity:?} written to {}.", dir.display());
     }
     Ok(Outcome::Slices { dir, count })
@@ -69,9 +64,27 @@ fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
     })
 }
 
-/// An image for each of `layers` layers, `layer` making each: on every thread the CPU
-/// offers, as each reads its layer's voxels alone.
-fn in_parallel(layers: u32, layer: impl Fn(u32) -> DynamicImage + Sync) -> Vec<DynamicImage> {
+/// Writes `slice`'s image of each of `layers` layers to its `path`, returning how many.
+/// Each is let go of once written: all of a large grid's together take gigabytes.
+fn write_slices(
+    layers: u32,
+    path: impl Fn(u32) -> PathBuf + Sync,
+    slice: impl Fn(u32) -> DynamicImage + Sync,
+) -> Result<usize, CommandError> {
+    let written = in_parallel(layers, |i| {
+        let path = path(i);
+        slice(i)
+            .save(&path)
+            .map_err(|error| CommandError::new(format!("Cannot write {}: {error}", path.display())))
+    });
+    written
+        .into_iter()
+        .try_fold(0, |count, slice| slice.map(|()| count + 1))
+}
+
+/// What `layer` gives for each of `layers` layers: on every thread the CPU offers, as each
+/// reads its layer's voxels alone.
+fn in_parallel<T: Send>(layers: u32, layer: impl Fn(u32) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
     let per_thread = layers.div_ceil(threads).max(1);
     std::thread::scope(|scope| {
@@ -93,13 +106,13 @@ fn in_parallel(layers: u32, layer: impl Fn(u32) -> DynamicImage + Sync) -> Vec<D
     })
 }
 
-fn signed_distance_visualization(field: &Field) -> SliceStack {
+fn signed_distance(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
     let n = field.grid.resolution;
     let (min_val, max_val) = range(field.values_held());
     let abs_max = min_val.abs().max(max_val.abs());
     info!(min = min_val, max = max_val, abs_max = abs_max);
 
-    let slices = in_parallel(n.y, |y| {
+    move |y| {
         let mut img = RgbImage::new(n.z, n.x);
         for z in 0..n.z {
             for x in 0..n.x {
@@ -123,17 +136,15 @@ fn signed_distance_visualization(field: &Field) -> SliceStack {
             }
         }
         img.into()
-    });
-
-    SliceStack(slices)
+    }
 }
 
-fn absolute_distance_visualization(field: &Field) -> SliceStack {
+fn absolute_distance(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
     let n = field.grid.resolution;
     let (min_val, max_val) = range(field.values_held().map(f32::abs));
     info!(min = min_val, max = max_val);
 
-    let slices = in_parallel(n.y, |y| {
+    move |y| {
         let mut img = GrayImage::new(n.z, n.x);
         for z in 0..n.z {
             for x in 0..n.x {
@@ -149,14 +160,12 @@ fn absolute_distance_visualization(field: &Field) -> SliceStack {
             }
         }
         img.into()
-    });
-
-    SliceStack(slices)
+    }
 }
 
-fn occupancy_visualization(field: &Field) -> SliceStack {
+fn occupancy(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
     let n = field.grid.resolution;
-    let slices = in_parallel(n.y, |y| {
+    move |y| {
         let mut img = GrayImage::new(n.z, n.x);
         for z in 0..n.z {
             for x in 0..n.x {
@@ -170,12 +179,10 @@ fn occupancy_visualization(field: &Field) -> SliceStack {
             }
         }
         img.into()
-    });
-
-    SliceStack(slices)
+    }
 }
 
-fn max_surface_projection(field: &Field) -> SliceStack {
+fn max_surface_projection(field: &Field) -> DynamicImage {
     let n = field.grid.resolution;
     // Each row of the image, across x, on a thread of its own.
     let rows = in_parallel(n.z, |z| {
@@ -195,15 +202,14 @@ fn max_surface_projection(field: &Field) -> SliceStack {
             let pixel_value = ((max_density / (max_density + 10.0)) * 255.0) as u8;
             row.put_pixel(0, n.x - 1 - x, Luma([pixel_value]));
         }
-        row.into()
+        row
     });
     let mut img = GrayImage::new(n.z, n.x);
     for (z, row) in rows.iter().enumerate() {
-        let row = row.as_luma8().expect("rows are grey");
         for (_, y, pixel) in row.enumerate_pixels() {
             img.put_pixel(z as u32, y, *pixel);
         }
     }
 
-    SliceStack(vec![img.into()])
+    img.into()
 }

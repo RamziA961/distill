@@ -30,7 +30,7 @@
 //! ever. The rough look finds such a part when it is larger than a cell.
 
 use bevy::prelude::*;
-use distill_core::{Aabb, BRICK, SdfGrid};
+use distill_core::{Aabb, BRICK, GridError, MAX_AXIS_VOXELS, SdfGrid};
 use distill_gpu::{CornerExtent, FaceProbe, FaceReport};
 
 use super::gpu_voxelize::EDGE_MARGIN;
@@ -45,6 +45,10 @@ const STEP_SLACK: f32 = 1e-4;
 /// The most room on any side, as a multiple of the mesh's longest side, so a step that
 /// fills the whole grid, whatever its size, does not grow it for ever.
 const MAX_ROOM: f32 = 2.0;
+/// The most voxels a grid grown by its room has, as a multiple of those its resolution
+/// stands for: a field's coarse grid takes memory, and every step time, for all of it. At
+/// 512, a field takes about 34 MB for it besides its bricks.
+const MOST_GROWN: u64 = 8;
 /// How far apart the corners of a rough look are, as a fraction of the mesh's longest
 /// side: half of [`ROOM_STEP`], so it costs little (on the example cow, about 12 ms of
 /// GPU time), and what it misses of a curve's bulge is a small part of a step.
@@ -130,8 +134,8 @@ pub struct GridRoom {
     /// The room each side had before a check of the faces found the result reaching it
     /// and gave it all the room a side may have, in [`Sides::face`] order, kept till the
     /// steps change: the side jumps once, and is given that room back and cut if the
-    /// result reaches it again. More room makes the voxels coarser, so detail that reached
-    /// the face can vanish on the larger grid and come back on the smaller.
+    /// result reaches it again. That much room can make the voxels coarser, so detail that
+    /// reached the face can vanish on the larger grid and come back on the smaller.
     before_most: [Option<f32>; 6],
     /// Faces the field heads below zero within a voxel past, without reaching them, in
     /// [`Sides::face`] order, as last checked: a part may lie outside the grid there.
@@ -442,6 +446,41 @@ pub(crate) fn both_looks(rough: CornerExtent, closer: &CornerExtent) -> CornerEx
     CornerExtent { solid, ..rough }
 }
 
+/// The grid to voxelize a mesh with bounds `mesh` on, with `room` around it, and the
+/// resolution its voxels are of. They are as fine as the mesh alone has at `resolution`,
+/// or at `from` if coarser, however much room there is, which adds whole cells around them:
+/// so a mesh voxelized again for other room keeps its voxels where they were, and its
+/// detail. A grid that would have
+/// more than [`MOST_GROWN`] times the voxels `resolution` stands for, or that `fits`
+/// refuses, has coarser ones, unless the mesh takes no coarser grid.
+pub(crate) fn roomy_grid(
+    mesh: &Aabb,
+    room: &Sides,
+    resolution: u32,
+    from: u32,
+    fits: impl Fn(&SdfGrid) -> bool,
+) -> Result<(SdfGrid, u32), GridError> {
+    let most = MOST_GROWN * u64::from(resolution).pow(3);
+    let voxels = |grid: &SdfGrid| grid.resolution.as_u64vec3().element_product();
+    let mut at = from.min(resolution);
+    // The coarsest that can be used, if larger than it should be.
+    let mut large = None;
+    loop {
+        let grid = match SdfGrid::fit(mesh, at, EDGE_MARGIN) {
+            Ok(grid) => grid.grown(room.low, room.high),
+            Err(error) => return large.ok_or(error),
+        };
+        if grid.resolution.max_element() <= MAX_AXIS_VOXELS && fits(&grid) {
+            if voxels(&grid) <= most {
+                return Ok((grid, at));
+            }
+            large = Some((grid, at));
+        }
+        // By steps, so rooms of about the same size share their voxels.
+        at = at * 15 / 16;
+    }
+}
+
 /// How far a result may reach past `mesh`, the mesh's bounds, on a grid of about
 /// `resolution`³ voxels with no room, and stay more than [`CLEAR_VOXELS`] from the grid's
 /// faces: the margin [`SdfGrid::fit`] leaves, less that many voxels and one more. Reach up to that needs no room.
@@ -458,7 +497,7 @@ pub(crate) fn free_reach(mesh: &Aabb, resolution: u32) -> f32 {
 /// How far a value interpolated from its cell's corners can be off on the grid a mesh with
 /// bounds `mesh` is voxelized on at about `resolution`, with no room: what a rough look
 /// nudges each value a step reads by to see whether its result depends on it, as a run
-/// there does (see [`distill_gpu::interpolation_error`]). Room only makes the voxels
+/// there does (see [`distill_gpu::interpolation_error`]). Much room can make the voxels
 /// coarser, and a run checks against its own grid. `None` for a mesh with no size.
 pub(crate) fn expected_interpolation_error(mesh: &Aabb, resolution: u32) -> Option<f32> {
     SdfGrid::fit(mesh, resolution, EDGE_MARGIN)
@@ -490,6 +529,48 @@ mod tests {
     fn reach(room: &mut GridRoom, reached: f32, free: f32) -> bool {
         room.reached = Sides::splat(reached);
         room.fit(16.0, free)
+    }
+
+    /// Room adds voxels around the mesh's own, which stay as fine and where they were, until
+    /// the grid would have too many.
+    #[test]
+    fn room_costs_no_detail_until_the_grid_is_too_large() {
+        let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let grid = |room, resolution| {
+            roomy_grid(&mesh, &Sides::splat(room), resolution, resolution, |_| true).unwrap()
+        };
+        let (alone, at) = grid(0.0, 512);
+        assert_eq!(at, 512);
+        assert_eq!(alone, SdfGrid::fit(&mesh, 512, EDGE_MARGIN).unwrap());
+        for room in [0.125, 0.5, 0.9] {
+            let (roomy, at) = grid(room, 512);
+            assert_eq!(at, 512, "{room}");
+            assert!(roomy.cells_from(&alone).is_some(), "{room}");
+            assert!(roomy.bounds().max.min_element() >= 1.0 + room, "{room}");
+        }
+        // All the room a side may have, twice the mesh each way: 125 times the voxels.
+        let (most, at) = grid(4.0, 512);
+        assert!(at < 512);
+        assert!(most.voxel_size > alone.voxel_size);
+        assert!(most.bounds().max.min_element() >= 5.0);
+        let voxels = most.resolution.as_u64vec3().element_product();
+        assert!(voxels <= MOST_GROWN * 512u64.pow(3), "{voxels}");
+        // Coarsened a little further for its bricks, it loses no more to the same room.
+        let from = at - 10;
+        let room = Sides::splat(4.0);
+        let (_, coarsened) = roomy_grid(&mesh, &room, 512, from, |_| true).unwrap();
+        assert_eq!(coarsened, from);
+        // Too coarse to go coarser: the room is held all the same.
+        assert!(grid(4.0, 12).0.bounds().max.min_element() >= 5.0);
+    }
+
+    #[test]
+    fn a_grid_the_gpu_refuses_is_coarser() {
+        let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let small = |grid: &SdfGrid| grid.resolution.max_element() <= 300;
+        let (grid, at) = roomy_grid(&mesh, &Sides::ZERO, 512, 512, small).unwrap();
+        assert!(small(&grid) && at < 512, "{grid:?} at {at}");
+        assert!(roomy_grid(&mesh, &Sides::ZERO, 512, 512, |_| false).is_err());
     }
 
     #[test]

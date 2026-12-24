@@ -9,6 +9,10 @@
 //! the GPU, and nothing else on the desktop is drawn while a job runs. So each part is
 //! recorded in slabs over many frames, each a short submission of its own, sized from how
 //! long the one before took.
+//!
+//! The grid grows around the mesh in whole cells, its voxels where they were, so a mesh
+//! voxelized again for more room or a deeper band copies the bricks it had, its
+//! [`HeldBricks`], and samples only the rest.
 
 use std::sync::Arc;
 
@@ -25,8 +29,8 @@ use bevy::{
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, Band, BrickCount, ReadbackError, SparseSdf, Voxelization, Voxelizer,
-    check_sdf_format,
+    BRICK_VOXELS, Band, BrickChoice, ChosenBricks, ReadbackError, SparseSdf, Voxelization,
+    Voxelizer, check_sdf_format,
 };
 
 use crate::{
@@ -36,7 +40,7 @@ use crate::{
     slabs::{Slabs, record_slabs},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationSystems,
-        VoxelizeTargetMarker, fits_gpu,
+        VoxelizeTargetMarker, fits_gpu, room::roomy_grid,
     },
 };
 
@@ -54,8 +58,11 @@ pub struct VoxelizedSdf {
     /// The resolution the grid was fitted with, and the most bricks it may take.
     resolution: u32,
     most_bricks: u32,
+    /// The finest resolution its room and the GPU allow: [`Self::resolution`], unless
+    /// [`Coarsened`] for its bricks.
+    finest: u32,
     /// The bricks it took, once voxelized.
-    pub(crate) bricks: u32,
+    bricks: ChosenBricks,
     /// How far from its surface its field holds values in bricks, in model units: the
     /// entity's [`MeshBand`] as it was voxelized.
     pub(crate) band: MeshBand,
@@ -75,10 +82,43 @@ impl VoxelizedSdf {
         self.voxelized
     }
 
-    /// The resolution its grid was fitted with.
+    /// The bricks it took, once voxelized: those sampled, and those copied from the field
+    /// its mesh was voxelized into before.
+    pub fn bricks(&self) -> ChosenBricks {
+        self.bricks
+    }
+
+    /// The resolution its voxels are of: that asked for, or coarser for a grid too large
+    /// at it.
     pub(crate) fn resolution(&self) -> u32 {
         self.resolution
     }
+
+    /// The finest resolution its grid could have with the room it has, its bricks aside.
+    pub(crate) fn finest(&self) -> u32 {
+        self.finest
+    }
+
+    /// Has `entity`'s mesh, voxelized as this, voxelized again, for another room or band,
+    /// from the bricks it holds. One not voxelized yet leaves those it was to start from.
+    pub(crate) fn voxelize_again(&self, entity: &mut EntityCommands) {
+        if self.voxelized {
+            entity.insert(HeldBricks {
+                grid: self.grid,
+                field: self.field.clone(),
+            });
+        }
+        entity.remove::<VoxelizedSdf>();
+    }
+}
+
+/// On an entity whose mesh is voxelized again, the field it was voxelized into before,
+/// until it is: its bricks are copied rather than sampled again where the voxels are the
+/// same.
+#[derive(Component)]
+struct HeldBricks {
+    grid: SdfGrid,
+    field: FieldHandle,
 }
 
 /// How much further from its surface than the band every field holds an entity's voxelized
@@ -127,6 +167,8 @@ struct Job {
     grid: SdfGrid,
     band: Band,
     field: FieldHandle,
+    /// The field to copy bricks from.
+    held: Option<FieldHandle>,
     /// The most bricks the budget allows.
     most_bricks: u32,
     stage: Stage,
@@ -135,7 +177,10 @@ struct Job {
 /// How a [`Job`] ended, for its field.
 enum Voxelized {
     /// Its field, now in [`SparseFields`], and how many bricks it took.
-    Done { field: FieldId, bricks: u32 },
+    Done {
+        field: FieldId,
+        bricks: ChosenBricks,
+    },
     /// Its cells near the surface took more bricks than the budget or the GPU allow.
     TooManyBricks {
         field: FieldId,
@@ -157,13 +202,15 @@ enum Stage {
     /// The coarse grid's layers recorded so far.
     Coarse(Voxelization, Slabs),
     /// The cells given bricks, waiting for the GPU to say how many.
-    Counting(Voxelization, BrickCount),
-    /// The bricks given a pool, and those recorded so far.
-    Bricks(Voxelization, Slabs),
+    Counting(Voxelization, BrickChoice),
+    /// The bricks given a pool, and those held before copied so far.
+    Copies(Voxelization, Slabs, ChosenBricks),
+    /// The bricks to sample recorded so far.
+    Bricks(Voxelization, Slabs, ChosenBricks),
 }
 
 impl RenderJob for Voxelize {
-    type Request = (Read<BvhData>, Read<VoxelizedSdf>);
+    type Request = (Read<BvhData>, Read<VoxelizedSdf>, Option<Read<HeldBricks>>);
     type Filter = With<AwaitingSdf>;
     /// Each field is voxelized once: a new grid comes with a new field.
     type Key = FieldId;
@@ -179,16 +226,17 @@ impl RenderJob for Voxelize {
 
     const LABEL: &'static str = "distill voxelize";
 
-    fn key((_, data): &(&BvhData, &VoxelizedSdf)) -> FieldId {
+    fn key((_, data, _): &(&BvhData, &VoxelizedSdf, Option<&HeldBricks>)) -> FieldId {
         data.field.id()
     }
 
-    fn job((BvhData(bvh), data): (&BvhData, &VoxelizedSdf)) -> Job {
+    fn job((BvhData(bvh), data, held): (&BvhData, &VoxelizedSdf, Option<&HeldBricks>)) -> Job {
         Job {
             bvh: bvh.clone(),
             grid: data.grid,
             band: data.band.on(&data.grid),
             field: data.field.clone(),
+            held: held.map(|held| held.field.clone()),
             most_bricks: data.most_bricks,
             stage: Stage::Start,
         }
@@ -206,8 +254,14 @@ impl RenderJob for Voxelize {
         loop {
             match std::mem::replace(&mut job.stage, Stage::Start) {
                 Stage::Start => {
-                    let voxelization =
-                        voxelizer.prepare(wgpu_device, &job.bvh, &job.grid, job.band);
+                    let held = job.held.as_ref().and_then(|held| fields.get(held.id()));
+                    let voxelization = voxelizer.prepare(
+                        wgpu_device,
+                        &job.bvh,
+                        &job.grid,
+                        job.band,
+                        held.map(Arc::as_ref),
+                    );
                     let (layers, points) = voxelization.coarse_layers();
                     job.stage = Stage::Coarse(voxelization, Slabs::new(layers, points));
                 }
@@ -239,16 +293,21 @@ impl RenderJob for Voxelize {
                             error,
                         });
                     }
-                    Some(Ok(bricks)) => {
+                    Some(Ok(chosen)) => {
+                        let bricks = chosen.count();
                         let cells = ((job.grid.resolution + BRICK - 1) / BRICK).element_product();
                         info!(
                             bricks,
-                            cells, "Sampling the mesh finely in {bricks} of {cells} cells."
+                            cells,
+                            "Sampling the mesh finely in {} of {cells} cells, with {} held \
+                             before.",
+                            chosen.fresh,
+                            chosen.held
                         );
                         let most = job.most_bricks.min(SparseSdf::most_bricks(wgpu_device));
                         if bricks > most
                             || voxelizer
-                                .give_pool(wgpu_device, &mut voxelization, bricks)
+                                .give_pool(wgpu_device, &mut voxelization, chosen)
                                 .is_err()
                         {
                             return Some(Voxelized::TooManyBricks {
@@ -257,30 +316,45 @@ impl RenderJob for Voxelize {
                                 most,
                             });
                         }
-                        let slabs = Slabs::new(bricks, u64::from(BRICK_VOXELS));
-                        job.stage = Stage::Bricks(voxelization, slabs);
+                        let slabs = Slabs::new(chosen.held, COPIED_BRICK_VOXELS);
+                        job.stage = Stage::Copies(voxelization, slabs, chosen);
                     }
                 },
-                Stage::Bricks(voxelization, mut slabs) => {
+                Stage::Copies(voxelization, mut slabs, chosen) => {
+                    let recorded =
+                        record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                            voxelizer.record_copies(wgpu_device, e, &voxelization, part, t);
+                        });
+                    if !recorded {
+                        job.stage = Stage::Copies(voxelization, slabs, chosen);
+                        return None;
+                    }
+                    let slabs = Slabs::new(chosen.fresh, u64::from(BRICK_VOXELS));
+                    job.stage = Stage::Bricks(voxelization, slabs, chosen);
+                }
+                Stage::Bricks(voxelization, mut slabs, chosen) => {
                     let recorded =
                         record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
                             voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
                         });
                     if !recorded {
-                        job.stage = Stage::Bricks(voxelization, slabs);
+                        job.stage = Stage::Bricks(voxelization, slabs, chosen);
                         return None;
                     }
-                    // The bricks' slabs were one item a brick.
                     fields.insert(&job.field, Arc::new(voxelization.into_field()));
                     return Some(Voxelized::Done {
                         field: job.field.id(),
-                        bricks: slabs.items,
+                        bricks: chosen,
                     });
                 }
             }
         }
     }
 }
+
+/// Voxels a brick to copy counts as in sizing slabs: copying one takes the GPU a small part
+/// of what sampling it does.
+const COPIED_BRICK_VOXELS: u64 = BRICK_VOXELS as u64 / 64;
 
 pub struct GpuVoxelizePlugin;
 
@@ -319,8 +393,8 @@ impl Plugin for GpuVoxelizePlugin {
 }
 
 /// Gives each mesh with a BVH a grid and a field for the render world to fill.
-/// The grid is fitted to the mesh's bounds and the [`GridRoom`] around them, once that is
-/// known; without one, to the bounds alone.
+/// The grid is fitted to the mesh's bounds and grown by the [`GridRoom`] around them, once
+/// that is known: see [`roomy_grid`].
 #[allow(clippy::type_complexity)]
 fn queue_voxelization(
     mut commands: Commands,
@@ -331,6 +405,7 @@ fn queue_voxelization(
             Option<&GridRoom>,
             Option<&Coarsened>,
             Option<&MeshBand>,
+            Option<&HeldBricks>,
         ),
         (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>),
     >,
@@ -339,8 +414,9 @@ fn queue_voxelization(
     budget: Res<BrickBudget>,
     device: Option<Res<RenderDevice>>,
 ) {
-    for (entity, BvhData(bvh), room, coarsened, band) in meshes.iter() {
-        let resolution = Coarsened::resolution(coarsened, *resolution);
+    for (entity, BvhData(bvh), room, coarsened, band, held) in meshes.iter() {
+        let coarsened = Coarsened::resolution(coarsened, *resolution);
+        let resolution = resolution.0;
         let room = match room {
             None => Sides::ZERO,
             Some(room) => match room.applied() {
@@ -354,25 +430,25 @@ fn queue_voxelization(
             continue;
         }
 
-        let bounds = room.around(&bvh.bounds());
-        let mut fitted = SdfGrid::fit(&bounds, resolution, EDGE_MARGIN);
-        // Finer than the GPU's buffers hold the field at: as fine as they do.
         let fits = |grid: &SdfGrid| fits_gpu(device.as_deref(), grid);
-        let mut most = resolution;
-        while let Ok(grid) = &fitted
-            && !fits(grid)
-        {
-            most = most * 15 / 16;
-            fitted = SdfGrid::fit(&bounds, most, EDGE_MARGIN);
-        }
-        if most < resolution {
-            warn!(
-                "Entity {entity:?}'s field is too fine at resolution {resolution} for this \
-                 GPU's buffers; voxelizing it at {most}."
-            );
-        }
-        let grid = match fitted {
-            Ok(grid) => grid,
+        let grid_from = |from| roomy_grid(&bvh.bounds(), &room, resolution, from, fits);
+        let fitted = grid_from(resolution).and_then(|(grid, finest)| {
+            if coarsened < finest {
+                grid_from(coarsened).map(|(grid, at)| (grid, at, finest))
+            } else {
+                Ok((grid, finest, finest))
+            }
+        });
+        let (grid, at, finest) = match fitted {
+            Ok((grid, at, finest)) => {
+                if finest < resolution {
+                    info!(
+                        "Entity {entity:?}'s grid, with the room its steps need, is too large at \
+                         resolution {resolution}; the finest it can have is {finest}."
+                    );
+                }
+                (grid, at, finest)
+            }
             Err(error) => {
                 error!("Cannot voxelize entity {entity:?}: {error}");
                 commands.entity(entity).remove::<VoxelizeTargetMarker>();
@@ -385,14 +461,19 @@ fn queue_voxelization(
             resolution = %grid.resolution,
             "Voxelizing entity {entity:?}."
         );
+        // Of no use, and memory held, where the voxels differ.
+        if held.is_some_and(|held| grid.cells_from(&held.grid).is_none()) {
+            commands.entity(entity).remove::<HeldBricks>();
+        }
         commands.entity(entity).insert((
             VoxelizedSdf {
                 grid,
                 room,
                 field: FieldHandle::new(),
-                resolution,
+                resolution: at,
+                finest,
                 most_bricks: budget.bricks(),
-                bricks: 0,
+                bricks: ChosenBricks::default(),
                 band: band.copied().unwrap_or_default(),
                 voxelized: false,
             },
@@ -423,7 +504,9 @@ fn receive_voxelized(
                 "Cannot voxelize entity {entity:?}'s mesh: its bricks' count did not come \
                  back: {error}"
             );
-            commands.entity(entity).remove::<AwaitingSdf>();
+            commands
+                .entity(entity)
+                .remove::<(AwaitingSdf, HeldBricks)>();
             continue;
         }
         if let Voxelized::TooManyBricks { bricks, most, .. } = done {
@@ -438,7 +521,7 @@ fn receive_voxelized(
             );
             commands
                 .entity(entity)
-                .remove::<(AwaitingSdf, VoxelizedSdf)>()
+                .remove::<(AwaitingSdf, VoxelizedSdf, HeldBricks)>()
                 .insert(Coarsened {
                     resolution,
                     bricks,
@@ -450,7 +533,9 @@ fn receive_voxelized(
             data.bricks = bricks;
         }
         data.voxelized = true;
-        commands.entity(entity).remove::<AwaitingSdf>();
+        commands
+            .entity(entity)
+            .remove::<(AwaitingSdf, HeldBricks)>();
         info!("Queued the voxelization of entity {entity:?} on the GPU.");
     }
 }

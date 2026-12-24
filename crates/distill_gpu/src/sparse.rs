@@ -40,10 +40,6 @@ fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
 pub struct BrickCount(Arc<WordProbe>);
 
 impl BrickCount {
-    pub(crate) fn from_probe(probe: Arc<WordProbe>) -> Self {
-        Self(probe)
-    }
-
     /// Starts reading the count back, once the encoder that wrote it is submitted.
     pub fn start(&self) {
         self.0.start();

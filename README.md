@@ -57,7 +57,8 @@ and their values. History lists every change since the object was opened, markin
 agent made; click one to go back, or forward, to just after it.
 
 Sizes are in model units, the mesh's own. The grid is 512³ voxels over the mesh, or coarser
-for a mesh whose surface would take more than the brick budget, so details thinner than
+for a mesh whose surface would take more than the brick budget or whose result reaches far
+past it, so details thinner than
 about two voxels are lost.
 
 ### Scripts
