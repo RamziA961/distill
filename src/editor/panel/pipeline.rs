@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::{PipelineStatus, PipelineStep, WorkBox};
 use distill_protocol::SliceKind;
+use strum::IntoEnumIterator;
 
 use super::{Actions, Model};
 use crate::{
@@ -46,7 +47,7 @@ pub(super) fn export_buttons(
         egui::ComboBox::from_id_salt("slice type")
             .selected_text(picked.name())
             .show_ui(ui, |ui| {
-                for kind in SliceKind::ALL {
+                for kind in SliceKind::iter() {
                     ui.selectable_value(&mut picked, kind, kind.name());
                 }
             })

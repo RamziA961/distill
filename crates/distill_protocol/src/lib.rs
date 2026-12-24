@@ -15,7 +15,9 @@ mod measure;
 mod status;
 mod view;
 
-pub use command::{Command, CommandSchema, Outcome, SliceKind, command_schemas};
+pub use command::{
+    Command, CommandKind, CommandSchema, Effect, Outcome, SliceKind, command_schemas,
+};
 pub use library::{Library, LibraryModule};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use status::{

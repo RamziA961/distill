@@ -5,12 +5,19 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use strum::{EnumDiscriminants, EnumIter, EnumString, IntoStaticStr};
 
 /// One thing to do to the open object, with everything it needs: no dialog or question is
 /// left to ask. Written as JSON with its name in `command`, such as
 /// `{"command": "set_enabled", "step": 1, "enabled": false}`. Steps are counted from 0.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, EnumDiscriminants)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+#[strum_discriminants(
+    name(CommandKind),
+    doc = "Which command, without its fields: read from and written as its name.",
+    derive(EnumIter, EnumString, IntoStaticStr),
+    strum(serialize_all = "snake_case")
+)]
 pub enum Command {
     /// Starts an object with no mesh and no steps, for steps to add shapes to: the first
     /// reads a field with nothing in it, the same large distance everywhere, so
@@ -150,6 +157,46 @@ pub enum Command {
     Redo,
 }
 
+/// What a command bears on, and so what a client should look at once it is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Writes the object's file, whatever its steps are doing.
+    Saves,
+    /// Writes the result, so every change before it should have run.
+    Exports,
+    /// Changes a step, or what is previewed, and leaves every step's index as it was.
+    KeepsSteps,
+    /// Can change which steps there are, their order and all they hold.
+    ReordersSteps,
+    /// Changes the grid the model is on.
+    ResizesGrid,
+    /// Puts another object in place of the open one.
+    ReplacesObject,
+}
+
+impl CommandKind {
+    /// Its name, as in `command`.
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+
+    pub fn effect(self) -> Effect {
+        match self {
+            Self::Save => Effect::Saves,
+            Self::ExportMesh | Self::ExportSlices => Effect::Exports,
+            Self::AddStep
+            | Self::SetEnabled
+            | Self::RenameStep
+            | Self::SetScript
+            | Self::SetValue
+            | Self::Preview => Effect::KeepsSteps,
+            Self::RemoveStep | Self::MoveStep | Self::Undo | Self::Redo => Effect::ReordersSteps,
+            Self::SetBoxSize => Effect::ResizesGrid,
+            Self::New | Self::Open | Self::Import => Effect::ReplacesObject,
+        }
+    }
+}
+
 /// What a command did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -172,7 +219,9 @@ pub enum Outcome {
 }
 
 /// What PNG slices show, one image per layer of the grid.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SliceKind {
     /// White outside the surface, black inside.
@@ -187,13 +236,6 @@ pub enum SliceKind {
 }
 
 impl SliceKind {
-    pub const ALL: [Self; 4] = [
-        Self::Occupancy,
-        Self::SignedDistance,
-        Self::AbsoluteDistance,
-        Self::MaximumSurfaceProjection,
-    ];
-
     /// What the kind is called where it is picked.
     pub fn name(self) -> &'static str {
         match self {
@@ -205,10 +247,10 @@ impl SliceKind {
     }
 }
 
-/// One command's name, what it does and the schema of its fields, without `command`.
+/// One command, what it does and the schema of its fields, without `command`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandSchema {
-    pub name: String,
+    pub kind: CommandKind,
     pub description: String,
     pub fields: Value,
 }
@@ -234,15 +276,15 @@ pub fn command_schemas() -> Vec<CommandSchema> {
                 .get_mut("properties")
                 .and_then(Value::as_object_mut)
                 .expect("each command has its tag among its properties");
-            let name = properties
+            let kind = properties
                 .remove("command")
-                .and_then(|tag| tag.get("const").and_then(Value::as_str).map(str::to_string))
-                .expect("each command's tag is a constant");
+                .and_then(|tag| tag.get("const")?.as_str()?.parse().ok())
+                .expect("each command's tag is its name");
             if let Some(required) = fields_map.get_mut("required").and_then(Value::as_array_mut) {
                 required.retain(|field| field != "command");
             }
             CommandSchema {
-                name,
+                kind,
                 description,
                 fields,
             }
@@ -252,6 +294,8 @@ pub fn command_schemas() -> Vec<CommandSchema> {
 
 #[cfg(test)]
 mod tests {
+    use strum::IntoEnumIterator;
+
     use super::*;
 
     fn read(json: &str) -> Command {
@@ -318,23 +362,22 @@ mod tests {
         );
     }
 
-    fn schema_of(name: &str) -> CommandSchema {
+    fn schema_of(kind: CommandKind) -> CommandSchema {
         command_schemas()
             .into_iter()
-            .find(|schema| schema.name == name)
-            .unwrap_or_else(|| panic!("no schema for {name}"))
+            .find(|schema| schema.kind == kind)
+            .unwrap_or_else(|| panic!("no schema for {kind:?}"))
     }
 
     #[test]
     fn every_command_has_a_schema_of_its_own() {
-        let names: Vec<_> = command_schemas().into_iter().map(|s| s.name).collect();
-        assert_eq!(names.len(), 17, "{names:?}");
-        assert!(names.contains(&"set_value".to_string()));
+        let described: Vec<_> = command_schemas().into_iter().map(|s| s.kind).collect();
+        assert_eq!(described, CommandKind::iter().collect::<Vec<_>>());
     }
 
     #[test]
     fn a_commands_schema_holds_its_fields_and_doc_without_its_tag() {
-        let schema = schema_of("move_step");
+        let schema = schema_of(CommandKind::MoveStep);
         assert!(schema.description.starts_with("Moves a step"), "{schema:?}");
         let properties = schema.fields["properties"].as_object().unwrap();
         assert!(properties.contains_key("step") && properties.contains_key("to"));
@@ -345,7 +388,7 @@ mod tests {
 
     #[test]
     fn types_a_command_uses_are_written_out_in_place() {
-        let schema = schema_of("export_slices");
+        let schema = schema_of(CommandKind::ExportSlices);
         let text = schema.fields.to_string();
         assert!(text.contains("signed_distance"), "{text}");
         assert!(!text.contains("$ref"), "{text}");

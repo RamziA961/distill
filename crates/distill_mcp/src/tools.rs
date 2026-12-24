@@ -3,26 +3,16 @@
 //! so the tools cannot drift from the app. The app checks what it is sent and says what is
 //! wrong.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use distill_protocol::{
-    CameraParams, CommandSchema, MeasureParams, RenderParams, StatusParams, ViewParams,
+    CameraParams, CommandKind, Effect, MeasureParams, RenderParams, StatusParams, ViewParams,
     command_schemas, method, schema,
 };
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
 use crate::{base64, brp, reply::Reply};
-
-/// The commands, each offered as a tool.
-fn commands() -> &'static [CommandSchema] {
-    static COMMANDS: OnceLock<Vec<CommandSchema>> = OnceLock::new();
-    COMMANDS.get_or_init(command_schemas)
-}
 
 /// The fixed views the camera tool turns to, and the keymap action that turns to each.
 const VIEWS: [(&str, &str); 4] = [
@@ -96,11 +86,12 @@ pub fn list() -> Vec<Tool> {
         )
         .with_title("Camera"),
     ];
-    tools.extend(commands().iter().map(|command| {
+    // Every command is a tool of its own.
+    tools.extend(command_schemas().into_iter().map(|command| {
         Tool::new(
-            command.name.clone(),
-            command.description.clone(),
-            object(command.fields.clone()),
+            command.kind.name(),
+            command.description,
+            object(command.fields),
         )
     }));
     tools
@@ -160,8 +151,10 @@ pub fn call(name: &str, arguments: Value) -> CallToolResult {
             .and_then(|_| brp::call(method::MEASURE, arguments))
             .map(CallToolResult::structured),
         "camera" => camera(arguments),
-        _ if commands().iter().any(|command| command.name == name) => command(name, arguments),
-        _ => return error(format!("There is no tool {name}.")),
+        _ => match name.parse() {
+            Ok(kind) => command(kind, arguments),
+            Err(_) => return error(format!("There is no tool {name}.")),
+        },
     };
     result.unwrap_or_else(|failure| error(failure.to_string()))
 }
@@ -194,26 +187,25 @@ fn settled() -> Result<Value, brp::CallError> {
     }
 }
 
-/// Runs the command `name`. An export first waits for the pipeline to settle, so it writes
+/// Runs the command `kind`. An export first waits for the pipeline to settle, so it writes
 /// the result of every change made before it. A command that changes the object answers
 /// once the change has run, with a [`Reply`], so its errors are there.
-fn command(name: &str, arguments: Value) -> Result<CallToolResult, brp::CallError> {
+fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::CallError> {
     let mut command = match arguments {
         Value::Object(fields) => fields,
         _ => Map::new(),
     };
-    command.insert("command".into(), name.into());
-    let exports = name.starts_with("export_");
-    if exports {
+    command.insert("command".into(), kind.name().into());
+    if kind.effect() == Effect::Exports {
         settled()?;
     }
     let outcome = brp::call(method::COMMAND, Value::Object(command))?;
-    if exports || name == "save" {
+    if matches!(kind.effect(), Effect::Saves | Effect::Exports) {
         return Ok(text(outcome));
     }
     let status = serde_json::from_value(settled()?)
         .map_err(|error| brp::CallError::Broken(error.to_string()))?;
-    let reply = json!(Reply::new(name, outcome, status));
+    let reply = json!(Reply::new(kind.effect(), outcome, status));
     Ok(text(reply))
 }
 

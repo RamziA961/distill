@@ -1,7 +1,7 @@
 //! What a command that changes the object answers with: what it did and what needs
 //! attention, rather than the whole status, which grows with every step.
 
-use distill_protocol::{Coarsened, CompileError, ModelStatus, Status, StepStatus};
+use distill_protocol::{Coarsened, CompileError, Effect, ModelStatus, Status, StepStatus};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -62,13 +62,11 @@ struct FailingStep {
 }
 
 impl Reply {
-    /// The answer to `command`, which did `outcome` and left the app at `status`.
-    pub fn new(command: &str, outcome: Value, status: Status) -> Self {
-        let renumbers = matches!(
-            command,
-            "open" | "remove_step" | "move_step" | "undo" | "redo"
-        );
-        let remodels = matches!(command, "new" | "open" | "import" | "set_box_size");
+    /// The answer to a command with `effect`, which did `outcome` and left the app at
+    /// `status`.
+    pub fn new(effect: Effect, outcome: Value, status: Status) -> Self {
+        let renumbers = matches!(effect, Effect::ReordersSteps | Effect::ReplacesObject);
+        let remodels = matches!(effect, Effect::ResizesGrid | Effect::ReplacesObject);
         let pipeline = status.pipeline.as_ref();
         let listed = pipeline
             .filter(|_| renumbers)
@@ -167,18 +165,18 @@ mod tests {
         serde_json::from_value(status).unwrap()
     }
 
-    fn reply(command: &str, outcome: Value, status: Status) -> Value {
-        serde_json::to_value(Reply::new(command, outcome, status)).unwrap()
+    fn reply(effect: Effect, outcome: Value, status: Status) -> Value {
+        serde_json::to_value(Reply::new(effect, outcome, status)).unwrap()
     }
 
     #[test]
     fn a_change_that_went_well_is_answered_briefly() {
         assert_eq!(
-            reply("add_step", json!({ "step": 1 }), status(|_| {})),
+            reply(Effect::KeepsSteps, json!({ "step": 1 }), status(|_| {})),
             json!({ "outcome": { "step": 1 }, "settled": true, "steepness": 1.18 })
         );
         assert_eq!(
-            reply("set_value", Value::Null, status(|_| {})),
+            reply(Effect::KeepsSteps, Value::Null, status(|_| {})),
             json!({ "settled": true, "steepness": 1.18 })
         );
     }
@@ -191,7 +189,7 @@ mod tests {
                 json!({ "message": "no such name", "line": 3 });
             status["model"]["grid"]["cut"] = json!(["+y"]);
         });
-        let reply = reply("set_value", Value::Null, status);
+        let reply = reply(Effect::KeepsSteps, Value::Null, status);
         assert_eq!(
             reply["failing_steps"],
             json!([
@@ -205,7 +203,7 @@ mod tests {
 
     #[test]
     fn commands_that_renumber_steps_list_them() {
-        let reply = reply("move_step", Value::Null, status(|_| {}));
+        let reply = reply(Effect::ReordersSteps, Value::Null, status(|_| {}));
         assert_eq!(reply["steps"], json!(["body", "hollow"]));
         assert!(reply.get("steps_off").is_none());
     }
@@ -216,14 +214,14 @@ mod tests {
             status["pipeline"]["steps"][0]["name"] = Value::Null;
             status["pipeline"]["steps"][1]["enabled"] = json!(false);
         });
-        let reply = reply("open", Value::Null, status);
+        let reply = reply(Effect::ReplacesObject, Value::Null, status);
         assert_eq!(reply["steps"], json!([null, "hollow"]));
         assert_eq!(reply["steps_off"], json!([1]));
     }
 
     #[test]
     fn a_new_model_is_told_with_its_grid() {
-        let reply = reply("new", Value::Null, status(|_| {}));
+        let reply = reply(Effect::ResizesGrid, Value::Null, status(|_| {}));
         assert!(reply["model"]["grid"]["voxel_size"].is_number());
         assert!(reply.get("steps").is_none());
     }
