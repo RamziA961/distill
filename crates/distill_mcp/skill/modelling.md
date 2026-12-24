@@ -88,7 +88,8 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   a product is a handful of numbers that the later parts are placed by.
 - **Give `new` a `size` a little over the longest side.** The box sets the voxel size. One
   much too large makes every detail coarser; one too small still holds shapes past it, but
-  takes more memory.
+  takes more memory. It is centred on the origin: a size of 80 reaches from -40 to 40 on
+  each axis, so the ground is a height you choose near -40, not 0.
 - **Build large to small**: the body, then what is joined to it, then trim and small detail.
   Each step is `op_union(d, shape)`, or `op_smooth_union` where the parts should look grown
   together.
@@ -107,12 +108,15 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   together at it, and the field there becomes steep: multiply their depth by a `smoothstep`
   of the distance from the axis. A jump in `steepness` after a step is the sign.
 - **Look as someone who will see it would.** That nothing failed says only that it compiled.
-  Render the front, a side, the back and from above, and the face or finest part from close,
-  with a larger `width` and `height` as `render` frames the whole box. Ask what each part
+  Render the front (`yaw` 0 looks at the +z side), a side (1.57, the +x side), the back
+  (3.14) and from above. `render` frames the whole box and cannot come closer, so ask for a
+  larger `width` and `height`, about 2000, to see a face or a fine part. Ask what each part
   looks like without knowing what it was meant to be, and rework the ones that read as
   something else, look unfinished from behind, or give the wrong mood.
 - **Check that parts touch.** Two parts that only look joined in a render can be apart:
-  `measure` a ray through the joint, which should not leave the solid between them.
+  `measure` a ray through the joint, which should not leave the solid between them. Follow a
+  bent part with a ray along each of its straight pieces, as one from end to end leaves the
+  solid at the bend.
 
 ## Order, and keeping distances true
 

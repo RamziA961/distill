@@ -118,9 +118,12 @@ A carry-on suitcase; the same way suits any product with a body and parts fixed 
    `q = abs(p - centre)`, which is all eight at once.
 6. **handles** - `capsule`s, their feet inside the body, joined with a small
    `op_smooth_union`. The pull handle is two `cylinder`s and a grip, its height a parameter.
+   On the top they are placed by the body's height; one on the side, by its half width.
 7. **wheels** - one corner's mount, fork and wheel, on all four by `abs(p.x)` and
    `abs(p.z)`.
 
-The zip follows the body by itself. The corner guards, side handle and wheels each hold a
-copy of the half width: to widen the case, set it in every one, the wheels' distance from
-the middle by the same amount, and check with an extent or a ray that each still touches.
+The zip follows the body by itself. The corner guards, the wheels and any handle on the side
+each hold a copy of the half width: to widen the case, set it in every one, the wheels'
+distance from the middle by the same amount, and check with an extent or a ray that each
+still touches. The grooves keep their number and spacing, so the plain margins beside them
+grow: say so, or offer to spread them.
