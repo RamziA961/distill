@@ -5,14 +5,18 @@ use std::{
     time::Duration,
 };
 
-use crate::ReadbackError;
+use crate::{
+    ReadbackError,
+    wgpu_helpers::{buffer, readback_buffer},
+};
 
 /// Bytes the two timestamps take.
 const SIZE: wgpu::BufferAddress = 2 * wgpu::QUERY_SIZE as wgpu::BufferAddress;
 
 /// Times one compute pass on the GPU, or several. Record the pass with [`Self::writes`], or
-/// the passes between [`Self::begin`] and [`Self::end`], then [`Self::resolve`] into the same encoder; once that is submitted, [`Self::start_reading`],
-/// and [`Self::took`] answers once the GPU has run it.
+/// the passes between [`Self::begin`] and [`Self::end`], then [`Self::resolve`] into the
+/// same encoder; once that is submitted, [`Self::start_reading`], and [`Self::took`] answers
+/// once the GPU has run it.
 pub struct PassTimer {
     queries: wgpu::QuerySet,
     resolved: wgpu::Buffer,
@@ -31,14 +35,6 @@ impl PassTimer {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return None;
         }
-        let buffer = |label, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: SIZE,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
         Some(Self {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("distill pass timer"),
@@ -46,13 +42,12 @@ impl PassTimer {
                 count: 2,
             }),
             resolved: buffer(
+                device,
                 "distill pass timer resolved",
+                SIZE,
                 wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             ),
-            read: buffer(
-                "distill pass timer read",
-                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            ),
+            read: readback_buffer(device, "distill pass timer read", SIZE),
             period: queue.get_timestamp_period(),
             mapped: Arc::new(OnceLock::new()),
             took: OnceLock::new(),

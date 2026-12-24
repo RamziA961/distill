@@ -7,6 +7,10 @@ use glam::UVec3;
 use crate::{
     SparseSdf,
     shaders::{self, ShaderError, ShaderFile},
+    wgpu_helpers::{
+        buffer, buffer_group, group_layout, pipeline, pipeline_layout, read_write, readback_buffer,
+        shader,
+    },
 };
 
 /// A shader's entry points, each run over a sparse field bound as `sparse_field.wesl`
@@ -30,42 +34,13 @@ impl FieldPass {
         entry_points: &[&str],
         words: usize,
     ) -> Result<Self, ShaderError> {
-        let module = shaders::compile(file)?;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-        });
+        let shader = shader(device, label, shaders::compile(file)?);
         let read_layout = SparseSdf::read_layout(device);
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(label),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(&read_layout), Some(&layout)],
-            immediate_size: 0,
-        });
+        let layout = group_layout(device, label, &[read_write(0)]);
+        let pipeline_layout = pipeline_layout(device, label, &[Some(&read_layout), Some(&layout)]);
         let pipelines = entry_points
             .iter()
-            .map(|&entry_point| {
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry_point),
-                    layout: Some(&pipeline_layout),
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: Default::default(),
-                    cache: None,
-                })
-            })
+            .map(|entry_point| pipeline(device, &pipeline_layout, &shader, entry_point, &[]))
             .collect();
         Ok(Self {
             label,
@@ -78,12 +53,8 @@ impl FieldPass {
 
     /// A buffer to copy what is found of `fields` fields into and read it back from.
     pub(crate) fn readback(&self, device: &wgpu::Device, fields: usize) -> wgpu::Buffer {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(self.label),
-            size: (fields * self.words * size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
+        let bytes = fields * self.words * size_of::<u32>();
+        readback_buffer(device, self.label, bytes as u64)
     }
 
     /// Records each entry point over `field` in turn, the one at index `i` in
@@ -100,22 +71,15 @@ impl FieldPass {
     ) {
         debug_assert_eq!(workgroups.len(), self.pipelines.len());
         let bytes = (self.words * size_of::<u32>()) as u64;
-        let found = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(self.label),
-            size: bytes,
-            usage: wgpu::BufferUsages::STORAGE
+        let found = buffer(
+            device,
+            self.label,
+            bytes,
+            wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(self.label),
-            layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: found.as_entire_binding(),
-            }],
-        });
+        );
+        let group = buffer_group(device, self.label, &self.layout, &[(0, &found)]);
         // Zero stands for nothing found yet in each check's shader.
         encoder.clear_buffer(&found, 0, None);
         {

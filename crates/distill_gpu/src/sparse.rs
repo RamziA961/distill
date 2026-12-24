@@ -4,15 +4,17 @@
 
 use std::sync::Arc;
 
-use bytemuck::{Pod, Zeroable};
 use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
-use wgpu::util::DeviceExt;
 
 use crate::{
-    ReadbackError,
+    BrickCount,
+    format::{GpuSdfGrid, SDF_FORMAT},
     readback::WordProbe,
-    voxelize::{GpuSdfGrid, SDF_FORMAT},
+    wgpu_helpers::{
+        buffer, group, group_layout, read, read_pool, readback_buffer, sampler, uniform,
+        uniform_buffer,
+    },
 };
 
 /// Values a brick holds along each side: its own [`BRICK`]³ voxels and the next cell's
@@ -34,178 +36,6 @@ fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
     ((cells + 1).element_product() * 4).max(MARKS_HEADER_BYTES + cells.element_product() * 4)
 }
 
-/// How many bricks a field's cells asked for, on its way back from the GPU: more than a
-/// pool's capacity if it ran out.
-#[derive(Clone)]
-pub struct BrickCount(Arc<WordProbe>);
-
-impl BrickCount {
-    /// Starts reading the count back, once the encoder that wrote it is submitted.
-    pub fn start(&self) {
-        self.0.start();
-    }
-
-    /// The count, once it is back, without waiting.
-    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<u32, ReadbackError>> {
-        Some(self.0.poll(device)?.map(|words| words[0]))
-    }
-
-    /// Waits for the count. For tests and tools that block.
-    pub fn wait(&self, device: &wgpu::Device) -> Result<u32, ReadbackError> {
-        self.0.wait(device).map(|words| words[0])
-    }
-}
-
-/// What a step found as it wrote a field, kept beside the field's brick count: whether its
-/// pool ran out, and whether its surface reaches into a cell it gave no brick; and, from
-/// the steps before too, whether the field is whole. Mirrors the flags in `sparse.wesl`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FieldFlags(pub u32);
-
-impl FieldFlags {
-    /// The step asked for more bricks than its pool holds.
-    pub const OVERFLOWED: u32 = 1;
-    /// The step's surface comes within the band of a cell it gave no brick, even after
-    /// its rounds of giving bricks to the cells it found so: a march cannot cross its
-    /// empty cells in one step, but it is read back, a hole there at worst.
-    pub const LEAKED: u32 = 4;
-    /// The field, or one a step before read, ran out of bricks: cells near its surface
-    /// may have none at all. Not read back until the run is done again with room.
-    pub const NOT_WHOLE: u32 = 8;
-
-    pub fn overflowed(self) -> bool {
-        self.0 & Self::OVERFLOWED != 0
-    }
-
-    pub fn leaked(self) -> bool {
-        self.0 & Self::LEAKED != 0
-    }
-
-    /// Whether it, and every field a step before read, had bricks for every cell that
-    /// asked for one.
-    pub fn is_whole(self) -> bool {
-        self.0 & Self::NOT_WHOLE == 0
-    }
-}
-
-/// What one of a run's steps asked for and found.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct StepCount {
-    /// Bricks its cells asked for: more than its pool's capacity if it ran out.
-    pub bricks: u32,
-    pub flags: FieldFlags,
-    /// How far from its input's surface it read where that mattered: see [`Reads`].
-    pub reads: Reads,
-}
-
-/// How far inside and outside its input's surface a step read where what it read changed
-/// its result, in model units.
-///
-/// In a run, of the values it read outside its input's bricks, at voxels within its
-/// output's band: none if its input held all it needed, and otherwise as far as its input
-/// should hold values in bricks for it to be exact (see `script.wesl`). In a rough look,
-/// how much further from its input's surface it read, near its own, than it was from its
-/// own surface: how much further than its output's band its input should hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Reads {
-    pub inside: f32,
-    pub outside: f32,
-}
-
-impl Reads {
-    /// As far as either `self` or `other` reads, each way.
-    pub fn max(self, other: Self) -> Self {
-        Self {
-            inside: self.inside.max(other.inside),
-            outside: self.outside.max(other.outside),
-        }
-    }
-}
-
-/// The counts of a run's steps, on their way back from the GPU.
-#[derive(Clone)]
-pub struct StepCounts(Arc<WordProbe>);
-
-impl StepCounts {
-    /// Starts reading them back, once the encoder that wrote them is submitted.
-    pub fn start(&self) {
-        self.0.start();
-    }
-
-    /// The counts, in the order the steps were recorded, once back, without waiting.
-    pub fn poll(&self, device: &wgpu::Device) -> Option<Result<Vec<StepCount>, ReadbackError>> {
-        Some(self.0.poll(device)?.map(step_counts))
-    }
-
-    /// Waits for the counts. For tests and tools that block.
-    pub fn wait(&self, device: &wgpu::Device) -> Result<Vec<StepCount>, ReadbackError> {
-        self.0.wait(device).map(step_counts)
-    }
-}
-
-fn step_counts(words: Vec<u32>) -> Vec<StepCount> {
-    let (counts, _) = words.as_chunks::<{ COUNT_BYTES as usize / 4 }>();
-    counts
-        .iter()
-        .map(|&[bricks, flags, _, _, inside, outside]| StepCount {
-            bricks,
-            flags: FieldFlags(flags),
-            reads: Reads {
-                inside: f32::from_bits(inside),
-                outside: f32::from_bits(outside),
-            },
-        })
-        .collect()
-}
-
-/// The bricks and flags each of a run's steps gave, each copied as its step is recorded: a
-/// field's counter holds only the count of the step that wrote it last, and a run writes
-/// its fields in turn.
-pub struct BrickTally {
-    readback: wgpu::Buffer,
-    steps: u32,
-    recorded: u32,
-}
-
-impl BrickTally {
-    /// A tally for up to `steps` steps.
-    pub fn new(device: &wgpu::Device, steps: u32) -> Self {
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill brick count readback"),
-            size: COUNT_BYTES * u64::from(steps.max(1)),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Self {
-            readback,
-            steps,
-            recorded: 0,
-        }
-    }
-
-    /// Records copying how many bricks `field`'s cells asked for, its flags and how far its
-    /// step read, after the work recorded before it in `encoder`: right after the step
-    /// that wrote it.
-    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, field: &SparseSdf) {
-        assert!(
-            self.recorded < self.steps,
-            "more steps than the tally holds"
-        );
-        let offset = COUNT_BYTES * u64::from(self.recorded);
-        encoder.copy_buffer_to_buffer(&field.counter, 0, &self.readback, offset, COUNT_BYTES);
-        self.recorded += 1;
-    }
-
-    /// The counts, to read back once the encoder is submitted.
-    pub fn finish(self) -> StepCounts {
-        StepCounts(Arc::new(WordProbe::new(self.readback)))
-    }
-}
-
-/// Bytes of a field's counter a tally copies: its count, flags, the two words between
-/// and how far its step read.
-const COUNT_BYTES: u64 = 24;
-
 /// Bytes of a field's counter: its count, flags, the first brick of the latest round of
 /// bricks given, padding, how far its step read inside and outside its input's surface, and
 /// padding. Mirrors `Counter` in `sparse.wesl`.
@@ -214,51 +44,6 @@ const COUNTER_BYTES: u64 = 32;
 /// Bytes before a field's marks: how many cells the latest round of a step found leaks
 /// in, and padding. Mirrors `Marks` in `sparse.wesl`.
 const MARKS_HEADER_BYTES: u64 = 16;
-
-/// How far from its surface a field holds its values in bricks, in voxels: inside it and
-/// outside it. A field a step reads holds as far as the step reads it. Mirrors `Band` in
-/// `sparse.wesl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct Band {
-    pub inside: f32,
-    pub outside: f32,
-}
-
-impl Band {
-    /// As far as reading the surface and its normals needs, and no further: the band
-    /// `distill_core`'s sparse fields hold.
-    pub const SURFACE: Self = Self {
-        inside: distill_core::sparse::BAND_VOXELS,
-        outside: distill_core::sparse::BAND_VOXELS,
-    };
-
-    /// The band a step's input holds for the step, whose output holds `self`, and which
-    /// reads its input up to `inside` voxels further inside its surface and `outside`
-    /// further outside: the step reads its input where its output's band is, and there the
-    /// input is within the output's band, either way, and that much further.
-    pub fn read_by(self, inside: f32, outside: f32) -> Self {
-        let either = self.inside.max(self.outside);
-        Self {
-            inside: either + inside.max(0.0),
-            outside: either + outside.max(0.0),
-        }
-    }
-
-    /// The band holding both `self` and `other`.
-    pub fn max(self, other: Self) -> Self {
-        Self {
-            inside: self.inside.max(other.inside),
-            outside: self.outside.max(other.outside),
-        }
-    }
-}
-
-impl Default for Band {
-    fn default() -> Self {
-        Self::SURFACE
-    }
-}
 
 /// Why a pool could not be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -329,34 +114,23 @@ impl SparseSdf {
         let storage = wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
-        let words = |label, count: u64| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: count.max(1) * 4,
-                usage: storage,
-                mapped_at_creation: false,
-            })
-        };
+        let words = |label, count: u64| buffer(device, label, count.max(1) * 4, storage);
         let corners = (cells + 1).as_u64vec3().element_product();
         let cell_count = cells.as_u64vec3().element_product();
         Ok(Self {
             grid: *grid,
-            grid_uniform: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("distill sparse grid"),
-                contents: bytemuck::bytes_of(&GpuSdfGrid::from(grid)),
-                usage: wgpu::BufferUsages::UNIFORM,
-            }),
+            grid_uniform: uniform_buffer(device, "distill sparse grid", &GpuSdfGrid::from(grid)),
             coarse: words("distill coarse", corners),
             table: words("distill brick table", cell_count),
             brick_cells: words("distill brick cells", cell_count),
             counter: words("distill brick count", COUNTER_BYTES / 4),
             marks: words("distill leak marks", MARKS_HEADER_BYTES / 4 + cell_count),
-            dispatch: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("distill brick dispatch"),
-                size: 12,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
-                mapped_at_creation: false,
-            }),
+            dispatch: buffer(
+                device,
+                "distill brick dispatch",
+                12,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+            ),
             pool: Pool::new(device, capacity)?,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("distill brick sampler"),
@@ -471,12 +245,7 @@ impl SparseSdf {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
     ) -> BrickCount {
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill brick count readback"),
-            size: 4,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback = readback_buffer(device, "distill brick count readback", 4);
         encoder.copy_buffer_to_buffer(&self.counter, 0, &readback, 0, 4);
         BrickCount(Arc::new(WordProbe::new(readback)))
     }
@@ -548,49 +317,11 @@ impl SparseSdf {
 
     /// The layout of the bind group [`Self::read_group`] makes: `sparse.wesl`'s group 0.
     pub(crate) fn read_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty,
-            count: None,
-        };
-        let storage = |binding| {
-            entry(
-                binding,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-            )
-        };
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("distill sparse field"),
-            entries: &[
-                entry(
-                    0,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                storage(1),
-                storage(2),
-                entry(
-                    3,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                ),
-                entry(
-                    4,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-        })
+        group_layout(
+            device,
+            "distill sparse field",
+            &[uniform(0), read(1), read(2), read_pool(3), sampler(4)],
+        )
     }
 
     /// The bind group reading this field through `sparse.wesl`, in `layout` from
@@ -600,32 +331,18 @@ impl SparseSdf {
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill sparse field"),
+        group(
+            device,
+            "distill sparse field",
             layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.grid_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.coarse.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.table.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.pool.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
+            &[
+                (0, self.grid_uniform.as_entire_binding()),
+                (1, self.coarse.as_entire_binding()),
+                (2, self.table.as_entire_binding()),
+                (3, wgpu::BindingResource::TextureView(&self.pool.view)),
+                (4, wgpu::BindingResource::Sampler(&self.sampler)),
             ],
-        })
+        )
     }
 }
 
