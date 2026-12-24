@@ -16,7 +16,7 @@ use super::{
     file::OBJECT_EXTENSION,
     files::{Models, failure, is_object_file, save},
 };
-use crate::command::{CommandError, CommandFailed};
+use crate::command::{CommandError, CommandFailed, run_sent};
 
 /// What the window adds: the object or mesh to open first, the file dialogs, questions
 /// about unsaved changes, the window's title and closing it.
@@ -44,7 +44,9 @@ impl Plugin for ObjectWindowPlugin {
                     show_failures,
                     show_title,
                 )
-                    .chain(),
+                    .chain()
+                    // An edit ended by the click that saves is part of what is saved.
+                    .after(run_sent),
             )
             .add_systems(EguiPrimaryContextPass, draw_prompts);
     }
@@ -120,9 +122,9 @@ fn handle_requests(
         if prompts.dialog.is_some() {
             continue;
         }
-        models.flush_editor();
+        let mut object = object.as_deref_mut();
+        models.flush_editor(object.as_deref_mut());
         let command = request.command;
-        let object = object.as_deref_mut();
         match command {
             FileCommand::Save | FileCommand::SaveAs => {
                 let Some(object) = object else {

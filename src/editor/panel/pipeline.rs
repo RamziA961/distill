@@ -74,29 +74,39 @@ fn action_button(
     }
 }
 
-/// The size of the box an object with no mesh is worked on in. Changing it voxelizes the
-/// object again, so it is set once a drag or an edit ends, not on the way.
-pub(super) fn work_box(ui: &mut egui::Ui, size: f32, actions: &mut Actions) {
+/// The size of the box `model`, with no mesh, is worked on in. Changing it voxelizes the
+/// object again, so it is set once a drag or an edit ends, and the editor holds it until
+/// then.
+pub(super) fn work_box(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    model: Entity,
+    size: f32,
+    actions: &mut Actions,
+) {
     ui.horizontal(|ui| {
         ui.label("Work box");
-        let id = ui.id().with("work box size");
-        let mut edited = ui.data(|data| data.get_temp(id)).unwrap_or(size);
+        let mut edited = editor.take_box_size(model).unwrap_or(size);
+        // A field of its own for each model, so text typed for one is not left for the next.
         let field = ui
-            .add(
-                egui::DragValue::new(&mut edited)
-                    .speed(f64::from(size) * 0.01)
-                    .range(WorkBox::SIDES),
-            )
+            .push_id(model, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut edited)
+                        .speed(f64::from(size) * 0.01)
+                        .range(WorkBox::SIDES),
+                )
+            })
+            .inner
             .on_hover_text(
                 "The side of the box to work in, in model units. It sets how fine the detail \
                  is: about the model's size is best. Shapes can reach past it.",
             );
-        if field.dragged() || field.has_focus() {
-            ui.data_mut(|data| data.insert_temp(id, edited));
+        if edited == size {
             return;
         }
-        ui.data_mut(|data| data.remove_temp::<f32>(id));
-        if edited != size {
+        if field.dragged() || field.has_focus() {
+            editor.hold_box_size(model, edited);
+        } else {
             actions.commands.push(Command::SetBoxSize { size: edited });
         }
     });

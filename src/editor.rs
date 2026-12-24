@@ -86,6 +86,15 @@ pub struct Editor {
     /// The step whose script is open, counted from 0.
     selected: usize,
     placement: panel::Placement,
+    box_edit: Option<BoxEdit>,
+}
+
+/// A size being typed or dragged in the work box's field, not yet set.
+#[derive(Clone, Copy, Debug)]
+struct BoxEdit {
+    /// The model it is for: another's is not to take it.
+    model: Entity,
+    size: f32,
 }
 
 /// The script being edited: the selected step's.
@@ -106,6 +115,18 @@ impl Editor {
         if let Some(open) = self.open.as_mut() {
             put_settled_edit(open, f64::INFINITY, sources);
         }
+    }
+
+    /// Holds the size being typed or dragged for the work box of `model` until it is set.
+    pub fn hold_box_size(&mut self, model: Entity, size: f32) {
+        self.box_edit = Some(BoxEdit { model, size });
+    }
+
+    /// Takes the size still being typed or dragged for the work box of `model`, dropping one
+    /// left from another model.
+    pub fn take_box_size(&mut self, model: Entity) -> Option<f32> {
+        let edit = self.box_edit.take()?;
+        (edit.model == model).then_some(edit.size)
     }
 
     /// Starts again on the first step of an object just opened.
@@ -241,6 +262,18 @@ mod tests {
     fn edit(open: &mut OpenScript, text: &str, at: f64) {
         open.text = Some(text.to_string());
         open.edited_at = Some(at);
+    }
+
+    #[test]
+    fn a_work_box_edit_is_only_for_the_model_it_was_made_on() {
+        let (model, other) = (Entity::from_bits(1), Entity::from_bits(2));
+        let mut editor = Editor::default();
+        editor.hold_box_size(model, 5.0);
+        assert_eq!(editor.take_box_size(model), Some(5.0));
+        assert_eq!(editor.take_box_size(model), None, "taken once");
+        editor.hold_box_size(model, 5.0);
+        assert_eq!(editor.take_box_size(other), None);
+        assert_eq!(editor.take_box_size(model), None, "dropped");
     }
 
     #[test]

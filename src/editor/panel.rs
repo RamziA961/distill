@@ -107,8 +107,8 @@ pub(super) fn draw_panel(
             ui.label("Start a new object, import a mesh or open an object to begin.");
             return;
         }
-        if let Some(size) = model.box_size() {
-            pipeline::work_box(ui, size, &mut actions);
+        if let (Some(size), Some(object)) = (model.box_size(), &model.object) {
+            pipeline::work_box(ui, &mut editor, object.model(), size, &mut actions);
         }
         pipeline::steps(ui, &editor, &model, &mut actions);
         history::changes(ui, &history, &mut requests, &mut actions);

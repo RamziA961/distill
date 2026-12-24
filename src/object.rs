@@ -79,6 +79,11 @@ impl OpenObject {
         stem(&self.name)
     }
 
+    /// The entity its pipeline runs on, a new one whenever its mesh or work box is replaced.
+    pub fn model(&self) -> Entity {
+        self.model
+    }
+
     /// The size of the box it is worked on in, if it has no mesh.
     pub fn box_size(&self) -> Option<f32> {
         self.source.box_size()

@@ -78,7 +78,7 @@ pub struct RenderParams {
 #[serde(rename_all = "snake_case")]
 pub enum Subject {
     /// The pipeline's result, framed on the source mesh's bounds: steps that grow the
-    /// model past them can reach the edge.
+    /// model past them can reach the edge. With no mesh, framed on the whole grid.
     #[default]
     Result,
     /// The source mesh, drawn only with the app's `distill-dev` feature.

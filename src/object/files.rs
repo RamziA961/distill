@@ -41,6 +41,7 @@ pub struct Models<'w, 's> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
+    targets: Query<'w, 's, &'static SdfPipeline>,
     /// Absent without a window.
     editor: Option<ResMut<'w, Editor>>,
 }
@@ -51,12 +52,36 @@ impl Models<'_, '_> {
         object.unsaved(&self.pipelines, &self.sources)
     }
 
-    /// Puts in edits still settling in the editor, as they are part of what is saved, or
-    /// lost.
-    pub(super) fn flush_editor(&mut self) {
-        if let Some(editor) = self.editor.as_mut() {
-            editor.flush(&mut self.sources);
+    /// Puts edits still settling in the editor into `object`, as they are part of what is
+    /// saved, or lost.
+    pub(super) fn flush_editor(&mut self, object: Option<&mut OpenObject>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        editor.flush(&mut self.sources);
+        if let Some(object) = object
+            && let Some(size) = editor.take_box_size(object.model)
+            && let Err(error) = self.resize(object, size)
+        {
+            error!("Could not set the work box's size: {error}");
         }
+    }
+
+    /// Works on `object`, which has no mesh, in a box `size` model units a side, keeping its
+    /// steps.
+    fn resize(&mut self, object: &mut OpenObject, size: f32) -> Result<(), ObjectError> {
+        let source = SourceFile::Blank { size };
+        let loaded = source.load()?;
+        let pipeline = self
+            .targets
+            .get(object.model)
+            .cloned()
+            .unwrap_or_else(|_| SdfPipeline::new(object.pipeline.clone()));
+        // A new entity, so nothing of the old box's grid and room is left on it.
+        self.commands.entity(object.model).despawn();
+        object.model = self.spawn_model(loaded, pipeline);
+        object.source = source;
+        Ok(())
     }
 
     /// Opens the object file or imports the mesh at `path`, in place of `old`.
@@ -238,7 +263,7 @@ pub fn run_file_command(
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
 ) -> Result<Outcome, CommandError> {
-    models.flush_editor();
+    models.flush_editor(object.as_deref_mut());
     let discard_unsaved = match command {
         Command::New {
             discard_unsaved, ..
@@ -285,7 +310,6 @@ pub fn set_box_size(
     In(size): In<f32>,
     object: Option<ResMut<OpenObject>>,
     mut models: Models,
-    pipelines: Query<&SdfPipeline>,
 ) -> Result<Outcome, CommandError> {
     let mut object = object.ok_or_else(|| CommandError::new("No object is open."))?;
     if object.box_size().is_none() {
@@ -294,18 +318,9 @@ pub fn set_box_size(
             object.name
         )));
     }
-    let source = SourceFile::Blank { size };
-    let loaded = source
-        .load()
+    models
+        .resize(&mut object, size)
         .map_err(|error| CommandError::new(format!("Could not set the size: {error}")))?;
-    let pipeline = pipelines
-        .get(object.model)
-        .cloned()
-        .unwrap_or_else(|_| SdfPipeline::new(object.pipeline.clone()));
-    // A new entity, so nothing of the old box's grid and room is left on it.
-    models.commands.entity(object.model).despawn();
-    object.model = models.spawn_model(loaded, pipeline);
-    object.source = source;
     Ok(Outcome::Done)
 }
 
@@ -330,4 +345,40 @@ pub(super) fn save(
         .save(path.clone(), &models.pipelines, &models.sources)
         .map_err(|error| CommandError::new(failure(FileCommand::Save, &path, &error)))?;
     Ok(Outcome::Saved { path })
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// A size still being typed is part of what is saved, or asked about.
+    #[test]
+    fn a_work_box_size_still_being_typed_is_put_in() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<Pipeline>>();
+        world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Editor>();
+        world
+            .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
+            .unwrap();
+        let typed_on = world.resource::<OpenObject>().model;
+        world.resource_mut::<Editor>().hold_box_size(typed_on, 5.0);
+
+        world
+            .run_system_once(|mut models: Models, mut object: ResMut<OpenObject>| {
+                models.flush_editor(Some(&mut *object));
+                assert!(models.unsaved(&object));
+            })
+            .unwrap();
+
+        let object = world.resource::<OpenObject>();
+        assert_eq!(object.box_size(), Some(5.0));
+        assert_ne!(object.model, typed_on);
+        assert!(world.get_entity(typed_on).is_err(), "the old one is gone");
+        assert!(world.get::<SdfPipeline>(object.model).is_some());
+    }
 }

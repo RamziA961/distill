@@ -110,7 +110,7 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
 }
 
 /// Runs the commands sent as messages this frame, in order.
-fn run_sent(world: &mut World) {
+pub(crate) fn run_sent(world: &mut World) {
     let sent: Vec<RunCommand> = world
         .resource_mut::<Messages<RunCommand>>()
         .drain()
