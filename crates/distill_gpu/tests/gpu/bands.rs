@@ -1,11 +1,12 @@
-//! How far from its surface a field holds its values in bricks: as far as the step after it
-//! reads, so a step whose surface lies deep inside its input's reads exact values in one
+//! The depths a field holds its values in bricks at: its surface's and those the step after
+//! it reads, so a step whose surface lies deep inside its input's reads exact values in one
 //! run. A step whose surface reaches into a cell its corners proved far gives that cell a
 //! brick within the run.
 
 use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
 use distill_gpu::{
-    Band, BrickTally, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
+    Band, BrickTally, Depths, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer,
+    read_sparse,
 };
 use glam::{Quat, UVec3, Vec3};
 
@@ -79,24 +80,36 @@ impl Pipeline {
     }
 }
 
-/// A shell's inner wall, 24 voxels in, lies far past the band about the voxelized cube's
+/// A shell's inner wall, 40 voxels in, lies far past the band about the voxelized cube's
 /// surface. Held as deep as the shell reads, the step before it, which passes the cube
 /// through, and the voxelized cube hold bricks that deep, and in one run the wall is where
-/// the exact distance puts it, as a dense field would.
+/// the exact distance puts it, as a dense field would. Held about that depth alone, with no
+/// bricks between it and the surface, it is as exact, from far fewer bricks.
 #[test]
 fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
+    // A voxel either way, for rounding.
+    let filled = shell_exact_with(Band::about(Depths::range(-41.0, 0.0)));
+    let apart = shell_exact_with(Band::about(Depths::range(-41.0, -39.0)));
+    for (what, filled, apart) in [("mesh", filled.0, apart.0), ("step", filled.1, apart.1)] {
+        assert!(
+            f64::from(apart) < 0.9 * f64::from(filled),
+            "the {what} took {apart} bricks, {filled} when filled"
+        );
+    }
+}
+
+/// Checks that a shell 40 voxels thick is exact, run on a step passing on a cube, both
+/// holding `passed`. Returns the bricks the cube and that step took.
+fn shell_exact_with(passed: Band) -> (u32, u32) {
     let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let (half, centre) = (0.75, Vec3::ZERO);
     let bvh = Bvh::build(&cube(centre, half, tilt), 4).unwrap();
-    let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
-    let depth = 24.0;
-    let thickness = depth * grid.voxel_size;
-    // The shell's output holds the surface's band; the step before it as deep as the
-    // shell reads; the cube as deep as that step reads, which is no further.
+    let grid = SdfGrid::fit(&bvh.bounds(), 160, 4).unwrap();
+    let thickness = 40.0 * grid.voxel_size;
+    // The shell's output holds the surface's band alone.
     let shell = Band::SURFACE;
-    let passed = shell.read_by(depth, 0.0);
-    let mesh = passed.read_by(0.0, 0.0);
+    let mesh = passed;
     let pipeline = Pipeline::new(
         &device,
         &grid,
@@ -115,7 +128,7 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
         ],
     );
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let (source, _) = voxelizer
+    let (source, bricks) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, mesh)
         .unwrap_or_else(|e| panic!("{e}"));
     let counts = pipeline.run(&device, &queue, &source, mesh);
@@ -133,12 +146,9 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     for voxel in voxels(&grid) {
         let p = grid.voxel_center(voxel);
         let local = tilt.inverse() * (p - centre);
-        let distance = bvh.closest_distance(p);
-        let d = if (local.abs() - half).max_element() < 0.0 {
-            -distance
-        } else {
-            distance
-        };
+        // The exact distance to the cube.
+        let past = local.abs() - half;
+        let d = past.max(Vec3::ZERO).length() + past.max_element().min(0.0);
         let expected = d.max(-d - thickness);
         if expected.abs() > band {
             continue;
@@ -153,9 +163,10 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
         );
     }
     assert!(inner > 100, "only {inner} voxels about the inner wall");
+    (bricks, counts[0].bricks)
 }
 
-/// The same shell, its input held no deeper than the band about its surface, reads its
+/// A shell 24 voxels thick, its input held no deeper than the band about its surface, reads its
 /// wall off the cube's corners, a voxel or more off: what holding it deeper is for.
 #[test]
 fn a_shell_deeper_than_its_band_is_read_off_corners() {

@@ -458,8 +458,8 @@ impl Voxelizer {
         voxelization.into_field()
     }
 
-    /// Uploads `bvh`'s mesh to voxelize on `grid`, holding its values in bricks as far from
-    /// its surface as `band` says. Bricks that `held`, a field of the same mesh voxelized
+    /// Uploads `bvh`'s mesh to voxelize on `grid`, holding its values in bricks at the
+    /// depths `band` says. Bricks that `held`, a field of the same mesh voxelized
     /// before, holds are copied from it rather than sampled, if its voxels lie where
     /// `grid`'s do: see [`SdfGrid::cells_from`]. It must stay as it is until they are.
     pub fn prepare(

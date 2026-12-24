@@ -3,8 +3,8 @@
 //! count of its bricks.
 //!
 //! The mesh is sampled sparsely: at every cell's corners, then finely only in the cells
-//! near its surface, its bricks, which the GPU counts first: as far from it as its
-//! [`MeshBand`] says, which its pipeline's first step reads. A heavy mesh on a fine grid
+//! near its surface or at the depths its [`MeshBand`] says, which its pipeline's first
+//! step reads: its bricks, which the GPU counts first. A heavy mesh on a fine grid
 //! can still take the GPU seconds, longer than drivers let one job run before they reset
 //! the GPU, and nothing else on the desktop is drawn while a job runs. So each part is
 //! recorded in slabs over many frames, each a short submission of its own, sized from how
@@ -29,7 +29,7 @@ use bevy::{
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, Band, BrickChoice, ChosenBricks, ReadbackError, SparseSdf, Voxelization,
+    BRICK_VOXELS, Band, BrickChoice, ChosenBricks, Depths, ReadbackError, SparseSdf, Voxelization,
     Voxelizer, check_sdf_format,
 };
 
@@ -72,8 +72,8 @@ pub struct VoxelizedSdf {
 }
 
 impl VoxelizedSdf {
-    /// How far from its surface its field holds values in bricks, past the band every field
-    /// holds, in model units: as far as the pipeline's first step reads it.
+    /// The depths its field holds values in bricks about, besides its surface: those the
+    /// pipeline's first step reads it at.
     pub fn band(&self) -> MeshBand {
         self.band
     }
@@ -121,30 +121,24 @@ struct HeldBricks {
     field: FieldHandle,
 }
 
-/// How much further from its surface than the band every field holds an entity's voxelized
-/// mesh holds its values in bricks, in model units, inside and outside: as far as its
-/// pipeline's first step reads it. Its pipeline sets it before the mesh is first voxelized,
-/// and voxelizes the mesh again when it changes.
+/// The depths, in model units, negative inside its surface, about which an entity's
+/// voxelized mesh holds its values in bricks, besides about the surface itself: those its
+/// pipeline's first step reads it at. About each it holds as wide a band as every field does
+/// about its surface. Its pipeline sets it before the mesh is first voxelized, and voxelizes
+/// the mesh again when it changes.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-pub struct MeshBand {
-    pub inside: f32,
-    pub outside: f32,
-}
+pub struct MeshBand(pub Depths);
 
 impl MeshBand {
-    /// How many cells deeper than the surface's its band is on `grid`, inside and outside
-    /// together.
+    /// How many cells of `grid` its depths span together.
     pub(crate) fn deep_cells(self, grid: &SdfGrid) -> f32 {
-        (self.inside.max(0.0) + self.outside.max(0.0)) / grid.voxel_size / BRICK as f32
+        self.0.span() / grid.voxel_size / BRICK as f32
     }
 
-    /// Its band on `grid`, in voxels: the surface's, and as far again as it says.
+    /// Its band on `grid`, in voxels: the surface's, and as wide a one about its depths.
     pub(crate) fn on(self, grid: &SdfGrid) -> Band {
-        let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
-        Band {
-            inside: Band::SURFACE.inside + voxels(self.inside),
-            outside: Band::SURFACE.outside + voxels(self.outside),
-        }
+        let voxels = |units: f32| units / grid.voxel_size;
+        Band::about(self.0.map(|low, high| [voxels(low), voxels(high)]))
     }
 }
 

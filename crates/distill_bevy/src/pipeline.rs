@@ -31,8 +31,8 @@ impl Plugin for PipelinePlugin {
 ///
 /// Its grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says: as
 /// far as a rough look finds their result reaches, and more on any side a run's result
-/// comes close to. Each field holds exact values as far from its surface as the step after
-/// it is measured to read.
+/// comes close to. Each field holds exact values about its surface and at the depths
+/// the step after it is measured to read.
 #[derive(Component, Clone, Debug)]
 #[require(crate::GridRoom, reads::StepReads)]
 pub struct SdfPipeline {

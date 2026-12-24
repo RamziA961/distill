@@ -6,8 +6,9 @@
 // `propagate` sets the flags the output's readers go by. See `script.wesl`.
 
 import package::sparse::{
-    BRICK, Band, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
-    cell_index_of, cells_of, corner_index_of, corner_voxel_of, corners_prove_far, may_reach,
+    BRICK, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
+    cell_index_of, cells_of, corner_index_of, corner_voxel_of,
+    corners_prove_far, band_when_steep, within,
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
 import package::script::{
@@ -98,7 +99,7 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         scaled[corner] = values[corner] / steepness;
         inside += u32(values[corner] < 0.0);
     }
-    let far = corners_prove_far(scaled, at, first, end, band);
+    let far = corners_prove_far(scaled, at, first, end, band_when_steep(band, steepness));
     // Judged against the band the input holds, as steep as a distance, so as many such
     // bricks as may be are kept.
     let fine_detail =
@@ -213,7 +214,7 @@ fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
                     let value = textureLoad(field_pool, origin + texel, 0).x;
                     let voxel = min(cell * BRICK + texel, last);
                     let across = corners_at(next, voxel);
-                    near = near || may_reach(value, band, 0.0) || (value < 0.0) != (across < 0.0);
+                    near = near || within(value, band) || (value < 0.0) != (across < 0.0);
                 }
             }
             if (near && atomicMax(&marks.cells[index], 1u) == 0u) {

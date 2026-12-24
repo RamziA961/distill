@@ -144,8 +144,8 @@ and parsing it costs far more than a call.
 - A step declares nothing about how far it moves the surface or reads `d`: both are
   measured. Before the mesh is voxelized, a rough look at the result finds where it goes,
   so the grid leaves room for a step that turns or moves the model or adds a shape beyond
-  it, and how far from its input's surface each step reads, so the field before it holds
-  exact values that far, as a shell's inner wall or an offset needs. `status` shows `cut`
+  it, and at which depths of its input each step reads, so the field before it holds
+  exact values there, as a shell's inner wall or an offset needs. `status` shows `cut`
   where even the most room is not enough. A shape that runs on for ever, such as a ground
   plane or an endless rod, gets no room and is cut: intersect it with a box to bound it.
 - Exact values cost memory: a step that reads many voxels from its input's surface, such

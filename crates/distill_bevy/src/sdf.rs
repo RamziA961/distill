@@ -112,8 +112,8 @@ impl GpuSteps {
     }
 
     /// Records running `script` with `values` from `input`, which holds `input_band`, into
-    /// `output`, its values held in bricks as far from its surface as `band` says, and counting the bricks it asks
-    /// for into `tally` if given. A script the GPU refuses passes its input through, and
+    /// `output`, its values held in bricks at the depths `band` says, and counting the
+    /// bricks it asks for into `tally` if given. A script the GPU refuses passes its input through, and
     /// its error is returned.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run(

@@ -4,12 +4,12 @@
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::Aabb;
-use distill_gpu::{CornerExtent, Reads};
+use distill_gpu::CornerExtent;
 
 use super::{
     Pipeline, PipelineStatus, SdfPipeline,
     reads::StepReads,
-    rough::{Look, Looked, RoughLook},
+    rough::{Look, LookReads, Looked, RoughLook},
     run::{settle, wanted_steps},
 };
 use crate::{
@@ -140,12 +140,12 @@ fn take_look(
     reads: &mut StepReads,
     steps: u64,
     extent: &CornerExtent,
-    found: Result<Vec<Reads>, String>,
+    found: Result<LookReads, String>,
     mesh: &Aabb,
     free: f32,
 ) -> Result<(), String> {
     room.rough(extent, mesh, free);
-    reads.take_look(steps, &found?);
+    reads.take_look(steps, found?);
     Ok(())
 }
 
@@ -259,6 +259,9 @@ fn size_rooms(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use distill_gpu::Depths;
+
+    use super::super::reads::StepRead;
 
     /// A look whose readings could not be read back still fits the room to where the result
     /// reaches, and leaves the readings as they were; one whose readings came back takes
@@ -276,6 +279,10 @@ mod tests {
             let (mut room, mut reads) = (GridRoom::default(), StepReads::default());
             room.set_steps(1);
             room.look();
+            // As steps before were found to read.
+            reads.set_steps(0, 1);
+            let grid = distill_core::SdfGrid::fit(&mesh, 64, 4).unwrap();
+            assert!(reads.take_run(0, 0, Depths::range(0.5, 0.5), &grid));
             reads.set_steps(1, 1);
             let result = take_look(&mut room, &mut reads, 1, &extent, found, &mesh, 0.0);
             (room, reads, result)
@@ -285,15 +292,11 @@ mod tests {
         assert_eq!(result, Err("lost".into()));
         assert!(!room.is_looking());
         assert_eq!(room.reached().face(1), 0.5);
-        assert_eq!(reads.reads(), vec![Reads::default()]);
+        assert_ne!(reads.reads(), vec![StepRead::default()]);
 
-        let found = Reads {
-            inside: 0.25,
-            outside: 0.0,
-        };
-        let (room, reads, result) = look(Ok(vec![found]));
+        let (room, reads, result) = look(Ok(vec![None]));
         assert_eq!(result, Ok(()));
         assert_eq!(room.reached().face(1), 0.5);
-        assert_eq!(reads.reads(), vec![found]);
+        assert_eq!(reads.reads(), vec![StepRead::default()]);
     }
 }

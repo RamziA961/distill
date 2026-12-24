@@ -6,7 +6,7 @@ use distill_core::{
     Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, Triangle, sparse::BAND_VOXELS, surface_nets,
 };
 use distill_gpu::{
-    Band, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
+    Band, Depths, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
 };
 use glam::{Quat, UVec3, Vec3};
 
@@ -496,10 +496,9 @@ fn bricks_held_before_are_copied_not_sampled() {
             .voxelize_from(&device, &queue, &bvh, grid, band, held)
             .unwrap_or_else(|e| panic!("{e}"))
     };
-    let deep = Band {
-        inside: Band::SURFACE.inside,
-        outside: Band::SURFACE.outside + 12.0,
-    };
+    let deep = Band::about(Depths::range(0.0, 12.0));
+    // Holding nothing between it and the surface's.
+    let far_out = Band::about(Depths::range(24.0, 27.0));
     let grown = grid.grown(Vec3::new(0.3, 0.0, 0.1), Vec3::new(0.0, 0.5, 0.0));
     let (held, first) = voxelize(&grid, Band::SURFACE, None);
     assert_eq!(first.held, 0);
@@ -508,6 +507,7 @@ fn bricks_held_before_are_copied_not_sampled() {
         ("a larger grid", &grown, Band::SURFACE),
         ("a deeper band", &grid, deep),
         ("both", &grown, deep),
+        ("a band only deep", &grown, far_out),
     ] {
         let (anew, sampled) = voxelize(grid, band, None);
         let (copied, chosen) = voxelize(grid, band, Some(&held));

@@ -15,13 +15,14 @@ something specific here, and change it when its meaning does.
   room a side may have, once; reached again, it is cut.
 - **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
   may take, the steps run there at corners, and where the result reaches read back from
-  them, to fit the grid before voxelizing the mesh and measure how far each step reads.
-- **Reads**: how far from its input's surface a step reads, inside and outside, where its
-  result depends on what it reads: measured by the rough look, and raised by any run that
-  finds its step reading further.
-- **Band**: how far from its surface a field holds its values in bricks, exact, inside and
-  outside: a few voxels about the surface, and as far again as the step after it reads.
-  Past it, a field holds only its cells' corners.
+  them, to fit the grid before voxelizing the mesh and measure at which depths each step
+  reads.
+- **Reads**: the depths of its input, inside and outside its surface, a step reads where
+  its result depends on what it reads: measured by the rough look, for each depth of the
+  result, and added to by any run that finds its step reading others.
+- **Band**: the depths a field holds its values in bricks at, exact: a few voxels about the
+  surface, and those the step after it reads, inside and outside, with none between.
+  Elsewhere, a field holds only its cells' corners.
 - **Steepness**: how much faster a field changes than a distance does, per voxel width.
   About 1 for a true distance; a script that scales, twists or displaces the field can make
   it more, and the preview then takes shorter steps.

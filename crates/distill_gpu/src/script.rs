@@ -38,8 +38,8 @@ const WORKGROUP_SIZE: u32 = 4;
 /// its input's bricks, it runs again with each nudged on its own by as much as
 /// interpolating it can be off, up and down, then all together: those that move its result
 /// should have been held, and the step notes how far out they lay. A rough look does the
-/// same with every value it reads, and notes how far from its input's surface the step
-/// read where it matters.
+/// same with every value it reads, and notes at which depths of its input the step reads
+/// for each depth of its result.
 const HOST_ENTRY: &str = "
 
 @compute @workgroup_size(4, 4, 4)
@@ -52,16 +52,17 @@ fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
 }
 
-// Whether `sdf` at `p`, voxel `id`'s centre, where it gave `value`, moves with the
-// `index`th value it read outside its input's bricks nudged up or down, or all of them for
-// `ALL_READS`.
-fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32) -> bool {
+// How `sdf` at `p`, voxel `id`'s centre, where it gave `value`, moves with the `index`th
+// value it read outside its input's bricks, or all of them for `ALL_READS`, as nudging it
+// up, or else down, shows: 1 with it, -1 against it, or 0 if neither moves it.
+fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32) -> i32 {
     distill::script::nudge(index, true);
-    if (distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)))) {
-        return true;
+    let up = distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
+    if (up != 0) {
+        return up;
     }
     distill::script::nudge(index, false);
-    return distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
+    return -distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
 }
 
 // Finds which values `sdf` read outside its input's bricks at `p`, voxel `id`'s centre,
@@ -71,14 +72,16 @@ fn distill_find_reads_that_matter(p: vec3<f32>, id: vec3<u32>, value: f32) -> bo
     let noted = distill::script::noted_read_count();
     var any = false;
     for (var index = 0u; index < noted; index++) {
-        if (distill_moves_when_nudged(p, id, value, index)) {
-            distill::script::depends_on_read(index);
+        let moves = distill_moves_when_nudged(p, id, value, index);
+        if (moves != 0) {
+            distill::script::depends_on_read(index, moves);
             any = true;
         }
     }
-    if (!any && distill_moves_when_nudged(p, id, value, distill::script::ALL_READS)) {
-        distill::script::depends_on_reads(noted);
-        any = true;
+    if (!any) {
+        let moves = distill_moves_when_nudged(p, id, value, distill::script::ALL_READS);
+        distill::script::depends_on_reads(noted, moves);
+        any = moves != 0;
     }
     return any;
 }
@@ -762,7 +765,7 @@ impl StepRunner {
     /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
     /// How far from its input's surface it reads where that matters is left in the
-    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
+    /// output's counter, for a [`crate::BrickTally`] to read back as a [`crate::ReadMap`]: what
     /// it reads matters where nudging it by `nudge` moves the result, which should be the
     /// [`interpolation_error`] of the grid the step will run on, as a run there nudges.
     pub fn run_corners(

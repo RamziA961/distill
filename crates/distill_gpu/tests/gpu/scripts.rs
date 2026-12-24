@@ -707,7 +707,7 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let counts = tally.finish();
     queue.submit([encoder.finish()]);
     counts.start();
-    let [roomy_count, cramped_count] = counts.wait(&device).unwrap()[..] else {
+    let [roomy_count, cramped_count] = &counts.wait(&device).unwrap()[..] else {
         panic!("two steps");
     };
     let wanted = roomy_count.bricks;

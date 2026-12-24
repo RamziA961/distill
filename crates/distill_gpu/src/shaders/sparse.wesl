@@ -20,27 +20,50 @@ const EMPTY: u32 = 0xffffffffu;
 // held in a brick, unless a field's band says further.
 const BAND_VOXELS: f32 = 3.0;
 
-// How far from the surface, in voxels, a field holds its values in bricks: inside it, and
-// outside it. A step's reader may read further in or out than a normal does, and the
-// field holds that much more. Same as distill_gpu's `Band`.
+// The depths a field holds its values in bricks at, in voxels, negative inside its
+// surface: within BAND_VOXELS of the surface, as a normal reads, and those the step after
+// it reads. Up to four ranges, each from its x to its y, none where that is less. Same as
+// distill_gpu's `Band`.
 struct Band {
-    inside: f32,
-    outside: f32,
+    ranges: array<vec4<f32>, 4>,
 }
 
-// Whether `value`, in voxels, more than `margin` voxels within it, may come within `band`:
-// a field that changes no faster than 1 a voxel.
-fn may_reach(value: f32, band: Band, margin: f32) -> bool {
-    return select(-value <= band.inside + margin, value <= band.outside + margin, value >= 0.0);
+// Whether `value`, in voxels, is within `band`.
+fn within(value: f32, band: Band) -> bool {
+    return !misses(value, value, band);
+}
+
+// `band` for a field `steepness` times as steep as a distance whose values are divided by
+// that: each range's end nearer the surface too, so that values short of it still are. Its
+// further end stays as it is, holding a little more than need be.
+fn band_when_steep(band: Band, steepness: f32) -> Band {
+    var steep = band;
+    for (var i = 0u; i < 4u; i++) {
+        let range = band.ranges[i];
+        steep.ranges[i].x = select(range.x, range.x / steepness, range.x > 0.0);
+        steep.ranges[i].y = select(range.y, range.y / steepness, range.y < 0.0);
+    }
+    return steep;
 }
 
 // Boxes along each axis that `corners_prove_far` splits a window into.
 const SPLIT: u32 = 3u;
 
+// Whether a field anywhere from `least` to `most`, in voxels, is outside `band`.
+fn misses(least: f32, most: f32, band: Band) -> bool {
+    for (var i = 0u; i < 4u; i++) {
+        if (least <= band.ranges[i].y && most >= band.ranges[i].x) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Whether a cell's corners, `values` at voxels `at`, prove a field that changes no faster
 // than 1 a voxel cannot come within `band` of any voxel from `low` to `high`. The window
-// is split into SPLIT³ boxes, and each must be proved by one corner or another, as far from
-// it as the box's farthest point: much nearer than the window's farthest from any one
+// is split into SPLIT³ boxes, each bounded by the corners together: the field there is no
+// less than any corner's value less how far the box's farthest point is from it, and no
+// more than that much over. Much nearer than the window's farthest point from any one
 // corner, which a single corner would have to prove the whole window by.
 fn corners_prove_far(
     values: array<f32, 8>,
@@ -54,13 +77,15 @@ fn corners_prove_far(
         let i = vec3<u32>(box % SPLIT, (box / SPLIT) % SPLIT, box / (SPLIT * SPLIT));
         let box_low = vec3<f32>(low) + size * vec3<f32>(i);
         let box_high = box_low + size;
-        var proved = false;
+        var least = -3.4e38;
+        var most = 3.4e38;
         for (var corner = 0u; corner < 8u; corner++) {
             let point = vec3<f32>(at[corner]);
             let farthest = length(max(abs(box_low - point), abs(box_high - point)));
-            proved = proved || !may_reach(values[corner], band, farthest);
+            least = max(least, values[corner] - farthest);
+            most = min(most, values[corner] + farthest);
         }
-        if (!proved) {
+        if (!misses(least, most, band)) {
             return false;
         }
     }
@@ -78,15 +103,26 @@ struct Counter {
     count: atomic<u32>,
     flags: atomic<u32>,
     first: u32,
-    pad: u32,
+    // How deep a bin of `read_shifts` is, in model units, as float bits.
+    read_width: atomic<u32>,
     // How far inside and outside its input's surface the step that wrote the field read
     // where it mattered, in model units, as float bits, which order as unsigned integers
-    // for values of zero and more: see `report_reads` in `script.wesl`.
+    // for values of zero and more: see `report_run_reads` in `script.wesl`.
     read_inside: atomic<u32>,
     read_outside: atomic<u32>,
-    pad_2: u32,
-    pad_3: u32,
+    // How near the nearest of those reads lay, as INFINITY's bits less its own, so that the
+    // nearest is the greatest and 0 stands for none.
+    nearest_inside: atomic<u32>,
+    nearest_outside: atomic<u32>,
+    // Where a rough look at the step read its input, by how deep its result was: see
+    // `report_shift` in `script.wesl`.
+    read_shifts: array<atomic<u32>, READ_MAP_WORDS>,
 }
+
+// Bins of depth, half inside the surface and half outside, and the words two for each,
+// twice over, take. Same as distill_gpu's `BINS` and `READ_MAP_WORDS`.
+const READ_BINS: u32 = 32u;
+const READ_MAP_WORDS: u32 = 128u;
 
 // The cells of a field a step's surface leaked into, marked 1 to be given bricks, and how
 // many it leaked into in the latest round. Cleared as each step starts. Same as

@@ -246,18 +246,20 @@ flowchart LR
   voxelized mesh's bricks, within the budget and the GPU.
 - **Bands**: a step reads its input wherever it likes; where the input has no brick, the
   value is its cell's corners interpolated, which can be off by a few voxels. So each
-  field holds bricks as far from its surface as the step after it reads past the band of
-  its own output, inward and outward; a script that never reads `d`, as naga's validator
-  tells, asks nothing. How far each step reads is measured, never declared: the rough
-  look notes the furthest reads where nudging what was read, by as much as interpolating
-  it can be off, moves the result, and runs check reads outside the input's bricks the
-  same way, leaving the furthest in the output's counter. The entity's `StepReads` keeps both for its steps as they are, and only raises them for
-  the same steps, so runs settle; until a look is in, new steps read as far as those
-  before. `queue_runs` works the bands out from the result back, running again when a run
-  found a step reading further, and `size_mesh_bands` sets the voxelized mesh's
-  `MeshBand` from them before it is voxelized, voxelizing it again when its first step
-  reads further, or more than two cells less far. So a step reads exact values in one
-  run, or once a run has found it reading further, the next.
+  field holds bricks about its surface and at the depths the step after it reads, up to
+  four ranges with none between; a script that never reads `d`, as naga's validator tells,
+  asks nothing. Which depths a step reads is measured, never declared, by whether nudging
+  what was read, by as much as interpolating it can be off, moves the result: the rough
+  look leaves a `ReadMap` in the output's counter, the depths read for each depth of the
+  result, and runs check reads outside the input's bricks the same way, leaving the depths
+  not held. The entity's `StepReads` keeps both for its steps as they are, and only adds
+  to them for the same steps, so runs settle; until a look is in, new steps read as deep
+  as those before. `queue_runs` works the bands out from the result back, each step's map
+  giving the depths it reads for those its output holds, running again when a run found a
+  step reading others, and `size_mesh_bands` sets the voxelized mesh's `MeshBand` from
+  them before it is voxelized, voxelizing it again when its first step reads depths it
+  does not hold, or it holds some more than two cells from any read. So a step reads exact
+  values in one run, or once a run has found it reading others, the next.
 - **Flags**: each field's counter holds its bricks and `FieldFlags`: overflowed, leaked
   past its bricks after its rounds, and whether it is whole (every brick it needs), which
   the steps after inherit. The run's `BrickTally` copies each step's count and flags as it

@@ -24,7 +24,7 @@ use bevy::{
 };
 use distill_core::{Bvh, SdfGrid};
 use distill_gpu::{
-    BrickTally, CornerExtent, ExtentCheck, ExtentProbe, Reads, SparseSdf, StepCounts,
+    BrickTally, CornerExtent, ExtentCheck, ExtentProbe, ReadMap, SparseSdf, StepCounts,
 };
 
 use super::run::StepScript;
@@ -94,8 +94,12 @@ pub(super) struct Job {
     /// Where the result reaches, once back, while how far each step reads is not.
     extent: Option<CornerExtent>,
     /// What the first look found, once the closer one is under way.
-    first: Option<(CornerExtent, Result<Vec<Reads>, String>)>,
+    first: Option<(CornerExtent, Result<LookReads, String>)>,
 }
+
+/// At which depths each step that runs reads its input, in order: none for one that left
+/// no reading.
+pub(super) type LookReads = Vec<Option<ReadMap>>;
 
 /// A rough look partly recorded: its slabs' first item is the mesh, the rest its steps.
 struct Recording {
@@ -109,11 +113,11 @@ struct Recording {
 }
 
 /// How a rough look ended: for the steps it was asked for, where the result reaches, or
-/// why it could not be found, and with it how far past its output's band each step that
-/// runs reads, in order, or why that could not be read back.
+/// why it could not be found, and with it at which depths each step that runs reads its
+/// input, or why that could not be read back.
 pub(super) struct Looked {
     pub(super) steps: u64,
-    pub(super) found: Result<(CornerExtent, Result<Vec<Reads>, String>), String>,
+    pub(super) found: Result<(CornerExtent, Result<LookReads, String>), String>,
 }
 
 impl RenderJob for Look {
@@ -168,7 +172,7 @@ impl RenderJob for Look {
             }
             let reads = counts
                 .poll(wgpu_device)?
-                .map(|counts| counts.iter().map(|count| count.reads).collect())
+                .map(|counts| counts.into_iter().map(|count| count.reads).collect())
                 .map_err(|error| error.to_string());
             let extent = job.extent.take().expect("read above");
             job.sent = None;

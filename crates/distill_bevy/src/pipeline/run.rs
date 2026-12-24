@@ -16,9 +16,9 @@
 //! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
 //! run again with room for them, once their counts come back, and a mesh whose steps need
 //! more than the brick budget is voxelized coarser. Each field holds its values in bricks
-//! as far from its surface as the step after it is measured to read, as its entity's
-//! `StepReads` keep it, the voxelized mesh too, through its [`MeshBand`]; so a step reads
-//! exact values in one run, or, should it read further than measured, the next. After
+//! about its surface and at the depths the step after it is measured to read, as its
+//! entity's `StepReads` keep them, the voxelized mesh too, through its [`MeshBand`]; so a
+//! step reads exact values in one run, or, should it read others than measured, the next. After
 //! each run, a check of the result's faces says whether the result reaches the grid's
 //! edge.
 
@@ -40,11 +40,11 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Band, BrickTally, FaceCheck, FaceProbe, Reads, Script, ScriptError, SparseSdf, SteepnessCheck,
+    Band, BrickTally, Depths, FaceCheck, FaceProbe, Script, ScriptError, SparseSdf, SteepnessCheck,
     SteepnessProbe, StepCount, StepCounts,
 };
 
-use super::reads::StepReads;
+use super::reads::{StepRead, StepReads};
 use super::{Pipeline, SdfPipeline};
 use crate::{
     Coarsened, GridRoom, MAX_MARCH_STEEPNESS, MeshBand, ScriptSource, ScriptSystems, Scripts,
@@ -1000,7 +1000,7 @@ fn queue_runs(
         debug!(
             ?bands,
             ?reads,
-            "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
+            "Running entity {entity:?}'s steps, each output held at the depths the step after it reads."
         );
         status.requested = Some(keys);
         outputs.requested_bands = bands.clone();
@@ -1026,38 +1026,33 @@ fn queue_runs(
     }
 }
 
-/// How much further from its surface than the band every field holds each step's output
-/// holds its values in bricks, by step, and the voxelized mesh, in model units, given how
-/// far each step that runs reads past its output's band, in the order they run. From the
-/// result back: the result holds only the surface's band, and each field as far as the
-/// step after it reads, which is where its output's band is and as far again as it reads
-/// past that. A step that does not read its input asks nothing of it.
-fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
+/// The depths each step's output holds its values in bricks about, besides its surface, by
+/// step, and the voxelized mesh, in model units, given at which depths each step that runs
+/// reads its input, in the order they run. From the result back: the result holds only the
+/// surface's band, and each field the depths the step after it reads for its own. A step
+/// that does not read its input asks nothing of it.
+fn bands(steps: &[(StepKey, StepPlan)], reads: &[StepRead]) -> (Vec<MeshBand>, MeshBand) {
     let mut bands = vec![MeshBand::default(); steps.len()];
-    let mut read = MeshBand::default();
-    let mut past = reads.iter().rev();
+    let mut held = Depths::NONE;
+    let mut reads = reads.iter().rev();
     for ((_, plan), band) in steps.iter().zip(&mut bands).rev() {
         let StepPlan::Run { script, .. } = plan else {
             continue;
         };
-        *band = read;
-        let reads = past.next().copied().unwrap_or_default();
-        read = if script.reads_input() {
-            let either = read.inside.max(read.outside);
-            MeshBand {
-                inside: either + reads.inside.max(0.0),
-                outside: either + reads.outside.max(0.0),
-            }
+        *band = MeshBand(held);
+        let read = reads.next();
+        held = if script.reads_input() {
+            read.unwrap_or(&StepRead::default()).read_for(held)
         } else {
-            MeshBand::default()
+            Depths::NONE
         };
     }
-    (bands, read)
+    (bands, MeshBand(held))
 }
 
-/// How far each step of `wanted` that runs reads past its output's band, as `reads` knows
-/// it for these steps; nothing for an entity without them.
-fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<Reads> {
+/// At which depths each step of `wanted` that runs reads its input, as `reads` knows it for
+/// these steps; nothing for an entity without them.
+fn reads_of(reads: Option<Mut<StepReads>>, wanted: &Wanted) -> Vec<StepRead> {
     reads.map_or_else(Vec::new, |mut reads| {
         reads.set_steps(wanted.fingerprint(), wanted.running());
         reads.reads()
@@ -1081,24 +1076,22 @@ fn read_whole_inputs(counts: &[StepCount]) -> usize {
 const BAND_SLACK: f32 = 2.0 * distill_core::BRICK as f32;
 
 /// The band a voxelized mesh on `grid` holding `held` should hold for its first step to
-/// read `wanted`, if it should change: when it holds less, or more than [`BAND_SLACK`]
-/// more. Rounded up to whole cells, which bricks are given by.
+/// read `wanted`, if it should change: when it does not hold some of it, or holds depths
+/// more than [`BAND_SLACK`] from any of it. Rounded out to whole cells, which bricks are
+/// given by.
 fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<MeshBand> {
-    let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
+    let (held_on, wanted_on) = (held.on(grid).depths(), wanted.on(grid).depths());
     // Within a hundredth of a voxel, as a band rounded to cells comes back from voxels.
-    let side = |held: f32, wanted: f32| {
-        let (held, wanted) = (voxels(held), voxels(wanted));
-        held < wanted - 0.01 || held > wanted + BAND_SLACK
-    };
-    if !side(held.inside, wanted.inside) && !side(held.outside, wanted.outside) {
+    if held_on.cover(&wanted_on, 0.01) && wanted_on.cover(&held_on, BAND_SLACK) {
         return None;
     }
-    let cell = distill_core::BRICK as f32;
-    let cells = |units: f32| (voxels(units) / cell - 0.01).ceil().max(0.0) * cell * grid.voxel_size;
-    let band = MeshBand {
-        inside: cells(wanted.inside),
-        outside: cells(wanted.outside),
-    };
+    let cell = distill_core::BRICK as f32 * grid.voxel_size;
+    let band = MeshBand(wanted.0.map(|low, high| {
+        [
+            (low / cell + 0.001).floor() * cell,
+            (high / cell - 0.001).ceil() * cell,
+        ]
+    }));
     (band != held).then_some(band)
 }
 
@@ -1145,9 +1138,9 @@ fn size_mesh_bands(
             continue;
         };
         debug!(
-            "Voxelizing entity {entity:?}'s mesh again to hold {} in and {} out past its \
-             surface's band, as its first step reads.",
-            band.inside, band.outside
+            "Voxelizing entity {entity:?}'s mesh again to hold depths {:?}, as its first \
+             step reads.",
+            band.0
         );
         if let Some(mut status) = status {
             settle(&mut status, false);
@@ -1355,12 +1348,12 @@ fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: Query<Count
             if let (Some(reads), Some(keys)) = (step_reads.as_mut(), &status.requested) {
                 let steps = fingerprint(keys);
                 let trusted = counted.iter().zip(counts).take(read_whole_inputs(counts));
-                for (running, (&(step, band), count)) in trusted.enumerate() {
-                    if reads.take_run(steps, running, count.reads, band, &voxelized.grid) {
+                for (running, (&(step, _), count)) in trusted.enumerate() {
+                    if reads.take_run(steps, running, count.unheld, &voxelized.grid) {
                         debug!(
                             "Step {step} of entity {entity:?} read {:?} past its input; \
                              running it again with its input holding that.",
-                            count.reads
+                            count.unheld
                         );
                     }
                 }
@@ -1583,17 +1576,23 @@ mod tests {
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
     const SHAPE: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.0; }";
 
-    fn reads(inside: f32, outside: f32) -> Reads {
-        Reads { inside, outside }
+    fn at(low: f32, high: f32) -> Depths {
+        Depths::range(low, high)
     }
 
-    fn band(inside: f32, outside: f32) -> MeshBand {
-        MeshBand { inside, outside }
+    /// A step that reads its input at `depths` as well as its surface's.
+    fn reading(depths: Depths) -> StepRead {
+        let mut reads = StepReads::default();
+        reads.set_steps(1, 1);
+        // On a grid so fine that the voxels about them are nothing.
+        let fine = SdfGrid {
+            voxel_size: 1e-6,
+            ..grid()
+        };
+        assert!(reads.take_run(1, 0, depths, &fine));
+        reads.reads().remove(0)
     }
 
-    /// Each field holds as far as the step after it reads, adding up back to the mesh; a
-    /// step that makes a shape of its own asks nothing of the field before it, and a step
-    /// switched off passes on what the step after asks.
     /// Readings count up to and including the first step that ran out of bricks, whose
     /// own input was whole, and not from the steps after, whose inputs were not.
     #[test]
@@ -1605,59 +1604,85 @@ mod tests {
         let whole = count(0);
         let overflowed = count(FieldFlags::OVERFLOWED | FieldFlags::NOT_WHOLE);
         let after = count(FieldFlags::NOT_WHOLE);
-        assert_eq!(read_whole_inputs(&[whole, whole]), 2);
-        assert_eq!(read_whole_inputs(&[whole, overflowed, after, after]), 2);
-        assert_eq!(read_whole_inputs(&[overflowed, after]), 1);
+        assert_eq!(read_whole_inputs(&[whole.clone(), whole.clone()]), 2);
+        assert_eq!(
+            read_whole_inputs(&[
+                whole.clone(),
+                overflowed.clone(),
+                after.clone(),
+                after.clone()
+            ]),
+            2
+        );
+        assert_eq!(read_whole_inputs(&[overflowed.clone(), after.clone()]), 1);
         assert_eq!(read_whole_inputs(&[]), 0);
     }
 
+    /// Each field holds the depths the step after it reads, back to the mesh; a step that
+    /// makes a shape of its own asks nothing of the field before it, and a step switched off
+    /// passes on what the step after asks.
     #[test]
-    fn each_field_holds_as_far_as_the_step_after_reads() {
+    fn each_field_holds_the_depths_the_step_after_reads() {
+        let near = |held: MeshBand, wanted: Depths| {
+            assert!(
+                held.0.cover(&wanted, 1e-4) && wanted.cover(&held.0, 1e-4),
+                "{held:?}, not {wanted:?}"
+            );
+        };
+        let surface = at(0.0, 0.0);
         let none = MeshBand::default();
+        let deep = reading(at(-1.0, -1.0));
         let (fields, mesh) = bands(
             &[run(SHAPE, &[]), run(SHELL, &[])],
-            &[Reads::default(), reads(1.0, 0.0)],
+            &[StepRead::default(), deep.clone()],
         );
-        assert_eq!(fields, [band(1.0, 0.0), none]);
-        assert_eq!(mesh, none);
+        near(fields[0], surface.and(at(-1.0, -1.0)));
+        assert_eq!((fields[1], mesh), (none, none));
 
+        // Both what the first step reads and what the last does through it, and nothing
+        // between.
         let off = (StepKey::Pass, StepPlan::Pass(None));
         let (fields, mesh) = bands(
             &[run(OFFSET, &[]), off, run(SHELL, &[])],
-            &[reads(0.0, 0.5), reads(1.0, 0.0)],
+            &[reading(at(3.0, 3.0)), deep],
         );
-        assert_eq!(fields, [band(1.0, 0.0), none, none]);
-        assert_eq!(mesh, band(1.0, 1.5));
+        near(fields[0], surface.and(at(-1.0, -1.0)));
+        assert_eq!(fields[1..], [none, none]);
+        near(mesh, surface.and(at(-1.0, -1.0)).and(at(3.0, 3.0)));
 
-        // On a grid, past the surface's band.
-        let (_, mesh) = bands(&[run(SHELL, &[])], &[reads(2.0, 0.0)]);
-        assert_eq!(
-            mesh.on(&grid()),
-            Band {
-                inside: 23.0,
-                outside: 3.0
-            }
-        );
+        // On a grid of 0.1 a voxel, 3 voxels about each.
+        let on = mesh.on(&grid()).depths();
+        assert!(on.cover(&at(27.0, 33.0), 0.01) && on.cover(&at(-3.0, 3.0), 0.01));
+        assert!(!on.cover(&at(20.0, 20.0), 0.01), "{on:?}");
     }
 
-    /// The mesh is voxelized again for a band it does not hold, rounded up to whole cells,
-    /// and for one more than two cells shallower than it holds, not for one a little less.
+    /// The mesh is voxelized again for depths it does not hold, rounded out to whole cells,
+    /// and when it holds some more than two cells from any wanted, not a little less.
     #[test]
     fn the_meshs_band_grows_at_once_and_shrinks_with_slack() {
         let grid = grid();
         let none = MeshBand::default();
+        let near = |a: MeshBand, b: Depths| a.0.cover(&b, 1e-4) && b.cover(&a.0, 1e-4);
         assert_eq!(wanted_mesh_band(none, &grid, none), None);
         // A voxel in, at 0.1 a voxel: a cell.
-        let grown = wanted_mesh_band(none, &grid, band(0.1, 0.0)).unwrap();
-        assert!((grown.inside - 0.8).abs() < 1e-5, "{grown:?}");
-        assert_eq!(grown.outside, 0.0);
-        assert_eq!(wanted_mesh_band(grown, &grid, band(0.1, 0.0)), None);
-        assert_eq!(wanted_mesh_band(grown, &grid, band(0.8, 0.0)), None);
+        let grown = wanted_mesh_band(none, &grid, MeshBand(at(-0.1, 0.0))).unwrap();
+        assert!(near(grown, at(-0.8, 0.0)), "{grown:?}");
+        assert_eq!(
+            wanted_mesh_band(grown, &grid, MeshBand(at(-0.8, 0.0))),
+            None
+        );
         // Two cells shallower is within the slack.
         assert_eq!(wanted_mesh_band(grown, &grid, none), None);
-        let deeper = wanted_mesh_band(grown, &grid, band(2.0, 0.0)).unwrap();
-        assert!((deeper.inside - 2.4).abs() < 1e-5, "{deeper:?}");
+        let deeper = wanted_mesh_band(grown, &grid, MeshBand(at(-2.0, 0.0))).unwrap();
+        assert!(near(deeper, at(-2.4, 0.0)), "{deeper:?}");
         assert_eq!(wanted_mesh_band(deeper, &grid, none), Some(none));
+
+        // Depths alone, short of which it holds nothing.
+        let held = wanted_mesh_band(none, &grid, MeshBand(at(4.1, 4.2))).unwrap();
+        assert!(near(held, at(4.0, 4.8)), "{held:?}");
+        assert_eq!(wanted_mesh_band(held, &grid, MeshBand(at(4.6, 4.7))), None);
+        assert!(wanted_mesh_band(held, &grid, MeshBand(at(3.5, 4.2))).is_some());
+        assert!(wanted_mesh_band(held, &grid, MeshBand(at(6.5, 6.6))).is_some());
     }
 
     /// The resolution follows the bricks a run needs: coarser past the limit, back to the

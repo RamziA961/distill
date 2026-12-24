@@ -6,7 +6,7 @@
 // each cell the surface may come within the band of; `sample_bricks` samples every voxel
 // of the bricks, but for those a field of the mesh voxelized before holds already, which
 // `copy_bricks` copies. Mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` either
-// side; here the band can be deeper, as far as a pipeline's first step reads.
+// side; here the band also holds the depths a pipeline's first step reads.
 //
 // Each pass binds only what it uses, as a stage may have at most 8 storage buffers.
 
