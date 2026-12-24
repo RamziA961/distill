@@ -107,14 +107,17 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   winding number can change away from the mesh. Meshes it cannot use are logged and
   skipped.
 - **Grid**: `SdfGrid::fit` puts a box of cubic voxels around the mesh, as many as a cube
-  of the `VoxelResolution` resource's resolution (512 by default) and at most 2,048 along
-  any axis, leaving the room the steps need and 4 voxels more on every side. A mesh whose
+  of the `VoxelResolution` resource's resolution (512 by default), leaving 4 voxels on
+  every side. `SdfGrid::grown` adds the room the steps need in whole cells, so room changes
+  neither the voxels' size nor where they lie, until the grid has eight times the voxels or
+  2,048 along an axis: then they are coarser. A mesh whose
   bricks (see below) would pass the `BrickBudget` resource, 256 MiB by default, or what
   the GPU's 3D textures hold, is voxelized again at a resolution scaled to fit, as bricks
   go with the square of it, and keeps a `Coarsened` component saying so. A grid is never
   finer than the GPU's largest storage binding holds its coarse grid at
-  (`SparseSdf::fits`). While a mesh is voxelized again, its entity keeps only the field
-  its preview draws of the old grid's.
+  (`SparseSdf::fits`). While a mesh is voxelized again, its entity keeps only two of the
+  old grid's fields: the one its preview draws, and the mesh's own, as `HeldBricks`, if the
+  new grid's voxels lie where its do.
 - **Room**: the grid leaves room around the mesh for a result that grows or moves it.
   Before the mesh is first voxelized, and whenever the steps change, a rough look finds
   where the result goes (`pipeline/rough.rs`): the mesh voxelized at cells' corners alone
@@ -127,8 +130,8 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   can depend on the grid itself and so would grow and shrink it for ever. A result
   unbounded past a side, such as a ground plane, gets no room there and is reported as
   cut. Room comes in whole steps and shrinks only once well past what is needed, so
-  dragging a value rarely voxelizes again. A new room voxelizes the mesh again and reruns
-  every step.
+  dragging a value rarely voxelizes again. A new room voxelizes the mesh again, sampling
+  only the bricks it did not hold, and reruns every step.
 - **Voxelizing**: `distill_gpu`'s voxelizer samples each point's distance to the closest
   triangle, through the BVH, signed by the generalized winding number, which is right on
   open and self-overlapping meshes. It samples sparsely, in the render world, into buffers
@@ -138,7 +141,7 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   or has the mesh voxelized coarser if they pass the budget. The result is a `SparseSdf`,
   which `sparse.wesl` reads as `SparseField` does on the CPU, and which the pipeline's
   steps read: the exact distance within 3 voxels of the surface, a cell's corners
-  interpolated elsewhere. Corners and bricks are sampled in slabs spread over
+  interpolated elsewhere. Bricks the mesh's last field held are copied from it. Corners and bricks are sampled in slabs spread over
   frames; see `slabs.rs` below.
 - **Field textures**: every brick pool holds a half float per voxel, in voxels rather than
   model units: half the memory of 32-bit floats, rounded to nearest by at most 1/2048 of a value, so
@@ -267,9 +270,9 @@ flowchart LR
 - **Resolution follows the bricks**: the latest run's bricks, its mesh's and its steps',
   decide the mesh's resolution, estimating that a band deeper than the surface's grows
   nearly as the cube of the resolution. Past the budget it is voxelized coarser, keeping a
-  `Coarsened`; once they would fit at the resolution set, it is voxelized there again.
-  That happens once for the same steps, so a mesh that does not fit after all is not
-  voxelized back and forth.
+  `Coarsened`; once they would fit at the finest its room allows, it is voxelized there again.
+  That happens once for the same steps, until others run, so a mesh that does not fit
+  after all is not voxelized back and forth.
 - **Steepness**: each run measures how steep every kept field it wrote is, reading its
   sparse field with `distill_gpu`'s `SteepnessCheck`, read back without waiting into
   `SdfData`; the preview shortens its steps by it. Only voxels beside a change of sign

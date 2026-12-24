@@ -21,7 +21,7 @@ This guide is the judgement around them.
    - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
      slot or detail you plan against it.
    - the grid's `room` on each side of the bounds: as far as the result goes past them.
-     More room means larger voxels.
+     A lot of room, about the mesh's own size on every side, means larger voxels.
    - `coarsened`, if the grid has it: the mesh is voxelized at fewer voxels than set, as
      the exact values its steps need would not fit in memory, so details are coarser.
 2. **Look at the source.** `render` with `subject: source` from the views you need (front,

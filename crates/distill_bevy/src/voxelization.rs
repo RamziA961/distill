@@ -27,9 +27,10 @@ impl Plugin for VoxelizationPlugin {
     }
 }
 
-/// How many voxels every mesh's grid has: as many as a cube this many voxels a side, spent
-/// on the box around the mesh and the room its steps need. Changing it affects meshes
-/// voxelized afterwards.
+/// How fine every mesh's voxels are: as many as a cube this many voxels a side are spent on
+/// the box around the mesh. The room its steps need adds more of the same size, up to eight
+/// times as many in all, past which they are coarser. Changing it affects meshes voxelized
+/// afterwards.
 ///
 /// One budget for every mesh until it is chosen per mesh, from its size and finest features.
 /// Fields keep fine voxels only near the surface, so what a resolution costs is its bricks,

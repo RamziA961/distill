@@ -95,3 +95,4 @@ what changed and where, in a sentence or two; test-only changes and small fixes 
 | 2026-12-23 | The window is drawn ten times a second while nothing changes (`src/pace.rs`), rather than at every refresh. |
 | 2026-12-24 | GPU memory is given back after a resize: the app takes it in small blocks (`src/gpu.rs`), each step is recorded in one compute pass, as wgpu keeps every pass's command buffers, and the old grid's preview is let go of once replaced. |
 | 2026-12-24 | A second, closer look follows the rough one, over the box where it found a surface, so a part thinner than its cells no longer has the mesh voxelized three times. |
+| 2026-12-24 | Room no longer costs detail: it adds whole cells around a grid whose voxels are sized by the mesh alone (`SdfGrid::grown`). A mesh voxelized again for other room or a deeper band copies the bricks it held and samples only the rest. |

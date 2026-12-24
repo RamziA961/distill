@@ -4,7 +4,8 @@
 //
 // `sample_coarse` samples the field at every cell's corners; `choose` gives a brick to
 // each cell the surface may come within the band of; `sample_bricks` samples every voxel
-// of the bricks. Mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` either
+// of the bricks, but for those a field of the mesh voxelized before holds already, which
+// `copy_bricks` copies. Mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` either
 // side; here the band can be deeper, as far as a pipeline's first step reads.
 //
 // Each pass binds only what it uses, as a stage may have at most 8 storage buffers.
@@ -66,8 +67,23 @@ var<storage, read_write> brick_cells: array<u32>;
 @group(2) @binding(2)
 var<storage, read_write> brick_count: atomic<u32>;
 
+// The slots of the bricks to sample, from the front, and of those a field held before,
+// from the back.
+@group(2) @binding(3)
+var<storage, read_write> order: array<u32>;
+
+// How many slots `order` holds from each end.
+struct Sorted {
+    fresh: atomic<u32>,
+    held: atomic<u32>,
+}
+
+@group(2) @binding(4)
+var<storage, read_write> sorted: Sorted;
+
 // The part of the work a dispatch does, so that heavy work can be spread over frames: the
-// layers of coarse points `sample_coarse` samples, or the bricks `sample_bricks` samples.
+// layers of coarse points `sample_coarse` samples, or which of its end of `order`
+// `sample_bricks` or `copy_bricks` goes over.
 struct Part {
     first: u32,
     end: u32,
@@ -79,6 +95,27 @@ var<uniform> part: Part;
 // The pool: SIDE³ texels a brick.
 @group(3) @binding(1)
 var pool: texture_storage_3d<r16float, write>;
+
+// A field of the same mesh voxelized before, on a grid with the same voxels where both
+// reach, whose bricks need not be sampled again.
+struct Held {
+    // What to add to a cell to have the same cell of the held field.
+    offset: vec3<i32>,
+    // Whether there is such a field: 0 or 1.
+    exists: u32,
+    resolution: vec3<u32>,
+    pad: u32,
+}
+
+@group(3) @binding(2)
+var<uniform> held: Held;
+
+// The held field's table and pool.
+@group(3) @binding(3)
+var<storage, read> held_table: array<u32>;
+
+@group(3) @binding(4)
+var held_pool: texture_3d<f32>;
 
 // Same as distill_core's sparse REACH.
 const REACH: u32 = 1u;
@@ -298,8 +335,52 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
         let slot = atomicAdd(&brick_count, 1u);
         table[index] = slot;
         brick_cells[slot] = index;
+        if (held_slot(cell) == EMPTY) {
+            order[atomicAdd(&sorted.fresh, 1u)] = slot;
+        } else {
+            order[arrayLength(&order) - 1u - atomicAdd(&sorted.held, 1u)] = slot;
+        }
     } else {
         table[index] = EMPTY;
+    }
+}
+
+// The slot of the brick the held field has for `cell` with the values it would be sampled
+// to here, or EMPTY. A brick past a grid's far faces holds the last voxel's value there, so
+// one that is on either grid must lie as far from the face on both.
+fn held_slot(cell: vec3<u32>) -> u32 {
+    let there = vec3<i32>(cell) + held.offset;
+    let n = cells_of(held.resolution);
+    if (held.exists == 0u || any(there < vec3<i32>(0)) || any(there >= vec3<i32>(n))) {
+        return EMPTY;
+    }
+    // Voxels from the brick's far layer to the last, or less than none past it.
+    let left = vec3<i32>(grid.resolution) - 1 - vec3<i32>(cell * BRICK + BRICK);
+    let left_there = vec3<i32>(held.resolution) - 1 - (there * i32(BRICK) + i32(BRICK));
+    if (any(min(left, vec3<i32>(0)) != min(left_there, vec3<i32>(0)))) {
+        return EMPTY;
+    }
+    return held_table[cell_index_of(vec3<u32>(there), n)];
+}
+
+// Copies bricks the held field has, one workgroup a brick, as `sample_bricks` goes over
+// those it does not.
+@compute @workgroup_size(9, 9, 1)
+fn copy_bricks(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+) {
+    let index = part.first + group.x + group.y * 65535u;
+    if (index >= part.end) {
+        return;
+    }
+    let slot = order[arrayLength(&order) - 1u - index];
+    let origin = atlas_origin(slot, textureDimensions(pool).xy / SIDE);
+    let from_slot = held_slot(cell_at(brick_cells[slot], cells()));
+    let from_origin = atlas_origin(from_slot, textureDimensions(held_pool).xy / SIDE);
+    for (var z = 0u; z < SIDE; z++) {
+        let texel = vec3<u32>(local.xy, z);
+        textureStore(pool, origin + texel, textureLoad(held_pool, from_origin + texel, 0));
     }
 }
 
@@ -321,10 +402,11 @@ fn sample_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
-    let slot = part.first + group.x + group.y * 65535u;
-    if (slot >= part.end) {
+    let index = part.first + group.x + group.y * 65535u;
+    if (index >= part.end) {
         return;
     }
+    let slot = order[index];
     let cell = cell_at(brick_cells[slot], cells());
     let last = grid.resolution - 1u;
     let origin = atlas_origin(slot, textureDimensions(pool).xy / SIDE);
