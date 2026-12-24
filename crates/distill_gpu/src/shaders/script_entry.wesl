@@ -1,6 +1,7 @@
 // The entry points appended to every script, which run its `sdf`: at every corner of the
 // grid's cells, then at every voxel of the bricks `step.wesl` gives out, or at every corner
-// for a rough look.
+// for a rough look. Each first loads the script's values, which `distill_load_values`,
+// written for the script, does.
 //
 // At a voxel of a brick within the output's band, where the script read values outside its
 // input's bricks, it runs again with each nudged on its own by as much as interpolating it
@@ -10,6 +11,7 @@
 
 @compute @workgroup_size(4, 4, 4)
 fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
+    distill_load_values();
     if (!distill::script::is_corner(corner)) {
         return;
     }
@@ -54,6 +56,7 @@ fn distill_script_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_id) local: vec3<u32>,
 ) {
+    distill_load_values();
     let slot = distill::script::brick_slot(group);
     if (!distill::script::is_brick(slot)) {
         return;
@@ -74,6 +77,7 @@ fn distill_script_bricks(
 
 @compute @workgroup_size(4, 4, 4)
 fn distill_script_look(@builtin(global_invocation_id) corner: vec3<u32>) {
+    distill_load_values();
     if (!distill::script::is_corner(corner)) {
         return;
     }

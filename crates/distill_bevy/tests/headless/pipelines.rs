@@ -10,8 +10,9 @@ use bevy::{
 };
 use distill_bevy::{
     BRICK_BYTES, BrickBudget, Coarsened, FieldAt, Pipeline, PipelineStatus, PipelineStep,
-    ScriptSource, SdfData, SdfPipeline, SparseFields, VoxelResolution,
+    ScriptSource, SdfData, SdfPipeline, SparseFields, StepError, VoxelResolution,
 };
+use distill_gpu::ScriptError;
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
@@ -102,6 +103,46 @@ fn steps_after_one_that_cannot_run_still_run() {
     let status = status(app.world(), piped);
     assert!(status.step_error(0).is_some());
     assert!(status.step_error(1).is_none());
+}
+
+/// A step the GPU refuses, here for an array of no elements, passes its input
+/// through and says why, and runs once its value is one the GPU takes.
+#[test]
+fn a_step_the_gpu_refuses_passes_its_input_through() {
+    let mut app = headless_app();
+    let sized = add_script(
+        &mut app,
+        "override size: u32;
+         var<workgroup> scratch: array<f32, size>;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.1 + 0.0 * scratch[0]; }",
+    );
+    let offset = add_script(&mut app, OFFSET);
+    let step = |size: f64| PipelineStep::new(sized.clone()).with_values([("size", size)]);
+    let pipeline = add_pipeline(
+        &mut app,
+        vec![
+            step(0.0),
+            PipelineStep::new(offset).with_values([("amount", 0.15)]),
+        ],
+    );
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let settle = |app: &mut App| {
+        update_until(app, "the pipeline to settle", |world| {
+            is_settled(world, piped)
+        });
+    };
+    settle(&mut app);
+    let refused = status(app.world(), piped).step_error(0);
+    assert!(
+        matches!(refused, Some(StepError::Script(ScriptError::Pipeline(_)))),
+        "{refused:?}"
+    );
+    assert_offset(app.world(), piped, 0.15);
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[0] = step(4.0));
+    settle(&mut app);
+    assert!(status(app.world(), piped).step_error(0).is_none());
+    assert_offset(app.world(), piped, 0.25);
 }
 
 #[test]

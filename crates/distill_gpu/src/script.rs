@@ -10,16 +10,19 @@
 //! returning the new field at `p` (a voxel centre, in model units) given the input field
 //! `d` there. It may import `distill::script` for `sample_sdf` and the grid, and
 //! `distill::sdf` and `distill::noise` for primitives, combinators and noise. Its parameters
-//! are WGSL `override` declarations, set by name when the step is built.
+//! are WGSL `override` declarations, set by name for each step: see `parameters`.
 
-use naga::{Expression, Literal, Module, ScalarKind, TypeInner};
+use naga::{Expression, Module, ScalarKind, TypeInner};
 
-use crate::shaders::{self, ShaderError};
+use crate::{
+    parameters::{self, Parameter, ParameterType, ScriptValues},
+    shaders::{self, ShaderError},
+};
 
 /// The function every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
-/// Appended to every script to run its `sdf`. Appended rather than prepended so errors in the
+/// Appended to every script, after what loads its values, to run its `sdf`. Appended rather than prepended so errors in the
 /// script keep its own line numbers.
 const HOST_ENTRY: &str = include_str!("shaders/script_entry.wesl");
 
@@ -53,41 +56,6 @@ pub enum ScriptError {
     Pipeline(String),
 }
 
-/// The type of a script parameter, which decides the values it takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ParameterType {
-    F32,
-    I32,
-    U32,
-    Bool,
-}
-
-impl ParameterType {
-    /// Whether `value` can be given for a parameter of this type: integers must be whole and
-    /// in range, booleans 0 or 1, and floats finite in f32.
-    pub fn accepts(self, value: f64) -> bool {
-        match self {
-            Self::F32 => (value as f32).is_finite(),
-            Self::I32 => {
-                value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value)
-            }
-            Self::U32 => value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value),
-            Self::Bool => value == 0.0 || value == 1.0,
-        }
-    }
-}
-
-impl std::fmt::Display for ParameterType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::F32 => "f32",
-            Self::I32 => "i32",
-            Self::U32 => "u32",
-            Self::Bool => "bool",
-        })
-    }
-}
-
 impl ScriptError {
     /// Where in the script the error is, for compile errors in the script's own code.
     pub fn location(&self) -> Option<crate::SourceLocation> {
@@ -98,23 +66,15 @@ impl ScriptError {
     }
 }
 
-/// A script parameter: an `override` declaration in the script.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Parameter {
-    pub name: String,
-    pub ty: ParameterType,
-    /// The value it takes when none is given, if it has one written as a plain number.
-    pub default: Option<f64>,
-    /// Whether it has no default, so a value must be given.
-    pub required: bool,
-}
-
 /// A script that compiled and validated, ready to build steps from.
 #[derive(Clone, Debug)]
 pub struct Script {
     /// With the entry points that run it.
     pub(crate) module: Module,
     parameters: Vec<Parameter>,
+    /// Which of the parameters are read from a uniform as it runs, in the order it holds
+    /// them. The rest are built into its pipelines.
+    loaded: Vec<Parameter>,
     /// Whether its `sdf` reads its input: `d`, or the input field through `sample_sdf`.
     reads_input: bool,
 }
@@ -134,11 +94,20 @@ impl Script {
         check_entry(&alone)?;
         let reads_input = reads_input(&alone);
 
+        // The library modules declare none, so every override is the script's own.
+        let parameters = parameters::declared(&alone)?;
+        let constants = parameters::needed_to_build(&alone);
+        let loaded: Vec<_> = parameters
+            .iter()
+            .filter(|parameter| !constants.contains(parameter.name.as_str()))
+            .cloned()
+            .collect();
+        let source = parameters::loading(source, &loaded);
         let module = shaders::compile_source(&format!("{source}\n{HOST_ENTRY}"))?;
-        let parameters = parameters(&module)?;
         Ok(Self {
             module,
             parameters,
+            loaded,
             reads_input,
         })
     }
@@ -153,29 +122,11 @@ impl Script {
         &self.parameters
     }
 
-    /// Checks that `values` name only this script's parameters, suit their types and cover
-    /// those without a default.
-    pub fn check_values(&self, values: &[(&str, f64)]) -> Result<(), ScriptError> {
-        for &(name, value) in values {
-            let Some(parameter) = self.parameters.iter().find(|p| p.name == name) else {
-                return Err(ScriptError::UnknownParameter(name.to_string()));
-            };
-            if !parameter.ty.accepts(value) {
-                return Err(ScriptError::InvalidValue {
-                    name: name.to_string(),
-                    ty: parameter.ty,
-                    value,
-                });
-            }
-        }
-        match self
-            .parameters
-            .iter()
-            .find(|p| p.required && !values.iter().any(|(name, _)| *name == p.name))
-        {
-            Some(missing) => Err(ScriptError::MissingParameter(missing.name.clone())),
-            None => Ok(()),
-        }
+    /// `given` as the script takes them, with the defaults of those left out. They must name
+    /// only this script's parameters, suit their types and cover those without a default.
+    pub fn values(&self, given: &[(&str, f64)]) -> Result<ScriptValues, ScriptError> {
+        parameters::check(&self.parameters, given)?;
+        Ok(ScriptValues::new(&self.loaded, given))
     }
 }
 
@@ -251,7 +202,7 @@ fn check_entry(module: &Module) -> Result<(), ScriptError> {
 }
 
 /// How `ty` is written in WGSL, for messages.
-fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> String {
+pub(crate) fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> String {
     let scalar = |s: naga::Scalar| match (s.kind, s.width) {
         (ScalarKind::Bool, _) => "bool".to_string(),
         (ScalarKind::Float, width) => format!("f{}", width * 8),
@@ -273,62 +224,6 @@ fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> String {
             .clone()
             .unwrap_or_else(|| "another type".to_string()),
     }
-}
-
-/// The script's `override` declarations. The library modules declare none, so every
-/// override in the compiled module is the script's own.
-fn parameters(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
-    module
-        .overrides
-        .iter()
-        .filter_map(|(_, o)| Some((o.name.clone()?, o)))
-        .map(|(name, o)| {
-            if o.id.is_some() {
-                return Err(ScriptError::ParameterId(name));
-            }
-            let ty = match module.types[o.ty].inner {
-                TypeInner::Scalar(s) => match (s.kind, s.width) {
-                    (ScalarKind::Float, 4) => Some(ParameterType::F32),
-                    (ScalarKind::Sint, 4) => Some(ParameterType::I32),
-                    (ScalarKind::Uint, 4) => Some(ParameterType::U32),
-                    (ScalarKind::Bool, _) => Some(ParameterType::Bool),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let Some(ty) = ty else {
-                return Err(ScriptError::UnsupportedParameter {
-                    name,
-                    ty: wgsl_type_name(module, o.ty),
-                });
-            };
-            let default = o
-                .init
-                .and_then(|init| match module.global_expressions[init] {
-                    Expression::Literal(literal) => literal_value(literal),
-                    _ => None,
-                });
-            Ok(Parameter {
-                name,
-                ty,
-                default,
-                required: o.init.is_none(),
-            })
-        })
-        .collect()
-}
-
-fn literal_value(literal: Literal) -> Option<f64> {
-    Some(match literal {
-        Literal::F64(v) => v,
-        Literal::F32(v) => v.into(),
-        Literal::U32(v) => v.into(),
-        Literal::I32(v) => v.into(),
-        Literal::Bool(v) => f64::from(u8::from(v)),
-        Literal::AbstractFloat(v) => v,
-        Literal::AbstractInt(v) => v as f64,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -381,120 +276,6 @@ mod tests {
              }",
         )
         .unwrap_or_else(|e| panic!("{e}"));
-    }
-
-    #[test]
-    fn parameters_are_listed_with_their_defaults() {
-        let script = compile(
-            "override amount: f32 = 0.25;
-             override count: u32;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * f32(count); }",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            script.parameters(),
-            [
-                Parameter {
-                    name: "amount".into(),
-                    ty: ParameterType::F32,
-                    default: Some(0.25),
-                    required: false
-                },
-                Parameter {
-                    name: "count".into(),
-                    ty: ParameterType::U32,
-                    default: None,
-                    required: true
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn values_must_name_parameters_and_cover_required_ones() {
-        let script = compile(
-            "override amount: f32 = 0.25;
-             override count: u32;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * f32(count); }",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert!(script.check_values(&[("count", 2.0)]).is_ok());
-        assert!(matches!(
-            script.check_values(&[("amount", 1.0)]),
-            Err(ScriptError::MissingParameter(name)) if name == "count"
-        ));
-        assert!(matches!(
-            script.check_values(&[("count", 2.0), ("amout", 1.0)]),
-            Err(ScriptError::UnknownParameter(name)) if name == "amout"
-        ));
-        for value in [-1.0, 2.5, f64::NAN, 5e9] {
-            assert!(
-                matches!(
-                    script.check_values(&[("count", value)]),
-                    Err(ScriptError::InvalidValue { .. })
-                ),
-                "count = {value}"
-            );
-        }
-        for value in [f64::INFINITY, 1e39] {
-            assert!(
-                script
-                    .check_values(&[("count", 1.0), ("amount", value)])
-                    .is_err(),
-                "amount = {value}"
-            );
-        }
-    }
-
-    #[test]
-    fn values_must_suit_the_type() {
-        use ParameterType::*;
-        assert!(F32.accepts(-0.5) && !F32.accepts(f64::NAN) && !F32.accepts(1e39));
-        assert!(I32.accepts(-3.0) && !I32.accepts(0.5) && !I32.accepts(3e9));
-        assert!(U32.accepts(3e9) && !U32.accepts(-1.0) && !U32.accepts(5e9));
-        assert!(Bool.accepts(0.0) && Bool.accepts(1.0) && !Bool.accepts(2.0));
-    }
-
-    #[test]
-    fn parameters_have_their_types() {
-        let script = compile(
-            "override a: f32 = 1.0;
-             override b: i32 = -2;
-             override c: u32 = 3u;
-             override e: bool = true;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 {
-                 return select(d, d * a + f32(b) + f32(c), e);
-             }",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        let types: Vec<_> = script
-            .parameters()
-            .iter()
-            .map(|p| (p.ty, p.default))
-            .collect();
-        use ParameterType::*;
-        assert_eq!(
-            types,
-            [
-                (F32, Some(1.0)),
-                (I32, Some(-2.0)),
-                (U32, Some(3.0)),
-                (Bool, Some(1.0))
-            ]
-        );
-    }
-
-    #[test]
-    fn a_parameter_with_an_id_is_refused() {
-        let error = compile(
-            "@id(3) override amount: f32 = 1.0;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * amount; }",
-        )
-        .unwrap_err();
-        assert!(
-            matches!(&error, ScriptError::ParameterId(name) if name == "amount"),
-            "{error}"
-        );
     }
 
     #[test]

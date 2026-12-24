@@ -4,8 +4,8 @@
 
 use distill_core::{Aabb, BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    Band, BrickTally, LookStep, Reads, Script, ScriptStep, SparseSdf, StepRunner, Voxelizer,
-    interpolation_error,
+    Band, BrickTally, LookStep, Reads, Script, ScriptStep, ScriptValues, SparseSdf, StepRunner,
+    Voxelizer, interpolation_error,
 };
 use glam::{Quat, Vec3};
 
@@ -29,7 +29,7 @@ fn step<T>(
         &wgpu::Device,
         &StepRunner,
         &Script,
-        &[(&str, f64)],
+        ScriptValues,
     ) -> Result<T, distill_gpu::ScriptError>,
     device: &wgpu::Device,
     runner: &StepRunner,
@@ -37,6 +37,7 @@ fn step<T>(
     values: &[(&str, f64)],
 ) -> T {
     let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
     build(device, runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
 }
 
