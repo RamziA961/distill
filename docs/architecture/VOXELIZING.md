@@ -34,9 +34,9 @@ A field is held sparsely, in buffers that exist only on the GPU:
   surface.
 
 Within the bricks, 3 voxels about the surface and more where a step
-[reads further](PIPELINES.md#exact-values-where-steps-read), values are exact. Elsewhere they
-are a cell's corners interpolated, with the right sign but only roughly the right distance.
-So what a resolution costs goes with its square, not its cube.
+[reads further](PIPELINES.md#exact-values-where-steps-read), values are exact. Elsewhere
+they are a cell's corners interpolated, with the right sign but only roughly the right
+distance. So what a resolution costs goes with its square, not its cube.
 
 Bricks hold half floats, in voxels rather than model units: half the memory of 32-bit
 floats, finest near the surface, and in range whatever the mesh's units. Shaders and reading
@@ -80,8 +80,8 @@ Rules it keeps:
 ## Staying within memory
 
 A field may take what the `BrickBudget` resource allows (256 MiB by default) and the GPU can
-hold. When a mesh's bricks, or its steps', would pass that, the mesh is voxelized coarser, and
-its entity keeps a `Coarsened` saying so, which the status reports. Once they would fit
+hold. When a mesh's bricks, or its steps', would pass that, the mesh is voxelized coarser,
+and its entity keeps a `Coarsened` saying so, which the status reports. Once they would fit
 finer, it is voxelized finer again, once for the same steps, so a mesh that does not fit
 after all is not voxelized back and forth.
 

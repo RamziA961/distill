@@ -14,26 +14,26 @@ model. Each area has a page of its own, with why it is built as it is and where 
 | [App](architecture/APP.md) | The open object, commands, the editor, exports, the command line, the control server and the MCP server. |
 
 These pages say what the code does today and why, not how each part works inside: that is in
-each module's opening `//!` comment. Update them in the change that alters what they say, and
-add a row to [CHANGELOG.md](CHANGELOG.md). [GLOSSARY.md](GLOSSARY.md) says what the terms
-mean.
+each module's opening `//!` comment. Update them in the change that alters what they say,
+and add a row to [CHANGELOG.md](CHANGELOG.md). [GLOSSARY.md](GLOSSARY.md) says what the
+terms mean.
 
 ## Rules
 
-What the code keeps true. Each is a reason something is done the way it is; change one
-only on purpose, and say so in the change log.
+What the code keeps true. Each is a reason something is done the way it is; change one only
+on purpose, and say so in the change log.
 
 - **Every change to the object goes through `command::run`**, as a `Command`, whoever sends
   it. So the editor, the keys, the control server and the MCP server can all do the same
   things, and a new capability is one new command.
-- **Clients hold no logic.** The editor only asks for paths and about unsaved changes
-  before sending a command; the MCP server only turns tools into control-server calls. A
-  gap found through a client is filled in the app.
+- **Clients hold no logic.** The editor only asks for paths and about unsaved changes before
+  sending a command; the MCP server only turns tools into control-server calls. A gap found
+  through a client is filled in the app.
 - **Facts are served, never copied.** What the app can be asked and answers are
   `distill_protocol`'s types, which the app and its clients both compile; the library's
   reference is made from its source. Nothing restates them by hand.
-- **The SDF stays on the GPU.** It is voxelized, run through the steps and drawn there,
-  and is read back to the CPU only to export or measure.
+- **The SDF stays on the GPU.** It is voxelized, run through the steps and drawn there, and
+  is read back to the CPU only to export or measure.
 - **A change reruns every step from the voxelized mesh**, which is voxelized again only when
   its grid, or how much of the field it holds, has to change. Only the result is kept, and
   the previewed step's output; the rest are computed again when read.
@@ -41,8 +41,8 @@ only on purpose, and say so in the change log.
   model to fit.
 - **Steps are counted from 0** in every command, method and answer (their default names,
   "step 1" and on, are for people).
-- **Scripts share library functions, not copies.** What steps have in common is a
-  documented function in the library that each imports.
+- **Scripts share library functions, not copies.** What steps have in common is a documented
+  function in the library that each imports.
 - **`distill_protocol` and `distill_mcp` use no Bevy**, and the MCP server reaches the app
   only over HTTP, so a Bevy upgrade touches only `distill` and `distill_bevy`.
 - **`distill_core` uses no GPU**, so it is tested on the CPU in CI.
@@ -64,8 +64,8 @@ flowchart LR
 ```
 
 A person works in the app's editor; an agent works through an MCP client, whose MCP server
-calls the app's control server. Both change the same open object: a mesh, turned into an
-SDF on the GPU, and the pipeline of steps run over it.
+calls the app's control server. Both change the same open object: a mesh, turned into an SDF
+on the GPU, and the pipeline of steps run over it.
 
 ## Crates
 

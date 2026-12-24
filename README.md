@@ -10,8 +10,8 @@ slices; the slicer for resin printers is still to come.
 
 ## Requirements
 
-- [mise](https://mise.jdx.dev) for the pinned Rust toolchain and dev tasks. Without mise, use
-  the Rust version named in `mise.toml` with rustup.
+- [mise](https://mise.jdx.dev) for the pinned Rust toolchain and dev tasks. Without mise,
+  use the Rust version named in `mise.toml` with rustup.
 - [Git LFS](https://git-lfs.com), which stores the example meshes and objects. Install it,
   run `git lfs install` once, and clone as usual; in a clone made without it, run
   `git lfs pull`.
@@ -34,11 +34,11 @@ mise run run -- assets/objects/cow.distill.ron    # build and open the example o
 
 The example is a cow with two steps, grow and ripple, drawn beside the mesh it was made
 from. Select a step in the Pipeline window to edit its script, which reruns a moment after
-you stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list
-of controls.
+you stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list of
+controls.
 
-A step's script is a function that returns the new distance to the surface at a point,
-given the distance the steps before left there:
+A step's script is a function that returns the new distance to the surface at a point, given
+the distance the steps before left there:
 
 ```wgsl
 override amount: f32 = 0.05;

@@ -9,8 +9,8 @@ something specific here, and change it when its meaning does.
   scripts included. The app has one open at a time.
 - **Source**: the mesh an object starts from, before any step.
 - **Pipeline**: a model's steps, in order.
-- **Step**: one script with its own values, run over the whole field; it reads what the
-  step before left and writes the next. Steps are counted from 0.
+- **Step**: one script with its own values, run over the whole field; it reads what the step
+  before left and writes the next. Steps are counted from 0.
 - **Script**: a WESL file defining `fn sdf(p, d) -> f32`, run at each point `p` with the
   distance `d` the steps before left there. Its parameters are `override` declarations.
 - **Value**: a step's setting for one of its script's parameters.
@@ -24,25 +24,25 @@ something specific here, and change it when its meaning does.
 
 - **SDF**, or **field**: the signed distance field: at each point, the distance to the
   nearest surface, negative inside the solid; the `d` a script receives. It is sampled on
-  the grid and held on the GPU; `distill_core`'s `Field` is one read back to
-  the CPU, for measuring.
-- **Grid**: the box of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the
-  mesh and the room its steps need. Everything outside it is unknown.
+  the grid and held on the GPU; `distill_core`'s `Field` is one read back to the CPU, for
+  measuring.
+- **Grid**: the box of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the mesh
+  and the room its steps need. Everything outside it is unknown.
 - **Voxel**: one cube of the grid, holding the field's value at its centre. Detail finer
   than about two voxels is lost.
-- **Resolution**: the side of a cube with as many voxels as the grid has before its room, 512
-  by default. They are spent on the box around the mesh, so a long or flat mesh gets smaller voxels
-  than a round one of the same length.
+- **Resolution**: the side of a cube with as many voxels as the grid has before its room,
+  512 by default. They are spent on the box around the mesh, so a long or flat mesh gets
+  smaller voxels than a round one of the same length.
 - **Model units**: the mesh's own units, in which the grid, scripts, measurements and
   exports all work. The view scales the model to fit, which changes none of them.
 - **Cell**: a cube of 8³ voxels. A field holds its value at every cell's corners.
 - **Brick**: the voxels of one cell, held finely because the surface is near. What a field
   holds in bricks is exact; elsewhere it is a cell's corners interpolated.
 - **Band**: how far from its surface a field holds its values in bricks, exact, inside and
-  outside: a few voxels about the surface, and as far again as the step after it reads.
-  Past it, a field holds only its cells' corners.
-- **Brick budget**: the most memory a field's bricks may take, 256 MiB by default. A mesh that
-  would pass it, or whose steps would, is voxelized coarser: it is **coarsened**.
+  outside: a few voxels about the surface, and as far again as the step after it reads. Past
+  it, a field holds only its cells' corners.
+- **Brick budget**: the most memory a field's bricks may take, 256 MiB by default. A mesh
+  that would pass it, or whose steps would, is voxelized coarser: it is **coarsened**.
 - **Whole**, **leaked**: a field is whole when it has every brick it needs, and has leaked
   when its surface comes near cells it gave none.
 - **Steepness**: how much faster a field changes than a distance does, per voxel width.
@@ -52,8 +52,8 @@ something specific here, and change it when its meaning does.
 ## Running the steps
 
 - **Run**: every step computed once, in order, from the voxelized mesh.
-- **Settled**: the pipeline is what was last asked for: every enabled step's script
-  compiled as it stands and the last run done. Look and measure once it is.
+- **Settled**: the pipeline is what was last asked for: every enabled step's script compiled
+  as it stands and the last run done. Look and measure once it is.
 - **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
   may take, the steps run there at corners, and where the result reaches read back from
   them, to fit the grid before voxelizing the mesh and measure how far each step reads.

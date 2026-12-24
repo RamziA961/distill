@@ -1,7 +1,7 @@
 # Driving distill from outside
 
-A script or a coding agent can drive the running app, doing what a person does in its
-window and seeing what they see. To work on an object without the app running, use the
+A script or a coding agent can drive the running app, doing what a person does in its window
+and seeing what they see. To work on an object without the app running, use the
 [command line](CLI.md).
 
 - [Control server](#control-server): JSON-RPC over HTTP, for scripts.
@@ -13,9 +13,9 @@ window and seeing what they see. To work on an object without the app running, u
 mise run run-remote -- assets/objects/cow.distill.ron
 ```
 
-Built with the `remote` feature, the app answers Bevy's remote protocol, JSON-RPC over
-HTTP, on localhost:15702. Anything on the machine can then change the app, so it is never
-on by default.
+Built with the `remote` feature, the app answers Bevy's remote protocol, JSON-RPC over HTTP,
+on localhost:15702. Anything on the machine can then change the app, so it is never on by
+default.
 
 `scripts/brp` calls a method and prints its result. It needs `curl` and `jq`:
 
@@ -53,9 +53,9 @@ too.
 ## MCP server
 
 `crates/distill_mcp` is an MCP server over stdio that gives an MCP client, such as Claude
-Code, tools that call the control server: one for each command, and one for each way to
-look at the model, measure it or set how it is shown. It needs the app running with the
-`remote` feature.
+Code, tools that call the control server: one for each command, and one for each way to look
+at the model, measure it or set how it is shown. It needs the app running with the `remote`
+feature.
 
 `.mcp.json` registers it for Claude Code in this folder. Other clients run this from it:
 

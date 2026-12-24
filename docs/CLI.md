@@ -10,8 +10,8 @@ distill measure FILE …         # measure the result
 ```
 
 `distill --help` lists the commands, and `distill <command> --help` a command's options.
-From a checkout, `mise run run-release` runs an optimized build and passes its arguments
-on: `mise run run-release export assets/objects/cow.distill.ron out`.
+From a checkout, `mise run run-release` runs an optimized build and passes its arguments on:
+`mise run run-release export assets/objects/cow.distill.ron out`.
 
 ## Opening the window
 
@@ -70,15 +70,14 @@ out/cow.stl
 out
 ```
 
-The files are written beside `DIR` and moved into it once all of them are, so an export
-that fails partway leaves nothing in `DIR`. Files already there with the same names are
-replaced.
+The files are written beside `DIR` and moved into it once all of them are, so an export that
+fails partway leaves nothing in `DIR`. Files already there with the same names are replaced.
 
 ## `distill measure FILE`
 
 Measures the result, as the control server's `distill/measure` and the MCP `measure` tool
-do, and prints the answer as one line of JSON. All sizes are in model units, the mesh's
-own. Each flag asks one thing; all but `--volume` and `--step` can be given again, and are
+do, and prints the answer as one line of JSON. All sizes are in model units, the mesh's own.
+Each flag asks one thing; all but `--volume` and `--step` can be given again, and are
 answered in the order given.
 
 | Option | Answers |
@@ -89,8 +88,8 @@ answered in the order given.
 | `--extent REGION` | The box around the solid within the region. |
 | `--step N` | Measures the model as step `N`, counted from 0, leaves it, rather than the pipeline's result. |
 
-A region is `all`, or a range on any of the axes, separated by commas, with either end
-left open:
+A region is `all`, or a range on any of the axes, separated by commas, with either end left
+open:
 
 | Region | Is |
 | --- | --- |

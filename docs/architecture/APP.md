@@ -26,9 +26,9 @@ flowchart LR
 
 ## The open object
 
-The app works on one object at a time, held in the `OpenObject` resource: the model's entity,
-its pipeline and the source mesh. Opening or importing spawns a new model in place of the
-old, scaled on screen so its longest side is 2 units; its own units do not change.
+The app works on one object at a time, held in the `OpenObject` resource: the model's
+entity, its pipeline and the source mesh. Opening or importing spawns a new model in place
+of the old, scaled on screen so its longest side is 2 units; its own units do not change.
 
 An object file is RON text holding a format version, the pipeline's steps with their whole
 scripts, and the source OBJ, so it opens anywhere. Strings are written unescaped, so scripts
@@ -38,8 +38,8 @@ and the mesh read line by line.
 
 Everything done to the object is a `Command`, as data: open, import, save, export, and each
 edit to its pipeline. `command::run` is the one place each is carried out, answering with an
-`Outcome` or a `CommandError`. A command has all it needs, so it never opens a dialog or asks
-a question.
+`Outcome` or a `CommandError`. A command has all it needs, so it never opens a dialog or
+asks a question.
 
 History comes from comparing the steps after each command, and at the end of each frame for
 edits made otherwise, such as in the script editor. So every way of changing them is
@@ -48,12 +48,12 @@ script are one change.
 
 ## The editor
 
-The pipeline window, the script panel and the toolbar are drawn with `bevy_egui`, used by the
-app only. Their buttons and the keys send commands as messages. The dialogs and the
+The pipeline window, the script panel and the toolbar are drawn with `bevy_egui`, used by
+the app only. Their buttons and the keys send commands as messages. The dialogs and the
 unsaved-changes question come before a command is sent.
 
-One table, the keymap, lists the app's actions and their keys. Keys and buttons both send its
-`Action`s, so nothing works only by keyboard.
+One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
+its `Action`s, so nothing works only by keyboard.
 
 ## Exports and measuring
 
@@ -77,9 +77,10 @@ The `remote` feature adds Bevy's remote protocol on localhost:15702, with `disti
 beside Bevy's own. They read and answer with `distill_protocol`'s types.
 [DRIVING.md](../DRIVING.md) lists them.
 
-The status says where a field is not exact: each step that leaked past its bricks, and a grid
-coarsened to fit the brick budget. `distill/render` draws from a camera of its own, onto
-render layers that hold only its subject, so the editor and the view are not in the picture.
+The status says where a field is not exact: each step that leaked past its bricks, and a
+grid coarsened to fit the brick budget. `distill/render` draws from a camera of its own,
+onto render layers that hold only its subject, so the editor and the view are not in the
+picture.
 
 ## MCP server
 
@@ -88,8 +89,8 @@ server, with its schema from `distill_protocol`, so tools cannot drift from what
 reads. It polls the status to answer a command once the pipeline has settled, and to hold
 exports, renders and measuring until then.
 
-Its resources are the script library, read from the app, and the modelling guides, built into
-the server so a client gets them with the app running or not.
+Its resources are the script library, read from the app, and the modelling guides, built
+into the server so a client gets them with the app running or not.
 
 ## Code
 

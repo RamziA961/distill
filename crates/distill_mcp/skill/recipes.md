@@ -1,9 +1,9 @@
 # Recipes
 
-Each recipe is a pipeline: steps in order, each with its job, the library functions it
-uses, and the parameters worth exposing. Sizes are given relative to the model, since every
-model differs; derive real values from `status`. Read the library module for how to call
-each function.
+Each recipe is a pipeline: steps in order, each with its job, the library functions it uses,
+and the parameters worth exposing. Sizes are given relative to the model, since every model
+differs; derive real values from `status`. Read the library module for how to call each
+function.
 
 ## Contents
 
@@ -25,9 +25,10 @@ A piggy bank from the bunny; anything that must stand, be hollow, and have a way
 2. **hollow** - `shell(d, thickness)`. Thickness from what the user asked, else a few
    percent of the smallest dimension, and never under about four voxels. Running after the
    base cut gives the base a floor.
-3. **slot** (or **opening**) - `op_difference(d, box(rotate(p - centre, axis, angle),
-   half_size))` through the top wall. Find the top of the back with a top-down render and a
-   section; make the box taller than the wall is thick so it cuts right through.
+3. **slot** (or **opening**) -
+   `op_difference(d, box(rotate(p - centre, axis, angle), half_size))` through the top wall.
+   Find the top of the back with a top-down render and a section; make the box taller than
+   the wall is thick so it cuts right through.
 4. Any second opening (a plug hole underneath to get the contents out) is another
    `op_difference` step, a `cylinder` through the floor.
 
@@ -60,36 +61,34 @@ into an empty field: a step returning just the shape replaces the model entirely
 ## Symmetric model
 
 **mirror** - `sample_sdf(mirror(p, normal, offset))` copies the side in front of the plane
-onto the side behind. The bounds' middle is only right for a model that sits square in
-them: measure the extent of the part that should be symmetric (a slab through the head,
-say) and mirror across its middle. Check which side is the good one with a render: the
-normal points into the side that is kept.
+onto the side behind. The bounds' middle is only right for a model that sits square in them:
+measure the extent of the part that should be symmetric (a slab through the head, say) and
+mirror across its middle. Check which side is the good one with a render: the normal points
+into the side that is kept.
 
 ## Twisted or bent sculpture
 
 **twist** - `sample_sdf(twist(p - axis_point, rate) + axis_point)` twists about a vertical
 axis through `axis_point`, usually the middle of the bounds. Each height turns by `rate`
-times its height above `axis_point`, so the top turns `rate * height` against the bottom:
-a quarter turn over the model's height is `rate = 1.57 / height`. Parts far from the
-axis, like ears, swing a long way; render before going further. Twisting breaks true
-distances, so hollow or offset before it, not after. Bending is the same with `bend`.
+times its height above `axis_point`, so the top turns `rate * height` against the bottom: a
+quarter turn over the model's height is `rate = 1.57 / height`. Parts far from the axis,
+like ears, swing a long way; render before going further. Twisting breaks true distances, so
+hollow or offset before it, not after. Bending is the same with `bend`.
 
 ## Pattern of holes or studs
 
 **holes** - `op_difference(d, cylinder(repeat(p - first, spacing, count), r, half_height))`,
-with `half_height` past the wall so each hole goes through.
-`repeat` copies the shape every `spacing` along each axis, `count` copies either side of
-`first`; 0 on an axis means no copies along it. Keep each copy within its spacing. Studs
-are the same with `op_union`.
+with `half_height` past the wall so each hole goes through. `repeat` copies the shape every
+`spacing` along each axis, `count` copies either side of `first`; 0 on an axis means no
+copies along it. Keep each copy within its spacing. Studs are the same with `op_union`.
 
 ## Hanging loop or handle
 
 **loop** - `op_union(d, torus(rotate(p - where, axis, angle), radii))` with the torus
-overlapping the model so they join; or `op_smooth_union` to fillet the joint. Find
-`where` with `measure`: a few rays straight down over the top give its height, and the
-torus sits a little below it so they overlap. A handle is a `capsule` from one point to
-another, both inside the surface: check them with `measure`'s points, which are negative
-inside.
+overlapping the model so they join; or `op_smooth_union` to fillet the joint. Find `where`
+with `measure`: a few rays straight down over the top give its height, and the torus sits a
+little below it so they overlap. A handle is a `capsule` from one point to another, both
+inside the surface: check them with `measure`'s points, which are negative inside.
 
 ## Rough or organic surface
 

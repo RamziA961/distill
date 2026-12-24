@@ -24,12 +24,12 @@ flowchart LR
 
 ## Scripts
 
-Scripts are Bevy assets, `.distill.wesl` files loaded as text, as Bevy's shader loader claims
-plain `.wesl`. They compile whenever they load or change. The last version that compiled
-keeps running past a broken edit, whose error is kept in the `Scripts` resource.
+Scripts are Bevy assets, `.distill.wesl` files loaded as text, as Bevy's shader loader
+claims plain `.wesl`. They compile whenever they load or change. The last version that
+compiled keeps running past a broken edit, whose error is kept in the `Scripts` resource.
 
-What a script returns is kept a number the grid can hold: NaN gives way to its input, and any
-value stays within the grid's diagonal.
+What a script returns is kept a number the grid can hold: NaN gives way to its input, and
+any value stays within the grid's diagonal.
 
 Scripts import the shared WESL modules of package `distill`: `script`, `sdf`, `space` and
 `noise`. The reference a script author reads is made from their source, from each item
@@ -37,9 +37,9 @@ documented with `///`, so `///` marks what a script may use.
 
 ## Pipelines
 
-A `Pipeline` is an asset: steps in order, each a script with its own values, reading what the
-step before wrote. The open object's steps hold their scripts in memory. Pipelines can also
-be `.pipeline.ron` files, with examples in `assets/pipelines`.
+A `Pipeline` is an asset: steps in order, each a script with its own values, reading what
+the step before wrote. The open object's steps hold their scripts in memory. Pipelines can
+also be `.pipeline.ron` files, with examples in `assets/pipelines`.
 
 A step switched off passes its input through. One the GPU refuses does too, and its error is
 on the entity's `PipelineStatus`.
@@ -57,14 +57,14 @@ previewed step or the voxelized mesh.
   pipeline holds the voxelized mesh, the result and the previewed output.
 - **What is shown is never half done.** A run is spread over frames, so it writes only
   fields nothing shows, which replace the shown ones once it is done.
-- **Runs go one at a time.** A change made during one runs after it, so a value dragged shows
-  as it goes.
+- **Runs go one at a time.** A change made during one runs after it, so a value dragged
+  shows as it goes.
 - **GPU pipelines are built once.** Building one takes from milliseconds to seconds, so a
   step's `StepProgram` keeps them while its script and values stay the same, and runs, rough
   looks and reading back share it. A change builds only the steps it changed.
 
-The main world names each field by a `FieldHandle`, and the render world, which holds them in
-`SparseFields`, forgets a field once every handle to it is dropped.
+The main world names each field by a `FieldHandle`, and the render world, which holds them
+in `SparseFields`, forgets a field once every handle to it is dropped.
 
 ## A step's bricks
 
@@ -73,8 +73,8 @@ its own output's surface. So its bricks follow the surface it makes, not every s
 it. Two things keep detail the corners cannot see:
 
 - a brick of the input that holds such detail, such as noise, is kept;
-- a check of the bricks' faces gives bricks to cells the surface leaked into, a few rounds at
-  most.
+- a check of the bricks' faces gives bricks to cells the surface leaked into, a few rounds
+  at most.
 
 A run guesses how many bricks its steps need. One that runs out is run again with room for
 more, within the [brick budget](VOXELIZING.md#staying-within-memory).
@@ -95,9 +95,9 @@ the same steps it only grows, so runs settle.
 - **Whether each field is whole**, with every brick it needs, and whether it leaked past
   them. One that leaked is drawn and read voxel by voxel, and the status names its step. One
   that is not whole is never read back, so exports and measuring report it instead.
-- **How steep each field it kept is.** Scripts can make a field change faster than a distance
-  does, and the preview shortens its steps by it. Only voxels at the surface are measured, as
-  interpolated values can overstate it and would slow the whole march.
+- **How steep each field it kept is.** Scripts can make a field change faster than a
+  distance does, and the preview shortens its steps by it. Only voxels at the surface are
+  measured, as interpolated values can overstate it and would slow the whole march.
 - **Whether the pipeline has settled**: every enabled step's script compiled as it stands,
   the last run done, and nothing it found asking for another run, more room or other voxels.
   Exports, measuring, the control server's clients and the command line wait for it.
@@ -105,8 +105,8 @@ the same steps it only grows, so runs settle.
 ## Reading a field back
 
 Exports and measuring copy a field back to the CPU as a `SparseField`; the editor does it
-without waiting for the GPU. Any step's output can be read. One that was not kept is computed
-again first, just as its run did.
+without waiting for the GPU. Any step's output can be read. One that was not kept is
+computed again first, just as its run did.
 
 ## Code
 

@@ -1,8 +1,9 @@
 # Change log
 
-Each change to distill's architecture, newest last, as it was when made. Paths and names here
-may no longer exist; [ARCHITECTURE.md](ARCHITECTURE.md) says what is true now. A row says
-what changed and where, in a sentence or two; test-only changes and small fixes get none.
+Each change to distill's architecture, newest last, as it was when made. Paths and names
+here may no longer exist; [ARCHITECTURE.md](ARCHITECTURE.md) says what is true now. A row
+says what changed and where, in a sentence or two; test-only changes and small fixes get
+none.
 
 | Date | Change |
 | --- | --- |

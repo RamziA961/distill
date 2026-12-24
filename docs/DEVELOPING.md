@@ -11,7 +11,7 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run profile` | Profile an optimized build with developer overlays in samply |
-| `mise run fmt` | Format all code |
+| `mise run fmt` | Format all code and Markdown |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
 | `mise run test` | Run the tests that need no GPU |
 | `mise run test-gpu` | Run the tests that need a GPU |
@@ -21,13 +21,13 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 
 Each crate's tests are beside its code or in its `tests/` folder. Those that need a GPU are
 test targets of their own, `gpu` in `distill_gpu` and `headless` in `distill_bevy` and the
-app. They are built only with the `gpu-tests` feature, and fail without a GPU.
-CI has none, so run `mise run test-gpu` before opening a pull request that touches GPU
-code.
+app. They are built only with the `gpu-tests` feature, and fail without a GPU. CI has none,
+so run `mise run test-gpu` before opening a pull request that touches GPU code.
 
 Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would be (which
-`mise.toml` sets for every command): `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`.
-Add `-- --test-threads=1` to keep each test's logs together.
+`mise.toml` sets for every command):
+`DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. Add `-- --test-threads=1` to keep
+each test's logs together.
 
 The app's `headless` tests run its commands as separate processes, as a script would. Their
 benchmark checks the objects in `assets/benchmark/` against what each modelling task asks
@@ -43,8 +43,8 @@ costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the time
 [samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
 go to the app, such as an object to open. On Linux, samply reads the kernel's performance
 counters, which most distributions keep from users: allow them until the next reboot with
-`sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply;
-attaching to a running one fails.
+`sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply; attaching
+to a running one fails.
 
 ## Cargo features
 
