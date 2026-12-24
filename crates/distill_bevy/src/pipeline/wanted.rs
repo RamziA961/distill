@@ -8,7 +8,7 @@ use std::{
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use super::{Pipeline, PipelineStep, SdfPipeline, StepError};
+use super::{Pipeline, PipelineStep, SdfPipeline, status::StepError};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
@@ -65,6 +65,27 @@ impl Wanted {
     /// A number that changes whenever what the steps compute does.
     pub(super) fn fingerprint(&self) -> u64 {
         fingerprint(self.steps.iter().map(|(key, _)| key))
+    }
+
+    /// Each step's key.
+    pub(super) fn keys(&self) -> Vec<StepKey> {
+        self.steps.iter().map(|(key, _)| key.clone()).collect()
+    }
+
+    /// Whether each step runs.
+    pub(super) fn running(&self) -> Vec<bool> {
+        let runs = |(_, plan): &(StepKey, StepPlan)| plan.program().is_some();
+        self.steps.iter().map(runs).collect()
+    }
+
+    /// This with no step running, each that would refused for `error`.
+    pub(super) fn refused(mut self, error: &StepError) -> Self {
+        for (_, plan) in &mut self.steps {
+            if plan.program().is_some() {
+                *plan = StepPlan::Pass(Some(error.clone()));
+            }
+        }
+        self
     }
 
     /// The program of each step that runs, in order.

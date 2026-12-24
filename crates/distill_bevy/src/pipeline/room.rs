@@ -9,10 +9,10 @@ use distill_core::Aabb;
 use distill_gpu::{CornerExtent, Reads};
 
 use super::{
-    PipelineStatus, SdfPipeline,
+    SdfPipeline,
     reads::StepReads,
     rough::{Look, Looked, RoughLook},
-    run::settle,
+    status::{PipelineStatus, settle},
     wanted::PipelineAssets,
 };
 use crate::{
