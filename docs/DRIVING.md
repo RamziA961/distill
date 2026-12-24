@@ -23,6 +23,7 @@ default.
 scripts/brp distill/status
 scripts/brp distill/command '{"command": "set_value", "step": 0, "name": "amount", "value": 0.1}'
 scripts/brp distill/render '{"subject": "both"}'
+scripts/brp distill/render '{"region": {"min": [null, 0.5, null]}, "yaw": 0, "pitch": 0}'
 scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
 scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "direction": [0, 0, -1]}]}'
 ```
@@ -32,7 +33,7 @@ scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "di
 | `distill/status` | The object, its sizes, its steps and their errors, and whether its pipeline has settled. |
 | `distill/command` | Changes the object: edits its steps, starts, opens, imports, saves, exports. |
 | `distill/measure` | Measures the model: its volume, the box around it, where rays cross its surface, the distance at points. |
-| `distill/render` | Writes a PNG of the result, the source mesh or both, from a camera of its own. |
+| `distill/render` | Writes a PNG of the result, the source mesh or both, or of the part in a region, from a camera of its own. |
 | `distill/screenshot` | Writes a PNG of the whole window. |
 | `distill/view` | Sets how the preview draws the result, and the section through it. |
 | `distill/camera` | Moves the window's camera. |

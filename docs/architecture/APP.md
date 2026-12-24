@@ -82,7 +82,8 @@ beside Bevy's own. They read and answer with `distill_protocol`'s types.
 The status says where a field is not exact: each step that leaked past its bricks, and a
 grid coarsened to fit the brick budget. `distill/render` draws from a camera of its own,
 onto render layers that hold only its subject, so the editor and the view are not in the
-picture.
+picture. It frames the solid there is, or the part of it in a region, by narrowing its lens
+rather than coming closer, as a camera close to a part could stand inside another.
 
 ## MCP server
 

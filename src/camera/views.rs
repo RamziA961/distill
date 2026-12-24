@@ -19,7 +19,7 @@ const FRONT_YAW: f32 = -FRAC_PI_2;
 const SIDE_YAW: f32 = 0.0;
 
 /// How much room to leave around what is framed, as a share of its size.
-const FRAME_MARGIN: f32 = 1.1;
+pub(crate) const FRAME_MARGIN: f32 = 1.1;
 
 /// Turns the camera to the front, side and top views, and frames everything shown.
 pub(super) fn turn_or_frame(
@@ -54,24 +54,23 @@ pub(super) fn turn_or_frame(
 
 /// Where to aim and how far back to stand for the world-space box from `min` to `max` to
 /// fill the view, with a margin.
-pub(crate) fn framing(min: Vec3, max: Vec3, projection: &Projection) -> (Vec3, f32) {
+fn framing(min: Vec3, max: Vec3, projection: &Projection) -> (Vec3, f32) {
     let radius = (max - min).length() / 2.0 * FRAME_MARGIN;
     ((min + max) / 2.0, fit_distance(radius, projection))
 }
 
+/// The eight corners of the box from `min` to `max`.
+pub(crate) fn corners(min: Vec3, max: Vec3) -> impl Iterator<Item = Vec3> {
+    (0..8).map(move |corner| {
+        let far = BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0);
+        Vec3::select(far, max, min)
+    })
+}
+
 /// The world-space box around `aabb`, a box in the space of `transform`.
 pub(crate) fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
-    let center = Vec3::from(aabb.center);
-    let half = Vec3::from(aabb.half_extents);
-    (0..8)
-        .map(|corner| {
-            let sign = Vec3::new(
-                if corner & 1 == 0 { -1.0 } else { 1.0 },
-                if corner & 2 == 0 { -1.0 } else { 1.0 },
-                if corner & 4 == 0 { -1.0 } else { 1.0 },
-            );
-            transform.transform_point(center + sign * half)
-        })
+    corners(aabb.min().into(), aabb.max().into())
+        .map(|corner| transform.transform_point(corner))
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), p| {
             (min.min(p), max.max(p))
         })

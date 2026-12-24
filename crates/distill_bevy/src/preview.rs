@@ -51,7 +51,11 @@ impl Plugin for PreviewPlugin {
                     section_plane::spawn_section_planes,
                 )
                     .chain(),
-                raymarch::update_raymarch_textures,
+                (
+                    raymarch::update_raymarch_textures,
+                    raymarch::update_grid_outlines,
+                )
+                    .chain(),
                 section_plane::update_section_plane_textures,
                 raymarch::reset_thin_walls,
                 raymarch::update_raymarch_settings.run_if(

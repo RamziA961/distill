@@ -109,10 +109,11 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   of the distance from the axis. A jump in `steepness` after a step is the sign.
 - **Look as someone who will see it would.** That nothing failed says only that it compiled.
   Render the front (`yaw` 0 looks at the +z side), a side (1.57, the +x side), the back
-  (3.14) and from above. `render` frames the whole box and cannot come closer, so ask for a
-  larger `width` and `height`, about 2000, to see a face or a fine part. Ask what each part
-  looks like without knowing what it was meant to be, and rework the ones that read as
-  something else, look unfinished from behind, or give the wrong mood.
+  (3.14) and from above. See a face or a fine part with `region`, a box around it, from the
+  side it is on, rather than with a larger image: about 1000 pixels a side is enough for
+  either, and an image costs by its size. Ask what each part looks like without knowing what
+  it was meant to be, and rework the ones that read as something else, look unfinished from
+  behind, or give the wrong mood.
 - **Check that parts touch.** Two parts that only look joined in a render can be apart:
   `measure` a ray through the joint, which should not leave the solid between them. Follow a
   bent part with a ray along each of its straight pieces, as one from end to end leaves the
