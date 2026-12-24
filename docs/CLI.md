@@ -1,42 +1,58 @@
 # Command line
 
-With no command, `distill` opens its window. With a command, it runs an object's pipeline
-without a window and carries the command out, for scripts, batch work and tests.
+A command says what to do. Each opens the window; the two that do a job and answer, `export`
+and `measure`, do without it given `--headless`, for scripts, batch work and tests.
 
 ```sh
-distill [FILE]                 # open the window, on FILE if given
-distill export FILE DIR …      # write the result as a mesh, and slices if asked for
-distill measure FILE …         # measure the result
+distill                        # open the window, on nothing
+distill new                    # start an object with no mesh
+distill open FILE              # open an object or a mesh
+distill export FILE DIR …      # open it and write the result as a mesh, and slices if asked for
+distill measure FILE …         # open it and measure the result
 ```
 
-`distill --help` lists the commands, and `distill <command> --help` a command's options.
-From a checkout, `mise run run-release` runs an optimized build and passes its arguments on:
-`mise run run-release export assets/objects/cow.distill.ron out`.
+`distill --help` lists the commands, `distill <command> --help` a command's options, and
+`distill --version` prints the version. From a checkout, `mise run run-release` runs an
+optimized build and passes its arguments on:
+`mise run run-release export assets/objects/cow.distill.ron out --headless`.
 
-## Opening the window
+A `FILE` is a `.distill.ron` object, or an OBJ mesh to import as an object with no steps.
 
-`distill [FILE]` opens the window, on `FILE` if given: a `.distill.ron` object, or an OBJ
-mesh to import as an object with no steps.
+## `distill new`
 
-## Without a window
-
-Every command takes the object first and works the same way until its own job:
-
-1. It opens `FILE`, a `.distill.ron` object, or an OBJ mesh as an object with no steps.
-2. It waits for the pipeline to run, for up to `--timeout` seconds.
-3. If a step that is on does not compile or did not run, it names the step on stderr and
-   exits with 1, doing nothing more. Steps are counted from 1 there, as in the pipeline
-   window.
-4. It carries out its job and exits with 0.
+Starts an object with no mesh, whose steps add its shapes. Nothing is written until it is
+saved.
 
 | Option | Default | |
 | --- | --- | --- |
-| `--timeout SECONDS` | 300 | How long the pipeline may take before the command gives up. |
+| `--size SIZE` | 2 | The side of its work box, in model units: about the model's size is best. |
 
-The commands need a GPU, as the window does. Only what a command answers goes to stdout;
-errors and the log go to stderr, warnings and errors only unless `RUST_LOG` asks for more.
+## Doing a job
+
+`export` and `measure` work the same way until their own part:
+
+1. They open `FILE`.
+2. They wait for the pipeline to run, for up to `--timeout` seconds.
+3. If a step that is on does not compile or did not run, they name the step on stderr and do
+   nothing more. Steps are counted from 1 there, as in the pipeline window.
+4. They write or measure the result.
+
+| Option | Default | |
+| --- | --- | --- |
+| `--headless` | Off | Opens no window, and exits once done. |
+| `--timeout SECONDS` | 300 | How long the pipeline may take before the job is given up. |
+
+Without `--headless` the window stays open on the object afterwards, to look at the result,
+and the command ends when it is closed. What goes wrong shows in the window too. With no
+display to open one on, the command says so and exits with 1.
+
+Both need a GPU, with a window or without. Only what a job answers goes to stdout; errors
+and the log go to stderr. With `--headless` the log holds warnings and errors only, unless
+`RUST_LOG` asks for more.
 
 ### Exit codes
+
+With `--headless`:
 
 | Code | Meaning |
 | --- | --- |
@@ -64,7 +80,7 @@ layer of the grid if `--slices` asks for them.
 It prints each mesh file written, then the slices' folder if it wrote slices, one a line:
 
 ```sh
-$ distill export assets/objects/cow.distill.ron out --slices occupancy
+$ distill export assets/objects/cow.distill.ron out --slices occupancy --headless
 out/cow.obj
 out/cow.stl
 out
@@ -77,8 +93,8 @@ fails partway leaves nothing in `DIR`. Files already there with the same names a
 
 Measures the result, as the control server's `distill/measure` and the MCP `measure` tool
 do, and prints the answer as one line of JSON. All sizes are in model units, the mesh's own.
-Each flag asks one thing; all but `--volume` and `--step` can be given again, and are
-answered in the order given.
+Each flag asks one thing, and at least one other than `--step` must be given; all but
+`--volume` and `--step` can be given again, and are answered in the order given.
 
 | Option | Answers |
 | --- | --- |
@@ -98,7 +114,7 @@ open:
 | `x=-1..1,z=..0` | Between x = -1 and 1, and below z = 0. |
 
 ```sh
-$ distill measure assets/objects/cow.distill.ron --volume --extent y=0.5.. --ray 0,10,0 0,-1,0
+$ distill measure assets/objects/cow.distill.ron --headless --volume --extent y=0.5.. --ray 0,10,0 0,-1,0
 {"extents":[{"min":[-3.94,0.5,-1.49],"max":[6.04,2.77,1.49],"size":[9.98,2.27,2.99]}],"rays":[[{"point":[0.0,1.75,0.0],"distance":8.25,"entering":true,"normal":[0.01,1.0,0.0]},{"point":[0.0,-1.82,0.0],"distance":11.82,"entering":false,"normal":[0.2,-0.98,0.0]}]],"distances":[],"volume":56.92,"voxel_size":0.02}
 ```
 

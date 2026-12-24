@@ -16,7 +16,8 @@ and [GLOSSARY.md](GLOSSARY.md) the words used here.
 The app works on one object at a time: a mesh and the pipeline run on it, saved together in
 a `.distill.ron` file with the source of every script, so it opens anywhere. Started with no
 file, the app opens empty. With the buttons at the top of the Pipeline window, open an
-object, import an OBJ mesh, such as those in `assets/models`, or start a new object.
+object, import an OBJ mesh, such as those in `assets/models`, or start a new object. The
+[command line](CLI.md) can do each as it starts the app.
 
 A new object has no mesh: its steps add the shapes. This step adds a ball, to nothing or to
 whatever the steps before it made:

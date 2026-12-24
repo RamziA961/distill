@@ -10,7 +10,7 @@ and seeing what they see. To work on an object without the app running, use the
 ## Control server
 
 ```sh
-mise run run-remote -- assets/objects/cow.distill.ron
+mise run run-remote -- open assets/objects/cow.distill.ron
 ```
 
 Built with the `remote` feature, the app answers Bevy's remote protocol, JSON-RPC over HTTP,

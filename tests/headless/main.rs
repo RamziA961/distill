@@ -1,4 +1,4 @@
-//! The app's commands run from the command line without a window, as a script or an agent
+//! The app's commands run from the command line with `--headless`, as a script or an agent
 //! would. Each test needs a GPU, so these are built only with the `gpu-tests` feature
 //! (`mise run test-gpu`).
 
@@ -43,7 +43,11 @@ fn asset(path: &str) -> PathBuf {
 
 /// Runs `distill measure` on `file` with the flags `asked`, and reads its answer.
 fn measure(file: &Path, asked: &[String]) -> distill_protocol::Measurement {
-    let args = [OsStr::new("measure"), file.as_os_str()];
+    let args = [
+        OsStr::new("measure"),
+        OsStr::new("--headless"),
+        file.as_os_str(),
+    ];
     let output = distill(args.into_iter().chain(asked.iter().map(OsStr::new)));
     let stderr = String::from_utf8_lossy(&output.stderr);
     // Its logs, shown with the test's output: on failure, or with `--nocapture`.

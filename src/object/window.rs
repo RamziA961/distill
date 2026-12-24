@@ -14,26 +14,35 @@ use distill_bevy::{Pipeline, ScriptSource};
 use super::{
     FileCommand, OpenObject,
     file::OBJECT_EXTENSION,
-    files::{Models, failure, is_object_file, save},
+    files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::command::{CommandError, CommandFailed, run_sent};
 
 /// What the window adds: the object or mesh to open first, the file dialogs, questions
 /// about unsaved changes, the window's title and closing it.
 pub struct ObjectWindowPlugin {
-    /// The object or mesh to open first, from the command line.
-    pub open: Option<PathBuf>,
+    /// What to open first, from the command line.
+    pub first: Option<First>,
 }
 
-/// The object or mesh to open first.
+/// What the window opens on.
+#[derive(Clone, Debug)]
+pub enum First {
+    /// An object with no mesh, in a work box `size` model units a side.
+    Blank { size: f32 },
+    /// The object or mesh in a file.
+    File(PathBuf),
+}
+
+/// What to open first.
 #[derive(Resource)]
-struct OpenFirst(Option<PathBuf>);
+struct OpenFirst(Option<First>);
 
 impl Plugin for ObjectWindowPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
             .init_resource::<Prompts>()
-            .insert_resource(OpenFirst(self.open.clone()))
+            .insert_resource(OpenFirst(self.first.clone()))
             .add_systems(Startup, open_first)
             .add_systems(
                 Update,
@@ -85,19 +94,26 @@ struct Dialog {
     task: Task<Option<PathBuf>>,
 }
 
-/// Opens the file named on the command line, an object or a mesh. Without one the app
-/// starts with nothing open.
+/// Opens what the command line asks for. With nothing asked, the app starts with nothing
+/// open.
 fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Prompts>) {
-    let Some(path) = first.0.clone() else {
-        return;
+    let path = match &first.0 {
+        Some(First::File(path)) => path,
+        Some(First::Blank { size }) => {
+            if let Err(error) = models.start_blank(Some(*size), None) {
+                prompts.error = Some(not_started(&error));
+            }
+            return;
+        }
+        None => return,
     };
-    let command = if is_object_file(&path) {
+    let command = if is_object_file(path) {
         FileCommand::Open
     } else {
         FileCommand::ImportMesh
     };
-    if let Err(error) = models.load(command, &path, None) {
-        prompts.error = Some(failure(command, &path, &error));
+    if let Err(error) = models.load(command, path, None) {
+        prompts.error = Some(failure(command, path, &error));
     }
 }
 
@@ -150,7 +166,7 @@ fn handle_requests(
                     exit.write(AppExit::Success);
                 } else if command == FileCommand::New {
                     if let Err(error) = models.start_blank(None, object.as_deref()) {
-                        prompts.error = Some(format!("Could not start an object: {error}"));
+                        prompts.error = Some(not_started(&error));
                     }
                 } else {
                     prompts.dialog = Some(open_dialog(command, object.as_deref()));

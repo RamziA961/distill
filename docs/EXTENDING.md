@@ -62,15 +62,15 @@ Something to ask the app that is not a change to the object: looking, measuring,
 
 ## A command-line command
 
-Something done to an object without a window: `distill export`, `distill measure`.
+A job done on an object, with a window or `--headless`: `distill export`, `distill measure`.
 
-1. Add a variant to `LaunchCommand` in `src/launch.rs`, with an `Args` struct that flattens
-   in `ObjectArgs` for the file and `--timeout`, and its own options. Their doc comments are
-   its `--help`. Name options after the protocol's fields where there is one, and give each
-   a flag rather than JSON; return its object in `LaunchCommand::object`.
-2. Carry it out in `src/headless.rs`, where `drive` matches on the command once every step
-   ran, through the same command or system the control server uses. Print the answer to
-   stdout and nothing else there; return an error to exit with 1.
+1. Add a variant to `Job` in `src/launch.rs`, with an `Args` struct that flattens in
+   `ObjectArgs` for the file, `--headless` and `--timeout`, and its own options. Their doc
+   comments are its `--help`. Name options after the protocol's fields where there is one,
+   and give each a flag rather than JSON; return its object in `Job::object`.
+2. Carry it out in `src/job.rs`, where `drive` matches on the command once every step ran,
+   through the same command or system the control server uses. Print the answer to stdout
+   and nothing else there; return an error if it fails.
 3. Test its parsing in `src/launch.rs`, and the command itself in `tests/headless/`, which
    runs the binary.
 4. Describe it in `docs/CLI.md`: usage, options, what it prints and how it fails.

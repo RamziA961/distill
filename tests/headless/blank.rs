@@ -27,7 +27,12 @@ fn shapes_alone_make_an_object() {
 fn an_empty_object_is_not_exported() {
     let file = blank("blank-empty", "");
     let out = file.with_file_name("out");
-    let output = distill(["export".as_ref(), file.as_os_str(), out.as_os_str()]);
+    let output = distill([
+        "export".as_ref(),
+        "--headless".as_ref(),
+        file.as_os_str(),
+        out.as_os_str(),
+    ]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(stderr.contains("no solid"), "{stderr}");

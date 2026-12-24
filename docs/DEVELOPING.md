@@ -29,9 +29,10 @@ Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would b
 `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. Add `-- --test-threads=1` to keep
 each test's logs together.
 
-The app's `headless` tests run its commands as separate processes, as a script would. Their
-benchmark checks the objects in `assets/benchmark/` against what each modelling task asks
-for. The modelling evals, for agents, are in `crates/distill_mcp/skill/evals/`.
+The app's `headless` tests run its commands as separate processes with `--headless`, as a
+script would. Their benchmark checks the objects in `assets/benchmark/` against what each
+modelling task asks for. The modelling evals, for agents, are in
+`crates/distill_mcp/skill/evals/`.
 
 ## Profiling
 
@@ -41,7 +42,7 @@ costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the time
 
 `mise run profile` records the app's CPU time with
 [samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
-go to the app, such as an object to open. On Linux, samply reads the kernel's performance
+go to the app, such as `open` and an object. On Linux, samply reads the kernel's performance
 counters, which most distributions keep from users: allow them until the next reboot with
 `sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply; attaching
 to a running one fails.

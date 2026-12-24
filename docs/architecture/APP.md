@@ -67,9 +67,11 @@ its `Action`s, so nothing works only by keyboard.
 
 ## Command line
 
-With no command the window opens. With one, the app runs without a window or the editor: it
-opens the file, waits for the pipeline to settle, and does its job through the same commands
-and measuring as the window and the control server. [CLI.md](../CLI.md) describes each.
+A command says what to open and what to do on it, and `--headless` whether to do without the
+window. The two are apart in the code as well: a job (exporting or measuring) runs the same
+way in either, through the same commands and measuring as the window and the control server.
+Only a job can be headless, as without one there would be nothing to do. [CLI.md](../CLI.md)
+describes each.
 
 ## Control server
 
@@ -105,6 +107,6 @@ into the server so a client gets them with the app running or not.
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
-| Command line | `src/launch.rs` reads it, `src/headless.rs` carries it out |
+| Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
 | Control server | `src/remote.rs`, with its larger methods in `src/remote/` |
 | MCP server | tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |

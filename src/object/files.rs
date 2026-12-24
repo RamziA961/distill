@@ -257,6 +257,11 @@ pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) ->
     format!("Could not {verb} {}: {error}", path.display())
 }
 
+/// Why an object with no mesh could not be started, as the user is told it.
+pub(super) fn not_started(error: &ObjectError) -> String {
+    format!("Could not start an object: {error}")
+}
+
 /// Carries out the new, open, import and save commands.
 pub fn run_file_command(
     In(command): In<Command>,
@@ -297,7 +302,7 @@ pub fn run_file_command(
         Command::Import { path, .. } => load(FileCommand::ImportMesh, &path),
         Command::New { size, .. } => models
             .start_blank(size, object)
-            .map_err(|error| format!("Could not start an object: {error}")),
+            .map_err(|error| not_started(&error)),
         _ => unreachable!("only file commands get here"),
     }
     .map_err(CommandError::new)?;
