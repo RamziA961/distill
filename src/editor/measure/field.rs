@@ -160,10 +160,8 @@ pub(super) fn read_field(
     }
 
     let settled = status.is_none_or(PipelineStatus::is_settled);
-    // A step's output is kept once its run is done; read before, it is computed again here.
-    let ready = settled || at == FieldAt::Result;
-    let wanted = ready
-        && (field.read.is_none() || (field.stale && settled) || (keep && field.copy.is_none()));
+    // Read before, a field may not be whole, or is about to be replaced.
+    let wanted = settled && (field.read.is_none() || field.stale || (keep && field.copy.is_none()));
     if wanted
         && field.reading.is_none()
         && !field.failed
