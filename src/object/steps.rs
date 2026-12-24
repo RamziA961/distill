@@ -23,6 +23,26 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ";
 
+/// What the first step of an object with nothing in it starts as: a ball that fills half of
+/// its work box, `side` model units a side.
+fn first_shape_script(side: f32) -> String {
+    format!(
+        "\
+// Adds a ball to what the steps before made. `distill::sdf` has other shapes to put in its
+// place, such as `round_box`, and other ways to join them, such as `op_smooth_union`.
+
+import distill::sdf::{{op_union, sphere}};
+
+override radius: f32 = {:?};
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+    return op_union(d, sphere(p, radius));
+}}
+",
+        side / 4.0
+    )
+}
+
 /// Carries out a step command on the open object's pipeline.
 pub fn edit_steps(
     In(command): In<Command>,
@@ -60,6 +80,10 @@ pub fn edit_steps(
             return Ok(Outcome::Done);
         }
         Command::AddStep { name, script } => {
+            let script = script.or_else(|| match object.box_size() {
+                Some(side) if count == 0 => Some(first_shape_script(side)),
+                _ => None,
+            });
             let mut step = new_step(&pipeline.steps, &mut sources);
             if let Some(name) = name {
                 step.name = (!name.trim().is_empty()).then_some(name);
@@ -215,6 +239,8 @@ impl StepList<'_> {
 mod tests {
     use bevy::asset::{AssetId, Handle, uuid::Uuid};
 
+    use distill_bevy::WorkBox;
+
     use super::*;
 
     /// A step told apart by `n`.
@@ -332,7 +358,10 @@ mod tests {
     }
 
     #[test]
-    fn the_blank_script_compiles() {
+    fn the_scripts_steps_start_with_compile() {
         distill_gpu::Script::compile(BLANK_SCRIPT).unwrap();
+        for side in [WorkBox::SIDES.start(), &2.0, WorkBox::SIDES.end()] {
+            distill_gpu::Script::compile(&first_shape_script(*side)).unwrap();
+        }
     }
 }

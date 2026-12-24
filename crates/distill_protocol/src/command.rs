@@ -87,7 +87,8 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
         /// The step's WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
-        /// default a blank script that passes the distance through.
+        /// default a blank script that passes the distance through, or, as the first step of
+        /// an object with no mesh, one that adds a ball.
         #[serde(default)]
         script: Option<String>,
     },

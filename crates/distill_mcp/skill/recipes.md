@@ -15,6 +15,7 @@ function.
 - Pattern of holes or studs
 - Hanging loop or handle
 - Rough or organic surface
+- An object from shapes alone (suitcase, furniture, product)
 
 ## Closed hollow with an opening
 
@@ -48,8 +49,8 @@ should open into the cavity.
 The two cuts run on either side of the hollowing on purpose: a cut before `shell` gets a
 wall, a cut after it opens the shell.
 
-To make a vase from a shape rather than a model, start from a `cone` or `capsule` unioned
-into an empty field: a step returning just the shape replaces the model entirely.
+To make a vase from a shape rather than a model, start with `new` and a first step that adds
+a `cone` or `capsule`.
 
 ## Model on a plinth
 
@@ -95,3 +96,31 @@ inside the surface: check them with `measure`'s points, which are negative insid
 **roughen** - `d - amount * fbm(p * frequency, octaves)`. `amount` a small fraction of the
 model's size, `frequency` bumps per model unit. It bends the field, so it goes last: after
 hollowing, cutting and every boolean.
+
+## An object from shapes alone
+
+A carry-on suitcase; the same way suits any product with a body and parts fixed to it. Read
+*Starting from nothing* in the modelling guide first.
+
+1. **new** - `size` a little over the height with the handle out. Plan the body's
+   `half_width`, `half_height`, `half_depth` and `middle`, its height, with room under it
+   for the wheels and over it for the handle: all the later steps are placed by these.
+2. **body** - `op_union(d, round_box(p - centre, half_size, rounding))`.
+3. **zip** - right after the body, while `d` is the body alone. A channel is
+   `op_difference(d, max(-(d + depth), abs(p.z) - half_channel))`, the body's skin near its
+   middle plane; a cord lying in it is `length(vec2(d + depth, p.z)) - radius`. Both follow
+   the body around its corners at any size.
+4. **grooves** - `op_smooth_difference` of a `capsule` on the front and, by `abs(p.z)`, the
+   back, in a row with `repeat`.
+5. **corner guards** - the body's shape grown by a thickness, kept only within a radius of
+   the corner:
+   `max(round_box(q, half_size, rounding) - thickness, length(q - half_size) - reach)` with
+   `q = abs(p - centre)`, which is all eight at once.
+6. **handles** - `capsule`s, their feet inside the body, joined with a small
+   `op_smooth_union`. The pull handle is two `cylinder`s and a grip, its height a parameter.
+7. **wheels** - one corner's mount, fork and wheel, on all four by `abs(p.x)` and
+   `abs(p.z)`.
+
+The zip follows the body by itself. The corner guards, side handle and wheels each hold a
+copy of the half width: to widen the case, set it in every one, the wheels' distance from
+the middle by the same amount, and check with an extent or a ray that each still touches.

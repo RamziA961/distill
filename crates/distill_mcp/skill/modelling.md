@@ -14,8 +14,7 @@ This guide is the judgement around them.
 ## The loop
 
 1. **Orient.** Read `status`. If nothing is open, open or import first, or start with no
-   mesh with `new`, giving a `size` about the model's: steps then add shapes with
-   `op_union`. Note:
+   mesh with `new` (see *Starting from nothing* below). Note:
    - the model's bounds and size, and what units they are probably in: a bunny 0.155 tall is
      in metres, one 155 tall in millimetres. Convert any size the user gives you. If the
      units are not clear from the size and the object, ask rather than guess, because every
@@ -78,6 +77,42 @@ To try something you may not keep, make the change and look; if it does not work
 takes it back, one change at a time, the user's as well as yours, so stop at what you did:
 `status` names the change `undo` would take back next. Quick changes to one value or script
 count as one.
+
+## Starting from nothing
+
+When there is no mesh to change, `new` starts an object whose steps add every shape. There
+is then no source to measure and nothing to correct a guess, so decide more before writing.
+
+- **Lay it out first.** Write down the main heights, widths and radii, about which axis or
+  plane the thing is symmetric, and which way is up (y) and forward (z). Most of a figure or
+  a product is a handful of numbers that the later parts are placed by.
+- **Give `new` a `size` a little over the longest side.** The box sets the voxel size. One
+  much too large makes every detail coarser; one too small still holds shapes past it, but
+  takes more memory.
+- **Build large to small**: the body, then what is joined to it, then trim and small detail.
+  Each step is `op_union(d, shape)`, or `op_smooth_union` where the parts should look grown
+  together.
+- **Steps do not share values.** A part placed by the body's width has a copy of that width
+  of its own, and stays where it was when the body's is changed. So:
+  - Follow the incoming shape where you can, as such a part needs no copy: a belt, band or
+    seam is the skin of `d` between two planes,
+    `max(d - thickness, abs(p.y - height) - half)`. Do it while `d` is still only the body,
+    before anything it should not wrap is added.
+  - Keep a shape and what must move with it, such as a buckle on its belt, in one step.
+  - Give the copies left the same name in every step, with a comment saying whose they are.
+    To resize the body, set every copy, then check that each part still touches it.
+- **Mirror and repeat rather than write twice.** `vec3<f32>(abs(p.x), p.yz)` draws one side
+  on both; folding the angle about an axis draws one claw, wheel or petal all around.
+- **Fade a pattern out where it meets itself.** Folds or ridges running around an axis crowd
+  together at it, and the field there becomes steep: multiply their depth by a `smoothstep`
+  of the distance from the axis. A jump in `steepness` after a step is the sign.
+- **Look as someone who will see it would.** That nothing failed says only that it compiled.
+  Render the front, a side, the back and from above, and the face or finest part from close,
+  with a larger `width` and `height` as `render` frames the whole box. Ask what each part
+  looks like without knowing what it was meant to be, and rework the ones that read as
+  something else, look unfinished from behind, or give the wrong mood.
+- **Check that parts touch.** Two parts that only look joined in a render can be apart:
+  `measure` a ray through the joint, which should not leave the solid between them.
 
 ## Order, and keeping distances true
 
@@ -181,5 +216,6 @@ parsing it costs far more than a call.
 
 `distill://skill/recipes` works through common objects as pipelines: a piggy bank or other
 closed hollow, a vase or bowl, a model on a plinth, a symmetric model, a twisted sculpture,
-a pattern of holes, a hanging loop. Read it when the task resembles one of them; adapt the
-steps rather than copying them, since every model's sizes and features differ.
+a pattern of holes, a hanging loop, an object made from shapes alone. Read it when the task
+resembles one of them; adapt the steps rather than copying them, since every model's sizes
+and features differ.
