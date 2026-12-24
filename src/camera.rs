@@ -8,4 +8,5 @@ pub(crate) mod configuration;
 pub(crate) mod marker;
 pub(crate) mod orbit;
 pub(crate) mod plugin;
+pub(crate) mod pointer;
 pub(crate) mod systems;

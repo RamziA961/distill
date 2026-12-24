@@ -1,3 +1,5 @@
+//! Moving the camera with the mouse.
+
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
@@ -5,7 +7,12 @@ use bevy::{
 };
 use bevy_egui::input::EguiWantsInput;
 
-use crate::camera::{configuration::CameraConfiguration, marker::CameraMarker, orbit::OrbitCamera};
+use crate::camera::{
+    configuration::CameraConfiguration,
+    marker::CameraMarker,
+    orbit::OrbitCamera,
+    pointer::{ViewPointerTaken, pointer_over_view},
+};
 
 /// How many pixels of a touchpad's scroll count as one line of a wheel.
 const PIXELS_PER_LINE: f32 = 40.0;
@@ -26,19 +33,27 @@ pub struct Drag {
     last: Vec2,
 }
 
-/// Set while something in the 3D view, such as the section's handle, has the pointer: the
-/// camera then starts no drag.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct ViewPointerTaken(pub bool);
-
-/// Whether the pointer is over `camera`'s viewport, away from any editor window or widget.
-pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput) -> bool {
-    !egui.wants_any_pointer_input()
-        && window.cursor_position().is_some_and(|cursor| {
-            camera
-                .logical_viewport_rect()
-                .is_some_and(|rect| rect.contains(cursor))
+impl Drag {
+    /// The drag a button just pressed with the cursor at `cursor` starts, if one was.
+    fn start(
+        buttons: &ButtonInput<MouseButton>,
+        keys: &ButtonInput<KeyCode>,
+        cursor: Vec2,
+    ) -> Option<Self> {
+        let button = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
+            .into_iter()
+            .find(|button| buttons.just_pressed(*button))?;
+        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        Some(Self {
+            mode: if button == MouseButton::Left && !shift {
+                DragMode::Orbit
+            } else {
+                DragMode::Pan
+            },
+            button,
+            last: cursor,
         })
+    }
 }
 
 /// Orbits, pans and zooms the camera with the mouse. Drags and the wheel start only over
@@ -69,26 +84,14 @@ pub fn orbit_camera_system<C>(
         && !taken.0
         && let Some(cursor) = cursor
     {
-        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        *drag = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
-            .into_iter()
-            .find(|button| buttons.just_pressed(*button))
-            .map(|button| Drag {
-                mode: if button == MouseButton::Left && !shift {
-                    DragMode::Orbit
-                } else {
-                    DragMode::Pan
-                },
-                button,
-                last: cursor,
-            });
+        *drag = Drag::start(&buttons, &keys, cursor);
     }
 
-    // A ray through `position` on the window, from the camera where the orbit puts it.
-    let ray = |orbit: &OrbitCamera, position: Vec2| {
-        camera
-            .viewport_to_world(&GlobalTransform::from(orbit.transform()), position)
-            .ok()
+    // The point on the plane through the target that `position` on the window is over.
+    let under = |orbit: &OrbitCamera, position: Vec2| {
+        let transform = GlobalTransform::from(orbit.transform());
+        let ray = camera.viewport_to_world(&transform, position).ok()?;
+        orbit.focal_point(ray)
     };
 
     if let Some(drag) = drag.as_mut()
@@ -104,9 +107,9 @@ pub fn orbit_camera_system<C>(
             ),
             // The point grabbed on the target's plane follows the cursor.
             DragMode::Pan => {
-                let grabbed = ray(&orbit, drag.last).and_then(|ray| orbit.focal_point(ray));
-                let now = ray(&orbit, cursor).and_then(|ray| orbit.focal_point(ray));
-                if let (Some(grabbed), Some(now)) = (grabbed, now) {
+                if let (Some(grabbed), Some(now)) =
+                    (under(&orbit, drag.last), under(&orbit, cursor))
+                {
                     orbit.pan(grabbed - now);
                 }
             }
@@ -122,9 +125,7 @@ pub fn orbit_camera_system<C>(
         && over_view
         && let Some(cursor) = cursor
     {
-        let point = ray(&orbit, cursor)
-            .and_then(|ray| orbit.focal_point(ray))
-            .unwrap_or(orbit.target);
+        let point = under(&orbit, cursor).unwrap_or(orbit.target);
         let factor = config.zoom_per_line.powf(-lines);
         let (min, max) = (config.min_distance, config.max_distance);
         orbit.zoom_about(point, factor, min, max);

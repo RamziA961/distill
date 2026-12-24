@@ -2,10 +2,8 @@ use bevy::prelude::*;
 
 use super::configuration::CameraConfiguration;
 use super::marker::CameraMarker;
-use super::systems::{
-    controls::{ViewPointerTaken, orbit_camera_system},
-    views::camera_view_system,
-};
+use super::pointer::ViewPointerTaken;
+use super::systems::{controls::orbit_camera_system, views::camera_view_system};
 
 /// The systems that move the camera. What takes the pointer from them runs before.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

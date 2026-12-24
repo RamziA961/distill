@@ -19,7 +19,7 @@ use bevy_egui::{
 };
 
 use crate::{
-    camera::{marker::CameraMarkerPrimary, systems::controls::pointer_over_view},
+    camera::{marker::CameraMarkerPrimary, pointer::pointer_over_view},
     command::{Command, RunCommand},
     object::{FileCommand, FileRequest},
     utils::input_utils::is_modifier,

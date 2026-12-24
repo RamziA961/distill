@@ -6,8 +6,8 @@
 
 use bevy::prelude::*;
 
-use super::{Click, HOVER_COLOR, Labels, Measure, MeasureGizmos, Tool, View, number};
-use crate::camera::systems::controls::ViewPointerTaken;
+use super::{Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Tool, View, number};
+use crate::camera::pointer::ViewPointerTaken;
 
 /// How near the cursor must come to an end to take it, in logical pixels.
 const GRAB_PIXELS: f32 = 10.0;
@@ -24,6 +24,20 @@ pub(super) struct Ruler {
     /// The end being dragged.
     dragging: Option<usize>,
     click: Click,
+}
+
+/// What the cursor is at this frame, in the model's grid space.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pointed {
+    /// The point on the surface under it.
+    surface: Option<Vec3>,
+    /// The point an end would go to: that one, or, locked to an axis, along the axis from
+    /// `anchor`.
+    point: Option<Vec3>,
+    /// The end the one placed or moved is measured from.
+    anchor: Option<Vec3>,
+    /// The end under it.
+    end: Option<usize>,
 }
 
 /// Finds the point under the cursor, places and drags the ends, and draws the ruler.
@@ -48,122 +62,133 @@ pub(super) fn measure(
     let Some(frame) = frame else {
         return;
     };
-    // The section's handles, which run first, have the pointer.
-    let handles_have_it = taken.0;
-    // An end being dragged follows the cursor wherever it is.
-    let hovered = if ruler.dragging.is_some() {
-        frame.surface_at_cursor()
-    } else if handles_have_it {
-        None
-    } else {
-        frame.under_cursor()
-    };
-    let surface = hovered.map(|surface| surface.point);
-    // The end the one placed or moved is measured from.
-    let anchor = match (ruler.dragging, &ruler.ends[..]) {
-        (Some(end), [_, _]) => Some(ruler.ends[1 - end]),
-        (None, [first]) => Some(*first),
-        _ => None,
-    };
     let locked = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let hovered = match (surface, anchor) {
-        (Some(point), Some(anchor)) if locked => Some(along_axis(anchor, point)),
-        _ => surface,
-    };
+    // The section's handles, which run first, may have the pointer.
+    let pointed = ruler.pointed(&frame, locked, !taken.0);
+    ruler.edit(&frame, pointed, &buttons, !taken.0);
+    taken.0 |= pointed.end.is_some() || ruler.dragging.is_some();
+    ruler.draw(&frame, pointed, &mut gizmos, &mut labels);
+}
 
-    // The end under the cursor, the nearest if both are.
-    let near_end = frame
-        .cursor
-        .filter(|_| frame.over_view && !handles_have_it)
-        .and_then(|cursor| {
-            ruler
-                .ends
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &end)| Some((i, frame.on_screen(end)?.distance(cursor))))
-                .filter(|&(_, distance)| distance <= GRAB_PIXELS)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i)
-        });
-
-    if buttons.just_pressed(MouseButton::Left) && frame.over_view && !handles_have_it {
-        ruler.dragging = near_end;
-        ruler
-            .click
-            .press(frame.cursor.filter(|_| near_end.is_none()));
-    }
-    if let Some(end) = ruler.dragging {
-        if let Some(hovered) = hovered {
-            ruler.ends[end] = hovered;
-        }
-        if !buttons.pressed(MouseButton::Left) {
-            ruler.dragging = None;
-        }
-    }
-    if ruler.click.clicked(&buttons, frame.cursor)
-        && let Some(hovered) = hovered
-    {
-        if ruler.ends.len() == 2 {
-            ruler.ends.clear();
-        }
-        ruler.ends.push(hovered);
-    }
-    taken.0 |= near_end.is_some() || ruler.dragging.is_some();
-
-    for &end in &ruler.ends {
-        frame.mark(&mut gizmos, end, LINE_COLOR);
-    }
-    if let [first, second] = ruler.ends[..] {
-        gizmos.line(frame.world(first), frame.world(second), LINE_COLOR);
-        let apart = second - first;
-        frame.label(
-            &mut labels,
-            (first + second) / 2.0,
-            format!(
-                "{}\nx {}  y {}  z {}",
-                number(apart.length()),
-                number(apart.x),
-                number(apart.y),
-                number(apart.z)
-            ),
-        );
-    }
-    // Locked to an axis, the point is off the surface: a thin line joins them.
-    if let (Some(point), Some(on_surface)) = (hovered, surface)
-        && point != on_surface
-    {
-        gizmos.line(frame.world(on_surface), frame.world(point), HOVER_COLOR);
-    }
-    if let Some(hovered) = hovered
-        && ruler.dragging.is_none()
-        && near_end.is_none()
-    {
-        frame.mark(&mut gizmos, hovered, HOVER_COLOR);
-        // With one end placed, the line it would make and its length.
-        let text = match anchor {
-            Some(anchor) => {
-                gizmos.line(frame.world(anchor), frame.world(hovered), HOVER_COLOR);
-                let apart = hovered - anchor;
-                format!(
-                    "{}\nx {}  y {}  z {}",
-                    number(apart.length()),
-                    number(apart.x),
-                    number(apart.y),
-                    number(apart.z)
-                )
-            }
-            None => format!(
-                "x {}  y {}  z {}",
-                number(hovered.x),
-                number(hovered.y),
-                number(hovered.z)
-            ),
+impl Ruler {
+    /// What the cursor is at, with the line kept along an axis if `locked`; only an end
+    /// being dragged unless the pointer is `free`.
+    fn pointed(&self, frame: &Frame, locked: bool, free: bool) -> Pointed {
+        let surface = if self.dragging.is_some() {
+            // An end being dragged follows the cursor wherever it is.
+            frame.surface_at_cursor()
+        } else {
+            frame.under_cursor().filter(|_| free)
         };
-        frame.label(&mut labels, hovered, text);
+        let surface = surface.map(|surface| surface.point);
+        let anchor = match (self.dragging, &self.ends[..]) {
+            (Some(end), [_, _]) => Some(self.ends[1 - end]),
+            (None, [first]) => Some(*first),
+            _ => None,
+        };
+        Pointed {
+            surface,
+            point: match (surface, anchor) {
+                (Some(point), Some(anchor)) if locked => Some(along_axis(anchor, point)),
+                _ => surface,
+            },
+            anchor,
+            end: frame
+                .cursor
+                .filter(|_| frame.over_view && free)
+                .and_then(|cursor| self.end_near(frame, cursor)),
+        }
     }
-    if let Some(end) = near_end {
-        frame.mark(&mut gizmos, ruler.ends[end], HOVER_COLOR);
+
+    /// The end near `cursor`, the nearest if both are.
+    fn end_near(&self, frame: &Frame, cursor: Vec2) -> Option<usize> {
+        self.ends
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &end)| Some((i, frame.on_screen(end)?.distance(cursor))))
+            .filter(|&(_, distance)| distance <= GRAB_PIXELS)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
     }
+
+    /// Places an end on a click, and moves the one being dragged. A press starts either
+    /// only while the pointer is `free`.
+    fn edit(
+        &mut self,
+        frame: &Frame,
+        pointed: Pointed,
+        buttons: &ButtonInput<MouseButton>,
+        free: bool,
+    ) {
+        if buttons.just_pressed(MouseButton::Left) && frame.over_view && free {
+            self.dragging = pointed.end;
+            self.click
+                .press(frame.cursor.filter(|_| pointed.end.is_none()));
+        }
+        if let Some(end) = self.dragging {
+            if let Some(point) = pointed.point {
+                self.ends[end] = point;
+            }
+            if !buttons.pressed(MouseButton::Left) {
+                self.dragging = None;
+            }
+        }
+        if self.click.clicked(buttons, frame.cursor)
+            && let Some(point) = pointed.point
+        {
+            if self.ends.len() == 2 {
+                self.ends.clear();
+            }
+            self.ends.push(point);
+        }
+    }
+
+    fn draw(
+        &self,
+        frame: &Frame,
+        pointed: Pointed,
+        gizmos: &mut Gizmos<MeasureGizmos>,
+        labels: &mut Labels,
+    ) {
+        for &end in &self.ends {
+            frame.mark(gizmos, end, LINE_COLOR);
+        }
+        if let [first, second] = self.ends[..] {
+            gizmos.line(frame.world(first), frame.world(second), LINE_COLOR);
+            frame.label(labels, (first + second) / 2.0, apart(first, second));
+        }
+        if let Some(point) = pointed.point {
+            // Locked to an axis, the point is off the surface: a thin line joins them.
+            if let Some(surface) = pointed.surface.filter(|surface| *surface != point) {
+                gizmos.line(frame.world(surface), frame.world(point), HOVER_COLOR);
+            }
+            if self.dragging.is_none() && pointed.end.is_none() {
+                frame.mark(gizmos, point, HOVER_COLOR);
+                // With one end placed, the line it would make and its length.
+                let text = match pointed.anchor {
+                    Some(anchor) => {
+                        gizmos.line(frame.world(anchor), frame.world(point), HOVER_COLOR);
+                        apart(anchor, point)
+                    }
+                    None => coordinates(point),
+                };
+                frame.label(labels, point, text);
+            }
+        }
+        if let Some(end) = pointed.end {
+            frame.mark(gizmos, self.ends[end], HOVER_COLOR);
+        }
+    }
+}
+
+/// How far `to` is from `from`, straight and along each axis.
+fn apart(from: Vec3, to: Vec3) -> String {
+    let apart = to - from;
+    format!("{}\n{}", number(apart.length()), coordinates(apart))
+}
+
+fn coordinates(of: Vec3) -> String {
+    format!("x {}  y {}  z {}", number(of.x), number(of.y), number(of.z))
 }
 
 /// `point` moved onto the line through `anchor` along the axis it is furthest along from

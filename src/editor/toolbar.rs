@@ -1,19 +1,16 @@
 //! The toolbar centred at the top of the 3D view, one row of controls: how the raymarched
-//! preview is shown, the section through it, the camera's views, and the list of controls. The legends of what is shown are in a
-//! key centred at the bottom of the 3D view, so the toolbar keeps its width as views change.
+//! preview is shown, the section through it, the measuring tools, the camera's views, and
+//! the list of controls.
 
-use super::measure::{Measure, ModelTotals, Tool, decimals, number};
-use crate::keymap::Action;
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::{EguiContexts, egui};
-use distill_bevy::{
-    PreviewView, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR,
-    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
-    SectionAxis, SectionView, ThinWalls,
-};
+use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
-/// Space between the toolbar and the top of the 3D view, in logical pixels.
-const MARGIN: f32 = 8.0;
+use super::measure::{Measure, ModelTotals, Tool};
+use crate::keymap::Action;
+
+/// Space between the toolbar or the key and the edge of the 3D view, in logical pixels.
+pub(super) const MARGIN: f32 = 8.0;
 
 /// Size of the view modes' icons, in logical pixels.
 const ICON_SIZE: f32 = 18.0;
@@ -49,22 +46,29 @@ fn icon(view: PreviewView) -> egui::RichText {
     egui::RichText::new(icon).size(ICON_SIZE)
 }
 
+/// What the 3D view shows: what the toolbar changes, and the key explains.
+#[derive(SystemParam)]
+pub(super) struct Shown<'w> {
+    pub(super) preview: ResMut<'w, PreviewView>,
+    pub(super) thin: ResMut<'w, ThinWalls>,
+    pub(super) section: ResMut<'w, SectionView>,
+    pub(super) measure: ResMut<'w, Measure>,
+    pub(super) totals: Res<'w, ModelTotals>,
+}
+
 /// Draws the toolbar centred over `view`, the part of the window the 3D view covers, and
-/// switches `preview` when a mode is picked and `section` when it is changed. The camera's
-/// views and the list of controls are sent as actions.
+/// changes `shown` as its controls are used. The camera's views and the list of controls
+/// are sent as actions.
 pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
-    preview: &mut ResMut<PreviewView>,
-    thin: &mut ResMut<ThinWalls>,
-    section: &mut ResMut<SectionView>,
-    measure: &mut ResMut<Measure>,
+    shown: &mut Shown,
     requests: &mut MessageWriter<Action>,
 ) {
-    let mut chosen = **preview;
-    let mut threshold = thin.threshold;
-    let mut cut = **section;
-    let mut tool = measure.0;
+    let mut chosen = *shown.preview;
+    let mut threshold = shown.thin.threshold;
+    let mut cut = *shown.section;
+    let mut tool = *shown.measure;
     egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
@@ -92,7 +96,7 @@ pub(super) fn draw_toolbar(
                     ui.separator();
                     section_controls(ui, &mut cut);
                     ui.separator();
-                    measure_tools(ui, &mut tool);
+                    measure_tools(ui, &mut tool.0);
                     ui.separator();
                     camera_menu(ui, requests);
                     if ui
@@ -106,17 +110,11 @@ pub(super) fn draw_toolbar(
             });
         });
     // Only a change marks them changed, as that rewrites every preview's material.
-    if chosen != **preview {
-        **preview = chosen;
-    }
-    if cut != **section {
-        **section = cut;
-    }
-    if tool != measure.0 {
-        measure.0 = tool;
-    }
-    if threshold != thin.threshold {
-        thin.threshold = threshold;
+    shown.preview.set_if_neq(chosen);
+    shown.section.set_if_neq(cut);
+    shown.measure.set_if_neq(tool);
+    if threshold != shown.thin.threshold {
+        shown.thin.threshold = threshold;
     }
 }
 
@@ -263,179 +261,4 @@ fn camera_menu(ui: &mut egui::Ui, requests: &mut MessageWriter<Action>) {
     })
     .response
     .on_hover_text("Camera");
-}
-
-/// Draws the key centred at the bottom of `view`, the part of the window the 3D view
-/// covers: a legend for each thing shown that has one, or nothing.
-pub(super) fn draw_legends(
-    ctx: &egui::Context,
-    view: egui::Rect,
-    preview: PreviewView,
-    section: &SectionView,
-    thin: &ThinWalls,
-    totals: &ModelTotals,
-) {
-    let step_count = preview == PreviewView::StepCount;
-    let sign = preview == PreviewView::Sign;
-    let thin_walls = (preview == PreviewView::ThinWalls)
-        .then_some(thin.threshold)
-        .flatten();
-    if !step_count && !sign && thin_walls.is_none() && !section.enabled && totals.totals.is_none() {
-        return;
-    }
-    egui::Area::new(egui::Id::new("legends"))
-        .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(egui::pos2(view.center().x, view.bottom() - MARGIN))
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::window(ui.style()).show(ui, |ui| {
-                if step_count {
-                    step_count_legend(ui);
-                }
-                if sign {
-                    sign_legend(ui);
-                }
-                if let Some(threshold) = thin_walls {
-                    thin_walls_legend(ui, threshold);
-                }
-                if section.enabled {
-                    section_legend(ui);
-                }
-                totals_legend(ui, totals);
-            });
-        });
-}
-
-/// The model's size and volume, in model units: the size's three numbers to the decimals
-/// that give the largest four significant figures. The numbers are dimmed while they are
-/// worked out again.
-fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
-    let Some(found) = totals.totals else {
-        return;
-    };
-    let pair = |size: Vec2| {
-        let places = decimals(size.max_element());
-        format!("{:.places$} × {:.places$}", size.x, size.y)
-    };
-    let value = |text: String| {
-        let text = egui::RichText::new(text);
-        if totals.updating { text.weak() } else { text }
-    };
-    egui::Grid::new("model totals")
-        .num_columns(2)
-        .spacing(egui::vec2(12.0, 2.0))
-        .show(ui, |ui| {
-            ui.weak("Size");
-            ui.label(value(match found.size {
-                Some(size) => {
-                    let places = decimals(size.max_element());
-                    format!(
-                        "{:.places$} × {:.places$} × {:.places$}",
-                        size.x, size.y, size.z
-                    )
-                }
-                None => "no solid".to_string(),
-            }));
-            ui.end_row();
-            ui.weak("Volume");
-            ui.label(value(number(found.volume)));
-            ui.end_row();
-            if let Some(section) = totals.section {
-                ui.weak("Section");
-                ui.label(pair(section));
-                ui.end_row();
-            }
-        });
-}
-
-/// The section plane's colours, with the spacing of its lines.
-fn section_legend(ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        for (color, name) in [
-            (SECTION_INSIDE_COLOR, "inside"),
-            (SECTION_OUTSIDE_COLOR, "outside"),
-        ] {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            let [r, g, b] = color;
-            ui.painter()
-                .rect_filled(rect, 2.0, egui::Rgba::from_rgb(r, g, b));
-            ui.small(name);
-        }
-        ui.small(format!(
-            "· a line every {SECTION_CONTOUR_VOXELS} voxels, white on the surface"
-        ));
-    });
-}
-
-/// The step-count ramp, from blue to red, with its scale.
-fn step_count_legend(ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.small("0");
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
-        let steps = 24;
-        for i in 0..steps {
-            let h = (i as f32 + 0.5) / steps as f32;
-            let left = rect.left() + rect.width() * i as f32 / steps as f32;
-            let slice = egui::Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(left + rect.width() / steps as f32 + 0.5, rect.bottom()),
-            );
-            ui.painter().rect_filled(slice, 0.0, ramp(h));
-        }
-        ui.small(format!("{STEP_COUNT_SCALE}+ samples"));
-    });
-}
-
-/// The sign view's ramp, from a little inside the solid to a lot, and its colour for a sign
-/// error.
-fn sign_legend(ui: &mut egui::Ui) {
-    let rgb = |[r, g, b]: [f32; 3]| egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
-    ui.horizontal(|ui| {
-        ui.small("inside: 0");
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
-        let steps = 24;
-        let voxels = 3.0 * SIGN_SCALE_VOXELS;
-        for i in 0..steps {
-            let along = (i as f32 + 0.5) / steps as f32;
-            let h = 1.0 - (-along * voxels / SIGN_SCALE_VOXELS).exp();
-            let [a, b] = [SIGN_THIN_COLOR, SIGN_THICK_COLOR];
-            let mixed = [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * h);
-            let left = rect.left() + rect.width() * i as f32 / steps as f32;
-            let slice = egui::Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(left + rect.width() / steps as f32 + 0.5, rect.bottom()),
-            );
-            ui.painter().rect_filled(slice, 0.0, rgb(mixed));
-        }
-        ui.small(format!("{voxels} voxels"));
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, rgb(SIGN_EDGE_COLOR));
-        ui.small("inside at the grid's edge: a sign error");
-    });
-}
-
-/// The thin-wall ramp, from red for the thinnest to yellow near the threshold.
-fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
-    ui.horizontal(|ui| {
-        ui.small("0");
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
-        let steps = 24;
-        for i in 0..steps {
-            let h = (i as f32 + 0.5) / steps as f32;
-            let left = rect.left() + rect.width() * i as f32 / steps as f32;
-            let slice = egui::Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(left + rect.width() / steps as f32 + 0.5, rect.bottom()),
-            );
-            ui.painter()
-                .rect_filled(slice, 0.0, egui::Rgba::from_rgb(1.0, 0.85 * h, 0.0));
-        }
-        ui.small(number(threshold));
-        ui.weak(egui::RichText::new("· walls under this are marked").small());
-    });
-}
-
-/// The shader's ramp at `h` from 0 to 1: blue, through green, to red.
-fn ramp(h: f32) -> egui::Color32 {
-    egui::Rgba::from_rgb(h, 4.0 * h * (1.0 - h), 1.0 - h).into()
 }

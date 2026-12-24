@@ -10,7 +10,7 @@ use distill_core::Field;
 use super::{
     Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Surface, Tool, View, number,
 };
-use crate::camera::systems::controls::ViewPointerTaken;
+use crate::camera::pointer::ViewPointerTaken;
 
 const WALL_COLOR: Color = Color::srgb(1.0, 0.55, 0.1);
 const GAP_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);
@@ -166,7 +166,7 @@ fn read(field: &Field, point: Vec3, out: Vec3) -> Reading {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{shell, sphere};
+    use super::super::view::tests::{shell, sphere};
     use super::*;
 
     fn length(segment: Option<(Vec3, Vec3)>) -> f32 {
