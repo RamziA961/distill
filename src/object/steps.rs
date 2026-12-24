@@ -30,34 +30,19 @@ pub fn edit_steps(
     mut pipelines: ResMut<Assets<Pipeline>>,
     mut sources: ResMut<Assets<ScriptSource>>,
     mut targets: Query<&mut SdfPipeline>,
-    editor: Option<ResMut<Editor>>,
+    mut editor: Option<ResMut<Editor>>,
 ) -> Result<Outcome, CommandError> {
     let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
     let mut target = targets
         .get_mut(object.model)
         .map_err(|_| CommandError::new("The open object has no pipeline."))?;
-    let count = pipelines
+    let pipeline = pipelines
         .get(&object.pipeline)
-        .ok_or_else(|| CommandError::new("The pipeline has not loaded yet."))?
-        .steps
-        .len();
-    let index = |step: usize| {
-        if step < count {
-            Ok(step)
-        } else {
-            Err(CommandError::new(match count {
-                0 => format!("There is no step {step}: the pipeline has no steps."),
-                1 => format!("There is no step {step}: the pipeline's only step is 0."),
-                _ => format!(
-                    "There is no step {step}: the pipeline's steps are 0 to {}.",
-                    count - 1
-                ),
-            }))
-        }
-    };
+        .ok_or_else(|| CommandError::new("The pipeline has not loaded yet."))?;
+    let count = pipeline.steps.len();
+    let index = |step| existing(step, count);
 
-    // Changes that leave the list as it is.
-    match command {
+    let edit = match command {
         Command::Preview { step } => {
             let step = step.map(index).transpose()?;
             if target.preview != step {
@@ -66,32 +51,15 @@ pub fn edit_steps(
             return Ok(Outcome::Done);
         }
         Command::SetScript { step, script } => {
-            let step = index(step)?;
-            let pipeline = pipelines.get(&object.pipeline).expect("found above");
             let mut source = sources
-                .get_mut(&pipeline.steps[step].script)
+                .get_mut(&pipeline.steps[index(step)?].script)
                 .ok_or_else(|| {
                     CommandError::new(format!("Step {step}'s script has not loaded."))
                 })?;
             source.text = script;
             return Ok(Outcome::Done);
         }
-        Command::SetValue { step, name, value } => {
-            let step = index(step)?;
-            let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
-            let values = &mut pipeline.steps[step].values;
-            values.retain(|(key, _)| *key != name);
-            if let Some(value) = value {
-                values.push((name, value));
-            }
-            return Ok(Outcome::Done);
-        }
-        _ => {}
-    }
-
-    let edit = match command {
         Command::AddStep { name, script } => {
-            let pipeline = pipelines.get(&object.pipeline).expect("found above");
             let mut step = new_step(&pipeline.steps, &mut sources);
             if let Some(name) = name {
                 step.name = (!name.trim().is_empty()).then_some(name);
@@ -105,11 +73,15 @@ pub fn edit_steps(
         Command::MoveStep { step, to } => StepEdit::Move(index(step)?, index(to)?),
         Command::SetEnabled { step, enabled } => StepEdit::SetEnabled(index(step)?, enabled),
         Command::RenameStep { step, name } => StepEdit::Rename(index(step)?, name),
+        Command::SetValue { step, name, value } => StepEdit::SetValue(index(step)?, name, value),
         _ => return Err(CommandError::new("Not a step command.")),
     };
-    let added = matches!(edit, StepEdit::Add(_));
+    let outcome = match edit {
+        StepEdit::Add(_) => Outcome::Step { step: count },
+        _ => Outcome::Done,
+    };
+
     let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
-    let mut editor = editor;
     let mut no_selection = 0;
     let mut preview = target.preview;
     StepList {
@@ -123,13 +95,22 @@ pub fn edit_steps(
     if target.preview != preview {
         target.preview = preview;
     }
-    Ok(if added {
-        Outcome::Step {
-            step: pipeline.steps.len() - 1,
-        }
-    } else {
-        Outcome::Done
-    })
+    Ok(outcome)
+}
+
+/// `step`, if it is one of a pipeline's `count` steps.
+fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
+    if step < count {
+        return Ok(step);
+    }
+    Err(CommandError::new(match count {
+        0 => format!("There is no step {step}: the pipeline has no steps."),
+        1 => format!("There is no step {step}: the pipeline's only step is 0."),
+        _ => format!(
+            "There is no step {step}: the pipeline's steps are 0 to {}.",
+            count - 1
+        ),
+    }))
 }
 
 /// A new step to add after `steps`, whose script is blank and held in memory only. It is
@@ -143,7 +124,7 @@ pub fn new_step(steps: &[PipelineStep], sources: &mut Assets<ScriptSource>) -> P
     PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT))).named(name)
 }
 
-/// One change to the list of steps, at steps that exist.
+/// One change to the steps, at steps that exist.
 #[derive(Debug)]
 enum StepEdit {
     /// Adds a step at the end and selects it.
@@ -154,6 +135,8 @@ enum StepEdit {
     SetEnabled(usize, bool),
     /// Names a step, or clears its name when the name is blank.
     Rename(usize, String),
+    /// Sets a parameter of a step's script, or puts it back to its default.
+    SetValue(usize, String, Option<f64>),
 }
 
 /// The steps, which is open in the editor and which is previewed, if any.
@@ -216,6 +199,12 @@ impl StepList<'_> {
             StepEdit::Rename(index, name) => {
                 if let Some(step) = self.steps.get_mut(index) {
                     step.name = (!name.trim().is_empty()).then_some(name);
+                }
+            }
+            StepEdit::SetValue(index, name, value) => {
+                if let Some(step) = self.steps.get_mut(index) {
+                    step.values.retain(|(key, _)| *key != name);
+                    step.values.extend(value.map(|value| (name, value)));
                 }
             }
         }

@@ -10,8 +10,6 @@
 //! already there so that only those that differ compile again. Opening or importing an
 //! object starts the record again.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 
@@ -20,6 +18,10 @@ use crate::{
     command::{CommandError, Outcome},
     editor::Editor,
 };
+
+use describe::{Merge, describe};
+
+mod describe;
 
 /// How many changes are kept to undo; older ones are forgotten.
 const KEPT: usize = 200;
@@ -49,15 +51,6 @@ pub struct Entry {
     merges: Option<Merge>,
     /// When it last changed, in seconds.
     at: f64,
-}
-
-/// What a run of changes taken as one is to: a step's name, a value or its script. The
-/// name field renames the step as each letter is typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Merge {
-    Name(usize),
-    Value(usize, String),
-    Script(usize),
 }
 
 /// The changes made to the open object's steps, oldest first, some of them perhaps undone.
@@ -172,109 +165,6 @@ impl History {
         }
         Some((self.entries[index].change.clone(), steps))
     }
-}
-
-/// `before`'s change to `after`, in a few words, and what later changes it takes in.
-fn describe(before: &[StepFile], after: &[StepFile]) -> (String, Option<Merge>) {
-    let name = |steps: &[StepFile], index: usize| match steps[index].name.as_deref() {
-        Some(name) if !name.trim().is_empty() => name.trim().to_string(),
-        _ => format!("step {}", index + 1),
-    };
-    let without = |steps: &[StepFile], index: usize| {
-        let mut steps = steps.to_vec();
-        let step = steps.remove(index);
-        (steps, step)
-    };
-
-    if after.len() == before.len() + 1 && after[..before.len()] == *before {
-        return (format!("Added {}", name(after, before.len())), None);
-    }
-    if before.len() == after.len() + 1
-        && let Some(index) = (0..before.len()).find(|&index| without(before, index).0 == after)
-    {
-        return (format!("Removed {}", name(before, index)), None);
-    }
-    if before.len() != after.len() {
-        return ("Changed the steps".into(), None);
-    }
-
-    let differ: Vec<usize> = (0..before.len())
-        .filter(|&index| before[index] != after[index])
-        .collect();
-    if let [index] = differ[..] {
-        let (old, new) = (&before[index], &after[index]);
-        let step = name(before, index);
-        let only = |same: StepFile| same == *new;
-        if only(StepFile {
-            name: new.name.clone(),
-            ..old.clone()
-        }) {
-            return (
-                format!("Renamed {step} to {}", name(after, index)),
-                Some(Merge::Name(index)),
-            );
-        }
-        if only(StepFile {
-            enabled: new.enabled,
-            ..old.clone()
-        }) {
-            let state = if new.enabled { "on" } else { "off" };
-            return (format!("Switched {step} {state}"), None);
-        }
-        if only(StepFile {
-            script: new.script.clone(),
-            ..old.clone()
-        }) {
-            return (
-                format!("Edited {step}'s script"),
-                Some(Merge::Script(index)),
-            );
-        }
-        if only(StepFile {
-            values: new.values.clone(),
-            ..old.clone()
-        }) && let [key] = changed_keys(&old.values, &new.values)[..]
-        {
-            let merges = Some(Merge::Value(index, key.clone()));
-            return match new.values.get(key) {
-                Some(value) => (format!("Set {key} on {step} to {value}"), merges),
-                None => (format!("Reset {key} on {step}"), merges),
-            };
-        }
-        return (format!("Changed {step}"), None);
-    }
-
-    // A step moved, the ones between shifting along.
-    for from in 0..before.len() {
-        let (mut moved, step) = without(before, from);
-        for to in 0..before.len() {
-            if to == from {
-                continue;
-            }
-            moved.insert(to, step.clone());
-            if moved == after {
-                return (
-                    format!("Moved {} to place {}", name(before, from), to + 1),
-                    None,
-                );
-            }
-            moved.remove(to);
-        }
-    }
-    ("Changed the steps".into(), None)
-}
-
-/// The keys whose values differ between `old` and `new`, in either.
-fn changed_keys<'a>(
-    old: &'a BTreeMap<String, f64>,
-    new: &'a BTreeMap<String, f64>,
-) -> Vec<&'a String> {
-    let keys: BTreeSet<&String> = old
-        .keys()
-        .chain(new.keys())
-        .filter(|key| old.get(*key) != new.get(*key))
-        .collect();
-    keys.into_iter().collect()
 }
 
 /// Puts `steps` in `pipeline`, reusing its scripts: first those that already hold a step's
@@ -423,6 +313,8 @@ pub fn move_history(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     fn step(name: &str, script: &str) -> StepFile {
@@ -436,39 +328,6 @@ mod tests {
 
     fn steps() -> Vec<StepFile> {
         vec![step("grow", "a"), step("ripple", "b"), step("hollow", "c")]
-    }
-
-    fn change(before: &[StepFile], after: &[StepFile]) -> String {
-        describe(before, after).0
-    }
-
-    #[test]
-    fn each_kind_of_change_is_described() {
-        let before = steps();
-        let mut added = before.clone();
-        added.push(step("", "d"));
-        assert_eq!(change(&before, &added), "Added step 4");
-        assert_eq!(change(&before, &before[1..]), "Removed grow");
-
-        let mut moved = before.clone();
-        let grow = moved.remove(0);
-        moved.insert(2, grow);
-        assert_eq!(change(&before, &moved), "Moved grow to place 3");
-
-        let mut renamed = before.clone();
-        renamed[1].name = Some("waves".into());
-        assert_eq!(change(&before, &renamed), "Renamed ripple to waves");
-        let mut off = before.clone();
-        off[2].enabled = false;
-        assert_eq!(change(&before, &off), "Switched hollow off");
-        let mut edited = before.clone();
-        edited[0].script = "a2".into();
-        assert_eq!(change(&before, &edited), "Edited grow's script");
-
-        let mut set = before.clone();
-        set[0].values.insert("amount".into(), 0.25);
-        assert_eq!(change(&before, &set), "Set amount on grow to 0.25");
-        assert_eq!(change(&set, &before), "Reset amount on grow");
     }
 
     #[test]

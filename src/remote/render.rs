@@ -1,9 +1,9 @@
-//! Looking at the scene without the editor: renders from a camera of their own, and how
-//! the preview draws the result.
+//! `distill/render`: pictures of the scene without the editor, from a camera of their own.
 
 use bevy::{
     asset::RenderAssetUsages,
     camera::{RenderTarget, primitives::Aabb, visibility::RenderLayers},
+    ecs::system::SystemParam,
     prelude::*,
     remote::{BrpError, BrpResult},
     render::{
@@ -11,14 +11,8 @@ use bevy::{
         view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
     },
 };
-use distill_bevy::{
-    PreviewView, RaymarchRenderTarget, SdfPipeline, SectionAxis, SectionPlane, SectionView,
-    ThinWalls,
-};
-use distill_protocol::{
-    Axis, PreviewMode, RenderParams, Screenshot, SectionParams, SectionState, Subject, ViewParams,
-    ViewState,
-};
+use distill_bevy::{RaymarchRenderTarget, SdfPipeline, SectionPlane};
+use distill_protocol::{RenderParams, Screenshot, Subject};
 use serde_json::Value;
 
 use super::{answer, invalid, parse, refused, save_png};
@@ -114,13 +108,57 @@ type Source = (&'static ChildOf, &'static Aabb, &'static GlobalTransform);
 /// A preview, and where it draws the model's space.
 type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
 
+/// What a render can be of.
+#[derive(SystemParam)]
+pub(super) struct Subjects<'w, 's> {
+    models: Query<'w, 's, Model, With<SdfPipeline>>,
+    previews: Query<'w, 's, Preview>,
+    /// Drawn, and so a render's subject, only with the `distill-dev` feature.
+    sources: Query<'w, 's, Source, With<SourceView>>,
+}
+
+impl Subjects<'_, '_> {
+    /// The corners of the box around `subject` in the world.
+    fn bounds(&self, subject: Subject) -> Result<(Vec3, Vec3), BrpError> {
+        let (model, aabb) = self
+            .models
+            .iter()
+            .next()
+            .ok_or_else(|| refused("No object is open."))?;
+        // On the mesh's bounds where the preview draws them, not on the grid, which pads
+        // them.
+        let result = || {
+            self.previews
+                .iter()
+                .find(|(target, _)| target.source_entity == model)
+                .map(|(_, transform)| world_box(aabb, transform))
+                .ok_or_else(|| refused("The result is not computed yet."))
+        };
+        let source = || {
+            self.sources
+                .iter()
+                .find(|(of, ..)| of.parent() == model)
+                .map(|(_, aabb, transform)| world_box(aabb, transform))
+                .ok_or_else(|| {
+                    refused("The source mesh is drawn only with the distill-dev feature.")
+                })
+        };
+        match subject {
+            Subject::Source => source(),
+            Subject::Result => result(),
+            Subject::Both => {
+                let (result, source) = (result()?, source()?);
+                Ok((source.0.min(result.0), source.1.max(result.1)))
+            }
+        }
+    }
+}
+
 pub(super) fn render(
     In(params): In<Option<Value>>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    models: Query<Model, With<SdfPipeline>>,
-    previews: Query<Preview>,
-    sources: Query<Source, With<SourceView>>,
+    subjects: Subjects,
     camera: Single<(&OrbitCamera, &Projection), With<CameraMarkerPrimary>>,
 ) -> BrpResult {
     let RenderParams {
@@ -137,31 +175,12 @@ pub(super) fn render(
             "A render is 1 to {MAX_SIDE} pixels a side, not {width} by {height}."
         )));
     }
-    let (model, aabb) = models
-        .iter()
-        .next()
-        .ok_or_else(|| refused("No object is open."))?;
-    // The result is framed on the mesh's bounds where the preview draws them, not on the
-    // grid, which pads them.
-    let result = previews
-        .iter()
-        .find(|(target, _)| target.source_entity == model)
-        .map(|(_, transform)| world_box(aabb, transform));
-    // Drawn, and so a render's subject, only with the `distill-dev` feature.
-    let source = sources
-        .iter()
-        .find(|(of, ..)| of.parent() == model)
-        .map(|(_, aabb, transform)| world_box(aabb, transform));
-    let not_computed = || refused("The result is not computed yet.");
-    let not_drawn = || refused("The source mesh is drawn only with the distill-dev feature.");
-    let (min, max) = match subject {
-        Subject::Source => source.ok_or_else(not_drawn)?,
-        Subject::Result => result.ok_or_else(not_computed)?,
-        Subject::Both => {
-            let result = result.ok_or_else(not_computed)?;
-            let source = source.ok_or_else(not_drawn)?;
-            (source.0.min(result.0), source.1.max(result.1))
-        }
+    let (min, max) = subjects.bounds(subject)?;
+    let path = match path {
+        Some(path) => path,
+        None => new_output_dir("render")
+            .map_err(BrpError::internal)?
+            .join("render.png"),
     };
 
     let (orbit, projection) = *camera;
@@ -180,12 +199,6 @@ pub(super) fn render(
         pitch: pitch.unwrap_or(orbit.pitch),
     };
 
-    let path = match path {
-        Some(path) => path,
-        None => new_output_dir("render")
-            .map_err(BrpError::internal)?
-            .join("render.png"),
-    };
     let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let image = images.add(image);
@@ -206,146 +219,4 @@ pub(super) fn render(
         },
     ));
     answer(Screenshot { path })
-}
-
-pub(super) fn view(
-    In(params): In<Option<Value>>,
-    mut mode: ResMut<PreviewView>,
-    mut section: ResMut<SectionView>,
-    mut thin: ResMut<ThinWalls>,
-) -> BrpResult {
-    let ViewParams {
-        mode: new_mode,
-        section: new_section,
-        thin_wall,
-    } = parse(params)?;
-    // Everything is checked before anything changes, so a call that fails changes nothing.
-    if thin_wall.is_some_and(|threshold| !(threshold.is_finite() && threshold > 0.0)) {
-        return Err(invalid(
-            "A thin wall's thickness is more than zero, in model units.".into(),
-        ));
-    }
-    let mut changed = *section;
-    if let Some(SectionParams {
-        enabled,
-        axis,
-        direction,
-        flipped,
-        position,
-    }) = new_section
-    {
-        if position.is_some_and(|position| !(0.0..=1.0).contains(&position)) {
-            return Err(invalid(
-                "A section's position is from 0 to 1 across the grid.".into(),
-            ));
-        }
-        let direction = match direction.map(Vec3::from_array) {
-            Some(direction) => Some(direction.try_normalize().ok_or_else(|| {
-                invalid("A section's direction must be a vector that is not zero.".into())
-            })?),
-            None => None,
-        };
-        changed.enabled = enabled.unwrap_or(changed.enabled);
-        changed.flipped = flipped.unwrap_or(changed.flipped);
-        changed.position = position.unwrap_or(changed.position);
-        if let Some(axis) = axis {
-            changed.direction = match axis {
-                Axis::X => SectionAxis::X,
-                Axis::Y => SectionAxis::Y,
-                Axis::Z => SectionAxis::Z,
-            }
-            .unit();
-        }
-        if let Some(direction) = direction {
-            changed.direction = direction;
-        }
-    }
-
-    if thin_wall.is_some() && thin.threshold != thin_wall {
-        thin.threshold = thin_wall;
-    }
-    if let Some(new_mode) = new_mode {
-        let new_mode = match new_mode {
-            PreviewMode::Shaded => PreviewView::Shaded,
-            PreviewMode::StepCount => PreviewView::StepCount,
-            PreviewMode::ThinWalls => PreviewView::ThinWalls,
-            PreviewMode::Sign => PreviewView::Sign,
-        };
-        if *mode != new_mode {
-            *mode = new_mode;
-        }
-    }
-    if *section != changed {
-        *section = changed;
-    }
-    answer(ViewState {
-        mode: match *mode {
-            PreviewView::Shaded => PreviewMode::Shaded,
-            PreviewView::StepCount => PreviewMode::StepCount,
-            PreviewView::ThinWalls => PreviewMode::ThinWalls,
-            PreviewView::Sign => PreviewMode::Sign,
-        },
-        section: SectionState {
-            enabled: section.enabled,
-            axis: section.axis().map(|axis| match axis {
-                SectionAxis::X => Axis::X,
-                SectionAxis::Y => Axis::Y,
-                SectionAxis::Z => Axis::Z,
-            }),
-            direction: section.direction.to_array(),
-            flipped: section.flipped,
-            position: section.position,
-        },
-        thin_wall: thin.threshold,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use bevy::ecs::system::RunSystemOnce;
-    use serde_json::json;
-
-    use super::*;
-
-    fn world() -> World {
-        let mut world = World::new();
-        world.init_resource::<PreviewView>();
-        world.init_resource::<SectionView>();
-        world.insert_resource(ThinWalls {
-            threshold: Some(0.5),
-        });
-        world
-    }
-
-    #[test]
-    fn a_view_call_that_fails_changes_nothing() {
-        let mut world = world();
-        let params = json!({
-            "mode": "thin_walls",
-            "thin_wall": 2.0,
-            "section": {"enabled": true, "position": 1.5},
-        });
-        let result = world.run_system_once_with(view, Some(params)).unwrap();
-        assert!(result.is_err());
-        assert_eq!(*world.resource::<PreviewView>(), PreviewView::default());
-        assert_eq!(*world.resource::<SectionView>(), SectionView::default());
-        assert_eq!(world.resource::<ThinWalls>().threshold, Some(0.5));
-    }
-
-    #[test]
-    fn a_view_call_that_succeeds_changes_everything_it_names() {
-        let mut world = world();
-        let params = json!({
-            "mode": "thin_walls",
-            "thin_wall": 2.0,
-            "section": {"enabled": true, "position": 0.25},
-        });
-        let result = world.run_system_once_with(view, Some(params)).unwrap();
-        assert!(result.is_ok());
-        assert_eq!(*world.resource::<PreviewView>(), PreviewView::ThinWalls);
-        let section = world.resource::<SectionView>();
-        assert!(section.enabled);
-        assert_eq!(section.position, 0.25);
-        assert_eq!(world.resource::<ThinWalls>().threshold, Some(2.0));
-    }
 }
