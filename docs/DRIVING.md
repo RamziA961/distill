@@ -32,7 +32,7 @@ scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "di
 | --- | --- |
 | `distill/status` | The object, its sizes, its steps and their errors, and whether its pipeline has settled. |
 | `distill/command` | Changes the object: edits its steps, starts, opens, imports, saves, exports. |
-| `distill/measure` | Measures the model: its volume, the box around it, where rays cross its surface, the distance at points. |
+| `distill/measure` | Measures the model: its shape as a whole, its volume, the box around it, where rays cross its surface, the distance at points. |
 | `distill/render` | Writes a PNG of the result, the source mesh or both, or of the part in a region, from a camera of its own. |
 | `distill/screenshot` | Writes a PNG of the whole window. |
 | `distill/view` | Sets how the preview draws the result, and the section through it. |
@@ -69,4 +69,5 @@ outcome and anything that went wrong, and exports, renders and measurements wait
 change before them. Renders and screenshots come back as images.
 
 Its resources are the script library, at `distill://library/<module>`, and guides to
-modelling with distill, at `distill://skill/<name>`.
+modelling with distill, at `distill://skill/<name>`. The `guide` tool reads the same pages,
+for clients and sub-agents that cannot read a resource.

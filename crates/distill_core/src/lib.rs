@@ -9,6 +9,7 @@ pub mod field;
 pub mod geometry;
 pub mod grid;
 pub mod mesh;
+pub mod shape;
 pub mod sparse;
 pub mod surface_nets;
 
@@ -20,5 +21,6 @@ pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
 pub use mesh::TriangleMesh;
+pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BRICK, SparseField};
 pub use surface_nets::surface_nets;

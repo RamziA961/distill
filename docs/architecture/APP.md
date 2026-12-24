@@ -61,9 +61,10 @@ its `Action`s, so nothing works only by keyboard.
   not manifold where a cell holds two sheets of the surface.
 - **Slices** are PNGs, one per layer of the grid.
 - **Measuring** asks `distill_core`'s `Field` about a copy of the field: its value anywhere,
-  the box around the solid in a region, its volume, and where a ray crosses the surface. The
-  answers are those of the whole grid of voxels, though it reads only the bricks where it
-  can.
+  the box around the solid in a region, its volume, where a ray crosses the surface, and its
+  shape as a whole: its pieces, what it rests on and its cross sections, which tell an agent
+  much of what a picture would. The answers are those of the whole grid of voxels, though it
+  reads only the bricks where it can.
 
 ## Command line
 
@@ -97,7 +98,8 @@ to read again on every change.
 Its resources are the script library, read from the app, and the modelling guides, built
 into the server so a client gets them with the app running or not. One guide is read before
 any modelling and lists the others by when to read them, so an agent spends its context only
-on those its task needs, however many there come to be.
+on those its task needs, however many there come to be. A tool gives the same pages, as some
+clients, and the sub-agents of others, cannot read resources.
 
 ## Code
 

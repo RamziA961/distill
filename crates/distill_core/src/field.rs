@@ -88,7 +88,7 @@ impl<'a> Field<'a> {
     /// The sparse field, if a cell without a brick may be taken as of one sign: a reader
     /// that crosses such cells whole reads a dense field, or one that leaked, voxel by
     /// voxel instead.
-    fn by_cells(&self) -> Option<&'a SparseField> {
+    pub(crate) fn by_cells(&self) -> Option<&'a SparseField> {
         match self.values {
             Values::Sparse(sparse) if sparse.one_sign_without_bricks() => Some(sparse),
             _ => None,

@@ -101,12 +101,12 @@ pub struct ExportArgs {
     pub slices: Option<Slices>,
 }
 
-/// Measuring the result. Each flag asks one thing, and each but `--volume` and `--step`
+/// Measuring the result. Each flag asks one thing, and each but `--shape`, `--volume` and `--step`
 /// may be given again for more; the answer lists them in the order given. At least one must
 /// ask something.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 #[command(group = ArgGroup::new("asked")
-    .args(["volume", "points", "rays", "extents"])
+    .args(["shape", "volume", "points", "rays", "extents"])
     .required(true)
     .multiple(true))]
 pub struct MeasureArgs {
@@ -116,6 +116,10 @@ pub struct MeasureArgs {
     /// pipeline's result.
     #[arg(long, allow_negative_numbers = true)]
     pub step: Option<usize>,
+    /// What the solid is like as a whole: its pieces, what it rests on, and its size at
+    /// heights from bottom to top.
+    #[arg(long)]
+    pub shape: bool,
     /// The solid's volume, in cubic model units.
     #[arg(long)]
     pub volume: bool,
@@ -155,6 +159,7 @@ impl MeasureArgs {
                 .collect(),
             points: self.points.clone(),
             volume: self.volume,
+            shape: self.shape,
         }
     }
 }
@@ -347,7 +352,7 @@ mod tests {
 
     #[test]
     fn measure_asks_for_what_its_flags_name_in_the_order_given() {
-        let line = "measure cow.obj --volume --step 1 --point 0,1,-2 --ray 0,10,0 0,-1,0 \
+        let line = "measure cow.obj --shape --volume --step 1 --point 0,1,-2 --ray 0,10,0 0,-1,0 \
                     --extent all --point -1.5,0,0 --extent y=0.12..,x=-1..1 --ray -5,0,0 1,0,0";
         let Some(LaunchCommand::Job(Job::Measure(args))) = read(line).unwrap().command else {
             panic!("not a measurement");
@@ -358,6 +363,7 @@ mod tests {
             MeasureParams {
                 step: Some(1),
                 volume: true,
+                shape: true,
                 points: vec![[0.0, 1.0, -2.0], [-1.5, 0.0, 0.0]],
                 rays: vec![
                     Ray {

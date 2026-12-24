@@ -6,10 +6,11 @@ is a small WESL script, `fn sdf(p, d) -> f32`: at every point `p` it receives th
 `d` the steps before left there and returns a new one, negative inside. Modelling here means
 deciding which steps to run, in what order, with what parameters.
 
-`status` gives sizes, steps, parameters and errors; the `distill://library/*` resources give
-every function a script can import, with how to call it; `render` and `view` let you look;
-`measure` gives positions on the model. This guide is the judgement around them. It holds
-what every model needs, and lists at its end the pages to read when the task calls for them.
+`status` gives sizes, steps, parameters and errors; the `distill://library/*` pages give
+every function a script can import, with how to call it (`guide` reads them, and the other
+pages named here); `render` and `view` let you look; `measure` gives positions on the model.
+This guide is the judgement around them. It holds what every model needs, and lists at its
+end the pages to read when the task calls for them.
 
 ## Coordinates
 
@@ -67,8 +68,9 @@ count as one.
 ## Looking
 
 - **Measure what can be measured.** A number costs far less than an image and says more
-  about sizes, positions and whether parts touch. Render for what only looking tells: what
-  something reads as, and whether it looks right.
+  about sizes, positions and whether parts touch: `measure` with `shape: true` after a step
+  says how many pieces the model is in, what it rests on, and its size from bottom to top.
+  Render for what only looking tells: what something reads as, and whether it looks right.
 - **Look from the side that shows the change**, at about 1000 pixels a side, as an image
   costs by its size. For a face or a fine part, give `region`, a box around it, from the
   side it is on, rather than a larger image.

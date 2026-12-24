@@ -106,3 +106,5 @@ none.
 | 2026-12-24 | The modelling guide is split into pages (`guides.rs`): one read before any modelling, with the coordinates and what every model needs, and others it lists by when to read them. The recipes are pages by kind. |
 | 2026-12-24 | The front view looks from +Z and the side view from +X, as the modelling guide has models face, where they looked from -X and +Z. The source mesh is drawn along -X from the result, still on its left. |
 | 2026-12-24 | The MCP server answers a command with its outcome and what went wrong (`reply.rs`) rather than the whole status, which `status` still gives. |
+| 2026-12-24 | Measuring can answer with the solid's shape as a whole (`distill_core`'s `shape.rs`): its pieces, what it rests on, and its size from bottom to top. |
+| 2026-12-24 | The MCP server has a `guide` tool that reads the modelling guides and the script library, for agents that cannot read resources. |

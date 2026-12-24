@@ -10,6 +10,8 @@ use distill_bevy::{FieldAt, SdfData, SdfPipeline};
 use distill_core::{Aabb, Field, SparseField};
 use distill_protocol::{Bounds, Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 
+mod shape;
+
 /// Why a measurement was not made.
 #[derive(Debug, thiserror::Error)]
 pub enum MeasureError {
@@ -99,6 +101,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
             .map(|point| field.sample(Vec3::from(*point)))
             .collect(),
         volume: params.volume.then(|| field.volume()),
+        shape: params.shape.then(|| shape::shape(field)),
         voxel_size: field.grid.voxel_size,
     }
 }
@@ -152,6 +155,22 @@ mod tests {
             let normal = Vec3::from(hit.normal.unwrap());
             assert!(normal.dot(out) > 0.999, "{normal} at {:?}", hit.point);
         }
+    }
+
+    /// With no solid, the rest of what was asked is still answered.
+    #[test]
+    fn nothing_is_in_no_pieces() {
+        let (grid, values) = sphere();
+        let outside: Vec<f32> = values.iter().map(|value| value.abs() + 1.0).collect();
+        let field = Field::new(grid, &outside).unwrap();
+        let asked = MeasureParams {
+            shape: true,
+            volume: true,
+            ..default()
+        };
+        let answer = answer_with(&field, &asked);
+        assert_eq!(answer.shape.unwrap().piece_count, 0);
+        assert_eq!(answer.volume, Some(0.0));
     }
 
     #[test]

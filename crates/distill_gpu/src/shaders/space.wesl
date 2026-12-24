@@ -13,7 +13,10 @@
 // or moved past its mesh's bounds, as a rough look at the result finds it.
 
 /// The point a shape is evaluated at to show turned by `angle` radians about `axis`, a unit
-/// vector through the origin, right-handed: counterclockwise looking down the axis.
+/// vector through the origin, right-handed: counterclockwise with the axis
+/// pointing at you. A quarter turn, 1.5708, takes what points along +y to +z about x, +z to +x
+/// about y, and +x to +y about z: `cone(rotate(p, vec3<f32>(1.0, 0.0, 0.0), 1.5708), 0.5, 0.2, 0.0)`
+/// points its tip along +z.
 /// Turn about a centre `c` with `rotate(p - c, axis, angle)`.
 fn rotate(p: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
     // Turning the point back by `angle` shows the field turned forward.

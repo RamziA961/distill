@@ -6,6 +6,17 @@ measure a mirrored model after the mirror step, not the source. Ask for many thi
 call. Each answer gives the `voxel_size` it was measured at: places on the surface are found
 to within about one, so smaller differences say nothing.
 
+- **Shape** (`shape: true`): the solid as a whole, in a few lines of numbers. Ask for it
+  after each step that adds or moves a part, before rendering:
+  - `piece_count` above 1 means a part floats, or that specks are left over; the pieces'
+    boxes say which and where. One piece says that parts touch, not that a joint is strong:
+    measure how thick it is.
+  - `base` is the rectangle around what it rests on. To stand, a model needs
+    `center_of_mass` well inside it, the more so the higher it is; a small one is a round or
+    narrow underside, which a flat base cut mends.
+  - `levels` are eight cuts from bottom to top, each with the box around it and the parts it
+    is in, such as three through a body and an arm on each side. Compare them with what you
+    laid out, and with those from before a change to see what else it moved.
 - **Extents**: the box around the solid within a region. Leave sides out to make slabs:
   `{"min": [null, 0.12, null]}` is everything above y = 0.12, so its box is the head and
   ears; narrow slabs up the model find where a part starts, ends or is widest.

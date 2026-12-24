@@ -31,6 +31,7 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   each part looks like without knowing what it was meant to be, and rework the ones that
   read as something else, look unfinished from behind, or give the wrong mood.
 - **Check that parts touch.** Two parts that only look joined in a render can be apart:
-  `measure` a ray through the joint, which should not leave the solid between them. Follow a
-  bent part with a ray along each of its straight pieces, as one from end to end leaves the
-  solid at the bend.
+  `measure` with `shape: true` gives a `piece_count` above 1 for them. For how well they are
+  joined, send a ray through the joint, which should not leave the solid between them.
+  Follow a bent part with a ray along each of its straight pieces, as one from end to end
+  leaves the solid at the bend.

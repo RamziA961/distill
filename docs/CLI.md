@@ -94,10 +94,11 @@ fails partway leaves nothing in `DIR`. Files already there with the same names a
 Measures the result, as the control server's `distill/measure` and the MCP `measure` tool
 do, and prints the answer as one line of JSON. All sizes are in model units, the mesh's own.
 Each flag asks one thing, and at least one other than `--step` must be given; all but
-`--volume` and `--step` can be given again, and are answered in the order given.
+`--shape`, `--volume` and `--step` can be given again, and are answered in the order given.
 
 | Option | Answers |
 | --- | --- |
+| `--shape` | What the solid is like as a whole: how many pieces it is in, what it rests on, and its size at heights from bottom to top. |
 | `--volume` | The solid's volume, in cubic model units. |
 | `--point X,Y,Z` | The distance to the surface at the point, negative inside. |
 | `--ray ORIGIN DIRECTION` | Every place the ray crosses the surface, nearest first, each with the surface's normal there. Both are `X,Y,Z`; the direction need not be of unit length. |
@@ -126,6 +127,7 @@ $ distill measure assets/objects/cow.distill.ron --headless --volume --extent y=
 | `rays` | Per `--ray`, its crossings. Each has its `point`, its `distance` from the origin, whether the ray is `entering` the solid there or leaving it, and the surface's `normal`, a unit vector out of the solid. They alternate between entering and leaving, so the distances between them are the thicknesses of walls and the widths of gaps. |
 | `distances` | Per `--point`, the distance to the surface. Outside the grid it is the value at the grid's edge, so less than the true distance. |
 | `volume` | With `--volume`, the volume. Left out otherwise. |
+| `shape` | With `--shape`, the solid as a whole, y up: `piece_count`, the largest `pieces`, the largest one's `center_of_mass` and the `base` it rests on, and `levels`, cuts from bottom to top. Left out otherwise. |
 | `voxel_size` | A voxel's side on the grid it was measured on. Places on the surface are found to within about one. |
 
 A ray in along the reverse of a crossing's normal crosses the wall there square on, the

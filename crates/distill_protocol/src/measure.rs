@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Bounds;
+use crate::{Bounds, Shape};
 
 /// What to measure, all in model units. Ask several things at once: each list is answered
 /// in its own order.
@@ -27,6 +27,11 @@ pub struct MeasureParams {
     /// hollow saves.
     #[serde(default)]
     pub volume: bool,
+    /// What the solid is like as a whole: whether it is in one piece, what it rests on, and
+    /// its size at heights from bottom to top. Far cheaper than looking, and surer of what
+    /// touches.
+    #[serde(default)]
+    pub shape: bool,
 }
 
 /// A box of space, open on any side left out: `{}` is everywhere, and
@@ -64,6 +69,9 @@ pub struct Measurement {
     /// is close even for a coarse grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<f32>,
+    /// The solid as a whole, if asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
     /// A voxel's side on the grid it was measured on: places on the surface are found to
     /// within about one.
     pub voxel_size: f32,
