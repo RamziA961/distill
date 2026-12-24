@@ -16,7 +16,7 @@ use distill_protocol::{
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
-use crate::{base64, brp};
+use crate::{base64, brp, reply::Reply};
 
 /// The commands, each offered as a tool.
 fn commands() -> &'static [CommandSchema] {
@@ -196,7 +196,7 @@ fn settled() -> Result<Value, brp::CallError> {
 
 /// Runs the command `name`. An export first waits for the pipeline to settle, so it writes
 /// the result of every change made before it. A command that changes the object answers
-/// once the change has run, with the status beside its outcome, so its errors are there.
+/// once the change has run, with a [`Reply`], so its errors are there.
 fn command(name: &str, arguments: Value) -> Result<CallToolResult, brp::CallError> {
     let mut command = match arguments {
         Value::Object(fields) => fields,
@@ -211,7 +211,10 @@ fn command(name: &str, arguments: Value) -> Result<CallToolResult, brp::CallErro
     if exports || name == "save" {
         return Ok(text(outcome));
     }
-    Ok(text(json!({ "outcome": outcome, "status": settled()? })))
+    let status = serde_json::from_value(settled()?)
+        .map_err(|error| brp::CallError::Broken(error.to_string()))?;
+    let reply = json!(Reply::new(name, outcome, status));
+    Ok(text(reply))
 }
 
 /// `value` as compact JSON text: a model reads it as well without the layout, which

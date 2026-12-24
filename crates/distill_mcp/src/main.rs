@@ -25,6 +25,7 @@ mod brp;
 #[cfg(test)]
 mod evals;
 mod guides;
+mod reply;
 mod resources;
 mod tools;
 
@@ -59,9 +60,11 @@ so their order is the order things happen in.
 Work in a loop: read `status`, change the object with a command tool (`add_step`, \
 `set_script`, `set_value`, `open` and the rest), and look with `render`; turn a section on \
 with `view` to see inside, such as a shell's wall. A command that changes the object \
-answers once its change has run, with the status beside its outcome, so its compile and \
-step errors are there. Exports wait for every change before them. Steps are counted from 0. \
-`undo` takes back the last change to the steps, `redo` puts it back.
+answers once its change has run, briefly: its outcome, `settled`, `steepness`, and whatever \
+is wrong, such as a failing step or a face the result is cut off at, which are left out when \
+all is well. `status` gives everything, each step's parameters included. Exports wait for \
+every change before them. Steps are counted from 0. `undo` takes back the last change to \
+the steps, `redo` puts it back.
 
 Sizes are in model units, the mesh's own: read the model's bounds and the grid's voxel size \
 in `status` before choosing distances such as a wall's thickness. Details thinner than \
