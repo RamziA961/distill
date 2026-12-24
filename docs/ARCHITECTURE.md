@@ -229,7 +229,7 @@ flowchart LR
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields`,
   each named in the main world by a `FieldHandle`; the render world forgets a field once
   every handle to it is dropped, as a new grid or another step previewed leaves it.
-  `distill_gpu`'s `StepRunner` runs a step in passes in one encoder: the script at every
+  `distill_gpu`'s `StepRunner` runs a step in one compute pass: the script at every
   cell's corners; `choose`, which gives a brick to each cell whose corners lie on both
   sides of the surface, or which no corner proves outside the output's `Band`, at the
   steepness its corners show (each corner's gradient from its three edges) and at least a
@@ -286,7 +286,7 @@ flowchart LR
 
 Code: `crates/distill_bevy/src/script.rs` compiles scripts, `crates/distill_bevy/src/pipeline.rs`
 holds the asset and the status, `crates/distill_bevy/src/pipeline/run.rs` runs, and
-`crates/distill_gpu/src/script.rs` runs one step, its passes in
+`crates/distill_gpu/src/script.rs` runs one step, its shaders in
 `crates/distill_gpu/src/shaders/script.wesl` and `step.wesl`. `crates/distill_bevy/src/voxelization/room.rs`
 works out the room, and `crates/distill_bevy/src/pipeline/room.rs` keeps it in step with the
 pipeline. The library is in `crates/distill_gpu/src/shaders/`, its references made by
@@ -328,6 +328,8 @@ from its sparse field on the GPU; nothing is meshed to draw it.
   CPU, through `Field`, on a copy of the previewed field. The copy is read back without
   waiting each time the field changes and the pipeline settles, and another thread works
   out the size and volume; it is kept only while a tool or the section is on.
+- **GPU setup**: GPU memory is taken in small blocks, so what a resize frees is given back
+  (`src/gpu.rs`).
 - **Pace**: the window is drawn at the display's refresh while a pipeline has not settled,
   the window gets events or an image is captured, and for half a second after; then ten
   times a second (`src/pace.rs`).

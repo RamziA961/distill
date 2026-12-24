@@ -812,9 +812,11 @@ fn forget_old_grid(
         sdf.fields.retain(|id, _| *id == preview);
         sdf.replay = None;
         sdf.kept.clear();
-        // Its handles name the old grid's fields, which the render world then forgets.
+        // Its handles name the old grid's fields, which the render world then forgets:
+        // all but the one still shown, let go of once it no longer is.
         *outputs = StepOutputs {
             generation: outputs.generation,
+            released: vec![sdf.preview.clone()],
             ..default()
         };
         // A run on the old grid not yet back is not wanted.
@@ -857,6 +859,8 @@ fn queue_runs(
             let generation = outputs.generation;
             *outputs = StepOutputs {
                 grid: Some(voxelized.grid),
+                // The old grid's, still shown.
+                released: std::mem::take(&mut outputs.released),
                 generation,
                 ..default()
             };

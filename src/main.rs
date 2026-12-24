@@ -17,6 +17,7 @@ use launch::Launch;
 mod camera;
 mod command;
 mod editor;
+mod gpu;
 mod headless;
 mod keymap;
 mod launch;
@@ -39,7 +40,7 @@ fn main() -> AppExit {
 /// Opens the window, on `file` if given.
 fn window(file: Option<std::path::PathBuf>) -> AppExit {
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+    app.add_plugins(DefaultPlugins.set(gpu::render_plugin()).set(WindowPlugin {
         primary_window: Some(Window {
             present_mode: present_mode(),
             ..default()
