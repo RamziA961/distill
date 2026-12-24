@@ -1,7 +1,9 @@
 //! A rough look at what an entity's steps compute, in the render world, so its grid can
 //! be fitted to the result before the mesh is voxelized: see [`crate::GridRoom`]. The mesh
 //! is voxelized at cells' corners alone over the largest box the grid may take, each step
-//! that runs is run there at corners, and where the result reaches is read back.
+//! that runs is run there at corners, and where the result reaches is read back. The same
+//! is then done over the box where that found a surface, with corners closer together, for
+//! parts too thin for the first to see.
 //!
 //! Far from the mesh a corner costs little: on the example cow, at the corners' spacing
 //! used, a look takes the GPU about 12 ms. A long pipeline's is spread over frames, as its
@@ -31,7 +33,7 @@ use crate::{
     render_jobs::{Encoder, RenderJob, add_render_jobs},
     sdf::SharedSteps,
     slabs::{Slabs, record_slabs},
-    voxelization::GpuVoxelizer,
+    voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu},
 };
 
 /// Asks for a rough look at what an entity's steps compute, until it is in.
@@ -91,6 +93,8 @@ pub(super) struct Job {
     sent: Option<(ExtentProbe, StepCounts)>,
     /// Where the result reaches, once back, while how far each step reads is not.
     extent: Option<CornerExtent>,
+    /// What the first look found, once the closer one is under way.
+    first: Option<(CornerExtent, Result<Vec<Reads>, String>)>,
 }
 
 /// A rough look partly recorded: its slabs' first item is the mesh, the rest its steps.
@@ -138,6 +142,7 @@ impl RenderJob for Look {
             recording: None,
             sent: None,
             extent: None,
+            first: None,
         }
     }
 
@@ -165,7 +170,20 @@ impl RenderJob for Look {
                 .poll(wgpu_device)?
                 .map(|counts| counts.iter().map(|count| count.reads).collect())
                 .map_err(|error| error.to_string());
-            return done(Ok((job.extent.expect("read above"), reads)));
+            let extent = job.extent.take().expect("read above");
+            job.sent = None;
+            // How far the steps read is as the first look found it: it saw all they read.
+            if let Some((rough, reads)) = job.first.take() {
+                return done(Ok((both_looks(rough, &extent), reads)));
+            }
+            let closer = closer_grid(&extent, &job.bvh.bounds(), |grid| {
+                fits_gpu(Some(device), grid)
+            });
+            let Some(closer) = closer else {
+                return done(Ok((extent, reads)));
+            };
+            job.first = Some((extent, reads));
+            job.look.grid = closer;
         }
         let (Some(voxelizer), Some(steps), Some(check)) = (voxelizer, steps, check) else {
             return done(Err(

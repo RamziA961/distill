@@ -2,7 +2,7 @@
 //! grid, from its cells' corners, to fit the grid it runs on before running it there. See
 //! [`crate::Voxelizer::voxelize_corners`] and [`crate::StepRunner::run_corners`].
 
-use distill_core::{Aabb, SdfGrid};
+use distill_core::{Aabb, BRICK, SdfGrid};
 use glam::Vec3;
 
 use crate::{
@@ -16,9 +16,9 @@ use crate::{
 
 /// Must match `@workgroup_size` of `extent` in `extent.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
-/// `Found` in `extent.wesl`: six face keys, then the box's lowest and highest points, three
-/// words each.
-const FOUND_WORDS: usize = 12;
+/// `Found` in `extent.wesl`: six face keys, then the lowest and highest points of the
+/// solid's box and of the box near a surface, three words each.
+const FOUND_WORDS: usize = 18;
 
 /// Where a field reaches, from its cells' corners alone, as an [`ExtentCheck`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +32,10 @@ pub struct CornerExtent {
     /// steep the field. A flat surface is placed exactly; a curved one can bulge a little
     /// past the crossings, and detail finer than a cell can lie between corners unseen.
     pub solid: Option<Aabb>,
+    /// The box anything of the solid lies in, seen by the corners or not, for a field no
+    /// steeper than a distance: of all within half a cell's diagonal of the corners that
+    /// close to a surface, or `None` if none is.
+    pub near: Option<Aabb>,
 }
 
 impl CornerExtent {
@@ -106,9 +110,17 @@ fn report(words: &[u32], grid: &SdfGrid) -> CornerExtent {
         }));
         grid.min + (voxels + 0.5) * grid.voxel_size
     };
+    // No point is further from its cell's nearest corner.
+    let half_diagonal = 0.5 * 3.0_f32.sqrt() * BRICK as f32 * grid.voxel_size;
     CornerExtent {
         lowest: std::array::from_fn(|face| from_key(!words[face])),
         solid: (words[9] != 0).then(|| Aabb::new(point(6, u32::MAX), point(9, 0))),
+        near: (words[15] != 0).then(|| {
+            Aabb::new(
+                point(12, u32::MAX) - half_diagonal,
+                point(15, 0) + half_diagonal,
+            )
+        }),
     }
 }
 
