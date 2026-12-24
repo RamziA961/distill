@@ -15,7 +15,7 @@ pub enum CallError {
     /// Nothing answers on the port: the app is not running with its control server.
     #[error(
         "The distill app is not running with its control server on port {port}. Start it with \
-         `mise run run-remote` or `cargo run --features remote -- <object or mesh>`."
+         `mise run run-remote` or `cargo run --features remote -- open <object or mesh>`."
     )]
     NotRunning { port: u16 },
     /// The app answered with an error, such as a command it could not carry out.

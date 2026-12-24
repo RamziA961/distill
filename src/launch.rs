@@ -3,18 +3,20 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use distill_bevy::WorkBox;
 use distill_protocol::{MeasureParams, Ray, Region, SliceKind};
 
-/// Turns a mesh, or nothing at all, into a signed distance field, runs shader steps over it,
-/// and exports the result as a mesh or PNG slices. Every command opens the window; `export`
-/// and `measure` do without it, and exit once done, with `--headless`.
+/// Runs shader steps over a mesh's signed distance field, and exports the result.
+///
+/// The result is written as a mesh or as PNG slices. An object can also start from nothing,
+/// its steps adding the shapes.
+///
+/// Every command opens the window; with no command it opens with nothing in it. `export` and
+/// `measure` do without the window, and exit once done, with `--headless`.
 #[derive(Parser, Debug, PartialEq)]
-#[command(name = "distill", args_conflicts_with_subcommands = true)]
+#[command(name = "distill", version)]
 pub struct Launch {
-    /// A .distill.ron object or an OBJ mesh to open, as `distill open` does.
-    pub file: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<LaunchCommand>,
 }
@@ -24,7 +26,12 @@ pub enum LaunchCommand {
     /// Starts an object with no mesh, whose steps add its shapes.
     New {
         /// The side of the box to work in, in model units: about the model's size is best.
-        #[arg(long, value_parser = work_box, default_value_t = WorkBox::default().side())]
+        #[arg(
+            long,
+            value_parser = work_box,
+            default_value_t = WorkBox::default().side(),
+            allow_negative_numbers = true
+        )]
         size: f32,
     },
     /// Opens a .distill.ron object, or an OBJ mesh as an object with no steps.
@@ -37,12 +44,15 @@ pub enum LaunchCommand {
 /// a step that is on does not compile or run.
 #[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Writes the result: the mesh as OBJ and STL, and PNG slices if asked for. Prints each
-    /// mesh file written and the slices' folder, one a line; writes nothing if anything
-    /// fails.
+    /// Writes the result as a mesh, and as PNG slices if asked for.
+    ///
+    /// The mesh is written as OBJ and as STL. Prints each mesh file written and the slices'
+    /// folder, one a line; writes nothing if anything fails.
     Export(ExportArgs),
-    /// Measures the result, as the control server's `distill/measure` does, and prints its
-    /// answer as one line of JSON.
+    /// Measures the result.
+    ///
+    /// Prints the answer as one line of JSON, as the control server's `distill/measure` gives
+    /// it.
     Measure(MeasureArgs),
 }
 
@@ -66,7 +76,12 @@ pub struct ObjectArgs {
     #[arg(long)]
     pub headless: bool,
     /// How many seconds the pipeline may take to run before the job is given up.
-    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        allow_negative_numbers = true
+    )]
     pub timeout: u64,
 }
 
@@ -87,14 +102,19 @@ pub struct ExportArgs {
 }
 
 /// Measuring the result. Each flag asks one thing, and each but `--volume` and `--step`
-/// may be given again for more; the answer lists them in the order given.
+/// may be given again for more; the answer lists them in the order given. At least one must
+/// ask something.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
+#[command(group = ArgGroup::new("asked")
+    .args(["volume", "points", "rays", "extents"])
+    .required(true)
+    .multiple(true))]
 pub struct MeasureArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
     /// Measures the model as this step, counted from 0, leaves it, rather than the
     /// pipeline's result.
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     pub step: Option<usize>,
     /// The solid's volume, in cubic model units.
     #[arg(long)]
@@ -242,19 +262,25 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_or_a_file_open_the_window() {
-        assert_eq!(
-            read("").unwrap(),
-            Launch {
-                file: None,
-                command: None
-            }
-        );
-        assert_eq!(
-            read("cow.distill.ron").unwrap().file,
-            Some("cow.distill.ron".into())
-        );
-        assert!(read("a.obj b.obj").is_err());
+    fn no_arguments_open_the_window_and_a_file_needs_a_command() {
+        assert_eq!(read("").unwrap(), Launch { command: None });
+        assert!(read("cow.distill.ron").is_err());
+    }
+
+    /// What is wrong is named, not hidden behind an argument taken for something else.
+    #[test]
+    fn a_mistake_is_answered_with_what_is_wrong() {
+        for (line, says) in [
+            ("exprot cow.obj out", "'export'"),
+            ("new --size -1", "from 0.001 to 1000000"),
+            ("export cow.obj out --timeout -5", "--timeout"),
+            ("measure cow.obj", "--volume"),
+            ("measure cow.obj --step 1", "--volume"),
+        ] {
+            let error = read(line).unwrap_err().to_string();
+            assert!(error.contains(says), "{line}: {error}");
+            assert!(!error.contains("unexpected"), "{line}: {error}");
+        }
     }
 
     #[test]

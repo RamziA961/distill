@@ -34,7 +34,7 @@ fn main() -> AppExit {
         Some(LaunchCommand::Job(job)) => window(None, Some(job)),
         Some(LaunchCommand::New { size }) => window(Some(First::Blank { size }), None),
         Some(LaunchCommand::Open { file }) => window(Some(First::File(file)), None),
-        None => window(launch.file.map(First::File), None),
+        None => window(None, None),
     }
 }
 

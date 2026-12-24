@@ -28,8 +28,8 @@ slices; the slicer for resin printers is still to come.
 ## Getting started
 
 ```sh
-mise install                                      # Rust toolchain with clippy and rustfmt
-mise run run -- assets/objects/cow.distill.ron    # build and open the example object
+mise install                                           # Rust toolchain with clippy and rustfmt
+mise run run -- open assets/objects/cow.distill.ron    # build and open the example object
 ```
 
 The example is a cow with two steps, grow and ripple, drawn beside the mesh it was made

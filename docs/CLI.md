@@ -11,9 +11,9 @@ distill export FILE DIR …      # open it and write the result as a mesh, and s
 distill measure FILE …         # open it and measure the result
 ```
 
-`distill FILE` is short for `distill open FILE`. `distill --help` lists the commands, and
-`distill <command> --help` a command's options. From a checkout, `mise run run-release` runs
-an optimized build and passes its arguments on:
+`distill --help` lists the commands, `distill <command> --help` a command's options, and
+`distill --version` prints the version. From a checkout, `mise run run-release` runs an
+optimized build and passes its arguments on:
 `mise run run-release export assets/objects/cow.distill.ron out --headless`.
 
 A `FILE` is a `.distill.ron` object, or an OBJ mesh to import as an object with no steps.
@@ -93,8 +93,8 @@ fails partway leaves nothing in `DIR`. Files already there with the same names a
 
 Measures the result, as the control server's `distill/measure` and the MCP `measure` tool
 do, and prints the answer as one line of JSON. All sizes are in model units, the mesh's own.
-Each flag asks one thing; all but `--volume` and `--step` can be given again, and are
-answered in the order given.
+Each flag asks one thing, and at least one other than `--step` must be given; all but
+`--volume` and `--step` can be given again, and are answered in the order given.
 
 | Option | Answers |
 | --- | --- |
