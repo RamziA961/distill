@@ -159,7 +159,10 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
     }
     let add = ui
         .button("+ Add step")
-        .on_hover_text("A step with a new, blank script");
+        .on_hover_text(match model.is_empty() {
+            true => "A step with a new script, to start from",
+            false => "A step with a new, blank script",
+        });
     if add.clicked() {
         actions.commands.push(Command::AddStep {
             name: None,

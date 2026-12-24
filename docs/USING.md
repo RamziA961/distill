@@ -19,8 +19,8 @@ file, the app opens empty. With the buttons at the top of the Pipeline window, o
 object, import an OBJ mesh, such as those in `assets/models`, or start a new object. The
 [command line](CLI.md) can do each as it starts the app.
 
-A new object has no mesh: its steps add the shapes. This step adds a ball, to nothing or to
-whatever the steps before it made:
+A new object has no mesh: its steps add the shapes. Its first step starts as a ball, and the
+same script adds one to whatever other steps have made:
 
 ```wgsl
 import distill::sdf::{op_union, sphere};
@@ -32,9 +32,10 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ```
 
-It is worked on in a box about the origin, 2 units a side unless you change **Work box** in
-the Pipeline window. The box sets how fine the detail is, so make it about the model's size;
-shapes can still reach past it.
+Put another shape from the [library](../crates/distill_gpu/src/shaders/sdf.wesl) in the
+ball's place to add that instead. The object is worked on in a box about the origin, 2 units
+a side unless you change **Work box** in the Pipeline window. The box sets how fine the
+detail is, so make it about the model's size; shapes can still reach past it.
 
 The window's title marks unsaved changes with `*`, and the app asks before losing them.
 
