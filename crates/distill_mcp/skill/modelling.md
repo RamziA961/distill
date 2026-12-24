@@ -27,8 +27,8 @@ what every model needs, and lists at its end the pages to read when the task cal
   each axis, so the ground is a height you choose near -40, not 0.
 - **Angles** are radians, and turn right-handed about their axis.
 - **`render`** looks at the +z side at `yaw` 0, the +x side at 1.57, the back at 3.14 and
-  the -x side at -1.57. A negative `pitch` looks down: near -1.5, straight down. The fixed
-  views of `camera` are the app's own: its `front` looks from -x.
+  the -x side at -1.57. A negative `pitch` looks down: near -1.5, straight down. The `front`
+  view of `camera` looks from +z too, and `side` from +x.
 
 ## The loop
 

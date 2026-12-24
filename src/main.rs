@@ -122,9 +122,9 @@ fn present_mode() -> PresentMode {
     }
 }
 
-/// The camera starts on the -X side, looking at the origin, where the result is drawn.
+/// The camera starts on the +Z side, looking at the origin, where the result is drawn.
 fn spawn_camera(mut commands: Commands) {
-    let orbit = OrbitCamera::looking_from(Vec3::new(-10.0, 5.0, 0.0), Vec3::ZERO);
+    let orbit = OrbitCamera::looking_from(Vec3::new(0.0, 5.0, 10.0), Vec3::ZERO);
     commands.spawn((
         Camera3d::default(),
         MainCamera,
