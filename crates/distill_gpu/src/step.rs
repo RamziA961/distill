@@ -219,8 +219,28 @@ impl StepRunner {
         } else {
             interpolation_error(grid)
         };
+        let writer = Writer {
+            corners: &step.corners,
+            bricks: &step.bricks,
+            values: step.values.uniform(),
+            nudge,
+            prepare: None,
+        };
+        self.write(device, encoder, &writer, input, output);
+    }
+
+    /// Records the pass in which `writer` writes `output` from `input`: see [`Self::run`].
+    pub(crate) fn write(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        writer: &Writer,
+        input: Banded,
+        output: Banded,
+    ) {
+        let grid = input.field.grid();
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, &step.values, input, output, nudge);
+            self.script_groups(device, &writer.values, input, output, writer.nudge);
         let (input, output) = (input.field, output.field);
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = buffer_group(
@@ -243,12 +263,18 @@ impl StepRunner {
         // about 100 KB of GPU memory each, and never frees them. Each dispatch uses only the
         // groups in its pipeline's layout, so one can read the pool another wrote.
         let mut pass = begin(encoder, "distill step", &[(1, &write), (3, &marks)]);
+        let own = |pass: &mut wgpu::ComputePass| {
+            if let Some((_, group)) = writer.prepare {
+                pass.set_bind_group(2, group, &[]);
+            }
+        };
         let bricks = |pass: &mut wgpu::ComputePass| {
             pass.set_pipeline(&self.arguments);
             pass.set_bind_group(2, &dispatch, &[]);
             pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(&step.bricks);
+            pass.set_pipeline(writer.bricks);
             pass.set_bind_group(0, &read, &[]);
+            own(pass);
             pass.dispatch_workgroups_indirect(output.dispatch(), 0);
             pass.set_pipeline(&self.leaks);
             pass.set_bind_group(0, &read_output, &[]);
@@ -256,7 +282,11 @@ impl StepRunner {
         };
 
         pass.set_bind_group(0, &read, &[]);
-        pass.set_pipeline(&step.corners);
+        if let Some((prepare, _)) = writer.prepare {
+            prepare(&mut pass);
+        }
+        own(&mut pass);
+        pass.set_pipeline(writer.corners);
         dispatch_over(&mut pass, WORKGROUP_SIZE, corners);
         pass.set_pipeline(&self.choose);
         dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
@@ -272,6 +302,18 @@ impl StepRunner {
         pass.set_pipeline(&self.propagate);
         pass.set_bind_group(2, &counted, &[]);
         pass.dispatch_workgroups(1, 1, 1);
+    }
+
+    /// The layout of the pipelines of a [`Writer`] that binds a group of its own, laid out as
+    /// `own`.
+    pub(crate) fn writer_layout(
+        &self,
+        device: &wgpu::Device,
+        own: &wgpu::BindGroupLayout,
+    ) -> wgpu::PipelineLayout {
+        let (read, write) = (Some(&self.read_layout), Some(&self.write_layout));
+        let groups = [read, write, Some(own), Some(&self.marks_layout)];
+        pipeline_layout(device, "distill step writer", &groups)
     }
 
     /// Records the passes running `step` from `input` into `output` at their cells'
@@ -296,7 +338,7 @@ impl StepRunner {
         let grid = input.grid();
         let ScriptGroups { read, write, marks } = self.script_groups(
             device,
-            &step.values,
+            &step.values.uniform(),
             input.banded(Band::SURFACE),
             output.banded(Band::SURFACE),
             nudge,
@@ -316,11 +358,11 @@ impl StepRunner {
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
     /// read, `output` to write, and the output's marks with both bands, how far to nudge
     /// what is read outside the input's bricks, `nudge`, in model units, and the script's
-    /// `values`.
+    /// `values`, as [`ScriptValues::uniform`] gives them.
     fn script_groups(
         &self,
         device: &wgpu::Device,
-        values: &ScriptValues,
+        values: &[u32],
         input: Banded,
         output: Banded,
         nudge: f32,
@@ -338,7 +380,7 @@ impl StepRunner {
         let values = filled_buffer(
             device,
             "distill step values",
-            bytemuck::cast_slice(&values.uniform()),
+            bytemuck::cast_slice(values),
             wgpu::BufferUsages::UNIFORM,
         );
         ScriptGroups {
@@ -377,6 +419,25 @@ impl StepRunner {
 /// reads outside its input's bricks by this much to see whether the result depends on it.
 pub fn interpolation_error(grid: &distill_core::SdfGrid) -> f32 {
     0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
+}
+
+/// Records what a [`Writer`] needs worked out first, in the step's pass, the input bound at
+/// group 0.
+pub(crate) type Prepare<'a> = &'a dyn Fn(&mut wgpu::ComputePass);
+
+/// What works out a step's output: a script, or a step built in.
+pub(crate) struct Writer<'a> {
+    /// Writes the output at every cell's corners.
+    pub(crate) corners: &'a wgpu::ComputePipeline,
+    /// Writes the output at every voxel of the latest round of bricks given.
+    pub(crate) bricks: &'a wgpu::ComputePipeline,
+    /// The script's values, or zeros, a uniform's worth.
+    pub(crate) values: Vec<u32>,
+    /// How far to nudge what is read outside the input's bricks: see [`interpolation_error`].
+    pub(crate) nudge: f32,
+    /// What it needs worked out first, and the group of its own holding that, which both
+    /// pipelines bind at group 2.
+    pub(crate) prepare: Option<(Prepare<'a>, &'a wgpu::BindGroup)>,
 }
 
 /// What [`StepRunner::script_groups`] gives.

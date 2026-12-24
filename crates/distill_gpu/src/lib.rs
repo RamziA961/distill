@@ -19,6 +19,7 @@ mod sparse;
 mod steepness;
 mod step;
 mod timer;
+mod true_distances;
 mod voxelize;
 mod wgpu_helpers;
 
@@ -36,4 +37,5 @@ pub use sparse::{BRICK_SIDE, BRICK_VOXELS, Banded, SparseSdf, TooManyBricks};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use step::{LookStep, ScriptStep, StepRunner, interpolation_error};
 pub use timer::PassTimer;
+pub use true_distances::TrueDistances;
 pub use voxelize::{BrickChoice, ChosenBricks, Voxelization, VoxelizeError, Voxelizer};

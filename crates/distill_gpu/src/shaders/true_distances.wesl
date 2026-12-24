@@ -1,0 +1,310 @@
+// Measures a field's distances again from its own surface, which stays where it is, for a
+// field a step has bent, stretched or displaced. See distill_gpu's `TrueDistances`.
+//
+// First every cell's corner learns of a point of the surface near it: `find` gathers, in
+// each brick, the points nearest its cell's corners, `gather` gives each corner the nearest
+// its cells found, and rounds of `spread` pass them on from corner to corner, further than
+// a cell at first (jump flooding). Then `corners` and `bricks`, run as a script's are, slide
+// along the surface from the points a voxel's cell knows of to the one nearest the voxel.
+
+import package::script::{
+    brick_slot, brick_voxel, corner_voxel, is_brick, is_corner, write_brick, write_corner,
+};
+import package::sparse::{
+    BRICK, EMPTY, SIDE, atlas_origin, cell_at, cell_index_of, cells_of, corner_index_of,
+    field_at, field_sample,
+};
+import package::sparse_field::{field_pool, field_table, grid};
+
+// A point of the surface: the cell it is in, or EMPTY for none, and where in the cell, as
+// `pack` holds it.
+struct SurfacePoint {
+    cell: u32,
+    local: u32,
+}
+
+// The point each corner knows of: read, and written for the next pass.
+@group(2) @binding(0)
+var<storage, read> known: array<SurfacePoint>;
+
+@group(2) @binding(1)
+var<storage, read_write> learned: array<SurfacePoint>;
+
+// The point nearest each corner of each brick's cell, in the cell, packed: eight a brick.
+@group(2) @binding(2)
+var<storage, read_write> found: array<u32>;
+
+// How many corners away `spread` looks.
+@group(2) @binding(3)
+var<uniform> reach: vec4<u32>;
+
+// Steps along each axis of a cell that a packed point is held to.
+const PACKED_STEPS: f32 = 1023.0;
+
+// Points a voxel starts from, the nearest its cell's corners know of, and how many times it
+// moves along the surface from each.
+const STARTS: u32 = 3u;
+const MOVES: u32 = 4u;
+
+// Voxels a move goes along the surface at most, and those below which it has arrived.
+const LONGEST_MOVE: f32 = 2.0;
+const ARRIVED: f32 = 0.03;
+
+// Voxels from the surface, as the field tells it, within which a voxel starts from itself
+// too.
+const NEAR: f32 = 3.0;
+
+// Further than any point: no distance found.
+const NOWHERE: f32 = 1e9;
+
+// `local`, a place in a cell in voxels from its first voxel, in 30 bits.
+fn pack(local: vec3<f32>) -> u32 {
+    let steps = vec3<u32>(round(local / f32(BRICK) * PACKED_STEPS));
+    return steps.x | (steps.y << 10u) | (steps.z << 20u);
+}
+
+// Where `point` is, in voxels from the grid's first.
+fn place(point: SurfacePoint) -> vec3<f32> {
+    let steps = (vec3<u32>(point.local) >> vec3<u32>(0u, 10u, 20u)) & vec3<u32>(1023u);
+    let cell = cell_at(point.cell, cells_of(grid.resolution));
+    return vec3<f32>(cell * BRICK) + vec3<f32>(steps) * f32(BRICK) / PACKED_STEPS;
+}
+
+// The corner of a cell at `index`, of eight, x changing fastest.
+fn corner_step(index: u32) -> vec3<u32> {
+    return vec3<u32>(index & 1u, (index >> 1u) & 1u, (index >> 2u) & 1u);
+}
+
+// Finds the points of the surface nearest each corner of a cell with a brick, among those
+// where the field changes sign between two neighbouring voxels.
+@compute @workgroup_size(4, 4, 4)
+fn find(@builtin(global_invocation_id) cell: vec3<u32>) {
+    let n = cells_of(grid.resolution);
+    if (any(cell >= n)) {
+        return;
+    }
+    let slot = field_table[cell_index_of(cell, n)];
+    if (slot == EMPTY) {
+        return;
+    }
+    let origin = atlas_origin(slot, textureDimensions(field_pool).xy / SIDE);
+    // Past the grid's far faces a brick only repeats its last voxels.
+    let last = min(vec3<u32>(BRICK), grid.resolution - 1u - cell * BRICK);
+    var nearest: array<f32, 8>;
+    var points: array<u32, 8>;
+    for (var corner = 0u; corner < 8u; corner++) {
+        nearest[corner] = NOWHERE;
+        points[corner] = EMPTY;
+    }
+    for (var z = 0u; z <= last.z; z++) {
+        for (var y = 0u; y <= last.y; y++) {
+            for (var x = 0u; x <= last.x; x++) {
+                let voxel = vec3<u32>(x, y, z);
+                let value = textureLoad(field_pool, origin + voxel, 0).x;
+                for (var axis = 0u; axis < 3u; axis++) {
+                    if (voxel[axis] == last[axis]) {
+                        continue;
+                    }
+                    var next = voxel;
+                    next[axis] += 1u;
+                    let beyond = textureLoad(field_pool, origin + next, 0).x;
+                    if ((value < 0.0) == (beyond < 0.0)) {
+                        continue;
+                    }
+                    var point = vec3<f32>(voxel);
+                    point[axis] += value / (value - beyond);
+                    for (var corner = 0u; corner < 8u; corner++) {
+                        let away = distance(point, vec3<f32>(corner_step(corner) * BRICK));
+                        if (away < nearest[corner]) {
+                            nearest[corner] = away;
+                            points[corner] = pack(point);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (var corner = 0u; corner < 8u; corner++) {
+        found[slot * 8u + corner] = points[corner];
+    }
+}
+
+// Gives each corner the nearest point the cells about it found for it.
+@compute @workgroup_size(4, 4, 4)
+fn gather(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!is_corner(corner)) {
+        return;
+    }
+    let n = cells_of(grid.resolution);
+    let at = vec3<f32>(corner * BRICK);
+    var best = SurfacePoint(EMPTY, 0u);
+    var nearest = NOWHERE;
+    for (var index = 0u; index < 8u; index++) {
+        // The cell whose corner `index` this is.
+        let step = corner_step(index);
+        if (any(corner < step) || any(corner - step >= n)) {
+            continue;
+        }
+        let cell = cell_index_of(corner - step, n);
+        let slot = field_table[cell];
+        if (slot == EMPTY) {
+            continue;
+        }
+        let point = SurfacePoint(cell, found[slot * 8u + index]);
+        if (point.local == EMPTY) {
+            continue;
+        }
+        let away = distance(at, place(point));
+        if (away < nearest) {
+            nearest = away;
+            best = point;
+        }
+    }
+    learned[corner_index_of(corner, n)] = best;
+}
+
+// Gives each corner the nearest of the points it and the corners `reach` away about it
+// know of.
+@compute @workgroup_size(4, 4, 4)
+fn spread(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!is_corner(corner)) {
+        return;
+    }
+    let n = cells_of(grid.resolution);
+    let at = vec3<f32>(corner * BRICK);
+    var best = SurfacePoint(EMPTY, 0u);
+    var nearest = NOWHERE;
+    for (var i = 0u; i < 27u; i++) {
+        let step = vec3<i32>(vec3<u32>(i % 3u, (i / 3u) % 3u, i / 9u)) - 1;
+        let other = vec3<i32>(corner) + step * i32(reach.x);
+        if (any(other < vec3<i32>(0)) || any(other > vec3<i32>(n))) {
+            continue;
+        }
+        let point = known[corner_index_of(vec3<u32>(other), n)];
+        if (point.cell == EMPTY) {
+            continue;
+        }
+        let away = distance(at, place(point));
+        if (away < nearest) {
+            nearest = away;
+            best = point;
+        }
+    }
+    learned[corner_index_of(corner, n)] = best;
+}
+
+// The least distance found from `voxel` to the surface, in voxels, or `least` if that is
+// less: moving from `start` onto the surface and along it towards the point nearest
+// `voxel`, both at once.
+fn slide(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
+    var best = least;
+    var at = start;
+    for (var moved = 0u; moved <= MOVES; moved++) {
+        // The field's value and slope here, and whether the surface passes among the four
+        // samples the slope is taken from.
+        let e = vec2<f32>(0.5, -0.5);
+        let a = field_sample(at + e.xyy);
+        let b = field_sample(at + e.yyx);
+        let c = field_sample(at + e.yxy);
+        let d = field_sample(at + e.xxx);
+        let slope = e.xyy * a + e.yyx * b + e.yxy * c + e.xxx * d;
+        let steepness = max(length(slope), 1e-3);
+        let normal = slope / steepness;
+        let off = field_sample(at) / steepness;
+        if (min(min(a, b), min(c, d)) < 0.0 && max(max(a, b), max(c, d)) > 0.0) {
+            // It may lie as much further from the surface as this point is off it.
+            best = min(best, distance(voxel, at) + abs(off));
+        }
+        let away = voxel - at;
+        var along = away - normal * dot(away, normal);
+        let length_along = length(along);
+        if (length_along < ARRIVED && abs(off) < ARRIVED) {
+            break;
+        }
+        along *= min(1.0, LONGEST_MOVE / max(length_along, 1e-6));
+        at += along - normal * clamp(off, -1.0, 1.0);
+    }
+    return best;
+}
+
+// The distance from voxel `id`, in `cell`, to the surface, in model units, negative inside,
+// where the field is `d`; or `d` in a field with no surface.
+fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
+    let n = cells_of(grid.resolution);
+    let voxel = vec3<f32>(id);
+    // The nearest points the cell's corners know of, nearest first.
+    var starts: array<vec3<f32>, STARTS>;
+    var away: array<f32, STARTS>;
+    for (var i = 0u; i < STARTS; i++) {
+        away[i] = NOWHERE;
+    }
+    for (var corner = 0u; corner < 8u; corner++) {
+        let point = known[corner_index_of(cell + corner_step(corner), n)];
+        if (point.cell == EMPTY) {
+            continue;
+        }
+        var start = place(point);
+        var distance_to = distance(voxel, start);
+        var same = false;
+        for (var i = 0u; i < STARTS; i++) {
+            same = same || (away[i] < NOWHERE && distance(starts[i], start) < 0.1);
+        }
+        if (same) {
+            continue;
+        }
+        for (var i = 0u; i < STARTS; i++) {
+            if (distance_to < away[i]) {
+                let start_before = starts[i];
+                let away_before = away[i];
+                starts[i] = start;
+                away[i] = distance_to;
+                start = start_before;
+                distance_to = away_before;
+            }
+        }
+    }
+    if (away[0] >= NOWHERE) {
+        return d;
+    }
+    var least = NOWHERE;
+    if (abs(d) < NEAR * grid.voxel_size) {
+        least = slide(voxel, voxel, least);
+    }
+    for (var i = 0u; i < STARTS; i++) {
+        if (away[i] < NOWHERE) {
+            least = slide(voxel, starts[i], least);
+        }
+    }
+    // The points themselves are on the surface, to within how they are packed.
+    least = min(least, away[0]) * grid.voxel_size;
+    return select(least, -least, d < 0.0);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn corners(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!is_corner(corner)) {
+        return;
+    }
+    let id = corner_voxel(corner);
+    let d = field_at(id) * grid.voxel_size;
+    let cell = min(corner, cells_of(grid.resolution) - 1u);
+    write_corner(corner, true_distance(id, cell, d), d);
+}
+
+@compute @workgroup_size(9, 9, 1)
+fn bricks(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+) {
+    let slot = brick_slot(group);
+    if (!is_brick(slot)) {
+        return;
+    }
+    for (var z = 0u; z < SIDE; z++) {
+        let texel = vec3<u32>(local.xy, z);
+        let id = brick_voxel(slot, texel);
+        let cell = min(id / BRICK, cells_of(grid.resolution) - 1u);
+        let d = field_at(id) * grid.voxel_size;
+        write_brick(slot, texel, true_distance(id, cell, d), d);
+    }
+}

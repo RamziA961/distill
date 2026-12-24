@@ -10,6 +10,7 @@ mod readback;
 mod reads;
 mod scripts;
 mod steepness;
+mod true_distances;
 mod voxelize;
 
 use distill_core::SdfGrid;

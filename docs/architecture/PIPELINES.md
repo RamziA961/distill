@@ -125,6 +125,7 @@ computed again first, just as its run did.
 | Recording a run | `crates/distill_bevy/src/pipeline/job.rs`, over the fields in `crates/distill_bevy/src/pipeline/fields.rs` |
 | Programs | `crates/distill_bevy/src/steps.rs` |
 | One step on the GPU | `crates/distill_gpu/src/step.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
+| Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/`; no step uses it yet |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |
 | Bricks used, and running again | `crates/distill_bevy/src/pipeline/counts.rs` |
 | Fields and `SdfData` | `crates/distill_bevy/src/sdf.rs` |
