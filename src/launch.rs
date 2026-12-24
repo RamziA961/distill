@@ -1,28 +1,42 @@
-//! What the app is asked to do from the command line: open its window, perhaps on a file,
-//! or carry out a command on an object without a window, such as exporting its result.
+//! What the app is asked to do from the command line: what to open, and a job to do on it,
+//! such as exporting its result, in the window or without one.
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use distill_bevy::WorkBox;
 use distill_protocol::{MeasureParams, Ray, Region, SliceKind};
 
-/// Turns a mesh into a signed distance field, runs shader steps over it, and exports the
-/// result as a mesh or PNG slices. With no command, opens the window; a command runs the
-/// object's pipeline without one.
+/// Turns a mesh, or nothing at all, into a signed distance field, runs shader steps over it,
+/// and exports the result as a mesh or PNG slices. Every command opens the window; `export`
+/// and `measure` do without it, and exit once done, with `--headless`.
 #[derive(Parser, Debug, PartialEq)]
 #[command(name = "distill", args_conflicts_with_subcommands = true)]
 pub struct Launch {
-    /// A .distill.ron object or an OBJ mesh to open in the window.
+    /// A .distill.ron object or an OBJ mesh to open, as `distill open` does.
     pub file: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<LaunchCommand>,
 }
 
-/// A command carried out without a window. Each opens the object, waits for its pipeline
-/// to run, and exits with 1, saying why on stderr, if a step that is on does not compile or
-/// run.
-#[derive(Subcommand, Debug, PartialEq)]
+#[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum LaunchCommand {
+    /// Starts an object with no mesh, whose steps add its shapes.
+    New {
+        /// The side of the box to work in, in model units: about the model's size is best.
+        #[arg(long, value_parser = work_box, default_value_t = WorkBox::default().side())]
+        size: f32,
+    },
+    /// Opens a .distill.ron object, or an OBJ mesh as an object with no steps.
+    Open { file: PathBuf },
+    #[command(flatten)]
+    Job(Job),
+}
+
+/// Something to do on an object once its pipeline has run. It fails, saying why on stderr, if
+/// a step that is on does not compile or run.
+#[derive(Subcommand, Clone, Debug, PartialEq)]
+pub enum Job {
     /// Writes the result: the mesh as OBJ and STL, and PNG slices if asked for. Prints each
     /// mesh file written and the slices' folder, one a line; writes nothing if anything
     /// fails.
@@ -32,8 +46,8 @@ pub enum LaunchCommand {
     Measure(MeasureArgs),
 }
 
-impl LaunchCommand {
-    /// The object the command is carried out on.
+impl Job {
+    /// The object it is done on.
     pub fn object(&self) -> &ObjectArgs {
         match self {
             Self::Export(args) => &args.object,
@@ -42,18 +56,22 @@ impl LaunchCommand {
     }
 }
 
-/// What every command takes: the object, and how long its pipeline may take.
-#[derive(clap::Args, Debug, PartialEq)]
+/// What every job takes: the object, whether to do without a window, and how long its
+/// pipeline may take.
+#[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ObjectArgs {
     /// The .distill.ron object, or an OBJ mesh as an object with no steps.
     pub file: PathBuf,
-    /// How many seconds the pipeline may take to run before the command gives up.
+    /// Opens no window, and exits once done: with 0, or 1 if anything failed.
+    #[arg(long)]
+    pub headless: bool,
+    /// How many seconds the pipeline may take to run before the job is given up.
     #[arg(long, value_name = "SECONDS", default_value_t = 300)]
     pub timeout: u64,
 }
 
 /// Writing the result.
-#[derive(clap::Args, Debug, PartialEq)]
+#[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ExportArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
@@ -70,7 +88,7 @@ pub struct ExportArgs {
 
 /// Measuring the result. Each flag asks one thing, and each but `--volume` and `--step`
 /// may be given again for more; the answer lists them in the order given.
-#[derive(clap::Args, Debug, PartialEq)]
+#[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct MeasureArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
@@ -118,6 +136,23 @@ impl MeasureArgs {
             points: self.points.clone(),
             volume: self.volume,
         }
+    }
+}
+
+/// The side of a work box, within what one can be.
+fn work_box(text: &str) -> Result<f32, String> {
+    let size: f32 = text
+        .parse()
+        .map_err(|_| format!("{text:?} is not a number"))?;
+    let sides = WorkBox::SIDES;
+    if sides.contains(&size) {
+        Ok(size)
+    } else {
+        Err(format!(
+            "it must be from {} to {}",
+            sides.start(),
+            sides.end()
+        ))
     }
 }
 
@@ -223,29 +258,63 @@ mod tests {
     }
 
     #[test]
+    fn new_starts_a_box_of_the_size_given_and_open_takes_a_file() {
+        let size = |line| match read(line).unwrap().command {
+            Some(LaunchCommand::New { size }) => size,
+            other => panic!("not a new object: {other:?}"),
+        };
+        assert_eq!(size("new"), WorkBox::default().side());
+        assert_eq!(size("new --size 3.5"), 3.5);
+        for line in ["new --size 0", "new --size -1", "new --size NaN", "new 3"] {
+            assert!(read(line).is_err(), "{line}");
+        }
+        assert_eq!(
+            read("open cow.obj").unwrap().command,
+            Some(LaunchCommand::Open {
+                file: "cow.obj".into()
+            })
+        );
+    }
+
+    #[test]
+    fn only_a_job_can_do_without_a_window() {
+        for (line, headless) in [
+            ("export cow.obj out", false),
+            ("export cow.obj out --headless", true),
+            ("measure --headless cow.obj --volume", true),
+        ] {
+            let Some(LaunchCommand::Job(job)) = read(line).unwrap().command else {
+                panic!("not a job: {line}");
+            };
+            assert_eq!(job.object().headless, headless, "{line}");
+        }
+        for line in ["--headless", "new --headless", "open cow.obj --headless"] {
+            assert!(read(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
     fn export_takes_a_file_a_folder_and_perhaps_a_name_slices_and_a_timeout() {
         assert_eq!(
             read("export --slices signed_distance cow.obj out --timeout 60")
                 .unwrap()
                 .command,
-            Some(LaunchCommand::Export(ExportArgs {
+            Some(LaunchCommand::Job(Job::Export(ExportArgs {
                 object: ObjectArgs {
                     file: "cow.obj".into(),
+                    headless: false,
                     timeout: 60,
                 },
                 dir: "out".into(),
                 name: None,
                 slices: Some(Slices::SignedDistance),
-            }))
+            })))
         );
-        let export = read("export cow.obj out --name bust")
-            .unwrap()
-            .command
-            .unwrap();
-        assert_eq!(export.object().timeout, 300);
-        let LaunchCommand::Export(args) = export else {
-            panic!("not an export: {export:?}");
+        let line = "export cow.obj out --name bust";
+        let Some(LaunchCommand::Job(Job::Export(args))) = read(line).unwrap().command else {
+            panic!("not an export");
         };
+        assert_eq!(args.object.timeout, 300);
         assert_eq!(args.name.as_deref(), Some("bust"));
     }
 
@@ -253,7 +322,7 @@ mod tests {
     fn measure_asks_for_what_its_flags_name_in_the_order_given() {
         let line = "measure cow.obj --volume --step 1 --point 0,1,-2 --ray 0,10,0 0,-1,0 \
                     --extent all --point -1.5,0,0 --extent y=0.12..,x=-1..1 --ray -5,0,0 1,0,0";
-        let Some(LaunchCommand::Measure(args)) = read(line).unwrap().command else {
+        let Some(LaunchCommand::Job(Job::Measure(args))) = read(line).unwrap().command else {
             panic!("not a measurement");
         };
         assert_eq!(args.object.file, PathBuf::from("cow.obj"));
@@ -307,6 +376,7 @@ mod tests {
     #[test]
     fn a_command_missing_or_misnaming_something_is_refused() {
         for line in [
+            "open",
             "export",
             "export cow.obj",
             "export cow.obj out --slices sideways",

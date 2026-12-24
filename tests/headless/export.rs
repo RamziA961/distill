@@ -10,8 +10,9 @@ use super::{asset, distill, folder};
 
 /// Runs `distill export` on `file`, writing into `dir`.
 fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
-    let args = [OsStr::new("export"), file.as_os_str(), dir.as_os_str()];
-    distill(args.into_iter().chain(extra.iter().map(OsStr::new)))
+    let args = ["export", "--headless"].map(OsStr::new);
+    let args = args.into_iter().chain([file.as_os_str(), dir.as_os_str()]);
+    distill(args.chain(extra.iter().map(OsStr::new)))
 }
 
 fn cow() -> PathBuf {
@@ -90,5 +91,24 @@ fn a_run_out_of_time_fails_and_writes_nothing() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("--timeout"), "{stderr}");
     assert!(output.stdout.is_empty());
+    assert!(!export.exists());
+}
+
+/// Left without `--headless`, a job on a server says what is missing.
+#[cfg(target_os = "linux")]
+#[test]
+fn with_no_display_a_window_is_refused_and_headless_named() {
+    let export = folder("export_no_display").join("out");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_distill"))
+        .arg("export")
+        .args([&cow(), &export])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--headless"), "{stderr}");
     assert!(!export.exists());
 }

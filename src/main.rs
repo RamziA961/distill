@@ -1,8 +1,6 @@
 //! The app: its plugins, window, camera and lights, and the modules that hold the open
-//! object, the editor, exports and the control server; or, asked from the command line, a
-//! run of an object's pipeline without a window.
-
-use std::path::PathBuf;
+//! object, the editor, exports and the control server; or, for a job from the command line,
+//! as much of it as runs without a window.
 
 use bevy::{prelude::*, window::PresentMode};
 use clap::Parser;
@@ -10,7 +8,8 @@ use distill_bevy::DistillPlugins;
 
 use crate::{
     camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
-    launch::Launch,
+    launch::{Job, Launch, LaunchCommand},
+    object::First,
 };
 
 mod camera;
@@ -18,6 +17,7 @@ mod command;
 mod editor;
 mod gpu;
 mod headless;
+mod job;
 mod keymap;
 mod launch;
 mod measure;
@@ -30,13 +30,23 @@ mod remote;
 fn main() -> AppExit {
     let launch = Launch::parse();
     match launch.command {
-        Some(command) => headless::run(command),
-        None => window(launch.file),
+        Some(LaunchCommand::Job(job)) if job.object().headless => headless::run(job),
+        Some(LaunchCommand::Job(job)) => window(None, Some(job)),
+        Some(LaunchCommand::New { size }) => window(Some(First::Blank { size }), None),
+        Some(LaunchCommand::Open { file }) => window(Some(First::File(file)), None),
+        None => window(launch.file.map(First::File), None),
     }
 }
 
-/// Opens the window, on `file` if given.
-fn window(file: Option<PathBuf>) -> AppExit {
+/// Opens the window, on `first` if given, or on the object of `job`, which it carries out.
+fn window(first: Option<First>, job: Option<Job>) -> AppExit {
+    if !has_display() {
+        eprintln!(
+            "There is no display to open a window on. `distill export` and `distill measure` \
+             do without one with --headless."
+        );
+        return AppExit::from_code(1);
+    }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(gpu::render_plugin()).set(WindowPlugin {
         primary_window: Some(Window {
@@ -58,8 +68,11 @@ fn window(file: Option<PathBuf>) -> AppExit {
         editor::EditorPlugin,
         keymap::KeymapPlugin,
         object::ObjectPlugin,
-        object::ObjectWindowPlugin { open: file },
+        object::ObjectWindowPlugin { first },
     ));
+    if let Some(job) = job {
+        app.add_plugins(job::JobPlugin { job, exits: false });
+    }
     if !no_vsync() {
         app.add_plugins(pace::PacePlugin);
     }
@@ -83,6 +96,15 @@ fn dev_overlays(app: &mut App) {
             default_color: Color::BLACK,
             ..default()
         });
+}
+
+/// Whether there is a display to open a window on: on Linux, a Wayland or X server, as an app
+/// run over SSH or by a build server may have neither.
+fn has_display() -> bool {
+    !cfg!(target_os = "linux")
+        || ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 /// Whether `DISTILL_NO_VSYNC` is set: every frame is then drawn, as fast as it can be, so
