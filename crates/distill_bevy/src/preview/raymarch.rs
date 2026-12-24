@@ -24,6 +24,12 @@ pub struct RaymarchRenderTarget {
     pub source_entity: Entity,
 }
 
+/// The outline of the box a preview draws in: a child of it, so that a camera can leave it
+/// out. It has no material, so only an app that draws wireframes shows it.
+#[derive(Debug, Component)]
+pub(super) struct GridOutline;
+
+type Outlines = (With<GridOutline>, Without<RaymarchRenderTarget>);
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 
 /// The box a preview of `grid` draws in: the grid's bounds, in the mesh's space.
@@ -86,19 +92,20 @@ pub(super) fn spawn_raymarch_render_targets(
         // goes when it does, and however the grid around it changes. The matrices are set
         // again once the transform propagates.
         let transform = Transform::IDENTITY;
+        let grid_box = meshes.add(grid_box(&sdf.grid));
         commands.spawn((
             ChildOf(entity),
             RaymarchRenderTarget {
                 source_entity: entity,
             },
-            Mesh3d(meshes.add(grid_box(&sdf.grid))),
+            Mesh3d(grid_box.clone()),
             MeshMaterial3d(materials.add(look.material(sdf, transform.to_matrix()))),
             transform,
             // Shown even where the mesh it stands in for is hidden.
             Visibility::Visible,
             // The cuboid only bounds the surface; its own shadow would be a box.
             NotShadowCaster,
-            Wireframe,
+            children![(GridOutline, Mesh3d(grid_box), NotShadowCaster, Wireframe)],
         ));
     }
 }
@@ -150,6 +157,18 @@ pub(super) fn update_raymarch_textures(
         }
         if moved {
             mesh.0 = meshes.add(grid_box(&sdf.grid));
+        }
+    }
+}
+
+/// Keeps each outline around the grid its preview is on.
+pub(super) fn update_grid_outlines(
+    targets: Query<&Mesh3d, (With<RaymarchRenderTarget>, Changed<Mesh3d>)>,
+    mut outlines: Query<(&ChildOf, &mut Mesh3d), Outlines>,
+) {
+    for (preview, mut mesh) in &mut outlines {
+        if let Ok(grid_box) = targets.get(preview.parent()) {
+            *mesh = grid_box.clone();
         }
     }
 }

@@ -7,7 +7,7 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::{FieldAt, SdfData, SdfPipeline};
-use distill_core::{Aabb, Field};
+use distill_core::{Aabb, Field, SparseField};
 use distill_protocol::{Bounds, Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 
 /// Why a measurement was not made.
@@ -51,11 +51,20 @@ pub fn measure(
             )));
         }
     };
-    let read = sdf
-        .read_back_at(at, &device, &queue)
-        .ok_or_else(|| MeasureError::Refused("The model's field is not computed yet.".into()))?
-        .map_err(|error| MeasureError::Failed(error.to_string()))?;
+    let read = read_field(sdf, at, &device, &queue)?;
     Ok(answer_with(&Field::sparse(&read), &params))
+}
+
+/// The field `at` of `sdf`, copied to the CPU.
+pub(crate) fn read_field(
+    sdf: &SdfData,
+    at: FieldAt,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+) -> Result<SparseField, MeasureError> {
+    sdf.read_back_at(at, device, queue)
+        .ok_or_else(|| MeasureError::Refused("The model's field is not computed yet.".into()))?
+        .map_err(|error| MeasureError::Failed(error.to_string()))
 }
 
 fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
@@ -64,7 +73,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
             .extents
             .iter()
             .map(|region| {
-                let found = field.extent(&aabb(region))?;
+                let found = field.extent(&region_box(region))?;
                 Some(Bounds::new(found.min.to_array(), found.max.to_array()))
             })
             .collect(),
@@ -95,7 +104,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
 }
 
 /// The region as a box, with its open sides at infinity.
-fn aabb(region: &Region) -> Aabb {
+pub(crate) fn region_box(region: &Region) -> Aabb {
     let side =
         |given: [Option<f32>; 3], open: f32| Vec3::from(given.map(|value| value.unwrap_or(open)));
     Aabb::new(

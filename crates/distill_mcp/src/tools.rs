@@ -59,8 +59,9 @@ pub fn list() -> Vec<Tool> {
             "render",
             "An image of the result, the source mesh or both, alone and framed on it, once \
                 every change made has run. The preview's mode and section show as `view` set \
-                them; with a section on, it shows the model's inside. The result is drawn \
-                inside its grid's outline. The app's camera does not move.",
+                them; with a section on, it shows the model's inside. `region` looks closely at \
+                one part, sharper and cheaper than a larger image. The app's camera does not \
+                move.",
             object(render_schema()),
         )
         .with_title("Render")

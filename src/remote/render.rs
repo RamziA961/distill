@@ -8,23 +8,26 @@ use bevy::{
     remote::{BrpError, BrpResult},
     render::{
         render_resource::TextureFormat,
+        renderer::{RenderDevice, RenderQueue},
         view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
     },
 };
-use distill_bevy::{FieldSource, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
-use distill_protocol::{RenderParams, Screenshot, Subject};
+use distill_bevy::{FieldAt, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
+use distill_core::Field;
+use distill_protocol::{Region, RenderParams, Screenshot, Subject};
 use serde_json::Value;
 
 use super::{answer, invalid, parse, refused, save_png};
 use crate::{
-    camera::{
-        MainCamera,
-        orbit::OrbitCamera,
-        views::{framing, world_box},
-    },
+    camera::{MainCamera, orbit::OrbitCamera, views::world_box},
+    measure::{read_field, region_box},
     object::SourceView,
     output::new_output_dir,
 };
+
+mod close_up;
+
+use close_up::close_up;
 
 /// The largest side a render may have, in pixels.
 const MAX_SIDE: u32 = 4096;
@@ -99,14 +102,8 @@ pub(super) fn capture_renders(
     }
 }
 
-/// The model's entity, its mesh's bounds in its own space, what its field starts from, and
-/// its result.
-type Model = (
-    Entity,
-    &'static Aabb,
-    Option<&'static FieldSource>,
-    Option<&'static SdfData>,
-);
+/// The model's entity, its pipeline and its result.
+type Model = (Entity, &'static SdfPipeline, &'static SdfData);
 
 /// The source mesh drawn beside the result: whose it is, its bounds and where.
 type Source = (&'static ChildOf, &'static Aabb, &'static GlobalTransform);
@@ -117,57 +114,118 @@ type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
 /// What a render can be of.
 #[derive(SystemParam)]
 pub(super) struct Subjects<'w, 's> {
-    models: Query<'w, 's, Model, With<SdfPipeline>>,
+    models: Query<'w, 's, Model>,
     previews: Query<'w, 's, Preview>,
     /// Drawn, and so a render's subject, only with the `distill-dev` feature.
     sources: Query<'w, 's, Source, With<SourceView>>,
+    device: Res<'w, RenderDevice>,
+    queue: Res<'w, RenderQueue>,
+}
+
+/// What a render frames, as boxes in the world given by their corners.
+struct Framed {
+    /// What fills the picture.
+    part: (Vec3, Vec3),
+    /// All of the subject, which the camera stands clear of.
+    whole: (Vec3, Vec3),
+}
+
+impl Framed {
+    /// What `of` holds in `region`, both in the space of `place`; none if nothing.
+    fn new(
+        of: impl Fn(&distill_core::Aabb) -> Option<distill_core::Aabb>,
+        region: &Region,
+        place: &GlobalTransform,
+    ) -> Option<Self> {
+        let in_world = |region| {
+            let found = of(&region_box(region))?;
+            Some(world_box(&Aabb::from_min_max(found.min, found.max), place))
+        };
+        Some(Self {
+            part: in_world(region)?,
+            whole: in_world(&Region::default())?,
+        })
+    }
+
+    /// Both this and `other`.
+    fn with(self, other: Self) -> Self {
+        let around = |a: (Vec3, Vec3), b: (Vec3, Vec3)| (a.0.min(b.0), a.1.max(b.1));
+        Self {
+            part: around(self.part, other.part),
+            whole: around(self.whole, other.whole),
+        }
+    }
 }
 
 impl Subjects<'_, '_> {
-    /// The corners of the box around `subject` in the world.
-    fn bounds(&self, subject: Subject) -> Result<(Vec3, Vec3), BrpError> {
-        let (model, aabb, from, sdf) = self
+    /// Where `subject` is, and what of it lies in `region`.
+    fn framed(&self, subject: Subject, region: &Region) -> Result<Framed, BrpError> {
+        let model = self
             .models
             .iter()
             .next()
-            .ok_or_else(|| refused("No object is open."))?;
-        // On the mesh's bounds where the preview draws them, not on the grid, which pads
-        // them. With no mesh, on the grid, as shapes can be anywhere in it.
-        let framed = match (from, sdf) {
-            (Some(FieldSource::Blank(_)), Some(sdf)) => {
-                let grid = sdf.grid.bounds();
-                Aabb::from_min_max(grid.min, grid.max)
-            }
-            _ => *aabb,
-        };
-        let result = || {
-            self.previews
-                .iter()
-                .find(|(target, _)| target.source_entity == model)
-                .map(|(_, transform)| world_box(&framed, transform))
-                .ok_or_else(|| refused("The result is not computed yet."))
-        };
-        let source = || {
-            self.sources
-                .iter()
-                .find(|(of, ..)| of.parent() == model)
-                .map(|(_, aabb, transform)| world_box(aabb, transform))
-                .ok_or_else(|| {
-                    refused(
-                        "No source mesh is drawn: the object has none, or the app was built \
-                         without the distill-dev feature.",
-                    )
-                })
-        };
+            .ok_or_else(|| refused("No object is open, or its field is not computed yet."))?;
         match subject {
-            Subject::Source => source(),
-            Subject::Result => result(),
-            Subject::Both => {
-                let (result, source) = (result()?, source()?);
-                Ok((source.0.min(result.0), source.1.max(result.1)))
-            }
+            Subject::Source => self.source(model, region),
+            Subject::Result => self.result(model, region),
+            Subject::Both => Ok(self
+                .result(model, region)?
+                .with(self.source(model, region)?)),
         }
     }
+
+    /// The solid the preview shows, or the grid it is on while its field cannot be read, as
+    /// when a step leaked past its bricks: a picture then helps to see why.
+    fn result(
+        &self,
+        (model, pipeline, sdf): (Entity, &SdfPipeline, &SdfData),
+        region: &Region,
+    ) -> Result<Framed, BrpError> {
+        let (_, place) = self
+            .previews
+            .iter()
+            .find(|(target, _)| target.source_entity == model)
+            .ok_or_else(|| refused("The result is not computed yet."))?;
+        let at = pipeline.preview.map_or(FieldAt::Result, FieldAt::Step);
+        let framed = match read_field(sdf, at, &self.device, &self.queue) {
+            Ok(read) => {
+                let field = Field::sparse(&read);
+                Framed::new(|region| field.extent(region), region, place)
+            }
+            Err(_) => {
+                let grid = sdf.grid.bounds();
+                Framed::new(|region| shared(region, &grid), region, place)
+            }
+        };
+        framed.ok_or_else(|| refused("There is no solid there to look at."))
+    }
+
+    /// The source mesh, beside the result.
+    fn source(
+        &self,
+        (model, ..): (Entity, &SdfPipeline, &SdfData),
+        region: &Region,
+    ) -> Result<Framed, BrpError> {
+        let (_, bounds, place) = self
+            .sources
+            .iter()
+            .find(|(of, ..)| of.parent() == model)
+            .ok_or_else(|| {
+                refused(
+                    "No source mesh is drawn: the object has none, or the app was built without \
+                     the distill-dev feature.",
+                )
+            })?;
+        let bounds = distill_core::Aabb::new(bounds.min().into(), bounds.max().into());
+        Framed::new(|region| shared(region, &bounds), region, place)
+            .ok_or_else(|| refused("The source mesh does not reach there."))
+    }
+}
+
+/// The box both `a` and `b` hold, if they meet.
+fn shared(a: &distill_core::Aabb, b: &distill_core::Aabb) -> Option<distill_core::Aabb> {
+    let shared = distill_core::Aabb::new(a.min.max(b.min), a.max.min(b.max));
+    (!shared.is_empty()).then_some(shared)
 }
 
 pub(super) fn render(
@@ -175,11 +233,12 @@ pub(super) fn render(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     subjects: Subjects,
-    camera: Single<(&OrbitCamera, &Projection), With<MainCamera>>,
+    orbit: Single<&OrbitCamera, With<MainCamera>>,
 ) -> BrpResult {
     let RenderParams {
         path,
         subject,
+        region,
         yaw,
         pitch,
         width,
@@ -191,7 +250,7 @@ pub(super) fn render(
             "A render is 1 to {MAX_SIDE} pixels a side, not {width} by {height}."
         )));
     }
-    let (min, max) = subjects.bounds(subject)?;
+    let framed = subjects.framed(subject, &region.unwrap_or_default())?;
     let path = match path {
         Some(path) => path,
         None => new_output_dir("render")
@@ -199,28 +258,32 @@ pub(super) fn render(
             .join("render.png"),
     };
 
-    let (orbit, projection) = *camera;
-    let projection = match projection {
-        Projection::Perspective(perspective) => Projection::Perspective(PerspectiveProjection {
-            aspect_ratio: width as f32 / height as f32,
-            ..perspective.clone()
-        }),
-        other => other.clone(),
-    };
-    let (target, distance) = framing(min, max, &projection);
-    let view = OrbitCamera {
-        target,
-        distance,
+    let mut view = OrbitCamera {
+        target: (framed.part.0 + framed.part.1) / 2.0,
         yaw: yaw.unwrap_or(orbit.yaw),
         pitch: pitch.unwrap_or(orbit.pitch),
+        ..**orbit
     };
+    let mut lens = PerspectiveProjection {
+        aspect_ratio: width as f32 / height as f32,
+        ..default()
+    };
+    let closeup = close_up(
+        framed.part,
+        framed.whole,
+        view.rotation(),
+        lens.fov,
+        lens.aspect_ratio,
+    );
+    view.distance = closeup.distance;
+    lens.fov = closeup.fov;
 
     let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let image = images.add(image);
     commands.spawn((
         Camera3d::default(),
-        projection,
+        Projection::Perspective(lens),
         RenderTarget::Image(image.clone().into()),
         view.transform(),
         match subject {

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::Region;
+
 /// Moves the orbit camera by whichever fields are given. With none, it only answers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +61,11 @@ pub struct RenderParams {
     /// What to frame. By default the result.
     #[serde(default)]
     pub subject: Subject,
+    /// Frame only what of the subject lies in this box, in model units, to look at it
+    /// closely: `{"min": [null, 0.5, null]}` is everything above y = 0.5. What is in front of
+    /// it still hides it. By default everything.
+    #[serde(default)]
+    pub region: Option<Region>,
     /// The turn around the vertical axis, in radians. By default the app's camera's.
     #[serde(default)]
     pub yaw: Option<f32>,
@@ -77,8 +84,7 @@ pub struct RenderParams {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Subject {
-    /// The pipeline's result, framed on the source mesh's bounds: steps that grow the
-    /// model past them can reach the edge. With no mesh, framed on the whole grid.
+    /// The pipeline's result, or the previewed step's, framed on its solid.
     #[default]
     Result,
     /// The source mesh, drawn only with the app's `distill-dev` feature.
