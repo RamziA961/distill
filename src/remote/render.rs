@@ -14,12 +14,13 @@ use bevy::{
 };
 use distill_bevy::{FieldAt, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
 use distill_core::Field;
-use distill_protocol::{Region, RenderParams, Screenshot, Subject};
+use distill_protocol::{Lighting, Region, RenderParams, Screenshot, Subject};
 use serde_json::Value;
 
 use super::{answer, invalid, parse, refused, save_png};
 use crate::{
     camera::{MainCamera, orbit::OrbitCamera, views::world_box},
+    lighting::studio,
     measure::{read_field, region_box},
     object::SourceView,
     output::new_output_dir,
@@ -36,69 +37,112 @@ const MAX_SIDE: u32 = 4096;
 /// GPU a frame after it is made, and a capture asked for before then is dropped.
 const FRAMES_BEFORE_CAPTURE: u8 = 3;
 
-/// The layer the source mesh is also drawn on, so a render can draw it alone.
-const SOURCE_LAYER: usize = 1;
-/// The layer the result is also drawn on: the preview and its section.
-const RESULT_LAYER: usize = 2;
+/// The layers a subject is also drawn on, so a render can draw it alone: one lit by the
+/// scene's lights and one by a render's own.
+#[derive(Clone, Copy)]
+struct Layers {
+    scene_lit: usize,
+    camera_lit: usize,
+}
+
+const SOURCE: Layers = Layers {
+    scene_lit: 1,
+    camera_lit: 3,
+};
+/// The preview and its section.
+const RESULT: Layers = Layers {
+    scene_lit: 2,
+    camera_lit: 4,
+};
 
 /// A new preview or section.
 type NewResult = Or<(Added<RaymarchRenderTarget>, Added<SectionPlane>)>;
-/// A new light.
-type NewLight = Or<(Added<PointLight>, Added<DirectionalLight>)>;
+/// A light just made that lights the scene, and is on no layer of its own.
+type NewSceneLight = (Added<DirectionalLight>, Without<RenderLayers>);
 
-/// Draws the source mesh and the result each on a layer of its own as well as the default
-/// one, and lights every layer, so a render's camera sees only its subject, without the
-/// gizmos. The app's camera, on the default layer, sees them as before.
+/// Draws the source mesh and the result each on layers of its own as well as the default
+/// one, and puts the scene's lights on those they light, so a render's camera sees only its
+/// subject, without the gizmos, by the lights it asks for. The app's camera, on the default
+/// layer, sees them as before.
 pub(super) fn layer_subjects(
     mut commands: Commands,
     sources: Query<Entity, Added<SourceView>>,
     results: Query<Entity, NewResult>,
-    lights: Query<Entity, NewLight>,
+    lights: Query<Entity, NewSceneLight>,
 ) {
-    let layers = |layer| RenderLayers::from_layers(&[0, layer]);
+    let layers = |of: Layers| RenderLayers::from_layers(&[0, of.scene_lit, of.camera_lit]);
     for entity in &sources {
-        commands.entity(entity).insert(layers(SOURCE_LAYER));
+        commands.entity(entity).insert(layers(SOURCE));
     }
     for entity in &results {
-        commands.entity(entity).insert(layers(RESULT_LAYER));
+        commands.entity(entity).insert(layers(RESULT));
     }
     for entity in &lights {
-        commands
-            .entity(entity)
-            .insert(RenderLayers::from_layers(&[0, SOURCE_LAYER, RESULT_LAYER]));
+        commands.entity(entity).insert(RenderLayers::from_layers(&[
+            0,
+            SOURCE.scene_lit,
+            RESULT.scene_lit,
+        ]));
     }
 }
 
-/// A render's camera, waiting to draw into its image before the image is captured.
+/// A render's camera. One draws at a time, in the order they were asked for, as the lights
+/// one brings would light another's picture.
 #[derive(Component)]
 pub(super) struct PendingRender {
     image: Handle<Image>,
     path: std::path::PathBuf,
-    frames: u8,
+    lighting: Lighting,
+    /// How many renders were asked for before it.
+    turn: u64,
+    stage: Stage,
 }
 
-/// Captures each render once its camera has drawn, writes it, and removes the camera.
+/// How far a [`PendingRender`] is.
+enum Stage {
+    Waiting,
+    /// Drawing into its image, with this many frames to go before it is captured.
+    Drawing(u8),
+    Capturing,
+}
+
+/// Draws each render in its turn, captures it, writes it, and removes its camera.
 pub(super) fn capture_renders(
     mut commands: Commands,
-    mut pending: Query<(Entity, &mut PendingRender)>,
+    mut pending: Query<(Entity, &mut PendingRender, &mut Camera)>,
 ) {
-    for (camera, mut render) in pending.iter_mut() {
-        if render.frames > 0 {
-            render.frames -= 1;
-            continue;
+    // One started stays the first in turn until it is written and gone.
+    let first = (pending.iter_mut()).min_by_key(|(_, render, _)| render.turn);
+    let Some((entity, mut render, mut camera)) = first else {
+        return;
+    };
+    match render.stage {
+        Stage::Waiting => {
+            camera.is_active = true;
+            if render.lighting == Lighting::Camera {
+                let lit = RenderLayers::from_layers(&[SOURCE.camera_lit, RESULT.camera_lit]);
+                for light in studio() {
+                    commands.spawn((light, lit.clone(), ChildOf(entity)));
+                }
+            }
+            render.stage = Stage::Drawing(FRAMES_BEFORE_CAPTURE);
         }
-        let path = render.path.clone();
-        commands.entity(camera).remove::<PendingRender>();
-        commands
-            .spawn(Capture::image(render.image.clone()))
-            .observe(
-                move |captured: On<ScreenshotCaptured>, mut commands: Commands| {
-                    if let Err(error) = save_png(&captured.image, &path) {
-                        error!("Cannot write the render {}: {error}", path.display());
-                    }
-                    commands.entity(camera).despawn();
-                },
-            );
+        Stage::Drawing(0) => {
+            let path = render.path.clone();
+            commands
+                .spawn(Capture::image(render.image.clone()))
+                .observe(
+                    move |captured: On<ScreenshotCaptured>, mut commands: Commands| {
+                        if let Err(error) = save_png(&captured.image, &path) {
+                            error!("Cannot write the render {}: {error}", path.display());
+                        }
+                        commands.entity(entity).despawn();
+                    },
+                );
+            render.stage = Stage::Capturing;
+        }
+        Stage::Drawing(frames) => render.stage = Stage::Drawing(frames - 1),
+        Stage::Capturing => {}
     }
 }
 
@@ -234,6 +278,7 @@ pub(super) fn render(
     mut images: ResMut<Assets<Image>>,
     subjects: Subjects,
     orbit: Single<&OrbitCamera, With<MainCamera>>,
+    mut asked: Local<u64>,
 ) -> BrpResult {
     let RenderParams {
         path,
@@ -241,6 +286,7 @@ pub(super) fn render(
         region,
         yaw,
         pitch,
+        lighting,
         width,
         height,
     } = parse(params)?;
@@ -281,21 +327,80 @@ pub(super) fn render(
     let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let image = images.add(image);
+    let layer = |of: Layers| match lighting {
+        Lighting::Camera => of.camera_lit,
+        Lighting::Scene => of.scene_lit,
+    };
+    let turn = *asked;
+    *asked += 1;
     commands.spawn((
         Camera3d::default(),
+        Camera {
+            is_active: false,
+            ..default()
+        },
         Projection::Perspective(lens),
         RenderTarget::Image(image.clone().into()),
         view.transform(),
         match subject {
-            Subject::Source => RenderLayers::layer(SOURCE_LAYER),
-            Subject::Result => RenderLayers::layer(RESULT_LAYER),
-            Subject::Both => RenderLayers::from_layers(&[SOURCE_LAYER, RESULT_LAYER]),
+            Subject::Source => RenderLayers::layer(layer(SOURCE)),
+            Subject::Result => RenderLayers::layer(layer(RESULT)),
+            Subject::Both => RenderLayers::from_layers(&[layer(SOURCE), layer(RESULT)]),
         },
         PendingRender {
             image,
             path: path.clone(),
-            frames: FRAMES_BEFORE_CAPTURE,
+            lighting,
+            turn,
+            stage: Stage::Waiting,
         },
     ));
     answer(Screenshot { path })
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    fn ask(world: &mut World, turn: u64) -> Entity {
+        let pending = PendingRender {
+            image: Handle::default(),
+            path: "render.png".into(),
+            lighting: Lighting::Camera,
+            turn,
+            stage: Stage::Waiting,
+        };
+        let camera = Camera {
+            is_active: false,
+            ..default()
+        };
+        world.spawn((pending, camera)).id()
+    }
+
+    /// Renders asked for together draw one after another, each by its own lights alone.
+    #[test]
+    fn renders_take_turns() {
+        let mut world = World::new();
+        let second = ask(&mut world, 1);
+        let first = ask(&mut world, 0);
+        let drawing = |world: &World, render| {
+            let lights = world
+                .get::<Children>(render)
+                .map_or(0, |lights| lights.len());
+            (world.get::<Camera>(render).unwrap().is_active, lights)
+        };
+        for _ in 0..10 {
+            world.run_system_once(capture_renders).unwrap();
+            assert_eq!(drawing(&world, first), (true, 3));
+            assert_eq!(drawing(&world, second), (false, 0));
+        }
+        // As once its picture is written.
+        world.despawn(first);
+        world.run_system_once(capture_renders).unwrap();
+        assert_eq!(drawing(&world, second), (true, 3));
+        let mut lights = world.query::<&DirectionalLight>();
+        assert_eq!(lights.iter(&world).count(), 3);
+    }
 }

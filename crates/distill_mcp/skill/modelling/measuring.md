@@ -17,6 +17,7 @@ to within about one, so smaller differences say nothing.
   - `levels` are eight cuts from bottom to top, each with the box around it and the parts it
     is in, such as three through a body and an arm on each side. Compare them with what you
     laid out, and with those from before a change to see what else it moved.
+  - Its sizes are counted in whole voxels. For a size to better than that, ask an extent.
 - **Extents**: the box around the solid within a region. Leave sides out to make slabs:
   `{"min": [null, 0.12, null]}` is everything above y = 0.12, so its box is the head and
   ears; narrow slabs up the model find where a part starts, ends or is widest.

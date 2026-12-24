@@ -20,6 +20,7 @@ mod headless;
 mod job;
 mod keymap;
 mod launch;
+mod lighting;
 mod measure;
 mod object;
 mod output;
@@ -79,7 +80,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     #[cfg(feature = "remote")]
     app.add_plugins(remote::DistillRemotePlugin);
 
-    app.add_systems(Startup, (spawn_camera, spawn_light));
+    app.add_systems(Startup, (spawn_camera, spawn_lights));
     app.run()
 }
 
@@ -137,6 +138,10 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-fn spawn_light(mut commands: Commands) {
-    commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 10.0, 0.0)));
+/// Lights the model where it stands, its front the most, for every camera but those that
+/// bring their own lights.
+fn spawn_lights(mut commands: Commands) {
+    for light in lighting::studio() {
+        commands.spawn(light);
+    }
 }

@@ -21,6 +21,11 @@ mesh does.
   steepness. A ray crosses a cell without a brick in one go, as no surface comes within one.
 - **Normals** are the gradient of the field smoothed over neighbouring voxels, so the
   surface shades without showing them.
+- **The lights** are the app's, a studio of three that shine from directions, not points, so
+  a model of any size is lit the same. The main one is well to the side, as light from
+  straight ahead hides a groove. They stay where they are, brightest on the front. A render
+  brings the same three on its own camera unless asked for the scene's, as an agent judges
+  by single pictures from any side.
 - **The same code reads fields everywhere.** The raymarcher and the GPU passes share
   `sparse.wesl`. It takes its bindings from `distill::sparse_field`, which the app replaces
   with one binding the field in a material's group.
@@ -62,5 +67,5 @@ and a resize replaces fields of hundreds of MB.
 | Views, section | `crates/distill_bevy/src/preview/view.rs`, `crates/distill_bevy/src/preview/section.rs`, `crates/distill_bevy/src/preview/section_plane.rs` |
 | Section's handles | `src/editor/section_gizmo.rs` |
 | Measuring tools | `src/editor/measure.rs`, with each tool in `src/editor/measure/` |
-| Camera | `src/camera.rs` |
+| Camera, lights | `src/camera.rs`, `src/lighting.rs` |
 | Pace and GPU setup | `src/pace.rs`, `src/gpu.rs` |
