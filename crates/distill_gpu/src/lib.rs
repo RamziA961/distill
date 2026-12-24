@@ -10,6 +10,7 @@ mod extent;
 mod faces;
 mod field_pass;
 mod format;
+mod parameters;
 mod readback;
 mod script;
 pub mod shaders;
@@ -25,8 +26,9 @@ pub use counts::{BrickCount, BrickTally, FieldFlags, Reads, StepCount, StepCount
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use format::{SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, check_sdf_format, sdf_texels};
+pub use parameters::{Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
-pub use script::{ENTRY_FUNCTION, Parameter, ParameterType, Script, ScriptError};
+pub use script::{ENTRY_FUNCTION, Script, ScriptError};
 pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{BRICK_SIDE, BRICK_VOXELS, Banded, SparseSdf, TooManyBricks};
 pub use steepness::{SteepnessCheck, SteepnessProbe};

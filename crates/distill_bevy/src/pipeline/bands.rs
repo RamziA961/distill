@@ -135,7 +135,7 @@ mod tests {
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let values = values.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
         let program = StepProgram::new(Arc::new(script), values);
         (StepKey::Pass, StepPlan::Run(Arc::new(program)))
     }

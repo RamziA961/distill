@@ -105,8 +105,8 @@ pub(super) struct PipelineAssets<'w> {
 
 impl PipelineAssets<'_> {
     /// What `pipeline` should compute now, or `None` while it or a script is still loading.
-    /// A step that has not changed keeps its program in `programs`, which then hold those
-    /// of the steps as they are.
+    /// A step whose script has not changed keeps its pipelines in `programs`, which then hold
+    /// those of the steps as they are.
     pub(super) fn wanted(
         &self,
         pipeline: &SdfPipeline,
@@ -157,9 +157,10 @@ impl PipelineAssets<'_> {
             };
         };
         let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        if let Err(error) = script.check_values(&values) {
-            return pass(Some(error.into()));
-        }
+        let values = match script.values(&values) {
+            Ok(values) => values,
+            Err(error) => return pass(Some(error.into())),
+        };
         let key = StepKey::Script {
             script: id,
             revision,
@@ -169,7 +170,7 @@ impl PipelineAssets<'_> {
                 .map(|(name, value)| (name.clone(), value.to_bits()))
                 .collect(),
         };
-        Some((key, StepPlan::Run(programs.get(script, &step.values))))
+        Some((key, StepPlan::Run(programs.get(script, values))))
     }
 
     /// Whether every enabled step's script has compiled its current text, or failed to: a

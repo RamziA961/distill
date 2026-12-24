@@ -8,21 +8,22 @@ use bevy::{
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
 use distill_gpu::{
-    Banded, BrickTally, LookStep, Script, ScriptError, ScriptStep, SparseSdf, StepRunner,
+    Banded, BrickTally, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
+    StepRunner,
 };
 
-/// A step's script with its values, and the GPU pipelines running it. Building them takes
-/// from milliseconds to seconds, so each is built once, when first needed: whoever runs the
-/// step shares its program, and the pipelines last as long as anyone holds it.
-pub(crate) struct StepProgram {
+/// A script's GPU pipelines. Building them takes from milliseconds to seconds, so each is
+/// built once, when first needed, and shared by every [`StepProgram`] it can run.
+struct Pipelines {
     script: Arc<Script>,
-    values: Vec<(String, f64)>,
+    /// The values they are built with, though they run any that share them.
+    values: ScriptValues,
     step: OnceLock<Result<ScriptStep, ScriptError>>,
     look: OnceLock<Result<LookStep, ScriptError>>,
 }
 
-impl StepProgram {
-    pub(crate) fn new(script: Arc<Script>, values: Vec<(String, f64)>) -> Self {
+impl Pipelines {
+    fn new(script: Arc<Script>, values: ScriptValues) -> Self {
         Self {
             script,
             values,
@@ -31,40 +32,57 @@ impl StepProgram {
         }
     }
 
-    pub(crate) fn script(&self) -> &Script {
-        &self.script
+    /// Whether they run `script`, this very compile of it, with `values`.
+    fn run(&self, script: &Arc<Script>, values: &ScriptValues) -> bool {
+        Arc::ptr_eq(&self.script, script) && self.values.share_pipelines(values)
+    }
+}
+
+/// What a step runs: its script, built for the GPU, with its values. The pipelines last as
+/// long as any program holds them.
+pub(crate) struct StepProgram {
+    pipelines: Arc<Pipelines>,
+    values: ScriptValues,
+}
+
+impl StepProgram {
+    pub(crate) fn new(script: Arc<Script>, values: ScriptValues) -> Self {
+        Self {
+            pipelines: Arc::new(Pipelines::new(script, values.clone())),
+            values,
+        }
     }
 
-    /// Whether it runs `script`, this very compile of it, with `values`, bit for bit, so a
-    /// NaN is the same as itself.
-    pub(crate) fn runs(&self, script: &Arc<Script>, values: &[(String, f64)]) -> bool {
-        let bits = |(name, value): &(String, f64)| (name.clone(), value.to_bits());
-        Arc::ptr_eq(&self.script, script)
-            && self.values.iter().map(bits).eq(values.iter().map(bits))
+    pub(crate) fn script(&self) -> &Script {
+        &self.pipelines.script
     }
 
     /// What runs it, or why the GPU refuses it.
-    fn step(&self, device: &RenderDevice, runner: &StepRunner) -> Result<&ScriptStep, ScriptError> {
-        self.step
-            .get_or_init(|| {
-                ScriptStep::new(device.wgpu_device(), runner, &self.script, &self.values())
-            })
+    fn step(&self, device: &RenderDevice, runner: &StepRunner) -> Result<ScriptStep, ScriptError> {
+        let Pipelines {
+            script,
+            values,
+            step,
+            ..
+        } = &*self.pipelines;
+        step.get_or_init(|| ScriptStep::new(device.wgpu_device(), runner, script, values.clone()))
             .as_ref()
+            .map(|step| step.with_values(self.values.clone()))
             .map_err(Clone::clone)
     }
 
     /// What takes a rough look at it, or why the GPU refuses it.
-    fn look(&self, device: &RenderDevice, runner: &StepRunner) -> Result<&LookStep, ScriptError> {
-        self.look
-            .get_or_init(|| {
-                LookStep::new(device.wgpu_device(), runner, &self.script, &self.values())
-            })
+    fn look(&self, device: &RenderDevice, runner: &StepRunner) -> Result<LookStep, ScriptError> {
+        let Pipelines {
+            script,
+            values,
+            look,
+            ..
+        } = &*self.pipelines;
+        look.get_or_init(|| LookStep::new(device.wgpu_device(), runner, script, values.clone()))
             .as_ref()
+            .map(|look| look.with_values(self.values.clone()))
             .map_err(Clone::clone)
-    }
-
-    fn values(&self) -> Vec<(&str, f64)> {
-        self.values.iter().map(|(n, v)| (n.as_str(), *v)).collect()
     }
 }
 
@@ -77,19 +95,26 @@ impl std::fmt::Debug for StepProgram {
 }
 
 /// The programs of an entity's steps as they are now, so a run or a rough look builds only
-/// those of steps that changed.
+/// those of steps whose scripts changed.
 #[derive(Component, Default)]
 pub(crate) struct StepPrograms(Vec<Arc<StepProgram>>);
 
 impl StepPrograms {
-    /// The program running `script` with `values`: the one held, if it is, or a new one,
-    /// held once [`Self::hold`] is given it.
-    pub(crate) fn get(&self, script: &Arc<Script>, values: &[(String, f64)]) -> Arc<StepProgram> {
-        self.0
+    /// The program running `script` with `values`: with the pipelines of one held, if they
+    /// run it, or new ones, held once [`Self::hold`] is given it.
+    pub(crate) fn get(&self, script: &Arc<Script>, values: ScriptValues) -> Arc<StepProgram> {
+        let held = self
+            .0
             .iter()
-            .find(|program| program.runs(script, values))
-            .cloned()
-            .unwrap_or_else(|| Arc::new(StepProgram::new(script.clone(), values.to_vec())))
+            .map(|program| &program.pipelines)
+            .find(|pipelines| pipelines.run(script, &values));
+        Arc::new(match held {
+            Some(pipelines) => StepProgram {
+                pipelines: pipelines.clone(),
+                values,
+            },
+            None => StepProgram::new(script.clone(), values),
+        })
     }
 
     /// Holds `programs`, those the steps now run, and lets go of the rest.
@@ -114,9 +139,10 @@ impl GpuSteps {
         let (identity, identity_look) =
             Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
                 .and_then(|script| {
+                    let values = script.values(&[])?;
                     Ok((
-                        ScriptStep::new(device, &runner, &script, &[])?,
-                        LookStep::new(device, &runner, &script, &[])?,
+                        ScriptStep::new(device, &runner, &script, values.clone())?,
+                        LookStep::new(device, &runner, &script, values)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -143,7 +169,7 @@ impl GpuSteps {
         self.runner.run(
             device.wgpu_device(),
             encoder,
-            built.as_ref().unwrap_or(&&self.identity),
+            built.as_ref().unwrap_or(&self.identity),
             input,
             output,
         );
@@ -169,7 +195,7 @@ impl GpuSteps {
         self.runner.run_corners(
             device.wgpu_device(),
             encoder,
-            built.as_ref().unwrap_or(&&self.identity_look),
+            built.as_ref().unwrap_or(&self.identity_look),
             input,
             output,
             nudge,
@@ -199,40 +225,38 @@ mod tests {
         Arc::new(Script::compile(source).unwrap_or_else(|e| panic!("{e}")))
     }
 
-    fn amount(value: f64) -> Vec<(String, f64)> {
-        vec![("amount".into(), value)]
+    /// The program running `script` with `value` for its `amount`.
+    fn amount(programs: &StepPrograms, script: &Arc<Script>, value: f64) -> Arc<StepProgram> {
+        programs.get(script, script.values(&[("amount", value)]).unwrap())
     }
 
-    /// A step keeps its program while its script and values stay the same, wherever it
-    /// moves among the steps; a new value, or the same text compiled again, makes a new one.
+    /// A step keeps its pipelines whatever its values become and wherever it moves among
+    /// the steps; the same text compiled again gets new ones.
     #[test]
-    fn a_step_keeps_its_program_until_it_changes() {
+    fn a_step_keeps_its_pipelines_until_its_script_changes() {
         let script = script();
         let mut programs = StepPrograms::default();
-        let [first, second] = [0.1, 0.2].map(|value| programs.get(&script, &amount(value)));
-        programs.hold([second.clone(), first.clone()].into_iter());
+        let first = amount(&programs, &script, 0.1);
+        let other = amount(&programs, &self::script(), 0.1);
+        programs.hold([other, first.clone()].into_iter());
 
-        assert!(Arc::ptr_eq(&programs.get(&script, &amount(0.1)), &first));
-        assert!(Arc::ptr_eq(&programs.get(&script, &amount(0.2)), &second));
-        for changed in [
-            programs.get(&script, &amount(0.3)),
-            programs.get(&self::script(), &amount(0.1)),
-        ] {
-            assert!(!Arc::ptr_eq(&changed, &first));
-        }
+        let moved = amount(&programs, &script, 0.2);
+        assert!(Arc::ptr_eq(&moved.pipelines, &first.pipelines));
+        assert_ne!(moved.values, first.values);
+        let again = amount(&programs, &self::script(), 0.1);
+        assert!(!Arc::ptr_eq(&again.pipelines, &first.pipelines));
     }
 
-    /// Programs no step runs any more go, and their pipelines with them, so a value dragged
-    /// does not gather one for each value it passed.
+    /// Pipelines no step runs any more go, so a script edited does not gather them for each
+    /// version it passed.
     #[test]
-    fn a_program_goes_once_no_step_runs_it() {
-        let script = script();
+    fn pipelines_go_once_no_step_runs_them() {
         let mut programs = StepPrograms::default();
-        let dragged = [0.1, 0.2, 0.3].map(|value| {
-            let program = programs.get(&script, &amount(value));
+        let edited = [0.1, 0.2, 0.3].map(|value| {
+            let program = amount(&programs, &script(), value);
             programs.hold(std::iter::once(program.clone()));
-            Arc::downgrade(&program)
+            Arc::downgrade(&program.pipelines)
         });
-        assert_eq!(dragged.map(|program| program.strong_count()), [0, 0, 1]);
+        assert_eq!(edited.map(|pipelines| pipelines.strong_count()), [0, 0, 1]);
     }
 }

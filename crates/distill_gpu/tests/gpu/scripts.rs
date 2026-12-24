@@ -20,6 +20,40 @@ fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
 }
 
+/// `script` built with `values`.
+fn build(
+    device: &wgpu::Device,
+    runner: &StepRunner,
+    script: &Script,
+    values: &[(&str, f64)],
+) -> ScriptStep {
+    script
+        .values(values)
+        .and_then(|values| ScriptStep::new(device, runner, script, values))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// What `step` makes of the sphere's field, at every voxel.
+fn run_step(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    runner: &StepRunner,
+    grid: &SdfGrid,
+    step: &ScriptStep,
+) -> Vec<f32> {
+    let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
+    let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
+    let output = SparseSdf::new(device, grid, input.cell_count() as u32).unwrap();
+    let input = SparseSdf::upload(device, queue, &input).unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let (input, banded) = (input.banded(Band::SURFACE), output.banded(Band::SURFACE));
+    runner.run(device, &mut encoder, step, input, banded);
+    queue.submit([encoder.finish()]);
+    let read = read_sparse(device, queue, &output).unwrap();
+    let field = Field::sparse(&read);
+    voxels(grid).map(|v| field.at(v)).collect()
+}
+
 /// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
 /// reading the field the last one wrote, and reads the result back, as its value at
 /// every voxel.
@@ -39,8 +73,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let step =
-            ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
+        let step = build(&device, &runner, &script, values);
         let output = 1 + i % 2;
         runner.run(
             &device,
@@ -620,24 +653,39 @@ fn example_scripts_run() {
     }
 }
 
-/// Values wgpu would refuse are refused before the pipeline is built.
+/// Values reach a script as given, of every type and more than one uniform vector of them,
+/// with one that is built in. The same pipelines run other values.
 #[test]
-fn bad_values_are_refused() {
-    let (device, _queue) = gpu();
+fn values_reach_the_script() {
+    let grid = grid();
+    let (device, queue) = gpu();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let script = Script::compile(
-        "override count: u32 = 1u;
-         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d * f32(count); }",
+        "override a: f32 = 0.01; override b: i32 = -2; override c: u32 = 3u;
+         override on: bool = false; override e: f32; override half: f32 = 0.5;
+         override fixed: f32 = half * 0.1;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return d + a + 0.01 * f32(b) + select(0.0, 0.01 * f32(c), on) + e + fixed;
+         }",
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    for value in [-1.0, 2.5] {
-        let error = ScriptStep::new(&device, &runner, &script, &[("count", value)])
-            .err()
-            .unwrap_or_else(|| panic!("count = {value} was accepted"));
-        assert!(
-            matches!(error, distill_gpu::ScriptError::InvalidValue { .. }),
-            "{error}"
-        );
+
+    let first = [("e", 0.02), ("half", 0.2)];
+    let second = [
+        ("e", -0.03),
+        ("half", 0.2),
+        ("on", 1.0),
+        ("b", 4.0),
+        ("a", 0.0),
+    ];
+    let step = build(&device, &runner, &script, &first);
+    let values = script.values(&second).unwrap_or_else(|e| panic!("{e}"));
+    for (step, added) in [
+        (step.with_values(values), 0.04 + 0.03 - 0.03 + 0.02),
+        (step, 0.01 - 0.02 + 0.02 + 0.02),
+    ] {
+        let output = run_step(&device, &queue, &runner, &grid, &step);
+        assert_field(&grid, &output, 1e-5, |_, p| Some(sphere(p) + added));
     }
 }
 
@@ -686,8 +734,7 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let cramped = SparseSdf::new(&device, &grid, 4).unwrap();
     let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let script = Script::compile(OFFSET).unwrap_or_else(|e| panic!("{e}"));
-    let step = ScriptStep::new(&device, &runner, &script, &[("amount", 0.1)])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let step = build(&device, &runner, &script, &[("amount", 0.1)]);
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
     for output in [&roomy, &cramped] {
@@ -758,8 +805,7 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
         ("z", f64::from(centre.z)),
         ("radius", f64::from(radius)),
     ];
-    let step =
-        ScriptStep::new(&device, &runner, &script, &values).unwrap_or_else(|e| panic!("{e}"));
+    let step = build(&device, &runner, &script, &values);
     let mut encoder = device.create_command_encoder(&Default::default());
     runner.run(
         &device,
@@ -793,7 +839,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let step = |source: &str| {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        ScriptStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"))
+        build(&device, &runner, &script, &[])
     };
     let slabs = step(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 4.0) - 0.5) / 4.0 - 0.01; }",

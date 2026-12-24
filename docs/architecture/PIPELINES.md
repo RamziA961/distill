@@ -59,9 +59,12 @@ previewed step or the voxelized mesh.
   fields nothing shows, which replace the shown ones once it is done.
 - **Runs go one at a time.** A change made during one runs after it, so a value dragged
   shows as it goes.
-- **GPU pipelines are built once.** Building one takes from milliseconds to seconds, so a
-  step's `StepProgram` keeps them while its script and values stay the same, and runs, rough
-  looks and reading back share it. A change builds only the steps it changed.
+- **GPU pipelines are built once for a script.** Building them takes from milliseconds to
+  seconds, so a step keeps them while its script stays the same, and runs, rough looks and
+  reading back share them. A change builds only the scripts it changed.
+- **A value is not built in.** The script reads it from a uniform as it runs, so dragging
+  one builds nothing. Only a parameter WGSL needs as a constant, such as an array's size,
+  has pipelines for each value.
 
 The main world names each field by a `FieldHandle`, and the render world, which holds them
 in `SparseFields`, forgets a field once every handle to it is dropped.
@@ -113,6 +116,7 @@ computed again first, just as its run did.
 | Part | Where |
 | --- | --- |
 | Script assets | `crates/distill_bevy/src/script.rs`, compiled and checked by `crates/distill_gpu/src/script.rs` |
+| Parameters and their values | `crates/distill_gpu/src/parameters.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
 | Pipeline assets and status | `crates/distill_bevy/src/pipeline/assets.rs`, `crates/distill_bevy/src/pipeline/status.rs` |
 | What should run | `crates/distill_bevy/src/pipeline/wanted.rs` |

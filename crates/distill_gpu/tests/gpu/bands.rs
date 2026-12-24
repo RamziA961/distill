@@ -29,7 +29,9 @@ impl Pipeline {
             .iter()
             .map(|(source, values, band)| {
                 let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-                let step = ScriptStep::new(device, &runner, &script, values)
+                let step = script
+                    .values(values)
+                    .and_then(|values| ScriptStep::new(device, &runner, &script, values))
                     .unwrap_or_else(|e| panic!("{e}"));
                 (step, *band)
             })

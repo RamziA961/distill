@@ -2,12 +2,12 @@
 //! taking a rough look at what it makes. See `step.wesl` and `script_entry.wesl`.
 
 use crate::{
-    Band, Banded, Script, ScriptError, SparseSdf,
+    Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
     shaders::{self, ShaderError},
     sparse,
     wgpu_helpers::{
-        buffer_group, dispatch_over, group, group_layout, pipeline, pipeline_layout, read,
-        read_write, shader, uniform, uniform_buffer, write_pool,
+        buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline, pipeline_layout,
+        read, read_write, shader, uniform, uniform_buffer, write_pool,
     },
 };
 
@@ -15,68 +15,90 @@ use crate::{
 /// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// A script built for the GPU with its parameter values, ready to run on any grid by a
+/// A script built for the GPU, with its parameters' values, ready to run on any grid by a
 /// [`StepRunner`].
+#[derive(Clone)]
 pub struct ScriptStep {
     corners: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
+    values: ScriptValues,
 }
 
 impl ScriptStep {
-    /// Builds `script` with `values` for its parameters, for `runner`. Parameters left out
-    /// take their defaults.
+    /// Builds `script` for `runner`, to run with `values`.
     pub fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
         script: &Script,
-        values: &[(&str, f64)],
+        values: ScriptValues,
     ) -> Result<Self, ScriptError> {
-        let [corners, bricks] = build(
-            device,
-            runner,
-            script,
+        let entry_points = ["distill_script_corners", "distill_script_bricks"];
+        let [corners, bricks] = build(device, runner, script, &values, entry_points)?;
+        Ok(Self {
+            corners,
+            bricks,
             values,
-            ["distill_script_corners", "distill_script_bricks"],
-        )?;
-        Ok(Self { corners, bricks })
+        })
+    }
+
+    /// This step with other `values` of its script, which must share its pipelines: see
+    /// [`ScriptValues::share_pipelines`].
+    pub fn with_values(&self, values: ScriptValues) -> Self {
+        debug_assert!(self.values.share_pipelines(&values));
+        Self {
+            values,
+            ..self.clone()
+        }
     }
 }
 
-/// A script built for the GPU with its parameter values to take a rough look at what it
+/// A script built for the GPU, with its parameters' values, to take a rough look at what it
 /// makes, at cells' corners alone, noting how far from its input's surface it reads: see
 /// [`StepRunner::run_corners`].
-pub struct LookStep(wgpu::ComputePipeline);
+#[derive(Clone)]
+pub struct LookStep {
+    look: wgpu::ComputePipeline,
+    values: ScriptValues,
+}
 
 impl LookStep {
-    /// Builds `script` with `values` for its parameters, for `runner`, as
-    /// [`ScriptStep::new`] does.
+    /// Builds `script` for `runner`, to look at with `values`.
     pub fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
         script: &Script,
-        values: &[(&str, f64)],
+        values: ScriptValues,
     ) -> Result<Self, ScriptError> {
-        let [look] = build(device, runner, script, values, ["distill_script_look"])?;
-        Ok(Self(look))
+        let [look] = build(device, runner, script, &values, ["distill_script_look"])?;
+        Ok(Self { look, values })
+    }
+
+    /// This look with other `values` of its script, as [`ScriptStep::with_values`].
+    pub fn with_values(&self, values: ScriptValues) -> Self {
+        debug_assert!(self.values.share_pipelines(&values));
+        Self {
+            values,
+            ..self.clone()
+        }
     }
 }
 
-/// The pipelines running `script` with `values` from each of its `entry_points`, which
-/// `script_entry.wesl` adds to every script.
+/// The pipelines running `script` from each of its `entry_points`, which
+/// `script_entry.wesl` adds to every script, with those of `values` that must be built in.
 fn build<const N: usize>(
     device: &wgpu::Device,
     runner: &StepRunner,
     script: &Script,
-    values: &[(&str, f64)],
+    values: &ScriptValues,
     entry_points: [&str; N],
 ) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
-    script.check_values(values)?;
-    // The check above should leave nothing for wgpu to refuse, but if it does, report it
-    // here rather than leave a broken pipeline to fail when it runs.
+    // Checking the script and its values should leave nothing for wgpu to refuse, but if it
+    // does, report it here rather than leave a broken pipeline to fail when it runs.
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = shader(device, "distill script", script.module.clone());
+    let constants = values.constants();
     let pipelines = entry_points
-        .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, values));
+        .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));
     if let Some(error) = futures_lite::future::block_on(scope.pop()) {
         return Err(ScriptError::Pipeline(error.to_string()));
     }
@@ -92,7 +114,7 @@ pub struct StepRunner {
     propagate_layout: wgpu::BindGroupLayout,
     marks_layout: wgpu::BindGroupLayout,
     /// The layout of the passes that run the script, or choose bricks: the input to read,
-    /// the output to write, and the output's marks and band.
+    /// the output to write, and the output's marks, the bands and the script's values.
     layout: wgpu::PipelineLayout,
     choose: wgpu::ComputePipeline,
     no_bricks: wgpu::ComputePipeline,
@@ -143,7 +165,13 @@ impl StepRunner {
         let marks_layout = group_layout(
             device,
             "distill step marks",
-            &[read_write(0), uniform(1), uniform(2), uniform(3)],
+            &[
+                read_write(0),
+                uniform(1),
+                uniform(2),
+                uniform(3),
+                uniform(4),
+            ],
         );
 
         let (read, write) = (Some(&read_layout), Some(&write_layout));
@@ -185,8 +213,9 @@ impl StepRunner {
         output: Banded,
     ) {
         let grid = input.field.grid();
+        let nudge = interpolation_error(grid);
         let ScriptGroups { read, write, marks } =
-            self.script_groups(device, input, output, interpolation_error(grid));
+            self.script_groups(device, &step.values, input, output, nudge);
         let (input, output) = (input.field, output.field);
         let read_output = output.read_group(device, &self.read_layout);
         let dispatch = buffer_group(
@@ -261,6 +290,7 @@ impl StepRunner {
         let grid = input.grid();
         let ScriptGroups { read, write, marks } = self.script_groups(
             device,
+            &step.values,
             input.banded(Band::SURFACE),
             output.banded(Band::SURFACE),
             nudge,
@@ -271,18 +301,20 @@ impl StepRunner {
             "distill step corners",
             &[(0, &read), (1, &write), (3, &marks)],
         );
-        pass.set_pipeline(&step.0);
+        pass.set_pipeline(&step.look);
         dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
         dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid));
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
-    /// read, `output` to write, and the output's marks with both bands and how far to nudge
-    /// values read outside the input's bricks, `nudge`, in model units.
+    /// read, `output` to write, and the output's marks with both bands, how far to nudge
+    /// what is read outside the input's bricks, `nudge`, in model units, and the script's
+    /// `values`.
     fn script_groups(
         &self,
         device: &wgpu::Device,
+        values: &ScriptValues,
         input: Banded,
         output: Banded,
         nudge: f32,
@@ -297,6 +329,12 @@ impl StepRunner {
         );
         // Padded to the 16 bytes a uniform buffer may need to be.
         let nudge = uniform_buffer(device, "distill step read nudge", &[nudge, 0.0, 0.0, 0.0]);
+        let values = filled_buffer(
+            device,
+            "distill step values",
+            bytemuck::cast_slice(&values.uniform()),
+            wgpu::BufferUsages::UNIFORM,
+        );
         ScriptGroups {
             read: input.read_group(device, &self.read_layout),
             write: group(
@@ -320,6 +358,7 @@ impl StepRunner {
                     (1, &band),
                     (2, &input_band),
                     (3, &nudge),
+                    (4, &values),
                 ],
             ),
         }

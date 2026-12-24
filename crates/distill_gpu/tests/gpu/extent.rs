@@ -30,7 +30,10 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     let mut field = voxelizer.voxelize_corners(&device, &mut encoder, &bvh, &grid);
     for source in scripts {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let step = LookStep::new(&device, &runner, &script, &[]).unwrap_or_else(|e| panic!("{e}"));
+        let step = script
+            .values(&[])
+            .and_then(|values| LookStep::new(&device, &runner, &script, values))
+            .unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
         runner.run_corners(&device, &mut encoder, &step, &field, &output, 0.01);
         field = output;
