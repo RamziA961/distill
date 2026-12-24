@@ -41,10 +41,12 @@ fn build_bvh(mesh: &Mesh) -> Result<Bvh, BuildError> {
 #[derive(Debug, Clone, Component)]
 pub struct BvhTargetMarker;
 
-#[allow(clippy::type_complexity)]
+type AwaitingBvh = (With<BvhTargetMarker>, Without<BvhData>);
+
+/// Builds a BVH for each mesh that awaits one, once it has loaded.
 fn bvh_system(
     mut commands: Commands,
-    mesh_handles: Query<(Entity, &Mesh3d), (With<BvhTargetMarker>, Without<BvhData>)>,
+    mesh_handles: Query<(Entity, &Mesh3d), AwaitingBvh>,
     meshes: Res<Assets<Mesh>>,
 ) {
     for (entity, mesh_handle) in mesh_handles.iter() {

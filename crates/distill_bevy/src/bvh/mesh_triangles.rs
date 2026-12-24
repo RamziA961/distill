@@ -1,3 +1,5 @@
+//! Reading a Bevy mesh as plain triangles.
+
 use bevy::{
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,

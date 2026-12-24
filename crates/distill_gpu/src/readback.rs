@@ -5,9 +5,9 @@ use std::sync::{Arc, OnceLock};
 use distill_core::{SdfGrid, sparse::SparseField};
 
 use crate::{
-    BRICK_SIDE, BRICK_VOXELS, SparseSdf,
-    sparse::FieldFlags,
-    voxelize::{SDF_TEXEL_BYTES, sdf_values},
+    BRICK_SIDE, BRICK_VOXELS, FieldFlags, SparseSdf,
+    format::{SDF_TEXEL_BYTES, sdf_values},
+    wgpu_helpers::readback_buffer,
 };
 
 /// Why an SDF could not be read back.
@@ -51,12 +51,11 @@ impl PendingLayer {
         let row_bytes = size.width * SDF_TEXEL_BYTES;
         // Buffer rows must start at multiples of 256 bytes.
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill brick layer readback"),
-            size: u64::from(padded_row_bytes) * u64::from(size.height) * u64::from(BRICK_SIDE),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = readback_buffer(
+            device,
+            "distill brick layer readback",
+            u64::from(padded_row_bytes) * u64::from(size.height) * u64::from(BRICK_SIDE),
+        );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -240,12 +239,7 @@ fn start_sparse(
         label: Some("distill sparse readback"),
     });
     let copy = |encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer| {
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill sparse readback"),
-            size: buffer.size(),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let readback = readback_buffer(device, "distill sparse readback", buffer.size());
         encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
         WordProbe::new(readback)
     };

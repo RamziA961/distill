@@ -59,10 +59,8 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
         &device,
         &mut encoder,
         &step,
-        &input,
-        input_band,
-        &output,
-        Band::SURFACE,
+        input.banded(input_band),
+        output.banded(Band::SURFACE),
     );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();

@@ -32,82 +32,88 @@ const CELL_EDGES: [(usize, usize); 12] = [
 /// those in its bricks. A sparse field missing a brick where the surface is, which a field
 /// that is not whole can be, meshes with a hole there.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
-    let grid = &field.grid;
-    let n = grid.resolution;
-    if n.min_element() < 2 {
-        return TriangleMesh::default();
-    }
     let mut mesh = TriangleMesh::default();
+    if field.grid.resolution.min_element() < 2 {
+        return mesh;
+    }
+
     // Each cell the surface passes through, by its lowest voxel, and its vertex.
-    let mut cell_vertex: HashMap<UVec3, u32> = HashMap::new();
+    let mut vertices: HashMap<UVec3, u32> = HashMap::new();
     let mut crossed = Vec::new();
-
-    // One vertex per cell the surface passes through.
     for cell in field.cells_that_may_cross() {
-        let corners: [UVec3; 8] = std::array::from_fn(|i| {
-            cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
-        });
-        let corner_values = corners.map(|corner| field.at(corner));
-
-        let mut sum = Vec3::ZERO;
-        let mut crossings = 0;
-        for (a, b) in CELL_EDGES {
-            let (va, vb) = (corner_values[a], corner_values[b]);
-            if (va < 0.0) != (vb < 0.0) {
-                let pa = grid.voxel_center(corners[a]);
-                let pb = grid.voxel_center(corners[b]);
-                sum += pa + (pb - pa) * (va / (va - vb));
-                crossings += 1;
-            }
-        }
-
-        if crossings > 0 {
-            cell_vertex.insert(cell, mesh.positions.len() as u32);
-            mesh.positions.push(sum / crossings as f32);
+        if let Some(position) = cell_vertex(field, cell) {
+            vertices.insert(cell, mesh.positions.len() as u32);
+            mesh.positions.push(position);
             crossed.push(cell);
         }
     }
 
-    // One quad per voxel edge the surface crosses, joining the four cells around it. Each
-    // edge leads from a cell's lowest voxel, so it is one of a crossed cell's.
-    for &a in &crossed {
-        let inside = field.at(a) < 0.0;
+    // Each edge leads from a cell's lowest voxel, so it is one of a crossed cell's.
+    for voxel in crossed {
         for axis in 0..3 {
-            // (axis, u, v) is a cyclic order, so u × v points along +axis.
-            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-            // The cells around it are `a`'s and those before it across the edge.
-            if a[u] == 0 || a[v] == 0 {
-                continue;
+            if let Some([a, b, c, d]) = edge_quad(field, &vertices, voxel, axis) {
+                mesh.triangles.push([a, b, c]);
+                mesh.triangles.push([a, c, d]);
             }
-            let mut b = a;
-            b[axis] += 1;
-            if inside == (field.at(b) < 0.0) {
-                continue;
-            }
-
-            let around = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(du, dv)| {
-                let mut c = a;
-                c[u] = c[u] + du - 1;
-                c[v] = c[v] + dv - 1;
-                cell_vertex.get(&c).copied()
-            });
-            // A cell around it was not visited, as its brick is missing.
-            let [Some(q0), Some(q1), Some(q2), Some(q3)] = around else {
-                continue;
-            };
-            let around = [q0, q1, q2, q3];
-            // Counter-clockwise around +axis. The outside lies towards +axis when `a` is
-            // inside, so reverse the quad otherwise.
-            let [q0, q1, q2, q3] = if inside {
-                around
-            } else {
-                [around[0], around[3], around[2], around[1]]
-            };
-            mesh.triangles.push([q0, q1, q2]);
-            mesh.triangles.push([q0, q2, q3]);
         }
     }
     mesh
+}
+
+/// The vertex of the cell whose lowest voxel is `cell`: the average of where the surface
+/// crosses its edges, or `None` if it crosses none.
+fn cell_vertex(field: &Field, cell: UVec3) -> Option<Vec3> {
+    let corners: [UVec3; 8] = std::array::from_fn(|i| {
+        cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
+    });
+    let values = corners.map(|corner| field.at(corner));
+
+    let mut sum = Vec3::ZERO;
+    let mut crossings = 0;
+    for (a, b) in CELL_EDGES {
+        let (va, vb) = (values[a], values[b]);
+        if (va < 0.0) != (vb < 0.0) {
+            let pa = field.grid.voxel_center(corners[a]);
+            let pb = field.grid.voxel_center(corners[b]);
+            sum += pa + (pb - pa) * (va / (va - vb));
+            crossings += 1;
+        }
+    }
+    (crossings > 0).then(|| sum / crossings as f32)
+}
+
+/// The quad across the edge from `voxel` to the next along `axis`, joining the vertices of
+/// the four cells around it, counter-clockwise seen from outside. `None` if the surface
+/// does not cross the edge, or a cell around it has no vertex: it lies past the grid, or
+/// its brick is missing.
+fn edge_quad(
+    field: &Field,
+    vertices: &HashMap<UVec3, u32>,
+    voxel: UVec3,
+    axis: usize,
+) -> Option<[u32; 4]> {
+    // (axis, u, v) is a cyclic order, so u × v points along +axis.
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    // The cells around the edge are the voxel's own and those before it across the edge.
+    if voxel[u] == 0 || voxel[v] == 0 {
+        return None;
+    }
+    let mut next = voxel;
+    next[axis] += 1;
+    let inside = field.at(voxel) < 0.0;
+    if inside == (field.at(next) < 0.0) {
+        return None;
+    }
+
+    let vertex = |du: u32, dv: u32| {
+        let mut cell = voxel;
+        cell[u] -= du;
+        cell[v] -= dv;
+        vertices.get(&cell).copied()
+    };
+    // Counter-clockwise around +axis, which points outside when `voxel` is inside.
+    let [a, b, c, d] = [vertex(1, 1)?, vertex(0, 1)?, vertex(0, 0)?, vertex(1, 0)?];
+    Some(if inside { [a, b, c, d] } else { [a, d, c, b] })
 }
 
 #[cfg(test)]

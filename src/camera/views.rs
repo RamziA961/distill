@@ -1,15 +1,20 @@
+//! The camera's set views: from the front, side and top, and framing everything shown.
+
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::primitives::Aabb, prelude::*};
 
 use crate::{
-    camera::{configuration::CameraConfiguration, marker::CameraMarker, orbit::OrbitCamera},
+    camera::{
+        MainCamera,
+        orbit::{MAX_DISTANCE, MIN_DISTANCE, OrbitCamera, PITCH_LIMIT},
+    },
     keymap::Action,
 };
 
 /// The front view looks from -X, where the camera starts, at the result in the middle and,
-/// with the `distill-dev` feature, the source mesh to its left; the side view looks from +Z, the front
-/// view's right.
+/// with the `distill-dev` feature, the source mesh to its left; the side view looks from
+/// +Z, the front view's right.
 const FRONT_YAW: f32 = -FRAC_PI_2;
 const SIDE_YAW: f32 = 0.0;
 
@@ -17,20 +22,17 @@ const SIDE_YAW: f32 = 0.0;
 const FRAME_MARGIN: f32 = 1.1;
 
 /// Turns the camera to the front, side and top views, and frames everything shown.
-pub fn camera_view_system<C>(
+pub(super) fn turn_or_frame(
     mut actions: MessageReader<Action>,
-    camera: Single<(&mut OrbitCamera, &Projection), With<C>>,
+    camera: Single<(&mut OrbitCamera, &Projection), With<MainCamera>>,
     shown: Query<(&Aabb, &GlobalTransform, &ViewVisibility), With<Mesh3d>>,
-    config: Res<CameraConfiguration<C>>,
-) where
-    C: CameraMarker + Component + Clone,
-{
+) {
     let (mut orbit, projection) = camera.into_inner();
     for action in actions.read() {
         match action {
             Action::ViewFront => (orbit.yaw, orbit.pitch) = (FRONT_YAW, 0.0),
             Action::ViewSide => (orbit.yaw, orbit.pitch) = (SIDE_YAW, 0.0),
-            Action::ViewTop => (orbit.yaw, orbit.pitch) = (FRONT_YAW, -config.pitch_limit),
+            Action::ViewTop => (orbit.yaw, orbit.pitch) = (FRONT_YAW, -PITCH_LIMIT),
             Action::FrameAll => {
                 let boxes = shown
                     .iter()
@@ -43,7 +45,7 @@ pub fn camera_view_system<C>(
                 };
                 let (target, distance) = framing(min, max, projection);
                 orbit.target = target;
-                orbit.distance = distance.clamp(config.min_distance, config.max_distance);
+                orbit.distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
             }
             _ => {}
         }

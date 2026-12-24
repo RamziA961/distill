@@ -1,0 +1,122 @@
+# Using distill
+
+How to work with models in distill's window. [CLI.md](CLI.md) covers working without one,
+and [GLOSSARY.md](GLOSSARY.md) the words used here.
+
+- [Objects](#objects)
+- [The pipeline](#the-pipeline)
+- [Scripts](#scripts)
+- [Looking inside and measuring](#looking-inside-and-measuring)
+- [Exporting](#exporting)
+- [Size and detail](#size-and-detail)
+- [Controls](#controls)
+
+## Objects
+
+The app works on one object at a time: a mesh and the pipeline run on it, saved together in
+a `.distill.ron` file with the source of every script, so it opens anywhere. Started with no
+file, the app opens empty: open an object, or import an OBJ mesh, such as those in
+`assets/models`, with the buttons at the top of the Pipeline window.
+
+The window's title marks unsaved changes with `*`, and the app asks before losing them.
+
+## The pipeline
+
+A pipeline is a list of steps run in order, each reading what the one before left. In the
+Pipeline window you add, rename, reorder, switch off and remove steps, and preview the model
+as any step leaves it (👁). Every change shows as soon as the steps have run again.
+
+Undo and Redo, below the steps, take back and put back changes to the steps, their scripts
+and their values. History lists every change since the object was opened, marking those an
+agent made; click one to go back, or forward, to just after it.
+
+## Scripts
+
+Select a step to edit its script. A script is a WESL function that returns the new distance
+at a point `p`, given the distance `d` the steps before left there, negative inside the
+solid. Its `override` declarations are its parameters:
+
+```wgsl
+override amount: f32 = 0.05;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return d - amount;  // grows the model by `amount`
+}
+```
+
+Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
+and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and bend shapes or the
+model (`distill::space`), noise (`distill::noise`), and reading and smoothing the field
+(`distill::script`). The examples in `assets/scripts` show what they can do.
+
+A script that does not compile shows its error with the line marked, and its last version
+that did keeps running. The script panel docks on either side of the 3D view or floats over
+it.
+
+## Looking inside and measuring
+
+The toolbar at the top of the 3D view holds the tools for inspecting the result:
+
+- **View mode**, one of:
+  - Shaded (☀): the surface.
+  - Thin walls (⚠): marks walls thinner than the thickness set beside it, such as a
+    printer's thinnest wall, red where thinnest.
+  - Step count (🔥): colours each ray by how many times it sampled the field, to see where
+    drawing is costly.
+  - Sign (👁): an x-ray shading each ray by how much of it is inside the solid, so cavities,
+    walls and stray specks show without a section. Red marks where the inside reaches the
+    grid's edge, a sign error from a mesh with holes.
+- **Section** (✂): cuts the model with a plane to show inside it, such as a hollow's wall.
+  The buttons set it square to X, Y or Z, flip which side is cut away and move it. In the 3D
+  view, drag its arrow to move it and its rings to tilt it. A rectangle on the plane marks
+  the solid it cuts, and the key gives its size.
+- **Ruler** (📏): click two points on the surface for the distance between them and its X, Y
+  and Z parts. Hovering shows the coordinates of the point under the cursor; drag an end to
+  move it. Hold Shift to keep the line along X, Y or Z.
+- **Thickness** (|↔|): hover the surface to see the wall there and the gaps either side of
+  it, along the surface's normal; click to keep it, read again as the model changes. On a
+  section's cut face it measures across the wall the cut shows.
+- **Camera** (🎥): front, side and top views, and framing the model.
+
+The key below the 3D view shows the model's size and volume, the size of the solid the
+section cuts, and the colours of the view mode and section when they are on.
+
+## Exporting
+
+Export mesh (Ctrl + E) writes the result as OBJ and STL. Export slices (Ctrl + Shift + E)
+writes it as a stack of PNG images, one per layer of voxels, showing what is picked beside
+the button: inside and outside, the signed or absolute distance, or one image of the surface
+seen from above. Each export goes in a new numbered folder in `temp/`, in the folder the app
+runs from, its files named after the object: `cow.obj`, `cow_occ_000.png`.
+
+## Size and detail
+
+Sizes are in model units, the mesh's own.
+
+The model is held on a grid of voxels, as many as a cube of 512 a side has, spent on the box
+around the mesh. Details thinner than about two voxels are lost. Steps that grow or move the
+model get room around it by themselves.
+
+The voxels are coarser for a model whose surface would take more memory than its budget, 256
+MiB, or whose result reaches far past the mesh. A result with no end on some side, such as a
+ground plane, is cut at the grid's edge.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Left-drag | Orbit around the model |
+| Right-drag, middle-drag or Shift + left-drag | Pan |
+| Wheel | Zoom towards the point under the cursor |
+| Ctrl + O | Open an object |
+| Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
+| Ctrl + Z | Undo a change to the steps; Ctrl + Shift + Z redoes it |
+| Ctrl + E | Export the result as a mesh |
+| Ctrl + Shift + E | Export the result as PNG slices |
+| F | Frame everything shown |
+| Numpad 1, 3, 7 | Front, side and top views |
+| ? | Show or hide the list of controls |
+
+Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F,
+the numpad, ?) work only there and while no text field has the keyboard; click outside the
+panel to give them back. Ctrl + Z in the script editor undoes typing there instead.

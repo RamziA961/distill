@@ -8,7 +8,7 @@ use bevy::{
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
 use distill_gpu::{
-    Band, BrickTally, LookStep, Script, ScriptError, ScriptStep, SparseSdf, StepRunner,
+    Banded, BrickTally, LookStep, Script, ScriptError, ScriptStep, SparseSdf, StepRunner,
 };
 
 /// A step's script with its values, and the GPU pipelines running it. Building them takes
@@ -98,13 +98,6 @@ impl StepPrograms {
     }
 }
 
-/// A sparse field, and how far from its surface it holds values in bricks.
-#[derive(Clone, Copy)]
-pub(crate) struct Banded<'a> {
-    pub(crate) field: &'a SparseSdf,
-    pub(crate) band: Band,
-}
-
 /// What runs steps from one sparse field into another.
 pub(crate) struct GpuSteps {
     runner: StepRunner,
@@ -151,10 +144,8 @@ impl GpuSteps {
             device.wgpu_device(),
             encoder,
             built.as_ref().unwrap_or(&&self.identity),
-            input.field,
-            input.band,
-            output.field,
-            output.band,
+            input,
+            output,
         );
         if let Some(tally) = tally {
             tally.record(encoder, output.field);

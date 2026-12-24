@@ -1,0 +1,110 @@
+# The app and its clients
+
+How the open object is changed, saved and exported, and who can ask for it, part of the
+[architecture](../ARCHITECTURE.md).
+
+```mermaid
+flowchart LR
+    editor["Editor and keys"] --> run["command::run"]
+    cli["Command line"] --> run
+    client["MCP client<br/>e.g. Claude Code"] -->|"stdio"| mcp["distill_mcp"]
+    mcp -->|"HTTP"| server["Control server"]
+    server --> run
+    run --> object["Open object<br/>model and pipeline"]
+    run --> output["Exports"]
+    object <--> file["*.distill.ron<br/>or an OBJ to import"]
+```
+
+- [The open object](#the-open-object)
+- [Commands and history](#commands-and-history)
+- [The editor](#the-editor)
+- [Exports and measuring](#exports-and-measuring)
+- [Command line](#command-line)
+- [Control server](#control-server)
+- [MCP server](#mcp-server)
+- [Code](#code)
+
+## The open object
+
+The app works on one object at a time, held in the `OpenObject` resource: the model's
+entity, its pipeline and the source mesh. Opening or importing spawns a new model in place
+of the old, scaled on screen so its longest side is 2 units; its own units do not change.
+
+An object file is RON text holding a format version, the pipeline's steps with their whole
+scripts, and the source OBJ, so it opens anywhere. Strings are written unescaped, so scripts
+and the mesh read line by line.
+
+## Commands and history
+
+Everything done to the object is a `Command`, as data: open, import, save, export, and each
+edit to its pipeline. `command::run` is the one place each is carried out, answering with an
+`Outcome` or a `CommandError`. A command has all it needs, so it never opens a dialog or
+asks a question.
+
+History comes from comparing the steps after each command, and at the end of each frame for
+edits made otherwise, such as in the script editor. So every way of changing them is
+recorded alike, with who made it, the user or an agent. Quick changes to one name, value or
+script are one change.
+
+## The editor
+
+The pipeline window, the script panel and the toolbar are drawn with `bevy_egui`, used by
+the app only. Their buttons and the keys send commands as messages. The dialogs and the
+unsaved-changes question come before a command is sent.
+
+One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
+its `Action`s, so nothing works only by keyboard.
+
+## Exports and measuring
+
+- **Meshes** come from naive surface nets over the result, written as OBJ and STL. They are
+  not manifold where a cell holds two sheets of the surface.
+- **Slices** are PNGs, one per layer of the grid.
+- **Measuring** asks `distill_core`'s `Field` about a copy of the field: its value anywhere,
+  the box around the solid in a region, its volume, and where a ray crosses the surface. The
+  answers are those of the whole grid of voxels, though it reads only the bricks where it
+  can.
+
+## Command line
+
+With no command the window opens. With one, the app runs without a window or the editor: it
+opens the file, waits for the pipeline to settle, and does its job through the same commands
+and measuring as the window and the control server. [CLI.md](../CLI.md) describes each.
+
+## Control server
+
+The `remote` feature adds Bevy's remote protocol on localhost:15702, with `distill/` methods
+beside Bevy's own. They read and answer with `distill_protocol`'s types.
+[DRIVING.md](../DRIVING.md) lists them.
+
+The status says where a field is not exact: each step that leaked past its bricks, and a
+grid coarsened to fit the brick budget. `distill/render` draws from a camera of its own,
+onto render layers that hold only its subject, so the editor and the view are not in the
+picture.
+
+## MCP server
+
+The MCP server holds no state and no logic of its own. Each tool is a call to the control
+server, with its schema from `distill_protocol`, so tools cannot drift from what the app
+reads. It polls the status to answer a command once the pipeline has settled, and to hold
+exports, renders and measuring until then.
+
+Its resources are the script library, read from the app, and the modelling guides, built
+into the server so a client gets them with the app running or not.
+
+## Code
+
+| Part | Where |
+| --- | --- |
+| Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
+| Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, the file's format in `src/object/file.rs` |
+| Step edits | `src/object/steps.rs` |
+| History | `src/object/history.rs` |
+| Dialogs and the window's title | `src/object/window.rs` |
+| Editor | `src/editor.rs`: its panel in `src/editor/panel.rs`, toolbar in `src/editor/toolbar.rs`, key in `src/editor/legends.rs` |
+| Keys | `src/keymap.rs` |
+| Exports | `src/output.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
+| Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
+| Command line | `src/launch.rs` reads it, `src/headless.rs` carries it out |
+| Control server | `src/remote.rs`, with its larger methods in `src/remote/` |
+| MCP server | tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |

@@ -2,6 +2,8 @@
 rust = { version = "1.100", components = "clippy,rustfmt,rust-analyzer" }
 # A sampling profiler, for `mise run profile`.
 "cargo:samply" = "0.13.1"
+# Formats Markdown, as `dprint.json` says.
+dprint = "0.67.2"
 
 [env]
 RUST_LOG = "info,wgpu=warn,naga=warn"
@@ -23,8 +25,8 @@ description = "Profile an optimized build with developer overlays in samply, whi
 run = "cargo build --profile profiling && samply record target/profiling/distill"
 
 [tasks.fmt]
-description = "Format all code"
-run = "cargo fmt --all"
+description = "Format all code and Markdown"
+run = ["cargo fmt --all", "dprint fmt"]
 
 [tasks.lint]
 description = "Check formatting and run clippy in both feature configurations"
@@ -34,6 +36,7 @@ depends = ["lint-dev", "lint-release"]
 description = "Check formatting and run clippy with every feature"
 run = [
   "cargo fmt --all -- --check",
+  "dprint check",
   "cargo clippy --workspace --all-targets --all-features -- -D warnings",
 ]
 

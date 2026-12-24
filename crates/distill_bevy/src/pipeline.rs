@@ -5,14 +5,20 @@
 use bevy::prelude::*;
 
 mod assets;
+mod bands;
+mod counts;
+mod fields;
+mod job;
+mod outputs;
 mod reads;
 mod room;
 mod rough;
 mod run;
+mod status;
 mod wanted;
 
 pub use assets::{PIPELINE_EXTENSION, Pipeline, PipelineStep};
-pub use run::{PipelineStatus, StepError};
+pub use status::{PipelineStatus, StepError};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or
 /// the voxelized mesh itself without one. Loads pipelines from `.pipeline.ron` files and

@@ -1,3 +1,5 @@
+//! Writing the result as a mesh: OBJ and STL.
+
 use std::{
     fs::File,
     io::BufWriter,

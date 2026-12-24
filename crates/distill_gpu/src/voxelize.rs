@@ -4,103 +4,19 @@ use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::{Bvh, SdfGrid};
-use wgpu::util::DeviceExt;
+use wgpu::BindingResource::TextureView;
 
 use crate::{
-    PassTimer, ReadbackError,
+    Band, PassTimer, ReadbackError,
     readback::WordProbe,
     shaders::{self, ShaderError},
-    sparse::{self, Band, SparseSdf, TooManyBricks},
+    sparse::{self, SparseSdf, TooManyBricks},
+    wgpu_helpers::{
+        buffer, buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline,
+        pipeline_layout, read, read_pool, read_write, readback_buffer, shader, uniform,
+        uniform_buffer, write_pool,
+    },
 };
-
-/// Texel format of SDF textures: one half float per voxel, holding the field in voxels
-/// rather than model units (see [`sdf_texels`]). Shaders write it as a storage texture,
-/// which needs [`wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`].
-pub const SDF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-
-/// Why a GPU cannot hold SDF textures: shaders could not write them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum SdfFormatError {
-    #[error(
-        "the device lacks TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES, which writing {SDF_FORMAT:?} \
-         textures from shaders needs"
-    )]
-    MissingFeature,
-    #[error("this GPU cannot write {SDF_FORMAT:?} textures from shaders")]
-    Unsupported,
-}
-
-/// Whether `device`, from `adapter`, can write [`SDF_FORMAT`] textures from shaders, as
-/// voxelizing and running scripts do. Without it, building their pipelines fails.
-pub fn check_sdf_format(
-    adapter: &wgpu::Adapter,
-    device: &wgpu::Device,
-) -> Result<(), SdfFormatError> {
-    if !device
-        .features()
-        .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-    {
-        return Err(SdfFormatError::MissingFeature);
-    }
-    let features = adapter.get_texture_format_features(SDF_FORMAT);
-    if !features
-        .allowed_usages
-        .contains(wgpu::TextureUsages::STORAGE_BINDING)
-        || !features
-            .flags
-            .contains(wgpu::TextureFormatFeatureFlags::STORAGE_WRITE_ONLY)
-    {
-        return Err(SdfFormatError::Unsupported);
-    }
-    Ok(())
-}
-
-/// Bytes of one texel of [`SDF_FORMAT`].
-pub const SDF_TEXEL_BYTES: u32 = 2;
-
-/// The texels of an SDF texture for `grid` holding `values`, in model units: each value in
-/// voxels, as a half float. A half float is finest near zero, where the surface is: it
-/// rounds a value by at most 1/2048 of itself. In voxels, its range (65504) holds any
-/// grid's distances, and its finest values any surface's, whatever the mesh's units.
-/// Mirrors `sdf_to_texel` in `common_types.wesl`.
-pub fn sdf_texels(grid: &SdfGrid, values: &[f32]) -> Vec<u8> {
-    values
-        .iter()
-        .flat_map(|&value| half::f16::from_f32(value / grid.voxel_size).to_le_bytes())
-        .collect()
-}
-
-/// The values, in model units, that texels of an SDF texture for `grid` hold: the reverse
-/// of [`sdf_texels`].
-pub(crate) fn sdf_values(grid: &SdfGrid, texels: &[u8], values: &mut Vec<f32>) {
-    let (texels, _) = texels.as_chunks::<2>();
-    values.extend(
-        texels
-            .iter()
-            .map(|&bytes| half::f16::from_le_bytes(bytes).to_f32() * grid.voxel_size),
-    );
-}
-
-/// `SdfGrid` in the layout of `SdfGrid` in `common_types.wesl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct GpuSdfGrid {
-    min: [f32; 3],
-    voxel_size: f32,
-    resolution: [u32; 3],
-    _pad: u32,
-}
-
-impl From<&SdfGrid> for GpuSdfGrid {
-    fn from(grid: &SdfGrid) -> Self {
-        Self {
-            min: grid.min.to_array(),
-            voxel_size: grid.voxel_size,
-            resolution: grid.resolution.to_array(),
-            _pad: 0,
-        }
-    }
-}
 
 /// Must match the `@workgroup_size` of `voxelize.wesl`'s passes over cells and corners.
 const WORKGROUP_SIZE: u32 = 4;
@@ -162,6 +78,25 @@ struct Copied {
     held: wgpu::Buffer,
     table: wgpu::Buffer,
     pool: wgpu::TextureView,
+}
+
+impl Copied {
+    /// What copying bricks of `held` into a field on `grid` reads, if its voxels lie where
+    /// `grid`'s do.
+    fn new(device: &wgpu::Device, grid: &SdfGrid, held: &SparseSdf) -> Option<Self> {
+        let offset = grid.cells_from(held.grid())?;
+        let uniform = GpuHeld {
+            offset: offset.to_array(),
+            exists: 1,
+            resolution: held.grid().resolution.to_array(),
+            _pad: 0,
+        };
+        Some(Self {
+            held: uniform_buffer(device, "distill held bricks", &uniform),
+            table: held.table().clone(),
+            pool: held.pool_view().clone(),
+        })
+    }
 }
 
 /// The bricks a mesh's cells were given: see [`Voxelizer::record_choose`].
@@ -237,154 +172,61 @@ pub enum VoxelizeError {
 
 impl Voxelizer {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
-        let module = shaders::compile(shaders::VOXELIZE)?;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("distill voxelize"),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-        });
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty,
-            count: None,
-        };
-        let storage = |binding, read_only| {
-            entry(
-                binding,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-            )
-        };
-        let uniform = |binding| {
-            entry(
-                binding,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-            )
-        };
-        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries,
-            })
-        };
+        let shader = shader(
+            device,
+            "distill voxelize",
+            shaders::compile(shaders::VOXELIZE)?,
+        );
+        let layout = |label, entries: &[_]| group_layout(device, label, entries);
         let mesh_layout = layout(
             "distill voxelize mesh",
-            &[
-                storage(0, true),
-                storage(1, true),
-                storage(2, true),
-                storage(3, true),
-            ],
+            &[read(0), read(1), read(2), read(3)],
         );
         let corners_layout = layout(
             "distill voxelize corners",
-            &[uniform(0), storage(1, false), storage(2, false), uniform(3)],
+            &[uniform(0), read_write(1), read_write(2), uniform(3)],
         );
         let grid_layout = layout("distill voxelize grid", &[uniform(0)]);
         let cells_layout = layout(
             "distill voxelize cells",
             &[
-                storage(0, false),
-                storage(1, false),
-                storage(2, false),
-                storage(3, false),
-                storage(4, false),
+                read_write(0),
+                read_write(1),
+                read_write(2),
+                read_write(3),
+                read_write(4),
             ],
         );
         let brick_cells_layout = layout(
             "distill voxelize brick cells",
-            &[storage(1, false), storage(3, false)],
+            &[read_write(1), read_write(3)],
         );
         let part_layout = layout("distill voxelize part", &[uniform(0)]);
-        let written_pool = entry(
-            1,
-            wgpu::BindingType::StorageTexture {
-                access: wgpu::StorageTextureAccess::WriteOnly,
-                format: SDF_FORMAT,
-                view_dimension: wgpu::TextureViewDimension::D3,
-            },
-        );
-        let bricks_layout = layout("distill voxelize bricks", &[uniform(0), written_pool]);
-        let held_layout = layout("distill voxelize held", &[uniform(2), storage(3, true)]);
+        let bricks_layout = layout("distill voxelize bricks", &[uniform(0), write_pool(1)]);
+        let held_layout = layout("distill voxelize held", &[uniform(2), read(3)]);
         let copy_layout = layout(
             "distill voxelize copy",
-            &[
-                uniform(0),
-                written_pool,
-                uniform(2),
-                storage(3, true),
-                entry(
-                    4,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                ),
-            ],
+            &[uniform(0), write_pool(1), uniform(2), read(3), read_pool(4)],
         );
-        let pipeline = |entry_point, groups: &[Option<&wgpu::BindGroupLayout>]| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(entry_point),
-                bind_group_layouts: groups,
-                immediate_size: 0,
-            });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&layout),
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+
+        let (mesh, grid) = (Some(&mesh_layout), Some(&grid_layout));
+        let (corners, cells) = (Some(&corners_layout), Some(&cells_layout));
+        let brick_cells = Some(&brick_cells_layout);
+        let pipeline = |entry_point, groups: &[_]| {
+            let layout = pipeline_layout(device, entry_point, groups);
+            pipeline(device, &layout, &shader, entry_point, &[])
         };
         Ok(Self {
-            coarse: pipeline(
-                "sample_coarse",
-                &[
-                    Some(&mesh_layout),
-                    Some(&corners_layout),
-                    None,
-                    Some(&part_layout),
-                ],
-            ),
-            choose: pipeline(
-                "choose",
-                &[
-                    None,
-                    Some(&corners_layout),
-                    Some(&cells_layout),
-                    Some(&held_layout),
-                ],
-            ),
-            no_bricks: pipeline(
-                "no_bricks",
-                &[None, Some(&corners_layout), Some(&cells_layout)],
-            ),
+            coarse: pipeline("sample_coarse", &[mesh, corners, None, Some(&part_layout)]),
+            choose: pipeline("choose", &[None, corners, cells, Some(&held_layout)]),
+            no_bricks: pipeline("no_bricks", &[None, corners, cells]),
             bricks: pipeline(
                 "sample_bricks",
-                &[
-                    Some(&mesh_layout),
-                    Some(&grid_layout),
-                    Some(&brick_cells_layout),
-                    Some(&bricks_layout),
-                ],
+                &[mesh, grid, brick_cells, Some(&bricks_layout)],
             ),
             copy: pipeline(
                 "copy_bricks",
-                &[
-                    None,
-                    Some(&grid_layout),
-                    Some(&brick_cells_layout),
-                    Some(&copy_layout),
-                ],
+                &[None, grid, brick_cells, Some(&copy_layout)],
             ),
             mesh_layout,
             corners_layout,
@@ -470,119 +312,27 @@ impl Voxelizer {
         band: Band,
         held: Option<&SparseSdf>,
     ) -> Voxelization {
-        let buffer = |label, contents: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
         let storage = wgpu::BufferUsages::STORAGE;
-        let triangles = buffer(
-            "distill triangles",
-            bytemuck::cast_slice(&bvh.gpu_triangles()),
-            storage,
-        );
-        let nodes = buffer(
-            "distill bvh nodes",
-            bytemuck::cast_slice(bvh.nodes()),
-            storage,
-        );
-        let dipoles = buffer(
-            "distill bvh dipoles",
-            bytemuck::cast_slice(bvh.dipoles()),
-            storage,
-        );
-        // A buffer is never empty: a piece of no length stands for no boundary.
-        let none = [distill_core::GpuBoundary::zeroed()];
-        let pieces = match bvh.boundary() {
-            [] => &none[..],
-            pieces => pieces,
-        };
-        let boundary = buffer(
-            "distill mesh boundary",
-            bytemuck::cast_slice(pieces),
-            storage,
-        );
-        let band = buffer(
-            "distill voxelize band",
-            bytemuck::bytes_of(&band),
-            wgpu::BufferUsages::UNIFORM,
-        );
         // The pool is made once the bricks are counted.
         let field = SparseSdf::new(device, grid, 0).expect("one brick fits any GPU");
-        let corners = (sparse::cells(grid) + 1).as_u64vec3().element_product();
-        let sided = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill corners fixing the sign"),
-            size: corners.max(1) * 4,
-            usage: storage,
-            mapped_at_creation: false,
-        });
-        let cells = sparse::cells(grid).as_u64vec3().element_product();
-        let order = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill brick order"),
-            size: cells.max(1) * 4,
-            usage: storage,
-            mapped_at_creation: false,
-        });
-        let sorted = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill sorted bricks"),
-            size: SORTED_BYTES,
-            usage: storage | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("distill sorted bricks readback"),
-            size: SORTED_BYTES,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let held = held.and_then(|held| Some((held, grid.cells_from(held.grid())?)));
-        let held_uniform = |held| {
-            buffer(
-                "distill held bricks",
-                bytemuck::bytes_of::<GpuHeld>(&held),
-                wgpu::BufferUsages::UNIFORM,
-            )
-        };
-        let copied = held.map(|(held, offset)| Copied {
-            held: held_uniform(GpuHeld {
-                offset: offset.to_array(),
-                exists: 1,
-                resolution: held.grid().resolution.to_array(),
-                _pad: 0,
-            }),
-            table: held.table().clone(),
-            pool: held.pool_view().clone(),
-        });
-        let none_held = (
-            held_uniform(GpuHeld::default()),
-            buffer("distill no held bricks", &[0; 4], storage),
+        let band = uniform_buffer(device, "distill voxelize band", &band);
+        let words = |label, count: u64| buffer(device, label, count.max(1) * 4, storage);
+        let cells = sparse::cells(grid);
+        let corner_count = (cells + 1).as_u64vec3().element_product();
+        let sided = words("distill corners fixing the sign", corner_count);
+        let order = words("distill brick order", cells.as_u64vec3().element_product());
+        let sorted = buffer(
+            device,
+            "distill sorted bricks",
+            SORTED_BYTES,
+            storage | wgpu::BufferUsages::COPY_SRC,
         );
-        let (held, held_table) = match &copied {
-            Some(copied) => (&copied.held, &copied.table),
-            None => (&none_held.0, &none_held.1),
-        };
-        let bind = |label, layout, entries: &[(u32, &wgpu::Buffer)]| {
-            let entries: Vec<_> = entries
-                .iter()
-                .map(|&(binding, buffer)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: buffer.as_entire_binding(),
-                })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &entries,
-            })
-        };
+        let readback = readback_buffer(device, "distill sorted bricks readback", SORTED_BYTES);
+        let copied = held.and_then(|held| Copied::new(device, grid, held));
+
+        let bind = |label, layout, buffers: &[_]| buffer_group(device, label, layout, buffers);
         Voxelization {
-            mesh: bind(
-                "distill voxelize mesh",
-                &self.mesh_layout,
-                &[(0, &triangles), (1, &nodes), (2, &dipoles), (3, &boundary)],
-            ),
+            mesh: self.mesh_group(device, bvh),
             corners: bind(
                 "distill voxelize corners",
                 &self.corners_layout,
@@ -614,16 +364,60 @@ impl Voxelizer {
                 &self.brick_cells_layout,
                 &[(1, field.brick_cells()), (3, &order)],
             ),
-            held: bind(
-                "distill voxelize held",
-                &self.held_layout,
-                &[(2, held), (3, held_table)],
-            ),
+            held: self.held_group(device, copied.as_ref()),
             field,
             count: Arc::new(WordProbe::new(readback)),
             sorted,
             copied,
             bricks: None,
+        }
+    }
+
+    /// The bind group holding `bvh`'s mesh, uploaded.
+    fn mesh_group(&self, device: &wgpu::Device, bvh: &Bvh) -> wgpu::BindGroup {
+        let upload = |label, contents: &[u8]| {
+            filled_buffer(device, label, contents, wgpu::BufferUsages::STORAGE)
+        };
+        let triangles = bvh.gpu_triangles();
+        // A buffer is never empty: a piece of no length stands for no boundary.
+        let none = [distill_core::GpuBoundary::zeroed()];
+        let boundary = match bvh.boundary() {
+            [] => &none[..],
+            pieces => pieces,
+        };
+        let triangles = upload("distill triangles", bytemuck::cast_slice(&triangles));
+        let nodes = upload("distill bvh nodes", bytemuck::cast_slice(bvh.nodes()));
+        let dipoles = upload("distill bvh dipoles", bytemuck::cast_slice(bvh.dipoles()));
+        let boundary = upload("distill mesh boundary", bytemuck::cast_slice(boundary));
+        buffer_group(
+            device,
+            "distill voxelize mesh",
+            &self.mesh_layout,
+            &[(0, &triangles), (1, &nodes), (2, &dipoles), (3, &boundary)],
+        )
+    }
+
+    /// The bind group saying which bricks `copied` holds: none, without it.
+    fn held_group(&self, device: &wgpu::Device, copied: Option<&Copied>) -> wgpu::BindGroup {
+        let bind = |held, table| {
+            buffer_group(
+                device,
+                "distill voxelize held",
+                &self.held_layout,
+                &[(2, held), (3, table)],
+            )
+        };
+        match copied {
+            Some(copied) => bind(&copied.held, &copied.table),
+            None => bind(
+                &uniform_buffer(device, "distill held bricks", &GpuHeld::default()),
+                &buffer(
+                    device,
+                    "distill no held bricks",
+                    4,
+                    wgpu::BufferUsages::STORAGE,
+                ),
+            ),
         }
     }
 
@@ -633,26 +427,16 @@ impl Voxelizer {
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         part: Range<u32>,
-        entries: &[wgpu::BindGroupEntry],
+        entries: &[(u32, wgpu::BindingResource)],
     ) -> wgpu::BindGroup {
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("distill voxelize part"),
-            contents: bytemuck::bytes_of(&GpuPart {
-                first: part.start,
-                end: part.end,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let mut all = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        }];
+        let part = GpuPart {
+            first: part.start,
+            end: part.end,
+        };
+        let part = uniform_buffer(device, "distill voxelize part", &part);
+        let mut all = vec![(0, part.as_entire_binding())];
         all.extend_from_slice(entries);
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("distill voxelize part"),
-            layout,
-            entries: &all,
-        })
+        group(device, "distill voxelize part", layout, &all)
     }
 
     /// Records a pass sampling `layers` of `voxelization`'s coarse grid, timed by `timer`
@@ -679,11 +463,7 @@ impl Voxelizer {
         pass.set_bind_group(0, &voxelization.mesh, &[]);
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(3, &group, &[]);
-        pass.dispatch_workgroups(
-            n.x.div_ceil(WORKGROUP_SIZE),
-            n.y.div_ceil(WORKGROUP_SIZE),
-            (layers.len() as u32).div_ceil(WORKGROUP_SIZE),
-        );
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n.with_z(layers.len() as u32));
         drop(pass);
         if let Some(timer) = timer {
             timer.resolve(encoder);
@@ -708,11 +488,7 @@ impl Voxelizer {
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(2, &voxelization.cells, &[]);
         pass.set_bind_group(3, &voxelization.held, &[]);
-        pass.dispatch_workgroups(
-            n.x.div_ceil(WORKGROUP_SIZE),
-            n.y.div_ceil(WORKGROUP_SIZE),
-            n.z.div_ceil(WORKGROUP_SIZE),
-        );
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n);
         drop(pass);
         encoder.copy_buffer_to_buffer(
             &voxelization.sorted,
@@ -736,11 +512,7 @@ impl Voxelizer {
         pass.set_pipeline(&self.no_bricks);
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(2, &voxelization.cells, &[]);
-        pass.dispatch_workgroups(
-            n.x.div_ceil(WORKGROUP_SIZE),
-            n.y.div_ceil(WORKGROUP_SIZE),
-            n.z.div_ceil(WORKGROUP_SIZE),
-        );
+        dispatch_over(&mut pass, WORKGROUP_SIZE, n);
     }
 
     /// Gives `voxelization`'s field a pool for the bricks `chosen`, as [`BrickChoice`] read
@@ -779,10 +551,7 @@ impl Voxelizer {
             device,
             &self.bricks_layout,
             bricks.clone(),
-            &[wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(voxelization.field.pool_view()),
-            }],
+            &[(1, TextureView(voxelization.field.pool_view()))],
         );
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill voxelize bricks"),
@@ -819,25 +588,15 @@ impl Voxelizer {
         let Some(copied) = voxelization.copied.as_ref().filter(|_| !bricks.is_empty()) else {
             return;
         };
-        let view = |binding, view| wgpu::BindGroupEntry {
-            binding,
-            resource: wgpu::BindingResource::TextureView(view),
-        };
         let group = self.part_group(
             device,
             &self.copy_layout,
             bricks.clone(),
             &[
-                view(1, voxelization.field.pool_view()),
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: copied.held.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: copied.table.as_entire_binding(),
-                },
-                view(4, &copied.pool),
+                (1, TextureView(voxelization.field.pool_view())),
+                (2, copied.held.as_entire_binding()),
+                (3, copied.table.as_entire_binding()),
+                (4, TextureView(&copied.pool)),
             ],
         );
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -878,7 +637,7 @@ impl Voxelization {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::tests::binding_size;
+    use crate::{format::GpuSdfGrid, shaders::tests::binding_size};
 
     #[test]
     fn kernel_validates_and_matches_uploaded_layouts() {

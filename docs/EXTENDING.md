@@ -1,14 +1,26 @@
 # Extending distill
 
 How to add the things most often added, so each new one is reachable everywhere it should
-be. [ARCHITECTURE.md](ARCHITECTURE.md) says where each part's code is, and its
-[rules](ARCHITECTURE.md#rules) say why it is done this way. Change a recipe here
-when the way of doing it changes.
+be. The [architecture's rules](ARCHITECTURE.md#rules) say why it is done this way. Change a
+recipe here when the way of doing it changes.
 
-Whatever you add, update the docs in the same change: [ARCHITECTURE.md](ARCHITECTURE.md)
-and a row in [CHANGELOG.md](CHANGELOG.md) when the structure changes, a `//!` comment for a new
-module, [GLOSSARY.md](GLOSSARY.md) for a new term, [CLI.md](CLI.md) for the command
-line, and the README for what a user runs or calls.
+- [A command](#a-command)
+- [A control-server method](#a-control-server-method)
+- [A command-line command](#a-command-line-command)
+- [A library function for scripts](#a-library-function-for-scripts)
+- [A modelling guide, recipe or eval](#a-modelling-guide-recipe-or-eval)
+
+Whatever you add, update the docs it touches in the same change:
+
+| When you change | Update |
+| --- | --- |
+| How the code is structured, or why | [ARCHITECTURE.md](ARCHITECTURE.md) or the page of its area, and a row in [CHANGELOG.md](CHANGELOG.md) |
+| How a module works, or add one | Its opening `//!` comment |
+| What the window offers, or its keys | [USING.md](USING.md) |
+| The command line | [CLI.md](CLI.md) |
+| The control server or the MCP server | [DRIVING.md](DRIVING.md) |
+| Tasks, tests or Cargo features | [DEVELOPING.md](DEVELOPING.md) |
+| What a word means here | [GLOSSARY.md](GLOSSARY.md) |
 
 ## A command
 
@@ -19,8 +31,9 @@ Something done to the open object: an edit to its pipeline, a file operation, an
    calling it cold: what it does, what each field means, the defaults. If it has something
    to say back, add an `Outcome` variant too.
 2. Carry it out in `command::run` (`src/command.rs`), which hands each kind to a system of
-   its own: step edits in `src/object/steps.rs`, file commands in `src/object.rs`, exports in
-   `src/output.rs`. Answer with an `Outcome`, or a `CommandError` that says why not.
+   its own: step edits in `src/object/steps.rs`, file commands in `src/object/files.rs`,
+   exports in `src/output.rs`. Answer with an `Outcome`, or a `CommandError` that says why
+   not.
 3. If the editor or a key should do it, send it as a message from there, the same command;
    ask for paths and about unsaved changes before sending, never inside it.
 4. The MCP server offers it as a tool by itself. It waits for the pipeline to settle and
@@ -32,14 +45,14 @@ Something done to the open object: an edit to its pipeline, a file operation, an
 
 Something to ask the app that is not a change to the object: looking, measuring, status.
 
-1. In `crates/distill_protocol`: the method's name in `method` (`lib.rs`), with a doc comment
-   naming its parameters and answer; the parameter and answer types in a module of their
-   own, with `JsonSchema`, doc comments on every field, and `deny_unknown_fields` on what
-   is sent.
+1. In `crates/distill_protocol`: the method's name in `method` (`lib.rs`), with a doc
+   comment naming its parameters and answer; the parameter and answer types in a module of
+   their own, with `JsonSchema`, doc comments on every field, and `deny_unknown_fields` on
+   what is sent.
 2. In the app: a handler in `src/remote.rs`, or `src/remote/<name>.rs` if it is more than a
    few lines, registered with `with_method_main`. Read parameters with `parse`; refuse with
    `invalid` for bad parameters and `refused` for what cannot be done as things stand. List
-   it in `src/remote.rs`'s opening comment and in the README with a `scripts/brp` example.
+   it in `src/remote.rs`'s opening comment and in [DRIVING.md](DRIVING.md).
 3. In the MCP server, `crates/distill_mcp/src/tools.rs`: a `Tool` in `list` with a
    description written for a model, its schema from the protocol type, read-only if it
    changes nothing; and its call in `call`. A method that reads the model waits for
@@ -65,26 +78,26 @@ Something done to an object without a window: `distill export`, `distill measure
 ## A library function for scripts
 
 1. Write it in the module it belongs to in `crates/distill_gpu/src/shaders/` (`sdf` for
-   shapes and booleans, `space` for moving points, `noise`, `script` for reading the
-   field). Document it with `///`: what it does, its parameters and their units, how to
-   call it from a step, and whether it keeps distances true. Only `///` items reach the
-   reference a script author reads; helpers take plain `//`.
+   shapes and booleans, `space` for moving points, `noise`, `script` for reading the field).
+   Document it with `///`: what it does, its parameters and their units, how to call it from
+   a step, and whether it keeps distances true. Only `///` items reach the reference a
+   script author reads; helpers take plain `//`.
 2. A new module for scripts goes in `SCRIPT_MODULES` (`shaders/reference.rs`) and in
    `shaders.rs`'s list of files, with an opening comment saying what it is for.
-3. Test it on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs` against the same formula
-   on the CPU.
+3. Test it on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs` against the same formula on
+   the CPU.
 4. If it bends distances, add it to that list in the modelling guide's *Order* section.
 
 ## A modelling guide, recipe or eval
 
-- Guides are Markdown in `crates/distill_mcp/skill/`, built into the server; a new one is
-  an entry in `GUIDES` in `crates/distill_mcp/src/resources.rs`. A test checks that every
+- Guides are Markdown in `crates/distill_mcp/skill/`, built into the server; a new one is an
+  entry in `GUIDES` in `crates/distill_mcp/src/resources.rs`. A test checks that every
   `distill://` link in them exists. Recipes go in `recipes.md`.
 - Evals are folders in `crates/distill_mcp/skill/evals/`: `prompt.md` (settings, then the
   task), `case.yaml` and `graders/`. `case.yaml`'s `expected_outcome` and the grader say the
   same thing; a test fails when they differ, or when `allowed_tools` misses one of the
   server's tools.
 - Benchmark tasks are objects in `assets/benchmark/`, each with a test in
-  `tests/headless/benchmark.rs` that measures its result with `distill measure` against
-  what the task asks for, worked out by hand. Give each value worth changing an `override`
-  the test can edit, to compare the pipeline with and without what it adds.
+  `tests/headless/benchmark.rs` that measures its result with `distill measure` against what
+  the task asks for, worked out by hand. Give each value worth changing an `override` the
+  test can edit, to compare the pipeline with and without what it adds.

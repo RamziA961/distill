@@ -17,6 +17,7 @@ use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryE
 use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
 mod highlight;
+mod legends;
 mod measure;
 mod panel;
 mod section_gizmo;

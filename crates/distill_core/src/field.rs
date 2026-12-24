@@ -2,7 +2,7 @@
 //! meets the surface, and the field's value at a point. They answer measurements of a model
 //! as a pipeline leaves it, from the voxels alone.
 
-use glam::{UVec3, Vec2, Vec3};
+use glam::{IVec3, UVec3, Vec2, Vec3};
 
 use crate::{
     geometry::Aabb,
@@ -43,6 +43,30 @@ const RAY_STEP_VOXELS: f32 = 0.5;
 
 /// Halvings that place a crossing once a step has found it: far below a voxel.
 const BISECTIONS: u32 = 24;
+
+/// The steps from a voxel to the six that share a face with it.
+const NEIGHBOURS: [IVec3; 6] = [
+    IVec3::X,
+    IVec3::NEG_X,
+    IVec3::Y,
+    IVec3::NEG_Y,
+    IVec3::Z,
+    IVec3::NEG_Z,
+];
+
+/// A box of voxels or cells, from `first` to `last`, both in it.
+#[derive(Clone, Copy)]
+struct IndexBox {
+    first: UVec3,
+    last: UVec3,
+}
+
+impl IndexBox {
+    /// Every index in the box, x fastest.
+    fn iter(self) -> impl Iterator<Item = UVec3> {
+        box_indices(self.last - self.first + 1).map(move |index| self.first + index)
+    }
+}
 
 impl<'a> Field<'a> {
     /// The field `values` holds on `grid`, or `None` if it does not hold one per voxel.
@@ -183,93 +207,95 @@ impl<'a> Field<'a> {
     /// point where the surface crosses between such a voxel and an outside neighbour, found
     /// by interpolating between the two. `None` when no voxel centre in `region` is inside.
     pub fn extent(&self, region: &Aabb) -> Option<Aabb> {
+        let voxels = self.voxels_in(region)?;
+        let found = match self.by_cells() {
+            Some(sparse) => self.extent_by_cells(sparse, region, voxels),
+            None => voxels.iter().fold(Aabb::EMPTY, |found, voxel| {
+                self.grow_by_voxel(found, voxel, region)
+            }),
+        };
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// The voxels whose centres lie in `region`, or `None` if none do.
+    fn voxels_in(&self, region: &Aabb) -> Option<IndexBox> {
         let grid = &self.grid;
-        let n = grid.resolution;
-        // The voxels whose centres lie in the region.
         let first = ((region.min - grid.min) / grid.voxel_size - 0.5).ceil();
         let last = ((region.max - grid.min) / grid.voxel_size - 0.5).floor();
         let first = first.max(Vec3::ZERO);
-        let last = last.min((n - 1).as_vec3());
-        if first.cmpgt(last).any() {
-            return None;
-        }
-        let (first, last) = (first.as_uvec3(), last.as_uvec3());
+        let last = last.min((grid.resolution - 1).as_vec3());
+        first.cmple(last).all().then(|| IndexBox {
+            first: first.as_uvec3(),
+            last: last.as_uvec3(),
+        })
+    }
 
-        let neighbours = [
-            glam::IVec3::X,
-            glam::IVec3::NEG_X,
-            glam::IVec3::Y,
-            glam::IVec3::NEG_Y,
-            glam::IVec3::Z,
-            glam::IVec3::NEG_Z,
-        ];
-        // Grows `found` by voxel `index`'s centre, if inside, and by where the surface
-        // crosses to each neighbour outside.
-        let visit = |found: &mut Aabb, index: UVec3| {
-            let value = self.at(index);
-            if value >= 0.0 {
-                return;
+    /// `found` grown by the centre of `voxel`, if inside, and by where the surface crosses
+    /// to each neighbour outside, within `region`.
+    fn grow_by_voxel(&self, found: Aabb, voxel: UVec3, region: &Aabb) -> Aabb {
+        let value = self.at(voxel);
+        if value >= 0.0 {
+            return found;
+        }
+        let grid = &self.grid;
+        let centre = grid.voxel_center(voxel);
+        let mut found = found.grow(centre);
+        for step in NEIGHBOURS {
+            let next = voxel.as_ivec3() + step;
+            if next.cmplt(IVec3::ZERO).any() || next.cmpge(grid.resolution.as_ivec3()).any() {
+                continue;
             }
-            let centre = grid.voxel_center(index);
-            *found = found.grow(centre);
-            for step in neighbours {
-                let next = index.as_ivec3() + step;
-                if next.cmplt(glam::IVec3::ZERO).any() || next.cmpge(n.as_ivec3()).any() {
-                    continue;
-                }
-                let outside = self.at(next.as_uvec3());
-                if outside < 0.0 {
-                    continue;
-                }
+            let outside = self.at(next.as_uvec3());
+            if outside >= 0.0 {
                 let t = value / (value - outside);
                 let crossing = centre + step.as_vec3() * grid.voxel_size * t;
-                *found = found.grow(crossing.clamp(region.min, region.max));
+                found = found.grow(crossing.clamp(region.min, region.max));
             }
-        };
-        let mut found = Aabb::EMPTY;
-        let Some(sparse) = self.by_cells() else {
-            for index in box_indices(last - first + 1) {
-                visit(&mut found, first + index);
-            }
-            return (!found.is_empty()).then_some(found);
-        };
+        }
+        found
+    }
 
-        // Sparse: a cell without a brick is wholly inside or out. Inside ones first add
-        // their voxels' centres as a box; then each cell that is not wholly outside is
-        // visited voxel by voxel, unless what it could add, its centres and the crossings
-        // within a voxel of them, is already found: inside cells are visited only at the
-        // edge of what is found.
-        let (first_cell, last_cell) = (first / BRICK, last / BRICK);
-        let region_cells =
-            || box_indices(last_cell - first_cell + 1).map(move |cell| first_cell + cell);
+    /// [`Field::extent`] of a sparse field, whose cells without a brick are wholly inside or
+    /// out. Inside ones first add their voxels' centres as a box; then each cell that is not
+    /// wholly outside is visited voxel by voxel, unless what it could add, its centres and
+    /// the crossings within a voxel of them, is already found: inside cells are visited only
+    /// at the edge of what is found.
+    fn extent_by_cells(&self, sparse: &SparseField, region: &Aabb, voxels: IndexBox) -> Aabb {
+        let grid = &self.grid;
+        let cells = IndexBox {
+            first: voxels.first / BRICK,
+            last: voxels.last / BRICK,
+        };
         // The voxels of `cell` whose centres lie in the region.
-        let clipped = |cell: UVec3| {
-            (
-                (cell * BRICK).max(first),
-                ((cell + 1) * BRICK - 1).min(last),
-            )
+        let clipped = |cell: UVec3| IndexBox {
+            first: (cell * BRICK).max(voxels.first),
+            last: ((cell + 1) * BRICK - 1).min(voxels.last),
         };
         let inside = |cell: UVec3| !sparse.has_brick(cell) && sparse.far_inside(cell);
-        for (low, high) in region_cells().filter(|&cell| inside(cell)).map(clipped) {
+
+        let mut found = Aabb::EMPTY;
+        for voxels in cells.iter().filter(|&cell| inside(cell)).map(clipped) {
             found = found
-                .grow(grid.voxel_center(low))
-                .grow(grid.voxel_center(high));
+                .grow(grid.voxel_center(voxels.first))
+                .grow(grid.voxel_center(voxels.last));
         }
-        let h = grid.voxel_size;
-        let cells = region_cells().filter(|&cell| sparse.has_brick(cell) || inside(cell));
-        for (low, high) in cells.map(clipped) {
+        for cell in cells.iter() {
+            if !sparse.has_brick(cell) && !inside(cell) {
+                continue;
+            }
+            let voxels = clipped(cell);
             let reach = Aabb::new(
-                (grid.voxel_center(low) - h).max(region.min),
-                (grid.voxel_center(high) + h).min(region.max),
+                (grid.voxel_center(voxels.first) - grid.voxel_size).max(region.min),
+                (grid.voxel_center(voxels.last) + grid.voxel_size).min(region.max),
             );
             if !found.is_empty() && found.contains(&reach) {
                 continue;
             }
-            for index in box_indices(high - low + 1) {
-                visit(&mut found, low + index);
+            for voxel in voxels.iter() {
+                found = self.grow_by_voxel(found, voxel, region);
             }
         }
-        (!found.is_empty()).then_some(found)
+        found
     }
 
     /// How far from `p` along the unit `direction` the field is sampled from voxels of one

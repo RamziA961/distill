@@ -6,18 +6,21 @@ use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 mod field_binding;
 mod raymarch;
 mod raymarch_material;
-mod raymarch_systems;
+mod section;
 mod section_plane;
+mod view;
 
 pub use field_binding::FieldBinding;
 pub use raymarch::RaymarchRenderTarget;
-pub use raymarch_material::{
-    MAX_MARCH_STEEPNESS, PreviewView, RaymarchMaterialExtension, SECTION_CONTOUR_VOXELS,
-    SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS,
-    SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionView,
-    THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness,
+pub use raymarch_material::{MAX_MARCH_STEEPNESS, RaymarchMaterialExtension, march_steepness};
+pub use section::{
+    SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SectionAxis, SectionView,
 };
 pub use section_plane::{SectionPlane, SectionPlaneMaterial};
+pub use view::{
+    PreviewView, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
+    STEP_COUNT_SCALE, THIN_WALL_DEFAULT_VOXELS, ThinWalls,
+};
 
 /// The material that draws an SDF by raymarching it.
 pub type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
@@ -44,14 +47,14 @@ impl Plugin for PreviewPlugin {
                 // The plane is spawned in the same frame as its preview, so it sees the
                 // preview's first move into place.
                 (
-                    raymarch_systems::spawn_raymarch_render_targets,
+                    raymarch::spawn_raymarch_render_targets,
                     section_plane::spawn_section_planes,
                 )
                     .chain(),
-                raymarch_systems::update_raymarch_textures,
+                raymarch::update_raymarch_textures,
                 section_plane::update_section_plane_textures,
-                raymarch_systems::reset_thin_walls,
-                raymarch_systems::update_raymarch_settings.run_if(
+                raymarch::reset_thin_walls,
+                raymarch::update_raymarch_settings.run_if(
                     |view: Res<PreviewView>, section: Res<SectionView>, thin: Res<ThinWalls>| {
                         view.is_changed() || section.is_changed() || thin.is_changed()
                     },
@@ -62,7 +65,7 @@ impl Plugin for PreviewPlugin {
         app.add_systems(
             PostUpdate,
             (
-                raymarch_systems::update_raymarch_transforms,
+                raymarch::update_raymarch_transforms,
                 section_plane::update_section_plane_transforms,
             )
                 .after(TransformSystems::Propagate),

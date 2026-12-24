@@ -1,0 +1,188 @@
+//! The pipeline window: the object's file and export buttons, and the pipeline's steps.
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+use distill_bevy::{PipelineStatus, PipelineStep};
+use distill_protocol::SliceKind;
+
+use super::{Actions, Model};
+use crate::{
+    command::Command,
+    editor::{Editor, step_name},
+    keymap::Action,
+    output::PickedSliceKind,
+};
+
+/// Buttons to open, import and save the object, their keys shown on hover. Saving waits
+/// for an object to be open.
+pub(super) fn file_buttons(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        for action in [
+            Action::Open,
+            Action::ImportMesh,
+            Action::Save,
+            Action::SaveAs,
+        ] {
+            let saves = matches!(action, Action::Save | Action::SaveAs);
+            action_button(ui, action, open || !saves, requests);
+        }
+    });
+    ui.separator();
+}
+
+/// Buttons to export the object as a mesh or as PNG slices, with what the slices show.
+/// Both wait for an object to be open.
+pub(super) fn export_buttons(
+    ui: &mut egui::Ui,
+    open: bool,
+    slice_kind: &mut ResMut<PickedSliceKind>,
+    requests: &mut MessageWriter<Action>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        action_button(ui, Action::ExportMesh, open, requests);
+        action_button(ui, Action::ExportSlices, open, requests);
+        let mut picked = slice_kind.0;
+        egui::ComboBox::from_id_salt("slice type")
+            .selected_text(picked.name())
+            .show_ui(ui, |ui| {
+                for kind in SliceKind::ALL {
+                    ui.selectable_value(&mut picked, kind, kind.name());
+                }
+            })
+            .response
+            .on_hover_text("What the slices show");
+        if picked != slice_kind.0 {
+            slice_kind.0 = picked;
+        }
+    });
+    ui.separator();
+}
+
+/// A small button that sends `action`, named by it and with its keys on hover.
+fn action_button(
+    ui: &mut egui::Ui,
+    action: Action,
+    enabled: bool,
+    requests: &mut MessageWriter<Action>,
+) {
+    let button = ui
+        .add_enabled(enabled, egui::Button::new(action.name()).small())
+        .on_hover_text(action.hint());
+    if button.clicked() {
+        requests.write(action);
+    }
+}
+
+/// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and a button
+/// to add a step.
+pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: &mut Actions) {
+    let Some((target, status)) = model.targets.iter().next() else {
+        return;
+    };
+    let Some(pipeline) = model.pipeline() else {
+        ui.weak("Loading the pipeline…");
+        pipeline_error(ui, status);
+        return;
+    };
+    if pipeline.steps.is_empty() {
+        ui.weak("No steps: the model is shown as voxelized.");
+    }
+    for (index, step) in pipeline.steps.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut enabled = step.enabled;
+            let switch = ui
+                .checkbox(&mut enabled, "")
+                .on_hover_text("Run this step; when off, it passes its input through");
+            if switch.changed() {
+                actions.commands.push(Command::SetEnabled {
+                    step: index,
+                    enabled,
+                });
+            }
+            let selected = index == editor.selected;
+            let text = step_text(ui, index, step, status, &model.asset_server);
+            let row = ui
+                .selectable_label(selected, text)
+                .on_hover_text("Edit this step's script");
+            if row.clicked() && !selected {
+                actions.select = Some(index);
+            }
+            let previewed = target.preview == Some(index);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let command = step_buttons(ui, index, pipeline.steps.len(), previewed);
+                actions.commands.extend(command);
+            });
+        });
+    }
+    let add = ui
+        .button("+ Add step")
+        .on_hover_text("A step with a new, blank script");
+    if add.clicked() {
+        actions.commands.push(Command::AddStep {
+            name: None,
+            script: None,
+        });
+    }
+    pipeline_error(ui, status);
+}
+
+/// Buttons to remove, move and preview step `step` of `count`, from the right, and the
+/// command of the one clicked.
+fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize, previewed: bool) -> Option<Command> {
+    let mut command = None;
+    let mut button = |ui: &mut egui::Ui, enabled, label, hint, does: Command| {
+        let button = ui
+            .add_enabled(enabled, egui::Button::new(label).small())
+            .on_hover_text(hint);
+        if button.clicked() {
+            command = Some(does);
+        }
+    };
+    let remove = Command::RemoveStep { step };
+    button(ui, true, "🗑", "Remove this step", remove);
+    let down = Command::MoveStep { step, to: step + 1 };
+    button(ui, step + 1 < count, "⬇", "Move down", down);
+    let up = Command::MoveStep {
+        step,
+        to: step.saturating_sub(1),
+    };
+    button(ui, step > 0, "⬆", "Move up", up);
+    let preview = ui
+        .selectable_label(previewed, "👁")
+        .on_hover_text(if previewed {
+            "Show the result again"
+        } else {
+            "Show the model as this step leaves it"
+        });
+    if preview.clicked() {
+        command = Some(Command::Preview {
+            step: (!previewed).then_some(step),
+        });
+    }
+    command
+}
+
+/// "2. ripple", marked when the step is off or failing.
+fn step_text(
+    ui: &egui::Ui,
+    index: usize,
+    step: &PipelineStep,
+    status: Option<&PipelineStatus>,
+    asset_server: &AssetServer,
+) -> egui::RichText {
+    let label = format!("{}. {}", index + 1, step_name(step, asset_server));
+    let failed = status.is_some_and(|status| status.step_error(index).is_some());
+    match (step.enabled, failed) {
+        (false, _) => egui::RichText::new(label).weak(),
+        (true, true) => {
+            egui::RichText::new(format!("{label} ⚠")).color(ui.visuals().error_fg_color)
+        }
+        (true, false) => egui::RichText::new(label),
+    }
+}
+
+fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
+    if let Some(error) = status.and_then(PipelineStatus::error) {
+        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+    }
+}
