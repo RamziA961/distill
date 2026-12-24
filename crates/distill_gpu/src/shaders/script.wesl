@@ -92,7 +92,8 @@ var<uniform> input_band: Band;
 
 // How far each value read outside the input's bricks is nudged, up and down, to see
 // whether the result depends on it, in model units: as far as interpolating it from its
-// cell's corners can be off on the grid the step runs on.
+// cell's corners can be off on the grid the step runs on, or 0 for an input exact
+// everywhere.
 @group(3) @binding(3)
 var<uniform> read_nudge: f32;
 
@@ -247,6 +248,12 @@ fn depends_on_reads(count: u32) {
     for (var index = 0u; index < count; index++) {
         depends_on_read(index);
     }
+}
+
+// Whether a value read outside the input's bricks can be off: not from an input that is the
+// same everywhere, as an object with no mesh starts from.
+fn reads_can_be_off() -> bool {
+    return read_nudge > 0.0;
 }
 
 // Whether `value`, the script's result at a voxel of a brick, read values outside the

@@ -81,8 +81,14 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
         result.map_err(|error| CommandError::new(format!("The command could not run: {error}")))?
     }
     match command {
-        Command::Open { .. } | Command::Import { .. } | Command::Save { .. } => {
+        Command::New { .. }
+        | Command::Open { .. }
+        | Command::Import { .. }
+        | Command::Save { .. } => {
             ran(world.run_system_cached_with(object::run_file_command, command))
+        }
+        Command::SetBoxSize { size } => {
+            ran(world.run_system_cached_with(object::set_box_size, size))
         }
         Command::ExportMesh { dir, name } => {
             ran(world.run_system_cached_with(output::export_mesh, (dir, name)))

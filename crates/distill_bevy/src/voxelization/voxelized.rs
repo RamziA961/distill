@@ -26,6 +26,8 @@ pub struct VoxelizedSdf {
     /// How far from its surface its field holds values in bricks, in model units: the
     /// entity's [`MeshBand`] as it was voxelized.
     pub(crate) band: MeshBand,
+    /// Whether it is of no mesh, and so exact everywhere with no bricks.
+    pub(crate) blank: bool,
     pub(crate) field: FieldHandle,
     /// Whether the field has been submitted to the GPU.
     pub(super) voxelized: bool,
@@ -38,6 +40,15 @@ impl VoxelizedSdf {
         self.band
     }
 
+    /// How far from its surface its field is exact, for the pipeline's first step to read.
+    pub(crate) fn exact_band(&self) -> Band {
+        if self.blank {
+            Band::EVERYWHERE
+        } else {
+            self.band.on(&self.grid)
+        }
+    }
+
     pub fn is_voxelized(&self) -> bool {
         self.voxelized
     }
@@ -46,6 +57,18 @@ impl VoxelizedSdf {
     /// its mesh was voxelized into before.
     pub fn bricks(&self) -> ChosenBricks {
         self.bricks
+    }
+
+    /// How many bricks to give each step's output at first, before a run has shown what they
+    /// take: twice the mesh's, as steps that add surface need more, or as many as the grid's
+    /// faces have cells with no mesh, enough for a shape about its size.
+    pub(crate) fn first_capacity(&self) -> u32 {
+        if self.blank {
+            let cells = self.grid.resolution.map(|n| n.div_ceil(BRICK));
+            2 * (cells.x * cells.y + cells.y * cells.z + cells.z * cells.x)
+        } else {
+            self.bricks.count().saturating_mul(2)
+        }
     }
 
     /// The resolution its voxels are of: that asked for, or coarser for a grid too large

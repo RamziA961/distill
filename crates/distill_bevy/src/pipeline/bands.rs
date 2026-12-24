@@ -107,6 +107,10 @@ pub(super) fn size_mesh_bands(
             }
             continue;
         };
+        // Exact everywhere already.
+        if voxelized.blank {
+            continue;
+        }
         let Some(band) = wanted_mesh_band(voxelized.band, &voxelized.grid, wanted) else {
             continue;
         };

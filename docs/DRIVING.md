@@ -30,7 +30,7 @@ scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "di
 | Method | What it does |
 | --- | --- |
 | `distill/status` | The object, its sizes, its steps and their errors, and whether its pipeline has settled. |
-| `distill/command` | Changes the object: edits its steps, opens, imports, saves, exports. |
+| `distill/command` | Changes the object: edits its steps, starts, opens, imports, saves, exports. |
 | `distill/measure` | Measures the model: its volume, the box around it, where rays cross its surface, the distance at points. |
 | `distill/render` | Writes a PNG of the result, the source mesh or both, from a camera of its own. |
 | `distill/screenshot` | Writes a PNG of the whole window. |

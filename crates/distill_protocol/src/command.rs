@@ -12,6 +12,20 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Starts an object with no mesh and no steps, for steps to add shapes to: the first
+    /// reads a field with nothing in it, the same large distance everywhere, so
+    /// `op_union(d, shape)` gives the shape. Refused while the open object has unsaved
+    /// changes, unless they are to be discarded.
+    New {
+        /// The side of the box to work in, a cube about the origin, in model units: 2 by
+        /// default. It sets the voxels' size, so give it about the model's size. Shapes can
+        /// reach past it.
+        #[serde(default)]
+        size: Option<f32>,
+        /// Starts it even though the open object has unsaved changes, losing them.
+        #[serde(default)]
+        discard_unsaved: bool,
+    },
     /// Opens a .distill.ron object file in place of the open object. Refused while the open
     /// object has unsaved changes, unless they are to be discarded.
     Open {
@@ -36,6 +50,12 @@ pub enum Command {
         /// where it was last saved.
         #[serde(default)]
         path: Option<PathBuf>,
+    },
+    /// Sets the size of the box an object with no mesh is worked on in, and so its voxels'.
+    /// Shapes keep their sizes and places. Not a change to undo.
+    SetBoxSize {
+        /// The box's side, in model units.
+        size: f32,
     },
     /// Meshes the result and writes it as OBJ and STL files. Answers with the files.
     ExportMesh {
@@ -246,6 +266,13 @@ mod tests {
                 enabled: false
             }
         );
+        assert_eq!(
+            read(r#"{"command": "new", "size": 4}"#),
+            Command::New {
+                size: Some(4.0),
+                discard_unsaved: false
+            }
+        );
         assert_eq!(read(r#"{"command": "save"}"#), Command::Save { path: None });
         assert_eq!(
             read(r#"{"command": "export_slices", "kind": "signed_distance"}"#),
@@ -300,7 +327,7 @@ mod tests {
     #[test]
     fn every_command_has_a_schema_of_its_own() {
         let names: Vec<_> = command_schemas().into_iter().map(|s| s.name).collect();
-        assert_eq!(names.len(), 15, "{names:?}");
+        assert_eq!(names.len(), 17, "{names:?}");
         assert!(names.contains(&"set_value".to_string()));
     }
 

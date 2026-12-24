@@ -20,6 +20,12 @@ impl Band {
         outside: distill_core::sparse::BAND_VOXELS,
     };
 
+    /// Of a field that is exact everywhere, bricks or none, as a [`crate::BlankFields`] one is.
+    pub const EVERYWHERE: Self = Self {
+        inside: f32::MAX,
+        outside: f32::MAX,
+    };
+
     /// The band a step's input holds for the step, whose output holds `self`, and which
     /// reads its input up to `inside` voxels further inside its surface and `outside`
     /// further outside: the step reads its input where its output's band is, and there the

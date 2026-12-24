@@ -1,5 +1,5 @@
-//! The open object: a model and its pipeline, opened from an object file or imported from a
-//! mesh, and saved as an object file. One object is open at a time. Its scripts and pipeline
+//! The open object: a model and its pipeline, opened from an object file, imported from a
+//! mesh or started from nothing, and saved as an object file. One object is open at a time. Its scripts and pipeline
 //! live only in memory until the object is saved; there are no script or pipeline files to
 //! save on their own.
 
@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
 
-use file::{MeshFile, OBJECT_EXTENSION, ObjectError, ObjectFile, StepFile};
+use file::{OBJECT_EXTENSION, ObjectError, ObjectFile, SourceFile, StepFile};
 #[cfg(feature = "remote")]
 pub(crate) use files::SourceView;
 pub(crate) use files::is_object_file;
-pub use files::{FileCommand, run_file_command};
+pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use steps::edit_steps;
 pub use window::{FileRequest, ObjectWindowPlugin};
@@ -40,10 +40,12 @@ pub struct OpenObject {
     path: Option<PathBuf>,
     /// What the window's title calls it: its file name.
     name: String,
-    mesh: MeshFile,
+    source: SourceFile,
     pipeline: Handle<Pipeline>,
     /// The steps as last opened or saved, to tell whether there is anything to save.
     saved: Vec<StepFile>,
+    /// The work box's size as last opened or saved, if there is no mesh.
+    saved_size: Option<f32>,
     model: Entity,
 }
 
@@ -77,9 +79,16 @@ impl OpenObject {
         stem(&self.name)
     }
 
+    /// The size of the box it is worked on in, if it has no mesh.
+    pub fn box_size(&self) -> Option<f32> {
+        self.source.box_size()
+    }
+
     pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
-        self.steps(pipelines, sources)
-            .map_or(true, |steps| steps != self.saved)
+        self.box_size() != self.saved_size
+            || self
+                .steps(pipelines, sources)
+                .map_or(true, |steps| steps != self.saved)
     }
 
     fn save(
@@ -89,7 +98,7 @@ impl OpenObject {
         sources: &Assets<ScriptSource>,
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
-        let text = ObjectFile::new(self.mesh.clone(), steps.clone()).write();
+        let text = ObjectFile::new(self.source.clone(), steps.clone()).write();
         // Written beside and then moved over the old file, so a failed write leaves it whole.
         let partial = path.with_extension("ron.partial");
         std::fs::write(&partial, text)?;
@@ -97,6 +106,7 @@ impl OpenObject {
         self.name = file_name(&path);
         self.path = Some(path);
         self.saved = steps;
+        self.saved_size = self.box_size();
         Ok(())
     }
 }

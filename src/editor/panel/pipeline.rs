@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use distill_bevy::{PipelineStatus, PipelineStep};
+use distill_bevy::{PipelineStatus, PipelineStep, WorkBox};
 use distill_protocol::SliceKind;
 
 use super::{Actions, Model};
@@ -13,11 +13,12 @@ use crate::{
     output::PickedSliceKind,
 };
 
-/// Buttons to open, import and save the object, their keys shown on hover. Saving waits
+/// Buttons to start, open, import and save the object, their keys shown on hover. Saving waits
 /// for an object to be open.
 pub(super) fn file_buttons(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>) {
     ui.horizontal_wrapped(|ui| {
         for action in [
+            Action::New,
             Action::Open,
             Action::ImportMesh,
             Action::Save,
@@ -73,6 +74,35 @@ fn action_button(
     }
 }
 
+/// The size of the box an object with no mesh is worked on in. Changing it voxelizes the
+/// object again, so it is set once a drag or an edit ends, not on the way.
+pub(super) fn work_box(ui: &mut egui::Ui, size: f32, actions: &mut Actions) {
+    ui.horizontal(|ui| {
+        ui.label("Work box");
+        let id = ui.id().with("work box size");
+        let mut edited = ui.data(|data| data.get_temp(id)).unwrap_or(size);
+        let field = ui
+            .add(
+                egui::DragValue::new(&mut edited)
+                    .speed(f64::from(size) * 0.01)
+                    .range(WorkBox::SIDES),
+            )
+            .on_hover_text(
+                "The side of the box to work in, in model units. It sets how fine the detail \
+                 is: about the model's size is best. Shapes can reach past it.",
+            );
+        if field.dragged() || field.has_focus() {
+            ui.data_mut(|data| data.insert_temp(id, edited));
+            return;
+        }
+        ui.data_mut(|data| data.remove_temp::<f32>(id));
+        if edited != size {
+            actions.commands.push(Command::SetBoxSize { size: edited });
+        }
+    });
+    ui.separator();
+}
+
 /// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and a button
 /// to add a step.
 pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: &mut Actions) {
@@ -85,7 +115,10 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
         return;
     };
     if pipeline.steps.is_empty() {
-        ui.weak("No steps: the model is shown as voxelized.");
+        ui.weak(match model.box_size() {
+            Some(_) => "No steps: there is nothing here yet.",
+            None => "No steps: the model is shown as voxelized.",
+        });
     }
     for (index, step) in pipeline.steps.iter().enumerate() {
         ui.horizontal(|ui| {

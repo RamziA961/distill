@@ -1,7 +1,7 @@
 # Architecture
 
-distill turns a mesh into a signed distance field (SDF), runs user shader scripts over it in
-sequence, and turns the result back into a mesh.
+distill turns a mesh, or nothing at all, into a signed distance field (SDF), runs user
+shader scripts over it in sequence, and turns the result into a mesh.
 
 This page is the overview: the rules the code keeps, its crates, and how a mesh becomes a
 model. Each area has a page of its own, with why it is built as it is and where its code is:
@@ -96,8 +96,9 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    mesh["Mesh"] --> bvh["BvhData<br/>its triangles, to search"]
-    bvh --> vox["VoxelizedSdf<br/>the mesh as a field"]
+    mesh["Mesh"] --> bvh["FieldSource<br/>its triangles, to search"]
+    blank["No mesh"] --> bvh
+    bvh --> vox["VoxelizedSdf<br/>the mesh as a field,<br/>or an empty one"]
     vox --> sdf["SdfData<br/>the steps' result"]
     sdf --> preview["Preview<br/>drawn on the GPU"]
     sdf --> readback["Exports, measuring<br/>read back to the CPU"]
@@ -108,7 +109,7 @@ the next one waits for:
 
 | Plugin | Gives the entity | Page |
 | --- | --- | --- |
-| `BvhPlugin` | `BvhData` | [Voxelizing](architecture/VOXELIZING.md) |
+| `BvhPlugin` | `FieldSource`, unless it has no mesh and was given one | [Voxelizing](architecture/VOXELIZING.md) |
 | `VoxelizationPlugin` | `VoxelizedSdf` | [Voxelizing](architecture/VOXELIZING.md) |
 | `ScriptPlugin`, `PipelinePlugin` | `SdfData`, which everything after reads | [Pipelines](architecture/PIPELINES.md) |
 | `PreviewPlugin` | A child that draws it | [Preview](architecture/PREVIEW.md) |

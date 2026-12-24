@@ -10,7 +10,7 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::{ReadbackError, SdfData};
-use distill_core::SparseField;
+use distill_core::{Field, SparseField};
 
 use crate::{command::CommandError, object::OpenObject};
 
@@ -63,7 +63,8 @@ fn export_names(
 /// A computed SDF's entity and its field, read back from the GPU.
 type ReadBack = (Entity, SparseField);
 
-/// Every computed SDF's field, read back from the GPU. Refused if none can be read.
+/// Every computed SDF's field, read back from the GPU. Refused if none can be read, or there
+/// is nothing in any.
 fn read_back(
     sdfs: &Query<(Entity, &SdfData)>,
     device: &RenderDevice,
@@ -91,6 +92,15 @@ fn read_back(
     }
     for problem in problems {
         warn!("{problem}");
+    }
+    let empty = |field: &SparseField| {
+        let field = Field::sparse(field);
+        field.extent(&field.grid.bounds()).is_none()
+    };
+    if read.iter().all(|(_, field)| empty(field)) {
+        return Err(CommandError::new(
+            "Nothing to export: the result has no solid in it.",
+        ));
     }
     Ok(read)
 }

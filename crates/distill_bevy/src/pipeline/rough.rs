@@ -23,13 +23,13 @@ use bevy::{
         renderer::{RenderDevice, RenderQueue},
     },
 };
-use distill_core::{Bvh, SdfGrid};
+use distill_core::SdfGrid;
 use distill_gpu::{
-    BrickTally, CornerExtent, ExtentCheck, ExtentProbe, Reads, SparseSdf, StepCounts, Voxelizer,
+    BrickTally, CornerExtent, ExtentCheck, ExtentProbe, Reads, SparseSdf, StepCounts,
 };
 
 use crate::{
-    BvhData,
+    FieldSource,
     render_jobs::{Encoder, RenderJob, add_render_jobs},
     slabs::{Slabs, record_slabs, timed},
     steps::{GpuSteps, SharedSteps, StepProgram},
@@ -84,7 +84,7 @@ impl Plugin for RoughPlugin {
 pub(super) struct Look;
 
 pub(super) struct Job {
-    bvh: Bvh,
+    source: FieldSource,
     look: RoughLook,
     stage: Stage,
     /// What the first look found, once the closer one is under way.
@@ -130,7 +130,7 @@ pub(super) struct Looked {
 }
 
 impl RenderJob for Look {
-    type Request = (Read<BvhData>, Read<RoughLook>);
+    type Request = (Read<FieldSource>, Read<RoughLook>);
     type Filter = ();
     type Key = u64;
     type Job = Job;
@@ -144,13 +144,13 @@ impl RenderJob for Look {
 
     const LABEL: &'static str = "distill rough look";
 
-    fn key((_, look): &(&BvhData, &RoughLook)) -> u64 {
+    fn key((_, look): &(&FieldSource, &RoughLook)) -> u64 {
         look.steps
     }
 
-    fn job((BvhData(bvh), look): (&BvhData, &RoughLook)) -> Job {
+    fn job((source, look): (&FieldSource, &RoughLook)) -> Job {
         Job {
-            bvh: bvh.clone(),
+            source: source.clone(),
             look: look.clone(),
             stage: Stage::default(),
             first: None,
@@ -193,7 +193,7 @@ impl RenderJob for Look {
             Stage::Recording(recording) => recording,
             _ => Box::new(Recording::new(device, job.look.programs.len() as u32)),
         };
-        job.stage = if recording.record(job, &voxelizer.0, &steps.0, device, queue, encoder) {
+        job.stage = if recording.record(job, voxelizer, &steps.0, device, queue, encoder) {
             recording.send(&check.0, device, encoder)
         } else {
             Stage::Recording(recording)
@@ -223,7 +223,7 @@ impl Job {
             return Some((both_looks(rough, &extent), reads));
         }
         let fits = |grid: &SdfGrid| fits_gpu(Some(device), grid);
-        let Some(closer) = closer_grid(&extent, &self.bvh.bounds(), fits) else {
+        let Some(closer) = closer_grid(&extent, &self.source.bounds(), fits) else {
             return Some((extent, reads));
         };
         self.first = Some((extent, reads));
@@ -247,7 +247,7 @@ impl Recording {
     fn record(
         &mut self,
         job: &Job,
-        voxelizer: &Voxelizer,
+        voxelizer: &GpuVoxelizer,
         steps: &GpuSteps,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -270,12 +270,26 @@ impl Recording {
                     });
                     // One the GPU refuses passes its input through, as in a run; the run
                     // reports it.
-                    _ = steps.run_corners(device, commands, program, input, &output, look.nudge);
+                    let blank = step == 0 && matches!(job.source, FieldSource::Blank(_));
+                    let nudge = if blank { 0.0 } else { look.nudge };
+                    _ = steps.run_corners(device, commands, program, input, &output, nudge);
                     tally.record(commands, &output);
                     output
                 }
-                // The first item: the mesh.
-                _ => voxelizer.voxelize_corners(wgpu_device, commands, &job.bvh, &look.grid),
+                // The first item: what the steps start from.
+                _ => match &job.source {
+                    FieldSource::Mesh(bvh) => {
+                        voxelizer
+                            .meshes
+                            .voxelize_corners(wgpu_device, commands, bvh, &look.grid)
+                    }
+                    FieldSource::Blank(work_box) => voxelizer.blanks.record(
+                        wgpu_device,
+                        commands,
+                        &look.grid,
+                        work_box.blank_distance(),
+                    ),
+                },
             };
             *spare = field.replace(output);
         };

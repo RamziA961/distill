@@ -140,7 +140,10 @@ impl Subjects<'_, '_> {
                 .find(|(of, ..)| of.parent() == model)
                 .map(|(_, aabb, transform)| world_box(aabb, transform))
                 .ok_or_else(|| {
-                    refused("The source mesh is drawn only with the distill-dev feature.")
+                    refused(
+                        "No source mesh is drawn: the object has none, or the app was built \
+                         without the distill-dev feature.",
+                    )
                 })
         };
         match subject {

@@ -138,7 +138,7 @@ fn handle_requests(
                     prompts.dialog = Some(open_dialog(FileCommand::SaveAs, Some(object)));
                 }
             }
-            FileCommand::Open | FileCommand::ImportMesh | FileCommand::Quit => {
+            FileCommand::New | FileCommand::Open | FileCommand::ImportMesh | FileCommand::Quit => {
                 let unsaved = object
                     .as_deref()
                     .is_some_and(|object| models.unsaved(object));
@@ -146,6 +146,10 @@ fn handle_requests(
                     prompts.confirm = Some(command);
                 } else if command == FileCommand::Quit {
                     exit.write(AppExit::Success);
+                } else if command == FileCommand::New {
+                    if let Err(error) = models.start_blank(None, object.as_deref()) {
+                        prompts.error = Some(format!("Could not start an object: {error}"));
+                    }
                 } else {
                     prompts.dialog = Some(open_dialog(command, object.as_deref()));
                 }

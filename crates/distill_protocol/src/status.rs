@@ -46,8 +46,12 @@ pub struct ObjectStatus {
 /// view scales the model to fit, which changes none of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelStatus {
-    /// The source mesh's bounds.
+    /// The source mesh's bounds, or the work box's of an object with no mesh.
     pub bounds: Bounds,
+    /// The side of the box an object with no mesh is worked on in; left out for one with a
+    /// mesh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_box: Option<f32>,
     /// The grid the SDF is sampled on, once the mesh is voxelized.
     pub grid: Option<Grid>,
 }
