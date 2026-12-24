@@ -27,7 +27,7 @@ pub const ENTRY_FUNCTION: &str = "sdf";
 const HOST_ENTRY: &str = include_str!("shaders/script_entry.wesl");
 
 /// Why a script cannot run.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ScriptError {
     #[error(transparent)]
     Shader(#[from] ShaderError),

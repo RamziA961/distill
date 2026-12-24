@@ -36,7 +36,7 @@ use super::{
         Asked, StepOutputs, forget_old_grid, read_steepness, release_fields, update_preview,
     },
     reads::StepReads,
-    status::{PipelineStatus, StepError, settle},
+    status::{PipelineStatus, StepError, explain, settle},
     wanted::{PipelineAssets, Wanted},
 };
 use crate::{
@@ -168,6 +168,7 @@ fn queue_runs(
             let room_settled = room.is_none_or(GridRoom::is_settled);
             // A run's brick counts may yet ask for it again with room for more.
             let done = pending.is_none() && outputs.is_read_back();
+            explain(&mut status, wanted);
             settle(&mut status, compiled && room_settled && done);
             continue;
         }

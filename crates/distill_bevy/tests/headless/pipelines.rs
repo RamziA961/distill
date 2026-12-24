@@ -105,6 +105,31 @@ fn steps_after_one_that_cannot_run_still_run() {
     assert!(status.step_error(1).is_none());
 }
 
+/// Steps that pass their input through need no run when one takes another's place, but
+/// each must still say why it does.
+#[test]
+fn a_steps_error_follows_it_when_nothing_runs_again() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps[0].values = vec![("amout".into(), 0.1)];
+        p.steps[1].enabled = false;
+    });
+    let errors = |world: &World| [0, 1].map(|step| status(world, piped).step_error(step).is_some());
+    update_until(&mut app, "the first step to fail", |world| {
+        errors(world) == [true, false]
+    });
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.swap(0, 1));
+    update_until(&mut app, "the error to move with its step", |world| {
+        errors(world) == [false, true]
+    });
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
+    update_until(&mut app, "the step switched off to fail no more", |world| {
+        errors(world) == [false, false]
+    });
+}
+
 /// A step the GPU refuses, here for an array of no elements, passes its input
 /// through and says why, and runs once its value is one the GPU takes.
 #[test]
