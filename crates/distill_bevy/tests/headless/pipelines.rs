@@ -554,6 +554,35 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     });
 }
 
+/// A mesh voxelized again keeps the old grid's preview on show until the new grid's is
+/// there, and then lets go of it.
+#[test]
+fn a_resized_grid_leaves_no_field_behind() {
+    let mut app = headless_app();
+    let (sphere, pipeline) = long_pipeline(&mut app, 3);
+    let before = app.world().get::<SdfData>(sphere).unwrap().grid;
+    edit_first(&mut app, &pipeline, 0.3);
+    app.update();
+    update_until(&mut app, "the grid to grow", |world| {
+        settled(world, sphere) && world.get::<SdfData>(sphere).unwrap().grid != before
+    });
+    // What is dropped is freed a frame or two later.
+    for _ in 0..5 {
+        update(&mut app);
+    }
+    let device = app.world().resource::<RenderDevice>().wgpu_device();
+    // Not every backend reports what it has allocated.
+    let Some(report) = device.generate_allocator_report() else {
+        return;
+    };
+    let pools = report
+        .allocations
+        .iter()
+        .filter(|allocation| allocation.name == "distill brick pool")
+        .count();
+    assert_eq!(pools, 2, "the voxelized mesh's and the result's");
+}
+
 /// A sphere under `steps` offsets that add nothing, but for the first, whose amount is
 /// `edit_first`'s to change.
 fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {

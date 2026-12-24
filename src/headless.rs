@@ -14,6 +14,7 @@ use distill_bevy::{DistillPlugins, Pipeline, PipelineStatus, Scripts, SdfPipelin
 
 use crate::{
     command::{self, Command, CommandPlugin, Outcome},
+    gpu,
     launch::{ExportArgs, LaunchCommand},
     object::{ObjectPlugin, is_object_file},
     output::OutputPlugin,
@@ -24,6 +25,7 @@ pub fn run(command: LaunchCommand) -> AppExit {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
+            .set(gpu::render_plugin())
             .set(WindowPlugin {
                 primary_window: None,
                 exit_condition: bevy::window::ExitCondition::DontExit,

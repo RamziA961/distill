@@ -678,7 +678,7 @@ impl StepRunner {
         })
     }
 
-    /// Records the passes running `step` from `input`, which holds `input_band`, into
+    /// Records the pass running `step` from `input`, which holds `input_band`, into
     /// `output`, two fields on the same grid: the script at every corner, the cells where
     /// the output may come within `band` given bricks, and the script at every voxel of
     /// those the pool holds; then rounds giving bricks to cells the surface leaked into,
@@ -721,55 +721,38 @@ impl StepRunner {
         let corners = cells + 1;
         encoder.clear_buffer(output.counter(), 0, None);
         encoder.clear_buffer(output.marks(), 0, None);
-        // Each pass sets only the groups its pipelines read, so a pool written in one pass
-        // can be read in a later one.
-        let script_groups = [(0, &read), (1, &write), (3, &marks)];
-        let bricks = |encoder: &mut wgpu::CommandEncoder| {
-            let mut pass = begin(
-                encoder,
-                "distill step arguments",
-                &[(1, &write), (2, &dispatch)],
-            );
+        // One pass for the whole step, as wgpu gives each pass command buffers of its own,
+        // about 100 KB of GPU memory each, and never frees them. Each dispatch uses only the
+        // groups in its pipeline's layout, so one can read the pool another wrote.
+        let mut pass = begin(encoder, "distill step", &[(1, &write), (3, &marks)]);
+        let bricks = |pass: &mut wgpu::ComputePass| {
             pass.set_pipeline(&self.arguments);
+            pass.set_bind_group(2, &dispatch, &[]);
             pass.dispatch_workgroups(1, 1, 1);
-            drop(pass);
-            // A pass of its own, as a dispatch cannot read its workgroups from a buffer
-            // bound for writing.
-            let mut pass = begin(encoder, "distill step bricks", &script_groups);
             pass.set_pipeline(&step.bricks);
+            pass.set_bind_group(0, &read, &[]);
             pass.dispatch_workgroups_indirect(output.dispatch(), 0);
-            drop(pass);
-            let mut pass = begin(
-                encoder,
-                "distill step leaks",
-                &[(0, &read_output), (3, &marks)],
-            );
             pass.set_pipeline(&self.leaks);
-            dispatch_over(&mut pass, cells);
+            pass.set_bind_group(0, &read_output, &[]);
+            dispatch_over(pass, cells);
         };
 
-        let mut pass = begin(encoder, "distill step", &script_groups);
+        pass.set_bind_group(0, &read, &[]);
         pass.set_pipeline(&step.corners);
         dispatch_over(&mut pass, corners);
         pass.set_pipeline(&self.choose);
         dispatch_over(&mut pass, cells);
-        drop(pass);
-        bricks(encoder);
+        bricks(&mut pass);
         for _ in 0..LEAK_ROUNDS {
-            let mut pass = begin(encoder, "distill step round", &script_groups);
+            pass.set_bind_group(0, &read, &[]);
             pass.set_pipeline(&self.begin_round);
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&self.choose_marked);
             dispatch_over(&mut pass, cells);
-            drop(pass);
-            bricks(encoder);
+            bricks(&mut pass);
         }
-        let mut pass = begin(
-            encoder,
-            "distill step flags",
-            &[(1, &write), (2, &counted), (3, &marks)],
-        );
         pass.set_pipeline(&self.propagate);
+        pass.set_bind_group(2, &counted, &[]);
         pass.dispatch_workgroups(1, 1, 1);
     }
 
