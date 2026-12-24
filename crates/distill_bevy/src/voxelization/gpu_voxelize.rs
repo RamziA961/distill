@@ -6,15 +6,11 @@
 //! near its surface, its bricks, which the GPU counts first: as far from it as its
 //! [`MeshBand`] says, which its pipeline's first step reads. A heavy mesh on a fine grid
 //! can still take the GPU seconds, longer than drivers let one job run before they reset
-//! the GPU, so each part is recorded a slab a frame, each sized from how long the one
-//! before took.
+//! the GPU, and nothing else on the desktop is drawn while a job runs. So each part is
+//! recorded in slabs over many frames, each a short submission of its own, sized from how
+//! long the one before took.
 
-use std::{
-    collections::VecDeque,
-    ops::Range,
-    sync::{Arc, OnceLock},
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use bevy::{
     ecs::system::{
@@ -24,13 +20,12 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp,
-        render_resource::{CommandEncoder, WgpuFeatures},
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
     },
 };
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, Band, BrickCount, PassTimer, ReadbackError, SparseSdf, Voxelization, Voxelizer,
+    BRICK_VOXELS, Band, BrickCount, ReadbackError, SparseSdf, Voxelization, Voxelizer,
     check_sdf_format,
 };
 
@@ -38,6 +33,7 @@ use crate::{
     bvh::BvhData,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
+    slabs::{Slabs, record_slabs},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, Sides, VoxelResolution, VoxelizationSystems,
         VoxelizeTargetMarker, fits_gpu,
@@ -153,8 +149,8 @@ enum Voxelized {
     },
 }
 
-/// How far a [`Job`] has got. Each part of the work that can be heavy is recorded a slab a
-/// frame.
+/// How far a [`Job`] has got. Each part of the work that can be heavy is recorded in slabs
+/// over many frames.
 enum Stage {
     /// Not begun.
     Start,
@@ -164,153 +160,6 @@ enum Stage {
     Counting(Voxelization, BrickCount),
     /// The bricks given a pool, and those recorded so far.
     Bricks(Voxelization, Slabs),
-}
-
-/// How long a slab should keep the GPU: well inside the two seconds the strictest driver
-/// watchdog allows one job, and short enough that frames keep coming meanwhile.
-const SLAB_TIME: Duration = Duration::from_millis(100);
-
-/// Voxels in a grid's first slab, before any slab has been timed: a fraction of a second
-/// even for a mesh of millions of triangles, and half of one at 2 µs a voxel, many times
-/// what the heaviest mesh tried has cost.
-const FIRST_SLAB_VOXELS: u64 = 1 << 18;
-
-/// The most a slab grows or shrinks from the one before when timed by the wall clock, whose
-/// times can include waiting for a frame, so one odd timing cannot swing it.
-const MOST_SLAB_CHANGE: f64 = 4.0;
-
-/// The most a slab grows from the one before when timed on the GPU, which times it alone:
-/// enough that a light mesh's second slab is the rest of its grid. It may shrink any amount.
-const MOST_TIMED_SLAB_GROWTH: f64 = 64.0;
-
-/// What a slab's time was read from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Clock {
-    /// Timestamps the GPU wrote as the slab began and ended: its time alone.
-    Gpu,
-    /// From recording the slab until the GPU was next seen to be done with it, which can
-    /// include waiting for frames. For GPUs without timestamps.
-    Wall,
-}
-
-/// What is known so far of how long a slab took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reading {
-    /// The GPU has not run it yet.
-    Pending,
-    Took(Duration, Clock),
-    /// It ran, but its time could not be read: the next slab is the same size.
-    Unknown,
-}
-
-/// Reads how long a slab took.
-type Timing = Box<dyn Fn() -> Reading + Send + Sync>;
-
-/// Splits a part of the work, a run of items such as bricks or layers, into slabs, each
-/// sized from how long the last one run took. Timed on the GPU, two may be in flight, so
-/// the GPU need not wait a frame for the next; timed on the wall clock, whose times would
-/// then overlap, one.
-struct Slabs {
-    /// The items to record.
-    items: u32,
-    /// Voxels or points each item samples, which sizes the first slab.
-    item_voxels: u64,
-    /// The first item not yet recorded.
-    next: u32,
-    /// Items the next slab holds.
-    size: u32,
-    /// The slabs in flight, oldest first: their items, and how long each took.
-    in_flight: VecDeque<(u32, Timing)>,
-}
-
-impl Slabs {
-    fn new(items: u32, item_voxels: u64) -> Self {
-        Self {
-            items,
-            item_voxels,
-            next: 0,
-            size: (FIRST_SLAB_VOXELS / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
-            in_flight: VecDeque::new(),
-        }
-    }
-
-    /// The next slab, or `None` while `most_in_flight` are still on the GPU.
-    fn next(&mut self, most_in_flight: usize) -> Option<Range<u32>> {
-        while let Some((bricks, timing)) = self.in_flight.front() {
-            match timing() {
-                Reading::Pending => break,
-                Reading::Took(took, clock) => {
-                    self.size = resized(self.size, *bricks, took, clock);
-                }
-                Reading::Unknown => {}
-            }
-            self.in_flight.pop_front();
-        }
-        if self.in_flight.len() >= most_in_flight {
-            return None;
-        }
-        let slab = self.next..self.next.saturating_add(self.size).min(self.items);
-        self.next = slab.end;
-        Some(slab)
-    }
-
-    /// Whether every item has been recorded.
-    fn recorded(&self) -> bool {
-        self.next >= self.items
-    }
-
-    /// Voxels or points `slab` samples.
-    fn voxels(&self, slab: &Range<u32>) -> u64 {
-        slab.len() as u64 * self.item_voxels
-    }
-
-    /// Waits for `slab`, just recorded, to be run, then sizes the next from what `timing`
-    /// reads.
-    fn sent(&mut self, slab: &Range<u32>, timing: Timing) {
-        self.in_flight.push_back((slab.len() as u32, timing));
-    }
-}
-
-/// The size, in items, for the next slab to take about [`SLAB_TIME`], given that `items`
-/// took `took` by `clock`: fewer than `size` when the slab ended the work. It
-/// changes `size` by at most [`MOST_SLAB_CHANGE`], or grows it by
-/// [`MOST_TIMED_SLAB_GROWTH`] when timed on the GPU.
-fn resized(size: u32, items: u32, took: Duration, clock: Clock) -> u32 {
-    let wanted = f64::from(items) * SLAB_TIME.as_secs_f64() / took.as_secs_f64().max(1e-6);
-    let size = f64::from(size);
-    let (least, most) = match clock {
-        Clock::Gpu => (1.0, size * MOST_TIMED_SLAB_GROWTH),
-        Clock::Wall => (size / MOST_SLAB_CHANGE, size * MOST_SLAB_CHANGE),
-    };
-    (wanted.clamp(least, most).round() as u32).max(1)
-}
-
-/// Reads `slab`'s time from `timer` once it has run, after the frame's encoder holding it
-/// is submitted.
-fn gpu_timing(timer: PassTimer, encoder: &mut Encoder) -> Timing {
-    let timer = Arc::new(timer);
-    let reading = timer.clone();
-    encoder.after_submit(move || timer.start_reading());
-    Box::new(move || match reading.took() {
-        None => Reading::Pending,
-        Some(Ok(took)) => Reading::Took(took, Clock::Gpu),
-        Some(Err(error)) => {
-            debug!("Cannot read a slab's time: {error}");
-            Reading::Unknown
-        }
-    })
-}
-
-/// Times a slab from now until the GPU is next seen to have run the frame's encoder.
-fn wall_timing(encoder: &mut Encoder) -> Timing {
-    let recorded = Instant::now();
-    let done = Arc::new(OnceLock::new());
-    let set = done.clone();
-    encoder.when_done(move || _ = set.set(Instant::now()));
-    Box::new(move || match done.get() {
-        None => Reading::Pending,
-        Some(at) => Reading::Took(at.saturating_duration_since(recorded), Clock::Wall),
-    })
 }
 
 impl RenderJob for Voxelize {
@@ -363,10 +212,11 @@ impl RenderJob for Voxelize {
                     job.stage = Stage::Coarse(voxelization, Slabs::new(layers, points));
                 }
                 Stage::Coarse(voxelization, mut slabs) => {
-                    let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
-                        voxelizer.record_coarse(wgpu_device, e, &voxelization, part, t);
-                    });
-                    if last != Some(true) {
+                    let recorded =
+                        record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                            voxelizer.record_coarse(wgpu_device, e, &voxelization, part, t);
+                        });
+                    if !recorded {
                         job.stage = Stage::Coarse(voxelization, slabs);
                         return None;
                     }
@@ -412,10 +262,11 @@ impl RenderJob for Voxelize {
                     }
                 },
                 Stage::Bricks(voxelization, mut slabs) => {
-                    let last = record_slab(&mut slabs, device, queue, encoder, |e, part, t| {
-                        voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
-                    });
-                    if last != Some(true) {
+                    let recorded =
+                        record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                            voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
+                        });
+                    if !recorded {
                         job.stage = Stage::Bricks(voxelization, slabs);
                         return None;
                     }
@@ -429,42 +280,6 @@ impl RenderJob for Voxelize {
             }
         }
     }
-}
-
-/// Records the next of `slabs` with `record`, timed unless it is the last, as what reads
-/// the work is submitted after it. `None` while the GPU is still busy with those before;
-/// otherwise whether every slab has now been recorded.
-fn record_slab(
-    slabs: &mut Slabs,
-    device: &RenderDevice,
-    queue: &RenderQueue,
-    encoder: &mut Encoder,
-    record: impl FnOnce(&mut CommandEncoder, Range<u32>, Option<&PassTimer>),
-) -> Option<bool> {
-    if slabs.recorded() {
-        return Some(true);
-    }
-    let wgpu_device = device.wgpu_device();
-    let timestamps = wgpu_device
-        .features()
-        .contains(WgpuFeatures::TIMESTAMP_QUERY);
-    let slab = slabs.next(if timestamps { 2 } else { 1 })?;
-    debug!(part = ?slab, voxels = slabs.voxels(&slab), "Voxelizing a slab.");
-    let last = slabs.recorded();
-    let timer = if last {
-        None
-    } else {
-        PassTimer::new(wgpu_device, queue)
-    };
-    record(encoder.get(), slab.clone(), timer.as_ref());
-    if !last {
-        let timing = match timer {
-            Some(timer) => gpu_timing(timer, encoder),
-            None => wall_timing(encoder),
-        };
-        slabs.sent(&slab, timing);
-    }
-    Some(last)
 }
 
 pub struct GpuVoxelizePlugin;
@@ -637,141 +452,5 @@ fn receive_voxelized(
         data.voxelized = true;
         commands.entity(entity).remove::<AwaitingSdf>();
         info!("Queued the voxelization of entity {entity:?} on the GPU.");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Slabs, recorded as the GPU finishes each, from a GPU taking `per_voxel` a voxel,
-    /// timed on the wall clock.
-    fn slabs(bricks: u32, per_voxel: Duration) -> Vec<Range<u32>> {
-        timed_slabs(bricks, per_voxel, Clock::Wall)
-    }
-
-    fn timed_slabs(bricks: u32, per_voxel: Duration, clock: Clock) -> Vec<Range<u32>> {
-        let mut slabs = Slabs::new(bricks, u64::from(BRICK_VOXELS));
-        let mut recorded = Vec::new();
-        while !slabs.recorded() {
-            let slab = slabs.next(1).expect("the slab before is done");
-            let took = per_voxel * slabs.voxels(&slab) as u32;
-            slabs.sent(&slab, Box::new(move || Reading::Took(took, clock)));
-            recorded.push(slab);
-        }
-        recorded
-    }
-
-    #[test]
-    fn slabs_cover_every_brick_once_in_order() {
-        for (bricks, per_voxel) in [
-            (100_000, Duration::from_nanos(1)),
-            (100_000, Duration::from_micros(2)),
-            (7, Duration::from_micros(2)),
-        ] {
-            let slabs = slabs(bricks, per_voxel);
-            assert_eq!(slabs.first().unwrap().start, 0);
-            assert_eq!(slabs.last().unwrap().end, bricks);
-            assert!(slabs.windows(2).all(|pair| pair[0].end == pair[1].start));
-            assert!(slabs.iter().all(|slab| !slab.is_empty()));
-        }
-        assert!(Slabs::new(0, 1).recorded());
-    }
-
-    #[test]
-    fn a_slab_waits_for_the_one_before() {
-        let mut slabs = Slabs::new(100_000, u64::from(BRICK_VOXELS));
-        let first = slabs.next(1).unwrap();
-        let done = Arc::new(OnceLock::new());
-        let read = done.clone();
-        slabs.sent(
-            &first,
-            Box::new(move || *read.get().unwrap_or(&Reading::Pending)),
-        );
-        assert_eq!(slabs.next(1), None, "a slab is still on the GPU");
-        _ = done.set(Reading::Unknown);
-        let second = slabs.next(1).unwrap();
-        assert_eq!(second.start, first.end);
-        assert_eq!(second.len(), first.len(), "unknown keeps the size");
-    }
-
-    #[test]
-    fn slabs_grow_on_a_fast_gpu_and_shrink_on_a_slow_one() {
-        // At 2 µs a voxel a brick takes about 1.5 ms: slabs settle at about 69 bricks, each
-        // taking about `SLAB_TIME`.
-        let per_voxel = Duration::from_micros(2);
-        let slow = slabs(100_000, per_voxel);
-        let took = |slab: &Range<u32>| per_voxel * slab.len() as u32 * BRICK_VOXELS;
-        // The first, before any is timed, takes what `FIRST_SLAB_VOXELS` does.
-        assert!(took(&slow[0]) < Duration::from_secs(1));
-        let sizes: Vec<_> = slow.iter().map(|slab| slab.len()).collect();
-        assert!(
-            slow[3..slow.len() - 1]
-                .iter()
-                .all(|slab| (60..=75).contains(&slab.len())),
-            "{sizes:?}"
-        );
-        let longest = slow[1..].iter().map(took).max().unwrap();
-        assert!(longest <= SLAB_TIME * 2, "a slab took {longest:?}");
-        // At 1 ns a voxel, 100 ms is 100 million voxels: the slabs grow fourfold a time.
-        let fast = slabs(1_000_000, Duration::from_nanos(1));
-        let sizes: Vec<_> = fast.iter().map(|slab| slab.len()).collect();
-        assert_eq!(&sizes[..3], &[359, 1436, 5744], "{sizes:?}");
-    }
-
-    #[test]
-    fn a_slab_changes_size_by_at_most_fourfold() {
-        assert_eq!(resized(10, 10, SLAB_TIME, Clock::Wall), 10);
-        assert_eq!(resized(10, 10, SLAB_TIME / 2, Clock::Wall), 20);
-        assert_eq!(resized(10, 10, Duration::ZERO, Clock::Wall), 40);
-        assert_eq!(resized(10, 10, SLAB_TIME * 100, Clock::Wall), 3);
-        assert_eq!(resized(1, 1, SLAB_TIME * 100, Clock::Wall), 1);
-    }
-
-    /// With two allowed in flight, a second slab is handed out while the first runs, and
-    /// a third only once the first is done, sized from its time.
-    #[test]
-    fn two_slabs_may_be_in_flight() {
-        let mut slabs = Slabs::new(100_000, u64::from(BRICK_VOXELS));
-        let pending = || -> Timing { Box::new(|| Reading::Pending) };
-        let first = slabs.next(2).unwrap();
-        let done = Arc::new(OnceLock::new());
-        let read = done.clone();
-        slabs.sent(
-            &first,
-            Box::new(move || *read.get().unwrap_or(&Reading::Pending)),
-        );
-        let second = slabs.next(2).expect("one is in flight");
-        assert_eq!(second.start, first.end);
-        slabs.sent(&second, pending());
-        assert_eq!(slabs.next(2), None, "two are in flight");
-        _ = done.set(Reading::Took(SLAB_TIME / 2, Clock::Gpu));
-        let third = slabs.next(2).expect("the first is done");
-        assert_eq!(third.len(), 2 * first.len());
-    }
-
-    /// Timed on the GPU, a slab grows sixty-four-fold at most, and shrinks straight to size.
-    #[test]
-    fn a_slab_timed_on_the_gpu_goes_straight_to_its_size() {
-        assert_eq!(resized(10, 10, SLAB_TIME / 1000, Clock::Gpu), 640);
-        assert_eq!(resized(10, 10, SLAB_TIME / 20, Clock::Gpu), 200);
-        assert_eq!(resized(100, 100, SLAB_TIME * 50, Clock::Gpu), 2);
-    }
-
-    /// A light mesh timed on the GPU takes two slabs: a first small one, then the rest.
-    #[test]
-    fn a_light_mesh_timed_on_the_gpu_takes_two_slabs() {
-        let gpu = timed_slabs(20_000, Duration::from_nanos(2), Clock::Gpu);
-        assert_eq!(gpu.len(), 2, "{gpu:?}");
-        let wall = timed_slabs(20_000, Duration::from_nanos(2), Clock::Wall);
-        assert!(wall.len() > 2, "{wall:?}");
-    }
-
-    /// The short slab ending the bricks is timed by the bricks it held, not the size asked
-    /// for.
-    #[test]
-    fn a_short_slab_is_timed_by_the_bricks_it_held() {
-        assert_eq!(resized(100, 20, SLAB_TIME / 5, Clock::Wall), 100);
-        assert_eq!(resized(100, 20, SLAB_TIME, Clock::Wall), 25);
     }
 }

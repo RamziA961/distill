@@ -17,6 +17,7 @@ mod script;
 mod sdf;
 #[cfg(test)]
 mod shader_tests;
+mod slabs;
 mod voxelization;
 
 pub use bvh::{BvhData, BvhPlugin, BvhTargetMarker};

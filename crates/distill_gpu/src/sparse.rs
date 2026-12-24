@@ -309,8 +309,10 @@ impl std::fmt::Debug for SparseSdf {
 struct Pool {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// Bricks it holds.
+    /// Bricks it holds: at least as many as were asked for, as an atlas is whole rows.
     capacity: u32,
+    /// Bricks it was asked to hold.
+    asked: u32,
 }
 
 impl SparseSdf {
@@ -439,6 +441,12 @@ impl SparseSdf {
     /// Bricks the pool holds.
     pub fn capacity(&self) -> u32 {
         self.pool.capacity
+    }
+
+    /// Bricks the pool was asked to hold, which [`Self::capacity`] rounds up: what tells
+    /// whether this field is as large as one made anew would be.
+    pub fn asked_capacity(&self) -> u32 {
+        self.pool.asked
     }
 
     /// Bytes the pool takes on the GPU.
@@ -670,6 +678,7 @@ impl Pool {
             view: texture.create_view(&Default::default()),
             texture,
             capacity: across * down * deep,
+            asked: capacity,
         })
     }
 }

@@ -10,8 +10,8 @@ use crate::ReadbackError;
 /// Bytes the two timestamps take.
 const SIZE: wgpu::BufferAddress = 2 * wgpu::QUERY_SIZE as wgpu::BufferAddress;
 
-/// Times one compute pass on the GPU. Record the pass with [`Self::writes`], then
-/// [`Self::resolve`] into the same encoder; once that is submitted, [`Self::start_reading`],
+/// Times one compute pass on the GPU, or several. Record the pass with [`Self::writes`], or
+/// the passes between [`Self::begin`] and [`Self::end`], then [`Self::resolve`] into the same encoder; once that is submitted, [`Self::start_reading`],
 /// and [`Self::took`] answers once the GPU has run it.
 pub struct PassTimer {
     queries: wgpu::QuerySet,
@@ -66,6 +66,29 @@ impl PassTimer {
             beginning_of_pass_write_index: Some(0),
             end_of_pass_write_index: Some(1),
         }
+    }
+
+    /// Records the time the passes after this in `encoder` begin, once those before are done.
+    pub fn begin(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.stamp(encoder, 0);
+    }
+
+    /// Records the time the passes since [`Self::begin`] are done.
+    pub fn end(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.stamp(encoder, 1);
+    }
+
+    /// An empty pass writing timestamp `index`: writing one outside a pass takes a feature
+    /// of its own.
+    fn stamp(&self, encoder: &mut wgpu::CommandEncoder, index: u32) {
+        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("distill timestamp"),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                query_set: &self.queries,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: None,
+            }),
+        });
     }
 
     /// Records copying the timestamps where they can be read, after the pass.

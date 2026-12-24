@@ -4,7 +4,9 @@
 //! voxelizing, and a run that starts from nothing it did not make cannot be thrown off by
 //! another, dropped or still on its way. A run keeps only the result, and the output the
 //! preview shows when that is another step's: its steps write the result and one scratch
-//! field in turn, so a pipeline holds two or three fields however many steps it has. Other
+//! field in turn, so it writes two or three fields however many steps it has. A long run is
+//! spread over frames, so it writes fields nothing shows, which take the shown ones' place
+//! once it is done; a change made meanwhile runs after it. Other
 //! steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
 //! switched off passes its input through without a pass of its own. The mesh is voxelized
 //! again only when its grid changes, as the room its steps need does.
@@ -31,7 +33,10 @@ use bevy::{
         lifetimeless::{Read, SRes, SResMut},
     },
     prelude::*,
-    render::{Render, RenderApp, RenderSystems, renderer::RenderDevice},
+    render::{
+        Render, RenderApp, RenderSystems,
+        renderer::{RenderDevice, RenderQueue},
+    },
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
@@ -46,6 +51,7 @@ use crate::{
     VoxelResolution, VoxelizationSystems, VoxelizedSdf,
     render_jobs::{Encoder, JobsDone, RecordJobs, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, GpuSteps, Replay, SdfData, SharedSteps, SparseFields, StepRecipe},
+    slabs::{Slabs, record_slabs},
     voxelization::BrickLimit,
 };
 
@@ -263,11 +269,14 @@ fn plan(running: &[bool], preview: Option<usize>) -> Vec<(usize, Field, Field)> 
 struct StepOutputs {
     /// The grid the fields are for; a new grid needs new fields.
     grid: Option<SdfGrid>,
+    /// The result of the last run heard of, if a step wrote it.
     result: Option<FieldHandle>,
-    scratch: Option<FieldHandle>,
-    /// The field holding the output the preview shows, with its step: a new one for each
-    /// step shown, so a field never holds two steps' outputs.
-    preview: Option<(usize, FieldHandle)>,
+    /// Fields nothing shows or reads, for the next run to write: a run is spread over
+    /// frames, so it never writes one that is shown. Let go of once settled.
+    spare: Vec<FieldHandle>,
+    /// Fields the last run heard of replaced, or wrote on its way, spare once nothing shows
+    /// them.
+    released: Vec<FieldHandle>,
     /// Which steps run, as last asked for.
     running: Vec<bool>,
     /// The step whose output the last run asked for kept for the preview.
@@ -348,6 +357,8 @@ struct PendingRun {
     preview: Option<(usize, FieldHandle)>,
     /// The fields it keeps, by the step whose output each holds, for reading back.
     kept: Vec<(usize, FieldId)>,
+    /// The field steps between write, if any does.
+    scratch: Option<FieldHandle>,
     /// The fields it keeps, to measure how steep they are.
     measure: Vec<FieldId>,
     /// The voxelized mesh the pipeline starts from, and how far from its surface it holds
@@ -374,7 +385,8 @@ struct Pass {
     output: FieldHandle,
 }
 
-/// Running an entity's [`PendingRun`]: its passes, in order, into one encoder.
+/// Running an entity's [`PendingRun`]: its passes, in order, spread over frames as they are
+/// long.
 struct Run;
 
 /// What the main world hears once a run is submitted.
@@ -394,7 +406,7 @@ struct RunDone {
     count: StepCounts,
     /// How it computed its steps' outputs, to compute again those it did not keep.
     replay: Replay,
-    /// Each field it read or wrote.
+    /// The voxelized mesh's field and each it kept.
     fields: HashMap<FieldId, Arc<SparseSdf>>,
 }
 
@@ -409,6 +421,16 @@ struct RunJob {
     kept: Vec<(usize, FieldId)>,
     measure: Vec<FieldId>,
     capacity: u32,
+    /// What is recorded so far, until all of it is.
+    recording: Option<Recording>,
+}
+
+/// A run partly recorded: its slabs' items are its passes.
+struct Recording {
+    slabs: Slabs,
+    tally: BrickTally,
+    /// Steps the GPU refused, which passed their input through instead.
+    errors: Vec<(usize, ScriptError)>,
 }
 
 /// The render world's check of a result's faces.
@@ -431,6 +453,7 @@ impl RenderJob for Run {
         Option<SRes<GpuSteepnessCheck>>,
         SResMut<SparseFields>,
         Option<SRes<SharedSteps>>,
+        SRes<RenderQueue>,
     );
 
     const LABEL: &'static str = "distill pipeline";
@@ -451,12 +474,13 @@ impl RenderJob for Run {
             kept: run.kept.clone(),
             measure: run.measure.clone(),
             capacity: run.capacity,
+            recording: None,
         }
     }
 
     fn record(
         job: &mut RunJob,
-        (face_check, steepness_check, fields, steps): &mut SystemParamItem<Self::Param>,
+        (face_check, steepness_check, fields, steps, queue): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
@@ -465,41 +489,68 @@ impl RenderJob for Run {
         // Not before the voxelizer has given the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        let mut errors = Vec::new();
-        let mut tally = BrickTally::new(device.wgpu_device(), job.passes.len() as u32);
-        for pass in &job.passes {
-            let steps = steps.as_ref()?;
-            let input = fields.get(pass.input)?.clone();
-            // Exactly as large as the run says, so a step computed again gives the bricks it
-            // did here.
-            let output = fields
-                .get(pass.output.id())
-                .filter(|field| *field.grid() == job.grid && field.capacity() == capacity);
-            let output = match output {
-                Some(output) => output.clone(),
-                None => {
-                    let field = SparseSdf::new(device.wgpu_device(), &job.grid, capacity)
-                        .expect("capacities are kept within what the GPU holds");
-                    let field = Arc::new(field);
-                    fields.insert(&pass.output, field.clone());
-                    field
-                }
-            };
-            if let Err(error) = steps.run(
-                device,
-                encoder.get(),
-                &pass.script,
-                &pass.values,
-                &input,
-                pass.input_band,
-                &output,
-                pass.band,
-                Some(&mut tally),
-            ) {
-                // Checked before it got here, so this is the GPU refusing the script.
-                errors.push((pass.step, error));
-            }
+        if !job.passes.is_empty() && steps.is_none() {
+            return None;
         }
+        let recording = job.recording.get_or_insert_with(|| Recording {
+            slabs: Slabs::of_heavy(job.passes.len() as u32),
+            tally: BrickTally::new(device.wgpu_device(), job.passes.len() as u32),
+            errors: Vec::new(),
+        });
+        let Recording {
+            slabs,
+            tally,
+            errors,
+        } = recording;
+        let recorded = record_slabs(slabs, device, queue, encoder, |commands, part, timer| {
+            if let Some(timer) = timer {
+                timer.begin(commands);
+            }
+            for pass in &job.passes[part.start as usize..part.end as usize] {
+                let steps = steps.as_ref().expect("checked above");
+                let input = fields
+                    .get(pass.input)
+                    .expect("the mesh's, or written by the pass before")
+                    .clone();
+                // Made exactly as large as the run says, so a step computed again gives the
+                // bricks it did here; and one so made is written again, not made anew.
+                let output = fields.get(pass.output.id()).filter(|field| {
+                    *field.grid() == job.grid && field.asked_capacity() == capacity
+                });
+                let output = match output {
+                    Some(output) => output.clone(),
+                    None => {
+                        let field = SparseSdf::new(device.wgpu_device(), &job.grid, capacity)
+                            .expect("capacities are kept within what the GPU holds");
+                        let field = Arc::new(field);
+                        fields.insert(&pass.output, field.clone());
+                        field
+                    }
+                };
+                if let Err(error) = steps.run(
+                    device,
+                    commands,
+                    &pass.script,
+                    &pass.values,
+                    &input,
+                    pass.input_band,
+                    &output,
+                    pass.band,
+                    Some(&mut *tally),
+                ) {
+                    // Checked before it got here, so this is the GPU refusing the script.
+                    errors.push((pass.step, error));
+                }
+            }
+            if let Some(timer) = timer {
+                timer.end(commands);
+                timer.resolve(commands);
+            }
+        });
+        if !recorded {
+            return None;
+        }
+        let Recording { tally, errors, .. } = job.recording.take().expect("made above");
         let field = |id: &FieldId| fields.get(*id).cloned();
         let faces = face_check
             .as_ref()
@@ -527,7 +578,7 @@ impl RenderJob for Run {
             errors,
             count: tally.finish(),
             fields: std::iter::once(job.source)
-                .chain(job.passes.iter().map(|pass| pass.output.id()))
+                .chain(job.kept.iter().map(|&(_, id)| id))
                 .filter_map(|id| Some((id, fields.get(id)?.clone())))
                 .collect(),
             replay: Replay {
@@ -564,6 +615,7 @@ impl Plugin for RunPlugin {
                 read_steepness,
                 read_counts,
                 update_preview,
+                release_fields,
             )
                 .chain()
                 .after(ScriptSystems)
@@ -836,11 +888,8 @@ fn queue_runs(
             .collect();
         let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
             Shown::Step(step) => Some(step),
-            Shown::Result | Shown::Mesh => {
-                // Shown without a field of its own.
-                outputs.preview = None;
-                None
-            }
+            // Shown without a field of its own.
+            Shown::Result | Shown::Mesh => None,
         };
         outputs.running = running.clone();
         // Bands change as the steps are found to read further, and the steps run again.
@@ -860,24 +909,26 @@ fn queue_runs(
             continue;
         }
         settle(&mut status, false);
+        // One run at a time, each of what is asked for as it starts: were a run dropped for
+        // each change, a value dragged would show nothing until it was let go.
+        if pending.is_some() {
+            continue;
+        }
 
         let grid = voxelized.grid;
         let passes = plan(&running, preview);
-        let last_output = outputs.result.get_or_insert_with(FieldHandle::new).clone();
-        let scratch = outputs.scratch.get_or_insert_with(FieldHandle::new).clone();
-        if let Some(step) = preview
-            && outputs
-                .preview
-                .as_ref()
-                .is_none_or(|(held, _)| *held != step)
-        {
-            outputs.preview = Some((step, FieldHandle::new()));
-        }
+        let mut spare = || outputs.spare.pop().unwrap_or_else(FieldHandle::new);
+        let last_output = spare();
+        let scratch = passes
+            .iter()
+            .any(|(_, _, output)| *output == Field::Scratch)
+            .then(&mut spare);
+        let previewed = preview.map(|_| spare());
         let field = |field: Field| match field {
             Field::Mesh => voxelized.field.clone(),
             Field::Result => last_output.clone(),
-            Field::Scratch => scratch.clone(),
-            Field::Preview => outputs.preview.as_ref().expect("made above").1.clone(),
+            Field::Scratch => scratch.clone().expect("taken for the passes that write it"),
+            Field::Preview => previewed.clone().expect("taken for the step previewed"),
         };
         let recipe: Arc<[StepRecipe]> = steps
             .iter()
@@ -961,6 +1012,7 @@ fn queue_runs(
                 .iter()
                 .map(|(step, field)| (*step, field.id()))
                 .collect(),
+            scratch: scratch.clone(),
             measure: kept.iter().map(|(_, field)| field.id()).collect(),
             source: voxelized.field.clone(),
             source_band,
@@ -1151,14 +1203,35 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
                 outputs.measured(pending.generation, &pending.measure, Some(ones));
             }
         }
-        outputs.previewed = pending.preview.clone();
+        let result = (!pending.passes.is_empty()).then(|| pending.result.clone());
+        // Reported as last measured until its own measure is back.
+        if let (Some(old), Some(new)) = (&outputs.result, &result)
+            && let Some(&steepness) = outputs.steepness.get(&old.id())
+            && outputs.unmeasured.contains(&new.id())
+        {
+            outputs.steepness.insert(new.id(), steepness);
+        }
+        let old = std::mem::replace(&mut outputs.result, result);
+        let old_preview = std::mem::replace(&mut outputs.previewed, pending.preview.clone());
+        let replaced = [
+            old,
+            old_preview.map(|(_, field)| field),
+            pending.scratch.clone(),
+        ];
+        outputs.released.extend(replaced.into_iter().flatten());
         outputs.mesh = Some(pending.source.clone());
         sdf.grid = pending.grid;
         sdf.sdf = pending.result.clone();
         sdf.recipe = pending.recipe.clone();
         sdf.kept = kept;
         sdf.replay = Some(replay);
+        // Until the step the preview asks for is kept, it shows what it showed.
+        let shown = sdf.preview.id();
+        let still = sdf.fields.remove(&shown);
         sdf.fields = fields;
+        if let Some(still) = still {
+            sdf.fields.entry(shown).or_insert(still);
+        }
         count.start();
         outputs.counting.push(Counting {
             generation: pending.generation,
@@ -1435,6 +1508,40 @@ fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipel
         if sdf.steepness != result || sdf.preview_steepness != previewed {
             sdf.steepness = result;
             sdf.preview_steepness = previewed;
+        }
+    }
+}
+
+/// Makes the fields runs replaced spare once nothing shows them, for the next run to write,
+/// and lets go of the spare ones once settled: so a value dragged writes the same few
+/// fields over, and a pipeline left alone holds only what it shows.
+fn release_fields(mut query: Query<(&mut SdfData, &mut StepOutputs, &PipelineStatus)>) {
+    for (mut sdf, mut outputs, status) in query.iter_mut() {
+        if !outputs.released.is_empty() {
+            let shown = [sdf.sdf.id(), sdf.preview.id()];
+            let outputs = &mut *outputs;
+            let free = |field: &mut FieldHandle| !shown.contains(&field.id());
+            let freed: Vec<_> = outputs.released.extract_if(.., free).collect();
+            for field in &freed {
+                if sdf.fields.contains_key(&field.id()) {
+                    sdf.fields.remove(&field.id());
+                }
+            }
+            outputs.spare.extend(freed);
+        }
+        if status.is_settled() && !outputs.spare.is_empty() {
+            let StepOutputs {
+                spare,
+                steepness,
+                unmeasured,
+                written,
+                ..
+            } = &mut *outputs;
+            for field in spare.drain(..) {
+                steepness.remove(&field.id());
+                unmeasured.remove(&field.id());
+                written.remove(&field.id());
+            }
         }
     }
 }

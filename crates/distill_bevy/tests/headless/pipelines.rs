@@ -15,8 +15,8 @@ use distill_bevy::{
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
-    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, update,
-    update_until,
+    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, try_read_back_at,
+    update, update_until,
 };
 
 /// Slabs across x, an eighth of a unit apart: surface in every cell of a grid about the
@@ -145,9 +145,9 @@ fn the_preview_shows_the_chosen_step() {
         .unwrap()
         .preview = Some(0);
     update_until(&mut app, "the preview to change", |world| {
-        sdf(world).1 != result
+        let (result, preview) = sdf(world);
+        preview != result
     });
-    assert_eq!(sdf(app.world()).0, result);
     assert_offset(app.world(), piped, 0.75);
 
     app.world_mut()
@@ -155,8 +155,10 @@ fn the_preview_shows_the_chosen_step() {
         .unwrap()
         .preview = None;
     update_until(&mut app, "the preview to return", |world| {
-        sdf(world).1 == result
+        let (result, preview) = sdf(world);
+        preview == result
     });
+    assert_offset(app.world(), piped, 0.75);
 }
 
 /// Each step's result, and the voxelized mesh, can be read back as well as the pipeline's.
@@ -335,8 +337,10 @@ fn a_long_pipeline_keeps_few_fields() {
         status(world, piped).is_settled()
     });
     assert_offset(app.world(), piped, 0.5);
-    // The voxelized mesh, the result and the scratch field the steps take turns with.
-    assert_eq!(fields(&mut app), 3);
+    // The voxelized mesh and the result: the fields steps between took turns with are let
+    // go of once settled, a frame later.
+    update(&mut app);
+    assert_eq!(fields(&mut app), 2);
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let middle = read_back_at(app.world(), piped, FieldAt::Step(3));
     let plain = read_back_at(app.world(), piped, FieldAt::Source);
@@ -548,4 +552,117 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     update_until(&mut app, "the tunnel to be switched off", |world| {
         status(world, piped).is_settled() && !status(world, piped).leaked(1)
     });
+}
+
+/// A sphere under `steps` offsets that add nothing, but for the first, whose amount is
+/// `edit_first`'s to change.
+fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {
+    let steps = (0..steps)
+        .map(|_| PipelineStep::new(add_script(app, OFFSET)).with_values([("amount", 0.0)]))
+        .collect();
+    let pipeline = add_pipeline(app, steps);
+    let sphere = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
+    (sphere, pipeline)
+}
+
+fn edit_first(app: &mut App, pipeline: &Handle<Pipeline>, amount: f64) {
+    edit_pipeline(app, pipeline, |p| {
+        p.steps[0].values = vec![("amount".into(), amount)];
+    });
+}
+
+fn settled(world: &World, entity: Entity) -> bool {
+    world
+        .get::<PipelineStatus>(entity)
+        .is_some_and(PipelineStatus::is_settled)
+}
+
+/// Steps write the same few fields in turn, in runs and in rough looks, so a longer pipeline
+/// needs no more GPU memory, even while it runs.
+#[test]
+fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
+    let peak = |steps| {
+        let mut app = headless_app();
+        let (sphere, pipeline) = long_pipeline(&mut app, steps);
+        let mut peak = 0;
+        for amount in [0.01, 0.02] {
+            edit_first(&mut app, &pipeline, amount);
+            // The change is seen in the first frame.
+            app.update();
+            for frame in 0.. {
+                let device = app.world().resource::<RenderDevice>().wgpu_device();
+                let report = device.generate_allocator_report()?;
+                peak = peak.max(report.total_allocated_bytes);
+                if settled(app.world(), sphere) {
+                    break;
+                }
+                assert!(frame < 2000, "the steps never settle");
+                // Not waiting for the GPU, which would free what is dropped at once.
+                app.update();
+            }
+        }
+        Some(peak)
+    };
+    // Not every backend reports what it has allocated.
+    let (Some(short), Some(long)) = (peak(3), peak(12)) else {
+        return;
+    };
+    assert!(
+        long < short + short / 10,
+        "3 steps took {short} bytes at their peak, 12 took {long}"
+    );
+}
+
+/// A run spread over frames never writes a field that is shown: read at any frame, the
+/// result is the last run's or the new one's, whole.
+#[test]
+fn a_result_being_replaced_stays_whole() {
+    let mut app = headless_app();
+    let (sphere, pipeline) = long_pipeline(&mut app, 6);
+    // Within the band the mesh holds, so the first run is exact.
+    edit_first(&mut app, &pipeline, 0.02);
+    let mut old_frames = 0;
+    for _ in 0..200 {
+        update(&mut app);
+        let world = app.world();
+        // Nothing to read while the mesh is voxelized again, to hold what the step reads.
+        let readable = try_read_back_at(world, sphere, FieldAt::Result).is_some();
+        if readable && is_offset(world, sphere, 0.0) {
+            old_frames += 1;
+        } else if readable {
+            assert!(is_offset(world, sphere, 0.02), "half a run is shown");
+        }
+        if settled(world, sphere) {
+            break;
+        }
+    }
+    assert!(settled(app.world(), sphere));
+    assert!(is_offset(app.world(), sphere, 0.02));
+    assert!(old_frames > 1, "the run was not spread over frames");
+}
+
+/// A value dragged changes every frame, faster than a long pipeline's runs: each run is
+/// finished rather than dropped for the next, so the preview follows.
+#[test]
+fn a_value_dragged_shows_as_it_goes() {
+    let mut app = headless_app();
+    let (sphere, pipeline) = long_pipeline(&mut app, 6);
+    let mut shown = vec![app.world().get::<SdfData>(sphere).unwrap().sdf.id()];
+    for frame in 1..=60 {
+        edit_first(&mut app, &pipeline, f64::from(frame) * 1e-4);
+        update(&mut app);
+        let now = app.world().get::<SdfData>(sphere).unwrap().sdf.id();
+        if shown.last() != Some(&now) {
+            shown.push(now);
+        }
+    }
+    assert!(
+        shown.len() > 3,
+        "{} results shown in 60 frames",
+        shown.len()
+    );
+    update_until(&mut app, "the drag to settle", |world| {
+        settled(world, sphere)
+    });
+    assert!(is_offset(app.world(), sphere, 0.006));
 }

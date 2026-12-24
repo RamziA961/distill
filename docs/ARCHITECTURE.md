@@ -137,9 +137,8 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
   or has the mesh voxelized coarser if they pass the budget. The result is a `SparseSdf`,
   which `sparse.wesl` reads as `SparseField` does on the CPU, and which the pipeline's
   steps read: the exact distance within 3 voxels of the surface, a cell's corners
-  interpolated elsewhere. Corners and bricks are sampled a slab a frame, each sized from
-  how long the one before took, so a heavy mesh never runs longer than a driver lets one
-  job run before it resets the GPU.
+  interpolated elsewhere. Corners and bricks are sampled in slabs spread over
+  frames; see `slabs.rs` below.
 - **Field textures**: every brick pool holds a half float per voxel, in voxels rather than
   model units: half the memory of 32-bit floats, rounded to nearest by at most 1/2048 of a value, so
   finest near the surface, and in range whatever the mesh's units. Shaders convert at each
@@ -175,14 +174,17 @@ Each stage is a plugin in `distill_bevy` that gives the model's entity a compone
 Work done for an entity in the render world goes through `render_jobs`: a kind of work
 implements `RenderJob`, saying which component asks for it, what tells a request from one
 replacing it, and how to copy it into the render world and record it. Every job whose
-inputs are on the GPU is recorded into one command encoder before the frame draws, and
+inputs are on the GPU is recorded before the frame draws, and
 what was submitted comes back to the main world through `JobsDone`. A job may record part
 of its work and go on next frame, and can ask for a call once the frame's work is
 submitted or once the GPU has done it. Voxelizing, pipeline runs and rough looks are its
-kinds.
+kinds. All three are heavy, and while work is queued the whole desktop waits for it, so each
+is split into slabs (`slabs.rs`): bricks, or steps, sized from how long the ones before took
+to about 10 ms, with at most two on the GPU at once. A single step is never split, so a very
+heavy one can still cost the desktop a frame.
 
 Code: `crates/distill_bevy/src/bvh.rs`, `crates/distill_bevy/src/voxelization.rs` and
-`crates/distill_bevy/src/render_jobs.rs`; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
+`crates/distill_bevy/src/render_jobs.rs`, with `slabs.rs` beside it; the voxelizer in `crates/distill_gpu/src/voxelize.rs`,
 sparse fields in `crates/distill_gpu/src/sparse.rs`, and reading a sparse field back into
 a `SparseField` in `crates/distill_gpu/src/readback.rs`; the BVH, grid, meshing and `Field`
 in `crates/distill_core/src/`; exports in `src/output.rs`.
@@ -218,9 +220,11 @@ flowchart LR
   512³, against seconds to voxelize, and a run that reads nothing another left cannot be
   thrown off by one dropped or still on its way. The steps write the result and one
   scratch field in turn, the last into the result, and the previewed step, when it is not
-  the last, into a field of its own, new for each step previewed so a field never holds
-  two steps' outputs. A pipeline holds two or three fields besides the voxelized mesh,
-  however long it is. A step switched off passes its input through; one the GPU refuses
+  the last, into a field of its own. A run is spread over frames, so it writes only fields
+  nothing shows, which replace the shown ones once it is done; those are written by the next
+  run, and let go of once the pipeline settles. So memory does not grow with the steps, and
+  a settled pipeline holds the voxelized mesh, the result and the previewed output. Runs go
+  one at a time: a change made during one runs after it, so a value dragged shows as it goes. A step switched off passes its input through; one the GPU refuses
   runs as one that returns its input, and its error is on the entity's `PipelineStatus`.
 - **Sparse steps**: fields are `SparseSdf`s, kept in the render world's `SparseFields`,
   each named in the main world by a `FieldHandle`; the render world forgets a field once
@@ -324,6 +328,9 @@ from its sparse field on the GPU; nothing is meshed to draw it.
   CPU, through `Field`, on a copy of the previewed field. The copy is read back without
   waiting each time the field changes and the pipeline settles, and another thread works
   out the size and volume; it is kept only while a tool or the section is on.
+- **Pace**: the window is drawn at the display's refresh while a pipeline has not settled,
+  the window gets events or an image is captured, and for half a second after; then ten
+  times a second (`src/pace.rs`).
 - **Camera**: an orbit camera, `OrbitCamera`. It starts no drag while something in the
   view has the pointer (`ViewPointerTaken`), as a section handle does.
 
