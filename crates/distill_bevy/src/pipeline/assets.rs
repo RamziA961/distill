@@ -20,27 +20,56 @@ pub struct Pipeline {
     pub steps: Vec<PipelineStep>,
 }
 
-/// A script and the values it runs with. The same script may run in several steps with
-/// different values.
+/// One step of a [`Pipeline`].
 #[derive(Clone, Debug)]
 pub struct PipelineStep {
-    pub script: Handle<ScriptSource>,
     /// What the step is called, if it is named; otherwise it goes by its script's file.
     /// Changing it does not rerun the pipeline.
     pub name: Option<String>,
-    /// Values for the script's parameters, by name. Parameters left out take their defaults.
-    pub values: Vec<(String, f64)>,
     /// A step switched off passes its input through.
     pub enabled: bool,
+    pub kind: StepKind,
+}
+
+/// What a step runs.
+#[derive(Clone, Debug)]
+pub enum StepKind {
+    Script(StepScript),
+}
+
+/// A script and the values a step runs it with. The same script may run in several steps
+/// with different values.
+#[derive(Clone, Debug)]
+pub struct StepScript {
+    pub source: Handle<ScriptSource>,
+    /// Values for the script's parameters, by name. Parameters left out take their defaults.
+    pub values: Vec<(String, f64)>,
 }
 
 impl PipelineStep {
+    /// A step running `script` with its parameters' defaults.
     pub fn new(script: Handle<ScriptSource>) -> Self {
         Self {
-            script,
             name: None,
-            values: Vec::new(),
             enabled: true,
+            kind: StepKind::Script(StepScript {
+                source: script,
+                values: Vec::new(),
+            }),
+        }
+    }
+
+    /// Its script, if it runs one.
+    pub fn script(&self) -> Option<&StepScript> {
+        match &self.kind {
+            StepKind::Script(script) => Some(script),
+        }
+    }
+
+    /// Its script to change, if it runs one.
+    pub fn script_mut(&mut self) -> Option<&mut StepScript> {
+        match &mut self.kind {
+            StepKind::Script(script) => Some(script),
         }
     }
 
@@ -49,11 +78,14 @@ impl PipelineStep {
         self
     }
 
+    /// This step with `values` for its script's parameters.
     pub fn with_values<'a>(mut self, values: impl IntoIterator<Item = (&'a str, f64)>) -> Self {
-        self.values = values
-            .into_iter()
-            .map(|(name, value)| (name.to_string(), value))
-            .collect();
+        if let Some(script) = self.script_mut() {
+            script.values = values
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+        }
         self
     }
 }
@@ -117,10 +149,12 @@ impl AssetLoader for PipelineLoader {
                     values,
                     enabled,
                 } => PipelineStep {
-                    script: load_context.load(script),
                     name,
-                    values: values.into_iter().collect(),
                     enabled,
+                    kind: StepKind::Script(StepScript {
+                        source: load_context.load(script),
+                        values: values.into_iter().collect(),
+                    }),
                 },
             })
             .collect();

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use bevy::{mesh::Mesh, prelude::*};
 use bevy_obj::{ObjSettings, mesh::load_obj_as_mesh};
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, WorkBox};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox};
 use serde::{Deserialize, Serialize};
 
 /// The extension of object files.
@@ -57,6 +57,20 @@ pub struct StepFile {
     pub values: BTreeMap<String, f64>,
     /// Last, so a step's settings come before its long script.
     pub script: String,
+}
+
+impl StepFile {
+    /// The step it describes, running `script`, which holds its text.
+    pub fn with_script(&self, script: Handle<ScriptSource>) -> PipelineStep {
+        PipelineStep {
+            name: self.name.clone(),
+            enabled: self.enabled,
+            kind: StepKind::Script(StepScript {
+                source: script,
+                values: self.values.clone().into_iter().collect(),
+            }),
+        }
+    }
 }
 
 fn enabled() -> bool {
@@ -158,13 +172,14 @@ pub fn steps_of(
         .steps
         .iter()
         .map(|step| {
+            let StepKind::Script(script) = &step.kind;
             let source = sources
-                .get(&step.script)
+                .get(&script.source)
                 .ok_or(ObjectError::ScriptNotLoaded)?;
             Ok(StepFile {
                 name: step.name.clone(),
                 enabled: step.enabled,
-                values: step.values.iter().cloned().collect(),
+                values: script.values.iter().cloned().collect(),
                 script: source.text.clone(),
             })
         })
@@ -176,12 +191,7 @@ pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pi
     Pipeline {
         steps: steps
             .iter()
-            .map(|step| PipelineStep {
-                script: sources.add(ScriptSource::new(step.script.clone())),
-                name: step.name.clone(),
-                values: step.values.clone().into_iter().collect(),
-                enabled: step.enabled,
-            })
+            .map(|step| step.with_script(sources.add(ScriptSource::new(step.script.clone()))))
             .collect(),
     }
 }
@@ -334,6 +344,7 @@ mod tests {
     fn every_step_gets_a_script_of_its_own() {
         let mut sources = Assets::<ScriptSource>::default();
         let pipeline = pipeline_of(&[step(None, "same"), step(None, "same")], &mut sources);
-        assert_ne!(pipeline.steps[0].script, pipeline.steps[1].script);
+        let script = |step: usize| &pipeline.steps[step].script().unwrap().source;
+        assert_ne!(script(0), script(1));
     }
 }

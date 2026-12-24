@@ -11,7 +11,7 @@ use bevy::{
 };
 use distill_bevy::{
     FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, VoxelResolution,
+    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -155,11 +155,12 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
 
 /// `step` and its script, whatever its last run found.
 fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> StepStatus {
-    let compiled = sources.scripts.get(&step.script);
+    let StepKind::Script(run) = &step.kind;
+    let compiled = sources.scripts.get(&run.source);
     let script = compiled.and_then(|compiled| compiled.script());
     let declared = script.map_or(&[][..], |script| script.parameters());
     let value = |name: &str| {
-        let given = step.values.iter().find(|(given, _)| given == name);
+        let given = run.values.iter().find(|(given, _)| given == name);
         given.map(|(_, value)| *value)
     };
     let is_unknown = |name: &str| script.is_some() && !declared.iter().any(|p| p.name == name);
@@ -184,14 +185,14 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
                 value: value(&parameter.name),
             })
             .collect(),
-        unknown_values: step
+        unknown_values: run
             .values
             .iter()
             .filter(|(name, _)| is_unknown(name))
             .cloned()
             .collect(),
         script: with_script
-            .then(|| sources.sources.get(&step.script))
+            .then(|| sources.sources.get(&run.source))
             .flatten()
             .map(|source| source.text.clone()),
     }

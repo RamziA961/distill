@@ -37,9 +37,10 @@ documented with `///`, so `///` marks what a script may use.
 
 ## Pipelines
 
-A `Pipeline` is an asset: steps in order, each a script with its own values, reading what
-the step before wrote. The open object's steps hold their scripts in memory. Pipelines can
-also be `.pipeline.ron` files, with examples in `assets/pipelines`.
+A `Pipeline` is an asset: steps in order, each reading what the step before wrote. A step's
+`StepKind` says what it runs, so steps that are not scripts can join: today every step is a
+script with its own values. The open object's steps hold their scripts in memory. Pipelines
+can also be `.pipeline.ron` files, with examples in `assets/pipelines`.
 
 A step switched off passes its input through. One the GPU refuses does too, and its error is
 on the entity's `PipelineStatus`.

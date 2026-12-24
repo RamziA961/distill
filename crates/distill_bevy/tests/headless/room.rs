@@ -77,7 +77,7 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     // Reaching less, the room shrinks to what it needs, the voxels stay as they were, and
     // the result is still the offset sphere.
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), 0.0)];
+        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.0)];
     });
     update_until(&mut app, "the room to shrink", |world| {
         room(world, sphere).applied() == Some(Sides::ZERO)
@@ -112,7 +112,7 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
     let (mut regrown, mut deepened) = (0, 0);
     for amount in [0.3, 0.6, 0.0] {
         edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].values = vec![("amount".into(), amount)];
+            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
         });
         let grids = settle_counting_grids(&mut app, sphere, "the pipeline to settle again");
         assert!(is_offset(app.world(), sphere, amount as f32));
@@ -281,12 +281,12 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
         // Up and down by more than the band a room shrinks within.
         let amount = [0.0, 0.6, 1.2, 0.3][frame % 4];
         edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].values = vec![("amount".into(), amount)];
+            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
         });
         super::update(&mut app);
     }
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), 0.0)];
+        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.0)];
     });
     settle(&mut app, sphere, "the pipeline to settle");
     let world = app.world();

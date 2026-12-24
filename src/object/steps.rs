@@ -3,7 +3,7 @@
 //! as they move.
 
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
 
 use super::OpenObject;
 use crate::{
@@ -72,7 +72,7 @@ pub fn edit_steps(
         }
         Command::SetScript { step, script } => {
             let mut source = sources
-                .get_mut(&pipeline.steps[index(step)?].script)
+                .get_mut(&script_of(&pipeline.steps, index(step)?)?.source)
                 .ok_or_else(|| {
                     CommandError::new(format!("Step {step}'s script has not loaded."))
                 })?;
@@ -84,12 +84,10 @@ pub fn edit_steps(
                 Some(side) if count == 0 => Some(first_shape_script(side)),
                 _ => None,
             });
-            let mut step = new_step(&pipeline.steps, &mut sources);
+            let script = script.as_deref().unwrap_or(BLANK_SCRIPT);
+            let mut step = new_step(&pipeline.steps, script, &mut sources);
             if let Some(name) = name {
                 step.name = (!name.trim().is_empty()).then_some(name);
-            }
-            if let Some(script) = script {
-                step.script = sources.add(ScriptSource::new(script));
             }
             StepEdit::Add(step)
         }
@@ -97,7 +95,10 @@ pub fn edit_steps(
         Command::MoveStep { step, to } => StepEdit::Move(index(step)?, index(to)?),
         Command::SetEnabled { step, enabled } => StepEdit::SetEnabled(index(step)?, enabled),
         Command::RenameStep { step, name } => StepEdit::Rename(index(step)?, name),
-        Command::SetValue { step, name, value } => StepEdit::SetValue(index(step)?, name, value),
+        Command::SetValue { step, name, value } => {
+            script_of(&pipeline.steps, index(step)?)?;
+            StepEdit::SetValue(step, name, value)
+        }
         _ => return Err(CommandError::new("Not a step command.")),
     };
     let outcome = match edit {
@@ -137,15 +138,26 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
     }))
 }
 
-/// A new step to add after `steps`, whose script is blank and held in memory only. It is
+/// The script of step `step` of `steps`, refused if it runs none.
+fn script_of(steps: &[PipelineStep], step: usize) -> Result<&StepScript, CommandError> {
+    steps[step]
+        .script()
+        .ok_or_else(|| CommandError::new(format!("Step {step} does not run a script.")))
+}
+
+/// A new step to add after `steps`, running `script`, which is held in memory only. It is
 /// numbered after the steps, skipping names already taken.
-pub fn new_step(steps: &[PipelineStep], sources: &mut Assets<ScriptSource>) -> PipelineStep {
+fn new_step(
+    steps: &[PipelineStep],
+    script: &str,
+    sources: &mut Assets<ScriptSource>,
+) -> PipelineStep {
     let taken = |name: &str| steps.iter().any(|step| step.name.as_deref() == Some(name));
     let name = (steps.len() + 1..)
         .map(|number| format!("step {number}"))
         .find(|name| !taken(name))
         .expect("some number is free");
-    PipelineStep::new(sources.add(ScriptSource::new(BLANK_SCRIPT))).named(name)
+    PipelineStep::new(sources.add(ScriptSource::new(script))).named(name)
 }
 
 /// One change to the steps, at steps that exist.
@@ -226,9 +238,9 @@ impl StepList<'_> {
                 }
             }
             StepEdit::SetValue(index, name, value) => {
-                if let Some(step) = self.steps.get_mut(index) {
-                    step.values.retain(|(key, _)| *key != name);
-                    step.values.extend(value.map(|value| (name, value)));
+                if let Some(script) = self.steps.get_mut(index).and_then(PipelineStep::script_mut) {
+                    script.values.retain(|(key, _)| *key != name);
+                    script.values.extend(value.map(|value| (name, value)));
                 }
             }
         }
@@ -249,7 +261,10 @@ mod tests {
     }
 
     fn ids(steps: &[PipelineStep]) -> Vec<AssetId<ScriptSource>> {
-        steps.iter().map(|step| step.script.id()).collect()
+        steps
+            .iter()
+            .map(|step| step.script().unwrap().source.id())
+            .collect()
     }
 
     /// Applies `edit` to steps 1 to 4, with step `selected` open and `preview` previewed,
@@ -342,9 +357,10 @@ mod tests {
     #[test]
     fn new_steps_are_blank_and_numbered() {
         let mut sources = Assets::<ScriptSource>::default();
-        let first = new_step(&[], &mut sources);
-        let second = new_step(std::slice::from_ref(&first), &mut sources);
-        assert_eq!(sources.get(&first.script).unwrap().text, BLANK_SCRIPT);
+        let first = new_step(&[], BLANK_SCRIPT, &mut sources);
+        let second = new_step(std::slice::from_ref(&first), BLANK_SCRIPT, &mut sources);
+        let script = &first.script().unwrap().source;
+        assert_eq!(sources.get(script).unwrap().text, BLANK_SCRIPT);
         assert_eq!(first.name.as_deref(), Some("step 1"));
         assert_eq!(second.name.as_deref(), Some("step 2"));
     }
@@ -353,7 +369,11 @@ mod tests {
     fn a_new_step_skips_names_taken() {
         let mut sources = Assets::<ScriptSource>::default();
         let step = |name: &str| PipelineStep::new(Handle::default()).named(name);
-        let new = new_step(&[step("step 2"), step("step 3")], &mut sources);
+        let new = new_step(
+            &[step("step 2"), step("step 3")],
+            BLANK_SCRIPT,
+            &mut sources,
+        );
         assert_eq!(new.name.as_deref(), Some("step 4"));
     }
 

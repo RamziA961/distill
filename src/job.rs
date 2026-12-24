@@ -168,7 +168,8 @@ fn problems(world: &mut World) -> Vec<String> {
                 _ => (index + 1).to_string(),
             };
             // The error starts with its line and column.
-            if let Some(error) = scripts.get(&step.script).and_then(|c| c.error()) {
+            let compiled = step.script().and_then(|script| scripts.get(&script.source));
+            if let Some(error) = compiled.and_then(|compiled| compiled.error()) {
                 problems.push(format!("Step {name} does not compile: {error}"));
             } else if let Some(error) = status.step_error(index) {
                 problems.push(format!("Step {name} did not run: {error}"));

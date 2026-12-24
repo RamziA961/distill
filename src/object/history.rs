@@ -173,7 +173,8 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
     let mut unused: Vec<Option<Handle<ScriptSource>>> = pipeline
         .steps
         .iter()
-        .map(|step| Some(step.script.clone()))
+        .filter_map(PipelineStep::script)
+        .map(|script| Some(script.source.clone()))
         .collect();
     let text_of = |handle: &Handle<ScriptSource>, sources: &Assets<ScriptSource>| {
         sources.get(handle).map(|source| source.text.clone())
@@ -209,12 +210,7 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
     pipeline.steps = steps
         .iter()
         .zip(scripts)
-        .map(|(step, script)| PipelineStep {
-            script: script.expect("every step was given a script"),
-            name: step.name.clone(),
-            values: step.values.clone().into_iter().collect(),
-            enabled: step.enabled,
-        })
+        .map(|(step, script)| step.with_script(script.expect("every step was given a script")))
         .collect();
 }
 
@@ -446,7 +442,9 @@ mod tests {
             .get(&pipeline)
             .unwrap()
             .steps[1]
-            .script
+            .script()
+            .unwrap()
+            .source
             .clone();
         world
             .resource_mut::<Assets<ScriptSource>>()
@@ -503,7 +501,7 @@ mod tests {
             let mut sources = world.resource_mut::<Assets<ScriptSource>>();
             super::super::file::pipeline_of(&steps(), &mut sources)
         };
-        let script = pipeline.steps[0].script.clone();
+        let script = pipeline.steps[0].script().unwrap().source.clone();
         let pipeline = world.resource_mut::<Assets<Pipeline>>().add(pipeline);
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
@@ -553,14 +551,18 @@ mod tests {
     fn restoring_reuses_the_scripts_that_hold_each_text() {
         let mut sources = Assets::<ScriptSource>::default();
         let mut pipeline = super::super::file::pipeline_of(&steps(), &mut sources);
-        let handles: Vec<_> = pipeline.steps.iter().map(|s| s.script.clone()).collect();
+        let sources_of = |pipeline: &Pipeline| -> Vec<_> {
+            let script = |step: &PipelineStep| step.script().unwrap().source.clone();
+            pipeline.steps.iter().map(script).collect()
+        };
+        let handles = sources_of(&pipeline);
         let mut target = steps();
         target.swap(0, 2);
         target[1].script = "b2".into();
         target.push(step("base", "e"));
         restore(&target, &mut pipeline, &mut sources);
 
-        let scripts: Vec<_> = pipeline.steps.iter().map(|s| s.script.clone()).collect();
+        let scripts = sources_of(&pipeline);
         assert_eq!(scripts[0], handles[2]);
         assert_eq!(scripts[1], handles[1]);
         assert_eq!(scripts[2], handles[0]);
