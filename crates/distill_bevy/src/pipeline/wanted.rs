@@ -1,0 +1,173 @@
+//! What an entity's pipeline should compute now: what each step runs, from the pipeline and
+//! its scripts as they are, or why it cannot.
+
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
+
+use bevy::{ecs::system::SystemParam, prelude::*};
+
+use super::{Pipeline, PipelineStep, SdfPipeline, StepError};
+use crate::{
+    ScriptSource, Scripts,
+    steps::{StepProgram, StepPrograms},
+};
+
+/// What a step computes, compared to decide whether it must run again.
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub(super) enum StepKey {
+    /// Passes its input through: switched off, or unable to run.
+    Pass,
+    Script {
+        script: AssetId<ScriptSource>,
+        revision: u64,
+        /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
+        values: Vec<(String, u64)>,
+    },
+}
+
+/// A number that changes whenever `keys`, what the steps compute, do.
+pub(super) fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for key in keys {
+        key.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// What a step does, and why not if it passes its input through.
+pub(super) enum StepPlan {
+    Pass(Option<StepError>),
+    Run(Arc<StepProgram>),
+}
+
+impl StepPlan {
+    /// What it runs, if it does not pass its input through.
+    pub(super) fn program(&self) -> Option<&Arc<StepProgram>> {
+        match self {
+            Self::Pass(_) => None,
+            Self::Run(program) => Some(program),
+        }
+    }
+}
+
+/// What an entity's pipeline should compute now: nothing, without one.
+#[derive(Default)]
+pub(super) struct Wanted {
+    /// Why the pipeline itself cannot run, if it cannot.
+    pub(super) error: Option<StepError>,
+    /// Each step's key and plan.
+    pub(super) steps: Vec<(StepKey, StepPlan)>,
+}
+
+impl Wanted {
+    /// A number that changes whenever what the steps compute does.
+    pub(super) fn fingerprint(&self) -> u64 {
+        fingerprint(self.steps.iter().map(|(key, _)| key))
+    }
+
+    /// The program of each step that runs, in order.
+    pub(super) fn programs(&self) -> impl Iterator<Item = &Arc<StepProgram>> {
+        self.steps.iter().filter_map(|(_, plan)| plan.program())
+    }
+}
+
+/// Pipelines and their scripts, as loaded and compiled so far.
+#[derive(SystemParam)]
+pub(super) struct PipelineAssets<'w> {
+    pipelines: Res<'w, Assets<Pipeline>>,
+    scripts: Res<'w, Scripts>,
+    sources: Res<'w, Assets<ScriptSource>>,
+    asset_server: Res<'w, AssetServer>,
+}
+
+impl PipelineAssets<'_> {
+    /// What `pipeline` should compute now, or `None` while it or a script is still loading.
+    /// A step that has not changed keeps its program in `programs`, which then hold those
+    /// of the steps as they are.
+    pub(super) fn wanted(
+        &self,
+        pipeline: &SdfPipeline,
+        programs: &mut StepPrograms,
+    ) -> Option<Wanted> {
+        let id = pipeline.pipeline.id();
+        let Some(pipeline) = self.pipelines.get(id) else {
+            let loading = self.asset_server.load_state(id).is_loading();
+            return (!loading).then(|| Wanted {
+                error: Some(StepError::PipelineNotLoaded),
+                ..default()
+            });
+        };
+        let steps = pipeline
+            .steps
+            .iter()
+            .map(|step| self.wanted_step(step, programs))
+            .collect::<Option<_>>()?;
+        let wanted = Wanted { error: None, steps };
+        programs.hold(wanted.programs().cloned());
+        Some(wanted)
+    }
+
+    /// What `step` should compute now, or `None` while its script is still loading.
+    fn wanted_step(
+        &self,
+        step: &PipelineStep,
+        programs: &StepPrograms,
+    ) -> Option<(StepKey, StepPlan)> {
+        let pass = |error| Some((StepKey::Pass, StepPlan::Pass(error)));
+        if !step.enabled {
+            return pass(None);
+        }
+        let id = step.script.id();
+        let compiled = self.scripts.get(id);
+        let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
+            return match compiled {
+                Some(_) => pass(Some(StepError::NoVersionCompiles)),
+                // Wait while a version may soon compile: the script is loading, or has
+                // loaded and compiles this frame.
+                None if self.sources.contains(id)
+                    || self.asset_server.load_state(id).is_loading() =>
+                {
+                    None
+                }
+                // It failed to load, or was removed.
+                None => pass(Some(StepError::ScriptNotLoaded)),
+            };
+        };
+        let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        if let Err(error) = script.check_values(&values) {
+            return pass(Some(error.into()));
+        }
+        let key = StepKey::Script {
+            script: id,
+            revision,
+            values: step
+                .values
+                .iter()
+                .map(|(name, value)| (name.clone(), value.to_bits()))
+                .collect(),
+        };
+        Some((key, StepPlan::Run(programs.get(script, &step.values))))
+    }
+
+    /// Whether every enabled step's script has compiled its current text, or failed to: a
+    /// script edited this frame compiles in a later one, and until then the steps run its
+    /// last version.
+    pub(super) fn scripts_compiled(&self, pipeline: &SdfPipeline) -> bool {
+        let Some(pipeline) = self.pipelines.get(&pipeline.pipeline) else {
+            return true;
+        };
+        pipeline
+            .steps
+            .iter()
+            .filter(|step| step.enabled)
+            .all(|step| match self.sources.get(&step.script) {
+                Some(source) => self
+                    .scripts
+                    .get(&step.script)
+                    .is_some_and(|compiled| compiled.text() == source.text),
+                None => !self.asset_server.load_state(&step.script).is_loading(),
+            })
+    }
+}

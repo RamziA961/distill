@@ -8,18 +8,15 @@ use std::sync::{
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
-    render::{
-        render_resource::CommandEncoder,
-        renderer::{RenderDevice, RenderQueue},
-    },
+    render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_core::{SdfGrid, SparseField};
 
-use crate::preview::FieldBinding;
-use distill_gpu::{
-    Band, BrickTally, LookStep, PendingSparseRead, ReadbackError, Script, ScriptError, ScriptStep,
-    SparseSdf, StepRunner,
+use crate::{
+    preview::FieldBinding,
+    steps::{Banded, GpuSteps, StepProgram},
 };
+use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
 
 /// Names a field of a pipeline, which the render world holds in [`SparseFields`]: the
 /// voxelized mesh's, or one steps write. The render world forgets the field once every
@@ -82,112 +79,6 @@ impl SparseFields {
     }
 }
 
-/// What runs steps from one sparse field into another.
-pub(crate) struct GpuSteps {
-    runner: StepRunner,
-    /// What a step that cannot run does instead: pass its input through, in a run and in
-    /// a rough look.
-    identity: ScriptStep,
-    identity_look: LookStep,
-}
-
-impl GpuSteps {
-    pub(crate) fn new(device: &RenderDevice) -> Result<Self, String> {
-        let device = device.wgpu_device();
-        let runner = StepRunner::new(device).map_err(|e| e.to_string())?;
-        let (identity, identity_look) =
-            Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
-                .and_then(|script| {
-                    Ok((
-                        ScriptStep::new(device, &runner, &script, &[])?,
-                        LookStep::new(device, &runner, &script, &[])?,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-        Ok(Self {
-            runner,
-            identity,
-            identity_look,
-        })
-    }
-
-    /// Records running `script` with `values` from `input`, which holds `input_band`, into
-    /// `output`, its values held in bricks as far from its surface as `band` says, and counting the bricks it asks
-    /// for into `tally` if given. A script the GPU refuses passes its input through, and
-    /// its error is returned.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn run(
-        &self,
-        device: &RenderDevice,
-        encoder: &mut CommandEncoder,
-        script: &Script,
-        values: &[(String, f64)],
-        input: &SparseSdf,
-        input_band: Band,
-        output: &SparseSdf,
-        band: Band,
-        tally: Option<&mut BrickTally>,
-    ) -> Result<(), ScriptError> {
-        let built = self.build(device, script, values);
-        let device = device.wgpu_device();
-        let step = built.as_ref().unwrap_or(&self.identity);
-        self.runner
-            .run(device, encoder, step, input, input_band, output, band);
-        if let Some(tally) = tally {
-            tally.record(encoder, output);
-        }
-        built.map(|_| ())
-    }
-
-    /// Records running `script` with `values` from `input` into `output` at their cells'
-    /// corners alone, nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A
-    /// script the GPU refuses passes its input through, and its error is returned.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn run_corners(
-        &self,
-        device: &RenderDevice,
-        encoder: &mut CommandEncoder,
-        script: &Script,
-        values: &[(String, f64)],
-        input: &SparseSdf,
-        output: &SparseSdf,
-        nudge: f32,
-    ) -> Result<(), ScriptError> {
-        let device = device.wgpu_device();
-        let built = LookStep::new(device, &self.runner, script, &borrowed(values));
-        let step = built.as_ref().unwrap_or(&self.identity_look);
-        self.runner
-            .run_corners(device, encoder, step, input, output, nudge);
-        built.map(|_| ())
-    }
-
-    /// The step running `script` with `values`, or why the GPU refuses it.
-    fn build(
-        &self,
-        device: &RenderDevice,
-        script: &Script,
-        values: &[(String, f64)],
-    ) -> Result<ScriptStep, ScriptError> {
-        ScriptStep::new(
-            device.wgpu_device(),
-            &self.runner,
-            script,
-            &borrowed(values),
-        )
-    }
-}
-
-/// `values` as steps are built with them.
-fn borrowed(values: &[(String, f64)]) -> Vec<(&str, f64)> {
-    values.iter().map(|(n, v)| (n.as_str(), *v)).collect()
-}
-
-impl std::fmt::Debug for GpuSteps {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("GpuSteps").finish_non_exhaustive()
-    }
-}
-
 /// How a run computed its steps' outputs, so one it did not keep can be computed again as
 /// it was: from the voxelized mesh's sparse field, by what runs steps, into fields of the
 /// run's capacity, the cells past it left without a brick as in the run.
@@ -201,15 +92,10 @@ pub(crate) struct Replay {
     pub(crate) capacity: u32,
 }
 
-/// The render world's [`GpuSteps`], shared with the main world, which reads back steps'
-/// outputs that were not kept.
-#[derive(Resource, Clone)]
-pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
-
 /// What a step of a pipeline computes, so its output can be computed again when it is not
-/// kept: its script, values and output's band, or `None` for a step that passes its input
+/// kept: its program and its output's band, or `None` for a step that passes its input
 /// through.
-pub(crate) type StepRecipe = Option<(Arc<Script>, Vec<(String, f64)>, Band)>;
+pub(crate) type StepRecipe = Option<(Arc<StepProgram>, Band)>;
 
 /// An entity's SDF: the grid it covers, in the mesh's space, and the field holding it. It is
 /// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
@@ -281,8 +167,7 @@ impl SdfData {
     }
 
     /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's
-    /// output that is not kept is computed again first, which builds each step's pipeline.
-    /// `None` until the SDF is computed, or for a step there is not.
+    /// output that is not kept is computed again first. `None` until the SDF is computed, or for a step there is not.
     pub fn read_back_at(
         &self,
         at: FieldAt,
@@ -297,9 +182,8 @@ impl SdfData {
     }
 
     /// Starts copying the field `at` back to the CPU, without waiting for the GPU: see
-    /// [`PendingSparseRead`]. A step's output that is not kept is computed again first,
-    /// which builds each step's pipeline on the calling thread. `None` until the SDF is
-    /// computed, or for a step there is not.
+    /// [`PendingSparseRead`]. A step's output that is not kept is computed again first.
+    /// `None` until the SDF is computed, or for a step there is not.
     pub fn start_read_back_at(
         &self,
         at: FieldAt,
@@ -354,7 +238,7 @@ impl SdfData {
         let mut input = source;
         let mut input_band = source_band;
         let running = self.recipe[..=last].iter().flatten();
-        for (index, (script, values, band)) in running.enumerate() {
+        for (index, (program, band)) in running.enumerate() {
             // Each writes the spare the one before did not, giving bricks to the cells the
             // run's did, which the step's input, its own corners and its band decide. One
             // the GPU refuses passes its input through, as in the run.
@@ -362,12 +246,15 @@ impl SdfData {
             _ = steps.run(
                 device,
                 &mut encoder,
-                script,
-                values,
-                &input,
-                input_band,
-                &output,
-                *band,
+                program,
+                Banded {
+                    field: &input,
+                    band: input_band,
+                },
+                Banded {
+                    field: &output,
+                    band: *band,
+                },
                 None,
             );
             input = output;
