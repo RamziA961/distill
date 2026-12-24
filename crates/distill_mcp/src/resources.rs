@@ -1,43 +1,22 @@
-//! The resources: the modelling guides, built into this server from `skill/`, at
-//! `distill://skill/<name>`; and the library modules scripts import, as the app serves
+//! The resources: the modelling guides, at `distill://skill/<name>`; and the library modules scripts import, as the app serves
 //! them, at `distill://library/<name>`.
 
 use distill_protocol::{Library, method};
 use rmcp::model::{Resource, ResourceContents};
 use serde_json::json;
 
-use crate::brp::{self, CallError};
+use crate::{
+    brp::{self, CallError},
+    guides,
+};
 
 const PREFIX: &str = "distill://library/";
 
-/// The modelling guides: the judgement no tool or library reference gives. Name, title,
-/// description and text.
-const GUIDES: [(&str, &str, &str, &str); 2] = [
-    (
-        "modelling",
-        "Modelling with distill",
-        "How to model: the working loop, planning a pipeline of steps, the two ways to change a \
-         model, which steps to run in which order, choosing sizes, and what to do when a \
-         result looks wrong. Read it before modelling.",
-        include_str!("../skill/modelling.md"),
-    ),
-    (
-        "recipes",
-        "Modelling recipes",
-        "Common objects worked through as pipelines: a closed hollow with openings, a vase, a \
-         model on a plinth, a symmetric or twisted model, patterns of holes, loops, rough \
-         surfaces.",
-        include_str!("../skill/recipes.md"),
-    ),
-];
-
-const GUIDE_PREFIX: &str = "distill://skill/";
-
 fn guides() -> impl Iterator<Item = Resource> {
-    GUIDES.iter().map(|(name, title, description, _)| {
-        Resource::new(format!("{GUIDE_PREFIX}{name}"), *name)
-            .with_title(*title)
-            .with_description(*description)
+    guides::all().map(|guide| {
+        Resource::new(format!("{}{}", guides::PREFIX, guide.name), guide.name)
+            .with_title(guide.title)
+            .with_description(guide.description)
             .with_mime_type("text/markdown")
     })
 }
@@ -66,12 +45,9 @@ pub fn list() -> Result<Vec<Resource>, CallError> {
 
 /// The module at `uri`, or why it cannot be read.
 pub fn read(uri: &str) -> Result<ResourceContents, String> {
-    if let Some(name) = uri.strip_prefix(GUIDE_PREFIX) {
-        let (.., text) = GUIDES
-            .iter()
-            .find(|(given, ..)| *given == name)
-            .ok_or_else(|| format!("There is no guide {name}."))?;
-        return Ok(ResourceContents::text(*text, uri).with_mime_type("text/markdown"));
+    if let Some(name) = uri.strip_prefix(guides::PREFIX) {
+        let text = guides::read(name).ok_or_else(|| format!("There is no guide {name}."))?;
+        return Ok(ResourceContents::text(text, uri).with_mime_type("text/markdown"));
     }
     let name = uri
         .strip_prefix(PREFIX)
@@ -88,27 +64,6 @@ pub fn read(uri: &str) -> Result<ResourceContents, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The guides point at each other and at the library by URI; each must be one served.
-    #[test]
-    fn the_guides_link_only_to_resources_that_exist() {
-        let guides: Vec<String> = GUIDES
-            .iter()
-            .map(|(name, ..)| format!("{GUIDE_PREFIX}{name}"))
-            .collect();
-        for (name, .., text) in GUIDES {
-            assert!(text.starts_with("# "), "{name} has no title");
-            for uri in text
-                .split('`')
-                .filter(|part| part.starts_with(GUIDE_PREFIX))
-            {
-                assert!(
-                    guides.iter().any(|guide| guide == uri),
-                    "{name} links to {uri}"
-                );
-            }
-        }
-    }
 
     #[test]
     fn a_guide_is_read_without_the_app() {

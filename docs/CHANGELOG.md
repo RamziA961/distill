@@ -103,3 +103,5 @@ none.
 | 2026-12-24 | An object can start with no mesh, in a work box that stands in for one's bounds (`source.rs`), from a field that is the same everywhere (`blank.rs`). Its files are in format 2; those with a mesh stay in 1. |
 | 2026-12-24 | Every command opens the window unless `--headless` is given, which `export` and `measure` now need to run without one. Added `distill new` and `distill open`, which replaces `distill FILE`; a job's steps moved from `headless.rs` to `job.rs`. |
 | 2026-12-24 | `distill/render` frames the solid rather than the mesh's bounds or the work box, and takes a `region` to look closely at one part. The grid's outline is a child of the preview (`GridOutline`), so renders leave it out. |
+| 2026-12-24 | The modelling guide is split into pages (`guides.rs`): one read before any modelling, with the coordinates and what every model needs, and others it lists by when to read them. The recipes are pages by kind. |
+| 2026-12-24 | The front view looks from +Z and the side view from +X, as the modelling guide has models face, where they looked from -X and +Z. The source mesh is drawn along -X from the result, still on its left. |

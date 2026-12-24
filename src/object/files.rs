@@ -189,7 +189,7 @@ impl Models<'_, '_> {
                 ..default()
             })),
             bevy::pbr::wireframe::Wireframe,
-            Transform::from_translation(-Vec3::Z * SOURCE_APART * longest),
+            Transform::from_translation(-Vec3::X * SOURCE_APART * longest),
             Visibility::Visible,
         ));
     }
@@ -203,7 +203,7 @@ const BLANK_NAME: &str = "untitled";
 /// mesh's units.
 const SHOWN_SIZE: f32 = 2.0;
 
-/// How far the source mesh is drawn from the result, along -Z, in lengths of its longest
+/// How far the source mesh is drawn from the result, along -X, in lengths of its longest
 /// side: far enough that a result grown by a turn about the middle stays clear of it.
 #[cfg(feature = "distill-dev")]
 const SOURCE_APART: f32 = 1.5;

@@ -86,13 +86,16 @@ A job done on an object, with a window or `--headless`: `distill export`, `disti
    `shaders.rs`'s list of files, with an opening comment saying what it is for.
 3. Test it on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs` against the same formula on
    the CPU.
-4. If it bends distances, add it to that list in the modelling guide's *Order* section.
+4. If it bends distances, add it to that list in `skill/modelling/distances.md`.
 
 ## A modelling guide, recipe or eval
 
 - Guides are Markdown in `crates/distill_mcp/skill/`, built into the server; a new one is an
-  entry in `GUIDES` in `crates/distill_mcp/src/resources.rs`. A test checks that every
-  `distill://` link in them exists. Recipes go in `recipes.md`.
+  entry in `crates/distill_mcp/src/guides.rs`, whose description says when to read it.
+  `modelling.md` is read before every task, so it holds only what every model needs: put the
+  rest in a page of its own in `modelling/` or `recipes/`. The list of pages at its end is
+  made from their descriptions, and tests check that every file is served and every
+  `distill://` link leads to one.
 - Evals are folders in `crates/distill_mcp/skill/evals/`: `prompt.md` (settings, then the
   task), `case.yaml` and `graders/`. `case.yaml`'s `expected_outcome` and the grader say the
   same thing; a test fails when they differ, or when `allowed_tools` misses one of the
