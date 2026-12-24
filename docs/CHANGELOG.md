@@ -108,4 +108,4 @@ none.
 | 2026-12-24 | The MCP server answers a command with its outcome and what went wrong (`reply.rs`) rather than the whole status, which `status` still gives. |
 | 2026-12-24 | Measuring can answer with the solid's shape as a whole (`distill_core`'s `shape.rs`): its pieces, what it rests on, and its size from bottom to top. |
 | 2026-12-24 | The MCP server has a `guide` tool that reads the modelling guides and the script library, for agents that cannot read resources. |
-| 2026-12-24 | The scene is lit by three lights from set directions (`lighting.rs`) in place of a point above the origin. A render is lit from its own camera unless asked for the scene's lights. |
+| 2026-12-24 | The scene is lit by three lights from set directions (`lighting.rs`) in place of a point above the origin; the toolbar can have them follow the camera. A render is lit from its own camera unless asked for the scene's lights. |

@@ -7,7 +7,7 @@ use bevy_egui::{EguiContexts, egui};
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
 use super::measure::{Measure, ModelTotals, Tool};
-use crate::keymap::Action;
+use crate::{keymap::Action, lighting::CameraLight};
 
 /// Space between the toolbar or the key and the edge of the 3D view, in logical pixels.
 pub(super) const MARGIN: f32 = 8.0;
@@ -53,6 +53,7 @@ pub(super) struct Shown<'w> {
     pub(super) thin: ResMut<'w, ThinWalls>,
     pub(super) section: ResMut<'w, SectionView>,
     pub(super) measure: ResMut<'w, Measure>,
+    pub(super) camera_light: ResMut<'w, CameraLight>,
     pub(super) totals: Res<'w, ModelTotals>,
 }
 
@@ -69,6 +70,7 @@ pub(super) fn draw_toolbar(
     let mut threshold = shown.thin.threshold;
     let mut cut = *shown.section;
     let mut tool = *shown.measure;
+    let mut camera_light = *shown.camera_light;
     egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
@@ -99,6 +101,7 @@ pub(super) fn draw_toolbar(
                     measure_tools(ui, &mut tool.0);
                     ui.separator();
                     camera_menu(ui, requests);
+                    camera_light_toggle(ui, &mut camera_light.0, chosen);
                     if ui
                         .button(egui::RichText::new("?").size(ICON_SIZE))
                         .on_hover_text(Action::Help.hint())
@@ -113,9 +116,20 @@ pub(super) fn draw_toolbar(
     shown.preview.set_if_neq(chosen);
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
+    shown.camera_light.set_if_neq(camera_light);
     if threshold != shown.thin.threshold {
         shown.thin.threshold = threshold;
     }
+}
+
+/// Has the lights follow the camera or not, in the views that are lit.
+fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, view: PreviewView) {
+    let lit = matches!(view, PreviewView::Shaded | PreviewView::ThinWalls);
+    let torch = egui::RichText::new("🔦").size(ICON_SIZE);
+    ui.add_enabled_ui(lit, |ui| ui.toggle_value(on, torch))
+        .inner
+        .on_hover_text("Light from the camera")
+        .on_disabled_hover_text("Light from the camera: this view is not lit");
 }
 
 /// The thickness under which the thin-wall view marks a wall, in model units: dragged by a

@@ -64,6 +64,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     app.add_plugins((
         DistillPlugins,
         CameraPlugin,
+        lighting::LightingPlugin,
         command::CommandPlugin,
         output::OutputPlugin,
         editor::EditorPlugin,
@@ -80,7 +81,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     #[cfg(feature = "remote")]
     app.add_plugins(remote::DistillRemotePlugin);
 
-    app.add_systems(Startup, (spawn_camera, spawn_lights));
+    app.add_systems(Startup, spawn_camera);
     app.run()
 }
 
@@ -136,12 +137,4 @@ fn spawn_camera(mut commands: Commands) {
         #[cfg(feature = "distill-dev")]
         bevy::ui::IsDefaultUiCamera,
     ));
-}
-
-/// Lights the model where it stands, its front the most, for every camera but those that
-/// bring their own lights.
-fn spawn_lights(mut commands: Commands) {
-    for light in lighting::studio() {
-        commands.spawn(light);
-    }
 }

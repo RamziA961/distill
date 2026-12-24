@@ -103,7 +103,8 @@ pub enum Lighting {
     /// Over the camera's shoulder, whichever side it looks from.
     #[default]
     Camera,
-    /// The app's own lights, which stay where they are: the front is the brightest side.
+    /// The app's own lights, as the user has them: fixed, with the front the brightest side,
+    /// unless they were turned on to follow the app's camera.
     Scene,
 }
 

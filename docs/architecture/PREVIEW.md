@@ -23,9 +23,9 @@ mesh does.
   surface shades without showing them.
 - **The lights** are the app's, a studio of three that shine from directions, not points, so
   a model of any size is lit the same. The main one is well to the side, as light from
-  straight ahead hides a groove. They stay where they are, brightest on the front. A render
-  brings the same three on its own camera unless asked for the scene's, as an agent judges
-  by single pictures from any side.
+  straight ahead hides a groove. They stay where they are, brightest on the front, or follow
+  the camera if the user has them. A render brings the same three on its own camera unless
+  asked for the scene's, as an agent judges by single pictures from any side.
 - **The same code reads fields everywhere.** The raymarcher and the GPU passes share
   `sparse.wesl`. It takes its bindings from `distill::sparse_field`, which the app replaces
   with one binding the field in a material's group.
