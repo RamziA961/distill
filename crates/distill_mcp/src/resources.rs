@@ -1,5 +1,7 @@
-//! The resources: the modelling guides, at `distill://skill/<name>`; and the library modules scripts import, as the app serves
-//! them, at `distill://library/<name>`.
+//! The pages an agent reads: the modelling guides, at `distill://skill/<name>`, and the library
+//! modules scripts import, as the app serves them, at `distill://library/<name>`. They are
+//! resources, and the `guide` tool gives the same ones to agents whose client has no way to
+//! read a resource.
 
 use distill_protocol::{Library, method};
 use rmcp::model::{Resource, ResourceContents};
@@ -43,22 +45,30 @@ pub fn list() -> Result<Vec<Resource>, CallError> {
         .collect())
 }
 
-/// The module at `uri`, or why it cannot be read.
+/// The page at `uri` as a resource, or why it cannot be read.
 pub fn read(uri: &str) -> Result<ResourceContents, String> {
+    let kind = match uri.starts_with(guides::PREFIX) {
+        true => "text/markdown",
+        false => "text/plain",
+    };
+    Ok(ResourceContents::text(page(uri)?, uri).with_mime_type(kind))
+}
+
+/// The text of the page at `uri`, or why it cannot be read.
+pub fn page(uri: &str) -> Result<String, String> {
     if let Some(name) = uri.strip_prefix(guides::PREFIX) {
-        let text = guides::read(name).ok_or_else(|| format!("There is no guide {name}."))?;
-        return Ok(ResourceContents::text(text, uri).with_mime_type("text/markdown"));
+        return guides::read(name).ok_or_else(|| format!("There is no guide {name}."));
     }
     let name = uri
         .strip_prefix(PREFIX)
-        .ok_or_else(|| format!("There is no resource {uri}."))?;
+        .ok_or_else(|| format!("There is no page {uri}."))?;
     let library = library().map_err(|error| error.to_string())?;
-    let module = library
+    library
         .modules
         .into_iter()
         .find(|module| module.name == name)
-        .ok_or_else(|| format!("There is no library module {name}."))?;
-    Ok(ResourceContents::text(module.reference, uri))
+        .map(|module| module.reference)
+        .ok_or_else(|| format!("There is no library module {name}."))
 }
 
 #[cfg(test)]

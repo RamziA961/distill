@@ -69,4 +69,5 @@ outcome and anything that went wrong, and exports, renders and measurements wait
 change before them. Renders and screenshots come back as images.
 
 Its resources are the script library, at `distill://library/<module>`, and guides to
-modelling with distill, at `distill://skill/<name>`.
+modelling with distill, at `distill://skill/<name>`. The `guide` tool reads the same pages,
+for clients and sub-agents that cannot read a resource.

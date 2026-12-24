@@ -1,7 +1,8 @@
 //! An MCP server for distill: it lets an MCP client, such as Claude Code or Claude Desktop,
-//! drive the running app. It holds no state and does nothing itself: each tool is one call
-//! to the app's control server (the `remote` feature, localhost:15702 or `BRP_PORT`),
-//! described by `distill_protocol`'s types, and what the app cannot do, no tool can.
+//! drive the running app. It holds no state and does nothing itself: but for `guide`, each
+//! tool is one call to the app's control server (the `remote` feature, localhost:15702 or
+//! `BRP_PORT`), described by `distill_protocol`'s types, and what the app cannot do, no
+//! tool can.
 //!
 //! MCP over stdio, served by `rmcp`. The calls to the app block, so each tool runs on
 //! tokio's blocking threads, leaving the protocol free to answer meanwhile.
@@ -42,11 +43,11 @@ Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at ea
 returning the new distance (negative inside). Its parameters are `override` declarations \
 with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value.
 
-Before modelling, read distill://skill/modelling: the coordinates, and how to plan, build and \
+Before modelling, read distill://skill/modelling, with the `guide` tool: the coordinates, and how to plan, build and \
 check a model. It lists further guides and recipes with when to read each: read those the \
 task calls for, not all.
 
-Before writing a script, read the library's resources: distill://library/script shows a \
+Before writing a script, read the library's pages, the same way: distill://library/script shows a \
 whole script and the rules a field follows; distill://library/sdf holds shapes and ways to \
 combine, hollow and cut them; distill://library/space turns, mirrors, repeats, twists and \
 bends shapes or the model itself; distill://library/noise roughens. Each says how to call \

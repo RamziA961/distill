@@ -27,6 +27,9 @@ macro_rules! guide {
     };
 }
 
+/// The address of the guide to read first.
+pub const FIRST_PAGE: &str = "distill://skill/modelling";
+
 /// The guide to read first.
 const FIRST: Guide = guide!(
     "modelling",
@@ -134,6 +137,7 @@ mod tests {
 
     #[test]
     fn the_first_guide_lists_every_other() {
+        assert_eq!(FIRST_PAGE, format!("{PREFIX}{}", FIRST.name));
         let first = read(FIRST.name).unwrap();
         for other in &OTHERS {
             assert!(first.contains(&format!("`{PREFIX}{}`", other.name)));

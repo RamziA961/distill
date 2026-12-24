@@ -6,10 +6,11 @@ is a small WESL script, `fn sdf(p, d) -> f32`: at every point `p` it receives th
 `d` the steps before left there and returns a new one, negative inside. Modelling here means
 deciding which steps to run, in what order, with what parameters.
 
-`status` gives sizes, steps, parameters and errors; the `distill://library/*` resources give
-every function a script can import, with how to call it; `render` and `view` let you look;
-`measure` gives positions on the model. This guide is the judgement around them. It holds
-what every model needs, and lists at its end the pages to read when the task calls for them.
+`status` gives sizes, steps, parameters and errors; the `distill://library/*` pages give
+every function a script can import, with how to call it (`guide` reads them, and the other
+pages named here); `render` and `view` let you look; `measure` gives positions on the model.
+This guide is the judgement around them. It holds what every model needs, and lists at its
+end the pages to read when the task calls for them.
 
 ## Coordinates
 

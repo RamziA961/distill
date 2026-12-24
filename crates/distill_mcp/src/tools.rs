@@ -1,4 +1,5 @@
-//! The tools, each one or two calls to the app's control server. Every command is a tool
+//! The tools, each one or two calls to the app's control server, but for `guide`, which reads
+//! this server's own pages. Every command is a tool
 //! of its own, described by `distill_protocol`'s schema of it, the same types the app reads,
 //! so the tools cannot drift from the app. The app checks what it is sent and says what is
 //! wrong.
@@ -12,7 +13,7 @@ use distill_protocol::{
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
-use crate::{base64, brp, reply::Reply};
+use crate::{base64, brp, guides, reply::Reply, resources};
 
 /// The fixed views the camera tool turns to, and the keymap action that turns to each.
 const VIEWS: [(&str, &str); 4] = [
@@ -25,6 +26,16 @@ const VIEWS: [(&str, &str); 4] = [
 pub fn list() -> Vec<Tool> {
     let read_only = ToolAnnotations::new().read_only(true);
     let mut tools = vec![
+        Tool::new(
+            "guide",
+            "Reads pages of the modelling guides and the script library, by their \
+                `distill://` addresses. Without any, the guide to read before modelling, \
+                which lists the others by when to read them. Ask for all you need at once. \
+                The same pages are resources: read each one way only.",
+            object(guide_schema()),
+        )
+        .with_title("Guide")
+        .with_annotations(read_only.clone()),
         Tool::new(
             "status",
             "The open object (name, path, unsaved changes); its model's bounds and the grid \
@@ -106,6 +117,21 @@ fn object(schema: Value) -> Arc<JsonObject> {
     }
 }
 
+fn guide_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "pages": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "The addresses to read, such as distill://skill/modelling, \
+                    distill://library/script or distill://library/sdf.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
 /// The status's parameters, with waiting beside them.
 fn status_schema() -> Value {
     let mut schema = schema::<StatusParams>();
@@ -144,6 +170,7 @@ fn camera_schema() -> Value {
 pub fn call(name: &str, arguments: Value) -> CallToolResult {
     let arguments = without_nulls(arguments);
     let result = match name {
+        "guide" => return guide(&arguments),
         "status" => status(arguments).map(CallToolResult::structured),
         "screenshot" => image_of(method::SCREENSHOT, Map::new()),
         "render" => render(arguments),
@@ -158,6 +185,31 @@ pub fn call(name: &str, arguments: Value) -> CallToolResult {
         },
     };
     result.unwrap_or_else(|failure| error(failure.to_string()))
+}
+
+/// The pages asked for, each under its address, with why in place of any that cannot be read.
+/// An error only if none can.
+fn guide(arguments: &Value) -> CallToolResult {
+    let asked: Vec<&str> = match &arguments["pages"] {
+        Value::Array(pages) => pages.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let asked = match asked.is_empty() {
+        true => vec![guides::FIRST_PAGE],
+        false => asked,
+    };
+    let pages: Vec<_> = asked.iter().map(|uri| resources::page(uri)).collect();
+    let none_read = pages.iter().all(Result::is_err);
+    let content = (asked.iter().zip(pages))
+        .map(|(uri, page)| {
+            let page = page.unwrap_or_else(|why| format!("Not read: {why}"));
+            ContentBlock::text(format!("<!-- {uri} -->\n{page}"))
+        })
+        .collect();
+    match none_read {
+        true => CallToolResult::error(content),
+        false => CallToolResult::success(content),
+    }
 }
 
 /// How long a tool waits for the pipeline to settle.
@@ -303,4 +355,41 @@ fn camera(mut arguments: Value) -> Result<CallToolResult, brp::CallError> {
         std::thread::sleep(Duration::from_millis(100));
     }
     brp::call(method::CAMERA, arguments).map(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(result: &CallToolResult) -> Vec<&str> {
+        let blocks = result.content.iter();
+        blocks
+            .map(|block| &*block.as_text().unwrap().text)
+            .collect()
+    }
+
+    #[test]
+    fn the_guide_tool_gives_the_first_guide_unless_asked_for_others() {
+        let first = call("guide", json!({}));
+        assert!(texts(&first)[0].contains("## The loop"));
+        assert_eq!(first, call("guide", json!({ "pages": [] })));
+
+        let pages = [
+            "distill://skill/modelling/measuring",
+            "distill://skill/recipes/products",
+        ];
+        let both = call("guide", json!({ "pages": pages }));
+        assert_eq!(texts(&both).len(), 2);
+        assert!(texts(&both)[1].contains("Suitcase"));
+    }
+
+    #[test]
+    fn a_page_that_is_not_there_does_not_lose_the_others() {
+        let pages = ["distill://skill/nope", guides::FIRST_PAGE];
+        let some = call("guide", json!({ "pages": pages }));
+        assert_ne!(some.is_error, Some(true));
+        assert!(texts(&some)[0].contains("There is no guide nope."));
+        let none = call("guide", json!({ "pages": ["nope"] }));
+        assert_eq!(none.is_error, Some(true));
+    }
 }
