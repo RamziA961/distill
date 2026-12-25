@@ -9,7 +9,7 @@ use distill_core::SdfGrid;
 /// round to a half float's either way. The shaders' `whole_floats`.
 pub(crate) const WHOLE_FLOATS: bool = cfg!(target_family = "wasm");
 
-/// Texel format of SDF textures: one float per voxel, half or whole ([`WHOLE_FLOATS`]),
+/// Texel format of SDF textures: one float per voxel, half or whole (`WHOLE_FLOATS`),
 /// holding the field in voxels rather than model units (see [`sdf_texels`]). Shaders write it
 /// as a storage texture and sample it, which needs [`SDF_FEATURE`].
 pub const SDF_FORMAT: wgpu::TextureFormat = if WHOLE_FLOATS {

@@ -315,7 +315,7 @@ impl SparseSdf {
     }
 
     /// Its counter, `COUNTER_BYTES` long: the bricks given out, and the flags of what the
-    /// step that wrote it found, as [`FieldFlags`].
+    /// step that wrote it found, as [`crate::FieldFlags`].
     pub fn counter(&self) -> &wgpu::Buffer {
         &self.counter
     }

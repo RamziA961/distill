@@ -2,6 +2,8 @@
 [build]
 target = "index.html"
 dist = "../target/web"
+# From the page, wherever it is put.
+public_url = "./"
 
 [watch]
 watch = ["../src", "../crates", "../Cargo.toml", "."]
