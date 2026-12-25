@@ -1,4 +1,4 @@
-//! The script panel: the selected step's script, and what is wrong with it.
+//! The script editor: the selected step's script, and what is wrong with it.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -6,9 +6,9 @@ use distill_bevy::StepError;
 use distill_gpu::ScriptError;
 
 use super::Model;
-use crate::editor::{Editor, OpenScript, highlight, step_title};
+use crate::editor::{Editor, OpenScript, ScriptPlace, highlight, icon::Icon, step_title};
 
-/// Draws the panel's contents. `now` is when a script typed in is edited.
+/// Draws the editor's contents, in its panel or its window. `now` is when a script typed in is edited.
 pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, now: f64) {
     let Some((index, step)) = model.selected(editor) else {
         ui.weak(match model.targets.is_empty() {
@@ -17,7 +17,12 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
         });
         return;
     };
-    ui.strong(step_title(index, step, &model.asset_server));
+    ui.horizontal(|ui| {
+        ui.strong(step_title(index, step, &model.asset_server));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            move_button(ui, &mut editor.script);
+        });
+    });
     if step.operation().is_some() {
         ui.weak("This step is built in: it has no script to edit.");
         return;
@@ -33,6 +38,26 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
         .and_then(|error| error.location())
         .map(|location| location.line);
     code(ui, open, error_line, now);
+}
+
+/// Moves the editor out to a window of its own, or back.
+fn move_button(ui: &mut egui::Ui, place: &mut ScriptPlace) {
+    let (icon, hint, to) = match *place {
+        ScriptPlace::Window => (
+            Icon::PutBack,
+            "Put back in the main window",
+            ScriptPlace::Panel,
+        ),
+        ScriptPlace::Panel | ScriptPlace::Hidden => (
+            Icon::PopOut,
+            "Move to a window of its own",
+            ScriptPlace::Window,
+        ),
+    };
+    let button = ui.add(egui::Button::new(icon.glyph()).small());
+    if button.on_hover_text(hint).clicked() {
+        *place = to;
+    }
 }
 
 /// Everything wrong with the open script, from loading it to running it.

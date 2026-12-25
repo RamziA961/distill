@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
 use super::{Actions, Model, history};
 use crate::{
     command::Command,
-    editor::{Editor, icon::Icon},
+    editor::{Editor, ScriptPlace, icon::Icon},
     keymap::Action,
     object::History,
     output::PickedSliceKind,
@@ -38,12 +38,16 @@ pub(super) fn contents(
             work_box(ui, editor, object.model(), size, actions);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (shown, icon, hint) in [
-                (&mut editor.show_script, Icon::Script, "Script editor"),
-                (&mut editor.show_pipeline, Icon::Pipeline, "Pipeline"),
-            ] {
-                ui.toggle_value(shown, icon.glyph()).on_hover_text(hint);
+            let mut show_script = editor.script != ScriptPlace::Hidden;
+            let script = ui.toggle_value(&mut show_script, Icon::Script.glyph());
+            if script.on_hover_text("Script editor").changed() {
+                editor.script = match show_script {
+                    true => ScriptPlace::Panel,
+                    false => ScriptPlace::Hidden,
+                };
             }
+            ui.toggle_value(&mut editor.show_pipeline, Icon::Pipeline.glyph())
+                .on_hover_text("Pipeline");
         });
     });
 }

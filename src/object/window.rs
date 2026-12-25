@@ -117,12 +117,13 @@ fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Pro
     }
 }
 
-/// Closing the window asks to quit, so unsaved changes are not lost.
+/// Closing the app's window asks to quit, so unsaved changes are not lost.
 fn ask_to_quit(
     mut closing: MessageReader<WindowCloseRequested>,
+    window: Single<Entity, With<PrimaryWindow>>,
     mut requests: MessageWriter<FileRequest>,
 ) {
-    if closing.read().count() > 0 {
+    if closing.read().any(|close| close.window == *window) {
         requests.write(FileRequest::new(FileCommand::Quit));
     }
 }

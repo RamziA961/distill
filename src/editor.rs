@@ -36,6 +36,7 @@ impl Plugin for EditorPlugin {
             EguiPlugin::default(),
             section_gizmo::SectionGizmoPlugin,
             measure::MeasurePlugin,
+            layout::ScriptWindowPlugin,
         ))
         // Input is not taken from the rest of the app while the editor wants it: the
         // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
@@ -48,10 +49,8 @@ impl Plugin for EditorPlugin {
         .add_systems(Startup, spawn_ui_camera)
         .insert_resource(Editor::default())
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
-        .add_systems(
-            EguiPrimaryContextPass,
-            (icon::add_icon_font, layout::draw_editor).chain(),
-        );
+        .add_systems(Update, icon::add_icon_font)
+        .add_systems(EguiPrimaryContextPass, layout::draw_editor);
     }
 }
 
@@ -86,8 +85,7 @@ pub struct Editor {
     selected: usize,
     /// Whether the pipeline's panel is shown.
     show_pipeline: bool,
-    /// Whether the script's panel is shown.
-    show_script: bool,
+    script: ScriptPlace,
     box_edit: Option<BoxEdit>,
 }
 
@@ -97,10 +95,20 @@ impl Default for Editor {
             open: None,
             selected: 0,
             show_pipeline: true,
-            show_script: true,
+            script: ScriptPlace::Panel,
             box_edit: None,
         }
     }
+}
+
+/// Where the script editor is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScriptPlace {
+    Hidden,
+    /// Along the bottom of the app's window.
+    Panel,
+    /// In a window of its own.
+    Window,
 }
 
 /// A size being typed or dragged in the work box's field, not yet set.

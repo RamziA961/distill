@@ -79,7 +79,9 @@ A script that does not compile shows its error with the line marked, and its las
 that did keeps running.
 
 Drag the edge of either panel to resize it, or past its smallest size to hide it. The
-buttons at the right of the top bar show and hide them too.
+buttons at the right of the top bar show and hide them too. The button in the script panel's
+corner moves the script to a window of its own, such as on another screen; close that
+window, or press its button, to put the script back.
 
 ## Looking inside and measuring
 

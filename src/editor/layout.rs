@@ -10,7 +10,7 @@ use bevy_egui::{
 use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError};
 
 use super::{
-    Editor,
+    Editor, ScriptPlace,
     legends::{draw_empty, draw_legends, draw_spinner},
     toolbar::{Shown, draw_toolbar},
 };
@@ -25,7 +25,10 @@ use crate::{
 mod history;
 mod pipeline;
 mod script;
+mod script_window;
 mod top_bar;
+
+pub(super) use script_window::ScriptWindowPlugin;
 
 /// The pipeline panel's starting width, in logical pixels.
 const PIPELINE_WIDTH: f32 = 230.0;
@@ -111,13 +114,7 @@ pub(super) fn draw_editor(
     let ctx = contexts.ctx_mut()?.clone();
     let mut actions = Actions::default();
     let now = time.elapsed_secs_f64();
-    let mut root = egui::Ui::new(
-        ctx.clone(),
-        "root".into(),
-        UiBuilder::new()
-            .layer_id(LayerId::background())
-            .max_rect(ctx.viewport_rect()),
-    );
+    let mut root = root_ui(&ctx);
     egui::Panel::top("top bar").show(&mut root, |ui| {
         top_bar::contents(
             ui,
@@ -130,12 +127,14 @@ pub(super) fn draw_editor(
         );
     });
     // Dragged past its least size, a panel hides; its edge or the top bar's button shows it.
-    let mut shown_panels = (editor.show_pipeline, editor.show_script);
+    let mut show_pipeline = editor.show_pipeline;
+    let docked = editor.script == ScriptPlace::Panel;
+    let mut show_script = docked;
     egui::Panel::left("pipeline")
         .resizable(true)
         .default_size(PIPELINE_WIDTH)
         .max_size((root.available_width() - VIEW_LEAST).max(0.0))
-        .show_collapsible(&mut root, &mut shown_panels.0, |ui| {
+        .show_collapsible(&mut root, &mut show_pipeline, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 pipeline::steps(ui, &editor, &model, &mut actions);
                 pipeline::selected_step(ui, &editor, &model, &mut actions);
@@ -145,12 +144,18 @@ pub(super) fn draw_editor(
         .resizable(true)
         .default_size(SCRIPT_HEIGHT)
         .max_size((root.available_height() - VIEW_LEAST).max(0.0))
-        .show_collapsible(&mut root, &mut shown_panels.1, |ui| {
+        .show_collapsible(&mut root, &mut show_script, |ui| {
             // As tall as it was left, however little there is to say of the step.
             ui.expand_to_include_rect(ui.max_rect());
             script::contents(ui, &mut editor, &model, now);
         });
-    (editor.show_pipeline, editor.show_script) = shown_panels;
+    editor.show_pipeline = show_pipeline;
+    if show_script != docked {
+        editor.script = match show_script {
+            true => ScriptPlace::Panel,
+            false => ScriptPlace::Hidden,
+        };
+    }
     let view = root.available_rect_before_wrap();
 
     draw_toolbar(&ctx, view, &mut shown, &mut requests);
@@ -165,8 +170,18 @@ pub(super) fn draw_editor(
     Ok(())
 }
 
-/// Applies what was done to the editor, and sends the edits
-/// to the pipeline.
+/// All of the window `ctx` draws in, for panels to take their places in.
+fn root_ui(ctx: &egui::Context) -> egui::Ui {
+    egui::Ui::new(
+        ctx.clone(),
+        "root".into(),
+        UiBuilder::new()
+            .layer_id(LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    )
+}
+
+/// Applies what was done to the editor, and sends the edits to the pipeline.
 fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
     if let Some(step) = actions.select {
         editor.selected = step;

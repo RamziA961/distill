@@ -57,7 +57,8 @@ its `Action`s, so nothing works only by keyboard.
 
 Each control has one place, by what it acts on: the object as a whole in the top bar, the
 steps in the pipeline panel, what the 3D view shows in its toolbar, and what it measures in
-its corner.
+its corner. The script editor can also be in a window of its own, which draws the same
+contents and takes the same shortcuts; only the app's own window asks to quit when closed.
 
 ## Exports and measuring
 
