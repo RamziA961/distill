@@ -31,7 +31,9 @@ impl Pipeline {
                 let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
                 let step = script
                     .values(values)
-                    .and_then(|values| ScriptStep::new(device, &runner, &script, values))
+                    .and_then(|values| {
+                        ScriptStep::new(device, &runner, &script, values).unless_refused()
+                    })
                     .unwrap_or_else(|e| panic!("{e}"));
                 (step, *band)
             })

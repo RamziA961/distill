@@ -29,7 +29,7 @@ fn build(
 ) -> ScriptStep {
     script
         .values(values)
-        .and_then(|values| ScriptStep::new(device, runner, script, values))
+        .and_then(|values| ScriptStep::new(device, runner, script, values).unless_refused())
         .unwrap_or_else(|e| panic!("{e}"))
 }
 

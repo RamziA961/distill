@@ -112,6 +112,11 @@ impl CornersRun {
     ) -> bool {
         let (device, queue) = (gpu.device, gpu.queue);
         let wgpu_device = device.wgpu_device();
+        if matches!(self.part, Part::Start)
+            && !(gpu.steps).looks_are_built(device, self.plan.programs.iter())
+        {
+            return false;
+        }
         loop {
             self.part = match std::mem::take(&mut self.part) {
                 Part::Start => match &self.plan.source {

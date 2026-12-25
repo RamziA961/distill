@@ -11,8 +11,8 @@ use bevy::{
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
 use distill_gpu::{
-    Banded, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf, StepRunner,
-    StepWork, TrueDistances,
+    Banded, Building, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
+    StepRunner, StepWork, TrueDistances,
 };
 
 use crate::Operation;
@@ -23,8 +23,8 @@ struct Pipelines {
     script: Arc<Script>,
     /// The values they are built with, though they run any that share them.
     values: ScriptValues,
-    step: OnceLock<Result<ScriptStep, ScriptError>>,
-    look: OnceLock<Result<LookStep, ScriptError>>,
+    step: OnceLock<Building<ScriptStep>>,
+    look: OnceLock<Building<LookStep>>,
 }
 
 impl Pipelines {
@@ -86,32 +86,40 @@ impl ScriptProgram {
         }
     }
 
-    /// What runs it, or why the GPU refuses it.
-    fn step(&self, device: &RenderDevice, runner: &StepRunner) -> Result<ScriptStep, ScriptError> {
+    /// What runs it, or why the GPU refuses it, once the GPU has said.
+    fn step(
+        &self,
+        device: &RenderDevice,
+        runner: &StepRunner,
+    ) -> Option<Result<ScriptStep, ScriptError>> {
         let Pipelines {
             script,
             values,
             step,
             ..
         } = &*self.pipelines;
-        step.get_or_init(|| ScriptStep::new(device.wgpu_device(), runner, script, values.clone()))
-            .as_ref()
-            .map(|step| step.with_values(self.values.clone()))
-            .map_err(Clone::clone)
+        let step = step
+            .get_or_init(|| ScriptStep::new(device.wgpu_device(), runner, script, values.clone()))
+            .poll()?;
+        Some(step.map(|step| step.with_values(self.values.clone())))
     }
 
-    /// What takes a rough look at it, or why the GPU refuses it.
-    fn look(&self, device: &RenderDevice, runner: &StepRunner) -> Result<LookStep, ScriptError> {
+    /// What takes a rough look at it, or why the GPU refuses it, once the GPU has said.
+    fn look(
+        &self,
+        device: &RenderDevice,
+        runner: &StepRunner,
+    ) -> Option<Result<LookStep, ScriptError>> {
         let Pipelines {
             script,
             values,
             look,
             ..
         } = &*self.pipelines;
-        look.get_or_init(|| LookStep::new(device.wgpu_device(), runner, script, values.clone()))
-            .as_ref()
-            .map(|look| look.with_values(self.values.clone()))
-            .map_err(Clone::clone)
+        let look = look
+            .get_or_init(|| LookStep::new(device.wgpu_device(), runner, script, values.clone()))
+            .poll()?;
+        Some(look.map(|look| look.with_values(self.values.clone())))
     }
 }
 
@@ -174,8 +182,9 @@ impl GpuSteps {
                 .and_then(|script| {
                     let values = script.values(&[])?;
                     Ok((
-                        ScriptStep::new(device, &runner, &script, values.clone())?,
-                        LookStep::new(device, &runner, &script, values)?,
+                        ScriptStep::new(device, &runner, &script, values.clone())
+                            .unless_refused()?,
+                        LookStep::new(device, &runner, &script, values).unless_refused()?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -188,8 +197,35 @@ impl GpuSteps {
         })
     }
 
+    /// Whether each of `programs` is built, or refused, for [`Self::work`] to be given it.
+    /// Has any not yet begun built.
+    pub(crate) fn are_built<'a>(
+        &self,
+        device: &RenderDevice,
+        programs: impl Iterator<Item = &'a Arc<StepProgram>>,
+    ) -> bool {
+        all_built(programs, |program| {
+            program.step(device, &self.runner).is_some()
+        })
+    }
+
+    /// As [`Self::are_built`], for [`Self::corners_work`].
+    pub(crate) fn looks_are_built<'a>(
+        &self,
+        device: &RenderDevice,
+        programs: impl Iterator<Item = &'a Arc<StepProgram>>,
+    ) -> bool {
+        all_built(programs, |program| {
+            program.look(device, &self.runner).is_some()
+        })
+    }
+
     /// The work running `program` from `input` into `output`. A script the GPU refuses
     /// passes its input through, and its error is given.
+    ///
+    /// # Panics
+    ///
+    /// Before [`Self::are_built`] says it is built.
     pub(crate) fn work(
         &self,
         device: &RenderDevice,
@@ -200,7 +236,7 @@ impl GpuSteps {
         let wgpu_device = device.wgpu_device();
         match program {
             StepProgram::Script(program) => {
-                let built = program.step(device, &self.runner);
+                let built = program.step(device, &self.runner).expect(BUILT_FIRST);
                 let step = built.as_ref().unwrap_or(&self.identity);
                 let work = self.runner.work(wgpu_device, step, input, output);
                 (work, built.err())
@@ -217,6 +253,10 @@ impl GpuSteps {
     /// The work running `program` from `input` into `output` at their cells' corners alone,
     /// nudging what it reads by `nudge`: see [`StepRunner::corners_work`]. A script the GPU
     /// refuses passes its input through, as in a run, which reports it.
+    ///
+    /// # Panics
+    ///
+    /// Before [`Self::looks_are_built`] says it is built.
     pub(crate) fn corners_work(
         &self,
         device: &RenderDevice,
@@ -228,7 +268,7 @@ impl GpuSteps {
         let wgpu_device = device.wgpu_device();
         match program {
             StepProgram::Script(program) => {
-                let built = program.look(device, &self.runner);
+                let built = program.look(device, &self.runner).expect(BUILT_FIRST);
                 let look = built.as_ref().unwrap_or(&self.identity_look);
                 self.runner
                     .corners_work(wgpu_device, look, input, output, nudge)
@@ -239,6 +279,20 @@ impl GpuSteps {
             }
         }
     }
+}
+
+const BUILT_FIRST: &str = "steps wait for what runs them to be built";
+
+/// Whether `is_built` says so of every script of `programs`, asking of each, as that has it
+/// built.
+fn all_built<'a>(
+    programs: impl Iterator<Item = &'a Arc<StepProgram>>,
+    is_built: impl Fn(&ScriptProgram) -> bool,
+) -> bool {
+    programs.fold(true, |all, program| match &**program {
+        StepProgram::Script(program) => is_built(program) && all,
+        StepProgram::BuiltIn(_) => all,
+    })
 }
 
 /// The work of several steps, one after another: its items are all of theirs, in order.

@@ -147,14 +147,7 @@ pub fn read_sparse(
     queue: &wgpu::Queue,
     field: &SparseSdf,
 ) -> Result<SparseField, ReadbackError> {
-    let (pending, submission) = start_sparse(device, queue, field);
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(ReadbackError::Poll)?;
-    pending.finish()
+    start_read_sparse(device, queue, field).wait(device)
 }
 
 /// Starts copying `field` to the CPU, after all work submitted to `queue` so far, without
@@ -164,7 +157,35 @@ pub fn start_read_sparse(
     queue: &wgpu::Queue,
     field: &SparseSdf,
 ) -> PendingSparseRead {
-    start_sparse(device, queue, field).0
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("distill sparse readback"),
+    });
+    let copy = |encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer| {
+        let readback = readback_buffer(device, "distill sparse readback", buffer.size());
+        encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
+        WordProbe::new(readback)
+    };
+    let coarse = copy(&mut encoder, field.coarse());
+    let table = copy(&mut encoder, field.table());
+    let counter = copy(&mut encoder, field.counter());
+    let layers: Vec<_> = (0..field.pool_texture().size().depth_or_array_layers / BRICK_SIDE)
+        .map(|layer| PendingLayer::record(device, &mut encoder, field.pool_texture(), layer))
+        .collect();
+    queue.submit([encoder.finish()]);
+    for probe in [&coarse, &table, &counter] {
+        probe.start();
+    }
+    for layer in &layers {
+        layer.map();
+    }
+    PendingSparseRead {
+        grid: *field.grid(),
+        coarse,
+        table,
+        counter,
+        layers,
+        capacity: field.capacity(),
+    }
 }
 
 /// A sparse field on its way back from the GPU, from [`start_read_sparse`]: its coarse
@@ -192,6 +213,15 @@ impl PendingSparseRead {
                 .map_err(ReadbackError::Poll)?;
         }
         Ok(arrived())
+    }
+
+    /// The field, waiting until the GPU has finished all work submitted so far. For tests
+    /// and tools that block: a browser cannot wait.
+    pub fn wait(self, device: &wgpu::Device) -> Result<SparseField, ReadbackError> {
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(ReadbackError::Poll)?;
+        self.finish()
     }
 
     /// The field.
@@ -227,44 +257,6 @@ impl PendingSparseRead {
             .expect("the GPU's field has the layout SparseField reads")
             .leaked(flags.leaked()))
     }
-}
-
-/// Starts copying `field` back, giving it with the submission that makes it.
-fn start_sparse(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    field: &SparseSdf,
-) -> (PendingSparseRead, wgpu::SubmissionIndex) {
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("distill sparse readback"),
-    });
-    let copy = |encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer| {
-        let readback = readback_buffer(device, "distill sparse readback", buffer.size());
-        encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
-        WordProbe::new(readback)
-    };
-    let coarse = copy(&mut encoder, field.coarse());
-    let table = copy(&mut encoder, field.table());
-    let counter = copy(&mut encoder, field.counter());
-    let layers: Vec<_> = (0..field.pool_texture().size().depth_or_array_layers / BRICK_SIDE)
-        .map(|layer| PendingLayer::record(device, &mut encoder, field.pool_texture(), layer))
-        .collect();
-    let submission = queue.submit([encoder.finish()]);
-    for probe in [&coarse, &table, &counter] {
-        probe.start();
-    }
-    for layer in &layers {
-        layer.map();
-    }
-    let pending = PendingSparseRead {
-        grid: *field.grid(),
-        coarse,
-        table,
-        counter,
-        layers,
-        capacity: field.capacity(),
-    };
-    (pending, submission)
 }
 
 /// A small buffer of words on its way back from the GPU, read without waiting: what a

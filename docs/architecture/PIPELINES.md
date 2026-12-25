@@ -69,6 +69,8 @@ previewed step or the voxelized mesh.
 - **A value is not built in.** The script reads it from a uniform as it runs, so dragging
   one builds nothing. Only a parameter WGSL needs as a constant, such as an array's size,
   has pipelines for each value.
+- **A run waits for its scripts.** Whether the GPU takes a script is known at once on a
+  desktop, but only some time after in a browser, so runs and rough looks start once it is.
 
 The main world names each field by a `FieldHandle`, and the render world, which holds them
 in `SparseFields`, forgets a field once every handle to it is dropped.
@@ -124,9 +126,9 @@ the same steps it only grows, so runs settle.
 
 ## Reading a field back
 
-Exports and measuring copy a field back to the CPU as a `SparseField`; the editor does it
-without waiting for the GPU. Any step's output can be read. One that was not kept is
-computed again first, just as its run did.
+Exports and measuring copy a field back to the CPU as a `SparseField`. The editor never
+waits for the GPU to do it; the command line and the control server do. Any step's output
+can be read. One that was not kept is computed again first, just as its run did.
 
 ## Code
 
@@ -139,7 +141,7 @@ computed again first, just as its run did.
 | What should run | `crates/distill_bevy/src/pipeline/wanted.rs` |
 | Asking for runs and taking them up | `crates/distill_bevy/src/pipeline/run.rs` |
 | Recording a run | `crates/distill_bevy/src/pipeline/job.rs`, over the fields in `crates/distill_bevy/src/pipeline/fields.rs` |
-| Programs | `crates/distill_bevy/src/steps.rs` |
+| Programs | `crates/distill_bevy/src/steps.rs`, told by `crates/distill_gpu/src/building.rs` whether the GPU takes them |
 | One step on the GPU, and its work in parts | `crates/distill_gpu/src/step.rs` and `crates/distill_gpu/src/step_work.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
 | Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/` |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |

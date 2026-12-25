@@ -25,12 +25,7 @@ fn grid() -> SdfGrid {
 }
 
 fn step<T>(
-    build: impl Fn(
-        &wgpu::Device,
-        &StepRunner,
-        &Script,
-        ScriptValues,
-    ) -> Result<T, distill_gpu::ScriptError>,
+    build: impl Fn(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> distill_gpu::Building<T>,
     device: &wgpu::Device,
     runner: &StepRunner,
     source: &str,
@@ -38,7 +33,9 @@ fn step<T>(
 ) -> T {
     let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
     let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
-    build(device, runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
+    build(device, runner, &script, values)
+        .unless_refused()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// How far `source`, with `values`, reads where it matters when run once from the cube

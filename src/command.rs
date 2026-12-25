@@ -16,7 +16,7 @@ pub use distill_protocol::{Command, Outcome};
 
 use crate::{
     object::{self, Actor, Move},
-    output,
+    output::{self, ExportKind, ExportRequest},
 };
 
 pub struct CommandPlugin;
@@ -91,10 +91,12 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
             ran(world.run_system_cached_with(object::set_box_size, size))
         }
         Command::ExportMesh { dir, name, format } => {
-            ran(world.run_system_cached_with(output::export_mesh, (dir, name, format)))
+            let kind = ExportKind::Mesh(format);
+            output::export(world, ExportRequest { dir, name, kind })
         }
         Command::ExportSlices { dir, kind, name } => {
-            ran(world.run_system_cached_with(output::export_slices, (dir, kind, name)))
+            let kind = ExportKind::Slices(kind.unwrap_or_default());
+            output::export(world, ExportRequest { dir, name, kind })
         }
         Command::AddStep { .. }
         | Command::RemoveStep { .. }

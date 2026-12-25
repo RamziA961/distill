@@ -1,17 +1,25 @@
 //! The Export panel, under its button in the top bar: picks a format, asks the system's file
-//! dialog where to write, and notes what was saved. The export itself is a command, as any other client's is.
+//! dialog where to write, and notes what was saved. The window keeps drawing meanwhile: the
+//! GPU is not waited for, and the files are written on another thread.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+};
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::renderer::RenderDevice,
+    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
+};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_bevy::PipelineStatus;
 use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
-use super::snapshot::file_tag;
+use super::{ExportKind, ExportRequest, Exporting, snapshot::file_tag, start_export};
 use crate::{
-    command::{self, Command, CommandError, Outcome, run_sent},
+    command::{CommandError, Outcome, run_sent},
     editor::Icon,
     file_dialog::{Picking, starting_in},
     keymap::Action,
@@ -27,7 +35,8 @@ impl Plugin for ExportPanelPlugin {
                 Update,
                 (open_panel, finish_dialog, export).chain().after(run_sent),
             )
-            .add_systems(EguiPrimaryContextPass, draw_panel);
+            .add_systems(EguiPrimaryContextPass, draw_panel)
+            .add_systems(Last, finish_writing.run_if(on_message::<AppExit>));
     }
 }
 
@@ -81,8 +90,12 @@ enum Stage {
     Choosing,
     /// Picking where to write `model`, in the system's dialog.
     Picking { dialog: Picking, model: Entity },
-    /// Writing `model` to the path picked, once its steps have settled.
-    Writing { path: PathBuf, model: Entity },
+    /// Waiting for `model`'s steps to settle, to write it to the path picked.
+    Settling { path: PathBuf, model: Entity },
+    /// Reading the result back from the GPU.
+    Reading(Exporting),
+    /// Writing it, on another thread.
+    Writing(Task<Result<Outcome, CommandError>>),
 }
 
 impl ExportPanel {
@@ -91,22 +104,22 @@ impl ExportPanel {
         matches!(self.stage, Some(Stage::Picking { .. }))
     }
 
-    /// The command that writes the format picked to `path`.
-    fn command(&self, path: &Path) -> Result<Command, CommandError> {
+    /// What writes the format picked to `path`.
+    fn request(&self, path: &Path) -> Result<ExportRequest, CommandError> {
         match self.format {
-            Format::Mesh(format) => mesh_command(path, format),
-            Format::Slices => Ok(Command::ExportSlices {
+            Format::Mesh(format) => mesh_request(path, format),
+            Format::Slices => Ok(ExportRequest {
                 dir: Some(path.to_path_buf()),
-                kind: Some(self.slices),
                 name: None,
+                kind: ExportKind::Slices(self.slices),
             }),
         }
     }
 }
 
-/// The command that writes a mesh as `format` to `path`, as picked: its extension may have
+/// What writes a mesh as `format` to `path`, as picked: its extension may have
 /// been left out, or be another format's.
-fn mesh_command(path: &Path, format: MeshFormat) -> Result<Command, CommandError> {
+fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, CommandError> {
     let unusable = || CommandError::new(format!("Cannot write to {}.", path.display()));
     let file = path.file_name().and_then(|name| name.to_str());
     let file = file.ok_or_else(unusable)?;
@@ -127,10 +140,10 @@ fn mesh_command(path: &Path, format: MeshFormat) -> Result<Command, CommandError
             written.file_name().unwrap_or_default().display()
         )));
     }
-    Ok(Command::ExportMesh {
+    Ok(ExportRequest {
         dir: Some(path.parent().ok_or_else(unusable)?.to_path_buf()),
         name: Some(name.to_string()),
-        format: Some(format),
+        kind: ExportKind::Mesh(Some(format)),
     })
 }
 
@@ -213,40 +226,73 @@ fn finish_dialog(mut panel: ResMut<ExportPanel>, object: Option<Res<OpenObject>>
             path
         }
     };
-    panel.stage = Some(Stage::Writing { path, model });
+    panel.stage = Some(Stage::Settling { path, model });
 }
 
-/// Writes the object where it was asked to go, once its steps have settled.
+/// Takes an export under way as far as it can go this frame, and notes how it went once it
+/// is done.
 fn export(world: &mut World) {
-    let panel = world.resource::<ExportPanel>();
-    let Some(Stage::Writing { path, model }) = &panel.stage else {
+    let stage = &world.resource::<ExportPanel>().stage;
+    if matches!(stage, None | Some(Stage::Choosing | Stage::Picking { .. })) {
         return;
-    };
-    let is_open = |object: &OpenObject| object.model() == *model;
-    let result = if world.get_resource::<OpenObject>().is_some_and(is_open) {
-        let command = panel.command(path);
-        if !crate::job::settled(world) {
-            return;
-        }
-        command.and_then(|command| command::run(world, command))
-    } else {
-        // By an agent, or in the window while the steps settled.
-        Err(CommandError::new(
-            "Nothing was exported: the object was replaced first.",
-        ))
-    };
+    }
+    let mut panel = world.resource_mut::<ExportPanel>();
+    let stage = panel.stage.take().expect("checked above");
+    let result = advance(world, stage);
     let at = world.resource::<Time<Real>>().elapsed_secs_f64();
     let mut panel = world.resource_mut::<ExportPanel>();
     match result {
-        Ok(outcome) => {
-            panel.saved = saved(outcome, at);
-            panel.stage = None;
-        }
+        Ok(ControlFlow::Continue(stage)) => panel.stage = Some(stage),
+        Ok(ControlFlow::Break(outcome)) => panel.saved = saved(outcome, at),
         Err(error) => {
             panel.error = Some(error);
             panel.stage = Some(Stage::Choosing);
         }
     }
+}
+
+/// Lets files being written be finished before the app closes.
+fn finish_writing(mut panel: ResMut<ExportPanel>) {
+    if let Some(Stage::Writing(task)) = panel.stage.take()
+        && let Err(error) = block_on(task)
+    {
+        error!("{error}");
+    }
+}
+
+/// The stage an export at `stage` goes on with, or what it wrote once it is done.
+fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage>, CommandError> {
+    let stage = match stage {
+        Stage::Settling { path, model } => {
+            let is_open = |object: &OpenObject| object.model() == model;
+            if !world.get_resource::<OpenObject>().is_some_and(is_open) {
+                // By an agent, or in the window while the steps settled.
+                return Err(CommandError::new(
+                    "Nothing was exported: the object was replaced first.",
+                ));
+            }
+            let request = world.resource::<ExportPanel>().request(&path)?;
+            if crate::job::settled(world) {
+                Stage::Reading(start_export(world, request)?)
+            } else {
+                Stage::Settling { path, model }
+            }
+        }
+        Stage::Reading(exporting) => {
+            if exporting.is_ready(world.resource::<RenderDevice>())? {
+                let written = async move { exporting.write() };
+                Stage::Writing(AsyncComputeTaskPool::get().spawn(written))
+            } else {
+                Stage::Reading(exporting)
+            }
+        }
+        Stage::Writing(mut task) => match block_on(poll_once(&mut task)) {
+            Some(written) => return written.map(ControlFlow::Break),
+            None => Stage::Writing(task),
+        },
+        stage => stage,
+    };
+    Ok(ControlFlow::Continue(stage))
 }
 
 /// What `outcome` says was written, `at` this time.
@@ -330,10 +376,10 @@ fn draw_panel(
     let panel = &mut *panel;
     let doing = match &panel.stage {
         Some(Stage::Picking { .. }) => Some("Choose where to save…"),
-        Some(Stage::Writing { .. }) if !statuses.iter().all(PipelineStatus::is_settled) => {
+        Some(Stage::Settling { .. }) if !statuses.iter().all(PipelineStatus::is_settled) => {
             Some("Waiting for the steps…")
         }
-        Some(Stage::Writing { .. }) => Some("Saving…"),
+        Some(Stage::Settling { .. } | Stage::Reading(_) | Stage::Writing(_)) => Some("Saving…"),
         _ => None,
     };
     let ready = doing.is_none() && object.is_some();
@@ -527,13 +573,13 @@ mod tests {
             ("cow.OBJ", "cow"),
             ("cow.v2", "cow.v2"),
         ] {
-            let command = mesh_command(&dir.join(picked), MeshFormat::Stl);
-            let expected = Command::ExportMesh {
+            let request = mesh_request(&dir.join(picked), MeshFormat::Stl);
+            let expected = ExportRequest {
                 dir: Some(dir.clone()),
                 name: Some(name.into()),
-                format: Some(MeshFormat::Stl),
+                kind: ExportKind::Mesh(Some(MeshFormat::Stl)),
             };
-            assert_eq!(command, Ok(expected), "{picked}");
+            assert_eq!(request, Ok(expected), "{picked}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -543,9 +589,9 @@ mod tests {
     fn a_file_the_dialog_did_not_name_is_not_replaced() {
         let dir = folder("export-replaces");
         std::fs::write(dir.join("cow.stl"), "").unwrap();
-        assert!(mesh_command(&dir.join("cow.stl"), MeshFormat::Stl).is_ok());
-        assert!(mesh_command(&dir.join("cow"), MeshFormat::Stl).is_err());
-        assert!(mesh_command(&dir.join("cow"), MeshFormat::Obj).is_ok());
+        assert!(mesh_request(&dir.join("cow.stl"), MeshFormat::Stl).is_ok());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Stl).is_err());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Obj).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

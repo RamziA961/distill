@@ -6,36 +6,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use bevy::{
-    prelude::*,
-    render::renderer::{RenderDevice, RenderQueue},
-};
-use distill_bevy::SdfData;
+use bevy::prelude::*;
 use distill_core::{Field, TriangleMesh, surface_nets};
 use distill_protocol::MeshFormat;
 use strum::IntoEnumIterator;
 
-use super::{export_names, output_dir, read_back};
-use crate::{
-    command::{CommandError, Outcome},
-    object::OpenObject,
-};
+use super::ReadBack;
+use crate::command::{CommandError, Outcome};
 
-/// Meshes every computed SDF and writes it as `format`, or as each there is, into `dir` or a
-/// new folder in `temp/`, in the source mesh's local space, named `name` or after the object.
-pub fn export_mesh(
-    In((dir, name, format)): In<(Option<PathBuf>, Option<String>, Option<MeshFormat>)>,
-    object: Option<Res<OpenObject>>,
-    sdfs: Query<(Entity, &SdfData)>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+/// Meshes each of `fields` and writes it into `dir` under its name as `format`, or as each
+/// there is, in the source mesh's local space.
+pub(super) fn write_meshes(
+    dir: PathBuf,
+    format: Option<MeshFormat>,
+    fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
-    let read = read_back(&sdfs, &device, &queue)?;
-    let names = export_names(name, object.as_deref(), read.len())?;
-    let dir = output_dir(dir, "export")?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
-    for ((entity, read), name) in read.into_iter().zip(names) {
+    for ((entity, read), name) in fields {
         let mesh = surface_nets(&Field::sparse(&read));
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));

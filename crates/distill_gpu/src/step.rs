@@ -2,7 +2,7 @@
 //! taking a rough look at what it makes. See `step.wesl` and `script_entry.wesl`.
 
 use crate::{
-    Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
+    Band, Banded, Building, Script, ScriptValues, SparseSdf,
     shaders::{self, ShaderError},
     sparse,
     step_work::{Bricks, Dispatch, Over, StepWork},
@@ -32,13 +32,14 @@ impl ScriptStep {
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Result<Self, ScriptError> {
+    ) -> Building<Self> {
         let entry_points = ["distill_script_corners", "distill_script_bricks"];
-        let [corners, bricks] = build(device, runner, script, &values, entry_points)?;
-        Ok(Self {
-            corners,
-            bricks,
-            values,
+        build(device, runner, script, values, entry_points).map(|([corners, bricks], values)| {
+            Self {
+                corners,
+                bricks,
+                values,
+            }
         })
     }
 
@@ -69,9 +70,9 @@ impl LookStep {
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Result<Self, ScriptError> {
-        let [look] = build(device, runner, script, &values, ["distill_script_look"])?;
-        Ok(Self { look, values })
+    ) -> Building<Self> {
+        build(device, runner, script, values, ["distill_script_look"])
+            .map(|([look], values)| Self { look, values })
     }
 
     /// This look with other `values` of its script, as [`ScriptStep::with_values`].
@@ -85,14 +86,15 @@ impl LookStep {
 }
 
 /// The pipelines running `script` from each of its `entry_points`, which
-/// `script_entry.wesl` adds to every script, with those of `values` that must be built in.
+/// `script_entry.wesl` adds to every script, with those of `values` that must be built in;
+/// and `values`, for what is made of both.
 fn build<const N: usize>(
     device: &wgpu::Device,
     runner: &StepRunner,
     script: &Script,
-    values: &ScriptValues,
+    values: ScriptValues,
     entry_points: [&str; N],
-) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
+) -> Building<([wgpu::ComputePipeline; N], ScriptValues)> {
     // Checking the script and its values should leave nothing for wgpu to refuse, but if it
     // does, report it here rather than leave a broken pipeline to fail when it runs.
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -100,10 +102,8 @@ fn build<const N: usize>(
     let constants = values.constants();
     let pipelines = entry_points
         .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));
-    if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-        return Err(ScriptError::Pipeline(error.to_string()));
-    }
-    Ok(pipelines)
+    drop(constants);
+    Building::new((pipelines, values), scope)
 }
 
 /// Runs script steps from one sparse field into another: see `script.wesl` and

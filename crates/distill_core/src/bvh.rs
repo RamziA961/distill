@@ -4,7 +4,10 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
-use crate::geometry::{Aabb, Triangle};
+use crate::{
+    geometry::{Aabb, Triangle},
+    parallel,
+};
 
 /// [`GpuBvhNode::right`] value that marks a leaf.
 pub const LEAF: u32 = u32::MAX;
@@ -196,20 +199,17 @@ impl Bvh {
 
         // Finding the boundary takes a pass over every edge, as long as about half the
         // build: done alongside it.
-        let unmatched = std::thread::scope(|scope| {
-            let unmatched = scope.spawn(|| unmatched_edges(triangles));
-            let mut builder = Builder {
-                triangles,
-                centroids: &centroids,
-                leaf_size,
-                nodes: &mut nodes,
-                dipoles: &mut dipoles,
-            };
-            builder.node(&mut order, 0);
-            unmatched
-                .join()
-                .expect("finding the boundary does not panic")
-        });
+        let mut builder = Builder {
+            triangles,
+            centroids: &centroids,
+            leaf_size,
+            nodes: &mut nodes,
+            dipoles: &mut dipoles,
+        };
+        let (_, unmatched) = parallel::both(
+            || builder.node(&mut order, 0),
+            || unmatched_edges(triangles),
+        );
 
         let boundary = boundary(triangles, &order, unmatched);
         let triangles = order.iter().map(|&i| triangles[i as usize]).collect();
