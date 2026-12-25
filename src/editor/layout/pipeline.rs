@@ -2,11 +2,11 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use distill_bevy::{PipelineStatus, PipelineStep, StepError};
+use distill_bevy::{PipelineStatus, PipelineStep, StepKind};
 use distill_protocol::Operation;
 use strum::IntoEnumIterator;
 
-use super::{Actions, Model};
+use super::{Actions, Model, values::values};
 use crate::{
     command::Command,
     editor::{Editor, icon::Icon, step_name, step_title},
@@ -16,7 +16,7 @@ use crate::{
 /// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and a button
 /// to add a step.
 pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: &mut Actions) {
-    let Some((target, status)) = model.targets.iter().next() else {
+    let Some((target, status, ..)) = model.targets.iter().next() else {
         return;
     };
     let Some(pipeline) = model.pipeline() else {
@@ -66,8 +66,8 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
     pipeline_error(ui, status);
 }
 
-/// The selected step: its name, buttons to move and remove it, and what it does if it is
-/// built in.
+/// The selected step: its name, buttons to move and remove it, what is wrong with it, and
+/// its values, or what it does if it is built in.
 pub(super) fn selected_step(
     ui: &mut egui::Ui,
     editor: &Editor,
@@ -92,16 +92,21 @@ pub(super) fn selected_step(
             }
         });
     });
-    if let Some(operation) = step.operation() {
-        built_in(ui, operation, model.step_error(index));
+    if let Some(error) = model.step_error(index) {
+        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+    }
+    match &step.kind {
+        StepKind::Script(script) => {
+            let edited = values(ui, index, script, model.parameters(script));
+            actions.commands.extend(edited.command);
+            actions.dragging |= edited.dragging;
+        }
+        StepKind::BuiltIn(operation) => built_in(ui, *operation),
     }
 }
 
-/// What a step doing `operation` does and when to use it, and what is wrong with it.
-fn built_in(ui: &mut egui::Ui, operation: distill_bevy::Operation, error: Option<&StepError>) {
-    if let Some(error) = error {
-        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
-    }
+/// What a step doing `operation` does and when to use it.
+fn built_in(ui: &mut egui::Ui, operation: distill_bevy::Operation) {
     let about = operation::about(operation);
     for text in [about.does, about.when] {
         ui.add_space(ui.spacing().item_spacing.y);

@@ -41,7 +41,7 @@ pub use script::{
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use source::{FieldSource, WorkBox};
 pub use voxelization::{
-    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution,
+    BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };
 

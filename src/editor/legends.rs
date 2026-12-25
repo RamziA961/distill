@@ -11,6 +11,7 @@ use distill_bevy::{
 use super::{
     measure::{ModelTotals, decimals, number},
     toolbar::{MARGIN, Shown},
+    warnings::{self, Warning},
 };
 
 /// How long the spinner takes to fade in and out, in seconds: long enough that a change done
@@ -21,12 +22,19 @@ const SPINNER_FADE: f32 = 0.3;
 const SPINNER_SIZE: f32 = 22.0;
 
 /// Draws the key at the bottom left of `view`, the part of the window the 3D view covers: the
-/// colours of the view mode, if it has a scale of them, over the model's size and volume.
-pub(super) fn draw_legends(ctx: &egui::Context, view: egui::Rect, shown: &Shown) {
+/// `warnings` of the model, and the colours of the view mode, if it has a scale of them, over
+/// the model's size and volume.
+pub(super) fn draw_legends(
+    ctx: &egui::Context,
+    view: egui::Rect,
+    shown: &Shown,
+    warnings: &[Warning],
+) {
     egui::Area::new(egui::Id::new("legends"))
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(view.left_bottom() + egui::vec2(2.0 * MARGIN, -MARGIN))
         .show(ctx, |ui| {
+            warnings::list(ui, warnings);
             match *shown.preview {
                 PreviewView::Shaded => {}
                 PreviewView::StepCount => step_count_legend(ui),

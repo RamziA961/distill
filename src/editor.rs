@@ -23,6 +23,7 @@ mod legends;
 mod measure;
 mod section_gizmo;
 mod toolbar;
+mod warnings;
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
 /// every half-typed word.
