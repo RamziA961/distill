@@ -106,6 +106,15 @@ impl GridRoom {
         self.probe.is_none() && !self.looking
     }
 
+    /// It as settled, with no look or check on its way, to come back to with its steps.
+    pub(crate) fn settled(&self) -> Self {
+        Self {
+            probe: None,
+            looking: false,
+            ..*self
+        }
+    }
+
     /// Whether a rough look at what the steps compute is on its way.
     pub(crate) fn is_looking(&self) -> bool {
         self.looking

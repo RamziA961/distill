@@ -117,3 +117,4 @@ none.
 | 2026-12-25 | The 3D view has a floor and a background (`src/scene.rs`), each a material of the app's own, as Bevy's grid would bring its developer tools into every build. |
 | 2026-12-25 | A view cube in the 3D view's corner (`src/editor/view_cube.rs`) turns the camera. It and the view keys send a `Turn` (`src/camera/turn.rs`), which swings the camera round rather than jumping. |
 | 2026-12-25 | The window shows the source mesh in place of the result (`src/source_view.rs`), in every build, where it was drawn beside it in developer builds. Bevy's FPS overlay is gone, and its UI crates with it: the top bar gives the frame rate. |
+| 2026-12-25 | An entity remembers the room, resolution and bricks its last sets of steps settled on (`pipeline/settled.rs`), so switching a heavy step off and on, or putting a value back, voxelizes the mesh once rather than by trial. |

@@ -36,6 +36,7 @@ use super::{
         Asked, StepOutputs, forget_old_grid, read_steepness, release_fields, update_preview,
     },
     reads::StepReads,
+    settled::{SettledSteps, keep_settled},
     status::{PipelineStatus, StepError, explain, settle},
     wanted::{PipelineAssets, Wanted},
 };
@@ -55,6 +56,8 @@ impl Plugin for RunPlugin {
                 .after(ScriptSystems)
                 // So the mesh's band follows how far a rough look finds its steps read.
                 .after(super::room::read_rough_looks)
+                // Known steps read as far as they did when they settled.
+                .after(super::room::size_rooms)
                 // So a mesh is voxelized as deep as its first step reads.
                 .before(VoxelizationSystems),
         );
@@ -67,6 +70,7 @@ impl Plugin for RunPlugin {
                 receive_runs,
                 read_steepness,
                 read_counts,
+                keep_settled,
                 update_preview,
                 release_fields,
             )
@@ -107,6 +111,7 @@ type RunState<'a> = (
     &'a mut StepOutputs,
     Option<&'a PendingRun>,
     Option<&'a GridRoom>,
+    Option<&'a SettledSteps>,
     Option<(&'a SdfPipeline, &'a mut StepPrograms, &'a mut StepReads)>,
 );
 
@@ -119,7 +124,9 @@ fn queue_runs(
     unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
-    for (entity, voxelized, mut status, mut outputs, pending, room, pipeline) in query.iter_mut() {
+    for (entity, voxelized, mut status, mut outputs, pending, room, settled, pipeline) in
+        query.iter_mut()
+    {
         if !voxelized.is_voxelized() {
             settle(&mut status, false);
             continue;
@@ -184,6 +191,9 @@ fn queue_runs(
             ?reads,
             "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
         );
+        // Known steps start with room for the bricks they took.
+        let known = settled.and_then(|settled| settled.get(wanted.fingerprint()));
+        outputs.capacity = outputs.capacity.max(known.map(|known| known.capacity));
         let check_faces = room.is_some();
         commands.entity(entity).insert(PendingRun::new(
             &wanted,

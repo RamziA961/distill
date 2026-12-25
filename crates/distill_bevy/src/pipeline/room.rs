@@ -1,6 +1,7 @@
 //! Keeps each pipeline's [`GridRoom`] in step with where a rough look finds its steps'
 //! result reaches and how far it did once run, and voxelizes the mesh again when the room
-//! changes. The look also measures how far each step reads, for [`StepReads`].
+//! changes. The look also measures how far each step reads, for [`StepReads`]. Steps that
+//! have settled before need no look: they go back to what they settled on.
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use super::{
     SdfPipeline,
     reads::StepReads,
     rough::{Found, Look, Looked, RoughLook},
+    settled::{SettledSteps, forget_settled},
     status::{PipelineStatus, settle},
     wanted::PipelineAssets,
 };
@@ -28,7 +30,12 @@ impl Plugin for RoomPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (read_rough_looks, read_face_checks, size_rooms)
+            (
+                forget_settled,
+                read_rough_looks,
+                read_face_checks,
+                size_rooms,
+            )
                 .chain()
                 .after(ScriptSystems)
                 // So a mesh is voxelized on the grid its room asks for.
@@ -177,35 +184,56 @@ type Sizing<'a> = (
     &'a SdfPipeline,
     &'a mut StepPrograms,
     &'a mut GridRoom,
+    &'a mut StepReads,
+    &'a SettledSteps,
     &'a FieldSource,
     Option<&'a VoxelizedSdf>,
     Option<&'a mut PipelineStatus>,
     Option<&'a Coarsened>,
 );
 
-/// Fits each room to the mesh, asks for a rough look at the steps' result whenever they
-/// change, and voxelizes the mesh again once the room changes.
-fn size_rooms(
+/// Fits each room to the mesh and voxelizes the mesh again once the room changes. Whenever
+/// the steps change, goes back to what they settled on, if they have before, or else asks
+/// for a rough look at their result.
+pub(super) fn size_rooms(
     mut commands: Commands,
     device: Option<Res<RenderDevice>>,
     assets: PipelineAssets,
     resolution: Res<VoxelResolution>,
     mut query: Query<Sizing>,
 ) {
-    for (entity, pipeline, mut programs, mut room, source, voxelized, status, coarsened) in
-        query.iter_mut()
+    for (
+        entity,
+        pipeline,
+        mut programs,
+        mut room,
+        mut reads,
+        settled,
+        source,
+        voxelized,
+        status,
+        coarsened,
+    ) in query.iter_mut()
     {
         // Until every script has loaded, the room it needs is not known.
         let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
             continue;
         };
         let steps = wanted.fingerprint();
-        if room.set_steps(steps) {
+        let resolution_now = Coarsened::resolution(coarsened, *resolution);
+        let mut resolution_wanted = resolution_now;
+        let steps_changed = room.set_steps(steps);
+        if steps_changed && let Some(known) = settled.get(steps) {
+            debug!("Entity {entity:?}'s steps settled before; going back to what they did on.");
+            let mut entity = commands.entity(entity);
+            entity.remove::<RoughLook>();
+            known.recall(&mut entity, &mut room, &mut reads);
+            resolution_wanted = Coarsened::resolution(known.coarsened.as_ref(), *resolution);
+        } else if steps_changed {
             let programs: Arc<[Arc<StepProgram>]> = wanted.programs().cloned().collect();
             let mesh = source.bounds();
             let grid = rough_grid(&mesh, |grid| fits_gpu(device.as_deref(), grid));
-            let nudge =
-                expected_interpolation_error(&mesh, Coarsened::resolution(coarsened, *resolution));
+            let nudge = expected_interpolation_error(&mesh, resolution_now);
             match grid.zip(nudge).filter(|_| !programs.is_empty()) {
                 Some((grid, nudge)) => {
                     debug!(
@@ -233,12 +261,11 @@ fn size_rooms(
                 }
             }
         }
-        let free = free_reach(
-            &source.bounds(),
-            Coarsened::resolution(coarsened, *resolution),
-        );
+        let free = free_reach(&source.bounds(), resolution_wanted);
         room.fit(longest(source), free);
-        let refit = voxelized.filter(|voxelized| Some(voxelized.room) != room.applied());
+        let refit = voxelized.filter(|voxelized| {
+            Some(voxelized.room) != room.applied() || resolution_wanted != resolution_now
+        });
         if let Some(mut status) = status
             && (refit.is_some() || !room.is_settled())
         {
@@ -247,7 +274,9 @@ fn size_rooms(
         if let Some(voxelized) = refit {
             info!(
                 room = ?room.applied(),
-                "The room around entity {entity:?}'s mesh changed; voxelizing it again."
+                resolution = resolution_wanted,
+                "The room around entity {entity:?}'s mesh, or its resolution, changed; \
+                 voxelizing it again."
             );
             voxelized.voxelize_again(&mut commands.entity(entity));
         }

@@ -10,7 +10,7 @@ use distill_gpu::{Band, Reads};
 
 /// How far each of an entity's steps that run reads its input past its output's band, in
 /// model units, in the order they run.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Clone, Debug, Default)]
 pub(crate) struct StepReads {
     /// What the steps compute, as [`super::wanted::Wanted::fingerprint`] gives it.
     steps: Option<u64>,

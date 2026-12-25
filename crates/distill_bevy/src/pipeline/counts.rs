@@ -204,7 +204,7 @@ fn fit(current: u32, finest: u32, bricks: u32, most: u32, deep: f32) -> Fit {
 /// restored again for the same steps, should the mesh, sampled finer, not fit after all.
 /// It goes once other steps have run, which may have it coarsened anew.
 #[derive(Component)]
-pub(super) struct Restored(Vec<StepKey>);
+pub(super) struct Restored(pub(super) Vec<StepKey>);
 
 /// What `read_counts` reads and writes of each entity.
 type Counted<'a> = (

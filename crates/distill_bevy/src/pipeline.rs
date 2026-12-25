@@ -14,6 +14,7 @@ mod reads;
 mod room;
 mod rough;
 mod run;
+mod settled;
 mod status;
 mod wanted;
 
@@ -43,7 +44,12 @@ impl Plugin for PipelinePlugin {
 /// comes close to. Each field holds exact values as far from its surface as the step after
 /// it is measured to read.
 #[derive(Component, Clone, Debug)]
-#[require(crate::GridRoom, reads::StepReads, crate::steps::StepPrograms)]
+#[require(
+    crate::GridRoom,
+    reads::StepReads,
+    settled::SettledSteps,
+    crate::steps::StepPrograms
+)]
 pub struct SdfPipeline {
     pub pipeline: Handle<Pipeline>,
     /// The step whose output the preview draws, counted from 0; the last step's if `None`

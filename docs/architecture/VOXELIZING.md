@@ -89,6 +89,12 @@ and its entity keeps a `Coarsened` saying so, which the status reports. Once the
 finer, it is voxelized finer again, once for the same steps, so a mesh that does not fit
 after all is not voxelized back and forth.
 
+Finding the resolution and the room takes several tries, each voxelizing the mesh and
+running the steps. So an entity remembers what its last sets of steps settled on, and steps
+that come back, as when one is switched off and on, go straight there. Each run is checked
+as always, so an outcome that no longer holds is put right. All are forgotten when the
+source, the resolution or the budget changes.
+
 While a mesh is voxelized again, its entity keeps only the field its preview draws and, if
 its bricks can be copied, the mesh's own.
 
@@ -118,5 +124,6 @@ never asks for more.
 | Sparse fields | `crates/distill_gpu/src/sparse.rs` on the GPU, `crates/distill_core/src/sparse.rs` on the CPU |
 | Values on the GPU | `crates/distill_gpu/src/format.rs` |
 | Room | `crates/distill_bevy/src/voxelization/room.rs`, kept in step with the pipeline by `crates/distill_bevy/src/pipeline/room.rs` |
+| What steps settled on | `crates/distill_bevy/src/pipeline/settled.rs` |
 | Rough looks | `crates/distill_bevy/src/pipeline/rough.rs`, over the grids in `crates/distill_bevy/src/voxelization/looks.rs` |
 | Brick budget | `crates/distill_bevy/src/voxelization/budget.rs` |

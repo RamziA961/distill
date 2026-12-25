@@ -3,7 +3,8 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, PipelineStatus, PipelineStep, ScriptSource,
+    SdfData, SdfPipeline, Sides, VoxelizedSdf,
 };
 use distill_core::SdfGrid;
 
@@ -120,9 +121,10 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
         regrown += u32::from(now != grid);
         deepened += u32::from(now_band != band);
         if grids.len() == 1 {
-            // Its first field holds nearly every brick of the smaller of the two.
+            // Its first field holds most bricks of the smaller of the two: all but some chosen
+            // on one grid and not the other, about one in nine here.
             assert!(
-                bricks.held * 10 >= held.min(bricks.count()) * 9,
+                bricks.held * 20 >= held.min(bricks.count()) * 17,
                 "at {amount}: {bricks:?}, of {held} held"
             );
         }
@@ -551,4 +553,50 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
     let grids = settle_counting_grids(&mut app, sphere, "the slabs to settle");
     let sizes: Vec<_> = grids.iter().map(|grid| grid.resolution).collect();
     assert_eq!(sizes.len(), 1, "{sizes:?}");
+}
+
+/// Steps that come back go straight to what they settled on: a step that needs a coarser
+/// mesh has it voxelized once, there, when switched on again, and gives the same result. It
+/// finds its resolution afresh once the budget it settled under has changed.
+#[test]
+fn steps_that_come_back_go_straight_to_what_they_settled_on() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    // Slabs through every cell of a box larger than the sphere, so both its room and its
+    // resolution change.
+    let script = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let q = abs(p) - vec3<f32>(1.5);
+             let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+             return max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+        settle_counting_grids(app, piped, "the step to be switched")
+    };
+    let coarsened = |app: &App| app.world().get::<Coarsened>(piped).copied();
+
+    let known = coarsened(&app).expect("the slabs take more than the budget");
+    let grid = app.world().get::<SdfData>(piped).unwrap().grid;
+    let result = read_back(app.world(), piped);
+    for _ in 0..2 {
+        switch(&mut app, false);
+        assert_eq!(coarsened(&app), None);
+        let plain = app.world().get::<SdfData>(piped).unwrap().grid;
+
+        let mut grids = switch(&mut app, true);
+        grids.retain(|&voxelized| voxelized != plain);
+        assert_eq!(grids, [grid]);
+        assert_eq!(coarsened(&app), Some(known));
+        assert!(read_back(app.world(), piped) == result);
+    }
+
+    switch(&mut app, false);
+    app.insert_resource(BrickBudget::default());
+    switch(&mut app, true);
+    assert_eq!(coarsened(&app), None);
 }
