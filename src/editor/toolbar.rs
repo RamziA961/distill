@@ -11,7 +11,11 @@ use super::{
     legends::section_swatches,
     measure::{Measure, ModelTotals, Tool},
 };
-use crate::{keymap::Action, lighting::CameraLight};
+use crate::{
+    keymap::Action,
+    lighting::CameraLight,
+    scene::{FloorSpacing, ShowFloor},
+};
 
 /// Space between the toolbar or the key and the edge of the 3D view, in logical pixels.
 pub(super) const MARGIN: f32 = 8.0;
@@ -50,6 +54,8 @@ pub(super) struct Shown<'w> {
     pub(super) section: ResMut<'w, SectionView>,
     pub(super) measure: ResMut<'w, Measure>,
     pub(super) camera_light: ResMut<'w, CameraLight>,
+    pub(super) floor: ResMut<'w, ShowFloor>,
+    pub(super) floor_spacing: Res<'w, FloorSpacing>,
     pub(super) totals: Res<'w, ModelTotals>,
 }
 
@@ -67,6 +73,7 @@ pub(super) fn draw_toolbar(
     let mut cut = *shown.section;
     let mut tool = *shown.measure;
     let mut camera_light = *shown.camera_light;
+    let mut floor = *shown.floor;
     egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
@@ -99,6 +106,7 @@ pub(super) fn draw_toolbar(
                     ui.separator();
                     camera_menu(ui, requests);
                     camera_light_toggle(ui, &mut camera_light.0, chosen);
+                    floor_toggle(ui, &mut floor.0, shown.floor_spacing.0);
                     if ui
                         .button(Icon::Help.large())
                         .on_hover_text(Action::Help.hint())
@@ -118,6 +126,7 @@ pub(super) fn draw_toolbar(
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
     shown.camera_light.set_if_neq(camera_light);
+    shown.floor.set_if_neq(floor);
     if threshold != shown.thin.threshold {
         shown.thin.threshold = threshold;
     }
@@ -130,6 +139,23 @@ fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, view: PreviewView) {
         .inner
         .on_hover_text("Light from the camera")
         .on_disabled_hover_text("Light from the camera: this view is not lit");
+}
+
+/// Shows the floor or not, saying how far apart its lines are.
+fn floor_toggle(ui: &mut egui::Ui, on: &mut bool, spacing: f32) {
+    let mut hint = "Floor".to_string();
+    if *on && spacing > 0.0 {
+        let (faint, strong) = (power_of_ten(spacing), power_of_ten(spacing * 10.0));
+        hint +=
+            &format!(": faint lines are {faint} apart and strong ones {strong}, in model units");
+    }
+    ui.toggle_value(on, Icon::Floor.large()).on_hover_text(hint);
+}
+
+/// `value`, a power of ten but for rounding, without the digits rounding adds.
+fn power_of_ten(value: f32) -> String {
+    let decimals = (-value.log10().round()).max(0.0) as usize;
+    format!("{value:.decimals$}")
 }
 
 /// The thickness under which the thin-wall view marks a wall, in model units: dragged by a
@@ -199,4 +225,15 @@ fn camera_menu(ui: &mut egui::Ui, requests: &mut MessageWriter<Action>) {
     })
     .response
     .on_hover_text("Camera");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powers_of_ten_are_written_plainly() {
+        let written = [0.000_999_9, 0.1, 1.0, 1000.0].map(power_of_ten);
+        assert_eq!(written, ["0.001", "0.1", "1", "1000"]);
+    }
 }

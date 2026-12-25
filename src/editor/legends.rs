@@ -118,8 +118,8 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
         let hint = "The size of the solid the section cuts, in model units";
         line(format!("section {}", across(&section.to_array())), hint);
     }
-    let size = match found.size {
-        Some(size) => across(&size.to_array()),
+    let size = match found.bounds {
+        Some(bounds) => across(&bounds.extent().to_array()),
         None => "no solid".to_string(),
     };
     line(

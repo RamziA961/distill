@@ -15,6 +15,8 @@ use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 
 pub use field::ModelTotals;
+#[cfg(test)]
+pub use field::Totals;
 use view::{Frame, Labels, Surface, View};
 
 /// How far the cursor may move between pressing and letting go for a click, rather than a

@@ -11,7 +11,7 @@ use bevy::{
 use distill_bevy::{
     FieldAt, PendingSparseRead, PipelineStatus, ReadbackError, SdfData, SdfPipeline, SectionView,
 };
-use distill_core::{Field, SparseField};
+use distill_core::{Aabb, Field, SparseField};
 
 use super::Measure;
 
@@ -52,17 +52,15 @@ type ReadField = (Arc<SparseField>, Totals);
 /// The size and volume of the model as the preview draws it, which the key shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Totals {
-    /// The size of the box around the solid, `None` when there is no solid.
-    pub size: Option<Vec3>,
+    /// The box around the solid, `None` when there is no solid.
+    pub bounds: Option<Aabb>,
     pub volume: f32,
 }
 
 impl Totals {
     fn of(field: Option<Field>) -> Self {
         Self {
-            size: field
-                .and_then(|field| field.extent(&field.grid.bounds()))
-                .map(|bounds| bounds.extent()),
+            bounds: field.and_then(|field| field.extent(&field.grid.bounds())),
             volume: field.map_or(0.0, |field| field.volume()),
         }
     }

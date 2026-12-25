@@ -117,6 +117,10 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
 - **Camera**: front, side and top views, and framing the model.
 - **Light from the camera**: has the lights follow the camera, so whatever you look at is
   well lit. Otherwise they stay where they are, brightest on the model's front.
+- **Floor**: shows or hides the grid under the model's lowest point. Its lines are in model
+  units, spread out by tens as you zoom out; hover the button for how far apart they are.
+  The red line is where Z is 0 and the blue one where X is 0. From below, the floor is not
+  drawn, so you can see what the model stands on.
 
 The corner of the 3D view shows the model's size and volume, the size of the solid the
 section cuts, and the colours of the view mode. Hover any of them for what it means.

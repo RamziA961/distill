@@ -28,6 +28,7 @@ mod output;
 mod pace;
 #[cfg(feature = "remote")]
 mod remote;
+mod scene;
 
 fn main() -> AppExit {
     let launch = Launch::parse();
@@ -66,6 +67,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         DistillPlugins,
         CameraPlugin,
         lighting::LightingPlugin,
+        scene::ScenePlugin,
         command::CommandPlugin,
         output::OutputPlugin,
         editor::EditorPlugin,
