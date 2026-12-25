@@ -34,11 +34,13 @@ fn undoing_while_typing_undoes_the_typing_and_not_the_step() {
 #[test]
 fn saving_straight_after_typing_saves_what_was_typed() {
     let dir = folder("typed");
-    let file = dir.join("typed.distill.ron");
+    let file = dir.join("typed.distill");
     let mut app = edited();
     answer_next(Some(file.clone()));
     app.type_in_script(TYPED);
     app.press(egui::Key::S, CTRL);
-    assert!(std::fs::read_to_string(&file).unwrap().contains(TYPED));
+    // Opened again, as the file is packed.
+    let app = TestApp::new(Some(First::File(file)));
+    assert!(app.script().contains(TYPED));
     std::fs::remove_dir_all(dir).unwrap();
 }

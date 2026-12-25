@@ -13,6 +13,8 @@ use std::{
     process::{Command, Output},
 };
 
+use distill_core::object::{ObjectFile, StepFile};
+
 /// A new empty folder for one test.
 fn folder(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -33,6 +35,13 @@ fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Outpu
         )
         .output()
         .unwrap()
+}
+
+/// Writes the object in `file` to `edited`, with its steps as `change` leaves them.
+fn edit_steps(file: &Path, edited: &Path, change: impl FnOnce(&mut [StepFile])) {
+    let mut object = ObjectFile::read(&std::fs::read(file).unwrap()).unwrap();
+    change(&mut object.steps);
+    std::fs::write(edited, object.write().unwrap()).unwrap();
 }
 
 /// A file in the app's `assets/` folder.

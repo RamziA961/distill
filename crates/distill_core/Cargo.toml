@@ -2,7 +2,7 @@
 name = "distill_core"
 version = "0.1.0"
 edition = "2024"
-description = "Engine-independent geometry for distill: triangles, bounding boxes and the voxelizer's BVH"
+description = "distill's model, with no GPU or Bevy: meshes, fields and objects"
 license = "MIT"
 publish = false
 
@@ -11,7 +11,9 @@ base64 = "0.23"
 bytemuck = { workspace = true }
 glam = { workspace = true }
 percent-encoding = "2"
+ron = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }

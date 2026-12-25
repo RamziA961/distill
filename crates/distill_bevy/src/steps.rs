@@ -10,12 +10,11 @@ use bevy::{
     prelude::*,
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
+use distill_core::object::Operation;
 use distill_gpu::{
     Banded, Building, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
     StepRunner, StepWork, TrueDistances,
 };
-
-use crate::Operation;
 
 /// A script's GPU pipelines. Building them takes from milliseconds to seconds, so each is
 /// built once, when first needed, and shared by every [`ScriptProgram`] it can run.

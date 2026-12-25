@@ -1,11 +1,9 @@
-//! The object file: one RON text file holding a model's mesh, or that it has none, its
-//! pipeline's steps and the source of every script they run, so it opens anywhere with
-//! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
-//! line by line and diff well.
+//! Between an object file and the app: importing a mesh to start one from, and what its mesh
+//! and steps are in Bevy. The file itself is [`distill_core::object`]'s.
 
 use std::{
-    collections::BTreeMap,
     path::{Component, Path},
+    sync::Arc,
 };
 
 use bevy::{
@@ -13,46 +11,13 @@ use bevy::{
     mesh::{Mesh, PrimitiveTopology},
     prelude::*,
 };
-use distill_bevy::{
-    Operation, Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox, step_label,
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind, StepScript};
+use distill_core::{
+    ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
+    object::{KindFile, ObjectFileError, ScriptFile, SourceFile, StepFile},
 };
-use distill_core::{ReadMeshError, TriangleMesh};
-use serde::{Deserialize, Serialize};
 
 use crate::files;
-
-/// The extension of object files.
-pub const OBJECT_EXTENSION: &str = "distill.ron";
-
-/// The version of the format an object with a mesh is written in. An object is written in the
-/// oldest version that holds it, so older apps still open every object they can. Files of a
-/// version not known are refused, not guessed at.
-const MESH_FORMAT: u32 = 1;
-/// Of an object without a mesh.
-const BLANK_FORMAT: u32 = 2;
-/// Of an object with a built-in step.
-const BUILT_IN_FORMAT: u32 = 3;
-/// The newest version, which this app reads up to.
-const LATEST_FORMAT: u32 = BUILT_IN_FORMAT;
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct ObjectFile {
-    pub format: u32,
-    pub steps: Vec<StepFile>,
-    /// Last, as a mesh is by far the longest.
-    #[serde(rename = "mesh")]
-    pub source: SourceFile,
-}
-
-/// What the steps start from.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub enum SourceFile {
-    /// A mesh: the text of an OBJ file, kept as it was read so saving writes it back
-    /// unchanged. Meshes of other formats are turned into one as they are imported.
-    Obj(String),
-    /// Nothing, in a work box `size` model units a side.
-    Blank { size: f32 },
-}
 
 /// A [`SourceFile`] loaded.
 #[derive(Debug)]
@@ -61,275 +26,71 @@ pub enum Source {
     Blank(WorkBox),
 }
 
-/// A step of the pipeline.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(try_from = "FlatStep", into = "FlatStep")]
-pub struct StepFile {
-    pub name: Option<String>,
-    pub enabled: bool,
-    pub kind: KindFile,
-}
-
-/// What a step runs: a [`StepKind`] with its script's source.
-#[derive(Clone, Debug, PartialEq)]
-pub enum KindFile {
-    Script(ScriptFile),
-    BuiltIn(Operation),
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ScriptFile {
-    pub values: BTreeMap<String, f64>,
-    pub text: String,
-}
-
-/// A [`StepFile`] as it is written: with a script and its values, or `built_in`.
-#[derive(Serialize, Deserialize)]
-struct FlatStep {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(default = "enabled")]
-    enabled: bool,
-    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
-    built_in: Option<Operation>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    values: BTreeMap<String, f64>,
-    /// Last, so a step's settings come before its long script.
-    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
-    script: Option<String>,
-}
-
-/// Writes an optional field that is there as its value alone, without RON's `Some`.
-mod bare {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub(super) fn serialize<T: Serialize, S: Serializer>(
-        value: &Option<T>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        value
-            .as_ref()
-            .expect("left out when none")
-            .serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<T>, D::Error> {
-        T::deserialize(deserializer).map(Some)
-    }
-}
-
-impl From<StepFile> for FlatStep {
-    fn from(
-        StepFile {
-            name,
-            enabled,
-            kind,
-        }: StepFile,
-    ) -> Self {
-        let (built_in, values, script) = match kind {
-            KindFile::Script(ScriptFile { values, text }) => (None, values, Some(text)),
-            KindFile::BuiltIn(operation) => (Some(operation), BTreeMap::new(), None),
-        };
-        Self {
-            name,
-            enabled,
-            built_in,
-            values,
-            script,
-        }
-    }
-}
-
-impl TryFrom<FlatStep> for StepFile {
-    type Error = &'static str;
-
-    fn try_from(flat: FlatStep) -> Result<Self, Self::Error> {
-        let values = flat.values;
-        let kind = match (flat.script, flat.built_in) {
-            (Some(text), None) => KindFile::Script(ScriptFile { values, text }),
-            (None, Some(operation)) if values.is_empty() => KindFile::BuiltIn(operation),
-            (None, Some(_)) => return Err("a built-in step has no values"),
-            (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`"),
-            (None, None) => return Err("a step has neither `script` nor `built_in`"),
-        };
-        Ok(Self {
-            name: flat.name,
-            enabled: flat.enabled,
-            kind,
-        })
-    }
-}
-
-impl StepFile {
-    /// Its script, if it runs one.
-    pub fn script(&self) -> Option<&ScriptFile> {
-        match &self.kind {
-            KindFile::Script(script) => Some(script),
-            KindFile::BuiltIn(_) => None,
-        }
-    }
-
-    /// What it goes by, as [`PipelineStep::label`] has it.
-    pub fn label(&self) -> Option<&str> {
-        let operation = match &self.kind {
-            KindFile::Script(_) => None,
-            KindFile::BuiltIn(operation) => Some(*operation),
-        };
-        step_label(self.name.as_deref(), operation)
-    }
-
-    /// The step it describes, whose script, if it runs one, `source` gives the asset of.
-    pub fn step(&self, source: impl FnOnce(&ScriptFile) -> Handle<ScriptSource>) -> PipelineStep {
-        PipelineStep {
-            name: self.name.clone(),
-            enabled: self.enabled,
-            kind: match &self.kind {
-                KindFile::Script(script) => StepKind::Script(StepScript {
-                    source: source(script),
-                    values: script.values.clone().into_iter().collect(),
-                }),
-                KindFile::BuiltIn(operation) => StepKind::BuiltIn(*operation),
-            },
-        }
-    }
-}
-
-#[cfg(test)]
-impl StepFile {
-    /// A step running the script `text`.
-    pub fn of_script(name: Option<&str>, text: &str) -> Self {
-        Self {
-            name: name.map(str::to_string),
-            enabled: true,
-            kind: KindFile::Script(ScriptFile {
-                text: text.to_string(),
-                ..default()
-            }),
-        }
-    }
-
-    /// Its script to change, which it must run.
-    pub fn script_mut(&mut self) -> &mut ScriptFile {
-        match &mut self.kind {
-            KindFile::Script(script) => script,
-            KindFile::BuiltIn(_) => panic!("the step is built in"),
-        }
-    }
-}
-
-fn enabled() -> bool {
-    true
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("not an object file: {0}")]
-    Ron(#[from] ron::error::SpannedError),
-    #[error("written in format {0}, but only formats up to {LATEST_FORMAT} can be read")]
-    Format(u32),
+    #[error(transparent)]
+    File(#[from] ObjectFileError),
+    #[error("it is an object from an older version of distill, which can no longer be opened")]
+    Discontinued,
     #[error("the mesh is not text")]
     NotText,
     #[error("the mesh cannot be read: {0}")]
     Mesh(#[from] ReadMeshError),
-    #[error(
-        "the work box's size, {0}, must be from {min} to {max}",
-        min = WorkBox::SIDES.start(),
-        max = WorkBox::SIDES.end()
-    )]
-    BoxSize(f32),
+    #[error(transparent)]
+    WorkBox(#[from] WorkBoxError),
     #[error("a script has not loaded yet")]
     ScriptNotLoaded,
 }
 
-impl ObjectFile {
-    pub fn new(source: SourceFile, steps: Vec<StepFile>) -> Self {
-        let built_in = |step: &StepFile| matches!(step.kind, KindFile::BuiltIn(_));
-        let format = match source {
-            _ if steps.iter().any(built_in) => BUILT_IN_FORMAT,
-            SourceFile::Obj(_) => MESH_FORMAT,
-            SourceFile::Blank { .. } => BLANK_FORMAT,
-        };
-        Self {
-            format,
-            steps,
-            source,
-        }
-    }
+/// The mesh file called `path`, holding `bytes`: an STL or a glTF if named as one, or else
+/// an OBJ. A glTF's other files are read from beside it.
+pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
+    let is = |extension: &str| {
+        let named = path.extension();
+        named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
+    };
+    let mesh = if is("stl") {
+        TriangleMesh::read_stl(&bytes)?
+    } else if is("glb") || is("gltf") {
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let read = |file: &str| read_beside(folder, file);
+        TriangleMesh::read_gltf(&bytes, read)?
+    } else if is("ron") {
+        // Objects were once text with an OBJ in it, which would read as a mesh without
+        // its steps.
+        return Err(ObjectError::Discontinued);
+    } else {
+        let text = str::from_utf8(&bytes).map_err(|_| ObjectError::NotText)?;
+        TriangleMesh::read_obj(text)?
+    };
+    Ok(SourceFile::Mesh(Arc::new(mesh)))
+}
 
-    pub fn read(text: &str) -> Result<Self, ObjectError> {
-        // The format is checked first, so a newer file is refused for its version rather
-        // than for a field this version does not know.
-        #[derive(Deserialize)]
-        struct Format {
-            format: u32,
-        }
-        let Format { format } = ron::from_str(text)?;
-        if !(MESH_FORMAT..=LATEST_FORMAT).contains(&format) {
-            return Err(ObjectError::Format(format));
-        }
-        Ok(ron::from_str(text)?)
-    }
-
-    pub fn write(&self) -> String {
-        let config = ron::ser::PrettyConfig::new().escape_strings(false);
-        // Only plain data, which RON always writes.
-        ron::ser::to_string_pretty(self, config).expect("object files serialize")
+/// What `source` is in the app.
+pub fn load(source: &SourceFile) -> Source {
+    match source {
+        SourceFile::Mesh(mesh) => Source::Mesh(Box::new(shaded(mesh))),
+        SourceFile::Blank(work_box) => Source::Blank(*work_box),
     }
 }
 
-impl SourceFile {
-    /// The mesh file called `path`, holding `bytes`: an STL or a glTF if named as one, or else
-    /// an OBJ. A glTF's other files are read from beside it.
-    pub fn import(path: &Path, bytes: Vec<u8>) -> Result<Self, ObjectError> {
-        let is = |extension: &str| {
-            let named = path.extension();
-            named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
-        };
-        let mesh = if is("stl") {
-            Some(TriangleMesh::read_stl(&bytes)?)
-        } else if is("glb") || is("gltf") {
-            let folder = path.parent().unwrap_or(Path::new(""));
-            let read = |file: &str| read_beside(folder, file);
-            Some(TriangleMesh::read_gltf(&bytes, read)?)
-        } else {
-            None
-        };
-        let obj = match mesh {
-            Some(mesh) => {
-                let mut obj = Vec::new();
-                mesh.write_obj(&mut obj)?;
-                obj
-            }
-            None => bytes,
-        };
-        String::from_utf8(obj)
-            .map(Self::Obj)
-            .map_err(|_| ObjectError::NotText)
-    }
-
-    /// What it is in the app.
-    pub fn load(&self) -> Result<Source, ObjectError> {
-        Ok(match self {
-            Self::Obj(text) => {
-                let mesh = TriangleMesh::read_obj(text)?;
-                Source::Mesh(Box::new(shaded(&mesh)))
-            }
-            Self::Blank { size } => {
-                Source::Blank(WorkBox::new(*size).ok_or(ObjectError::BoxSize(*size))?)
-            }
-        })
-    }
-
-    /// Its work box's size, if it has no mesh.
-    pub fn box_size(&self) -> Option<f32> {
-        match self {
-            Self::Obj(_) => None,
-            Self::Blank { size } => Some(*size),
-        }
+/// The step `file` describes, whose script, if it runs one, `source` gives the asset of.
+pub fn step_of(
+    file: &StepFile,
+    source: impl FnOnce(&ScriptFile) -> Handle<ScriptSource>,
+) -> PipelineStep {
+    PipelineStep {
+        name: file.name.clone(),
+        enabled: file.enabled,
+        kind: match &file.kind {
+            KindFile::Script(script) => StepKind::Script(StepScript {
+                source: source(script),
+                values: script.values.clone().into_iter().collect(),
+            }),
+            KindFile::BuiltIn(operation) => StepKind::BuiltIn(*operation),
+        },
     }
 }
 
@@ -403,13 +164,19 @@ pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pi
     Pipeline {
         steps: steps
             .iter()
-            .map(|step| step.step(|script| sources.add(ScriptSource::new(script.text.clone()))))
+            .map(|step| {
+                step_of(step, |script| {
+                    sources.add(ScriptSource::new(script.text.clone()))
+                })
+            })
             .collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use distill_core::object::{ObjectFile, Operation};
+
     use super::*;
 
     const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
@@ -418,84 +185,8 @@ mod tests {
         StepFile::of_script(name, script)
     }
 
-    fn object(steps: Vec<StepFile>) -> ObjectFile {
-        ObjectFile::new(SourceFile::Obj(TRIANGLE.to_string()), steps)
-    }
-
-    #[test]
-    fn an_object_reads_back_as_written() {
-        let mut values = step(
-            Some("grow"),
-            "fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d - amount;\n}\n",
-        );
-        values.script_mut().values.insert("amount".into(), 0.25);
-        let mut off = step(
-            None,
-            "// \"quoted\", a \\ and a \"# in a comment\nfn sdf() {}\n",
-        );
-        off.enabled = false;
-        let written = object(vec![values, off, step(None, "")]);
-        assert_eq!(ObjectFile::read(&written.write()).unwrap(), written);
-    }
-
-    #[test]
-    fn scripts_and_the_mesh_are_written_line_by_line() {
-        let text = object(vec![step(None, "line one\nline two\n")]).write();
-        assert!(text.contains("\nline two\n"), "{text}");
-        assert!(text.contains("\nv 1 0 0\n"), "{text}");
-    }
-
-    /// An STL is kept as the text of an OBJ, so it is saved as any mesh is, whatever the case
-    /// of its extension.
-    #[test]
-    fn an_stl_is_imported_as_an_obj() {
-        let mut stl = Vec::new();
-        let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
-        mesh.write_stl(&mut stl).unwrap();
-        for name in ["part.stl", "PART.STL"] {
-            let source = SourceFile::import(Path::new(name), stl.clone()).unwrap();
-            assert_eq!(source, SourceFile::Obj(TRIANGLE.into()), "{name}");
-        }
-        let source = SourceFile::import(Path::new("part.obj"), TRIANGLE.into()).unwrap();
-        assert_eq!(source, SourceFile::Obj(TRIANGLE.into()));
-    }
-
-    #[test]
-    fn defaults_are_left_out() {
-        let text = object(vec![step(None, "s")]).write();
-        assert!(!text.contains("name"), "{text}");
-        assert!(!text.contains("values"), "{text}");
-        let read = ObjectFile::read(&text.replace("enabled: true,", "")).unwrap();
-        assert!(read.steps[0].enabled);
-    }
-
-    #[test]
-    fn another_format_is_refused() {
-        let text = object(Vec::new()).write().replace("format: 1", "format: 4");
-        assert!(matches!(
-            ObjectFile::read(&text),
-            Err(ObjectError::Format(4))
-        ));
-    }
-
-    #[test]
-    fn a_newer_format_is_refused_for_its_version_not_its_fields() {
-        let text = "(format: 4, something_new: true)";
-        assert!(matches!(
-            ObjectFile::read(text),
-            Err(ObjectError::Format(4))
-        ));
-    }
-
-    /// Apps from before objects without a mesh refuse one for its version, and still open
-    /// those with a mesh.
-    #[test]
-    fn only_an_object_without_a_mesh_is_in_the_newer_format() {
-        assert!(object(Vec::new()).write().contains("format: 1"));
-        let blank = ObjectFile::new(SourceFile::Blank { size: 3.5 }, vec![step(None, "s")]);
-        let text = blank.write();
-        assert!(text.contains("format: 2"), "{text}");
-        assert_eq!(ObjectFile::read(&text).unwrap(), blank);
+    fn triangle() -> SourceFile {
+        SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(TRIANGLE).unwrap()))
     }
 
     fn true_distances() -> StepFile {
@@ -506,47 +197,31 @@ mod tests {
         }
     }
 
-    /// Apps from before built-in steps refuse an object with one for its version.
     #[test]
-    fn a_built_in_step_is_written_in_the_newest_format() {
-        let written = object(vec![step(None, "s"), true_distances()]);
-        let text = written.write();
-        assert!(text.contains("format: 3"), "{text}");
-        assert!(text.contains("built_in: TrueDistances"), "{text}");
-        assert_eq!(ObjectFile::read(&text).unwrap(), written);
-    }
-
-    #[test]
-    fn a_step_is_a_script_or_built_in_and_not_both() {
-        for step in [
-            "(enabled: true)",
-            "(built_in: TrueDistances, script: \"s\")",
-            "(built_in: TrueDistances, values: {\"amount\": 1.0})",
-        ] {
-            let read = ron::from_str::<StepFile>(step);
-            assert!(read.is_err(), "{step}: {read:?}");
+    fn an_stl_is_imported_whatever_the_case_of_its_extension() {
+        let mut stl = Vec::new();
+        let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
+        mesh.write_stl(&mut stl).unwrap();
+        for name in ["part.stl", "PART.STL"] {
+            let source = import(Path::new(name), stl.clone()).unwrap();
+            assert_eq!(source, triangle(), "{name}");
         }
     }
 
+    /// One would otherwise be imported as the mesh in it, and its steps be lost.
     #[test]
-    fn a_work_box_without_a_size_is_refused() {
+    fn an_object_in_the_text_format_of_before_is_refused() {
+        let old = format!("(format: 1, steps: [], mesh: Obj(\"{TRIANGLE}\"))");
+        let path = Path::new("old.distill.ron");
         assert!(matches!(
-            SourceFile::Blank { size: 0.0 }.load(),
-            Err(ObjectError::BoxSize(_))
-        ));
-    }
-
-    #[test]
-    fn text_that_is_not_an_object_is_refused() {
-        assert!(matches!(
-            ObjectFile::read("v 0 0 0"),
-            Err(ObjectError::Ron(_))
+            import(path, old.into()),
+            Err(ObjectError::Discontinued)
         ));
     }
 
     #[test]
     fn the_mesh_becomes_a_bevy_mesh() {
-        let source = SourceFile::Obj(TRIANGLE.to_string()).load().unwrap();
+        let source = load(&triangle());
         assert!(matches!(source, Source::Mesh(mesh) if mesh.count_vertices() == 3));
     }
 
@@ -585,12 +260,12 @@ mod tests {
             "bufferViews": [{"buffer": 0, "byteLength": 36}],
             "buffers": [{"uri": "part.bin", "byteLength": 36}]
         }"#;
-        let import = || SourceFile::import(&folder.join("part.GLTF"), gltf.into());
-        let imported = import();
+        let import_part = || import(&folder.join("part.GLTF"), gltf.into());
+        let imported = import_part();
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(imported.unwrap(), SourceFile::Obj(TRIANGLE.into()));
+        assert_eq!(imported.unwrap(), triangle());
         assert!(matches!(
-            import(),
+            import_part(),
             Err(ObjectError::Mesh(ReadMeshError::File { .. }))
         ));
     }
@@ -598,7 +273,7 @@ mod tests {
     #[test]
     fn a_mesh_that_is_not_text_is_refused() {
         assert!(matches!(
-            SourceFile::import(Path::new("part.obj"), vec![0xff, 0xfe]),
+            import(Path::new("part.obj"), vec![0xff, 0xfe]),
             Err(ObjectError::NotText)
         ));
     }
@@ -607,7 +282,10 @@ mod tests {
     fn a_pipeline_round_trips_through_its_steps() {
         let mut sources = Assets::<ScriptSource>::default();
         let mut grow = step(Some("grow"), "a");
-        grow.script_mut().values.insert("amount".into(), 0.5);
+        grow.script_mut()
+            .unwrap()
+            .values
+            .insert("amount".into(), 0.5);
         grow.enabled = false;
         let steps = vec![grow, true_distances(), step(None, "b")];
         let pipeline = pipeline_of(&steps, &mut sources);
@@ -623,10 +301,10 @@ mod tests {
             let mut opened = 0;
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
-                let text = std::fs::read_to_string(&path).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
                 let object =
-                    ObjectFile::read(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                object.source.load().unwrap();
+                    ObjectFile::read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                load(&object.source);
                 for script in object.steps.iter().filter_map(StepFile::script) {
                     distill_gpu::Script::compile(&script.text)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));

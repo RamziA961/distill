@@ -41,8 +41,7 @@ each item documented with `///`, so `///` marks what a script may use.
 A `Pipeline` is an asset: steps in order, each reading what the step before wrote. A step's
 `StepKind` says what it runs: a script with its own values, or an `Operation` built in, for
 work no script can do as each point of a script runs on its own. The open object's steps
-hold their scripts in memory. Pipelines can also be `.pipeline.ron` files, with examples in
-`assets/pipelines`.
+hold their scripts in memory, and are saved in its file.
 
 A step switched off passes its input through. One the GPU refuses does too, and its error is
 on the entity's `PipelineStatus`.

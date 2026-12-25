@@ -5,10 +5,10 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::{
-    FieldSource, GridRoom, MeshBand, Operation, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
-    VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
+    FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
+    VoxelizeTargetMarker, VoxelizedSdf,
 };
-use distill_core::SparseField;
+use distill_core::{SparseField, WorkBox, object::Operation};
 use distill_gpu::ReadbackError;
 
 use super::{

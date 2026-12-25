@@ -105,13 +105,11 @@ pub(super) fn band_to_hold(voxelized: Option<&VoxelizedSdf>, wanted: MeshBand) -
 mod tests {
     use std::sync::Arc;
 
+    use distill_core::object::Operation;
     use distill_gpu::{Band, Script};
 
     use super::*;
-    use crate::{
-        Operation,
-        steps::{ScriptProgram, StepProgram},
-    };
+    use crate::steps::{ScriptProgram, StepProgram};
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));

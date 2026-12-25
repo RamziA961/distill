@@ -22,6 +22,7 @@ rustc-hash = "2.1"
 thiserror = "2"
 # The versions Bevy uses.
 ron = "0.12"
+zip = { version = "9.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
 # An enum's variants, listed and named from the enum itself.
 strum = { version = "0.28", features = ["derive"] }
@@ -48,14 +49,13 @@ egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 # Native file dialogs for opening and saving objects: the desktop portal on Linux.
 rfd = "0.18.0"
-ron = { workspace = true }
 serde = { workspace = true }
 strum = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
 # Slices in one file.
-zip = { version = "9.10", default-features = false }
+zip = { workspace = true }
 
 # In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]

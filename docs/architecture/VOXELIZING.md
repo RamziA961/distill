@@ -152,7 +152,7 @@ never asks for more.
 | Part | Where |
 | --- | --- |
 | BVH | `crates/distill_core/src/bvh.rs`, built for each mesh by `crates/distill_bevy/src/bvh.rs` |
-| What a field starts from | `crates/distill_bevy/src/source.rs` |
+| What a field starts from | `crates/distill_bevy/src/source.rs`, a work box in `crates/distill_core/src/work_box.rs` |
 | Empty field | `crates/distill_gpu/src/blank.rs` |
 | Grid | `crates/distill_core/src/grid.rs`, fitted in `crates/distill_bevy/src/voxelization/fitted.rs` |
 | Voxelizer | `crates/distill_gpu/src/voxelize.rs` and `crates/distill_gpu/src/shaders/voxelize.wesl`, run by `crates/distill_bevy/src/voxelization/gpu_voxelize.rs` |

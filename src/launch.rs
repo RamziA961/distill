@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand};
-use distill_bevy::WorkBox;
+use distill_core::WorkBox;
 use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
 /// Runs shader steps over a mesh's signed distance field, and exports the result.
@@ -34,7 +34,7 @@ pub enum LaunchCommand {
         )]
         size: f32,
     },
-    /// Opens a .distill.ron object, or an OBJ, STL or glTF mesh as an object with no steps.
+    /// Opens a .distill object, or an OBJ, STL or glTF mesh as an object with no steps.
     Open { file: PathBuf },
     #[command(flatten)]
     Job(Job),
@@ -70,7 +70,7 @@ impl Job {
 /// pipeline may take.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ObjectArgs {
-    /// The .distill.ron object, or an OBJ, STL or glTF mesh as an object with no steps.
+    /// The .distill object, or an OBJ, STL or glTF mesh as an object with no steps.
     pub file: PathBuf,
     /// Opens no window, and exits once done: with 0, or 1 if anything failed.
     #[arg(long)]
@@ -175,16 +175,8 @@ fn work_box(text: &str) -> Result<f32, String> {
     let size: f32 = text
         .parse()
         .map_err(|_| format!("{text:?} is not a number"))?;
-    let sides = WorkBox::SIDES;
-    if sides.contains(&size) {
-        Ok(size)
-    } else {
-        Err(format!(
-            "it must be from {} to {}",
-            sides.start(),
-            sides.end()
-        ))
-    }
+    let work_box = WorkBox::new(size).map_err(|error| error.to_string())?;
+    Ok(work_box.side())
 }
 
 /// `x,y,z`.
@@ -250,7 +242,7 @@ mod tests {
     #[test]
     fn no_arguments_open_the_window_and_a_file_needs_a_command() {
         assert_eq!(read("").unwrap(), Launch { command: None });
-        assert!(read("cow.distill.ron").is_err());
+        assert!(read("cow.distill").is_err());
     }
 
     /// What is wrong is named, not hidden behind an argument taken for something else.

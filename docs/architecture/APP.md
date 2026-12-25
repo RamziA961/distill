@@ -12,7 +12,7 @@ flowchart LR
     server --> run
     run --> object["Open object<br/>model and pipeline"]
     run --> output["Exports"]
-    object <--> file["*.distill.ron<br/>or an OBJ, STL or glTF to import"]
+    object <--> file["*.distill<br/>or an OBJ, STL or glTF to import"]
 ```
 
 - [The open object](#the-open-object)
@@ -30,10 +30,17 @@ The app works on one object at a time, held in the `OpenObject` resource: the mo
 entity, its pipeline and the source mesh. Opening or importing spawns a new model in place
 of the old, scaled on screen so its longest side is 2 units; its own units do not change.
 
-An object file is RON text holding a format version, the pipeline's steps with their whole
-scripts, and the source mesh as OBJ text, so it opens anywhere. An STL or a glTF is turned
-into one as it is imported, its corners in the same place joined and all of a glTF's scene
-as one mesh. Strings are written unescaped, so scripts and the mesh read line by line.
+An object file, a `.distill`, is a zip, so it opens anywhere and other programs can unpack
+it. In it are:
+
+- `object.ron`: a format version and the pipeline's steps with their whole scripts. Strings
+  are written unescaped, so scripts read line by line.
+- `mesh.glb`: the source mesh, unless the object has none. It is only positions and
+  triangles, whichever format it was imported from: corners in the same place are joined,
+  and all of a glTF's scene is one mesh. Being glTF, it can hold colours and textures later.
+
+A mesh is much smaller there than as text, and is an entry of its own, apart from the steps
+that change far more often.
 
 ## Commands and history
 
@@ -113,7 +120,7 @@ clients, and the sub-agents of others, cannot read resources.
 | Part | Where |
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
-| Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, the file's format in `src/object/file.rs` |
+| Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |

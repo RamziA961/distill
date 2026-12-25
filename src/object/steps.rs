@@ -272,7 +272,7 @@ impl StepList<'_> {
 mod tests {
     use bevy::asset::{AssetId, Handle, uuid::Uuid};
 
-    use distill_bevy::WorkBox;
+    use distill_core::WorkBox;
 
     use super::*;
 

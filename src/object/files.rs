@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use bevy::{camera::primitives::Aabb, ecs::system::SystemParam, prelude::*};
 use distill_bevy::{
     BvhTargetMarker, FieldSource, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker,
+};
+use distill_core::{
     WorkBox,
+    object::{OBJECT_EXTENSION, ObjectFile, SourceFile},
 };
 
 use super::{
     OpenObject,
-    file::{self, OBJECT_EXTENSION, ObjectError, ObjectFile, Source, SourceFile},
+    file::{self, ObjectError, Source},
     file_name,
 };
 use crate::{
@@ -69,8 +72,8 @@ impl Models<'_, '_> {
     /// Works on `object`, which has no mesh, in a box `size` model units a side, keeping its
     /// steps.
     fn resize(&mut self, object: &mut OpenObject, size: f32) -> Result<(), ObjectError> {
-        let source = SourceFile::Blank { size };
-        let loaded = source.load()?;
+        let source = SourceFile::Blank(WorkBox::new(size)?);
+        let loaded = file::load(&source);
         let pipeline = self
             .targets
             .get(object.model)
@@ -94,13 +97,11 @@ impl Models<'_, '_> {
     ) -> Result<(), ObjectError> {
         let bytes = contents?;
         let (object_path, file) = if command == FileCommand::Open {
-            let text = String::from_utf8(bytes).map_err(|_| ObjectError::NotText)?;
-            (Some(path.to_path_buf()), ObjectFile::read(&text)?)
+            (Some(path.to_path_buf()), ObjectFile::read(&bytes)?)
         } else {
-            (
-                None,
-                ObjectFile::new(SourceFile::import(path, bytes)?, Vec::new()),
-            )
+            let source = file::import(path, bytes)?;
+            let steps = Vec::new();
+            (None, ObjectFile { steps, source })
         };
         self.replace(old, object_path, file_name(path), file)
     }
@@ -112,8 +113,11 @@ impl Models<'_, '_> {
         size: Option<f32>,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
-        let size = size.unwrap_or(WorkBox::default().side());
-        let file = ObjectFile::new(SourceFile::Blank { size }, Vec::new());
+        let work_box = size.map_or(Ok(WorkBox::default()), WorkBox::new)?;
+        let file = ObjectFile {
+            steps: Vec::new(),
+            source: SourceFile::Blank(work_box),
+        };
         self.replace(old, None, BLANK_NAME.into(), file)
     }
 
@@ -126,7 +130,7 @@ impl Models<'_, '_> {
         name: String,
         file: ObjectFile,
     ) -> Result<(), ObjectError> {
-        let source = file.source.load()?;
+        let source = file::load(&file.source);
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
         }
@@ -217,7 +221,8 @@ fn place(min: Vec3, max: Vec3) -> Transform {
 
 /// Whether `path` is named as an object file, rather than a mesh.
 pub(crate) fn is_object_file(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(OBJECT_EXTENSION)
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(OBJECT_EXTENSION))
 }
 
 /// Why `command` failed at `path`, as the user is told it.

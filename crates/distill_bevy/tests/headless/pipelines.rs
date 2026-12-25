@@ -15,9 +15,9 @@ use distill_bevy::{
 use distill_gpu::ScriptError;
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
-    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, status,
-    try_read_back_at, update, update_until,
+    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_offset,
+    offset_by, piped_sphere, read_back, read_back_at, status, try_read_back_at, update,
+    update_until,
 };
 
 /// Slabs across x, an eighth of a unit apart: surface in every cell of a grid about the
@@ -273,30 +273,6 @@ fn removing_the_pipeline_restores_the_voxelized_mesh() {
     update_until(&mut app, "the voxelized mesh to return", |world| {
         is_offset(world, piped, 0.0)
     });
-}
-
-/// The example pipeline loads from its file, with its scripts.
-#[test]
-fn an_example_pipeline_loads_from_its_file() {
-    let mut app = headless_app();
-    let pipeline = app
-        .world()
-        .resource::<AssetServer>()
-        .load("pipelines/grow_and_ripple.pipeline.ron");
-    let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
-    app.world_mut()
-        .entity_mut(piped)
-        .insert(SdfPipeline::new(pipeline));
-    update_until(&mut app, "the pipeline to run", |world| {
-        is_computed(world, piped) && status(world, piped).is_settled()
-    });
-    let status = status(app.world(), piped);
-    assert!(status.error().is_none());
-    assert!((0..2).all(|step| status.step_error(step).is_none()));
-    // Grown and rippled, so no longer the plain sphere.
-    let plain = read_back_at(app.world(), piped, FieldAt::Source);
-    let piped = read_back(app.world(), piped);
-    assert!(plain.iter().zip(&piped).any(|(p, s)| (p - s).abs() > 0.01));
 }
 
 fn is_settled(world: &mut World, entity: Entity) -> bool {

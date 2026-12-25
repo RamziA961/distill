@@ -9,10 +9,10 @@ use bevy::{
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use distill_bevy::{Pipeline, ScriptSource};
+use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
     FileCommand, OpenObject,
-    file::OBJECT_EXTENSION,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{
@@ -188,7 +188,8 @@ fn handle_requests(
 fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
     let folder = object.and_then(|object| object.path.as_deref()?.parent());
     let dialog = starting_in(folder);
-    let objects = |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &["ron"]);
+    let objects =
+        |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &[OBJECT_EXTENSION]);
     match command {
         FileCommand::Open => Dialog::Load(command, files::pick_to_read(objects(dialog))),
         FileCommand::ImportMesh => {

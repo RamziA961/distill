@@ -69,7 +69,7 @@ impl<'a> NodeT<'a> for Node<'a> {
 }
 
 fn cow() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/objects/cow.distill.ron")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/objects/cow.distill")
 }
 
 /// A new empty folder for one test.

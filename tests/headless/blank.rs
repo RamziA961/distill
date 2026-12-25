@@ -2,21 +2,27 @@
 
 use std::path::PathBuf;
 
+use distill_core::{
+    WorkBox,
+    object::{ObjectFile, SourceFile, StepFile},
+};
+
 use crate::{distill, folder, measure};
 
 /// An object in a box of 2 with `steps` and no mesh, written to a folder named `name`.
-fn blank(name: &str, steps: &str) -> PathBuf {
-    let file = folder(name).join("blank.distill.ron");
-    let text = format!("(format: 2, steps: [{steps}], mesh: Blank(size: 2.0))");
-    std::fs::write(&file, text).unwrap();
+fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
+    let file = folder(name).join("blank.distill");
+    let source = SourceFile::Blank(WorkBox::default());
+    let object = ObjectFile { steps, source };
+    std::fs::write(&file, object.write().unwrap()).unwrap();
     file
 }
 
 #[test]
 fn shapes_alone_make_an_object() {
-    let ball = "(script: \"import distill::sdf::{op_union, sphere};
-        fn sdf(p: vec3<f32>, d: f32) -> f32 { return op_union(d, sphere(p, 0.5)); }\")";
-    let file = blank("blank-ball", ball);
+    let ball = "import distill::sdf::{op_union, sphere};
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return op_union(d, sphere(p, 0.5)); }";
+    let file = blank("blank-ball", vec![StepFile::of_script(None, ball)]);
     let volume = measure(&file, &["--volume".into()]).volume.unwrap();
     let expected = 4.0 / 3.0 * std::f32::consts::PI * 0.125;
     assert!((volume / expected - 1.0).abs() < 0.01, "{volume}");
@@ -25,7 +31,7 @@ fn shapes_alone_make_an_object() {
 /// With nothing in it, an export says so and writes nothing.
 #[test]
 fn an_empty_object_is_not_exported() {
-    let file = blank("blank-empty", "");
+    let file = blank("blank-empty", Vec::new());
     let out = file.with_file_name("out");
     let output = distill([
         "export".as_ref(),

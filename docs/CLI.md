@@ -14,10 +14,10 @@ distill measure FILE …         # open it and measure the result
 `distill --help` lists the commands, `distill <command> --help` a command's options, and
 `distill --version` prints the version. From a checkout, `mise run run-release` runs an
 optimized build and passes its arguments on:
-`mise run run-release export assets/objects/cow.distill.ron out --headless`.
+`mise run run-release export assets/objects/cow.distill out --headless`.
 
-A `FILE` is a `.distill.ron` object, or an OBJ, STL or glTF mesh to import as an object with
-no steps.
+A `FILE` is a `.distill` object, or an OBJ, STL or glTF mesh to import as an object with no
+steps.
 
 ## `distill new`
 
@@ -83,7 +83,7 @@ grid, together in a zip, if `--slices` asks for them.
 It prints each file written, one a line, or `DIR` for unzipped slices:
 
 ```sh
-$ distill export assets/objects/cow.distill.ron out --slices occupancy --headless
+$ distill export assets/objects/cow.distill out --slices occupancy --headless
 out/cow.stl
 out/cow_occ.zip
 ```
@@ -117,7 +117,7 @@ open:
 | `x=-1..1,z=..0` | Between x = -1 and 1, and below z = 0. |
 
 ```sh
-$ distill measure assets/objects/cow.distill.ron --headless --volume --extent y=0.5.. --ray 0,10,0 0,-1,0
+$ distill measure assets/objects/cow.distill --headless --volume --extent y=0.5.. --ray 0,10,0 0,-1,0
 {"extents":[{"min":[-3.94,0.5,-1.49],"max":[6.04,2.77,1.49],"size":[9.98,2.27,2.99]}],"rays":[[{"point":[0.0,1.75,0.0],"distance":8.25,"entering":true,"normal":[0.01,1.0,0.0]},{"point":[0.0,-1.82,0.0],"distance":11.82,"entering":false,"normal":[0.2,-0.98,0.0]}]],"distances":[],"volume":56.92,"voxel_size":0.02}
 ```
 

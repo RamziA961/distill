@@ -152,10 +152,9 @@ fn changed_keys<'a>(
 
 #[cfg(test)]
 mod tests {
-    use distill_bevy::Operation;
+    use distill_core::object::{KindFile, Operation};
 
     use super::*;
-    use crate::object::file::KindFile;
 
     fn step(name: &str, script: &str) -> StepFile {
         StepFile::of_script(Some(name), script)
@@ -197,11 +196,15 @@ mod tests {
         off[2].enabled = false;
         assert_eq!(change(&before, &off), "Switched hollow off");
         let mut edited = before.clone();
-        edited[0].script_mut().text = "a2".into();
+        edited[0].script_mut().unwrap().text = "a2".into();
         assert_eq!(change(&before, &edited), "Edited grow's script");
 
         let mut set = before.clone();
-        set[0].script_mut().values.insert("amount".into(), 0.25);
+        set[0]
+            .script_mut()
+            .unwrap()
+            .values
+            .insert("amount".into(), 0.25);
         assert_eq!(change(&before, &set), "Set amount on grow to 0.25");
         assert_eq!(change(&set, &before), "Reset amount on grow");
     }

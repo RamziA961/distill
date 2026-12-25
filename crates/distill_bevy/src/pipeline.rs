@@ -19,27 +19,23 @@ mod run;
 mod status;
 mod wanted;
 
-pub use assets::{
-    Operation, PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript, step_label,
-};
+pub use assets::{Pipeline, PipelineStep, StepKind, StepScript};
 pub(crate) use fitting::Fitting;
 pub use status::{PipelineStatus, StepError};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or
-/// the voxelized mesh itself without one. Loads pipelines from `.pipeline.ron` files and
-/// reruns them whenever they or their scripts change. Needs [`crate::ScriptPlugin`].
+/// the voxelized mesh itself without one. Reruns pipelines whenever they or
+/// their scripts change. Needs [`crate::ScriptPlugin`].
 pub struct PipelinePlugin;
 
 impl Plugin for PipelinePlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<Pipeline>()
-            .register_asset_loader(assets::PipelineLoader)
-            .add_plugins((
-                run::RunPlugin,
-                fitting::FittingPlugin,
-                rough::RoughPlugin,
-                forecast::ForecastPlugin,
-            ));
+        app.init_asset::<Pipeline>().add_plugins((
+            run::RunPlugin,
+            fitting::FittingPlugin,
+            rough::RoughPlugin,
+            forecast::ForecastPlugin,
+        ));
     }
 }
 

@@ -25,8 +25,8 @@ mod voxelization;
 pub use bvh::{BvhPlugin, BvhTargetMarker};
 pub use distill_gpu::{PendingSparseRead, ReadbackError};
 pub use pipeline::{
-    Operation, PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep,
-    SdfPipeline, StepError, StepKind, StepScript, step_label,
+    Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind,
+    StepScript,
 };
 pub use preview::{
     MAX_MARCH_STEEPNESS, PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension,
@@ -39,7 +39,7 @@ pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
-pub use source::{FieldSource, WorkBox};
+pub use source::FieldSource;
 pub use voxelization::{
     BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,

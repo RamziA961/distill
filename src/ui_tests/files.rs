@@ -6,7 +6,7 @@ use crate::{
     files::scripted::{answer_next, suggested},
 };
 
-const COW: &str = "cow.distill.ron — distill";
+const COW: &str = "cow.distill — distill";
 
 #[test]
 fn an_object_opens_from_the_menu() {
@@ -37,27 +37,27 @@ fn cancelling_a_dialog_changes_nothing() {
 #[test]
 fn a_new_object_is_saved_where_picked_then_there_again() {
     let dir = folder("save");
-    let file = dir.join("mine.distill.ron");
+    let file = dir.join("mine.distill");
     let mut app = edited();
     answer_next(Some(file.clone()));
     app.press(egui::Key::S, CTRL);
-    assert_eq!(suggested().as_deref(), Some("untitled.distill.ron"));
-    assert_eq!(app.title(), "mine.distill.ron — distill");
-    let first = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(suggested().as_deref(), Some("untitled.distill"));
+    assert_eq!(app.title(), "mine.distill — distill");
+    let first = std::fs::read(&file).unwrap();
 
     // With no answer given, a dialog would fail the test.
     add_step(&mut app);
-    assert_eq!(app.title(), "mine.distill.ron * — distill");
+    assert_eq!(app.title(), "mine.distill * — distill");
     app.press(egui::Key::S, CTRL);
-    assert_eq!(app.title(), "mine.distill.ron — distill");
-    assert_ne!(std::fs::read_to_string(&file).unwrap(), first);
+    assert_eq!(app.title(), "mine.distill — distill");
+    assert_ne!(std::fs::read(&file).unwrap(), first);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_file_that_cannot_be_read_is_told_of() {
     let mut app = TestApp::new(Some(First::File(cow())));
-    let missing = std::env::temp_dir().join("distill-ui-no-such-file.distill.ron");
+    let missing = std::env::temp_dir().join("distill-ui-no-such-file.distill");
     answer_next(Some(missing.clone()));
     app.press(egui::Key::O, CTRL);
     assert!(app.shows(&format!("Could not open {}", missing.display())));
@@ -105,16 +105,16 @@ fn closing_the_window_asks_about_unsaved_changes() {
 #[test]
 fn saving_when_asked_saves_then_goes_on() {
     let dir = folder("ask");
-    let file = dir.join("cow.distill.ron");
+    let file = dir.join("cow.distill");
     let mut app = edited();
     answer_next(Some(file.clone()));
     app.press(egui::Key::S, CTRL);
-    let before = std::fs::read_to_string(&file).unwrap();
+    let before = std::fs::read(&file).unwrap();
     add_step(&mut app);
     app.close_window();
     assert!(!app.quit);
     app.click("Save");
     assert!(app.quit);
-    assert_ne!(std::fs::read_to_string(&file).unwrap(), before);
+    assert_ne!(std::fs::read(&file).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
