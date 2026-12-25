@@ -1,32 +1,77 @@
 //! What each run's steps asked for and found, read back from the GPU, and what follows: the
-//! mesh voxelized coarser when the bricks pass their limit, and back once they fit; the
+//! run shown, if it had room for all it asked for; the mesh voxelized coarser when the bricks pass their limit, and back once they fit; the
 //! steps run again with room for more bricks, or with inputs that hold what they read.
+
+use std::{collections::HashMap, sync::Arc};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::SdfGrid;
-use distill_gpu::{Band, FaceProbe, StepCount, StepCounts};
+use distill_gpu::{Band, FaceProbe, SparseSdf, StepCount, StepCounts};
 
 use super::{
+    job::PendingRun,
     outputs::StepOutputs,
     reads::StepReads,
     status::{PipelineStatus, set_leaked, settle},
     wanted::{StepKey, fingerprint},
 };
-use crate::{Coarsened, GridRoom, VoxelizedSdf, voxelization::BrickLimit};
+use crate::{
+    Coarsened, GridRoom, SdfData, VoxelizedSdf,
+    sdf::{FieldId, Replay},
+    voxelization::BrickLimit,
+};
 
-/// What each step of a run asked for and found, on its way back from the GPU.
+/// A run on the GPU, and what each of its steps asked for and found, on its way back.
 pub(super) struct Counting {
-    /// Which run it was, as [`StepOutputs::generation`] counts them.
-    pub(super) generation: u64,
-    /// The bricks each step's output could hold.
-    pub(super) capacity: u32,
+    pub(super) run: Unshown,
     pub(super) counts: StepCounts,
-    /// The steps counted, in the order they are, each with the band its output held.
-    pub(super) steps: Vec<(usize, Band)>,
     /// The check of its result's faces, if its entity has room to fit to it. The room is
     /// given it once the counts say the run had every brick it asked for: a result with
     /// some missing does not reach where it should.
     pub(super) faces: Option<FaceProbe>,
+}
+
+/// What a run wrote, not shown until its counts say it had room for every brick it asked for:
+/// one that had not lacks parts of the model, and a step that measures distances again makes
+/// the rest of it reach where it should not.
+pub(super) struct Unshown {
+    pub(super) run: PendingRun,
+    /// The fields it kept, by the step whose output each holds.
+    pub(super) kept: Vec<(usize, Arc<SparseSdf>)>,
+    pub(super) replay: Replay,
+    /// The voxelized mesh's field and each it kept.
+    pub(super) fields: HashMap<FieldId, Arc<SparseSdf>>,
+}
+
+impl Unshown {
+    /// The steps it ran, in order, each with the band its output held.
+    fn steps(&self) -> Vec<(usize, Band)> {
+        let passes = self.run.passes.iter();
+        passes.map(|pass| (pass.step, pass.band)).collect()
+    }
+
+    /// Shows it as `sdf`, in place of the run before.
+    fn show(self, sdf: &mut SdfData, outputs: &mut StepOutputs) {
+        let Self {
+            run,
+            kept,
+            replay,
+            fields,
+        } = self;
+        outputs.replace(&run);
+        sdf.grid = run.grid;
+        sdf.sdf = run.result;
+        sdf.recipe = run.recipe;
+        sdf.kept = kept;
+        sdf.replay = Some(replay);
+        // Until the step the preview asks for is kept, it shows what it showed.
+        let shown = sdf.preview.id();
+        let still = sdf.fields.remove(&shown);
+        sdf.fields = fields;
+        if let Some(still) = still {
+            sdf.fields.entry(shown).or_insert(still);
+        }
+    }
 }
 
 /// What the counts that came back since the last look say.
@@ -38,6 +83,8 @@ struct Arrived {
     latest: Option<Found>,
     /// The check of the latest run's faces, if it had every brick it asked for.
     faces: Option<FaceProbe>,
+    /// The last run that had every brick it asked for.
+    whole: Option<Unshown>,
 }
 
 /// What the steps of a run found.
@@ -85,27 +132,38 @@ impl Found {
 fn take_arrived(entity: Entity, outputs: &mut StepOutputs, device: &RenderDevice) -> Arrived {
     let latest = outputs.generation;
     let mut arrived = Arrived::default();
-    outputs.counting.retain_mut(|run| {
-        let Some(counts) = run.counts.poll(device.wgpu_device()) else {
-            return true;
+    // Oldest first, as they were submitted, so none is shown after a later one.
+    while let Some(counting) = outputs.counting.front() {
+        let Some(counts) = counting.counts.poll(device.wgpu_device()) else {
+            break;
         };
+        let Counting { run, faces, .. } = outputs.counting.pop_front().expect("just seen");
+        let mut whole = true;
         match counts {
             Ok(counts) => {
-                let steps = run.steps.clone();
+                let steps = run.steps();
                 let found = Found { counts, steps };
-                let overflowed = Some(found.bricks()).filter(|&bricks| bricks > run.capacity);
+                let overflowed = Some(found.bricks()).filter(|&bricks| bricks > run.run.capacity);
+                whole = overflowed.is_none();
                 arrived.overflowed = arrived.overflowed.max(overflowed);
-                if run.generation == latest {
-                    arrived.faces = run.faces.take().filter(|_| overflowed.is_none());
+                if run.run.generation == latest {
+                    arrived.faces = faces.filter(|_| whole);
                     arrived.latest = Some(found);
                 }
             }
+            // Shown, as nothing says it is not whole.
             Err(error) => {
                 error!("Cannot read back how many bricks entity {entity:?}'s steps took: {error}");
             }
         }
-        false
-    });
+        let dropped = match whole {
+            true => arrived.whole.replace(run),
+            false => Some(run),
+        };
+        if let Some(dropped) = dropped {
+            outputs.drop_run(&dropped.run);
+        }
+    }
     arrived
 }
 
@@ -151,6 +209,7 @@ pub(super) struct Restored(Vec<StepKey>);
 /// What `read_counts` reads and writes of each entity.
 type Counted<'a> = (
     Entity,
+    &'a mut SdfData,
     &'a mut StepOutputs,
     &'a mut PipelineStatus,
     &'a VoxelizedSdf,
@@ -160,7 +219,8 @@ type Counted<'a> = (
     Option<&'a mut GridRoom>,
 );
 
-/// Reads back what each run's steps asked for and found. The resolution follows what the
+/// Reads back what each run's steps asked for and found, and shows the last that had room for
+/// all of it. The resolution follows what the
 /// latest run needs, its mesh's bricks and its steps': coarser when they pass the brick
 /// limit, and back to the resolution set when they fit there, once for the same steps. At
 /// the same resolution, a run that needed more than the pools now hold runs again with
@@ -171,14 +231,30 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
         return;
     };
     let most = limit.most();
-    for (entity, mut outputs, mut status, voxelized, coarsened, restored, mut step_reads, room) in
-        query.iter_mut()
+    for (
+        entity,
+        mut sdf,
+        mut outputs,
+        mut status,
+        voxelized,
+        coarsened,
+        restored,
+        mut step_reads,
+        room,
+    ) in query.iter_mut()
     {
+        if outputs.counting.is_empty() {
+            continue;
+        }
         let Arrived {
             overflowed,
             latest,
             faces,
+            whole,
         } = take_arrived(entity, &mut outputs, device);
+        if let Some(run) = whole {
+            run.show(&mut sdf, &mut outputs);
+        }
         if let Some(found) = &latest {
             set_leaked(&mut status, found.leaking());
             let keys = outputs.asked.as_ref().map(|asked| &asked.keys);

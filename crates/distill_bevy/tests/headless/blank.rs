@@ -1,13 +1,18 @@
 //! Objects with no mesh: a field with nothing in it, for steps to add shapes to.
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::renderer::{RenderDevice, RenderQueue},
+};
 use distill_bevy::{
     FieldSource, GridRoom, MeshBand, Operation, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
     VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
 };
+use distill_core::SparseField;
+use distill_gpu::ReadbackError;
 
 use super::{
-    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back,
+    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, update,
     update_until,
 };
 
@@ -217,6 +222,55 @@ fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
         let value = values[grid.linear_index(voxel)];
         assert_eq!(value < 0.0, solid, "{value} at {y}");
     }
+}
+
+/// A run that runs out of bricks, as one does when a step that needs many is switched on, is
+/// not shown: parts of the model are missing from it.
+#[test]
+fn a_run_without_room_for_its_bricks_is_not_shown() {
+    let mut app = headless_app();
+    let [shape, slats] = [
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 0.4; }",
+        "import distill::sdf::box;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let slats = abs(fract(p.x * 12.0) - 0.5) / 12.0 - 0.02;
+             return max(box(p, vec3<f32>(0.95)), slats);
+         }",
+    ]
+    .map(|script| PipelineStep::new(add_script(&mut app, script)));
+    let measure = PipelineStep::built_in(Operation::TrueDistances);
+    let off = PipelineStep {
+        enabled: false,
+        ..slats
+    };
+    let entity = blank(&mut app, vec![shape, off, measure]);
+    let pipeline = (app.world().get::<SdfPipeline>(entity).unwrap())
+        .pipeline
+        .clone();
+    let first = read_shown(app.world(), entity).unwrap().brick_count();
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = true);
+    // The status is settled as it was until the edit is seen.
+    update(&mut app);
+    update_until(&mut app, "the steps to settle", |world| {
+        let shown = read_shown(world, entity);
+        assert!(
+            !matches!(shown, Err(ReadbackError::NotWhole)),
+            "shown with parts missing"
+        );
+        world.get::<PipelineStatus>(entity).unwrap().is_settled()
+    });
+    let last = read_shown(app.world(), entity).unwrap().brick_count();
+    assert!(last > 5 * first, "{first} bricks, then only {last}");
+}
+
+/// The result `entity` shows, copied back.
+fn read_shown(world: &World, entity: Entity) -> Result<SparseField, ReadbackError> {
+    let sdf = world.get::<SdfData>(entity).unwrap();
+    let (device, queue) = (
+        world.resource::<RenderDevice>(),
+        world.resource::<RenderQueue>(),
+    );
+    sdf.read_back(device, queue).expect("a run has been shown")
 }
 
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
