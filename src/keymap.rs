@@ -274,7 +274,7 @@ fn file_actions(
             }
             _ => continue,
         };
-        files.write(FileRequest::new(file));
+        files.write(FileRequest(file));
     }
 }
 

@@ -12,7 +12,7 @@ use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
-    Draft, FileCommand, OpenObject,
+    FileCommand, OpenObject,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{
@@ -54,6 +54,7 @@ impl Plugin for ObjectWindowPlugin {
                     ask_to_quit,
                     handle_requests,
                     finish_dialog,
+                    act_on_answer,
                     show_failures,
                     show_title,
                 )
@@ -67,42 +68,43 @@ impl Plugin for ObjectWindowPlugin {
 
 /// A [`FileCommand`] asked for in the window.
 #[derive(Message, Clone, Copy, Debug)]
-pub struct FileRequest {
-    command: FileCommand,
-    /// Go ahead even though the object has unsaved changes, which would otherwise be
-    /// asked about first.
-    discard_unsaved: bool,
-}
+pub struct FileRequest(pub FileCommand);
 
-impl FileRequest {
-    pub fn new(command: FileCommand) -> Self {
-        Self {
-            command,
-            discard_unsaved: false,
-        }
-    }
-}
-
-/// A file dialog that is open, and the dialog that is waiting for an answer.
+/// What the window waits on the user for, and what went wrong.
 #[derive(Resource, Default)]
 struct Prompts {
-    dialog: Option<Dialog>,
-    /// What waits on unsaved changes being saved or discarded.
-    confirm: Option<FileCommand>,
-    /// The file already picked for it, if it is to open one.
-    picked: Option<Opened>,
+    asking: Asking,
     error: Option<String>,
 }
 
-enum Dialog {
-    /// For Open or ImportMesh.
-    Load {
-        command: FileCommand,
-        picking: Picking<Opened>,
-        /// The unsaved changes that were to be discarded as it opened, if any.
-        discarding: Option<Box<Draft>>,
+/// One thing at a time.
+#[derive(Default)]
+enum Asking {
+    #[default]
+    Nothing,
+    /// The file to open, with Open or ImportMesh.
+    FileToOpen(FileCommand, Picking<Opened>),
+    WhereToSave(Picking<PathBuf>),
+    /// What to do with unsaved changes, which `next` would lose.
+    Unsaved {
+        next: Next,
+        answer: Option<Answer>,
     },
-    SaveAs(Picking<PathBuf>),
+}
+
+/// What replaces or closes the open object. Unsaved changes are asked about only here, when
+/// all else is known, so the answer is about the object as it is.
+enum Next {
+    Quit,
+    New,
+    /// The file picked, with Open or ImportMesh.
+    Open(FileCommand, Opened),
+}
+
+#[derive(Clone, Copy)]
+enum Answer {
+    Save,
+    Discard,
 }
 
 /// Opens what the command line asks for. With nothing asked, the app starts with nothing
@@ -135,7 +137,7 @@ fn ask_to_quit(
     mut requests: MessageWriter<FileRequest>,
 ) {
     if closing.read().any(|close| close.window == *window) {
-        requests.write(FileRequest::new(FileCommand::Quit));
+        requests.write(FileRequest(FileCommand::Quit));
     }
 }
 
@@ -147,103 +149,115 @@ fn handle_requests(
     mut exit: MessageWriter<AppExit>,
     exporting: Res<ExportPanel>,
 ) {
-    for request in requests.read() {
-        // One of the system's dialogs at a time.
-        if prompts.dialog.is_some() || exporting.is_picking() {
+    for &FileRequest(command) in requests.read() {
+        let waiting = match prompts.asking {
+            Asking::Nothing => exporting.is_picking(),
+            // Closing the window asks about that instead.
+            Asking::Unsaved { .. } => command != FileCommand::Quit,
+            _ => true,
+        };
+        if waiting {
             continue;
         }
-        let command = request.command;
-        let mut object = object.as_deref_mut();
-        models.flush_editor(object.as_deref_mut());
-        match command {
+        let next = match command {
             FileCommand::Save | FileCommand::SaveAs => {
-                let Some(object) = object else {
+                let Some(object) = object.as_deref_mut() else {
                     continue;
                 };
-                if command == FileCommand::Save && object.path.is_some() {
-                    if let Err(error) = save(Some(object), None, &models) {
-                        prompts.error = Some(error.to_string());
-                        // Whatever was to follow the save would lose what it did not save.
-                        requests.clear();
-                        prompts.picked = None;
-                        return;
-                    }
-                } else {
-                    prompts.dialog = Some(open_dialog(FileCommand::SaveAs, Some(object)));
+                models.flush_editor(Some(object));
+                if command == FileCommand::SaveAs || object.path.is_none() {
+                    prompts.asking = Asking::WhereToSave(pick_where_to_save(object));
+                } else if let Err(error) = save(Some(object), None, &models) {
+                    prompts.error = Some(error.to_string());
                 }
+                continue;
             }
-            FileCommand::New | FileCommand::Open | FileCommand::ImportMesh | FileCommand::Quit => {
-                let unsaved = object
-                    .as_deref()
-                    .is_some_and(|object| models.unsaved(object));
-                if unsaved && !request.discard_unsaved {
-                    prompts.confirm = Some(command);
-                    prompts.picked = None;
-                } else if command == FileCommand::Quit {
-                    exit.write(AppExit::Success);
-                } else if command == FileCommand::New {
-                    if let Err(error) = models.start_blank(None, object.as_deref()) {
-                        prompts.error = Some(not_started(&error));
-                    }
-                } else if let Some(opened) = prompts.picked.take() {
-                    if let Err(error) = open(&mut models, command, opened, object.as_deref()) {
-                        prompts.error = Some(error);
-                    }
-                } else {
-                    let object = object.as_deref();
-                    let mut dialog = open_dialog(command, object);
-                    if let (Dialog::Load { discarding, .. }, Some(object)) = (&mut dialog, object) {
-                        let draft = models.unsaved_draft(object).ok().flatten();
-                        *discarding = draft.map(Box::new);
-                    }
-                    prompts.dialog = Some(dialog);
-                }
+            FileCommand::Open | FileCommand::ImportMesh => {
+                prompts.asking =
+                    Asking::FileToOpen(command, pick_to_open(command, object.as_deref()));
+                continue;
             }
-        }
+            FileCommand::New => Next::New,
+            FileCommand::Quit => Next::Quit,
+        };
+        go_on(
+            next,
+            &mut prompts,
+            object.as_deref_mut(),
+            &mut models,
+            &mut exit,
+        );
     }
 }
 
-/// Opens the native file dialog for `command` (Open, ImportMesh or SaveAs), in the open
-/// object's folder.
-fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
-    let folder = object.and_then(|object| object.path.as_deref()?.parent());
-    let dialog = starting_in(folder);
-    let objects =
-        |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &[OBJECT_EXTENSION]);
-    let load = |picking| Dialog::Load {
-        command,
-        picking,
-        discarding: None,
-    };
-    match command {
-        FileCommand::Open => load(files::pick_to_read(objects(dialog))),
-        FileCommand::ImportMesh => {
-            let dialog = dialog
-                // Some desktops tell the cases apart.
-                .add_filter(
-                    "Mesh",
-                    &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
-                );
-            load(files::pick_to_read(dialog))
-        }
-        _ => {
-            let stem = object.map_or("untitled", OpenObject::export_name);
-            let name = format!("{stem}.{OBJECT_EXTENSION}");
-            Dialog::SaveAs(files::pick_to_write(objects(dialog), name))
-        }
-    }
-}
-
-/// Opens the file picked for `command` in place of `object`, or says why it could not.
-fn open(
+/// Does `next`, or first asks about the changes it would lose.
+fn go_on(
+    next: Next,
+    prompts: &mut Prompts,
+    mut object: Option<&mut OpenObject>,
     models: &mut Models,
-    command: FileCommand,
-    Opened { path, contents }: Opened,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    models.flush_editor(object.as_deref_mut());
+    if object
+        .as_deref()
+        .is_some_and(|object| models.unsaved(object))
+    {
+        prompts.asking = Asking::Unsaved { next, answer: None };
+    } else {
+        carry_out(next, prompts, object.as_deref(), models, exit);
+    }
+}
+
+/// Does `next`, whatever is lost.
+fn carry_out(
+    next: Next,
+    prompts: &mut Prompts,
     object: Option<&OpenObject>,
-) -> Result<(), String> {
-    models
-        .load(command, &path, contents, object)
-        .map_err(|error| failure(command, &path, &error))
+    models: &mut Models,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    prompts.asking = Asking::Nothing;
+    let done = match next {
+        Next::Quit => {
+            exit.write(AppExit::Success);
+            Ok(())
+        }
+        Next::New => models
+            .start_blank(None, object)
+            .map_err(|error| not_started(&error)),
+        Next::Open(command, Opened { path, contents }) => models
+            .load(command, &path, contents, object)
+            .map_err(|error| failure(command, &path, &error)),
+    };
+    if let Err(error) = done {
+        prompts.error = Some(error);
+    }
+}
+
+/// The system's dialogs, which start in the open object's folder.
+fn dialog_beside(object: Option<&OpenObject>) -> rfd::AsyncFileDialog {
+    starting_in(object.and_then(|object| object.path.as_deref()?.parent()))
+}
+
+/// Asks for the file to open with `command`: Open or ImportMesh.
+fn pick_to_open(command: FileCommand, object: Option<&OpenObject>) -> Picking<Opened> {
+    let dialog = dialog_beside(object);
+    files::pick_to_read(if command == FileCommand::Open {
+        dialog.add_filter("distill object", &[OBJECT_EXTENSION])
+    } else {
+        // Some desktops tell the cases apart.
+        dialog.add_filter(
+            "Mesh",
+            &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
+        )
+    })
+}
+
+fn pick_where_to_save(object: &OpenObject) -> Picking<PathBuf> {
+    let dialog = dialog_beside(Some(object)).add_filter("distill object", &[OBJECT_EXTENSION]);
+    let name = format!("{}.{OBJECT_EXTENSION}", object.export_name());
+    files::pick_to_write(dialog, name)
 }
 
 /// Does what the file dialog was opened for, once it is answered.
@@ -251,55 +265,77 @@ fn finish_dialog(
     mut prompts: ResMut<Prompts>,
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
+    mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(dialog) = prompts.dialog.as_mut() else {
-        return;
-    };
-    let result = match dialog {
-        Dialog::Load {
-            command,
-            picking,
-            discarding,
-        } => {
+    match &mut prompts.asking {
+        Asking::FileToOpen(command, picking) => {
+            let command = *command;
             let Some(answer) = picking.answer() else {
                 return;
             };
-            let (command, discarding) = (*command, discarding.take());
-            models.flush_editor(object.as_deref_mut());
-            let object = object.as_deref();
-            // The app goes on beside the dialog, so there may be changes nobody was asked about.
-            let unasked = match object.map(|object| models.unsaved_draft(object)) {
-                None | Some(Ok(None)) => false,
-                Some(Ok(Some(draft))) => {
-                    !discarding.is_some_and(|discarding| draft.is(&discarding))
-                }
-                Some(Err(_)) => true,
-            };
-            match answer {
-                Some(opened) if unasked => {
-                    prompts.confirm = Some(command);
-                    prompts.picked = Some(opened);
-                    Ok(())
-                }
-                Some(opened) => open(&mut models, command, opened, object),
-                None => Ok(()),
+            prompts.asking = Asking::Nothing;
+            if let Some(opened) = answer {
+                go_on(
+                    Next::Open(command, opened),
+                    &mut prompts,
+                    object.as_deref_mut(),
+                    &mut models,
+                    &mut exit,
+                );
             }
         }
-        Dialog::SaveAs(picking) => {
+        Asking::WhereToSave(picking) => {
             let Some(answer) = picking.answer() else {
                 return;
             };
-            answer.map_or(Ok(()), |path| {
-                save(object.as_deref_mut(), Some(path), &models)
-                    .map(|_| ())
-                    .map_err(|error| error.to_string())
-            })
+            prompts.asking = Asking::Nothing;
+            if let Some(path) = answer
+                && let Err(error) = save(object.as_deref_mut(), Some(path), &models)
+            {
+                prompts.error = Some(error.to_string());
+            }
         }
-    };
-    prompts.dialog = None;
-    if let Err(error) = result {
-        prompts.error = Some(error);
+        Asking::Nothing | Asking::Unsaved { .. } => {}
     }
+}
+
+/// Saves the unsaved changes asked about, or not, then does what waited on that. If they
+/// cannot be saved it is not done, as they would be lost.
+fn act_on_answer(
+    mut prompts: ResMut<Prompts>,
+    mut object: Option<ResMut<OpenObject>>,
+    mut models: Models,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Asking::Unsaved {
+        answer: Some(answer),
+        ..
+    } = prompts.asking
+    else {
+        return;
+    };
+    let Asking::Unsaved { mut next, .. } = std::mem::take(&mut prompts.asking) else {
+        return;
+    };
+    let mut object = object.as_deref_mut();
+    models.flush_editor(object.as_deref_mut());
+    if matches!(answer, Answer::Save) {
+        if let Err(error) = save(object.as_deref_mut(), None, &models) {
+            prompts.error = Some(error.to_string());
+            return;
+        }
+        // It may be the file just saved.
+        if let Next::Open(_, Opened { path, contents }) = &mut next {
+            *contents = std::fs::read(path);
+        }
+    }
+    carry_out(
+        next,
+        &mut prompts,
+        object.as_deref(),
+        &mut models,
+        &mut exit,
+    );
 }
 
 /// Shows why a command sent from the editor or the keys could not be carried out.
@@ -342,10 +378,9 @@ fn draw_prompts(
     mut contexts: EguiContexts,
     mut prompts: ResMut<Prompts>,
     object: Option<Res<OpenObject>>,
-    mut requests: MessageWriter<FileRequest>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
-    if let Some(command) = prompts.confirm {
+    if let Asking::Unsaved { answer, .. } = &mut prompts.asking {
         let name = object.as_ref().map_or("The object", |object| &object.name);
         // A download may yet be cancelled, and the object would be gone.
         let can_save =
@@ -361,26 +396,20 @@ fn draw_prompts(
                 "They have not been saved. To keep them, cancel and save first.",
             )
         };
-        let go_on = FileRequest {
-            command,
-            discard_unsaved: true,
-        };
-        let ((go, cancel), left) = dialog::show(&ctx, "unsaved changes", &title, body, |ui| {
-            let save = can_save && dialog::main_button(ui, "Save");
-            let discard = dialog::losing_button(ui, "Discard");
-            if save {
-                requests.write(FileRequest::new(FileCommand::Save));
-            }
-            if save || discard {
-                requests.write(go_on);
-            }
-            (save || discard, dialog::button(ui, "Cancel"))
-        });
-        if go || cancel || left {
-            prompts.confirm = None;
-        }
-        if !go && (cancel || left) {
-            prompts.picked = None;
+        let ((save, discard, cancel), left) =
+            dialog::show(&ctx, "unsaved changes", &title, body, |ui| {
+                (
+                    can_save && dialog::main_button(ui, "Save"),
+                    dialog::losing_button(ui, "Discard"),
+                    dialog::button(ui, "Cancel"),
+                )
+            });
+        if save {
+            *answer = Some(Answer::Save);
+        } else if discard {
+            *answer = Some(Answer::Discard);
+        } else if cancel || left {
+            prompts.asking = Asking::Nothing;
         }
     }
     if let Some(error) = &prompts.error

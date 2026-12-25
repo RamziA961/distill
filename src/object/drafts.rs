@@ -18,6 +18,7 @@ pub struct Draft {
     pub file: ObjectFile,
 }
 
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 impl Draft {
     /// Whether it is as `other` is, at no more cost for a large mesh.
     pub fn is(&self, other: &Self) -> bool {

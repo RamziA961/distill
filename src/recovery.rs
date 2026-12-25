@@ -4,7 +4,11 @@
 //! What there is to lose comes from [`Drafts`], and is put back through it; nothing else of
 //! the app is known here, nor is this known to it. Where copies are is the [`Store`]'s.
 
-use std::{io, path::PathBuf, time::Duration};
+use std::{
+    io,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 use bevy::{
     platform::time::Instant,
@@ -145,6 +149,7 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
         return;
     }
     recovery.looked = Some(Instant::now());
+    let taken = SystemTime::now();
     // While it cannot be read, what there is a copy of may still be lost.
     let Ok(unsaved) = drafts.unsaved() else {
         return;
@@ -155,9 +160,9 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
         _ => false,
     };
     if !same {
-        recovery.start(|store| {
+        recovery.start(move |store| {
             let done = match &unsaved {
-                Some(draft) => store.keep(draft),
+                Some(draft) => store.keep(draft, taken),
                 None => store.forget(),
             };
             Done::Kept(unsaved, done)
@@ -197,7 +202,7 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
     let mut body = format!("distill closed before they were saved, {}.", ago(lost.age));
     if lost.saved_since {
         body += " The object has been saved since, so they may be older than what is in its \
-                 file. Restored, they are saved as another.";
+                 file. If you restore them, Save will ask where to put them.";
     }
     let ((restore, discard), left) = dialog::show(&ctx, "recovery", &title, &body, |ui| {
         let restore = dialog::main_button(ui, "Restore");

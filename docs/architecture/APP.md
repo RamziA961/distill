@@ -72,7 +72,8 @@ script are one change.
 
 The top bar, the pipeline and script panels and the toolbar are drawn with `bevy_egui`, used
 by the app only. Their buttons and the keys send commands as messages. The dialogs and the
-unsaved-changes question come before a command is sent.
+unsaved-changes question come before a command is sent. The question comes last, once a file
+is picked, so its answer is about the object as it is; only one of them is open at a time.
 
 One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
 its `Action`s, so nothing works only by keyboard.
