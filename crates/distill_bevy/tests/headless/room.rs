@@ -529,3 +529,26 @@ fn a_part_thinner_than_a_rough_looks_cells_voxelizes_the_mesh_once() {
     assert!((0.55..0.9).contains(&applied.high.y), "{applied:?}");
     assert_eq!(applied.high.x + applied.low.y, 0.0, "{applied:?}");
 }
+
+/// A run without room for every brick it asks for is run again, and what it left out is no
+/// reason to take room away: the grid stays as the rough look had it.
+#[test]
+fn a_run_short_of_bricks_does_not_change_the_room() {
+    let mut app = headless_app();
+    // A ball well past the sphere, full of thin slabs, for many times the bricks the
+    // sphere has the steps given at first.
+    let slabs = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return max(length(p) - 2.2, abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.02);
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(slabs)]);
+    let sphere = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    app.world_mut()
+        .entity_mut(sphere)
+        .insert(SdfPipeline::new(pipeline));
+    let grids = settle_counting_grids(&mut app, sphere, "the slabs to settle");
+    let sizes: Vec<_> = grids.iter().map(|grid| grid.resolution).collect();
+    assert_eq!(sizes.len(), 1, "{sizes:?}");
+}

@@ -204,14 +204,13 @@ type Received<'a> = (
     &'a mut PipelineStatus,
     &'a mut StepOutputs,
     Option<&'a PendingRun>,
-    Option<&'a mut GridRoom>,
 );
 
 /// Shows what each run just submitted wrote, and starts reading back what it found.
 fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
     for (entity, done) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut sdf, mut status, mut outputs, pending, room)) = query.get_mut(entity) else {
+        let Ok((mut sdf, mut status, mut outputs, pending)) = query.get_mut(entity) else {
             continue;
         };
         // Only the run asked for last says what the SDF now is; an earlier one that
@@ -219,9 +218,8 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
         let Some(run) = pending.filter(|run| run.generation == done.generation) else {
             continue;
         };
-        if let (Some(probe), Some(mut room)) = (done.faces, room) {
-            probe.start();
-            room.probe(probe, run.grid);
+        if let Some(faces) = &done.faces {
+            faces.start();
         }
         match done.steepness {
             Some((probe, fields)) => {
@@ -242,6 +240,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             steps: (run.passes.iter())
                 .map(|pass| (pass.step, pass.band))
                 .collect(),
+            faces: done.faces,
         });
         outputs.replace(run);
 

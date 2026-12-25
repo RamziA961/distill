@@ -4,7 +4,7 @@
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::SdfGrid;
-use distill_gpu::{Band, StepCount, StepCounts};
+use distill_gpu::{Band, FaceProbe, StepCount, StepCounts};
 
 use super::{
     outputs::StepOutputs,
@@ -12,7 +12,7 @@ use super::{
     status::{PipelineStatus, set_leaked, settle},
     wanted::{StepKey, fingerprint},
 };
-use crate::{Coarsened, VoxelizedSdf, voxelization::BrickLimit};
+use crate::{Coarsened, GridRoom, VoxelizedSdf, voxelization::BrickLimit};
 
 /// What each step of a run asked for and found, on its way back from the GPU.
 pub(super) struct Counting {
@@ -23,6 +23,10 @@ pub(super) struct Counting {
     pub(super) counts: StepCounts,
     /// The steps counted, in the order they are, each with the band its output held.
     pub(super) steps: Vec<(usize, Band)>,
+    /// The check of its result's faces, if its entity has room to fit to it. The room is
+    /// given it once the counts say the run had every brick it asked for: a result with
+    /// some missing does not reach where it should.
+    pub(super) faces: Option<FaceProbe>,
 }
 
 /// What the counts that came back since the last look say.
@@ -32,6 +36,8 @@ struct Arrived {
     overflowed: Option<u32>,
     /// What the latest run's steps found. An older run's are not the ones asked for now.
     latest: Option<Found>,
+    /// The check of the latest run's faces, if it had every brick it asked for.
+    faces: Option<FaceProbe>,
 }
 
 /// What the steps of a run found.
@@ -79,7 +85,7 @@ impl Found {
 fn take_arrived(entity: Entity, outputs: &mut StepOutputs, device: &RenderDevice) -> Arrived {
     let latest = outputs.generation;
     let mut arrived = Arrived::default();
-    outputs.counting.retain(|run| {
+    outputs.counting.retain_mut(|run| {
         let Some(counts) = run.counts.poll(device.wgpu_device()) else {
             return true;
         };
@@ -90,6 +96,7 @@ fn take_arrived(entity: Entity, outputs: &mut StepOutputs, device: &RenderDevice
                 let overflowed = Some(found.bricks()).filter(|&bricks| bricks > run.capacity);
                 arrived.overflowed = arrived.overflowed.max(overflowed);
                 if run.generation == latest {
+                    arrived.faces = run.faces.take().filter(|_| overflowed.is_none());
                     arrived.latest = Some(found);
                 }
             }
@@ -150,22 +157,27 @@ type Counted<'a> = (
     Option<&'a Coarsened>,
     Option<&'a Restored>,
     Option<&'a mut StepReads>,
+    Option<&'a mut GridRoom>,
 );
 
 /// Reads back what each run's steps asked for and found. The resolution follows what the
 /// latest run needs, its mesh's bricks and its steps': coarser when they pass the brick
 /// limit, and back to the resolution set when they fit there, once for the same steps. At
 /// the same resolution, a run that needed more than the pools now hold runs again with
-/// room. A step whose surface still reached past its bricks after its rounds is reported.
+/// room, and otherwise its room is fitted to where its result reaches. A step whose surface still reached past its bricks after its rounds is reported.
 pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: Query<Counted>) {
     let Some(device) = limit.device() else {
         return;
     };
     let most = limit.most();
-    for (entity, mut outputs, mut status, voxelized, coarsened, restored, mut step_reads) in
+    for (entity, mut outputs, mut status, voxelized, coarsened, restored, mut step_reads, room) in
         query.iter_mut()
     {
-        let Arrived { overflowed, latest } = take_arrived(entity, &mut outputs, device);
+        let Arrived {
+            overflowed,
+            latest,
+            faces,
+        } = take_arrived(entity, &mut outputs, device);
         if let Some(found) = &latest {
             set_leaked(&mut status, found.leaking());
             let keys = outputs.asked.as_ref().map(|asked| &asked.keys);
@@ -219,6 +231,12 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
             outputs.capacity = Some(outputs.capacity.unwrap_or(0).max(capacity));
             outputs.asked = None;
             continue;
+        }
+        // Of the steps the room is now fitted for: others' own run is on its way.
+        if let (Some(faces), Some(mut room), Some(asked)) = (faces, room, &outputs.asked)
+            && room.steps() == Some(fingerprint(&asked.keys))
+        {
+            room.probe(faces, voxelized.grid);
         }
         let leaking = latest.map_or(0, |found| found.leaking().count());
         if leaking > 0 {
