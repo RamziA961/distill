@@ -1,7 +1,7 @@
 //! The editor's icons, all from Phosphor, so they share one size and weight.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
+use bevy_egui::{EguiContext, egui};
 use egui_phosphor::regular;
 
 /// The size of the toolbar's icons, in logical pixels.
@@ -32,9 +32,17 @@ pub(super) enum Icon {
     Remove,
     /// Something went wrong.
     Failed,
-    DockLeft,
-    DockRight,
-    Float,
+    Undo,
+    Redo,
+    History,
+    /// The pipeline's panel.
+    Pipeline,
+    /// The script editor.
+    Script,
+    /// Move to a window of its own.
+    PopOut,
+    /// Move back into the app's window.
+    PutBack,
 }
 
 impl Icon {
@@ -57,9 +65,13 @@ impl Icon {
             Self::MoveDown => regular::ARROW_DOWN,
             Self::Remove => regular::TRASH,
             Self::Failed => regular::WARNING,
-            Self::DockLeft => regular::ARROW_LINE_LEFT,
-            Self::DockRight => regular::ARROW_LINE_RIGHT,
-            Self::Float => regular::APP_WINDOW,
+            Self::Undo => regular::ARROW_U_UP_LEFT,
+            Self::Redo => regular::ARROW_U_UP_RIGHT,
+            Self::History => regular::CLOCK_COUNTER_CLOCKWISE,
+            Self::Pipeline => regular::SIDEBAR_SIMPLE,
+            Self::Script => regular::CODE,
+            Self::PopOut => regular::ARROW_SQUARE_OUT,
+            Self::PutBack => regular::ARROW_SQUARE_IN,
         }
     }
 
@@ -76,13 +88,12 @@ fn fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// Adds the icons to the editor's fonts. They take effect from egui's next frame.
-pub(super) fn add_icon_font(mut contexts: EguiContexts, mut added: Local<bool>) -> Result {
-    if !*added {
-        contexts.ctx_mut()?.set_fonts(fonts());
-        *added = true;
+/// Adds the icons to the fonts of each window the editor draws in. They take effect from
+/// egui's next frame.
+pub(super) fn add_icon_font(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
+    for mut context in &mut contexts {
+        context.get_mut().set_fonts(fonts());
     }
-    Ok(())
 }
 
 #[cfg(test)]

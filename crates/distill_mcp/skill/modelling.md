@@ -57,7 +57,7 @@ end the pages to read when the task calls for them.
 6. **Report** what each step does and which parameters tune it.
 
 Why steps rather than one script: each can be previewed (`preview`), switched off
-(`set_enabled`), moved and tuned on its own in the user's Pipeline window, and its errors
+(`set_enabled`), moved and tuned on its own in the user's list of steps, and its errors
 point at it. Each reads the field the one before left, so small steps lose nothing.
 
 To try something you may not keep, make the change and look; if it does not work out, `undo`

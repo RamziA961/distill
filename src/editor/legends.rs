@@ -1,5 +1,5 @@
-//! What is written over the 3D view: the key at its bottom, with a legend for each thing
-//! shown and the model's size and volume, and whether the model is still being worked out.
+//! What is written over the 3D view: the key in its corner, with the colours of the view mode
+//! and the model's size and volume, and whether the model is still being worked out.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -20,44 +20,24 @@ const SPINNER_FADE: f32 = 0.3;
 /// How wide the spinner is, in logical pixels.
 const SPINNER_SIZE: f32 = 22.0;
 
-/// Draws the key centred at the bottom of `view`, the part of the window the 3D view
-/// covers: a legend for each thing shown that has one, or nothing.
+/// Draws the key at the bottom left of `view`, the part of the window the 3D view covers: the
+/// colours of the view mode, if it has a scale of them, over the model's size and volume.
 pub(super) fn draw_legends(ctx: &egui::Context, view: egui::Rect, shown: &Shown) {
-    let Shown {
-        preview,
-        section,
-        thin,
-        totals,
-        ..
-    } = shown;
-    let step_count = **preview == PreviewView::StepCount;
-    let sign = **preview == PreviewView::Sign;
-    let thin_walls = (**preview == PreviewView::ThinWalls)
-        .then_some(thin.threshold)
-        .flatten();
-    if !step_count && !sign && thin_walls.is_none() && !section.enabled && totals.totals.is_none() {
-        return;
-    }
     egui::Area::new(egui::Id::new("legends"))
-        .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(egui::pos2(view.center().x, view.bottom() - MARGIN))
-        .interactable(false)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(view.left_bottom() + egui::vec2(2.0 * MARGIN, -MARGIN))
         .show(ctx, |ui| {
-            egui::Frame::window(ui.style()).show(ui, |ui| {
-                if step_count {
-                    step_count_legend(ui);
+            match *shown.preview {
+                PreviewView::Shaded => {}
+                PreviewView::StepCount => step_count_legend(ui),
+                PreviewView::Sign => sign_legend(ui),
+                PreviewView::ThinWalls => {
+                    if let Some(threshold) = shown.thin.threshold {
+                        thin_walls_legend(ui, threshold);
+                    }
                 }
-                if sign {
-                    sign_legend(ui);
-                }
-                if let Some(threshold) = thin_walls {
-                    thin_walls_legend(ui, threshold);
-                }
-                if section.enabled {
-                    section_legend(ui);
-                }
-                totals_legend(ui, totals);
-            });
+            }
+            totals_legend(ui, &shown.totals);
         });
 }
 
@@ -108,9 +88,9 @@ fn spinner(ui: &mut egui::Ui) {
     ui.ctx().request_repaint();
 }
 
-/// The model's size and volume, in model units: the size's three numbers to the decimals
-/// that give the largest four significant figures. The numbers are dimmed while they are
-/// worked out again.
+/// The model's size and volume, in model units, and the size of the solid the section cuts:
+/// a size's numbers to the decimals that give the largest four significant figures. They are
+/// dimmed while they are worked out again.
 fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
     let Some(found) = totals.totals else {
         return;
@@ -120,94 +100,91 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
         let sides = sides.iter().map(|side| format!("{side:.places$}"));
         sides.collect::<Vec<_>>().join(" × ")
     };
-    let value = |text: String| {
+    let mut line = |text: String, hint: &str| {
         let text = egui::RichText::new(text);
-        if totals.updating { text.weak() } else { text }
+        let text = if totals.updating { text.weak() } else { text };
+        let label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+        ui.add(label.selectable(false)).on_hover_text(hint);
     };
-    egui::Grid::new("model totals")
-        .num_columns(2)
-        .spacing(egui::vec2(12.0, 2.0))
-        .show(ui, |ui| {
-            ui.weak("Size");
-            ui.label(value(match found.size {
-                Some(size) => across(&size.to_array()),
-                None => "no solid".to_string(),
-            }));
-            ui.end_row();
-            ui.weak("Volume");
-            ui.label(value(number(found.volume)));
-            ui.end_row();
-            if let Some(section) = totals.section {
-                ui.weak("Section");
-                ui.label(across(&section.to_array()));
-                ui.end_row();
-            }
-        });
+    if let Some(section) = totals.section {
+        let hint = "The size of the solid the section cuts, in model units";
+        line(format!("section {}", across(&section.to_array())), hint);
+    }
+    let size = match found.size {
+        Some(size) => across(&size.to_array()),
+        None => "no solid".to_string(),
+    };
+    line(
+        format!("{size}  ·  volume {}", number(found.volume)),
+        "The model's size along X, Y and Z, and its volume, in model units",
+    );
 }
 
-/// The section plane's colours, with the spacing of its lines.
-fn section_legend(ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        for (color, name) in [
-            (SECTION_INSIDE_COLOR, "inside"),
-            (SECTION_OUTSIDE_COLOR, "outside"),
-        ] {
-            swatch(ui, color);
-            ui.small(name);
-        }
-        ui.small(format!(
-            "· a line every {SECTION_CONTOUR_VOXELS} voxels, white on the surface"
+/// The colours the section plane is drawn in, each saying what it marks when hovered.
+pub(super) fn section_swatches(ui: &mut egui::Ui) {
+    for (color, side) in [
+        (SECTION_INSIDE_COLOR, "Inside the solid"),
+        (SECTION_OUTSIDE_COLOR, "Outside the solid"),
+    ] {
+        swatch(ui, color).on_hover_text(format!(
+            "{side}. A line every {SECTION_CONTOUR_VOXELS} voxels from the surface, which is \
+             white."
         ));
-    });
+    }
 }
 
-/// The step-count ramp, from blue to red, with its scale.
+/// A scale of colour from `from` to `to`, explained by `hint` when hovered.
+fn scale(ui: &mut egui::Ui, from: &str, to: String, hint: &str, color: impl Fn(f32) -> [f32; 3]) {
+    ui.small(from);
+    ramp(ui, color).on_hover_text(hint);
+    ui.small(to);
+}
+
+/// The step-count ramp, from blue to red.
 fn step_count_legend(ui: &mut egui::Ui) {
+    let hint = "How many times each ray sampled the field: red is costly to draw";
     ui.horizontal(|ui| {
-        ui.small("0");
         // The shader's: blue, through green, to red.
-        ramp(ui, |h| [h, 4.0 * h * (1.0 - h), 1.0 - h]);
-        ui.small(format!("{STEP_COUNT_SCALE}+ samples"));
+        let color = |h| [h, 4.0 * h * (1.0 - h), 1.0 - h];
+        scale(ui, "0", format!("{STEP_COUNT_SCALE}+ samples"), hint, color);
     });
 }
 
 /// The sign view's ramp, from a little inside the solid to a lot, and its colour for a sign
 /// error.
 fn sign_legend(ui: &mut egui::Ui) {
+    let voxels = 3.0 * SIGN_SCALE_VOXELS;
+    let color = |along: f32| {
+        let h = 1.0 - (-along * voxels / SIGN_SCALE_VOXELS).exp();
+        let [a, b] = [SIGN_THIN_COLOR, SIGN_THICK_COLOR];
+        [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * h)
+    };
+    let hint = "How much of each ray is inside the solid";
     ui.horizontal(|ui| {
-        ui.small("inside: 0");
-        let voxels = 3.0 * SIGN_SCALE_VOXELS;
-        ramp(ui, |along| {
-            let h = 1.0 - (-along * voxels / SIGN_SCALE_VOXELS).exp();
-            let [a, b] = [SIGN_THIN_COLOR, SIGN_THICK_COLOR];
-            [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * h)
-        });
-        ui.small(format!("{voxels} voxels"));
-        swatch(ui, SIGN_EDGE_COLOR);
-        ui.small("inside at the grid's edge: a sign error");
+        scale(ui, "0", format!("{voxels} voxels"), hint, color);
+        swatch(ui, SIGN_EDGE_COLOR).on_hover_text("Inside at the grid's edge: a sign error");
     });
 }
 
 /// The thin-wall ramp, from red for the thinnest to yellow near the threshold.
 fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
+    let hint = "Walls thinner than this are marked, red where thinnest";
     ui.horizontal(|ui| {
-        ui.small("0");
-        ramp(ui, |h| [1.0, 0.85 * h, 0.0]);
-        ui.small(number(threshold));
-        ui.weak(egui::RichText::new("· walls under this are marked").small());
+        scale(ui, "0", number(threshold), hint, |h| [1.0, 0.85 * h, 0.0]);
     });
 }
 
 /// A small square of `color`.
-fn swatch(ui: &mut egui::Ui, color: [f32; 3]) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+fn swatch(ui: &mut egui::Ui, color: [f32; 3]) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, rgb(color));
+    response
 }
 
 /// A strip of `color` at 0 to 1 along it.
-fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) {
+fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) -> egui::Response {
     const PARTS: u32 = 24;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
     let width = rect.width() / PARTS as f32;
     for i in 0..PARTS {
         let left = rect.left() + width * i as f32;
@@ -219,6 +196,7 @@ fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) {
         let along = (i as f32 + 0.5) / PARTS as f32;
         ui.painter().rect_filled(part, 0.0, rgb(color(along)));
     }
+    response
 }
 
 fn rgb([r, g, b]: [f32; 3]) -> egui::Color32 {

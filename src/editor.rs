@@ -1,5 +1,5 @@
-//! The model's pipeline built up step by step in a window of its own, and a panel to edit
-//! the selected step's script live. Edits go into the script's asset as they settle, the
+//! The model's pipeline built up step by step in one panel, and another to edit the selected
+//! step's script live. Edits go into the script's asset as they settle, the
 //! same path a changed file takes, so compiling, errors and keeping the last version that
 //! compiled are `distill_bevy`'s.
 //!
@@ -18,9 +18,9 @@ use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPi
 
 mod highlight;
 mod icon;
+mod layout;
 mod legends;
 mod measure;
-mod panel;
 mod section_gizmo;
 mod toolbar;
 
@@ -36,6 +36,7 @@ impl Plugin for EditorPlugin {
             EguiPlugin::default(),
             section_gizmo::SectionGizmoPlugin,
             measure::MeasurePlugin,
+            layout::ScriptWindowPlugin,
         ))
         // Input is not taken from the rest of the app while the editor wants it: the
         // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
@@ -48,10 +49,8 @@ impl Plugin for EditorPlugin {
         .add_systems(Startup, spawn_ui_camera)
         .insert_resource(Editor::default())
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
-        .add_systems(
-            EguiPrimaryContextPass,
-            (icon::add_icon_font, panel::draw_panel).chain(),
-        );
+        .add_systems(Update, icon::add_icon_font)
+        .add_systems(EguiPrimaryContextPass, layout::draw_editor);
     }
 }
 
@@ -79,15 +78,37 @@ fn spawn_ui_camera(mut commands: Commands) {
 /// What a step is listed as when it has no name and no script file.
 const UNNAMED: &str = "(unnamed)";
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug)]
 pub struct Editor {
-    /// Set when the script panel moves, so the pipeline window moves out of its way.
-    place_pipeline_window: bool,
     open: Option<OpenScript>,
     /// The step whose script is open, counted from 0.
     selected: usize,
-    placement: panel::Placement,
+    /// Whether the pipeline's panel is shown.
+    show_pipeline: bool,
+    script: ScriptPlace,
     box_edit: Option<BoxEdit>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            open: None,
+            selected: 0,
+            show_pipeline: true,
+            script: ScriptPlace::Panel,
+            box_edit: None,
+        }
+    }
+}
+
+/// Where the script editor is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScriptPlace {
+    Hidden,
+    /// Along the bottom of the app's window.
+    Panel,
+    /// In a window of its own.
+    Window,
 }
 
 /// A size being typed or dragged in the work box's field, not yet set.
@@ -151,6 +172,11 @@ fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
     (step.label().map(str::to_string))
         .or_else(file)
         .unwrap_or_else(|| UNNAMED.to_string())
+}
+
+/// Step `index`, counted from 0, as it is listed: "2. ripple".
+fn step_title(index: usize, step: &PipelineStep, asset_server: &AssetServer) -> String {
+    format!("{}. {}", index + 1, step_name(step, asset_server))
 }
 
 /// The name of the script file at `path`: its file name without the extension.

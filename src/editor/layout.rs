@@ -1,0 +1,250 @@
+//! Lays the editor out: a bar across the top, the pipeline on the left, the selected step's
+//! script along the bottom, and the 3D view in what is left, with its toolbar and key. Then
+//! applies what is done in them.
+
+use bevy::{camera::Viewport, ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
+use bevy_egui::{
+    EguiContexts,
+    egui::{self, LayerId, UiBuilder},
+};
+use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError};
+
+use super::{
+    Editor, ScriptPlace,
+    legends::{draw_empty, draw_legends, draw_spinner},
+    toolbar::{Shown, draw_toolbar},
+};
+use crate::{
+    camera::MainCamera,
+    command::{Command, RunCommand},
+    keymap::Action,
+    object::{History, OpenObject},
+    output::PickedSliceKind,
+};
+
+mod history;
+mod pipeline;
+mod script;
+mod script_window;
+mod top_bar;
+
+pub(super) use script_window::ScriptWindowPlugin;
+
+/// The pipeline panel's starting width, in logical pixels.
+const PIPELINE_WIDTH: f32 = 230.0;
+
+/// The script panel's starting height, in logical pixels.
+const SCRIPT_HEIGHT: f32 = 240.0;
+
+/// The least of the window the panels leave the 3D view, in logical pixels.
+const VIEW_LEAST: f32 = 160.0;
+
+/// What was done in the editor this frame, applied once they are drawn.
+#[derive(Default)]
+struct Actions {
+    select: Option<usize>,
+    /// Edits to the pipeline, sent as commands.
+    commands: Vec<Command>,
+}
+
+/// The open object's pipeline and its scripts.
+#[derive(SystemParam)]
+pub(super) struct Model<'w, 's> {
+    targets: Query<'w, 's, (&'static SdfPipeline, Option<&'static PipelineStatus>)>,
+    object: Option<Res<'w, OpenObject>>,
+    pipelines: Res<'w, Assets<Pipeline>>,
+    scripts: Res<'w, Scripts>,
+    asset_server: Res<'w, AssetServer>,
+}
+
+impl Model<'_, '_> {
+    /// The pipeline, once loaded.
+    fn pipeline(&self) -> Option<&Pipeline> {
+        let (target, _) = self.targets.iter().next()?;
+        self.pipelines.get(&target.pipeline)
+    }
+
+    /// The size of the box the object is worked on in, if it has no mesh.
+    fn box_size(&self) -> Option<f32> {
+        self.object.as_ref()?.box_size()
+    }
+
+    /// The selected step, and where it is in the pipeline.
+    fn selected(&self, editor: &Editor) -> Option<(usize, &PipelineStep)> {
+        let step = self.pipeline()?.steps.get(editor.selected)?;
+        Some((editor.selected, step))
+    }
+
+    /// Why step `step` could not run, if it could not.
+    fn step_error(&self, step: usize) -> Option<&StepError> {
+        self.targets.iter().next()?.1?.step_error(step)
+    }
+
+    /// Whether what is shown is not yet what the pipeline asks for.
+    fn is_settling(&self) -> bool {
+        let mut statuses = self.targets.iter().map(|(_, status)| status);
+        statuses.any(|status| status.is_none_or(|status| !status.is_settled()))
+    }
+
+    /// Whether there is nothing to show yet: no mesh, and no step that runs.
+    fn is_empty(&self) -> bool {
+        self.box_size().is_some()
+            && self
+                .pipeline()
+                .is_some_and(|pipeline| pipeline.steps.iter().all(|step| !step.enabled))
+    }
+}
+
+/// Draws the editor over the window, applies what is done in it, and keeps the 3D view
+/// beside it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_editor(
+    mut contexts: EguiContexts,
+    mut editor: ResMut<Editor>,
+    model: Model,
+    history: Res<History>,
+    mut slice_kind: ResMut<PickedSliceKind>,
+    mut shown: Shown,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut camera: Single<&mut Camera, With<MainCamera>>,
+    time: Res<Time<Real>>,
+    mut requests: MessageWriter<Action>,
+    mut commands: MessageWriter<RunCommand>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?.clone();
+    let mut actions = Actions::default();
+    let now = time.elapsed_secs_f64();
+    let mut root = root_ui(&ctx);
+    egui::Panel::top("top bar").show(&mut root, |ui| {
+        top_bar::contents(
+            ui,
+            &mut editor,
+            &model,
+            &history,
+            &mut slice_kind,
+            &mut requests,
+            &mut actions,
+        );
+    });
+    // Dragged past its least size, a panel hides; its edge or the top bar's button shows it.
+    let mut show_pipeline = editor.show_pipeline;
+    let docked = editor.script == ScriptPlace::Panel;
+    let mut show_script = docked;
+    egui::Panel::left("pipeline")
+        .resizable(true)
+        .default_size(PIPELINE_WIDTH)
+        .max_size((root.available_width() - VIEW_LEAST).max(0.0))
+        .show_collapsible(&mut root, &mut show_pipeline, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                pipeline::steps(ui, &editor, &model, &mut actions);
+                pipeline::selected_step(ui, &editor, &model, &mut actions);
+            });
+        });
+    egui::Panel::bottom("script")
+        .resizable(true)
+        .default_size(SCRIPT_HEIGHT)
+        .max_size((root.available_height() - VIEW_LEAST).max(0.0))
+        .show_collapsible(&mut root, &mut show_script, |ui| {
+            // As tall as it was left, however little there is to say of the step.
+            ui.expand_to_include_rect(ui.max_rect());
+            script::contents(ui, &mut editor, &model, now);
+        });
+    editor.show_pipeline = show_pipeline;
+    if show_script != docked {
+        editor.script = match show_script {
+            true => ScriptPlace::Panel,
+            false => ScriptPlace::Hidden,
+        };
+    }
+    let view = root.available_rect_before_wrap();
+
+    draw_toolbar(&ctx, view, &mut shown, &mut requests);
+    if model.is_empty() {
+        draw_empty(&ctx, view);
+    }
+    draw_legends(&ctx, view, &shown);
+    draw_spinner(&ctx, view, model.is_settling());
+
+    apply(&mut editor, actions, &mut commands);
+    fit_camera(&mut camera, &window, view);
+    Ok(())
+}
+
+/// All of the window `ctx` draws in, for panels to take their places in.
+fn root_ui(ctx: &egui::Context) -> egui::Ui {
+    egui::Ui::new(
+        ctx.clone(),
+        "root".into(),
+        UiBuilder::new()
+            .layer_id(LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    )
+}
+
+/// Applies what was done to the editor, and sends the edits to the pipeline.
+fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
+    if let Some(step) = actions.select {
+        editor.selected = step;
+    }
+    commands.write_batch(actions.commands.into_iter().map(RunCommand));
+}
+
+/// Keeps the 3D camera drawing in `view`, the part of the window the panels leave.
+fn fit_camera(camera: &mut Camera, window: &Window, view: egui::Rect) {
+    let size = window.physical_size();
+    let physical = |pos: egui::Pos2| {
+        let pos = Vec2::new(pos.x, pos.y) * window.scale_factor();
+        pos.round().max(Vec2::ZERO).as_uvec2()
+    };
+    // At least a pixel, within the window: a camera cannot draw in less.
+    let min = physical(view.min).min(size.saturating_sub(UVec2::ONE));
+    let max = physical(view.max).min(size).max(min + 1);
+    let viewport = Some(Viewport {
+        physical_position: min,
+        physical_size: max - min,
+        ..default()
+    });
+    let unchanged = match (&camera.viewport, &viewport) {
+        (Some(old), Some(new)) => {
+            old.physical_position == new.physical_position && old.physical_size == new.physical_size
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
+        camera.viewport = viewport;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::window::WindowResolution;
+
+    use super::*;
+
+    /// The camera draws in what the panels leave, at the window's scale, and always in at
+    /// least a pixel of the window, however little they leave.
+    #[test]
+    fn the_camera_draws_in_what_the_panels_leave() {
+        let window = Window {
+            resolution: WindowResolution::new(1000, 800).with_scale_factor_override(2.0),
+            ..default()
+        };
+        let fitted = |min: [f32; 2], max: [f32; 2]| {
+            let mut camera = Camera::default();
+            let view = egui::Rect::from_min_max(min.into(), max.into());
+            fit_camera(&mut camera, &window, view);
+            let viewport = camera.viewport.unwrap();
+            (viewport.physical_position, viewport.physical_size)
+        };
+        assert_eq!(
+            fitted([100.0, 20.0], [500.0, 300.0]),
+            (UVec2::new(200, 40), UVec2::new(800, 560))
+        );
+        assert_eq!(
+            fitted([500.0, 400.0], [500.0, 400.0]),
+            (UVec2::new(999, 799), UVec2::ONE)
+        );
+        assert_eq!(fitted([100.0, 20.0], [90.0, 10.0]).1, UVec2::ONE);
+    }
+}

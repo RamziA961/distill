@@ -188,9 +188,14 @@ impl Plugin for KeymapPlugin {
     }
 }
 
-/// Sends the actions whose app shortcuts were pressed this frame.
+/// Sends the actions whose app shortcuts were pressed in the app's window this frame.
 fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> Result {
-    let ctx = contexts.ctx_mut()?;
+    send_shortcuts(contexts.ctx_mut()?, &mut actions);
+    Ok(())
+}
+
+/// Sends the actions whose app shortcuts were pressed in the window `ctx` draws in.
+pub fn send_shortcuts(ctx: &egui::Context, actions: &mut MessageWriter<Action>) {
     let shortcuts = app_shortcuts();
     let typing = ctx.egui_wants_keyboard_input();
     ctx.input_mut(|input| {
@@ -203,7 +208,6 @@ fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> R
             }
         }
     });
-    Ok(())
 }
 
 /// Sends the actions whose view keys or characters were pressed this frame.
@@ -213,10 +217,14 @@ fn view_keys(
     egui: Res<EguiWantsInput>,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Camera, With<MainCamera>>,
+    mut contexts: EguiContexts,
     mut actions: MessageWriter<Action>,
-) {
-    if egui.wants_any_keyboard_input() {
-        return;
+) -> Result {
+    // Only the app's own window counts: a script being edited in a window of its own keeps
+    // the keyboard there while this one is used.
+    let ctx = contexts.ctx_mut()?;
+    if !window.focused || ctx.egui_wants_keyboard_input() || ctx.any_popup_open() {
+        return Ok(());
     }
     let modified = keys.get_pressed().any(|key| is_modifier(*key));
     let over_view = pointer_over_view(&window, &camera, &egui);
@@ -232,6 +240,7 @@ fn view_keys(
             actions.write(*action);
         }
     }
+    Ok(())
 }
 
 /// Passes the file actions on to the open object, to ask for a path or about unsaved
