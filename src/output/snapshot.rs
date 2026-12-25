@@ -132,7 +132,7 @@ async fn write_layers(
     file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, CommandError> {
-    let written = files::each(layers, |i| {
+    let written = files::each_while_drawing(layers, |i| {
         let file = file(i);
         let written = into.write(&file, |out| {
             let image = slice(i);

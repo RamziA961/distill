@@ -82,7 +82,7 @@ const HELD_UP: Duration = Duration::from_millis(100);
 
 /// What `item`, such as writing a file, gives for each number under `count`, in order. The
 /// page draws and answers in between.
-pub async fn each<T>(count: u32, item: impl Fn(u32) -> T) -> Vec<T> {
+pub async fn each_while_drawing<T>(count: u32, item: impl Fn(u32) -> T) -> Vec<T> {
     let mut results = Vec::new();
     let mut drawn = Instant::now();
     for i in 0..count {

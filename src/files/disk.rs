@@ -63,7 +63,7 @@ pub fn place(folder: &Path) -> String {
 }
 
 /// What `item`, such as writing a file, gives for each number under `count`, in order.
-pub async fn each<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
+pub async fn each_while_drawing<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
     parallel::each(count, item)
 }
 
