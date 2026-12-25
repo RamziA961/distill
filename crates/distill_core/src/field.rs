@@ -165,6 +165,21 @@ impl<'a> Field<'a> {
         (filled * f64::from(h).powi(3)) as f32
     }
 
+    /// Whether `p` is in the solid: whether [`Self::sample`] is negative there, found without
+    /// it where every voxel it would read is in cells on one side of the surface.
+    fn is_inside(&self, p: Vec3) -> bool {
+        let known = self.by_cells().and_then(|sparse| {
+            let base = ((p - self.grid.min) / self.grid.voxel_size - 0.5).floor();
+            let voxel = |index: IVec3| {
+                let last = self.grid.resolution.as_ivec3() - 1;
+                index.clamp(IVec3::ZERO, last).as_uvec3()
+            };
+            let base = base.as_ivec3();
+            sparse.side_between(voxel(base), voxel(base + 1))
+        });
+        known.unwrap_or_else(|| self.sample(p) < 0.0)
+    }
+
     /// The rectangle around the solid where the plane through `point` spanned by the unit,
     /// square axes `u` and `v` crosses it, as its corners along them from `point`. The plane
     /// is sampled a voxel apart within the grid, and the rectangle reaches to where the
@@ -176,31 +191,38 @@ impl<'a> Field<'a> {
         // Far enough either way to cross the whole grid, whichever way the plane faces.
         let reach = (bounds.max - bounds.min).length() / 2.0 + (point - bounds.center()).length();
         let count = (reach / h).ceil() as i32;
-        let at = |i: i32, j: i32| Vec2::new(i as f32, j as f32) * h;
-        let value = |i: i32, j: i32| {
+        let at = |i: i32, j: i32| {
             let p = point + u * (i as f32 * h) + v * (j as f32 * h);
-            (p.cmpge(bounds.min).all() && p.cmple(bounds.max).all()).then(|| self.sample(p))
+            (p.cmpge(bounds.min).all() && p.cmple(bounds.max).all()).then_some(p)
         };
-        let (mut min, mut max) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-        for j in -count..=count {
-            for i in -count..=count {
-                let Some(inside) = value(i, j).filter(|&value| value < 0.0) else {
-                    continue;
-                };
-                min = min.min(at(i, j));
-                max = max.max(at(i, j));
-                for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let Some(outside) = value(i + di, j + dj).filter(|&value| value >= 0.0) else {
-                        continue;
-                    };
-                    let t = inside / (inside - outside);
-                    let crossing = at(i, j) + Vec2::new(di as f32, dj as f32) * (t * h);
-                    min = min.min(crossing);
-                    max = max.max(crossing);
-                }
-            }
-        }
-        (min.x <= max.x).then_some((min, max))
+        let inside = |i: i32, j: i32| at(i, j).is_some_and(|p| self.is_inside(p));
+
+        // In from each side to the first line of samples with one inside.
+        let mut all = -count..=count;
+        let column = |i: &i32| (-count..=count).any(|j| inside(*i, j));
+        let left = all.clone().find(column)?;
+        let right = all.clone().rev().find(column)?;
+        let row = |j: &i32| (left..=right).any(|i| inside(i, *j));
+        let low = all.clone().find(row)?;
+        let high = all.rfind(row)?;
+
+        // How far past sample `(i, j)`, if it is inside, the surface is towards the next one
+        // that way. The lines further in reach no further than the first does.
+        let past = |i: i32, j: i32, di: i32, dj: i32| {
+            let inside = self.sample(at(i, j)?);
+            let outside = self.sample(at(i + di, j + dj)?);
+            (inside < 0.0 && outside >= 0.0).then(|| inside / (inside - outside) * h)
+        };
+        let furthest =
+            |past: &mut dyn Iterator<Item = Option<f32>>| past.flatten().fold(0.0, f32::max);
+        let across = |i, di| furthest(&mut (low..=high).map(|j| past(i, j, di, 0)));
+        let along = |j, dj| furthest(&mut (left..=right).map(|i| past(i, j, 0, dj)));
+        let min = Vec2::new(left as f32, low as f32) * h;
+        let max = Vec2::new(right as f32, high as f32) * h;
+        Some((
+            min - Vec2::new(across(left, -1), along(low, -1)),
+            max + Vec2::new(across(right, 1), along(high, 1)),
+        ))
     }
 
     /// The box around the solid within `region`: every voxel centre inside it, and every
@@ -658,5 +680,86 @@ mod tests {
             assert!((height - expected).abs() < 1e-3, "{heights:?}");
         }
         assert!((hits[1].distance - hits[0].distance - 0.25).abs() < 1e-3);
+    }
+
+    /// [`Field::extent_in_plane`] worked out from every sample and those around it.
+    fn extent_from_every_sample(
+        field: &Field,
+        point: Vec3,
+        u: Vec3,
+        v: Vec3,
+    ) -> Option<(Vec2, Vec2)> {
+        let h = field.grid.voxel_size;
+        let bounds = field.grid.bounds();
+        // Far enough either way to cross the whole grid, whichever way the plane faces.
+        let reach = (bounds.max - bounds.min).length() / 2.0 + (point - bounds.center()).length();
+        let count = (reach / h).ceil() as i32;
+        let at = |i: i32, j: i32| Vec2::new(i as f32, j as f32) * h;
+        let value = |i: i32, j: i32| {
+            let p = point + u * (i as f32 * h) + v * (j as f32 * h);
+            (p.cmpge(bounds.min).all() && p.cmple(bounds.max).all()).then(|| field.sample(p))
+        };
+        let (mut min, mut max) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for j in -count..=count {
+            for i in -count..=count {
+                let Some(inside) = value(i, j).filter(|&value| value < 0.0) else {
+                    continue;
+                };
+                min = min.min(at(i, j));
+                max = max.max(at(i, j));
+                for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some(outside) = value(i + di, j + dj).filter(|&value| value >= 0.0) else {
+                        continue;
+                    };
+                    let t = inside / (inside - outside);
+                    let crossing = at(i, j) + Vec2::new(di as f32, dj as f32) * (t * h);
+                    min = min.min(crossing);
+                    max = max.max(crossing);
+                }
+            }
+        }
+        (min.x <= max.x).then_some((min, max))
+    }
+
+    #[test]
+    fn a_planes_extent_is_that_of_all_its_samples() {
+        let grid = SdfGrid {
+            min: Vec3::new(-1.3, -1.2, -1.1),
+            voxel_size: 0.05,
+            resolution: UVec3::new(53, 48, 45),
+        };
+        // A ball with a hole through it, and a small one apart from it.
+        let values: Vec<f32> = (grid.indices())
+            .map(|index| {
+                let p = grid.voxel_center(index);
+                let ball = (p.length() - 0.8).max(0.3 - p.truncate().length());
+                ball.min(p.distance(Vec3::new(0.95, 0.9, 0.8)) - 0.12)
+            })
+            .collect();
+        let dense = Field::new(grid, &values).unwrap();
+        let sparse = SparseField::from_dense(&dense);
+        let leaked = sparse.clone().leaked(true);
+        let mut found = 0;
+        for normal in [Vec3::X, Vec3::Z, Vec3::new(1.0, 2.0, -0.5), Vec3::ONE] {
+            let normal = normal.normalize();
+            let u = normal.any_orthonormal_vector();
+            let v = normal.cross(u);
+            for offset in -12..=12 {
+                let point = normal * (offset as f32 * 0.11);
+                for field in [dense, Field::sparse(&sparse), Field::sparse(&leaked)] {
+                    let expected = extent_from_every_sample(&field, point, u, v);
+                    let extent = field.extent_in_plane(point, u, v);
+                    let alike = match (extent, expected) {
+                        (Some((min, max)), Some((low, high))) => {
+                            min.abs_diff_eq(low, 1e-5) && max.abs_diff_eq(high, 1e-5)
+                        }
+                        (extent, expected) => extent == expected,
+                    };
+                    assert!(alike, "{normal} {offset}: {extent:?}, not {expected:?}");
+                    found += usize::from(extent.is_some());
+                }
+            }
+        }
+        assert!(found > 100, "{found} planes cross the solid");
     }
 }

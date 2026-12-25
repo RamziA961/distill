@@ -196,6 +196,32 @@ impl SparseField {
         self.far(cell * BRICK, cell) < 0.0
     }
 
+    /// Whether every voxel from `low` to `high` is inside the solid, or every one outside it,
+    /// as far as their cells tell: `None` if one has a brick, or they are on both sides. Not
+    /// for a field that [`Self::leaked`].
+    pub(crate) fn side_between(&self, low: UVec3, high: UVec3) -> Option<bool> {
+        let (low, high) = (low / BRICK, high / BRICK);
+        let mut side = None;
+        for z in low.z..=high.z {
+            for y in low.y..=high.y {
+                for x in low.x..=high.x {
+                    let cell = UVec3::new(x, y, z);
+                    if self.has_brick(cell) {
+                        return None;
+                    }
+                    let corners = self.cells + 1;
+                    let corner = x + y * corners.x + z * corners.x * corners.y;
+                    let inside = self.coarse[corner as usize] < 0.0;
+                    if side.is_some_and(|side| side != inside) {
+                        return None;
+                    }
+                    side = Some(inside);
+                }
+            }
+        }
+        side
+    }
+
     /// The cells with bricks, by their place along each axis.
     pub(crate) fn brick_cells(&self) -> impl Iterator<Item = UVec3> + '_ {
         box_indices(self.cells).filter(|&cell| self.table[self.cell_index(cell)] != EMPTY)
