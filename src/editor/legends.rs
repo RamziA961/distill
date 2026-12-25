@@ -1,5 +1,5 @@
-//! The key at the bottom of the 3D view: a legend for each thing shown, and the model's
-//! size and volume.
+//! What is written over the 3D view: the key at its bottom, with a legend for each thing
+//! shown and the model's size and volume, and whether the model is still being worked out.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -12,6 +12,13 @@ use super::{
     measure::{ModelTotals, decimals, number},
     toolbar::{MARGIN, Shown},
 };
+
+/// How long the spinner takes to fade in and out, in seconds: long enough that a change done
+/// in a few frames hardly shows it.
+const SPINNER_FADE: f32 = 0.3;
+
+/// How wide the spinner is, in logical pixels.
+const SPINNER_SIZE: f32 = 22.0;
 
 /// Draws the key centred at the bottom of `view`, the part of the window the 3D view
 /// covers: a legend for each thing shown that has one, or nothing.
@@ -65,6 +72,40 @@ pub(super) fn draw_empty(ctx: &egui::Context, view: egui::Rect) {
                 ui.label("Nothing here yet. Add a step that makes a shape.");
             });
         });
+}
+
+/// Turns a spinner in the bottom right corner of `view` while the model is `settling`: what
+/// is drawn may then still be the model as it was before the last change.
+pub(super) fn draw_spinner(ctx: &egui::Context, view: egui::Rect, settling: bool) {
+    let id = egui::Id::new("settling");
+    let opacity = ctx.animate_bool_with_time(id, settling, SPINNER_FADE);
+    if opacity == 0.0 {
+        return;
+    }
+    egui::Area::new(id)
+        .pivot(egui::Align2::RIGHT_BOTTOM)
+        .fixed_pos(view.right_bottom() - egui::Vec2::splat(2.0 * MARGIN))
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(opacity);
+            spinner(ui);
+        });
+}
+
+/// Three quarters of a circle, turning once a second. egui's own shrinks to a dot as it turns.
+fn spinner(ui: &mut egui::Ui) {
+    const POINTS: usize = 32;
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SPINNER_SIZE), egui::Sense::hover());
+    let stroke = egui::Stroke::new(2.5, ui.visuals().text_color());
+    let radius = (SPINNER_SIZE - stroke.width) / 2.0;
+    let turned = ui.input(|input| input.time).fract() as f32;
+    let arc = (0..=POINTS).map(|point| {
+        let along = 0.75 * point as f32 / POINTS as f32;
+        let angle = (turned + along) * std::f32::consts::TAU;
+        rect.center() + radius * egui::Vec2::angled(angle)
+    });
+    ui.painter().line(arc.collect(), stroke);
+    ui.ctx().request_repaint();
 }
 
 /// The model's size and volume, in model units: the size's three numbers to the decimals
@@ -182,4 +223,41 @@ fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) {
 
 fn rgb([r, g, b]: [f32; 3]) -> egui::Color32 {
     egui::Rgba::from_rgb(r, g, b).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The spinner fades in while the model settles, inside the view, and leaves nothing
+    /// drawn once it has.
+    #[test]
+    fn the_spinner_turns_only_while_the_model_settles() {
+        let ctx = egui::Context::default();
+        let view = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(400.0, 300.0));
+        let mut seconds = 0.0;
+        // Past the fade, a tenth of a second a frame.
+        let mut drawn = |settling| {
+            let mut rects = Vec::new();
+            for _ in 0..10 {
+                seconds += 0.1;
+                let input = egui::RawInput {
+                    time: Some(seconds),
+                    ..default()
+                };
+                let mut output = ctx.run_ui(input, |ui| draw_spinner(ui.ctx(), view, settling));
+                // Nothing draws the frame, so its font textures are never uploaded.
+                output.textures_delta.clear();
+                rects = (output.shapes.iter())
+                    .map(|shape| shape.shape.visual_bounding_rect())
+                    .filter(|rect| rect.is_positive())
+                    .collect();
+            }
+            rects
+        };
+        assert!(drawn(false).is_empty());
+        let turning = drawn(true);
+        assert!(!turning.is_empty() && turning.iter().all(|rect| view.contains_rect(*rect)));
+        assert!(drawn(false).is_empty());
+    }
 }

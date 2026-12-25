@@ -124,6 +124,9 @@ The model is held on a grid of voxels, as many as a cube of 512 a side has, spen
 around the mesh. Details thinner than about two voxels are lost. Steps that grow or move the
 model get room around it by themselves.
 
+A spinner turns in the bottom right corner while a change is worked out. Until it goes, the
+view may still show the model as it was before.
+
 The voxels are coarser for a model whose surface would take more memory than its budget, 256
 MiB, or whose result reaches far past the mesh. A result with no end on some side, such as a
 ground plane, is cut at the grid's edge.
