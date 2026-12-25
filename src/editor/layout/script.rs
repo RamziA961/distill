@@ -1,115 +1,38 @@
-//! The script panel: the selected step's name and script, or what it does if it is built in,
-//! and what is wrong with it.
+//! The script panel: the selected step's script, and what is wrong with it.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use distill_bevy::{Operation, PipelineStep, StepError};
+use distill_bevy::StepError;
 use distill_gpu::ScriptError;
 
-use super::{Actions, Model, Placement};
-use crate::{
-    command::Command,
-    editor::{Editor, OpenScript, highlight, icon::Icon, step_name},
-    operation,
-};
+use super::Model;
+use crate::editor::{Editor, OpenScript, highlight, step_title};
 
 /// Draws the panel's contents. `now` is when a script typed in is edited.
-pub(super) fn contents(
-    ui: &mut egui::Ui,
-    editor: &mut Editor,
-    model: &Model,
-    now: f64,
-    actions: &mut Actions,
-) {
-    let selected = editor.selected;
-    let step = model
-        .pipeline()
-        .and_then(|pipeline| pipeline.steps.get(selected));
-    let Some(step) = step else {
-        ui.label(if model.targets.is_empty() {
-            "Import a mesh or open an object to begin."
-        } else {
-            "Add a step in the Pipeline window to write its script."
+pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, now: f64) {
+    let Some((index, step)) = model.selected(editor) else {
+        ui.weak(match model.targets.is_empty() {
+            true => "Start a new object, import a mesh or open an object to begin.",
+            false => "Add a step to write its script.",
         });
         return;
     };
-    header(ui, editor, selected, step, &model.asset_server, actions);
-    let status = model.targets.iter().next().and_then(|(_, status)| status);
-    let step_error = status.and_then(|status| status.step_error(selected));
-    if let Some(operation) = step.operation() {
-        built_in(ui, operation, step_error);
+    ui.strong(step_title(index, step, &model.asset_server));
+    if step.operation().is_some() {
+        ui.weak("This step is built in: it has no script to edit.");
         return;
     }
+    let step_error = model.step_error(index);
     let Some(open) = editor.open.as_mut() else {
         return;
     };
     let compiled = model.scripts.get(&open.handle);
     let compile_error = compiled.and_then(|compiled| compiled.error());
     errors(ui, open, compile_error, step_error, &model.asset_server);
-    ui.separator();
     let error_line = compile_error
         .and_then(|error| error.location())
         .map(|location| location.line);
     code(ui, open, error_line, now);
-}
-
-/// The selected step's name, and the placement buttons.
-fn header(
-    ui: &mut egui::Ui,
-    editor: &Editor,
-    index: usize,
-    step: &PipelineStep,
-    asset_server: &AssetServer,
-    actions: &mut Actions,
-) {
-    ui.horizontal(|ui| {
-        let mut name = step.name.clone().unwrap_or_default();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut name)
-                    .hint_text(step_name(step, asset_server))
-                    .desired_width(160.0),
-            )
-            .on_hover_text("The step's name")
-            .changed()
-        {
-            actions
-                .commands
-                .push(Command::RenameStep { step: index, name });
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (placement, icon, hint) in [
-                (Placement::Floating, Icon::Float, "Float as a window"),
-                (Placement::Right, Icon::DockRight, "Dock on the right"),
-                (Placement::Left, Icon::DockLeft, "Dock on the left"),
-            ] {
-                let current = editor.placement == placement;
-                if ui
-                    .selectable_label(current, icon.glyph())
-                    .on_hover_text(hint)
-                    .clicked()
-                    && !current
-                {
-                    actions.place = Some(placement);
-                }
-            }
-        });
-    });
-}
-
-/// What a step doing `operation` does and when to use it, in place of a script, and what is
-/// wrong with it.
-fn built_in(ui: &mut egui::Ui, operation: Operation, error: Option<&StepError>) {
-    if let Some(error) = error {
-        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
-    }
-    ui.separator();
-    let about = operation::about(operation);
-    ui.label(about.does);
-    ui.add_space(ui.spacing().item_spacing.y);
-    ui.label(about.when);
-    ui.add_space(ui.spacing().item_spacing.y);
-    ui.weak("This step is built in: it has no script or values to edit.");
 }
 
 /// Everything wrong with the open script, from loading it to running it.

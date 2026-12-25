@@ -1,4 +1,4 @@
-//! The toolbar centred at the top of the 3D view, one row of controls: how the raymarched
+//! The toolbar centred at the top of the 3D view: how the raymarched
 //! preview is shown, the section through it, the measuring tools, the camera's views, and
 //! the list of controls.
 
@@ -8,6 +8,7 @@ use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
 use super::{
     icon::Icon,
+    legends::section_swatches,
     measure::{Measure, ModelTotals, Tool},
 };
 use crate::{keymap::Action, lighting::CameraLight};
@@ -91,7 +92,8 @@ pub(super) fn draw_toolbar(
                         thin_wall_threshold(ui, threshold);
                     }
                     ui.separator();
-                    section_controls(ui, &mut cut);
+                    ui.toggle_value(&mut cut.enabled, Icon::Section.large())
+                        .on_hover_text("Section");
                     ui.separator();
                     measure_tools(ui, &mut tool.0);
                     ui.separator();
@@ -105,6 +107,10 @@ pub(super) fn draw_toolbar(
                         requests.write(Action::Help);
                     }
                 });
+                // On a row of its own, so the bar fits beside the panels of a small window.
+                if cut.enabled {
+                    ui.horizontal(|ui| section_controls(ui, &mut cut));
+                }
             });
         });
     // Only a change marks them changed, as that rewrites every preview's material.
@@ -139,14 +145,8 @@ fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
     .on_hover_text("Mark walls thinner than this, in model units");
 }
 
-/// Turns the section on and off and, while it is on, picks its axis, which side is cut
-/// away, and where it crosses the grid.
+/// Picks the section's axis, which side is cut away, and where it crosses the grid.
 fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
-    ui.toggle_value(&mut section.enabled, Icon::Section.large())
-        .on_hover_text("Section");
-    if !section.enabled {
-        return;
-    }
     for (axis, label) in AXES {
         if ui
             .selectable_label(section.axis() == Some(axis), label)
@@ -156,10 +156,11 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
             section.direction = axis.unit();
         }
     }
-    ui.toggle_value(&mut section.flipped, Icon::Flip.large())
+    ui.toggle_value(&mut section.flipped, Icon::Flip.glyph())
         .on_hover_text("Cut away the other side");
     ui.add(egui::Slider::new(&mut section.position, 0.0..=1.0).show_value(false))
         .on_hover_text("Where the section crosses the grid");
+    section_swatches(ui);
 }
 
 /// Turns the measuring tools on and off, one at a time.

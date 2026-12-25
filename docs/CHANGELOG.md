@@ -112,3 +112,4 @@ none.
 | 2026-12-24 | A `PipelineStep` holds a `StepKind`: a script with its values, or a built-in `Operation`, for steps that are not scripts. The first, `TrueDistances`, measures a field's distances again from its own surface. Commands, the status and pipeline files name it, and an object with one is written in format 3. |
 | 2026-12-25 | A step's GPU work is a `StepWork`, a list of dispatches recorded any part at a time, so runs and rough looks are cut into short submissions within a step, not only between steps. |
 | 2026-12-25 | `GridRoom` also holds the whole input of each step that needs its input's surface, as `TrueDistances` does. |
+| 2026-12-25 | The editor is laid out in `src/editor/layout.rs`, in place of `panel.rs`: a top bar for the object, a pipeline panel on the left and a script panel along the bottom. The Pipeline window, and docking or floating the script panel, are gone. |

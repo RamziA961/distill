@@ -48,12 +48,16 @@ script are one change.
 
 ## The editor
 
-The pipeline window, the script panel and the toolbar are drawn with `bevy_egui`, used by
-the app only. Their buttons and the keys send commands as messages. The dialogs and the
+The top bar, the pipeline and script panels and the toolbar are drawn with `bevy_egui`, used
+by the app only. Their buttons and the keys send commands as messages. The dialogs and the
 unsaved-changes question come before a command is sent.
 
 One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
 its `Action`s, so nothing works only by keyboard.
+
+Each control has one place, by what it acts on: the object as a whole in the top bar, the
+steps in the pipeline panel, what the 3D view shows in its toolbar, and what it measures in
+its corner.
 
 ## Exports and measuring
 
@@ -110,7 +114,7 @@ clients, and the sub-agents of others, cannot read resources.
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs` |
-| Editor | `src/editor.rs`: its panel in `src/editor/panel.rs`, toolbar in `src/editor/toolbar.rs`, key in `src/editor/legends.rs` |
+| Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, key in `src/editor/legends.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |

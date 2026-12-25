@@ -32,9 +32,13 @@ pub(super) enum Icon {
     Remove,
     /// Something went wrong.
     Failed,
-    DockLeft,
-    DockRight,
-    Float,
+    Undo,
+    Redo,
+    History,
+    /// The pipeline's panel.
+    Pipeline,
+    /// The script's panel.
+    Script,
 }
 
 impl Icon {
@@ -57,9 +61,11 @@ impl Icon {
             Self::MoveDown => regular::ARROW_DOWN,
             Self::Remove => regular::TRASH,
             Self::Failed => regular::WARNING,
-            Self::DockLeft => regular::ARROW_LINE_LEFT,
-            Self::DockRight => regular::ARROW_LINE_RIGHT,
-            Self::Float => regular::APP_WINDOW,
+            Self::Undo => regular::ARROW_U_UP_LEFT,
+            Self::Redo => regular::ARROW_U_UP_RIGHT,
+            Self::History => regular::CLOCK_COUNTER_CLOCKWISE,
+            Self::Pipeline => regular::SIDEBAR_SIMPLE,
+            Self::Script => regular::CODE,
         }
     }
 

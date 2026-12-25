@@ -15,9 +15,9 @@ and [GLOSSARY.md](GLOSSARY.md) the words used here.
 
 The app works on one object at a time: a mesh and the pipeline run on it, saved together in
 a `.distill.ron` file with the source of every script, so it opens anywhere. Started with no
-file, the app opens empty. With the buttons at the top of the Pipeline window, open an
-object, import an OBJ mesh, such as those in `assets/models`, or start a new object. The
-[command line](CLI.md) can do each as it starts the app.
+file, the app opens empty. From the **File** menu, open an object, import an OBJ mesh, such
+as those in `assets/models`, or start a new object. The [command line](CLI.md) can do each
+as it starts the app.
 
 A new object has no mesh: its steps add the shapes. Its first step starts as a ball, and the
 same script adds one to whatever other steps have made:
@@ -34,20 +34,21 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 
 Put another shape from the [library](../crates/distill_gpu/src/shaders/sdf.wesl) in the
 ball's place to add that instead. The object is worked on in a box about the origin, 2 units
-a side unless you change **Work box** in the Pipeline window. The box sets how fine the
-detail is, so make it about the model's size; shapes can still reach past it.
+a side unless you change **Work box** in the top bar. The box sets how fine the detail is,
+so make it about the model's size; shapes can still reach past it.
 
 The window's title marks unsaved changes with `*`, and the app asks before losing them.
 
 ## The pipeline
 
 A pipeline is a list of steps run in order, each reading what the one before left. In the
-Pipeline window you add, rename, reorder, switch off and remove steps, and preview the model
-as any step leaves it (the eye). Every change shows as soon as the steps have run again.
+panel on the left you add and switch off steps, preview the model as any step leaves it (the
+eye), and select one to rename, move or remove it. Every change shows as soon as the steps
+have run again.
 
-Undo and Redo, below the steps, take back and put back changes to the steps, their scripts
-and their values. History lists every change since the object was opened, marking those an
-agent made; click one to go back, or forward, to just after it.
+Undo and Redo, in the top bar, take back and put back changes to the steps, their scripts
+and their values. The clock beside them lists every change since the object was opened,
+marking those an agent made; click one to go back, or forward, to just after it.
 
 **+ Add step** adds a script, or a step built into the app. There is one so far: **True
 distances** measures the distances around the model again from its surface. Add it before a
@@ -56,10 +57,10 @@ or a smooth join: without it the wall comes out uneven.
 
 ## Scripts
 
-Select a step to edit its script; for a built-in one the script panel says what it does. A
-script is a WESL function that returns the new distance at a point `p`, given the distance
-`d` the steps before left there, negative inside the solid. Its `override` declarations are
-its parameters:
+Select a step to edit its script in the panel along the bottom; a built-in one has none, and
+the panel on the left says what it does. A script is a WESL function that returns the new
+distance at a point `p`, given the distance `d` the steps before left there, negative inside
+the solid. Its `override` declarations are its parameters:
 
 ```wgsl
 override amount: f32 = 0.05;
@@ -75,8 +76,10 @@ model (`distill::space`), noise (`distill::noise`), and reading and smoothing th
 (`distill::script`). The examples in `assets/scripts` show what they can do.
 
 A script that does not compile shows its error with the line marked, and its last version
-that did keeps running. The script panel docks on either side of the 3D view or floats over
-it.
+that did keeps running.
+
+Drag the edge of either panel to resize it, or past its smallest size to hide it. The
+buttons at the right of the top bar show and hide them too.
 
 ## Looking inside and measuring
 
@@ -92,9 +95,10 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
     walls and stray specks show without a section. Red marks where the inside reaches the
     grid's edge, a sign error from a mesh with holes.
 - **Section**: cuts the model with a plane to show inside it, such as a hollow's wall. The
-  buttons set it square to X, Y or Z, flip which side is cut away and move it. In the 3D
-  view, drag its arrow to move it and its rings to tilt it. A rectangle on the plane marks
-  the solid it cuts, and the key gives its size.
+  buttons set it square to X, Y or Z, flip which side is cut away and move it, and the
+  colours beside them say what they mark. In the 3D view, drag its arrow to move it and its
+  rings to tilt it. A rectangle on the plane marks the solid it cuts, and the corner of the
+  3D view gives its size.
 - **Ruler**: click two points on the surface for the distance between them and its X, Y and
   Z parts. Hovering shows the coordinates of the point under the cursor; drag an end to move
   it. Hold Shift to keep the line along X, Y or Z.
@@ -105,8 +109,8 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
 - **Light from the camera**: has the lights follow the camera, so whatever you look at is
   well lit. Otherwise they stay where they are, brightest on the model's front.
 
-The key below the 3D view shows the model's size and volume, the size of the solid the
-section cuts, and the colours of the view mode and section when they are on.
+The corner of the 3D view shows the model's size and volume, the size of the solid the
+section cuts, and the colours of the view mode. Hover any of them for what it means.
 
 ## Exporting
 
