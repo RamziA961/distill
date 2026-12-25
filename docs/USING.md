@@ -49,11 +49,17 @@ Undo and Redo, below the steps, take back and put back changes to the steps, the
 and their values. History lists every change since the object was opened, marking those an
 agent made; click one to go back, or forward, to just after it.
 
+**+ Add step** adds a script, or a step built into the app. There is one so far: **True
+distances** measures the distances around the model again from its surface. Add it before a
+hollow or an offset, after a step that distorts the model, such as a twist, a bend, ripples
+or a smooth join: without it the wall comes out uneven.
+
 ## Scripts
 
-Select a step to edit its script. A script is a WESL function that returns the new distance
-at a point `p`, given the distance `d` the steps before left there, negative inside the
-solid. Its `override` declarations are its parameters:
+Select a step to edit its script; for a built-in one the script panel says what it does. A
+script is a WESL function that returns the new distance at a point `p`, given the distance
+`d` the steps before left there, negative inside the solid. Its `override` declarations are
+its parameters:
 
 ```wgsl
 override amount: f32 = 0.05;

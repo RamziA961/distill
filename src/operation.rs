@@ -1,4 +1,5 @@
-//! A built-in step's operation as clients name it, and as the pipeline does.
+//! A built-in step's operation: as clients name it, as the pipeline does, and as the editor
+//! tells of it.
 
 use distill_bevy::Operation;
 use distill_protocol::Operation as Named;
@@ -15,5 +16,29 @@ pub fn from_client(operation: Named) -> Operation {
 pub fn for_client(operation: Operation) -> Named {
     match operation {
         Operation::TrueDistances => Named::TrueDistances,
+    }
+}
+
+/// What the editor says of an operation.
+pub struct About {
+    /// What a menu lists it as.
+    pub title: &'static str,
+    /// What it does, in a line.
+    pub does: &'static str,
+    /// When to use it, and what to know of it.
+    pub when: &'static str,
+}
+
+/// What the editor says of `operation`.
+pub fn about(operation: Operation) -> About {
+    match operation {
+        Operation::TrueDistances => About {
+            title: "True distances",
+            does: "Measures the distances around the model again from its surface, which stays \
+                   where it is.",
+            when: "Add it before a hollow or an offset, after a step that distorts the model: a \
+                   twist, a bend, ripples or a smooth join. Without it the wall comes out \
+                   uneven. It takes longer than most scripts and softens sharp edges a little.",
+        },
     }
 }

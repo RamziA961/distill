@@ -1,14 +1,16 @@
-//! The script panel: the selected step's name and script, and what is wrong with it.
+//! The script panel: the selected step's name and script, or what it does if it is built in,
+//! and what is wrong with it.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use distill_bevy::{PipelineStep, StepError};
+use distill_bevy::{Operation, PipelineStep, StepError};
 use distill_gpu::ScriptError;
 
 use super::{Actions, Model, Placement};
 use crate::{
     command::Command,
     editor::{Editor, OpenScript, highlight, step_name},
+    operation,
 };
 
 /// Draws the panel's contents. `now` is when a script typed in is edited.
@@ -32,13 +34,17 @@ pub(super) fn contents(
         return;
     };
     header(ui, editor, selected, step, &model.asset_server, actions);
+    let status = model.targets.iter().next().and_then(|(_, status)| status);
+    let step_error = status.and_then(|status| status.step_error(selected));
+    if let Some(operation) = step.operation() {
+        built_in(ui, operation, step_error);
+        return;
+    }
     let Some(open) = editor.open.as_mut() else {
         return;
     };
     let compiled = model.scripts.get(&open.handle);
     let compile_error = compiled.and_then(|compiled| compiled.error());
-    let status = model.targets.iter().next().and_then(|(_, status)| status);
-    let step_error = status.and_then(|status| status.step_error(selected));
     errors(ui, open, compile_error, step_error, &model.asset_server);
     ui.separator();
     let error_line = compile_error
@@ -89,6 +95,21 @@ fn header(
             }
         });
     });
+}
+
+/// What a step doing `operation` does and when to use it, in place of a script, and what is
+/// wrong with it.
+fn built_in(ui: &mut egui::Ui, operation: Operation, error: Option<&StepError>) {
+    if let Some(error) = error {
+        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+    }
+    ui.separator();
+    let about = operation::about(operation);
+    ui.label(about.does);
+    ui.add_space(ui.spacing().item_spacing.y);
+    ui.label(about.when);
+    ui.add_space(ui.spacing().item_spacing.y);
+    ui.weak("This step is built in: it has no script or values to edit.");
 }
 
 /// Everything wrong with the open script, from loading it to running it.
