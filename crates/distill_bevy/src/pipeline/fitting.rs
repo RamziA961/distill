@@ -82,6 +82,8 @@ struct Fitted {
     count: Option<Count>,
     /// How many times the bricks counted a run was thought to take.
     unseen: f32,
+    /// Whether they were counted again for a run that took clearly fewer.
+    recounted: bool,
 }
 
 /// What a forecast counted at the resolution it chose.
@@ -110,10 +112,11 @@ pub(super) struct Ran {
 }
 
 impl Ran {
-    /// Whether it ran the steps `needs` is of, each output held as deep as it says.
+    /// Whether it ran the steps `needs` is of, each output held as deep as it says. One that
+    /// ran none, as where the GPU cannot, holds no outputs, and is of the mesh's bricks.
     fn is_of(&self, needs: &Needs) -> bool {
         let bands = needs.bands.iter().map(|band| band.on(&self.grid));
-        self.steps == needs.steps && self.bands.iter().copied().eq(bands)
+        self.steps == needs.steps && (self.bands.is_empty() || self.bands.iter().copied().eq(bands))
     }
 }
 
@@ -124,6 +127,9 @@ impl Ran {
 struct Unseen {
     scripts: u64,
     times: f32,
+    /// Whether a run on coarse voxels has shown fewer than one on finer voxels then took: it
+    /// is not believed again, or every change would have the mesh voxelized finer and back.
+    misled: bool,
 }
 
 impl Fitting {
@@ -149,18 +155,50 @@ impl Fitting {
 
     /// Takes what a run took.
     pub(super) fn ran(&mut self, ran: Ran) {
-        if let Some(fitted) = &self.fitted
-            && let Some(count) = fitted.count
-            && count.resolution == ran.resolution
-            && ran.is_of(&fitted.needs)
-        {
-            let times = ran.bricks as f32 / count.corners.max(1) as f32;
-            self.unseen = Some(Unseen {
-                scripts: ran.scripts,
-                times: times.clamp(1.0, MOST_UNSEEN),
-            });
-        }
         self.ran = Some(ran);
+        self.learn();
+    }
+
+    /// Ends a round with the grid `fitted`. The last run says nothing of it unless the
+    /// voxelized mesh is `kept`.
+    fn fit(&mut self, fitted: Fitted, kept: bool) {
+        self.stage = Stage::Idle;
+        self.fitted = Some(fitted);
+        if kept {
+            // It may have run these steps while their bricks were counted.
+            self.learn();
+        } else {
+            self.ran = None;
+        }
+    }
+
+    /// How many times the bricks counted the last run took, if it is of what was counted.
+    fn shown(&self) -> Option<f32> {
+        let (ran, fitted) = (self.ran.as_ref()?, self.fitted.as_ref()?);
+        let count = fitted.count?;
+        (count.resolution == ran.resolution && ran.is_of(&fitted.needs)).then(|| {
+            let times = ran.bricks as f32 / count.corners.max(1) as f32;
+            times.clamp(1.0, MOST_UNSEEN)
+        })
+    }
+
+    /// Has forecasts go by what the last run took, if it is of what was counted.
+    fn learn(&mut self) {
+        let (Some(times), Some(ran), Some(fitted)) = (self.shown(), &self.ran, &self.fitted) else {
+            return;
+        };
+        let before = (self.unseen.as_ref()).filter(|unseen| unseen.scripts == ran.scripts);
+        let misled = before.is_some_and(|unseen| unseen.misled)
+            || (fitted.recounted && ran.bricks > fitted.needs.most);
+        let times = match before {
+            Some(before) if misled => times.max(before.times),
+            _ => times,
+        };
+        self.unseen = Some(Unseen {
+            scripts: ran.scripts,
+            times,
+            misled,
+        });
     }
 
     /// The last run, if it started from the voxelized `mesh` and took more than `most`
@@ -169,11 +207,22 @@ impl Fitting {
         (self.ran.as_ref()).filter(|ran| ran.mesh == mesh && ran.bricks > most)
     }
 
-    /// Whether a run of `steps` has shown them to take clearly fewer bricks than the grid
-    /// was fitted for.
-    fn takes_clearly_fewer(&self, steps: &StepSet) -> bool {
-        self.fitted_to(steps.fingerprint)
-            .is_some_and(|fitted| self.unseen(steps) < CLEARLY_FEWER * fitted.unseen)
+    /// Whether a run from the voxelized `mesh` has shown the steps fitted to take clearly
+    /// fewer bricks than their grid was fitted for, and may be believed.
+    fn takes_clearly_fewer(&self, mesh: FieldId) -> bool {
+        let of_mesh = self.ran.as_ref().is_some_and(|ran| ran.mesh == mesh);
+        let misled = self.unseen.as_ref().is_some_and(|unseen| unseen.misled);
+        let fewer = |fitted: &Fitted| {
+            let shown = self.shown();
+            shown.is_some_and(|times| times < CLEARLY_FEWER * fitted.unseen)
+        };
+        of_mesh && !misled && self.fitted.as_ref().is_some_and(fewer)
+    }
+
+    /// Whether the bricks of the steps of fingerprint `steps` were counted again for a run
+    /// that took clearly fewer.
+    fn was_recounted(&self, steps: u64) -> bool {
+        self.fitted_to(steps).is_some_and(|fitted| fitted.recounted)
     }
 
     /// How many times the bricks counted of `steps` a run of them is thought to take.
@@ -229,6 +278,7 @@ mod tests {
                     expected: (800.0 * unseen) as u32,
                 }),
                 unseen,
+                recounted: false,
             }),
             ..default()
         }
@@ -293,8 +343,60 @@ mod tests {
         for (bricks, fewer) in [(800, true), (1150, false), (1200, false), (1500, false)] {
             let mut fitting = fitted(1.5);
             fitting.ran(run(&mesh, MeshBand::default(), 512, bricks));
-            let found = fitting.takes_clearly_fewer(&steps(1, 7));
+            let found = fitting.takes_clearly_fewer(mesh.id());
             assert_eq!(found, fewer, "{bricks} bricks");
         }
+    }
+
+    /// A run of the steps before, back while these are counted, does not say these take fewer;
+    /// one of these does, though it came back before they were counted.
+    #[test]
+    fn only_a_run_of_the_steps_fitted_shows_them_to_take_fewer() {
+        let mesh = FieldHandle::new();
+        let next = |steps| {
+            let mut next = fitted(1.5).fitted.unwrap();
+            next.needs.steps = steps;
+            next
+        };
+        let mut fitting = fitted(1.5);
+        fitting.ran(run(&mesh, MeshBand::default(), 512, 800));
+        fitting.fit(next(2), true);
+        assert!(!fitting.takes_clearly_fewer(mesh.id()));
+
+        let mut fitting = fitted(1.5);
+        let ran = run(&mesh, MeshBand::default(), 512, 800);
+        fitting.ran(Ran { steps: 2, ..ran });
+        assert!(!fitting.takes_clearly_fewer(mesh.id()));
+        fitting.fit(next(2), true);
+        assert!(fitting.takes_clearly_fewer(mesh.id()));
+        assert!(!fitting.takes_clearly_fewer(FieldHandle::new().id()));
+        // On another mesh, it says nothing.
+        fitting.fit(next(2), false);
+        assert!(!fitting.takes_clearly_fewer(mesh.id()));
+    }
+
+    /// Once a recount has had a run take too many, runs that show fewer are not believed of
+    /// those scripts, whatever their values.
+    #[test]
+    fn scripts_that_misled_a_recount_are_not_recounted() {
+        let mesh = FieldHandle::new();
+        let mut fitting = fitted(1.0);
+        fitting.fitted.as_mut().unwrap().recounted = true;
+        fitting.ran(run(&mesh, MeshBand::default(), 512, 1200));
+        assert_eq!(fitting.unseen(&steps(2, 7)), 1.5);
+        fitting.fit(fitted(1.5).fitted.unwrap(), false);
+        fitting.ran(run(&mesh, MeshBand::default(), 512, 800));
+        assert!(!fitting.takes_clearly_fewer(mesh.id()));
+        assert_eq!(fitting.unseen(&steps(2, 7)), 1.5);
+        assert_eq!(fitting.unseen(&steps(2, 8)), 1.0);
+    }
+
+    /// Where the GPU cannot run steps, a run is of none, and still counts for the mesh.
+    #[test]
+    fn a_run_of_no_steps_counts_for_the_mesh() {
+        let mesh = FieldHandle::new();
+        let mut ran = run(&mesh, MeshBand::default(), 512, 1200);
+        ran.bands.clear();
+        assert!(ran.is_of(&fitted(1.0).fitted.unwrap().needs));
     }
 }

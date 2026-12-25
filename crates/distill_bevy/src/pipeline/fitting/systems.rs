@@ -192,14 +192,15 @@ fn take_forecasts(
             None => entity.remove::<Coarsened>(),
         };
         debug!(?count, ?coarsened, needs = ?forecast.needs, "Fitted entity {:?}'s grid.", entity.id());
-        if let Some(voxelized) = voxelized
-            && (voxelized.has_failed()
+        let replaced = voxelized.filter(|voxelized| {
+            voxelized.has_failed()
                 || voxelized.room != forecast.needs.room
                 || (voxelized.band != holds && !voxelized.blank)
                 || count.map_or(was.is_some(), |count| {
                     count.resolution != voxelized.resolution()
-                }))
-        {
+                })
+        });
+        if let Some(voxelized) = replaced {
             info!(
                 room = ?forecast.needs.room,
                 band = ?holds,
@@ -209,12 +210,13 @@ fn take_forecasts(
             );
             voxelized.voxelize_again(&mut entity);
         }
-        fitting.fitted = Some(Fitted {
+        let fitted = Fitted {
             needs: forecast.needs.clone(),
             count,
             unseen: forecast.unseen,
-        });
-        fitting.stage = Stage::Idle;
+            recounted: forecast.recounted,
+        };
+        fitting.fit(fitted, replaced.is_none());
     }
 }
 
@@ -377,9 +379,9 @@ fn fit_grids(
             resolution: resolution.0,
             most,
         };
-        if (fitting.fitted.as_ref()).is_none_or(|fitted| fitted.needs != needs)
-            || (coarsened.is_some() && fitting.takes_clearly_fewer(&steps))
-        {
+        let fewer = coarsened.is_some()
+            && voxelized.is_some_and(|mesh| fitting.takes_clearly_fewer(mesh.field.id()));
+        if fewer || (fitting.fitted.as_ref()).is_none_or(|fitted| fitted.needs != needs) {
             fitting_on();
             let request = RequestId::new();
             fitting.stage = Stage::Counting(request);
@@ -389,6 +391,7 @@ fn fit_grids(
                 needs,
                 now: voxelized.map(VoxelizedSdf::resolution),
                 unseen: fitting.unseen(&steps),
+                recounted: fewer || fitting.was_recounted(steps.fingerprint),
                 steps,
             });
         } else if let Some(voxelized) = voxelized

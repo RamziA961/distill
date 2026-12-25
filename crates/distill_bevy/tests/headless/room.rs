@@ -825,12 +825,13 @@ fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
     }
 }
 
-/// Tunnels all through the mesh, `width` in radius: thin ones take more bricks than their
+/// Tunnels all through the mesh, `width` in radius, `across` to a unit: thin ones take more bricks than their
 /// cells' corners show.
 const TUNNELS: &str = "
     override width: f32 = 0.03;
+    override across: f32 = 6.0;
     fn sdf(p: vec3<f32>, d: f32) -> f32 {
-        let q = fract((p - vec3<f32>(0.06)) * 6.0) / 6.0;
+        let q = fract((p - vec3<f32>(0.06)) * across) / across;
         let tunnels = min(length(q.xy), min(length(q.yz), length(q.zx)));
         return select(d, -d, tunnels < width);
     }
@@ -873,6 +874,42 @@ fn detail_taken_away_gives_the_resolution_back() {
     });
     settle(&mut app, piped, "the tunnels to be taken away");
     assert_eq!(app.world().get::<Coarsened>(piped), None);
+}
+
+/// Detail that coarse voxels show to take fewer bricks than finer ones do has the mesh
+/// voxelized finer and back once, not on every change.
+#[test]
+fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
+    let values = |change: u32| {
+        let width = 0.018 + 0.00001 * f64::from(change);
+        [("width", width), ("across", 10.0)]
+    };
+    let app_with = |budget: u32| {
+        let mut app = headless_app();
+        app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+        let script = add_script(&mut app, TUNNELS);
+        let step = PipelineStep::new(script).with_values(values(0));
+        let pipeline = add_pipeline(&mut app, vec![step]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        (app, pipeline, piped)
+    };
+    let (app, _, piped) = app_with(800);
+    let counted = app.world().get::<Coarsened>(piped).copied();
+    let counted = counted.expect("more than the budget").bricks;
+
+    let (mut app, pipeline, piped) = app_with(counted + counted / 50);
+    let grids: Vec<usize> = (1..=4)
+        .map(|change| {
+            edit_pipeline(&mut app, &pipeline, |p| {
+                p.steps[0].script_mut().unwrap().values = values(change)
+                    .map(|(name, value)| (name.into(), value))
+                    .into();
+            });
+            settle_counting_grids(&mut app, piped, "the width to be set").len()
+        })
+        .collect();
+    let back_and_forth = grids.iter().filter(|&&grids| grids > 1).count();
+    assert!(back_and_forth <= 1, "grids for each change: {grids:?}");
 }
 
 /// A budget raised at any point about when a run is found to take more than the last allowed

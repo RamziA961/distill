@@ -59,6 +59,8 @@ pub(super) struct Forecast {
     pub(super) now: Option<u32>,
     /// How many times the bricks counted a run is thought to take.
     pub(super) unseen: f32,
+    /// Whether they are counted again for a run that took clearly fewer.
+    pub(super) recounted: bool,
 }
 
 impl Forecast {

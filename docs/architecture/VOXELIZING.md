@@ -102,7 +102,8 @@ models tried. So the count leaves some spare, and every run is still checked: on
 more is run again, or the mesh voxelized coarser. How much more a run took than was counted
 goes into later forecasts of the same scripts, so a value dragged on them does not have the
 mesh voxelized too finely, and then coarser, on every change. Should a run of a coarsened
-mesh show clearly fewer than expected, its bricks are counted again.
+mesh show clearly fewer than expected, its bricks are counted again; but not for scripts
+where a finer run then took too many, as coarse voxels hide how many finer ones take.
 
 While a mesh is voxelized again, its entity keeps only the field its preview draws and, if
 its bricks can be copied, the mesh's own.
