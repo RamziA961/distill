@@ -32,7 +32,9 @@ pub use building::Building;
 pub use counts::{BrickCount, BrickTally, FieldFlags, Reads, StepCount, StepCounts};
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
-pub use format::{SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, check_sdf_format, sdf_texels};
+pub use format::{
+    SDF_FEATURE, SDF_FORMAT, SDF_TEXEL_BYTES, SdfFormatError, check_sdf_format, sdf_texels,
+};
 pub use parameters::{Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use script::{ENTRY_FUNCTION, Script, ScriptError};

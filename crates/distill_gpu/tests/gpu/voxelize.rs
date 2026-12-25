@@ -400,12 +400,9 @@ fn large_sphere_round_trips() {
 }
 
 #[test]
-fn the_sdf_format_needs_the_adapter_specific_feature() {
+fn the_sdf_format_needs_its_feature() {
     let adapter = adapter();
-    let (with, _) = device(
-        &adapter,
-        wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
-    );
+    let (with, _) = device(&adapter, distill_gpu::SDF_FEATURE);
     assert_eq!(check_sdf_format(&adapter, &with), Ok(()));
     let (without, _) = device(&adapter, wgpu::Features::empty());
     assert_eq!(

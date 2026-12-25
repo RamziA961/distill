@@ -93,7 +93,9 @@ struct Part {
 var<uniform> part: Part;
 
 // The pool: SIDE³ texels a brick.
-@group(3) @binding(1)
+@if(whole_floats) @group(3) @binding(1)
+var pool: texture_storage_3d<r32float, write>;
+@else @group(3) @binding(1)
 var pool: texture_storage_3d<r16float, write>;
 
 // A field of the same mesh voxelized before, on a grid with the same voxels where both

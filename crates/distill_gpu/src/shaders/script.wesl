@@ -78,7 +78,9 @@ var<storage, read_write> output_brick_cells: array<u32>;
 @group(1) @binding(3)
 var<storage, read_write> output_counter: Counter;
 
-@group(1) @binding(4)
+@if(whole_floats) @group(1) @binding(4)
+var output_pool: texture_storage_3d<r32float, write>;
+@else @group(1) @binding(4)
 var output_pool: texture_storage_3d<r16float, write>;
 
 // How far from its surface the output holds its values in bricks, in voxels: as far as the

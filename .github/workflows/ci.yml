@@ -15,7 +15,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 # The jobs build different things (type checks with and without the developer overlays,
-# which change Bevy's features, and full test builds), so they run side by side.
+# which change Bevy's features, and for the browser, and full test builds), so they run
+# side by side.
 jobs:
   lint:
     name: Lint
@@ -32,6 +33,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: mise run lint-release
+
+  lint-web:
+    name: Lint for the browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: mise run lint-web
 
   test:
     name: Test
@@ -54,7 +63,7 @@ jobs:
   # the repository's rules. Passes only if every job above passed.
   ci:
     name: CI passed
-    needs: [lint, lint-release, test]
+    needs: [lint, lint-release, lint-web, test]
     if: always()
     runs-on: ubuntu-latest
     steps:

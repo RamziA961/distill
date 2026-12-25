@@ -2,9 +2,10 @@
 //! and a few times a second while nothing does, so an open model does not keep the GPU
 //! busy.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::{
+    platform::time::Instant,
     prelude::*,
     render::view::screenshot::Screenshot,
     window::WindowEvent,

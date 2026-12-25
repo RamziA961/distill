@@ -33,6 +33,10 @@ mod scene;
 mod source_view;
 
 fn main() -> AppExit {
+    // A page has no command line.
+    if cfg!(target_family = "wasm") {
+        return window(None, None);
+    }
     let launch = Launch::parse();
     match launch.command {
         Some(LaunchCommand::Job(job)) if job.object().headless => headless::run(job),
@@ -56,6 +60,8 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     app.add_plugins(DefaultPlugins.set(gpu::render_plugin()).set(WindowPlugin {
         primary_window: Some(Window {
             present_mode: present_mode(),
+            // In a browser, as large as the page's element that holds it.
+            fit_canvas_to_parent: true,
             ..default()
         }),
         // Closing the window asks about unsaved changes first; see `object::window`.

@@ -43,7 +43,9 @@ distance. So what a resolution costs goes with its square, not its cube.
 Bricks hold half floats, in voxels rather than model units: half the memory of 32-bit
 floats, finest near the surface, and in range whatever the mesh's units. Shaders and reading
 back convert, so scripts and the CPU see model units. Writing them from a shader needs the
-GPU's support, checked at startup; without it the app says so and voxelizes nothing.
+GPU's support, checked at startup; without it the app says so and voxelizes nothing. In a
+browser, where wgpu cannot ask for that support, bricks hold 32-bit floats, rounded as half
+floats are (`crates/distill_gpu/src/format.rs`).
 
 `SparseField` in `distill_core` reads the same layout on the CPU.
 

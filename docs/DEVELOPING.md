@@ -12,7 +12,7 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run profile` | Profile an optimized build with developer overlays in samply |
 | `mise run fmt` | Format all code and Markdown |
-| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays |
+| `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays, and for the browser |
 | `mise run test` | Run the tests that need no GPU |
 | `mise run test-gpu` | Run the tests that need a GPU |
 | `mise run ci` | Everything CI runs |
@@ -50,6 +50,13 @@ go to the app, such as `open` and an object. On Linux, samply reads the kernel's
 counters, which most distributions keep from users: allow them until the next reboot with
 `sudo sysctl kernel.perf_event_paranoid=1`. The app must be launched under samply; attaching
 to a running one fails.
+
+## In a browser
+
+The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU, but it
+cannot open, save or export there yet, and there is no page for it: `mise run lint-web`
+keeps it building. What differs is behind `cfg(target_family = "wasm")`. A page cannot wait
+for the GPU, start threads or read the clock with `std::time::Instant`, so take Bevy's.
 
 ## Cargo features
 
