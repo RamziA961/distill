@@ -3,9 +3,11 @@
 use std::io::{self, Write};
 
 use glam::Vec3;
+use rustc_hash::FxHashMap;
 
 use crate::geometry::Triangle;
 
+mod gltf;
 mod obj;
 mod stl;
 
@@ -22,8 +24,37 @@ pub enum ReadMeshError {
     Triangle(usize),
     #[error("the file ends before its mesh does")]
     CutShort,
+    #[error("it names a {0} it does not have")]
+    Missing(&'static str),
+    #[error("it is not put together as its format asks: {0}")]
+    Malformed(String),
+    #[error("it needs {0}, which is not supported")]
+    Unsupported(String),
+    #[error("the file it needs, {path}, cannot be read: {error}")]
+    File { path: String, error: String },
     #[error("it has no triangles")]
     NoTriangles,
+}
+
+/// The mesh of `triangles`, corners in the same place made one vertex.
+fn joined(triangles: &[[Vec3; 3]]) -> TriangleMesh {
+    let mut mesh = TriangleMesh::default();
+    let mut vertices: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+    for corners in triangles {
+        let triangle = corners.map(|corner| {
+            // Adding zero makes -0 the 0 it equals.
+            let bits = (corner + Vec3::ZERO).to_array().map(f32::to_bits);
+            *vertices.entry(bits).or_insert_with(|| {
+                mesh.positions.push(corner);
+                mesh.positions.len() as u32 - 1
+            })
+        });
+        let [a, b, c] = triangle;
+        if a != b && b != c && c != a {
+            mesh.triangles.push(triangle);
+        }
+    }
+    mesh
 }
 
 /// The point the next three of `words` give, if they are numbers.
