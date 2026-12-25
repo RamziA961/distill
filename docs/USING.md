@@ -46,8 +46,8 @@ The window's title marks unsaved changes with `*`, and the app asks before losin
 Should it crash, it offers them back when it next starts, but for the last few seconds'.
 Restored changes are still not saved: the object's own file is as you left it until you
 save. If you have saved the object since, it says so, and asks where to save what it
-restores. The list of changes to undo is not kept. In a browser nothing is kept yet, so save
-often there.
+restores. A copy it cannot read it tells you of, with where it is. The list of changes to
+undo is not kept. In a browser nothing is kept yet, so save often there.
 
 ## The pipeline
 

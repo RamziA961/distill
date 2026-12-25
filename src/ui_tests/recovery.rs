@@ -108,3 +108,22 @@ fn an_app_still_running_is_not_offered_as_lost() {
     assert!(!second.shows("Restore"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_copy_that_cannot_be_read_is_told_of_until_discarded() {
+    let dir = folder("copy-unreadable");
+    let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
+    add_step(&mut app);
+    rest(&mut app);
+    drop(app);
+    let copy = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+    std::fs::write(copy.path().join("draft.json"), "{").unwrap();
+    for (answer, left) in [("Keep", 1), ("Discard", 0)] {
+        let mut app = recovering(&dir, None);
+        assert!(app.shows("Could not restore unsaved changes"));
+        app.click(answer);
+        assert!(!app.shows("Could not restore unsaved changes"));
+        assert_eq!(copies(&dir), left);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

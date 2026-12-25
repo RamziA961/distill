@@ -18,7 +18,7 @@ use crate::{
     object::{Draft, Drafts},
 };
 pub use disk::users_folder;
-use disk::{Lost, Store};
+use disk::{LeftBehind, Store};
 
 mod disk;
 
@@ -43,7 +43,7 @@ impl Plugin for RecoveryPlugin {
             every: self.every,
             looked: None,
             failed: false,
-            lost: Vec::new(),
+            left: LeftBehind::default(),
         })
         .add_systems(Update, keep)
         .add_systems(Last, forget_on_quitting);
@@ -64,8 +64,8 @@ struct Recovery {
     looked: Option<Instant>,
     /// Whether the last copy could not be written, to say so once.
     failed: bool,
-    /// Copies left behind to offer, the newest first.
-    lost: Vec<Lost>,
+    /// What is still to be offered.
+    left: LeftBehind,
 }
 
 /// The store, or the work under way with it, as writing must not hold up a frame.
@@ -78,7 +78,7 @@ enum Slot {
 
 /// What work with the store did.
 enum Done {
-    Found(Vec<Lost>),
+    Found(LeftBehind),
     /// Kept a copy of this, or none.
     Kept(Option<Draft>, io::Result<()>),
 }
@@ -114,7 +114,7 @@ impl Recovery {
 
     fn take_in(&mut self, done: Done) {
         match done {
-            Done::Found(lost) => self.lost = lost,
+            Done::Found(left) => self.left = left,
             Done::Kept(draft, Ok(())) => {
                 self.kept = draft;
                 self.failed = false;
@@ -132,7 +132,7 @@ impl Recovery {
 
 /// Looks for copies left behind, off the frame, as they may be large.
 fn find_lost(mut recovery: ResMut<Recovery>) {
-    recovery.start(|store| Done::Found(store.lost()));
+    recovery.start(|store| Done::Found(store.left_behind()));
 }
 
 /// Keeps the copy as the object is: written when it has changed, and gone once it is saved.
@@ -179,7 +179,9 @@ fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Re
 /// Offers the copies left behind, one at a time, until one is restored.
 fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts: Drafts) -> Result {
     // Not over changes made meanwhile, such as by an agent: restoring would lose them.
-    if recovery.lost.is_empty() || !matches!(drafts.unsaved(), Ok(None)) {
+    if (recovery.left.lost.is_empty() && recovery.left.unreadable.is_empty())
+        || !matches!(drafts.unsaved(), Ok(None))
+    {
         return Ok(());
     }
     // Restoring needs the store, with no copy of its own.
@@ -187,7 +189,10 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?.clone();
-    let lost = &recovery.lost[0];
+    let Some(lost) = recovery.left.lost.first() else {
+        tell_of_unreadable(&ctx, &mut recovery.left);
+        return Ok(());
+    };
     let title = format!("Restore unsaved changes to {}?", lost.draft.name);
     let mut body = format!("distill closed before they were saved, {}.", ago(lost.age));
     if lost.saved_since {
@@ -199,24 +204,50 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
         (restore, dialog::losing_button(ui, "Discard"))
     });
     if restore {
-        let lost = recovery.lost.remove(0);
+        let lost = recovery.left.lost.remove(0);
         let draft = lost.draft.clone();
         // The rest are offered at the next start, not over this one.
-        recovery.lost.clear();
+        recovery.left = LeftBehind::default();
         if let Some(store) = recovery.store(false) {
             store.adopt(lost);
         }
         recovery.kept = Some(draft.clone());
         drafts.restore(draft);
     } else if discard {
-        if let Err(error) = recovery.lost.remove(0).discard() {
+        if let Err(error) = recovery.left.lost.remove(0).discard() {
             error!("Could not remove the copy: {error}");
         }
     } else if left {
         // Kept, and offered again at the next start.
-        recovery.lost.clear();
+        recovery.left = LeftBehind::default();
     }
     Ok(())
+}
+
+/// Tells of a copy that cannot be read, which may still be of use to someone.
+fn tell_of_unreadable(ctx: &bevy_egui::egui::Context, left: &mut LeftBehind) {
+    let Some(unreadable) = left.unreadable.first() else {
+        return;
+    };
+    let body = format!(
+        "distill closed before they were saved, and the copy it kept cannot be read: {}.\n\nIt \
+         is in {}",
+        unreadable.error,
+        unreadable.folder().display()
+    );
+    let title = "Could not restore unsaved changes";
+    let ((keep, discard), away) = dialog::show(ctx, "unreadable copy", title, &body, |ui| {
+        let keep = dialog::main_button(ui, "Keep");
+        (keep, dialog::losing_button(ui, "Discard"))
+    });
+    if discard {
+        if let Err(error) = left.unreadable.remove(0).discard() {
+            error!("Could not remove the copy: {error}");
+        }
+    } else if keep || away {
+        // Told of again at the next start.
+        left.unreadable.remove(0);
+    }
 }
 
 /// How long ago something `age` old was, as it is said.

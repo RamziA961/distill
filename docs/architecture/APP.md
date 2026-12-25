@@ -48,7 +48,7 @@ that change far more often.
 While the open object has unsaved changes, a copy of it is kept in the user's data folder,
 written about every two seconds if anything changed. It goes once they are saved or
 discarded. One still there when the app starts, with no app running that holds it, was left
-by a crash, and is offered back.
+by a crash, and is offered back, or removed if it was never finished.
 
 The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
 unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
