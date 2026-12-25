@@ -18,6 +18,7 @@ pub mod shaders;
 mod sparse;
 mod steepness;
 mod step;
+mod step_scratch;
 mod step_work;
 mod timer;
 mod true_distances;

@@ -182,19 +182,20 @@ impl GridRoom {
         self.reached = Sides::ZERO;
     }
 
-    /// Sets how far the grid must reach on each side from `extent`, a rough look at the result, and
-    /// from `inputs`, one at each step's input the grid must hold all of, over
-    /// the grid `looks::rough_grid` gave for the mesh's bounds `mesh`, and the room from that,
-    /// less `free` as for [`Self::fit`]: at once, so a check of the faces of a run on the
-    /// grid it replaces is seen to be of another room, and dropped.
+    /// Sets how far the grid must reach on each side from `extent`, a rough look at the
+    /// result, and from `inputs`, one at each step's input the grid must hold all of, over
+    /// the grid `looks::rough_grid` gave for the mesh's bounds `mesh`, and the room from
+    /// that, less `free` as for [`Self::fit`]: at once, so a check of the faces of a run on
+    /// the grid it replaces is seen to be of another room, and dropped.
     ///
     /// A side whose face the solid does not reach gets as much room as the solid reaches
     /// past the mesh, as the look places it: flat faces where they are, and curved ones
     /// short of their bulge by about a cell's square over four times their radius, which
-    /// the room's rounding up to a step mostly holds.
-    /// Where it does not, the check of the faces after the run grows the room. A side whose
-    /// face the solid reaches, with all the room a side may have, is unbounded: it gets
-    /// none and is cut, and an input unbounded there asks for none either. The checks of the faces after each run then go on from there.
+    /// the room's rounding up to a step mostly holds. Where it does not, the check of the
+    /// faces after the run grows the room. A side whose face the solid reaches, with all the
+    /// room a side may have, is unbounded: it gets none and is cut, and an input unbounded
+    /// there asks for none either. The checks of the faces after each run then go on from
+    /// there.
     pub(crate) fn rough(
         &mut self,
         extent: &CornerExtent,

@@ -164,7 +164,8 @@ type Counted<'a> = (
 /// latest run needs, its mesh's bricks and its steps': coarser when they pass the brick
 /// limit, and back to the resolution set when they fit there, once for the same steps. At
 /// the same resolution, a run that needed more than the pools now hold runs again with
-/// room, and otherwise its room is fitted to where its result reaches. A step whose surface still reached past its bricks after its rounds is reported.
+/// room, and otherwise its room is fitted to where its result reaches. A step whose surface
+/// still reached past its bricks after its rounds is reported.
 pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: Query<Counted>) {
     let Some(device) = limit.device() else {
         return;

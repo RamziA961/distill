@@ -10,8 +10,8 @@ use bevy::{
     remote::BrpResult,
 };
 use distill_bevy::{
-    FieldSource, GridRoom, Operation, Pipeline, PipelineStatus as RunStatus, PipelineStep,
-    ScriptSource, Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
+    FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
+    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -20,7 +20,10 @@ use distill_protocol::{
 use serde_json::Value;
 
 use super::{answer, parse};
-use crate::object::{History, OpenObject};
+use crate::{
+    object::{History, OpenObject},
+    operation,
+};
 
 /// What the status reads of the model's entity.
 #[derive(QueryData)]
@@ -161,9 +164,7 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
             return StepStatus {
                 name: step.name.clone(),
                 enabled: step.enabled,
-                built_in: Some(match operation {
-                    Operation::TrueDistances => distill_protocol::Operation::TrueDistances,
-                }),
+                built_in: Some(operation::for_client(*operation)),
                 ..default()
             };
         }

@@ -163,9 +163,9 @@ fn problems(world: &mut World) -> Vec<String> {
             if !step.enabled {
                 continue;
             }
-            let name = match step.name.as_deref() {
-                Some(name) if !name.trim().is_empty() => format!("{} ({name})", index + 1),
-                _ => (index + 1).to_string(),
+            let name = match step.label() {
+                Some(name) => format!("{} ({name})", index + 1),
+                None => (index + 1).to_string(),
             };
             // The error starts with its line and column.
             let compiled = step.script().and_then(|script| scripts.get(&script.source));

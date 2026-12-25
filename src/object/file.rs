@@ -1,28 +1,30 @@
-//! The object file: one RON text file holding a model's mesh, or that it has
-//! none, its pipeline's steps and the
-//! source of every script they run, so it opens anywhere with nothing else. Strings are
-//! written as they are, not escaped, so scripts and the mesh read line by line and diff
-//! well.
+//! The object file: one RON text file holding a model's mesh, or that it has none, its
+//! pipeline's steps and the source of every script they run, so it opens anywhere with
+//! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
+//! line by line and diff well.
 
 use std::collections::BTreeMap;
 
 use bevy::{mesh::Mesh, prelude::*};
 use bevy_obj::{ObjSettings, mesh::load_obj_as_mesh};
 use distill_bevy::{
-    Operation, Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox,
+    Operation, Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox, step_label,
 };
 use serde::{Deserialize, Serialize};
 
 /// The extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill.ron";
 
-/// The version of the format an object with a mesh is written in, and, since 2, one without,
-/// and, since 3, one with a built-in step: older apps then still open every object they can. Files of another version are
-/// refused, not guessed at.
+/// The version of the format an object with a mesh is written in. An object is written in the
+/// oldest version that holds it, so older apps still open every object they can. Files of a
+/// version not known are refused, not guessed at.
 const MESH_FORMAT: u32 = 1;
+/// Of an object without a mesh.
 const BLANK_FORMAT: u32 = 2;
 /// Of an object with a built-in step.
 const BUILT_IN_FORMAT: u32 = 3;
+/// The newest version, which this app reads up to.
+const LATEST_FORMAT: u32 = BUILT_IN_FORMAT;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ObjectFile {
@@ -160,6 +162,15 @@ impl StepFile {
         }
     }
 
+    /// What it goes by, as [`PipelineStep::label`] has it.
+    pub fn label(&self) -> Option<&str> {
+        let operation = match &self.kind {
+            KindFile::Script(_) => None,
+            KindFile::BuiltIn(operation) => Some(*operation),
+        };
+        step_label(self.name.as_deref(), operation)
+    }
+
     /// The step it describes, whose script, if it runs one, `source` gives the asset of.
     pub fn step(&self, source: impl FnOnce(&ScriptFile) -> Handle<ScriptSource>) -> PipelineStep {
         PipelineStep {
@@ -209,7 +220,7 @@ pub enum ObjectError {
     Io(#[from] std::io::Error),
     #[error("not an object file: {0}")]
     Ron(#[from] ron::error::SpannedError),
-    #[error("written in format {0}, but only formats up to {BUILT_IN_FORMAT} can be read")]
+    #[error("written in format {0}, but only formats up to {LATEST_FORMAT} can be read")]
     Format(u32),
     #[error("the mesh is not text")]
     NotText,
@@ -248,7 +259,7 @@ impl ObjectFile {
             format: u32,
         }
         let Format { format } = ron::from_str(text)?;
-        if !(MESH_FORMAT..=BUILT_IN_FORMAT).contains(&format) {
+        if !(MESH_FORMAT..=LATEST_FORMAT).contains(&format) {
             return Err(ObjectError::Format(format));
         }
         Ok(ron::from_str(text)?)

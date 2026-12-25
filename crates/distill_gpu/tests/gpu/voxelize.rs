@@ -460,7 +460,8 @@ fn a_field_read_back_holds_the_bricks_counted() {
 }
 
 /// A field is made only for a grid where eight bytes for each cell's corner, the most a step
-/// takes, fit the GPU's largest storage binding: a fine one does, one past it by a cell along each axis does not.
+/// takes, fit the GPU's largest storage binding: a fine one does, one past it by a cell
+/// along each axis does not.
 #[test]
 fn a_field_fits_only_a_grid_the_gpu_binds() {
     let (device, _) = gpu();

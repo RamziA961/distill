@@ -3,12 +3,13 @@
 //! as they move.
 
 use bevy::prelude::*;
-use distill_bevy::{Operation, Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
 
 use super::OpenObject;
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
+    operation,
 };
 
 /// What a new step's script starts as.
@@ -89,8 +90,8 @@ pub fn edit_steps(
                     "A step is either a script or built in: give one of `script` and `built_in`.",
                 ));
             }
-            let mut step = PipelineStep::built_in(operation_of(operation));
-            step.name = name.filter(|name| !name.trim().is_empty());
+            let mut step = PipelineStep::built_in(operation::from_client(operation));
+            step.rename(name.unwrap_or_default());
             StepEdit::Add(step)
         }
         Command::AddStep {
@@ -105,7 +106,7 @@ pub fn edit_steps(
             let script = script.as_deref().unwrap_or(BLANK_SCRIPT);
             let mut step = new_step(&pipeline.steps, script, &mut sources);
             if let Some(name) = name {
-                step.name = (!name.trim().is_empty()).then_some(name);
+                step.rename(name);
             }
             StepEdit::Add(step)
         }
@@ -154,13 +155,6 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
             count - 1
         ),
     }))
-}
-
-/// The operation a client names as `operation`.
-fn operation_of(operation: distill_protocol::Operation) -> Operation {
-    match operation {
-        distill_protocol::Operation::TrueDistances => Operation::TrueDistances,
-    }
 }
 
 /// The script of step `step` of `steps`, refused if it runs none.
@@ -261,7 +255,7 @@ impl StepList<'_> {
             }
             StepEdit::Rename(index, name) => {
                 if let Some(step) = self.steps.get_mut(index) {
-                    step.name = (!name.trim().is_empty()).then_some(name);
+                    step.rename(name);
                 }
             }
             StepEdit::SetValue(index, name, value) => {

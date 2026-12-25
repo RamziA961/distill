@@ -9,7 +9,7 @@ use distill_gpu::{
 };
 use glam::{Quat, UVec3, Vec3};
 
-use super::{gpu, voxelize::cube, voxels};
+use super::{gpu, record, voxelize::cube, voxels};
 
 /// A step's script, its values, and the band its output holds.
 type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);
@@ -63,12 +63,15 @@ impl Pipeline {
             } else {
                 (&self.outputs[i - 1], self.steps[i - 1].1)
             };
-            self.runner.run(
+            record(
                 device,
                 &mut encoder,
-                step,
-                input.banded(input_band),
-                self.outputs[i].banded(*band),
+                &self.runner.work(
+                    device,
+                    step,
+                    input.banded(input_band),
+                    self.outputs[i].banded(*band),
+                ),
             );
             tally.record(&mut encoder, &self.outputs[i]);
         }

@@ -6,7 +6,7 @@
 // `propagate` sets the flags the output's readers go by. See `script.wesl`.
 
 import package::sparse::{
-    BRICK, Band, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
+    BRICK, Band, Counted, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
     cell_index_of, cells_of, corner_index_of, corner_voxel_of, corners_prove_far, may_reach,
 };
 import package::sparse_field::{field_coarse, field_pool, field_table, grid};
@@ -26,13 +26,6 @@ var<storage, read_write> dispatch: array<u32, 3>;
 var<uniform> part: vec4<u32>;
 
 // The input's counter, read by `propagate` for the flags the input's steps found.
-struct Counted {
-    count: u32,
-    flags: u32,
-    first: u32,
-    pad: u32,
-}
-
 @group(2) @binding(1)
 var<storage, read> input_counter: Counted;
 
@@ -247,7 +240,8 @@ fn propagate() {
 // The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
 const MAX_WORKGROUPS: u32 = 65535u;
 
-// One workgroup a brick of the part of the latest round, along x and on along y past MAX_WORKGROUPS.
+// One workgroup a brick of the part of the latest round, along x and on along y past
+// MAX_WORKGROUPS.
 @compute @workgroup_size(1)
 fn arguments() {
     let end = min(atomicLoad(&output_counter.count), pool_capacity());

@@ -89,6 +89,18 @@ struct Counter {
     pad_3: u32,
 }
 
+// A `Counter` as a pass that only reads it binds it, as atomics can only be written.
+struct Counted {
+    count: u32,
+    flags: u32,
+    first: u32,
+    part: u32,
+    read_inside: u32,
+    read_outside: u32,
+    pad_2: u32,
+    pad_3: u32,
+}
+
 // The cells of a field a step's surface leaked into, marked 1 to be given bricks, and how
 // many it leaked into in the latest round. Cleared as each step starts. Same as
 // distill_gpu's MARKS_HEADER_BYTES.

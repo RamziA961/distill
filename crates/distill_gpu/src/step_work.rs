@@ -9,16 +9,13 @@ use crate::{
     wgpu_helpers::{buffer_group, uniform_buffer},
 };
 
-/// Invocations in a workgroup of every dispatch that goes over a grid's cells or corners.
-const WORKGROUP_INVOCATIONS: u64 = 64;
-
 /// All a step does on the GPU, in order: what [`crate::StepRunner`] and
 /// [`crate::TrueDistances`] plan.
 ///
-/// Its items, each at most about the work a light script is at a brick's voxels, can be recorded in several
-/// submissions, in order and each once. Nothing else is drawn while a submission runs, and
-/// a driver stops one that takes seconds, so a step as heavy as its grid and script make it
-/// must not have to be one.
+/// Its items, each at most about the work a light script is at a brick's voxels, can be
+/// recorded in several submissions, in order and each once. Nothing else is drawn while a
+/// submission runs, and a driver stops one that takes seconds, so a step as heavy as its
+/// grid and script make it must not have to be one.
 pub struct StepWork {
     label: &'static str,
     /// Buffers to clear before any of it.
@@ -63,10 +60,10 @@ pub(crate) struct Bricks {
 const PART_GROUP: u32 = 2;
 
 impl Over {
-    /// The workgroups of `size` invocations along each axis that cover `n`.
+    /// The workgroups `size` invocations a side that cover `n`.
     pub(crate) fn grid(size: u32, n: UVec3) -> Self {
         let groups = n.map(|n| n.div_ceil(size));
-        let invocations = groups.as_u64vec3().element_product() * WORKGROUP_INVOCATIONS;
+        let invocations = groups.as_u64vec3().element_product() * u64::from(size.pow(3));
         let items = invocations.div_ceil(u64::from(BRICK_VOXELS)) as u32;
         Self::Workgroups(groups, items)
     }
@@ -110,11 +107,6 @@ impl StepWork {
     /// How many items it has.
     pub fn items(&self) -> u32 {
         self.items
-    }
-
-    /// Records all of it, in one pass.
-    pub fn record(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
-        self.record_part(device, encoder, 0..self.items);
     }
 
     /// Records `part` of its items, in one pass, as wgpu gives each pass command buffers of

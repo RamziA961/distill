@@ -6,7 +6,7 @@ use distill_gpu::{
 };
 use glam::{UVec3, Vec3, Vec3Swizzles};
 
-use super::{gpu, voxels};
+use super::{gpu, record, voxels};
 
 const RADIUS: f32 = 1.0;
 
@@ -47,7 +47,11 @@ fn run_step(
     let input = SparseSdf::upload(device, queue, &input).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
     let (input, banded) = (input.banded(Band::SURFACE), output.banded(Band::SURFACE));
-    runner.run(device, &mut encoder, step, input, banded);
+    record(
+        device,
+        &mut encoder,
+        &runner.work(device, step, input, banded),
+    );
     queue.submit([encoder.finish()]);
     let read = read_sparse(device, queue, &output).unwrap();
     let field = Field::sparse(&read);
@@ -75,12 +79,15 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step = build(&device, &runner, &script, values);
         let output = 1 + i % 2;
-        runner.run(
+        record(
             &device,
             &mut encoder,
-            &step,
-            fields[last].banded(Band::SURFACE),
-            fields[output].banded(Band::SURFACE),
+            &runner.work(
+                &device,
+                &step,
+                fields[last].banded(Band::SURFACE),
+                fields[output].banded(Band::SURFACE),
+            ),
         );
         last = output;
     }
@@ -747,12 +754,15 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
     for output in [&roomy, &cramped] {
-        runner.run(
+        record(
             &device,
             &mut encoder,
-            &step,
-            source.banded(Band::SURFACE),
-            output.banded(Band::SURFACE),
+            &runner.work(
+                &device,
+                &step,
+                source.banded(Band::SURFACE),
+                output.banded(Band::SURFACE),
+            ),
         );
         tally.record(&mut encoder, output);
     }
@@ -816,12 +826,15 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     ];
     let step = build(&device, &runner, &script, &values);
     let mut encoder = device.create_command_encoder(&Default::default());
-    runner.run(
+    record(
         &device,
         &mut encoder,
-        &step,
-        source.banded(Band::SURFACE),
-        output.banded(Band::SURFACE),
+        &runner.work(
+            &device,
+            &step,
+            source.banded(Band::SURFACE),
+            output.banded(Band::SURFACE),
+        ),
     );
     queue.submit([encoder.finish()]);
     let field = read_sparse(&device, &queue, &output).unwrap();
@@ -856,20 +869,26 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
-    runner.run(
+    record(
         &device,
         &mut encoder,
-        &slabs,
-        source.banded(Band::SURFACE),
-        output.banded(Band::SURFACE),
+        &runner.work(
+            &device,
+            &slabs,
+            source.banded(Band::SURFACE),
+            output.banded(Band::SURFACE),
+        ),
     );
     tally.record(&mut encoder, &output);
-    runner.run(
+    record(
         &device,
         &mut encoder,
-        &identity,
-        source.banded(Band::SURFACE),
-        output.banded(Band::SURFACE),
+        &runner.work(
+            &device,
+            &identity,
+            source.banded(Band::SURFACE),
+            output.banded(Band::SURFACE),
+        ),
     );
     tally.record(&mut encoder, &output);
     let last = output.record_count(&device, &mut encoder);

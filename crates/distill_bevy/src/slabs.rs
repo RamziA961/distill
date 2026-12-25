@@ -298,7 +298,7 @@ pub(crate) fn record_slabs(
         let Some(slab) = slabs.next(most_in_flight) else {
             return false;
         };
-        debug!(part = ?slab, voxels = slabs.voxels(&slab), "Voxelizing a slab.");
+        debug!(part = ?slab, voxels = slabs.voxels(&slab), "Recording a slab.");
         let last = slabs.recorded();
         let timer = if last {
             None

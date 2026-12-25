@@ -3,12 +3,12 @@
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptStep, SparseSdf, StepRunner,
-    TrueDistances, read_sparse,
+    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptError, ScriptStep, ScriptValues,
+    SparseSdf, StepRunner, TrueDistances, read_sparse,
 };
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels};
+use super::{gpu, record, voxels};
 
 /// A grid of `resolution` voxels along the box from -1.5 to 1.5, and room about it.
 fn grid(resolution: u32) -> SdfGrid {
@@ -16,29 +16,75 @@ fn grid(resolution: u32) -> SdfGrid {
     SdfGrid::fit(&bounds, resolution, 4).unwrap()
 }
 
+/// The GPU, and what these tests run on it.
+struct Setup {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    runner: StepRunner,
+    true_distances: TrueDistances,
+    blanks: BlankFields,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let (device, queue) = gpu();
+        let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
+        let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        Self {
+            device,
+            queue,
+            runner,
+            true_distances,
+            blanks,
+        }
+    }
+
+    /// `script` built with its defaults by `build`, to run or to take a rough look at.
+    fn step<T>(
+        &self,
+        build: impl FnOnce(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> Result<T, ScriptError>,
+        script: &str,
+    ) -> T {
+        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
+        build(&self.device, &self.runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
 /// The field `script` gives on `grid`, held as far from its surface as a surface needs, then
 /// its distances measured again, held in `band`.
 fn measured_again(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
-    let (device, queue) = gpu();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
-    let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
-    let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
-    let step = ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"));
+    let setup = Setup::new();
+    let Setup {
+        device,
+        queue,
+        runner,
+        true_distances,
+        blanks,
+    } = &setup;
+    let step = setup.step(ScriptStep::new, script);
 
     let mut encoder = device.create_command_encoder(&Default::default());
-    let blank = blanks.record(&device, &mut encoder, grid, 10.0);
+    let blank = blanks.record(device, &mut encoder, grid, 10.0);
     // Room for a brick in every cell, so neither runs out.
     let cells = grid.resolution.map(|n| n.div_ceil(distill_core::BRICK));
-    let field = || SparseSdf::new(&device, grid, cells.element_product()).unwrap();
+    let field = || SparseSdf::new(device, grid, cells.element_product()).unwrap();
     let (distorted, output) = (field(), field());
     let input = distorted.banded(Band::SURFACE);
     let blank = blank.banded(Band::EVERYWHERE);
-    runner.run(&device, &mut encoder, &step, blank, input);
-    true_distances.run(&device, &mut encoder, &runner, input, output.banded(band));
+    record(
+        device,
+        &mut encoder,
+        &runner.work(device, &step, blank, input),
+    );
+    record(
+        device,
+        &mut encoder,
+        &true_distances.work(device, runner, input, output.banded(band)),
+    );
     queue.submit([encoder.finish()]);
-    [&distorted, &output].map(|field| read_sparse(&device, &queue, field).unwrap())
+    [&distorted, &output].map(|field| read_sparse(device, queue, field).unwrap())
 }
 
 /// Points about `spacing` apart on the unit sphere, each moved by `place`.
@@ -235,16 +281,16 @@ fn a_field_that_only_comes_near_zero_has_no_surface_there() {
 /// and distances measured again.
 #[test]
 fn a_step_in_parts_is_the_step_all_at_once() {
-    let (device, queue) = gpu();
     let grid = grid(96);
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
-    let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let step = |script: &str| {
-        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
-        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
-        ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
-    };
+    let setup = Setup::new();
+    let Setup {
+        device,
+        queue,
+        runner,
+        true_distances,
+        blanks,
+    } = &setup;
+    let step = |script: &str| setup.step(ScriptStep::new, script);
     let bumps = step(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {
              return length(p) - 1.0 + 0.1 * sin(40.0 * p.x) * sin(40.0 * p.y) * sin(40.0 * p.z);
@@ -253,26 +299,26 @@ fn a_step_in_parts_is_the_step_all_at_once() {
     let ball = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return 0.5 * (length(p) - 1.0); }");
     let run = |items: u32| {
         let mut encoder = device.create_command_encoder(&Default::default());
-        let blank = blanks.record(&device, &mut encoder, &grid, 10.0);
+        let blank = blanks.record(device, &mut encoder, &grid, 10.0);
         queue.submit([encoder.finish()]);
         let [bumpy, shallow, measured] =
-            std::array::from_fn(|_| SparseSdf::new(&device, &grid, 13_u32.pow(3)).unwrap());
+            std::array::from_fn(|_| SparseSdf::new(device, &grid, 13_u32.pow(3)).unwrap());
         let blank = blank.banded(Band::EVERYWHERE);
         let input = shallow.banded(Band::SURFACE);
         let works = [
-            runner.work(&device, &bumps, blank, bumpy.banded(Band::SURFACE)),
-            runner.work(&device, &ball, blank, input),
-            true_distances.work(&device, &runner, input, measured.banded(WIDE)),
+            runner.work(device, &bumps, blank, bumpy.banded(Band::SURFACE)),
+            runner.work(device, &ball, blank, input),
+            true_distances.work(device, runner, input, measured.banded(WIDE)),
         ];
         for work in works {
             for first in (0..work.items()).step_by(items as usize) {
                 let part = first..first.saturating_add(items).min(work.items());
                 let mut encoder = device.create_command_encoder(&Default::default());
-                work.record_part(&device, &mut encoder, part);
+                work.record_part(device, &mut encoder, part);
                 queue.submit([encoder.finish()]);
             }
         }
-        [&bumpy, &measured].map(|field| read_sparse(&device, &queue, field).unwrap())
+        [&bumpy, &measured].map(|field| read_sparse(device, queue, field).unwrap())
     };
     let (whole, parts) = (run(u32::MAX), run(101));
     // Bricks lie in the pool in any order, and sampling rounds by where they lie, so
@@ -292,33 +338,45 @@ fn a_step_in_parts_is_the_step_all_at_once() {
 /// once grown as a true distance would, to within a small part of a cell.
 #[test]
 fn a_rough_look_sees_how_far_true_distances_reach() {
-    let (device, queue) = gpu();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
-    let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let check = ExtentCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let look = |script: &str| {
-        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
-        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
-        LookStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
-    };
+    let setup = Setup::new();
+    let Setup {
+        device,
+        queue,
+        runner,
+        true_distances,
+        blanks,
+    } = &setup;
+    let check = ExtentCheck::new(device).unwrap_or_else(|e| panic!("{e}"));
+    let look = |script: &str| setup.step(LookStep::new, script);
     let grow = look("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.6; }");
     for steepness in [0.05, 0.5, 1.0, 5.0] {
         let ball = look(&format!(
             "fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {steepness:?} * (length(p) - 1.0); }}"
         ));
         let mut encoder = device.create_command_encoder(&Default::default());
-        let blank = blanks.record(&device, &mut encoder, &grid, 10.0);
+        let blank = blanks.record(device, &mut encoder, &grid, 10.0);
         let [distorted, measured, grown] =
-            std::array::from_fn(|_| SparseSdf::new(&device, &grid, 0).unwrap());
-        runner.run_corners(&device, &mut encoder, &ball, &blank, &distorted, 0.0);
-        true_distances.run_corners(&device, &mut encoder, &runner, &distorted, &measured);
-        runner.run_corners(&device, &mut encoder, &grow, &measured, &grown, 0.0);
-        let probe = check.record(&device, &mut encoder, &grown);
+            std::array::from_fn(|_| SparseSdf::new(device, &grid, 0).unwrap());
+        record(
+            device,
+            &mut encoder,
+            &runner.corners_work(device, &ball, &blank, &distorted, 0.0),
+        );
+        record(
+            device,
+            &mut encoder,
+            &true_distances.corners_work(device, runner, &distorted, &measured),
+        );
+        record(
+            device,
+            &mut encoder,
+            &runner.corners_work(device, &grow, &measured, &grown, 0.0),
+        );
+        let probe = check.record(device, &mut encoder, &grown);
         queue.submit([encoder.finish()]);
         probe.start();
-        let solid = probe.wait(&device).unwrap().solid.unwrap();
+        let solid = probe.wait(device).unwrap().solid.unwrap();
         eprintln!("{steepness}: reaches {solid:?}");
         let off = (solid.max - 1.6).abs().max((solid.min + 1.6).abs());
         assert!(off.max_element() < 0.05, "{steepness}: {solid:?}");

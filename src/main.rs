@@ -23,6 +23,7 @@ mod launch;
 mod lighting;
 mod measure;
 mod object;
+mod operation;
 mod output;
 mod pace;
 #[cfg(feature = "remote")]

@@ -172,6 +172,6 @@ impl BrickTally {
     }
 }
 
-/// Bytes of a field's counter a tally copies: its count, flags, the two words between
-/// and how far its step read.
+/// Bytes of a field's counter a tally copies: its count, flags, the two words between and
+/// how far its step read.
 const COUNT_BYTES: u64 = 24;

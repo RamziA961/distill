@@ -11,7 +11,7 @@ use crate::{
     Band, BrickCount,
     format::{GpuSdfGrid, SDF_FORMAT},
     readback::WordProbe,
-    true_distances::{FOUND_BYTES, POINT_BYTES},
+    step_scratch,
     wgpu_helpers::{
         buffer, group, group_layout, read, read_pool, readback_buffer, sampler, uniform,
         uniform_buffer,
@@ -30,13 +30,12 @@ pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
-/// Bytes of the largest buffer a field for `grid` keeps, or a step run on it takes: the
-/// points of the surface [`crate::TrueDistances`] finds, one at each cell's corners, or the
-/// field's marks, one for each cell.
+/// Bytes of the largest buffer a field for `grid` keeps: its values at the cells' corners,
+/// or its marks, one for each cell.
 fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
     let cells = cells(grid).as_u64vec3();
-    ((cells + 1).element_product() * POINT_BYTES)
-        .max(MARKS_HEADER_BYTES + cells.element_product() * 4)
+    let corners = (cells + 1).element_product() * 4;
+    corners.max(MARKS_HEADER_BYTES + cells.element_product() * 4)
 }
 
 /// The bytes of the largest storage buffer `device` binds.
@@ -48,9 +47,8 @@ fn most_buffer_bytes(device: &wgpu::Device) -> u64 {
 }
 
 /// Bytes of a field's counter: its count, flags, the first brick of the latest round of
-/// bricks given and of the part of it being written, how far its step read inside and outside
-/// its input's surface, and
-/// padding. Mirrors `Counter` in `sparse.wesl`.
+/// bricks given and of the part of it being written, how far its step read inside and
+/// outside its input's surface, and padding. Mirrors `Counter` in `sparse.wesl`.
 const COUNTER_BYTES: u64 = 32;
 
 /// Bytes before a field's marks: how many cells the latest round of a step found leaks
@@ -275,20 +273,20 @@ impl SparseSdf {
     }
 
     /// Whether a field for `grid` fits `device`: whether the largest buffer it keeps, or
-    /// a step run on it takes, fits the GPU's largest storage binding.
-    /// A field is made only for a grid that fits.
+    /// any step run on it takes, fits the GPU's largest storage binding. A field is made
+    /// only for a grid that fits.
     pub fn fits(device: &wgpu::Device, grid: &SdfGrid) -> bool {
-        largest_buffer_bytes(grid) <= most_buffer_bytes(device)
+        let taken = step_scratch::points_bytes(cells(grid));
+        largest_buffer_bytes(grid).max(taken) <= most_buffer_bytes(device)
     }
 
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does,
-    /// and as [`crate::TrueDistances`] can find points in.
+    /// and as any step can run on.
     pub fn most_bricks(device: &wgpu::Device) -> u32 {
         let most = device.limits().max_texture_dimension_3d / BRICK_SIDE;
-        let found = (most_buffer_bytes(device) / FOUND_BYTES).min(u64::from(u32::MAX));
         most.saturating_mul(most)
             .saturating_mul(most)
-            .min(found as u32)
+            .min(step_scratch::most_bricks(most_buffer_bytes(device)))
     }
 
     pub(crate) fn grid_uniform(&self) -> &wgpu::Buffer {

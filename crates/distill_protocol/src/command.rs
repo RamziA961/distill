@@ -129,8 +129,8 @@ pub enum Command {
         /// Its new name; an empty name leaves it going by its script's file.
         name: String,
     },
-    /// Replaces a step's script; a built-in step has none. It compiles over the next frames; its compile error, if
-    /// any, is in the status.
+    /// Replaces a step's script; a built-in step has none. It compiles over the next frames;
+    /// its compile error, if any, is in the status.
     SetScript {
         /// The step, counted from 0.
         step: usize,

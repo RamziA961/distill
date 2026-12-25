@@ -24,8 +24,7 @@ pub struct Pipeline {
 #[derive(Clone, Debug)]
 pub struct PipelineStep {
     /// What the step is called, if it is named; otherwise it goes by its script's file, or
-    /// its operation.
-    /// Changing it does not rerun the pipeline.
+    /// its operation. Changing it does not rerun the pipeline.
     pub name: Option<String>,
     /// A step switched off passes its input through.
     pub enabled: bool,
@@ -54,6 +53,14 @@ impl Operation {
             Self::TrueDistances => "true distances",
         }
     }
+}
+
+/// What a step goes by wherever steps are listed: the `name` it was given, unless that is
+/// blank, or else what it does, if it is built in. `None` for a script with no name.
+pub fn step_label(name: Option<&str>, operation: Option<Operation>) -> Option<&str> {
+    name.map(str::trim)
+        .filter(|name| !name.is_empty())
+        .or_else(|| operation.map(Operation::name))
 }
 
 /// A script and the values a step runs it with. The same script may run in several steps
@@ -101,6 +108,24 @@ impl PipelineStep {
             StepKind::Script(script) => Some(script),
             StepKind::BuiltIn(_) => None,
         }
+    }
+
+    /// What it does, if it is built in.
+    pub fn operation(&self) -> Option<Operation> {
+        match &self.kind {
+            StepKind::Script(_) => None,
+            StepKind::BuiltIn(operation) => Some(*operation),
+        }
+    }
+
+    /// What it goes by: see [`step_label`].
+    pub fn label(&self) -> Option<&str> {
+        step_label(self.name.as_deref(), self.operation())
+    }
+
+    /// Names it `name`, or clears its name if that is blank.
+    pub fn rename(&mut self, name: String) {
+        self.name = (!name.trim().is_empty()).then_some(name);
     }
 
     pub fn named(mut self, name: impl Into<String>) -> Self {
@@ -215,6 +240,21 @@ impl AssetLoader for PipelineLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A step goes by its name, or else its operation; a blank name is none.
+    #[test]
+    fn a_step_goes_by_its_name_or_its_operation() {
+        let mut step = PipelineStep::built_in(Operation::TrueDistances);
+        assert_eq!(step.label(), Some("true distances"));
+        step.rename(" mend ".into());
+        assert_eq!(step.label(), Some("mend"));
+        step.rename("  ".into());
+        assert_eq!(
+            (step.name.as_deref(), step.label()),
+            (None, Some("true distances"))
+        );
+        assert_eq!(PipelineStep::new(Handle::default()).label(), None);
+    }
 
     #[test]
     fn steps_read_with_their_defaults() {

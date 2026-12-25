@@ -17,7 +17,9 @@ mod run;
 mod status;
 mod wanted;
 
-pub use assets::{Operation, PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript};
+pub use assets::{
+    Operation, PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript, step_label,
+};
 pub use status::{PipelineStatus, StepError};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or

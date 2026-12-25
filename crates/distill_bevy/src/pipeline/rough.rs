@@ -9,7 +9,7 @@
 //! used, a look takes the GPU about 12 ms. A long pipeline's is spread over frames, as its
 //! runs are.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
     ecs::system::{
@@ -97,14 +97,40 @@ enum Stage {
     Start,
     Recording(Box<Recording>),
     /// Recorded, with what it finds on its way back.
-    Sent {
-        /// The checks of where the result reaches, then each input the grid must hold all of,
-        /// not back yet, last first.
-        probes: Vec<ExtentProbe>,
-        /// What those that are back found, in order.
-        extents: Vec<CornerExtent>,
-        counts: StepCounts,
-    },
+    Sent(Sent),
+}
+
+/// What a look finds, on its way back from the GPU.
+struct Sent {
+    /// The checks not back yet of where the result reaches, then each input the grid must
+    /// hold all of.
+    probes: VecDeque<ExtentProbe>,
+    /// What those that are back found, in order.
+    extents: Vec<CornerExtent>,
+    counts: StepCounts,
+}
+
+impl Sent {
+    /// What the look found, once all of it is back.
+    fn poll(&mut self, device: &RenderDevice) -> Option<Result<Found, String>> {
+        let device = device.wgpu_device();
+        while let Some(probe) = self.probes.front() {
+            match probe.poll(device)? {
+                Ok(extent) => self.extents.push(extent),
+                Err(error) => return Some(Err(error.to_string())),
+            }
+            self.probes.pop_front();
+        }
+        let reads = (self.counts.poll(device)?)
+            .map(|counts| counts.iter().map(|count| count.reads).collect())
+            .map_err(|error| error.to_string());
+        let mut extents = std::mem::take(&mut self.extents).into_iter();
+        Some(Ok(Found {
+            extent: extents.next().expect("the result is always checked"),
+            inputs: extents.collect(),
+            reads,
+        }))
+    }
 }
 
 /// What a rough look found.
@@ -175,32 +201,13 @@ impl RenderJob for Look {
             let error = "the voxelizer, the steps or the check is unavailable";
             return Some(job.ended(Err(error.into())));
         };
-        if let Stage::Sent {
-            probes,
-            extents,
-            counts,
-        } = &mut job.stage
-        {
-            let wgpu_device = device.wgpu_device();
-            while let Some(probe) = probes.last() {
-                match probe.poll(wgpu_device)? {
-                    Ok(extent) => extents.push(extent),
-                    Err(error) => return Some(job.ended(Err(error.to_string()))),
-                }
-                probes.pop();
-            }
-            let reads = counts
-                .poll(wgpu_device)?
-                .map(|counts| counts.iter().map(|count| count.reads).collect())
-                .map_err(|error| error.to_string());
-            let mut extents = std::mem::take(extents).into_iter();
-            let found = Found {
-                extent: extents.next().expect("the result is always checked"),
-                inputs: extents.collect(),
-                reads,
+        if let Stage::Sent(sent) = &mut job.stage {
+            let found = match sent.poll(device)? {
+                Ok(found) => job.found(found, device).map(Ok),
+                Err(error) => Some(Err(error)),
             };
-            if let Some(found) = job.found(found, device) {
-                return Some(job.ended(Ok(found)));
+            if let Some(found) = found {
+                return Some(job.ended(found));
             }
         }
         let mut recording = match std::mem::take(&mut job.stage) {
@@ -326,19 +333,18 @@ impl Recording {
     fn send(self, check: &ExtentCheck, device: &RenderDevice, encoder: &mut Encoder) -> Stage {
         let result = &self.fields[self.work.steps() % 2];
         let result = check.record(device.wgpu_device(), encoder.get(), result);
-        let mut probes = self.inputs;
-        probes.reverse();
-        probes.push(result);
+        let mut probes = VecDeque::from(self.inputs);
+        probes.push_front(result);
         let counts = self.tally.finish();
         let (extents, reads) = (probes.clone(), counts.clone());
         encoder.after_submit(move || {
             extents.iter().for_each(ExtentProbe::start);
             reads.start();
         });
-        Stage::Sent {
+        Stage::Sent(Sent {
             extents: Vec::with_capacity(probes.len()),
             probes,
             counts,
-        }
+        })
     }
 }

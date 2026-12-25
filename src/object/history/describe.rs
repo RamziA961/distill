@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{KindFile, ScriptFile, StepFile};
+use super::{ScriptFile, StepFile};
 
 /// What a run of changes taken as one is to: a step's name, a value or its script. The
 /// name field renames the step as each letter is typed.
@@ -124,14 +124,10 @@ fn moved(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     None
 }
 
-/// What to call the step at `index`: its name, or without one its operation or its place.
+/// What to call the step at `index`: what it goes by, or else its place.
 fn name(steps: &[StepFile], index: usize) -> String {
-    let step = &steps[index];
-    match (step.name.as_deref().map(str::trim), &step.kind) {
-        (Some(name), _) if !name.is_empty() => name.to_string(),
-        (_, KindFile::BuiltIn(operation)) => operation.name().to_string(),
-        (_, KindFile::Script(_)) => format!("step {}", index + 1),
-    }
+    let label = steps[index].label().map(str::to_string);
+    label.unwrap_or_else(|| format!("step {}", index + 1))
 }
 
 /// `steps` without the one at `index`, and that one.
@@ -159,6 +155,7 @@ mod tests {
     use distill_bevy::Operation;
 
     use super::*;
+    use crate::object::file::KindFile;
 
     fn step(name: &str, script: &str) -> StepFile {
         StepFile::of_script(Some(name), script)

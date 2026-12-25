@@ -15,7 +15,7 @@ use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 
 use super::{
     OpenObject,
-    file::{KindFile, ScriptFile, StepFile},
+    file::{ScriptFile, StepFile},
 };
 use crate::{
     command::{CommandError, Outcome},
@@ -318,6 +318,7 @@ mod tests {
     use distill_bevy::Operation;
 
     use super::*;
+    use crate::object::file::KindFile;
 
     fn step(name: &str, script: &str) -> StepFile {
         StepFile::of_script(Some(name), script)
