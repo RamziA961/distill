@@ -282,3 +282,28 @@ fn field_sample(at: vec3<f32>) -> f32 {
     }
     return brick_value(slot, clamped - vec3<f32>(cell * BRICK));
 }
+
+// The field at `at`, as `field_sample` gives it, but weighed between a brick's voxels here
+// rather than by a sampler, whose weights are coarser. Clears `held` if no brick holds the
+// voxels about it.
+fn field_held_between(at: vec3<f32>, held: ptr<function, bool>) -> f32 {
+    let resolution = grid.resolution;
+    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
+    let cell = sample_cell(clamped, resolution);
+    let slot = field_table[cell_index_of(cell, cells_of(resolution))];
+    if (slot == EMPTY) {
+        *held = false;
+        return field_far(clamped, cell);
+    }
+    let low = min(vec3<u32>(clamped), max(resolution, vec3<u32>(2u)) - 2u);
+    let f = clamped - vec3<f32>(low);
+    let size = textureDimensions(field_pool).xy / SIDE;
+    let first = atlas_origin(slot, size) + low - cell * BRICK;
+    var x: array<f32, 4>;
+    for (var i = 0u; i < 4u; i++) {
+        let texel = first + vec3<u32>(0u, i & 1u, i >> 1u);
+        let near = textureLoad(field_pool, texel, 0).x;
+        x[i] = mix(near, textureLoad(field_pool, texel + vec3<u32>(1u, 0u, 0u), 0).x, f.x);
+    }
+    return mix(mix(x[0], x[1], f.y), mix(x[2], x[3], f.y), f.z);
+}
