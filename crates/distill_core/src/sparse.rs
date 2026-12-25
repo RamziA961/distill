@@ -241,19 +241,41 @@ impl SparseField {
     /// otherwise from the coarse grid.
     pub(crate) fn at(&self, index: UVec3) -> f32 {
         let (cell, local) = (index / BRICK, index % BRICK);
+        if let Some(value) = self.in_brick(cell, local) {
+            return value;
+        }
         // Along each axis, the cell itself, then the one before where it holds the voxel.
         let back = local.cmpeq(UVec3::ZERO) & cell.cmpgt(UVec3::ZERO);
-        for corner in 0..8u32 {
-            let step = UVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-            let wanted = step.cmpeq(UVec3::ONE);
-            if (wanted & !back).any() {
-                continue;
-            }
-            if let Some(value) = self.in_brick(cell - step, local + step * BRICK) {
-                return value;
+        if back.any() {
+            for corner in 1..8u32 {
+                let step = UVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+                let wanted = step.cmpeq(UVec3::ONE);
+                if (wanted & !back).any() {
+                    continue;
+                }
+                if let Some(value) = self.in_brick(cell - step, local + step * BRICK) {
+                    return value;
+                }
             }
         }
         self.far(index, cell)
+    }
+
+    /// The field at voxel `index` and the seven after it along the axes, bit 0 of each one's
+    /// place standing for +x, bit 1 for +y and bit 2 for +z.
+    pub(crate) fn cube(&self, index: UVec3) -> [f32; 8] {
+        let (cell, local) = (index / BRICK, index % BRICK);
+        let slot = self.table[self.cell_index(cell)];
+        let step = |i: usize| UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1);
+        if slot == EMPTY {
+            return std::array::from_fn(|i| self.at(index + step(i)));
+        }
+        // All are in the brick, which holds the first layer of the cells after it.
+        let brick = &self.bricks[slot as usize * SIDE.pow(3) as usize..][..SIDE.pow(3) as usize];
+        std::array::from_fn(|i| {
+            let at = local + step(i);
+            brick[(at.x + at.y * SIDE + at.z * SIDE * SIDE) as usize]
+        })
     }
 
     /// The field at voxel `index`, in `cell`, which has no brick: its corners interpolated.
@@ -271,9 +293,14 @@ impl SparseField {
                 [(corner.x + corner.y * corners.x + corner.z * corners.x * corners.y) as usize]
         };
         let mut value = 0.0;
-        for step in box_indices(UVec3::splat(2)) {
-            let weight = glam::Vec3::select(step.cmpeq(UVec3::ONE), t, 1.0 - t);
-            value += weight.element_product() * at(cell + step);
+        let weights = [1.0 - t, t];
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..2 {
+                    let weight = weights[x].x * weights[y].y * weights[z].z;
+                    value += weight * at(cell + UVec3::new(x as u32, y as u32, z as u32));
+                }
+            }
         }
         // Each face of the cell a neighbour's brick holds bounds the field here: it changes
         // no faster than a distance, so it is within the distance to the face of the value
@@ -453,6 +480,7 @@ mod tests {
         for index in grid.indices() {
             let (d, s) = (dense.at(index), sparse.at(index));
             assert!(alike(d, s), "voxel {index}: {d} against {s}");
+            assert_eq!(sparse.is_solid(index), s < 0.0, "voxel {index}");
         }
         for p in points(&grid, 20_000) {
             let (d, s) = (dense.sample(p), sparse.sample(p));

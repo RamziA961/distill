@@ -145,13 +145,13 @@ impl TriangleMesh {
 
         for t in self.iter_triangles() {
             let normal = (t.b - t.a).cross(t.c - t.a).normalize_or_zero();
-            for v in [normal, t.a, t.b, t.c] {
-                for x in v.to_array() {
-                    out.write_all(&x.to_le_bytes())?;
-                }
+            // The last two bytes count attributes, of which there are none.
+            let mut record = [0; 50];
+            let numbers = [normal, t.a, t.b, t.c].map(|v| v.to_array());
+            for (bytes, x) in record.chunks_exact_mut(4).zip(numbers.as_flattened()) {
+                bytes.copy_from_slice(&x.to_le_bytes());
             }
-            // Attribute byte count, unused.
-            out.write_all(&0u16.to_le_bytes())?;
+            out.write_all(&record)?;
         }
         out.flush()
     }

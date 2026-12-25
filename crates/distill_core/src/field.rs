@@ -133,6 +133,25 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// Whether voxel `index`'s centre is in the solid: whether [`Self::at`] is negative there,
+    /// found without it where the voxel's cell is on one side of the surface.
+    pub fn is_solid(&self, index: UVec3) -> bool {
+        let known = (self.by_cells()).and_then(|sparse| sparse.side_between(index, index));
+        known.unwrap_or_else(|| self.at(index) < 0.0)
+    }
+
+    /// The field at voxel `index` and the seven after it along the axes, bit 0 of each one's
+    /// place standing for +x, bit 1 for +y and bit 2 for +z.
+    pub(crate) fn cube(&self, index: UVec3) -> [f32; 8] {
+        match self.values {
+            Values::Dense(_) => std::array::from_fn(|i| {
+                let i = i as u32;
+                self.at(index + UVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1))
+            }),
+            Values::Sparse(sparse) => sparse.cube(index),
+        }
+    }
+
     /// The field at `p`, interpolated between voxel centres; outside the grid, the value at
     /// its nearest edge. The same as the scripts' `sample_sdf`.
     pub fn sample(&self, p: Vec3) -> f32 {

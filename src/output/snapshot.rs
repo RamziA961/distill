@@ -148,9 +148,9 @@ fn occupancy(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
         let mut img = GrayImage::new(n.z, n.x);
         for z in 0..n.z {
             for x in 0..n.x {
-                let value = field.at(UVec3::new(x, y, z));
+                let solid = field.is_solid(UVec3::new(x, y, z));
                 // White outside, black inside.
-                let pixel_value = if value < 0.0 { 0 } else { 255 };
+                let pixel_value = if solid { 0 } else { 255 };
 
                 let img_x = z;
                 let img_y = n.x - x - 1;
