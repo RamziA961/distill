@@ -73,6 +73,8 @@ pub struct GridRoom {
     probe: Option<(FaceProbe, SdfGrid)>,
     /// Whether a rough look at what the steps compute is on its way: the room waits for it.
     looking: bool,
+    /// Whether that look could not be made, so a part wholly outside the grid may be missed.
+    unseen: bool,
 }
 
 impl GridRoom {
@@ -106,13 +108,26 @@ impl GridRoom {
         self.probe.is_none() && !self.looking
     }
 
-    /// It as settled, with no look or check on its way, to come back to with its steps.
-    pub(crate) fn settled(&self) -> Self {
-        Self {
+    /// It as settled, with no look or check on its way, to come back to with its steps, or
+    /// `None` if no look has seen where their result reaches: another may.
+    pub(crate) fn settled(&self) -> Option<Self> {
+        (!self.unseen).then_some(Self {
             probe: None,
             looking: false,
             ..*self
-        }
+        })
+    }
+
+    /// Goes back to `settled`. The room itself is kept if `keep_applied`, for [`Self::fit`]
+    /// to change only if it no longer does, so a value put back and forth between two that
+    /// one grid holds does not voxelize the mesh again.
+    pub(crate) fn recall(&mut self, settled: &Self, keep_applied: bool) {
+        let applied = self.applied.filter(|_| keep_applied);
+        *self = Self {
+            applied: applied.or(settled.applied),
+            probe: None,
+            ..*settled
+        };
     }
 
     /// Whether a rough look at what the steps compute is on its way.
@@ -179,6 +194,7 @@ impl GridRoom {
     /// checks of the faces alone, which find the new steps' cut sides afresh.
     pub(crate) fn look_failed(&mut self) {
         self.looking = false;
+        self.unseen = true;
         self.held = Sides::ZERO;
         self.cut = [false; 6];
         self.before_most = [None; 6];
@@ -188,6 +204,7 @@ impl GridRoom {
     /// and no side cut.
     pub(crate) fn mesh_alone(&mut self) {
         self.look_failed();
+        self.unseen = false;
         self.reached = Sides::ZERO;
     }
 
@@ -213,6 +230,7 @@ impl GridRoom {
         free: f32,
     ) {
         self.looking = false;
+        self.unseen = false;
         let longest = (mesh.max - mesh.min).max_element();
         let most = MAX_ROOM * longest;
         // How far what a look found reaches past the mesh on a side, if it ends there.

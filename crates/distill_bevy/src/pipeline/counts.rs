@@ -200,11 +200,15 @@ fn fit(current: u32, finest: u32, bricks: u32, most: u32, deep: f32) -> Fit {
     }
 }
 
-/// On an entity voxelized back at the resolution set, the steps it was for: it is not
-/// restored again for the same steps, should the mesh, sampled finer, not fit after all.
-/// It goes once other steps have run, which may have it coarsened anew.
+/// On an entity whose steps had its resolution changed: which steps, and whether they have
+/// had it voxelized finer again. That is tried once for the same steps, should the mesh,
+/// sampled finer, not fit after all. It goes once other steps have run, which may have the
+/// resolution changed anew.
 #[derive(Component)]
-pub(super) struct Restored(pub(super) Vec<StepKey>);
+pub(super) struct Refitted {
+    pub(super) keys: Vec<StepKey>,
+    pub(super) restored: bool,
+}
 
 /// What `read_counts` reads and writes of each entity.
 type Counted<'a> = (
@@ -214,7 +218,7 @@ type Counted<'a> = (
     &'a mut PipelineStatus,
     &'a VoxelizedSdf,
     Option<&'a Coarsened>,
-    Option<&'a Restored>,
+    Option<&'a Refitted>,
     Option<&'a mut StepReads>,
     Option<&'a mut GridRoom>,
 );
@@ -238,7 +242,7 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
         mut status,
         voxelized,
         coarsened,
-        restored,
+        refitted,
         mut step_reads,
         room,
     ) in query.iter_mut()
@@ -257,15 +261,17 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
         }
         if let Some(found) = &latest {
             set_leaked(&mut status, found.leaking());
+            outputs.taken = found.bricks();
             let keys = outputs.asked.as_ref().map(|asked| &asked.keys);
             if let (Some(reads), Some(keys)) = (step_reads.as_mut(), keys) {
                 found.raise_reads(entity, reads, keys, &voxelized.grid);
             }
 
-            let restored_for_these = restored.is_some_and(|restored| Some(&restored.0) == keys);
-            if restored.is_some() && !restored_for_these {
-                commands.entity(entity).remove::<Restored>();
+            let for_these = refitted.filter(|refitted| Some(&refitted.keys) == keys);
+            if refitted.is_some() && for_these.is_none() {
+                commands.entity(entity).remove::<Refitted>();
             }
+            let restored = for_these.is_some_and(|refitted| refitted.restored);
             let bricks = found.bricks().max(voxelized.bricks().count());
             let deep = voxelized.band.deep_cells(&voxelized.grid);
             let fit = fit(
@@ -285,11 +291,15 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
                         bricks,
                         most,
                     };
-                    coarsen(&mut commands.entity(entity), voxelized, coarsened);
+                    let mut entity = commands.entity(entity);
+                    coarsen(&mut entity, voxelized, coarsened);
+                    if let Some(keys) = keys.cloned() {
+                        entity.insert(Refitted { keys, restored });
+                    }
                     continue;
                 }
                 // Only from a resolution coarsened to fit, and once for the same steps.
-                (Fit::Restore, Some(keys)) if coarsened.is_some() && !restored_for_these => {
+                (Fit::Restore, Some(keys)) if coarsened.is_some() && !restored => {
                     settle(&mut status, false);
                     restore(&mut commands.entity(entity), voxelized, keys.clone());
                     continue;
@@ -299,8 +309,7 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
         }
         // Past what the pools now hold: a later run may already have asked for more.
         if let Some(bricks) = overflowed.filter(|&bricks| bricks > outputs.asked_capacity) {
-            // A little more than asked for, so a value dragged a little further fits too.
-            let capacity = bricks.saturating_add(bricks / 4).min(most);
+            let capacity = with_slack(bricks).min(most);
             info!(
                 "Entity {entity:?}'s steps took {bricks} bricks; running them again with room \
                  for {capacity}."
@@ -324,6 +333,11 @@ pub(super) fn read_counts(mut commands: Commands, limit: BrickLimit, mut query: 
             );
         }
     }
+}
+
+/// Room for `bricks` and a little more, so a value dragged a little further fits too.
+pub(super) fn with_slack(bricks: u32) -> u32 {
+    bricks.saturating_add(bricks / 4)
 }
 
 /// Has `entity`'s mesh, `voxelized`, voxelized again as `coarsened`.
@@ -354,7 +368,10 @@ fn restore(entity: &mut EntityCommands, voxelized: &VoxelizedSdf, keys: Vec<Step
     );
     entity
         .remove::<(VoxelizedSdf, Coarsened)>()
-        .insert(Restored(keys));
+        .insert(Refitted {
+            keys,
+            restored: true,
+        });
 }
 
 #[cfg(test)]

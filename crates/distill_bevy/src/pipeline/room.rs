@@ -227,8 +227,10 @@ pub(super) fn size_rooms(
             debug!("Entity {entity:?}'s steps settled before; going back to what they did on.");
             let mut entity = commands.entity(entity);
             entity.remove::<RoughLook>();
-            known.recall(&mut entity, &mut room, &mut reads);
-            resolution_wanted = Coarsened::resolution(known.coarsened.as_ref(), *resolution);
+            resolution_wanted = known.fitted.resolution(coarsened, *resolution);
+            known.fitted.recall(&mut entity, wanted.keys());
+            room.recall(&known.room, resolution_wanted == resolution_now);
+            *reads = known.reads.clone();
         } else if steps_changed {
             let programs: Arc<[Arc<StepProgram>]> = wanted.programs().cloned().collect();
             let mesh = source.bounds();
@@ -329,5 +331,17 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(room.reached().face(1), 0.5);
         assert_eq!(reads.reads(), vec![found]);
+    }
+
+    /// A room no look could be made for is not kept to come back to: the next look may find
+    /// a part outside the grid. One fitted to a look, or to the mesh alone, is.
+    #[test]
+    fn a_room_is_kept_only_once_a_look_has_seen_the_result() {
+        let mut room = GridRoom::default();
+        room.look();
+        room.look_failed();
+        assert!(room.settled().is_none());
+        room.mesh_alone();
+        assert!(room.settled().is_some());
     }
 }

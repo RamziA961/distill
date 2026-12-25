@@ -192,8 +192,10 @@ fn queue_runs(
             "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
         );
         // Known steps start with room for the bricks they took.
-        let known = settled.and_then(|settled| settled.get(wanted.fingerprint()));
-        outputs.capacity = outputs.capacity.max(known.map(|known| known.capacity));
+        if let Some(known) = settled.and_then(|settled| settled.get(wanted.fingerprint())) {
+            let capacity = known.capacity.max(voxelized.first_capacity());
+            outputs.capacity = outputs.capacity.max(Some(capacity));
+        }
         let check_faces = room.is_some();
         commands.entity(entity).insert(PendingRun::new(
             &wanted,

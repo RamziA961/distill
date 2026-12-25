@@ -555,6 +555,16 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
     assert_eq!(sizes.len(), 1, "{sizes:?}");
 }
 
+/// Slabs through every cell of a box larger than the sphere, so that both the room and the
+/// resolution its mesh needs change with it.
+const SLABS: &str = "
+    fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let q = abs(p) - vec3<f32>(1.5);
+        let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+        return max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
+    }
+";
+
 /// Steps that come back go straight to what they settled on: a step that needs a coarser
 /// mesh has it voxelized once, there, when switched on again, and gives the same result. It
 /// finds its resolution afresh once the budget it settled under has changed.
@@ -562,16 +572,7 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
 fn steps_that_come_back_go_straight_to_what_they_settled_on() {
     let mut app = headless_app();
     app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
-    // Slabs through every cell of a box larger than the sphere, so both its room and its
-    // resolution change.
-    let script = add_script(
-        &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let q = abs(p) - vec3<f32>(1.5);
-             let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
-             return max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
-         }",
-    );
+    let script = add_script(&mut app, SLABS);
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let switch = |app: &mut App, on: bool| {
@@ -599,4 +600,144 @@ fn steps_that_come_back_go_straight_to_what_they_settled_on() {
     app.insert_resource(BrickBudget::default());
     switch(&mut app, true);
     assert_eq!(coarsened(&app), None);
+}
+
+/// A step switched faster than its runs finish still ends on what it settled on, however
+/// far the run it leaves behind had got: that run's counts are of other steps.
+#[test]
+fn a_step_switched_quickly_ends_on_what_it_settled_on() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let script = add_script(&mut app, SLABS);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+    };
+    let outcome = |app: &App| {
+        let world = app.world();
+        let grid = world.get::<SdfData>(piped).unwrap().grid;
+        (grid, world.get::<Coarsened>(piped).copied())
+    };
+    let on = outcome(&app);
+    assert!(on.1.is_some());
+    switch(&mut app, false);
+    settle(&mut app, piped, "the step to be switched off");
+    let off = outcome(&app);
+    assert_eq!(off.1, None);
+
+    for frames in 0..12 {
+        for (last, expected) in [(true, on), (false, off)] {
+            // From settled on `last`, away and back.
+            switch(&mut app, last);
+            settle(&mut app, piped, "the step to be switched");
+            switch(&mut app, !last);
+            for _ in 0..frames {
+                app.update();
+            }
+            switch(&mut app, last);
+            settle(&mut app, piped, "the step to be switched back");
+            assert_eq!(outcome(&app), expected, "{last} after {frames} frames");
+        }
+    }
+}
+
+/// Values put back and forth that one grid holds do not voxelize the mesh again, though
+/// each settled on room of its own.
+#[test]
+fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
+    let mut app = headless_app();
+    let script = add_script(&mut app, OFFSET);
+    let step = PipelineStep::new(script).with_values([("amount", 0.2)]);
+    let pipeline = add_pipeline(&mut app, vec![step]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let set = |app: &mut App, amount: f64| {
+        edit_pipeline(app, &pipeline, |p| {
+            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
+        });
+        settle_counting_grids(app, piped, "the value to be set")
+    };
+    let small = app.world().get::<SdfData>(piped).unwrap().grid;
+    set(&mut app, 0.3);
+    let large = app.world().get::<SdfData>(piped).unwrap().grid;
+    assert!(large.resolution.cmpgt(small.resolution).all());
+    for amount in [0.2, 0.3, 0.2] {
+        assert_eq!(set(&mut app, amount), [large], "at {amount}");
+        assert!(is_offset(app.world(), piped, amount as f32));
+    }
+}
+
+/// Steps that ran on a mesh coarsened for heavier ones come back at the resolution set,
+/// where they fit, once the mesh is there again.
+#[test]
+fn steps_that_settled_on_a_mesh_coarsened_for_others_are_not_kept_coarse() {
+    let app_with = |budget: u32| {
+        let mut app = headless_app();
+        app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+        let script = add_script(&mut app, OFFSET);
+        let step = PipelineStep::new(script).with_values([("amount", 0.8)]);
+        let pipeline = add_pipeline(&mut app, vec![step]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        (app, pipeline, piped)
+    };
+    let coarsened =
+        |app: &App, piped: Entity| app.world().get::<Coarsened>(piped).map(|c| c.bricks);
+    // The bricks the step takes, from a budget it does not fit in.
+    let (app, _, piped) = app_with(3000);
+    let bricks = coarsened(&app, piped).expect("the step takes more than the budget");
+
+    // Just enough for it: too little to be restored for it, once coarser.
+    let (mut app, pipeline, piped) = app_with(bricks + bricks / 50);
+    assert_eq!(coarsened(&app, piped), None);
+    let heavier = add_script(&mut app, SLABS);
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps.push(PipelineStep::new(heavier));
+    });
+    settle(&mut app, piped, "the heavier step to run");
+    assert!(coarsened(&app, piped).is_some());
+
+    let mut switch = |first: bool, second: bool| {
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps[0].enabled = first;
+            p.steps[1].enabled = second;
+        });
+        settle(&mut app, piped, "the steps to be switched");
+        coarsened(&app, piped)
+    };
+    // New steps, as far as the entity knows: one passes its input through.
+    assert!(switch(true, false).is_some());
+    assert_eq!(switch(false, false), None);
+    assert_eq!(switch(true, false), None);
+}
+
+/// Steps coarsened to fit, switched off and on, are voxelized finely again when they next
+/// run on a larger budget, and stay so.
+#[test]
+fn a_larger_budget_restores_steps_that_came_back() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let slabs = add_script(&mut app, SLABS);
+    let same = add_script(&mut app, OFFSET);
+    let same = PipelineStep::new(same).with_values([("amount", 0.0)]);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(slabs), same]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+        settle(app, piped, "the step to be switched");
+    };
+    switch(&mut app, false);
+    switch(&mut app, true);
+    assert!(app.world().get::<Coarsened>(piped).is_some());
+
+    app.insert_resource(BrickBudget::default());
+    // Runs the same steps again, to keep another output.
+    app.world_mut()
+        .get_mut::<SdfPipeline>(piped)
+        .unwrap()
+        .preview = Some(0);
+    settle(&mut app, piped, "the steps to run again");
+    assert_eq!(app.world().get::<Coarsened>(piped), None);
+    switch(&mut app, false);
+    switch(&mut app, true);
+    assert_eq!(app.world().get::<Coarsened>(piped), None);
 }

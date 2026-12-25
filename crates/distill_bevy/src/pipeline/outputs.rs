@@ -83,6 +83,8 @@ pub(super) struct StepOutputs {
     pub(super) capacity: Option<u32>,
     /// The bricks each step's output of the last run asked for held.
     pub(super) asked_capacity: u32,
+    /// The most bricks a step of the last run read back took.
+    pub(super) taken: u32,
     /// The runs not shown yet, oldest first, until what their steps asked for and found is
     /// back from the GPU.
     pub(super) counting: VecDeque<Counting>,

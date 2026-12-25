@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use super::{
-    counts::Restored,
+    counts::{Refitted, with_slack},
     outputs::StepOutputs,
     reads::StepReads,
     status::PipelineStatus,
@@ -27,13 +27,23 @@ pub(crate) struct SettledSteps(VecDeque<(u64, Settled)>);
 
 /// What a set of steps settled on.
 pub(super) struct Settled {
-    keys: Vec<StepKey>,
-    room: GridRoom,
-    reads: StepReads,
-    /// The resolution their bricks fit at, if not the one set.
-    pub(super) coarsened: Option<Coarsened>,
-    /// The bricks each step's output had room for.
+    pub(super) room: GridRoom,
+    pub(super) reads: StepReads,
+    pub(super) fitted: Fitted,
+    /// Room for the bricks each step's output took.
     pub(super) capacity: u32,
+}
+
+/// The resolution a set of steps is known to fit at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Fitted {
+    /// The one set.
+    AsSet,
+    /// Coarser, as these steps took too many bricks when finer.
+    Coarser(Coarsened),
+    /// Not known: the mesh was already coarser, for other steps or for its own bricks, and
+    /// these might fit finer.
+    Unknown,
 }
 
 impl SettledSteps {
@@ -54,22 +64,37 @@ impl SettledSteps {
     }
 }
 
-impl Settled {
-    /// Gives `entity` what its steps settled on: its `room`, how far they read, and its
-    /// resolution, once the commands are applied.
-    pub(super) fn recall(
-        &self,
-        entity: &mut EntityCommands,
-        room: &mut GridRoom,
-        reads: &mut StepReads,
-    ) {
-        *room = self.room.settled();
-        *reads = self.reads.clone();
-        match self.coarsened {
-            // Settled there, so a finer one has been tried or is known not to fit.
-            Some(coarsened) => entity.insert((coarsened, Restored(self.keys.clone()))),
-            None => entity.remove::<Coarsened>(),
-        };
+impl Fitted {
+    /// What steps settled on `coarsened` are known to fit at, given whether it is for them.
+    fn new(coarsened: Option<&Coarsened>, for_these: bool) -> Self {
+        match coarsened {
+            None => Self::AsSet,
+            Some(&coarsened) if for_these => Self::Coarser(coarsened),
+            Some(_) => Self::Unknown,
+        }
+    }
+
+    /// The resolution to voxelize an entity at that now is `coarsened`, given the one set.
+    pub(super) fn resolution(self, coarsened: Option<&Coarsened>, set: VoxelResolution) -> u32 {
+        match self {
+            Self::AsSet => set.0,
+            Self::Coarser(coarsened) => Coarsened::resolution(Some(&coarsened), set),
+            Self::Unknown => Coarsened::resolution(coarsened, set),
+        }
+    }
+
+    /// Has `entity`, whose steps are now those of `keys`, voxelized at this from now on.
+    pub(super) fn recall(self, entity: &mut EntityCommands, keys: Vec<StepKey>) {
+        match self {
+            Self::AsSet => {
+                entity.remove::<Coarsened>();
+            }
+            Self::Coarser(coarsened) => {
+                let restored = true;
+                entity.insert((coarsened, Refitted { keys, restored }));
+            }
+            Self::Unknown => {}
+        }
     }
 }
 
@@ -80,12 +105,13 @@ type Settling<'a> = (
     &'a GridRoom,
     &'a StepReads,
     Option<&'a Coarsened>,
+    Option<&'a Refitted>,
     &'a mut SettledSteps,
 );
 
 /// Keeps what each entity's steps settle on, as they do.
 pub(super) fn keep_settled(mut query: Query<Settling, Changed<PipelineStatus>>) {
-    for (status, outputs, room, reads, coarsened, mut settled) in query.iter_mut() {
+    for (status, outputs, room, reads, coarsened, refitted, mut settled) in query.iter_mut() {
         let Some(asked) = outputs.asked.as_ref().filter(|_| status.is_settled()) else {
             continue;
         };
@@ -94,30 +120,35 @@ pub(super) fn keep_settled(mut query: Query<Settling, Changed<PipelineStatus>>) 
         if room.steps() != Some(steps) {
             continue;
         }
+        let Some(room) = room.settled() else {
+            continue;
+        };
+        let for_these = refitted.is_some_and(|refitted| refitted.keys == asked.keys);
         settled.keep(
             steps,
             Settled {
-                keys: asked.keys.clone(),
-                room: room.settled(),
+                room,
                 reads: reads.clone(),
-                coarsened: coarsened.copied(),
-                capacity: outputs.asked_capacity,
+                fitted: Fitted::new(coarsened, for_these),
+                capacity: with_slack(outputs.taken),
             },
         );
     }
 }
 
 /// Forgets what steps settled on where it no longer applies: on another source, or with
-/// another resolution or brick budget set.
+/// another resolution or brick budget set, under which what did not fit may.
 pub(super) fn forget_settled(
+    mut commands: Commands,
     resolution: Res<VoxelResolution>,
     budget: Res<BrickBudget>,
-    mut query: Query<(&mut SettledSteps, Ref<FieldSource>)>,
+    mut query: Query<(Entity, &mut SettledSteps, Ref<FieldSource>)>,
 ) {
     let set_anew = resolution.is_changed() || budget.is_changed();
-    for (mut settled, source) in query.iter_mut() {
+    for (entity, mut settled, source) in query.iter_mut() {
         if set_anew || source.is_changed() {
             settled.0.clear();
+            commands.entity(entity).remove::<Refitted>();
         }
     }
 }
@@ -128,10 +159,9 @@ mod tests {
 
     fn settled(capacity: u32) -> Settled {
         Settled {
-            keys: Vec::new(),
             room: GridRoom::default(),
             reads: StepReads::default(),
-            coarsened: None,
+            fitted: Fitted::AsSet,
             capacity,
         }
     }
