@@ -98,7 +98,7 @@ fn build<const N: usize>(
     // Checking the script and its values should leave nothing for wgpu to refuse, but if it
     // does, report it here rather than leave a broken pipeline to fail when it runs.
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let shader = shader(device, "distill script", script.module.clone());
+    let shader = shader(device, "distill script", script.shader.clone());
     let constants = values.constants();
     let pipelines = entry_points
         .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));

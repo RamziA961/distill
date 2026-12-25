@@ -258,7 +258,9 @@ mod tests {
 
     #[test]
     fn the_points_match_the_buffers_made_for_them() {
-        let module = shaders::compile(shaders::TRUE_DISTANCES).unwrap_or_else(|e| panic!("{e}"));
+        let module = shaders::compile(shaders::TRUE_DISTANCES)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .module;
         assert_eq!(
             u64::from(binding_size(&module, "known")),
             step_scratch::POINT_BYTES

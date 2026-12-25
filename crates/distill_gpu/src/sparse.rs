@@ -460,7 +460,9 @@ mod tests {
             .into_iter()
             .find(|file| file.name == "sparse_field")
             .unwrap();
-        let module = shaders::compile(sparse).unwrap_or_else(|e| panic!("{e}"));
+        let module = shaders::compile(sparse)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .module;
         assert_eq!(
             binding_size(&module, "grid") as usize,
             size_of::<GpuSdfGrid>()

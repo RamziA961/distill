@@ -643,7 +643,9 @@ mod tests {
 
     #[test]
     fn kernel_validates_and_matches_uploaded_layouts() {
-        let module = shaders::compile(shaders::VOXELIZE).unwrap_or_else(|e| panic!("{e}"));
+        let module = shaders::compile(shaders::VOXELIZE)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .module;
         assert_eq!(
             binding_size(&module, "triangles") as usize,
             size_of::<distill_core::GpuTriangle>()

@@ -33,7 +33,7 @@ wgsl-parse = "0.6"
 # "std" makes wgpu's error scopes per thread. Without it there is one stack for every
 # thread, and Bevy compiling pipelines on its task threads pops scopes out of order with
 # ours, which wgpu treats as a panic.
-wgpu = { version = "30", default-features = false, features = ["naga-ir", "std"] }
+wgpu = { version = "30", default-features = false, features = ["naga-ir", "std", "wgsl"] }
 
 [dependencies]
 bevy = { workspace = true }

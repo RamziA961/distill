@@ -12,7 +12,9 @@ use crate::gpu_types::GpuSdfGrid;
 /// Compiles and validates `source`, resolving `distill::` imports from distill_gpu's shader
 /// library as Bevy does at runtime.
 fn compose(source: &str) -> Module {
-    distill_gpu::shaders::compile_source(source).unwrap_or_else(|e| panic!("{e}"))
+    distill_gpu::shaders::compile_source(source)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .module
 }
 
 /// Size in bytes of the global variable `name`, or of one element if it is an array.

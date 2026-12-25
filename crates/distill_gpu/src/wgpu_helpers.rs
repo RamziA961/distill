@@ -1,16 +1,24 @@
 //! Short ways to make the wgpu objects distill's compute passes are built from, each with
 //! the settings they all share.
 
-use naga::Module;
 use wgpu::util::DeviceExt;
 
-use crate::format::SDF_FORMAT;
+use crate::{format::SDF_FORMAT, shaders::Compiled};
 
-/// A shader module of `module`, which is validated already.
-pub(crate) fn shader(device: &wgpu::Device, label: &str, module: Module) -> wgpu::ShaderModule {
+/// A shader module of `compiled`.
+///
+/// A browser takes only WGSL, and wgpu writes a module out as it, failing on an override whose
+/// default is worked out from others: so a browser is given the text the module was read from.
+/// Elsewhere the module saves wgpu reading the text again.
+pub(crate) fn shader(device: &wgpu::Device, label: &str, compiled: Compiled) -> wgpu::ShaderModule {
+    let source = if cfg!(target_arch = "wasm32") {
+        wgpu::ShaderSource::Wgsl(compiled.wgsl.into())
+    } else {
+        wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(compiled.module))
+    };
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
-        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+        source,
     })
 }
 

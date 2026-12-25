@@ -124,7 +124,9 @@ mod tests {
         assert_eq!(SDF_FORMAT, wgpu::TextureFormat::R16Float);
         assert_eq!(SDF_TEXEL_BYTES, 2);
         for file in [VOXELIZE, STEP] {
-            let module = shaders::compile(file).unwrap_or_else(|e| panic!("{e}"));
+            let module = shaders::compile(file)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .module;
             let written: Vec<_> = (module.types.iter())
                 .filter_map(|(_, ty)| match ty.inner {
                     TypeInner::Image {
