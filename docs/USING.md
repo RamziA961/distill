@@ -80,8 +80,10 @@ and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and bend shap
 model (`distill::space`), noise (`distill::noise`), and reading and smoothing the field
 (`distill::script`). The examples in `assets/scripts` show what they can do.
 
-A script that does not compile shows its error with the line marked, and its last version
-that did keeps running.
+A script that does not compile shows its error beside the line it is on, and its last
+version that did keeps running. A parameter that needs a value is marked the same way, and
+so is a step whose surface may have holes. The first is also beside the step's name: click
+it to go to its line.
 
 Drag the edge of either panel to resize it, or past its smallest size to hide it. The
 buttons at the right of the top bar show and hide them too. The button in the script panel's

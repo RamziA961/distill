@@ -143,7 +143,6 @@ pub(super) fn draw_editor(
     mut editor: ResMut<Editor>,
     model: Model,
     mut history: ResMut<History>,
-    mut warnings: Local<Vec<Warning>>,
     mut slice_kind: ResMut<PickedSliceKind>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -205,9 +204,9 @@ pub(super) fn draw_editor(
     }
     // While the model settles, the last still hold, so they do not come and go as it does.
     if let Some(found) = model.warnings() {
-        *warnings = found;
+        editor.warnings = found;
     }
-    draw_legends(&ctx, view, &shown, &warnings);
+    draw_legends(&ctx, view, &shown, &editor.warnings);
     draw_spinner(&ctx, view, model.is_settling());
 
     if actions.dragging {

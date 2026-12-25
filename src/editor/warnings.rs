@@ -41,6 +41,11 @@ impl Warning {
         warnings.into_iter().flatten().collect()
     }
 
+    /// Whether it says that the surface step `step`, counted from 0, left may have holes.
+    pub(super) fn is_holes_after(&self, step: usize) -> bool {
+        matches!(self, Self::Holes(steps) if steps.contains(&step))
+    }
+
     /// It in a few words.
     fn text(&self) -> String {
         match self {

@@ -12,6 +12,11 @@ use bevy_egui::egui::{
 };
 use wgsl_parse::lexer::{Lexer, Token};
 
+use super::notes::Note;
+
+/// How strongly a note's colour marks its line.
+const MARKED_LINE: f32 = 0.15;
+
 /// What a stretch of source is, for colouring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -121,30 +126,40 @@ fn is_type_name(name: &str) -> bool {
     SUFFIXES.contains(&suffix)
 }
 
-/// Lays out `text` in the editor's font, coloured, with line `error_line` (counted from
-/// 1) marked.
-pub(super) fn layout(ui: &egui::Ui, text: &str, error_line: Option<u32>) -> LayoutJob {
+/// Lays out `text` in the editor's font, coloured, with the line of each of `notes` marked
+/// and what it is about underlined.
+pub(super) fn layout(ui: &egui::Ui, text: &str, notes: &[Note]) -> LayoutJob {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let palette = Palette::new(ui.visuals());
-    let marked = error_line.and_then(|line| line_range(text, line));
+    let marks: Vec<_> = (notes.iter())
+        .map(|note| (note, note.line(text), note.severity.color(ui.visuals())))
+        .collect();
+    let cuts: Vec<usize> = (marks.iter())
+        .flat_map(|(note, line, _)| [line.start, line.end, note.span.start, note.span.end])
+        .collect();
 
     let mut job = LayoutJob {
         text: text.to_string(),
         ..Default::default()
     };
     for (range, kind) in classify(text) {
-        for (range, on_marked_line) in split_at(range, marked.clone()) {
+        for range in split_at(range, &cuts) {
+            let on_line = marks
+                .iter()
+                .find(|(_, line, _)| line.contains(&range.start));
+            let noted = (marks.iter()).find(|(note, ..)| note.span.contains(&range.start));
             job.sections.push(LayoutSection {
                 leading_space: 0.0,
                 byte_range: ByteIndex(range.start)..ByteIndex(range.end),
                 format: TextFormat {
                     font_id: font.clone(),
                     color: palette.colour(kind),
-                    background: if on_marked_line {
-                        palette.marked_line
-                    } else {
-                        Color32::TRANSPARENT
-                    },
+                    background: on_line.map_or(Color32::TRANSPARENT, |(.., color)| {
+                        color.gamma_multiply(MARKED_LINE)
+                    }),
+                    underline: noted.map_or(egui::Stroke::NONE, |(.., color)| {
+                        egui::Stroke::new(1.5, *color)
+                    }),
                     ..Default::default()
                 },
             });
@@ -156,7 +171,6 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, error_line: Option<u32>) -> Layo
 struct Palette {
     dark: bool,
     text: Color32,
-    marked_line: Color32,
 }
 
 impl Palette {
@@ -164,7 +178,6 @@ impl Palette {
         Self {
             dark: visuals.dark_mode,
             text: visuals.text_color(),
-            marked_line: visuals.error_fg_color.gamma_multiply(0.25),
         }
     }
 
@@ -182,34 +195,13 @@ impl Palette {
     }
 }
 
-/// Splits `range` where `line` starts and ends, saying of each piece whether it is on it.
-fn split_at(range: Range<usize>, line: Option<Range<usize>>) -> Vec<(Range<usize>, bool)> {
-    let Some(line) = line else {
-        return vec![(range, false)];
-    };
-    let mut cuts = vec![range.start, range.end];
-    cuts.extend(
-        [line.start, line.end]
-            .into_iter()
-            .filter(|cut| range.contains(cut)),
-    );
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .map(|pair| (pair[0]..pair[1], line.contains(&pair[0])))
-        .collect()
-}
-
-/// The bytes of line `line` of `text`, counted from 1, without its line break.
-fn line_range(text: &str, line: u32) -> Option<Range<usize>> {
-    let mut start = 0;
-    for _ in 1..line {
-        start += text[start..].find('\n')? + 1;
-    }
-    let end = text[start..]
-        .find('\n')
-        .map_or(text.len(), |end| start + end);
-    Some(start..end)
+/// Splits `range` at those of `cuts` inside it.
+fn split_at(range: Range<usize>, cuts: &[usize]) -> Vec<Range<usize>> {
+    let mut ends = vec![range.start, range.end];
+    ends.extend(cuts.iter().copied().filter(|cut| range.contains(cut)));
+    ends.sort_unstable();
+    ends.dedup();
+    ends.windows(2).map(|pair| pair[0]..pair[1]).collect()
 }
 
 #[cfg(test)]
@@ -287,23 +279,8 @@ mod tests {
     }
 
     #[test]
-    fn stretches_are_split_at_the_marked_line() {
-        assert_eq!(
-            split_at(0..10, Some(3..6)),
-            [(0..3, false), (3..6, true), (6..10, false)]
-        );
-        assert_eq!(split_at(4..5, Some(3..6)), [(4..5, true)]);
-        assert_eq!(split_at(0..3, Some(3..6)), [(0..3, false)]);
-        assert_eq!(split_at(0..3, None), [(0..3, false)]);
-    }
-
-    #[test]
-    fn a_line_is_found_by_number() {
-        let text = "a\nbc\n\nd";
-        assert_eq!(line_range(text, 1), Some(0..1));
-        assert_eq!(line_range(text, 2), Some(2..4));
-        assert_eq!(line_range(text, 3), Some(5..5));
-        assert_eq!(line_range(text, 4), Some(6..7));
-        assert_eq!(line_range(text, 5), None);
+    fn stretches_are_split_at_the_cuts_inside_them() {
+        assert_eq!(split_at(0..10, &[6, 3, 3]), [0..3, 3..6, 6..10]);
+        assert_eq!(split_at(0..3, &[0, 2, 3, 6]), [0..2, 2..3]);
     }
 }

@@ -21,9 +21,12 @@ mod icon;
 mod layout;
 mod legends;
 mod measure;
+mod notes;
 mod section_gizmo;
 mod toolbar;
 mod warnings;
+
+use warnings::Warning;
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
 /// every half-typed word.
@@ -88,6 +91,8 @@ pub struct Editor {
     show_pipeline: bool,
     script: ScriptPlace,
     box_edit: Option<BoxEdit>,
+    /// What may be wrong with the model, as it last settled.
+    warnings: Vec<Warning>,
 }
 
 impl Default for Editor {
@@ -98,6 +103,7 @@ impl Default for Editor {
             show_pipeline: true,
             script: ScriptPlace::Panel,
             box_edit: None,
+            warnings: Vec::new(),
         }
     }
 }
