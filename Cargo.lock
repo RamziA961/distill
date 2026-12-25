@@ -2739,9 +2739,13 @@ dependencies = [
 name = "distill_core"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytemuck",
  "glam",
+ "percent-encoding",
  "rustc-hash 2.1.4",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

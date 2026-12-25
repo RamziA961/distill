@@ -3,7 +3,10 @@
 //! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
 //! line by line and diff well.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path},
+};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -277,18 +280,29 @@ impl ObjectFile {
 }
 
 impl SourceFile {
-    /// The mesh file called `path`, holding `bytes`: an STL if named as one, or else an OBJ.
+    /// The mesh file called `path`, holding `bytes`: an STL or a glTF if named as one, or else
+    /// an OBJ. A glTF's other files are read from beside it.
     pub fn import(path: &Path, bytes: Vec<u8>) -> Result<Self, ObjectError> {
         let is = |extension: &str| {
             let named = path.extension();
             named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
         };
-        let obj = if is("stl") {
-            let mut obj = Vec::new();
-            TriangleMesh::read_stl(&bytes)?.write_obj(&mut obj)?;
-            obj
+        let mesh = if is("stl") {
+            Some(TriangleMesh::read_stl(&bytes)?)
+        } else if is("glb") || is("gltf") {
+            let folder = path.parent().unwrap_or(Path::new(""));
+            let read = |file: &str| read_beside(folder, file);
+            Some(TriangleMesh::read_gltf(&bytes, read)?)
         } else {
-            bytes
+            None
+        };
+        let obj = match mesh {
+            Some(mesh) => {
+                let mut obj = Vec::new();
+                mesh.write_obj(&mut obj)?;
+                obj
+            }
+            None => bytes,
         };
         String::from_utf8(obj)
             .map(Self::Obj)
@@ -315,6 +329,20 @@ impl SourceFile {
             Self::Blank { size } => Some(*size),
         }
     }
+}
+
+/// The file a mesh in `folder` names as `file`. The mesh may be from anyone, so only a plain
+/// file in the folder or one under it is read: not a device, nor a path to another machine.
+fn read_beside(folder: &Path, file: &str) -> std::io::Result<Vec<u8>> {
+    let inside = |part| matches!(part, Component::Normal(_) | Component::CurDir);
+    let path = folder.join(file);
+    if !Path::new(file).components().all(inside) {
+        return Err(std::io::Error::other("it is outside the mesh's folder"));
+    }
+    if !std::fs::metadata(&path)?.is_file() {
+        return Err(std::io::Error::other("it is not a plain file"));
+    }
+    std::fs::read(path)
 }
 
 /// The angle between two triangles, in radians, past which the edge they share is drawn sharp.
@@ -513,6 +541,51 @@ mod tests {
     fn the_mesh_becomes_a_bevy_mesh() {
         let source = SourceFile::Obj(TRIANGLE.to_string()).load().unwrap();
         assert!(matches!(source, Source::Mesh(mesh) if mesh.count_vertices() == 3));
+    }
+
+    #[test]
+    fn a_mesh_reads_no_file_outside_its_folder() {
+        let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: &str| read_beside(&crate_folder.join("src"), file);
+        assert!(read("main.rs").is_ok() && read("./object/file.rs").is_ok());
+        let absolute = crate_folder.join("src/main.rs");
+        for file in [
+            "../Cargo.toml",
+            "object/../main.rs",
+            "object",
+            absolute.to_str().unwrap(),
+        ] {
+            assert!(read(file).is_err(), "{file}");
+        }
+    }
+
+    /// A `.gltf` leaves its positions in a file beside it.
+    #[test]
+    fn a_gltf_is_imported_with_the_files_beside_it() {
+        let folder = std::env::temp_dir().join(format!("distill-gltf-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
+        let numbers = mesh
+            .positions
+            .iter()
+            .flat_map(|position| position.to_array());
+        let bytes: Vec<u8> = numbers.flat_map(f32::to_le_bytes).collect();
+        std::fs::write(folder.join("part.bin"), bytes).unwrap();
+        let gltf = r#"{
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "buffers": [{"uri": "part.bin", "byteLength": 36}]
+        }"#;
+        let import = || SourceFile::import(&folder.join("part.GLTF"), gltf.into());
+        let imported = import();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(imported.unwrap(), SourceFile::Obj(TRIANGLE.into()));
+        assert!(matches!(
+            import(),
+            Err(ObjectError::Mesh(ReadMeshError::File { .. }))
+        ));
     }
 
     #[test]

@@ -59,7 +59,7 @@ flowchart LR
         server --> model
     end
     model <-->|"voxelize, run steps, draw"| gpu["GPU<br/>the SDF lives here"]
-    in["OBJ or STL mesh<br/>.distill.ron object"] --> model
+    in["OBJ, STL or glTF mesh<br/>.distill.ron object"] --> model
     model --> out[".distill.ron object<br/>OBJ, STL, PNG slices"]
 ```
 

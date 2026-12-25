@@ -192,7 +192,10 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
         FileCommand::Open => objects(dialog).pick_file().boxed(),
         FileCommand::ImportMesh => dialog
             // Some desktops tell the cases apart.
-            .add_filter("Mesh", &["obj", "stl", "OBJ", "STL"])
+            .add_filter(
+                "Mesh",
+                &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
+            )
             .pick_file()
             .boxed(),
         _ => {

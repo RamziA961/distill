@@ -44,7 +44,7 @@ pub enum Command {
         #[serde(default)]
         discard_unsaved: bool,
     },
-    /// Imports an OBJ or STL mesh as a new object with no steps. Refused while the open object has
+    /// Imports an OBJ, STL or glTF mesh as a new object with no steps. Refused while the open object has
     /// unsaved changes, unless they are to be discarded.
     Import {
         /// The mesh file, relative to the folder the app runs in or absolute.
