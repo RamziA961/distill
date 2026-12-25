@@ -39,7 +39,10 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
     ui.horizontal(|ui| {
         ui.strong(step_title(index, step, &model.asset_server));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            move_button(ui, &mut editor.script);
+            // A page has one window.
+            if !cfg!(target_family = "wasm") {
+                move_button(ui, &mut editor.script);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if let Some(note) = problems.notes.first() {
                     show_note = first_note(ui, note);

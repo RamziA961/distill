@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100", components = "clippy,rustfmt,rust-analyzer" }
+rust = { version = "1.100", components = "clippy,rustfmt,rust-analyzer", targets = "wasm32-unknown-unknown" }
 # A sampling profiler, for `mise run profile`.
 "cargo:samply" = "0.13.1"
 # Formats Markdown, as `dprint.json` says.
@@ -29,8 +29,8 @@ description = "Format all code and Markdown"
 run = ["cargo fmt --all", "dprint fmt"]
 
 [tasks.lint]
-description = "Check formatting and run clippy in both feature configurations"
-depends = ["lint-dev", "lint-release"]
+description = "Check formatting and run clippy in both feature configurations and for the browser"
+depends = ["lint-dev", "lint-release", "lint-web"]
 
 [tasks.lint-dev]
 description = "Check formatting and run clippy with every feature"
@@ -43,6 +43,10 @@ run = [
 [tasks.lint-release]
 description = "Run clippy without developer overlays, which changes Bevy's features"
 run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnings"
+
+[tasks.lint-web]
+description = "Run clippy on the app as built for the browser"
+run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D warnings"
 
 # Every feature but gpu-tests: CI has no GPU.
 [tasks.test]

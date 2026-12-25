@@ -14,17 +14,16 @@ mod true_distances;
 mod voxelize;
 
 use distill_core::SdfGrid;
-use distill_gpu::StepWork;
+use distill_gpu::{SDF_FEATURE, StepWork};
 use glam::UVec3;
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let adapter = adapter();
-    // Half-float storage textures, as the app's device has from Bevy, and timestamps where
+    // What SDF textures need, as the app's device has from Bevy, and timestamps where
     // the adapter has them, as the app's device does.
     device(
         &adapter,
-        wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-            | adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        SDF_FEATURE | adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
     )
 }
 

@@ -21,7 +21,7 @@ use super::{ExportKind, ExportRequest, Exporting, snapshot::file_tag, start_expo
 use crate::{
     command::{CommandError, Outcome, run_sent},
     editor::Icon,
-    file_dialog::{Picking, starting_in},
+    file_dialog::{HAS_FILES, NO_FILES, Picking, starting_in},
     keymap::Action,
     object::OpenObject,
 };
@@ -193,7 +193,7 @@ fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking {
                 .set_file_name(format!("{}.{extension}", object.export_name()));
             Picking::new(dialog.save_file())
         }
-        Format::Slices => Picking::new(dialog.pick_folder()),
+        Format::Slices => Picking::folder(dialog),
     }
 }
 
@@ -415,7 +415,9 @@ fn draw_panel(
     // The button in the top bar closes the panel by itself.
     let on_button = (ctx.pointer_interact_pos()).is_some_and(|pointer| button.contains(pointer));
     let outside = shown.response.clicked_elsewhere() && !on_button;
-    if let (true, Some(object)) = (export, object) {
+    if export && !HAS_FILES {
+        panel.error = Some(CommandError::new(NO_FILES));
+    } else if let (true, Some(object)) = (export, object) {
         panel.error = None;
         panel.stage = Some(Stage::Picking {
             dialog: open_dialog(panel, &object),

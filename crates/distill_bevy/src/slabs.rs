@@ -10,11 +10,12 @@ use std::{
     collections::VecDeque,
     ops::Range,
     sync::{Arc, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use bevy::{
     log::debug,
+    platform::time::Instant,
     render::{
         render_resource::{CommandEncoder, CommandEncoderDescriptor, WgpuFeatures},
         renderer::{RenderDevice, RenderQueue},

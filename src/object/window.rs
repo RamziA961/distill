@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     command::{CommandError, CommandFailed, run_sent},
-    file_dialog::{Picking, starting_in},
+    file_dialog::{HAS_FILES, NO_FILES, Picking, starting_in},
     output::ExportPanel,
 };
 
@@ -144,9 +144,13 @@ fn handle_requests(
         if prompts.dialog.is_some() || exporting.is_picking() {
             continue;
         }
+        let command = request.command;
+        if !HAS_FILES && !matches!(command, FileCommand::New | FileCommand::Quit) {
+            prompts.error = Some(NO_FILES.to_string());
+            continue;
+        }
         let mut object = object.as_deref_mut();
         models.flush_editor(object.as_deref_mut());
-        let command = request.command;
         match command {
             FileCommand::Save | FileCommand::SaveAs => {
                 let Some(object) = object else {

@@ -7,10 +7,12 @@
 use std::fmt;
 
 use wesl::{
-    CompileOptions,
+    CompileOptions, Features,
     resolver::VirtualResolver,
     syntax::{ModulePath, PathOrigin},
 };
+
+use crate::format::WHOLE_FLOATS;
 
 /// The WESL package the shared modules belong to.
 pub const PACKAGE: &str = "distill";
@@ -195,6 +197,10 @@ fn compile_module(
     let options = CompileOptions {
         visibility: false,
         keep_main: true,
+        features: Features {
+            flags: [("whole_floats".to_string(), WHOLE_FLOATS.into())].into(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let wgsl = wesl::compile(&root, &options, &resolver)
