@@ -24,6 +24,9 @@ test targets of their own, `gpu` in `distill_gpu` and `headless` in `distill_bev
 app. They are built only with the `gpu-tests` feature, and fail without a GPU. CI has none,
 so run `mise run test-gpu` before opening a pull request that touches GPU code.
 
+While working, run only the tests of what changed, by the name of their file:
+`cargo test -p distill_bevy --all-features --test headless budget::`.
+
 Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would be (which
 `mise.toml` sets for every command):
 `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. Add `-- --test-threads=1` to keep

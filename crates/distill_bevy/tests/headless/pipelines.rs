@@ -9,15 +9,15 @@ use bevy::{
     },
 };
 use distill_bevy::{
-    BRICK_BYTES, BrickBudget, Coarsened, FieldAt, Pipeline, PipelineStatus, PipelineStep,
-    ScriptSource, SdfData, SdfPipeline, SparseFields, StepError, VoxelResolution,
+    FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline,
+    SparseFields, StepError, VoxelResolution,
 };
 use distill_gpu::ScriptError;
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_computed,
-    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, try_read_back_at,
-    update, update_until,
+    is_offset, offset_by, piped_sphere, read_back, read_back_at, spawn_sphere, status,
+    try_read_back_at, update, update_until,
 };
 
 /// Slabs across x, an eighth of a unit apart: surface in every cell of a grid about the
@@ -37,10 +37,6 @@ fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Handle<Pipeli
     );
     let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
     (piped, pipeline)
-}
-
-fn status(world: &World, entity: Entity) -> &PipelineStatus {
-    world.get::<PipelineStatus>(entity).unwrap()
 }
 
 #[test]
@@ -234,35 +230,16 @@ fn each_steps_field_reads_back() {
     let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
     assert_offset(app.world(), piped, 0.75);
     let world = app.world();
-    let read = |at| {
-        world
-            .get::<SdfData>(piped)
-            .unwrap()
-            .read_back_at(
-                at,
-                world.resource::<RenderDevice>(),
-                world.resource::<RenderQueue>(),
-            )
-            .map(|read| {
-                let read = read.unwrap();
-                let field = distill_core::Field::sparse(&read);
-                field
-                    .grid
-                    .indices()
-                    .map(|index| field.at(index))
-                    .collect::<Vec<_>>()
-            })
-    };
     assert_eq!(world.get::<SdfData>(piped).unwrap().steps(), 2);
     let grid = world.get::<SdfData>(piped).unwrap().grid;
-    let plain = read(FieldAt::Source).unwrap();
+    let plain = read_back_at(world, piped, FieldAt::Source);
     for (at, amount) in [
         (FieldAt::Source, 0.0),
         (FieldAt::Step(0), 0.25),
         (FieldAt::Step(1), 0.75),
         (FieldAt::Result, 0.75),
     ] {
-        let values = read(at).unwrap();
+        let values = read_back_at(world, piped, at);
         for (p, s) in plain.iter().zip(&values) {
             assert!(
                 offset_by(&grid, *p, amount, *s),
@@ -270,7 +247,12 @@ fn each_steps_field_reads_back() {
             );
         }
     }
-    assert!(read(FieldAt::Step(2)).is_none());
+    let past_the_last = world.get::<SdfData>(piped).unwrap().read_back_at(
+        FieldAt::Step(2),
+        world.resource::<RenderDevice>(),
+        world.resource::<RenderQueue>(),
+    );
+    assert!(past_the_last.is_none());
 }
 
 /// Without steps, the SDF is the voxelized mesh.
@@ -524,100 +506,6 @@ fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
             }
         }
     }
-}
-
-/// The resolution follows the bricks the steps need: a step needing more than the budget
-/// has the mesh voxelized coarser, and switching it off voxelizes it again at the
-/// resolution set, where the mesh alone fits.
-#[test]
-fn the_resolution_follows_the_bricks_the_steps_need() {
-    let mut app = headless_app();
-    // More than the sphere's surface takes at the tests' resolution, fewer than slabs
-    // through every cell of the box about it, clear of the grid's faces, do.
-    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
-    let script = add_script(
-        &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let q = abs(p) - vec3<f32>(1.0);
-             let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
-             return max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
-         }",
-    );
-    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
-    let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
-    app.world_mut()
-        .entity_mut(piped)
-        .insert(SdfPipeline::new(pipeline.clone()));
-    let voxel_size = |world: &World| world.get::<SdfData>(piped).unwrap().grid.voxel_size;
-    // The mesh alone, at the resolution set.
-    edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
-    update_until(&mut app, "the mesh to be voxelized", |world| {
-        is_computed(world, piped) && status(world, piped).is_settled()
-    });
-    let fine = voxel_size(app.world());
-    // As often as the steps ask for it, not only the first time.
-    for _ in 0..2 {
-        edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = true);
-        update_until(&mut app, "the steps to coarsen the mesh", |world| {
-            world.get::<Coarsened>(piped).is_some()
-                && status(world, piped).is_settled()
-                && voxel_size(world) > fine
-        });
-
-        edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
-        update_until(&mut app, "the mesh to be voxelized finely again", |world| {
-            world.get::<Coarsened>(piped).is_none()
-                && status(world, piped).is_settled()
-                && voxel_size(world) == fine
-        });
-    }
-}
-
-/// A mesh whose room alone makes its voxels coarser is coarsened for its bricks from there,
-/// not by its room a second time, and gets back what its room allows once they fit.
-#[test]
-fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
-    let mut app = headless_app();
-    app.insert_resource(BrickBudget(1000 * BRICK_BYTES));
-    // Balls far out on every side, for the room, and slabs in the box about the mesh, for
-    // the bricks.
-    let script = add_script(
-        &mut app,
-        "override slabs: f32 = 0.0;
-         fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let far = min(length(p - vec3<f32>(3.5)), length(p + vec3<f32>(3.5))) - 0.5;
-             let q = abs(p) - vec3<f32>(1.0);
-             let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
-             let cut = max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
-             return min(far, select(d, cut, slabs > 0.0));
-         }",
-    );
-    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
-    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
-    let mut settled = |slabs: f64| {
-        edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("slabs".into(), slabs)];
-        });
-        update_until(&mut app, "the pipeline to settle", |world| {
-            status(world, piped).is_settled()
-        });
-        let grid = app.world().get::<SdfData>(piped).unwrap().grid;
-        (
-            grid.voxel_size,
-            app.world().get::<Coarsened>(piped).copied(),
-        )
-    };
-    let (roomy, coarsened) = settled(0.0);
-    assert_eq!(coarsened, None);
-    let (cut, coarsened) = settled(1.0);
-    let coarsened = coarsened.expect("the slabs take more than the budget");
-    // As its bricks need, going as the square of the resolution, and little more.
-    let needed = (coarsened.bricks as f32 / coarsened.most as f32).sqrt();
-    assert!(
-        cut > roomy && cut < roomy * needed * 1.3,
-        "{cut} from {roomy}, for {coarsened:?}"
-    );
-    assert_eq!(settled(0.0), (roomy, None));
 }
 
 /// A tunnel through a sphere, too thin for any cell's corners to see, leaks past its
