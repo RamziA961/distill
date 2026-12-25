@@ -14,6 +14,7 @@ mod view;
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 
+use crate::source_view::result_is_shown;
 pub use field::ModelTotals;
 #[cfg(test)]
 pub use field::Totals;
@@ -58,9 +59,9 @@ impl Plugin for MeasurePlugin {
                 (
                     view::clear_labels,
                     field::read_field,
-                    section::section_extent,
-                    ruler::measure,
-                    gauge::measure,
+                    (section::section_extent, ruler::measure, gauge::measure)
+                        .chain()
+                        .run_if(result_is_shown),
                 )
                     .chain()
                     .after(super::section_gizmo::SectionHandles)

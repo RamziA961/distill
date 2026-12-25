@@ -36,6 +36,8 @@ pub(super) fn draw_legends(
         .show(ctx, |ui| {
             warnings::list(ui, warnings);
             match *shown.preview {
+                // The mesh is in its own colour.
+                _ if shown.source.on => {}
                 PreviewView::Shaded => {}
                 PreviewView::StepCount => step_count_legend(ui),
                 PreviewView::Sign => sign_legend(ui),

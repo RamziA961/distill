@@ -90,9 +90,9 @@ pub enum Subject {
     /// The pipeline's result, or the previewed step's, framed on its solid.
     #[default]
     Result,
-    /// The source mesh, drawn only with the app's `distill-dev` feature.
+    /// The source mesh.
     Source,
-    /// Both, side by side, only with the app's `distill-dev` feature.
+    /// Both, side by side.
     Both,
 }
 

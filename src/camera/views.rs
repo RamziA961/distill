@@ -11,9 +11,8 @@ use crate::{
     keymap::Action,
 };
 
-/// The front view looks from +Z, where the camera starts, at the result in the middle and,
-/// with the `distill-dev` feature, the source mesh to its left; the side view looks from
-/// +X, the front view's right.
+/// The front view looks from +Z, where the camera starts; the side view looks from +X, the
+/// front view's right.
 const FRONT: Vec3 = Vec3::Z;
 const SIDE: Vec3 = Vec3::X;
 const TOP: Vec3 = Vec3::Y;

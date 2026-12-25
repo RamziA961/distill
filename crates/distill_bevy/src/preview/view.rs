@@ -36,6 +36,18 @@ impl PreviewView {
     }
 }
 
+/// The colour a preview draws the model's surface in, before it is lit, as set when the model
+/// is first drawn. Near grey, so its shading tells its shape and the colours of the views and
+/// the section stand out.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceColor(pub Color);
+
+impl Default for SurfaceColor {
+    fn default() -> Self {
+        Self(Color::srgb(0.74, 0.72, 0.69))
+    }
+}
+
 /// The thickness under which [`PreviewView::ThinWalls`] marks a wall, in model units: a
 /// printer's thinnest wall. It is set to [`THIN_WALL_DEFAULT_VOXELS`] voxels when a model
 /// opens, as models come in any units.

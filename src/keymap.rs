@@ -45,6 +45,8 @@ pub enum Action {
     ViewFront,
     ViewSide,
     ViewTop,
+    /// Shows the source mesh in place of the result, or the result again.
+    ShowSource,
     /// Shows or hides the list of controls.
     Help,
 }
@@ -61,7 +63,7 @@ pub enum Keys {
 }
 
 /// Each action, its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 14] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 15] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
@@ -100,6 +102,11 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 14] = {
             Action::ViewTop,
             "Top view",
             Some(Keys::View(KeyCode::Numpad7, "Numpad 7")),
+        ),
+        (
+            Action::ShowSource,
+            "Source mesh",
+            Some(Keys::View(KeyCode::KeyM, "M")),
         ),
         (Action::Help, "Controls", Some(Keys::Character("?"))),
     ]

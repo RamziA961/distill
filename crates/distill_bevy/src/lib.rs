@@ -32,8 +32,8 @@ pub use preview::{
     MAX_MARCH_STEEPNESS, PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension,
     RaymarchRenderTarget, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR,
     SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
-    SectionAxis, SectionPlane, SectionPlaneMaterial, SectionView, THIN_WALL_DEFAULT_VOXELS,
-    ThinWalls, march_steepness,
+    SectionAxis, SectionPlane, SectionPlaneMaterial, SectionView, SurfaceColor,
+    THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness,
 };
 pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,

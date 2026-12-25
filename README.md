@@ -32,9 +32,9 @@ mise install                                           # Rust toolchain with cli
 mise run run -- open assets/objects/cow.distill.ron    # build and open the example object
 ```
 
-The example is a cow with two steps, grow and ripple, drawn beside the mesh it was made
-from. Select a step on the left to edit its script below, which reruns a moment after you
-stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list of
+The example is a cow with two steps, grow and ripple; press M over it to see the mesh it was
+made from. Select a step on the left to edit its script below, which reruns a moment after
+you stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list of
 controls.
 
 A step's script is a function that returns the new distance to the surface at a point, given

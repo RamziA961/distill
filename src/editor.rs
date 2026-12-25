@@ -16,6 +16,7 @@ use bevy::{
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
+mod frame_rate;
 mod highlight;
 mod icon;
 mod layout;
@@ -27,6 +28,7 @@ mod toolbar;
 mod view_cube;
 mod warnings;
 
+use frame_rate::FrameRate;
 pub use measure::ModelTotals;
 #[cfg(test)]
 pub use measure::Totals;
@@ -57,7 +59,7 @@ impl Plugin for EditorPlugin {
         .add_systems(Startup, spawn_ui_camera)
         .insert_resource(Editor::default())
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
-        .add_systems(Update, icon::add_icon_font)
+        .add_systems(Update, (icon::add_icon_font, frame_rate::count_frames))
         .add_systems(EguiPrimaryContextPass, layout::draw_editor);
     }
 }
@@ -97,6 +99,7 @@ pub struct Editor {
     box_edit: Option<BoxEdit>,
     /// What may be wrong with the model, as it last settled.
     warnings: Vec<Warning>,
+    frame_rate: FrameRate,
 }
 
 impl Default for Editor {
@@ -108,6 +111,7 @@ impl Default for Editor {
             script: ScriptPlace::Panel,
             box_edit: None,
             warnings: Vec::new(),
+            frame_rate: FrameRate::default(),
         }
     }
 }
