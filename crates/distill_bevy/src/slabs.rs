@@ -67,6 +67,11 @@ const MOST_SLAB_CHANGE: f64 = 4.0;
 /// enough that a light mesh's second slab is the rest of its grid. It may shrink any amount.
 const MOST_TIMED_SLAB_GROWTH: f64 = 64.0;
 
+/// The longest a slab may take when timed on the GPU, were each of its items as slow as the
+/// slowest slab's so far. Items are the most work there can be, and many can turn out to be
+/// none: a slab of those takes no time, and says nothing of the next.
+const MOST_SLAB_TIME: Duration = Duration::from_millis(100);
+
 /// What a slab's time was read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clock {
@@ -103,6 +108,8 @@ pub(crate) struct Slabs {
     next: u32,
     /// Items the next slab holds.
     size: u32,
+    /// The most seconds an item has taken, over the slabs timed on the GPU.
+    slowest: f64,
     /// The most slabs in flight until one has been timed, then no limit of its own.
     most_untimed: usize,
     /// The slabs in flight, oldest first: their items, and how long each took.
@@ -116,6 +123,7 @@ impl Slabs {
             item_voxels,
             next: 0,
             size: (FIRST_SLAB_VOXELS / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
+            slowest: 0.0,
             most_untimed: UNTIMED_SLABS_IN_FLIGHT,
             in_flight: VecDeque::new(),
         }
@@ -128,7 +136,13 @@ impl Slabs {
             match timing() {
                 Reading::Pending => break,
                 Reading::Took(took, clock) => {
-                    self.size = resized(self.size, *bricks, took, clock).max(self.least());
+                    let mut size = resized(self.size, *bricks, took, clock);
+                    if clock == Clock::Gpu {
+                        let each = took.as_secs_f64() / f64::from((*bricks).max(1));
+                        self.slowest = self.slowest.max(each);
+                        size = size.min((MOST_SLAB_TIME.as_secs_f64() / self.slowest) as u32);
+                    }
+                    self.size = size.max(self.least());
                     self.most_untimed = usize::MAX;
                 }
                 Reading::Unknown => {}
@@ -430,6 +444,26 @@ mod tests {
         assert_eq!(gpu.len(), 4, "{gpu:?}");
         let wall = timed_slabs(20_000, Duration::from_nanos(2), Clock::Wall);
         assert!(wall.len() > 2, "{wall:?}");
+    }
+
+    /// After slabs with next to nothing in them, one is no larger than it may be with as much
+    /// in it as the slowest had.
+    #[test]
+    fn slabs_with_nothing_in_them_do_not_make_the_next_too_large() {
+        let mut slabs = Slabs::of_steps(u32::MAX);
+        let mut next = |took: Duration| {
+            let slab = slabs.next(1).unwrap();
+            slabs.sent(&slab, Box::new(move || Reading::Took(took, Clock::Gpu)));
+            slab.len() as u32
+        };
+        // A small GPU, with bricks in every item, then in none.
+        let each = Duration::from_micros(5);
+        let first = next(each * SUBMISSION_ITEMS);
+        assert_eq!(first, SUBMISSION_ITEMS);
+        for _ in 0..4 {
+            let items = next(Duration::from_micros(1));
+            assert!(each * items <= MOST_SLAB_TIME, "{items} items");
+        }
     }
 
     /// The short slab ending the bricks is timed by the bricks it held, not the size asked

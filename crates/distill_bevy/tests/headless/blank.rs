@@ -191,6 +191,34 @@ fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
     }
 }
 
+/// A rod past the grid, too thin for the corners of the first rough look, is measured again
+/// and grown back into the grid though the rest of it is trimmed: the closer look finds it.
+#[test]
+fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
+    let mut app = headless_app();
+    let [shape, grow, trim] = [
+        "import distill::sdf::{capsule, op_union, sphere};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let end = vec3<f32>(0.3, 1.156, 0.031);
+             let rod = capsule(p, end * vec3<f32>(-1.0, 1.0, 1.0), end, 0.02);
+             return op_union(sphere(p, 0.5), rod);
+         }",
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.3; }",
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, p.y - 0.95); }",
+    ]
+    .map(|script| PipelineStep::new(add_script(&mut app, script)));
+    let measure = PipelineStep::built_in(Operation::TrueDistances);
+    let entity = blank(&mut app, vec![shape, measure, grow, trim]);
+    let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+    let values = read_back(app.world(), entity);
+    // The ball reaches 0.8, and the rod comes down to 0.836.
+    for (y, solid) in [(0.75, true), (0.9, true), (0.97, false)] {
+        let voxel = ((Vec3::new(0.0, y, 0.031) - grid.min) / grid.voxel_size).as_uvec3();
+        let value = values[grid.linear_index(voxel)];
+        assert_eq!(value < 0.0, solid, "{value} at {y}");
+    }
+}
+
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
 #[test]
 fn nothing_stays_nothing_until_a_shape_is_added() {

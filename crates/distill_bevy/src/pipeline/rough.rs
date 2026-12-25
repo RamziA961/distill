@@ -227,11 +227,15 @@ impl Job {
     /// What the looks found together, now that the one sent found `found`; or `None` with a
     /// closer look to make over where that reaches.
     fn found(&mut self, found: Found, device: &RenderDevice) -> Option<Found> {
-        // The rest is as the first look found it: it saw all the steps read.
+        // What the steps read is as the first look found it: it saw all of that.
         if let Some(rough) = self.first.take() {
+            let inputs = rough.inputs.into_iter().zip(&found.inputs);
             return Some(Found {
                 extent: both_looks(rough.extent, &found.extent),
-                ..rough
+                inputs: inputs
+                    .map(|(rough, closer)| both_looks(rough, closer))
+                    .collect(),
+                reads: rough.reads,
             });
         }
         let fits = |grid: &SdfGrid| fits_gpu(Some(device), grid);

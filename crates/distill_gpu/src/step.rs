@@ -130,9 +130,6 @@ pub struct StepRunner {
 /// round with nothing to do dispatches no bricks, and costs a check of the bricks' faces.
 const LEAK_ROUNDS: u32 = 6;
 
-/// How many times fewer bricks each of those rounds is taken to go over than the first.
-const FEWER_LEAKED: u32 = 16;
-
 impl StepRunner {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(device, "distill step", shaders::compile(shaders::STEP)?);
@@ -267,10 +264,11 @@ impl StepRunner {
             }
         };
         let all_bricks = output.capacity().max(1).saturating_mul(writer.brick_items);
-        let latest_bricks = |items: u32| {
+        // A round after the first gives few as a rule, but may give all the pool holds.
+        let latest_bricks = || {
             Over::Bricks(Bricks {
                 most: output.capacity().max(1),
-                items: items.max(1),
+                items: all_bricks,
                 arguments: self.arguments.clone(),
                 groups: vec![(1, write.clone())],
                 part_layout: self.dispatch_layout.clone(),
@@ -286,14 +284,14 @@ impl StepRunner {
         dispatches.extend([
             dispatch(writer.corners, Over::grid(WORKGROUP_SIZE, cells + 1)),
             dispatch(&self.choose, over_cells()),
-            dispatch(bricks, latest_bricks(all_bricks)),
+            dispatch(bricks, latest_bricks()),
             leaks(),
         ]);
         for _ in 0..LEAK_ROUNDS {
             dispatches.extend([
                 dispatch(&self.begin_round, Over::once()),
                 dispatch(&self.choose_marked, over_cells()),
-                dispatch(bricks, latest_bricks(all_bricks / FEWER_LEAKED)),
+                dispatch(bricks, latest_bricks()),
                 leaks(),
             ]);
         }

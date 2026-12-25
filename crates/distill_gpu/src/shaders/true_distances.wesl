@@ -37,9 +37,23 @@ var<storage, read_write> learned: array<SurfacePoint>;
 @group(2) @binding(2)
 var<storage, read_write> found: array<u32>;
 
-// How many corners away `spread` looks, or the first layer of cells `find` goes over.
+// How many corners away `spread` looks, or the first brick `find` goes over.
 @group(2) @binding(3)
 var<uniform> pass_at: vec4<u32>;
+
+// The cell of each of the input's bricks, and how many were given out.
+@group(2) @binding(4)
+var<storage, read> brick_cells: array<u32>;
+
+struct Given {
+    count: u32,
+    flags: u32,
+    first: u32,
+    part: u32,
+}
+
+@group(2) @binding(5)
+var<storage, read> given: Given;
 
 // Steps along each axis of a cell that a packed point is held to.
 const PACKED_STEPS: f32 = 1023.0;
@@ -124,19 +138,16 @@ fn seed(@builtin(global_invocation_id) corner: vec3<u32>) {
     learned[corner_index_of(corner, n)] = point;
 }
 
-// Finds the points of the surface nearest each corner of a cell with a brick, among those
-// where the field changes sign between two neighbouring voxels.
-@compute @workgroup_size(4, 4, 4)
+// Finds the points of the surface nearest each corner of a brick's cell, among those where
+// the field changes sign between two neighbouring voxels.
+@compute @workgroup_size(64)
 fn find(@builtin(global_invocation_id) id: vec3<u32>) {
-    let cell = id + vec3<u32>(0u, 0u, pass_at.x);
-    let n = cells_of(grid.resolution);
-    if (any(cell >= n)) {
+    let slot = pass_at.x + id.x;
+    // Ones past the pool's capacity are counted, but were not given.
+    if (slot >= min(given.count, arrayLength(&found) / 8u)) {
         return;
     }
-    let slot = field_table[cell_index_of(cell, n)];
-    if (slot == EMPTY) {
-        return;
-    }
+    let cell = cell_at(brick_cells[slot], cells_of(grid.resolution));
     let origin = atlas_origin(slot, textureDimensions(field_pool).xy / SIDE);
     // Past the grid's far faces a brick only repeats its last voxels.
     let last = min(vec3<u32>(BRICK), grid.resolution - 1u - cell * BRICK);

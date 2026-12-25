@@ -15,7 +15,7 @@ const WORKGROUP_INVOCATIONS: u64 = 64;
 /// All a step does on the GPU, in order: what [`crate::StepRunner`] and
 /// [`crate::TrueDistances`] plan.
 ///
-/// Its items, each about the work a light script is at a brick's voxels, can be recorded in several
+/// Its items, each at most about the work a light script is at a brick's voxels, can be recorded in several
 /// submissions, in order and each once. Nothing else is drawn while a submission runs, and
 /// a driver stops one that takes seconds, so a step as heavy as its grid and script make it
 /// must not have to be one.

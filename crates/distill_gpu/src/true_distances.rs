@@ -2,6 +2,7 @@
 //! bent, stretched or displaced it. See `true_distances.wesl`.
 
 use distill_core::SdfGrid;
+use glam::UVec3;
 
 use crate::{
     Banded, SparseSdf, StepRunner,
@@ -15,8 +16,11 @@ use crate::{
     },
 };
 
-/// Must match `@workgroup_size` of `seed`, `find`, `gather` and `spread` in `true_distances.wesl`.
+/// Must match `@workgroup_size` of `seed`, `gather` and `spread` in `true_distances.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
+
+/// Must match `@workgroup_size` of `find` in `true_distances.wesl`.
+const FIND_WORKGROUP_SIZE: u32 = 64;
 
 /// Bytes of a `SurfacePoint` in `true_distances.wesl`.
 pub(crate) const POINT_BYTES: u64 = 8;
@@ -29,9 +33,9 @@ pub(crate) const FOUND_BYTES: u64 = 8 * 4;
 /// and a small GPU: 8 and 15.
 const BRICK_ITEMS: u32 = 16;
 
-/// Dispatches finding the points of a field's surface is split into, and how many times a
-/// light script's work at a brick it is.
-const FIND_PARTS: u32 = 16;
+/// The bricks one dispatch finds the points of the surface in, and how many times a light
+/// script's work at a brick that is.
+const FIND_BRICKS: u32 = 2048;
 const FIND_ITEMS: u32 = 2;
 
 /// Makes a field a true distance to its own surface, as a step: the surface stays where it
@@ -59,7 +63,14 @@ impl TrueDistances {
         let prepare_layout = group_layout(
             device,
             LABEL,
-            &[read(0), read_write(1), read_write(2), uniform(3)],
+            &[
+                read(0),
+                read_write(1),
+                read_write(2),
+                uniform(3),
+                read(4),
+                read(5),
+            ],
         );
         let known_layout = group_layout(device, LABEL, &[read(0)]);
         let read_layout = SparseSdf::read_layout(device);
@@ -107,17 +118,15 @@ impl TrueDistances {
         output: Banded,
     ) -> StepWork {
         let cells = sparse::cells(input.field.grid());
-        // In layers of cells, as finding points in many bricks at once takes long.
-        let layers = cells
-            .z
-            .div_ceil(FIND_PARTS)
-            .next_multiple_of(WORKGROUP_SIZE);
-        let part = cells.with_z(layers);
-        let groups = part.map(|n| n.div_ceil(WORKGROUP_SIZE));
-        let items = (FIND_ITEMS * input.field.capacity()).div_ceil(FIND_PARTS);
-        let mut first: Vec<_> = (0..cells.z)
-            .step_by(layers as usize)
-            .map(|layer| (&self.find, layer, Over::Workgroups(groups, items)))
+        let bricks = input.field.capacity();
+        let mut first: Vec<_> = (0..bricks)
+            .step_by(FIND_BRICKS as usize)
+            .map(|slot| {
+                let bricks = FIND_BRICKS.min(bricks - slot);
+                let groups = UVec3::new(bricks.div_ceil(FIND_WORKGROUP_SIZE), 1, 1);
+                let over = Over::Workgroups(groups, bricks * FIND_ITEMS);
+                (&self.find, slot, over)
+            })
             .collect();
         first.push((&self.gather, 0, Over::grid(WORKGROUP_SIZE, cells + 1)));
         let (prepare, known) = self.prepare(device, input.field, first);
@@ -198,6 +207,8 @@ impl TrueDistances {
                 (1, &points[1 - from]),
                 (2, &found),
                 (3, &told),
+                (4, field.brick_cells()),
+                (5, field.counter()),
             ];
             let group = buffer_group(device, LABEL, &self.prepare_layout, &buffers);
             Dispatch {
