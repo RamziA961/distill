@@ -17,6 +17,7 @@ use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryE
 use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
 
 mod highlight;
+mod icon;
 mod legends;
 mod measure;
 mod panel;
@@ -49,7 +50,7 @@ impl Plugin for EditorPlugin {
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
         .add_systems(
             EguiPrimaryContextPass,
-            (toolbar::add_icon_font, panel::draw_panel).chain(),
+            (icon::add_icon_font, panel::draw_panel).chain(),
         );
     }
 }

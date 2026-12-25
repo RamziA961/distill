@@ -1,0 +1,111 @@
+//! The editor's icons, all from Phosphor, so they share one size and weight.
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, egui};
+use egui_phosphor::regular;
+
+/// The size of the toolbar's icons, in logical pixels.
+const TOOLBAR_SIZE: f32 = 18.0;
+
+/// What an icon stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter)]
+pub(super) enum Icon {
+    /// The model shaded as a solid.
+    Shaded,
+    /// How many samples the preview takes for each pixel.
+    StepCount,
+    ThinWalls,
+    /// An x-ray of the model's inside.
+    Sign,
+    Section,
+    /// Cut away the other side.
+    Flip,
+    Ruler,
+    /// How thick a wall is.
+    Thickness,
+    Camera,
+    CameraLight,
+    Help,
+    Preview,
+    MoveUp,
+    MoveDown,
+    Remove,
+    /// Something went wrong.
+    Failed,
+    DockLeft,
+    DockRight,
+    Float,
+}
+
+impl Icon {
+    /// Its character in the icon font, to write within a text.
+    pub(super) fn glyph(self) -> &'static str {
+        match self {
+            Self::Shaded => regular::SPHERE,
+            Self::StepCount => regular::FIRE,
+            Self::ThinWalls => regular::WALL,
+            Self::Sign => regular::BONE,
+            Self::Section => regular::SCISSORS,
+            Self::Flip => regular::FLIP_HORIZONTAL,
+            Self::Ruler => regular::RULER,
+            Self::Thickness => regular::ARROWS_IN_LINE_HORIZONTAL,
+            Self::Camera => regular::VIDEO_CAMERA,
+            Self::CameraLight => regular::FLASHLIGHT,
+            Self::Help => regular::QUESTION,
+            Self::Preview => regular::EYE,
+            Self::MoveUp => regular::ARROW_UP,
+            Self::MoveDown => regular::ARROW_DOWN,
+            Self::Remove => regular::TRASH,
+            Self::Failed => regular::WARNING,
+            Self::DockLeft => regular::ARROW_LINE_LEFT,
+            Self::DockRight => regular::ARROW_LINE_RIGHT,
+            Self::Float => regular::APP_WINDOW,
+        }
+    }
+
+    /// It at the toolbar's size.
+    pub(super) fn large(self) -> egui::RichText {
+        egui::RichText::new(self.glyph()).size(TOOLBAR_SIZE)
+    }
+}
+
+/// egui's own fonts with the icons' among them.
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    fonts
+}
+
+/// Adds the icons to the editor's fonts. They take effect from egui's next frame.
+pub(super) fn add_icon_font(mut contexts: EguiContexts, mut added: Local<bool>) -> Result {
+    if !*added {
+        contexts.ctx_mut()?.set_fonts(fonts());
+        *added = true;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use strum::IntoEnumIterator;
+
+    use super::*;
+
+    /// Every icon is in the fonts, and no two controls look the same.
+    #[test]
+    fn every_icon_can_be_drawn_and_is_its_own() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let mut output = ctx.run_ui(default(), |ui| {
+            for icon in Icon::iter() {
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let drawn = ui.fonts_mut(|fonts| fonts.has_glyphs(&font, icon.glyph()));
+                assert!(drawn, "{icon:?} is in no font");
+            }
+        });
+        // Nothing draws the frame, so its font textures are never uploaded.
+        output.textures_delta.clear();
+        let glyphs: std::collections::HashSet<_> = Icon::iter().map(Icon::glyph).collect();
+        assert_eq!(glyphs.len(), Icon::iter().count());
+    }
+}
