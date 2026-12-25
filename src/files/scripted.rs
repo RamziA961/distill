@@ -10,7 +10,7 @@ use std::{
 use bevy::tasks::IoTaskPool;
 use rfd::AsyncFileDialog;
 
-use super::{Opened, Picking};
+use super::{Picked, Picking};
 
 thread_local! {
     /// What is picked in the dialogs to come, or `None` to cancel. Each test has a thread of
@@ -40,11 +40,8 @@ pub fn suggested() -> Option<String> {
     SUGGESTED.take()
 }
 
-pub fn pick_to_read(_: AsyncFileDialog) -> Picking<Opened> {
-    picked(|path| Opened {
-        contents: std::fs::read(&path),
-        path,
-    })
+pub fn pick_to_read(_: AsyncFileDialog) -> Picking<Picked> {
+    picked(|path| Picked { path })
 }
 
 pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {

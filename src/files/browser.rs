@@ -14,14 +14,28 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, Event, HtmlAnchorElement, Url};
 
-use super::{Opened, Picking};
+use super::Picking;
+
+/// A file picked to be read, uploaded as it is picked. Nothing the app saves changes it, as
+/// that is a download.
+pub struct Picked {
+    pub path: PathBuf,
+    contents: io::Result<Vec<u8>>,
+}
+
+impl Picked {
+    /// What it holds.
+    pub fn read(self) -> io::Result<Vec<u8>> {
+        self.contents
+    }
+}
 
 /// Has `dialog` ask for a file to upload.
-pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Opened> {
+pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Picked> {
     let picked = dialog.pick_file();
     Picking(IoTaskPool::get().spawn(async move {
         let file = picked.await?;
-        Some(Opened {
+        Some(Picked {
             path: file.file_name().into(),
             contents: read(file.inner()).await,
         })

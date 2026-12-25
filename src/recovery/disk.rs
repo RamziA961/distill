@@ -97,13 +97,21 @@ impl Store {
             Some(copy) => copy,
             none => none.insert(CopyFolder::create(&self.root)?),
         };
-        copy.write(draft, taken)
+        copy.write(draft, taken)?;
+        // Should one still not go, there is a copy all the same.
+        _ = self.clear();
+        Ok(())
     }
 
     /// Removes the copy, as there is nothing to lose. One that cannot be is tried again the
-    /// next time.
+    /// next time, or as another is kept.
     pub fn forget(&mut self) -> io::Result<()> {
         self.unwanted.extend(self.copy.take());
+        self.clear()
+    }
+
+    /// Removes the copies no longer wanted.
+    fn clear(&mut self) -> io::Result<()> {
         let mut done = Ok(());
         self.unwanted.retain(|copy| match copy.remove() {
             Ok(()) => false,
@@ -570,7 +578,11 @@ mod tests {
         let kept = draft(mesh(1), "b");
         store.keep(&kept, SystemTime::now()).unwrap();
         assert_ne!(store.copy.as_ref().unwrap().folder, half);
+
+        // It goes as soon as it can, not once there is nothing more to lose.
         std::fs::remove_dir(half.join(DRAFT)).unwrap();
+        store.keep(&draft(mesh(1), "c"), SystemTime::now()).unwrap();
+        assert!(!half.exists());
         store.forget().unwrap();
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         std::fs::remove_dir_all(root).unwrap();

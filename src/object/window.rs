@@ -18,7 +18,7 @@ use super::{
 use crate::{
     command::{CommandFailed, run_sent},
     dialog,
-    files::{self, Opened, Picking, starting_in},
+    files::{self, Picked, Picking, starting_in},
     output::ExportPanel,
 };
 
@@ -83,7 +83,7 @@ enum Asking {
     #[default]
     Nothing,
     /// The file to open, with Open or ImportMesh.
-    FileToOpen(FileCommand, Picking<Opened>),
+    FileToOpen(FileCommand, Picking<Picked>),
     WhereToSave(Picking<PathBuf>),
     /// What to do with unsaved changes, which `next` would lose.
     Unsaved {
@@ -98,7 +98,7 @@ enum Next {
     Quit,
     New,
     /// The file picked, with Open or ImportMesh.
-    Open(FileCommand, Opened),
+    Open(FileCommand, Picked),
 }
 
 #[derive(Clone, Copy)]
@@ -226,9 +226,13 @@ fn carry_out(
         Next::New => models
             .start_blank(None, object)
             .map_err(|error| not_started(&error)),
-        Next::Open(command, Opened { path, contents }) => models
-            .load(command, &path, contents, object)
-            .map_err(|error| failure(command, &path, &error)),
+        Next::Open(command, picked) => {
+            let path = picked.path.clone();
+            // Not before now: the open object may just have been saved there.
+            models
+                .load(command, &path, picked.read(), object)
+                .map_err(|error| failure(command, &path, &error))
+        }
     };
     if let Err(error) = done {
         prompts.error = Some(error);
@@ -241,7 +245,7 @@ fn dialog_beside(object: Option<&OpenObject>) -> rfd::AsyncFileDialog {
 }
 
 /// Asks for the file to open with `command`: Open or ImportMesh.
-fn pick_to_open(command: FileCommand, object: Option<&OpenObject>) -> Picking<Opened> {
+fn pick_to_open(command: FileCommand, object: Option<&OpenObject>) -> Picking<Picked> {
     let dialog = dialog_beside(object);
     files::pick_to_read(if command == FileCommand::Open {
         dialog.add_filter("distill object", &[OBJECT_EXTENSION])
@@ -314,20 +318,16 @@ fn act_on_answer(
     else {
         return;
     };
-    let Asking::Unsaved { mut next, .. } = std::mem::take(&mut prompts.asking) else {
+    let Asking::Unsaved { next, .. } = std::mem::take(&mut prompts.asking) else {
         return;
     };
     let mut object = object.as_deref_mut();
     models.flush_editor(object.as_deref_mut());
-    if matches!(answer, Answer::Save) {
-        if let Err(error) = save(object.as_deref_mut(), None, &models) {
-            prompts.error = Some(error.to_string());
-            return;
-        }
-        // It may be the file just saved.
-        if let Next::Open(_, Opened { path, contents }) = &mut next {
-            *contents = std::fs::read(path);
-        }
+    if matches!(answer, Answer::Save)
+        && let Err(error) = save(object.as_deref_mut(), None, &models)
+    {
+        prompts.error = Some(error.to_string());
+        return;
     }
     carry_out(
         next,

@@ -183,3 +183,18 @@ fn change_while_picking(app: &mut TestApp, path: &Path) {
     }
     app.settle();
 }
+
+/// An agent, or another program, may write it while the question is open.
+#[test]
+fn a_picked_file_is_opened_as_it_is_when_the_question_is_answered() {
+    let dir = folder("written-since");
+    let file = dir.join("mine.distill");
+    let mut app = edited();
+    answer_next(Some(file.clone()));
+    app.press(egui::Key::S, CTRL);
+    change_while_picking(&mut app, &file);
+    std::fs::copy(cow(), &file).unwrap();
+    app.click("Discard");
+    assert!(app.shows(&format!("{} 1. grow", Icon::Script.glyph())));
+    std::fs::remove_dir_all(dir).unwrap();
+}
