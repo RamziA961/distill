@@ -4,8 +4,6 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::WorkBox;
-use distill_protocol::SliceKind;
-use strum::IntoEnumIterator;
 
 use super::{Actions, Model, history};
 use crate::{
@@ -13,7 +11,7 @@ use crate::{
     editor::{Editor, ScriptPlace, frame_rate, icon::Icon},
     keymap::Action,
     object::History,
-    output::PickedSliceKind,
+    output,
 };
 
 /// Draws the bar's contents.
@@ -22,14 +20,17 @@ pub(super) fn contents(
     editor: &mut Editor,
     model: &Model,
     history: &History,
-    slice_kind: &mut ResMut<PickedSliceKind>,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
 ) {
     let open = !model.targets.is_empty();
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| file_menu(ui, open, requests));
-        ui.menu_button("Export", |ui| export_menu(ui, open, slice_kind, requests));
+        let export = ui.add_enabled(open, egui::Button::new(Action::Export.name()));
+        output::place_panel(ui.ctx(), export.rect);
+        if export.on_hover_text(Action::Export.hint()).clicked() {
+            requests.write(Action::Export);
+        }
         ui.separator();
         history::undo_buttons(ui, history, requests);
         history::menu(ui, history, actions);
@@ -62,27 +63,6 @@ fn file_menu(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>
     ui.separator();
     for action in [Action::Save, Action::SaveAs] {
         menu_item(ui, action, open, requests);
-    }
-}
-
-/// Exports the object, once one is open, as a mesh or as PNG slices of a kind picked, which
-/// the slices' keys then export again.
-fn export_menu(
-    ui: &mut egui::Ui,
-    open: bool,
-    slice_kind: &mut ResMut<PickedSliceKind>,
-    requests: &mut MessageWriter<Action>,
-) {
-    menu_item(ui, Action::ExportMesh, open, requests);
-    ui.separator();
-    ui.weak(Action::ExportSlices.hint());
-    for kind in SliceKind::iter() {
-        let picked = slice_kind.0 == kind;
-        let item = egui::Button::selectable(picked, kind.name());
-        if ui.add_enabled(open, item).clicked() {
-            slice_kind.0 = kind;
-            requests.write(Action::ExportSlices);
-        }
     }
 }
 

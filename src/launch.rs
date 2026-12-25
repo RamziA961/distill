@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use distill_bevy::WorkBox;
-use distill_protocol::{MeasureParams, Ray, Region, SliceKind};
+use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
 /// Runs shader steps over a mesh's signed distance field, and exports the result.
 ///
@@ -46,7 +46,7 @@ pub enum LaunchCommand {
 pub enum Job {
     /// Writes the result as a mesh, and as PNG slices if asked for.
     ///
-    /// The mesh is written as OBJ and as STL. Prints each mesh file written and the slices'
+    /// The mesh is written as OBJ and as STL, or as one of them. Prints each mesh file written and the slices'
     /// folder, one a line; writes nothing if anything fails.
     Export(ExportArgs),
     /// Measures the result.
@@ -96,6 +96,9 @@ pub struct ExportArgs {
     /// name without its extension, such as `cow`.
     #[arg(long)]
     pub name: Option<String>,
+    /// Writes the mesh in this format alone. By default as OBJ and as STL, a file of each.
+    #[arg(long, value_name = "FORMAT")]
+    pub format: Option<Format>,
     /// Writes a PNG for each layer of the grid too, showing this.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
@@ -226,6 +229,25 @@ fn region(text: &str) -> Result<Region, String> {
     Ok(region)
 }
 
+/// A mesh's file format, named as the control server names it.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[value(rename_all = "snake_case")]
+pub enum Format {
+    /// Binary STL, as slicers for 3D printers read.
+    Stl,
+    /// Wavefront OBJ, as text.
+    Obj,
+}
+
+impl From<Format> for MeshFormat {
+    fn from(format: Format) -> Self {
+        match format {
+            Format::Stl => MeshFormat::Stl,
+            Format::Obj => MeshFormat::Obj,
+        }
+    }
+}
+
 /// What slices show, named as the control server names them.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 #[value(rename_all = "snake_case")]
@@ -339,15 +361,17 @@ mod tests {
                 },
                 dir: "out".into(),
                 name: None,
+                format: None,
                 slices: Some(Slices::SignedDistance),
             })))
         );
-        let line = "export cow.obj out --name bust";
+        let line = "export cow.obj out --name bust --format stl";
         let Some(LaunchCommand::Job(Job::Export(args))) = read(line).unwrap().command else {
             panic!("not an export");
         };
         assert_eq!(args.object.timeout, 300);
         assert_eq!(args.name.as_deref(), Some("bust"));
+        assert_eq!(args.format, Some(Format::Stl));
     }
 
     #[test]
@@ -413,6 +437,7 @@ mod tests {
             "export",
             "export cow.obj",
             "export cow.obj out --slices sideways",
+            "export cow.obj out --format ply",
             "export cow.obj out --wait",
             "export cow.obj out --timeout soon",
             "export cow.obj bunny.obj out",

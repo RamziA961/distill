@@ -6,10 +6,7 @@ use std::time::Duration;
 use bevy::{app::ScheduleRunnerPlugin, log::LogPlugin, prelude::*, winit::WinitPlugin};
 use distill_bevy::DistillPlugins;
 
-use crate::{
-    command::CommandPlugin, gpu, job::JobPlugin, launch::Job, object::ObjectPlugin,
-    output::OutputPlugin,
-};
+use crate::{command::CommandPlugin, gpu, job::JobPlugin, launch::Job, object::ObjectPlugin};
 
 /// Carries out `job` and answers with how it went.
 pub fn run(job: Job) -> AppExit {
@@ -37,7 +34,7 @@ pub fn run(job: Job) -> AppExit {
     )
     // Without a window nothing else runs frames: the default runner runs one.
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
-    .add_plugins((DistillPlugins, CommandPlugin, OutputPlugin, ObjectPlugin))
+    .add_plugins((DistillPlugins, CommandPlugin, ObjectPlugin))
     .add_plugins(JobPlugin { job, exits: true });
     app.run()
 }

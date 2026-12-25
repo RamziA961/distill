@@ -121,3 +121,4 @@ none.
 | 2026-12-25 | One component, `Fitting` (`pipeline/fitting.rs`), takes a grid through its look and its forecast in rounds, where the room, the resolution and the mesh's band were each changed by systems of their own. A round is finished though the steps change, so the grid follows a value dragged. |
 | 2026-12-25 | Meshes are read by `distill_core` (`mesh/obj.rs`, `mesh/stl.rs`), which also works out the normals the source mesh is shaded by, in place of `bevy_obj`. An imported STL is kept in the object as OBJ text. |
 | 2026-12-25 | glTF scenes are imported as one mesh by a reader of our own (`mesh/gltf.rs`), as the `gltf` crate, which Bevy's loader uses too, panics on some broken files. |
+| 2026-12-25 | Exporting in the app opens an Export panel (`src/output/panel.rs`), which asks for a format and a place before it sends the command. `export_mesh` takes a format; `export_slices` no longer defaults to a kind picked in the editor. |

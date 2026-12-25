@@ -1,7 +1,7 @@
 //! Writes computed SDFs out of the app: meshes, and PNG slices for a resin 3D printer, for
 //! the export commands. Unless given a folder, each export writes into a new numbered
 //! folder in `temp/`, under the folder the app runs in, so nothing written before is
-//! overwritten.
+//! overwritten. The Export panel asks for the folder first.
 
 use std::path::{Path, PathBuf};
 
@@ -15,23 +15,12 @@ use distill_core::{Field, SparseField};
 use crate::{command::CommandError, object::OpenObject};
 
 mod export;
+mod panel;
 mod snapshot;
 
 pub use export::export_mesh;
+pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
 pub use snapshot::export_slices;
-
-pub struct OutputPlugin;
-
-impl Plugin for OutputPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<PickedSliceKind>();
-    }
-}
-
-/// What the slices show when an export does not say, picked beside the button that writes
-/// them.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PickedSliceKind(pub distill_protocol::SliceKind);
 
 /// What to name an export's files: `name` if given, else the open object's name, checked to
 /// be a file name and not a path. With several SDFs, each after the first is numbered.

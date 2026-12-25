@@ -25,7 +25,6 @@ use crate::{
     command::{Command, RunCommand},
     keymap::Action,
     object::{History, OpenObject},
-    output::PickedSliceKind,
 };
 
 mod history;
@@ -144,7 +143,6 @@ pub(super) fn draw_editor(
     mut editor: ResMut<Editor>,
     model: Model,
     mut history: ResMut<History>,
-    mut slice_kind: ResMut<PickedSliceKind>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&mut Camera, &OrbitCamera), With<MainCamera>>,
@@ -164,7 +162,6 @@ pub(super) fn draw_editor(
             &mut editor,
             &model,
             &history,
-            &mut slice_kind,
             &mut requests,
             &mut actions,
         );

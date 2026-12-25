@@ -29,6 +29,7 @@ mod view_cube;
 mod warnings;
 
 use frame_rate::FrameRate;
+pub use icon::Icon;
 pub use measure::ModelTotals;
 #[cfg(test)]
 pub use measure::Totals;

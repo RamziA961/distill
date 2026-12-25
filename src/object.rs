@@ -66,7 +66,6 @@ impl OpenObject {
     }
 
     /// Where the object is saved; `None` until it is.
-    #[cfg(feature = "remote")]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

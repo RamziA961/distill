@@ -58,6 +58,10 @@ fn the_files_take_the_name_given() {
     );
     assert!(export.join("bust.obj").is_file());
     assert!(export.join("bust.stl").is_file());
+    let output = export_into(&cow(), &export, &["--name", "one", "--format", "stl"]);
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(printed.trim(), export.join("one.stl").display().to_string());
+    assert!(export.join("one.stl").is_file() && !export.join("one.obj").exists());
     let refused = export_into(&cow(), &export, &["--name", "out/bust"]);
     assert_eq!(refused.status.code(), Some(1));
 }

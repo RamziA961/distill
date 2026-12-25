@@ -12,6 +12,8 @@ use bevy::{
 };
 use distill_bevy::SdfData;
 use distill_core::{Field, TriangleMesh, surface_nets};
+use distill_protocol::MeshFormat;
+use strum::IntoEnumIterator;
 
 use super::{export_names, output_dir, read_back};
 use crate::{
@@ -19,10 +21,10 @@ use crate::{
     object::OpenObject,
 };
 
-/// Meshes every computed SDF and writes it as OBJ and STL into `dir`, or a new folder in
-/// `temp/`, in the source mesh's local space, named `name` or after the object.
+/// Meshes every computed SDF and writes it as `format`, or as each there is, into `dir` or a
+/// new folder in `temp/`, in the source mesh's local space, named `name` or after the object.
 pub fn export_mesh(
-    In((dir, name)): In<(Option<PathBuf>, Option<String>)>,
+    In((dir, name, format)): In<(Option<PathBuf>, Option<String>, Option<MeshFormat>)>,
     object: Option<Res<OpenObject>>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
@@ -39,12 +41,9 @@ pub fn export_mesh(
             problems.push(format!("The result has no surface to write as {name}."));
             continue;
         }
-        for (extension, write) in [
-            ("obj", TriangleMesh::write_obj as fn(&TriangleMesh, _) -> _),
-            ("stl", TriangleMesh::write_stl),
-        ] {
-            let path = dir.join(format!("{name}.{extension}"));
-            match write_file(&path, &mesh, write) {
+        for format in MeshFormat::iter().filter(|each| format.is_none_or(|only| only == *each)) {
+            let path = dir.join(format!("{name}.{}", format.extension()));
+            match write_file(&path, &mesh, format) {
                 Ok(()) => {
                     info!(
                         vertices = mesh.positions.len(),
@@ -70,10 +69,10 @@ pub fn export_mesh(
     Ok(Outcome::Written { dir, files })
 }
 
-fn write_file(
-    path: &Path,
-    mesh: &TriangleMesh,
-    write: fn(&TriangleMesh, BufWriter<File>) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    write(mesh, BufWriter::new(File::create(path)?))
+fn write_file(path: &Path, mesh: &TriangleMesh, format: MeshFormat) -> std::io::Result<()> {
+    let file = BufWriter::new(File::create(path)?);
+    match format {
+        MeshFormat::Stl => mesh.write_stl(file),
+        MeshFormat::Obj => mesh.write_obj(file),
+    }
 }

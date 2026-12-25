@@ -63,8 +63,8 @@ contents and takes the same shortcuts; only the app's own window asks to quit wh
 
 ## Exports and measuring
 
-- **Meshes** come from naive surface nets over the result, written as OBJ and STL. They are
-  not manifold where a cell holds two sheets of the surface.
+- **Meshes** come from naive surface nets over the result, written as OBJ, STL or both. They
+  are not manifold where a cell holds two sheets of the surface.
 - **Slices** are PNGs, one per layer of the grid.
 - **Measuring** asks `distill_core`'s `Field` about a copy of the field: its value anywhere,
   the box around the solid in a region, its volume, where a ray crosses the surface, and its
@@ -115,10 +115,10 @@ clients, and the sub-agents of others, cannot read resources.
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, the file's format in `src/object/file.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
-| Dialogs and the window's title | `src/object/window.rs` |
+| Dialogs and the window's title | `src/object/window.rs`; the system's file dialogs in `src/file_dialog.rs` |
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs` |
 | Keys | `src/keymap.rs` |
-| Exports | `src/output.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
+| Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
 | Control server | `src/remote.rs`, with its larger methods in `src/remote/` |

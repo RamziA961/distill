@@ -11,14 +11,14 @@ use distill_core::Field;
 use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
-use super::{PickedSliceKind, export_names, output_dir, read_back};
+use super::{export_names, output_dir, read_back};
 use crate::{
     command::{CommandError, Outcome},
     object::OpenObject,
 };
 
 /// The short name slice files carry for `kind`.
-fn file_tag(kind: SliceKind) -> &'static str {
+pub(super) fn file_tag(kind: SliceKind) -> &'static str {
     match kind {
         SliceKind::Occupancy => "occ",
         SliceKind::SignedDistance => "sd",
@@ -27,17 +27,16 @@ fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-/// Writes every computed SDF as PNG slices of `kind`, or the picked kind, into
+/// Writes every computed SDF as PNG slices of `kind`, or their occupancy, into
 /// `dir` or a new folder in `temp/`, named starting with `name` or after the object.
 pub fn export_slices(
     In((dir, kind, name)): In<(Option<PathBuf>, Option<SliceKind>, Option<String>)>,
-    picked: Res<PickedSliceKind>,
     object: Option<Res<OpenObject>>,
     sdfs: Query<(Entity, &SdfData)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Outcome, CommandError> {
-    let kind = kind.unwrap_or(picked.0);
+    let kind = kind.unwrap_or_default();
     let read = read_back(&sdfs, &device, &queue)?;
     let names = export_names(name, object.as_deref(), read.len())?;
     let dir = output_dir(dir, "snapshot")?;
