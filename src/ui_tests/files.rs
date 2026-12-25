@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     editor::Icon,
-    files::scripted::{answer_next, suggested},
+    files::scripted::{answer_later, answer_next, suggested},
 };
 
 const COW: &str = "cow.distill — distill";
@@ -117,4 +117,47 @@ fn saving_when_asked_saves_then_goes_on() {
     assert!(app.quit);
     assert_ne!(std::fs::read(&file).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What waits on a save goes on only if it worked, or the changes would be lost.
+#[test]
+fn a_save_that_fails_stops_what_waits_on_it() {
+    let dir = folder("cannot-save");
+    let mut app = edited();
+    answer_next(Some(dir.join("mine.distill")));
+    app.press(egui::Key::S, CTRL);
+    add_step(&mut app);
+    std::fs::remove_dir_all(dir).unwrap();
+    app.close_window();
+    app.click("Save");
+    assert!(app.shows("OK"), "it is told of");
+    assert!(!app.quit);
+    app.click("OK");
+    assert_eq!(app.title(), "mine.distill * — distill");
+}
+
+/// The app can be used, and an agent can change the object, while the system's dialog is open.
+#[test]
+fn changes_made_while_picking_a_file_are_asked_about() {
+    let mut app = TestApp::new(Some(First::File(cow())));
+    for answer in ["Cancel", "Discard"] {
+        let pick = answer_later(cow());
+        app.press(egui::Key::O, CTRL);
+        if answer == "Discard" {
+            // Those there were are to go, but not the next.
+            app.click("Discard");
+        }
+        add_step(&mut app);
+        pick.send(()).unwrap();
+        let start = std::time::Instant::now();
+        while !app.shows(answer) {
+            assert!(start.elapsed().as_secs() < 10, "it is never asked");
+            app.frame();
+        }
+        app.settle();
+        assert_eq!(app.title(), "cow.distill * — distill");
+        app.click(answer);
+    }
+    assert_eq!(app.title(), COW);
+    assert!(!app.shows("OK"));
 }

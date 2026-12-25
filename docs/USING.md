@@ -45,7 +45,8 @@ so make it about the model's size; shapes can still reach past it.
 The window's title marks unsaved changes with `*`, and the app asks before losing them.
 Should it crash, it offers them back when it next starts, but for the last few seconds'.
 Restored changes are still not saved: the object's own file is as you left it until you
-save. The list of changes to undo is not kept. In a browser nothing is kept yet, so save
+save. If you have saved the object since, it says so, and asks where to save what it
+restores. The list of changes to undo is not kept. In a browser nothing is kept yet, so save
 often there.
 
 ## The pipeline

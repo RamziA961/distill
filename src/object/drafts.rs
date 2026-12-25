@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_core::object::ObjectFile;
 
-use super::{OpenObject, files::Models};
+use super::{ObjectError, OpenObject, files::Models};
 
 /// An object as it is at one moment, with what it takes to open it again just so.
 #[derive(Clone, Debug)]
@@ -18,7 +18,6 @@ pub struct Draft {
     pub file: ObjectFile,
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 impl Draft {
     /// Whether it is as `other` is, at no more cost for a large mesh.
     pub fn is(&self, other: &Self) -> bool {
@@ -40,8 +39,12 @@ pub struct Drafts<'w, 's> {
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 impl Drafts<'_, '_> {
     /// The open object as it is, with what is still being typed, if it has changes not saved.
-    pub fn unsaved(&self) -> Option<Draft> {
-        self.models.unsaved_draft(self.object.as_deref()?)
+    /// Fails if it cannot be read yet, when it may have.
+    pub fn unsaved(&self) -> Result<Option<Draft>, ObjectError> {
+        match self.object.as_deref() {
+            Some(object) => self.models.unsaved_draft(object),
+            None => Ok(None),
+        }
     }
 
     /// Opens `draft` in place of the open object, its changes still not saved.

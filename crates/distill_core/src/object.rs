@@ -22,8 +22,8 @@ pub const OBJECT_EXTENSION: &str = "distill";
 const FORMAT: u32 = 1;
 
 /// The files in an object file.
-pub const TEXT: &str = "object.ron";
-pub const MESH: &str = "mesh.glb";
+const TEXT: &str = "object.ron";
+const MESH: &str = "mesh.glb";
 
 /// The most a file in an object file may unpack to, in bytes, as a small zip can unpack to far
 /// more than memory holds.
@@ -261,6 +261,7 @@ impl ObjectFile {
     pub fn read(bytes: &[u8]) -> Result<Self, ObjectFileError> {
         let mut zip = ZipArchive::new(Cursor::new(bytes))?;
         let text = unpack(&mut zip, TEXT)?;
+        let text = str::from_utf8(&text).map_err(|_| ObjectFileError::NotText)?;
         Self::from_parts(text, |name| unpack(&mut zip, name))
     }
 
@@ -276,24 +277,23 @@ impl ObjectFile {
         Ok(zip.finish()?.into_inner())
     }
 
-    /// The object whose files are apart, not in a zip: `text` is what [`TEXT`] holds, and
-    /// `file` gives what the other it names does, if it has a mesh.
+    /// The object whose [`Self::text`] is `text`, where `file` gives what the file it names
+    /// holds, a `.glb`, if it has a mesh.
     pub fn from_parts(
-        text: Vec<u8>,
+        text: &str,
         file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
     ) -> Result<Self, ObjectFileError> {
-        let text = String::from_utf8(text).map_err(|_| ObjectFileError::NotText)?;
         // The format is checked first, so a newer file is refused for its version rather
         // than for a field this version does not know.
         #[derive(Deserialize)]
         struct Format {
             format: u32,
         }
-        let Format { format } = ron::from_str(&text)?;
+        let Format { format } = ron::from_str(text)?;
         if format != FORMAT {
             return Err(ObjectFileError::Format(format));
         }
-        let ObjectText { source, steps, .. } = ron::from_str(&text)?;
+        let ObjectText { source, steps, .. } = ron::from_str(text)?;
         let source = match source {
             SourceText::Mesh(name) => {
                 let alone = |_: &str| Err(io::Error::other("a mesh in an object is one file"));
@@ -305,7 +305,7 @@ impl ObjectFile {
         Ok(Self { steps, source })
     }
 
-    /// What [`TEXT`] holds: all of the object but its mesh, which is [`MESH`].
+    /// All of the object but its mesh, which it names, as text.
     pub fn text(&self) -> String {
         let text = ObjectText {
             format: FORMAT,

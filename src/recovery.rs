@@ -145,7 +145,10 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
         return;
     }
     recovery.looked = Some(Instant::now());
-    let unsaved = drafts.unsaved();
+    // While it cannot be read, what there is a copy of may still be lost.
+    let Ok(unsaved) = drafts.unsaved() else {
+        return;
+    };
     let same = match (&unsaved, &recovery.kept) {
         (Some(unsaved), Some(kept)) => unsaved.is(kept),
         (None, None) => !recovery.failed,
@@ -176,17 +179,21 @@ fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Re
 /// Offers the copies left behind, one at a time, until one is restored.
 fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts: Drafts) -> Result {
     // Not over changes made meanwhile, such as by an agent: restoring would lose them.
-    if recovery.lost.is_empty() || drafts.unsaved().is_some() {
+    if recovery.lost.is_empty() || !matches!(drafts.unsaved(), Ok(None)) {
         return Ok(());
     }
-    // Restoring needs the store.
-    if recovery.store(false).is_none() {
+    // Restoring needs the store, with no copy of its own.
+    if recovery.store(false).is_none() || recovery.kept.is_some() || recovery.failed {
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?.clone();
     let lost = &recovery.lost[0];
     let title = format!("Restore unsaved changes to {}?", lost.draft.name);
-    let body = format!("distill closed before they were saved, {}.", ago(lost.age));
+    let mut body = format!("distill closed before they were saved, {}.", ago(lost.age));
+    if lost.saved_since {
+        body += " The object has been saved since, so they may be older than what is in its \
+                 file. Restored, they are saved as another.";
+    }
     let ((restore, discard), left) = dialog::show(&ctx, "recovery", &title, &body, |ui| {
         let restore = dialog::main_button(ui, "Restore");
         (restore, dialog::losing_button(ui, "Discard"))
@@ -196,10 +203,8 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
         let draft = lost.draft.clone();
         // The rest are offered at the next start, not over this one.
         recovery.lost.clear();
-        if let Some(store) = recovery.store(false)
-            && let Err(error) = store.adopt(lost)
-        {
-            error!("Could not remove the copy before the one restored: {error}");
+        if let Some(store) = recovery.store(false) {
+            store.adopt(lost);
         }
         recovery.kept = Some(draft.clone());
         drafts.restore(draft);

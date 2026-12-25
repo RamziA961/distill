@@ -57,9 +57,8 @@ impl Models<'_, '_> {
 
     /// `object` as it is, with edits still settling in the editor, if it has changes not
     /// saved. The edits are left to settle.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Option<Draft> {
-        let mut steps = object.steps(&self.pipelines, &self.sources).ok()?;
+    pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
+        let mut steps = object.steps(&self.pipelines, &self.sources)?;
         if let Some((typed_in, text)) = self.editor.as_ref().and_then(|editor| editor.typing())
             && let Some(pipeline) = self.pipelines.get(&object.pipeline)
         {
@@ -75,14 +74,14 @@ impl Models<'_, '_> {
         }
         let unsaved =
             object.saved.as_ref() != Some(&steps) || object.box_size() != object.saved_size;
-        unsaved.then(|| Draft {
+        Ok(unsaved.then(|| Draft {
             name: object.name.clone(),
             path: object.path.clone(),
             file: ObjectFile {
                 steps,
                 source: object.source.clone(),
             },
-        })
+        }))
     }
 
     /// Puts edits still settling in the editor into `object`, as they are part of what is
@@ -370,8 +369,35 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use distill_bevy::PipelineStep;
 
     use super::*;
+    use crate::object::Drafts;
+
+    /// Taken for having none, its copy would be removed.
+    #[test]
+    fn an_object_that_cannot_be_read_may_have_changes() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<Pipeline>>();
+        world.init_resource::<Assets<ScriptSource>>();
+        let unsaved = |world: &mut World| {
+            let look = |drafts: Drafts| drafts.unsaved().map(|draft| draft.is_some());
+            world.run_system_once(look).unwrap()
+        };
+        assert!(matches!(unsaved(&mut world), Ok(false)));
+        world
+            .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
+            .unwrap();
+        assert!(matches!(unsaved(&mut world), Ok(false)));
+
+        let pipeline = world.resource::<OpenObject>().pipeline.clone();
+        let mut pipelines = world.resource_mut::<Assets<Pipeline>>();
+        let no_script = PipelineStep::new(Handle::default());
+        pipelines.get_mut(&pipeline).unwrap().steps.push(no_script);
+        assert!(unsaved(&mut world).is_err());
+    }
 
     /// A size still being typed is part of what is saved, or asked about.
     #[test]

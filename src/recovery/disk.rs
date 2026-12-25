@@ -1,6 +1,6 @@
 //! Recovery copies on disk: a folder for each running app with changes to lose, in one folder
-//! for them all. In it is the object, unpacked, so a change writes its steps and not its mesh;
-//! and a file the app holds locked for as long as it runs, however it ends, which tells a copy
+//! for them all. In it is the object, its mesh apart, so a change writes the rest and not the
+//! mesh; and a file the app holds locked for as long as it runs, however it ends, which tells a copy
 //! left behind from one in use.
 
 use std::{
@@ -10,13 +10,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use distill_core::object::{MESH, ObjectFile, ObjectFileError, SourceFile, TEXT};
+use distill_core::object::{ObjectFile, ObjectFileError, SourceFile};
 use serde::{Deserialize, Serialize};
 
 use crate::{files, object::Draft};
 
-/// The files beside the object's: what a [`Draft`] has besides it, and the one held locked.
-const DETAILS: &str = "details.json";
+/// The files in a copy's folder: all of a [`Draft`] but its mesh, that, and the one held locked.
+/// The first is written last and whole, so there is a copy just when it is there.
+const DRAFT: &str = "draft.json";
+const MESH: &str = "mesh.glb";
 const LOCK: &str = "lock";
 
 /// Where the app keeps its copy.
@@ -37,16 +39,21 @@ struct CopyFolder {
 
 /// A copy an app left behind.
 pub struct Lost {
+    /// Without where it is saved, if [`Self::saved_since`].
     pub draft: Draft,
+    /// Whether the file it was saved in has been written since the copy was, and so may hold
+    /// newer work.
+    pub saved_since: bool,
     /// How long ago it was last written.
     pub age: Duration,
     copy: CopyFolder,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Details {
+struct DraftText {
     name: String,
-    path: Option<PathBuf>,
+    path: Option<String>,
+    object: String,
 }
 
 /// The user's folder for copies, if the platform has a place for it.
@@ -61,7 +68,7 @@ impl Store {
     }
 
     /// Keeps a copy of `draft` in place of the last. Stopped at any moment, it leaves the last,
-    /// the new or, if they are of different meshes, neither.
+    /// the new or, if what they start from differs, neither.
     pub fn keep(&mut self, draft: &Draft) -> io::Result<()> {
         let copy = match &mut self.copy {
             Some(copy) => copy,
@@ -72,7 +79,12 @@ impl Store {
 
     /// Removes the copy, as there is nothing to lose.
     pub fn forget(&mut self) -> io::Result<()> {
-        self.copy.take().map_or(Ok(()), CopyFolder::remove)
+        if let Some(copy) = &mut self.copy {
+            // Held until it is gone, to be tried again if it cannot be removed.
+            copy.remove()?;
+            self.copy = None;
+        }
+        Ok(())
     }
 
     /// The copies apps left behind, the newest first. Each is held until it is dropped, so no
@@ -96,31 +108,32 @@ impl Store {
         lost
     }
 
-    /// Takes up `lost` as this app's copy, in place of its own. Give its draft to
-    /// [`Self::keep`] and only what has changed since is written.
-    pub fn adopt(&mut self, lost: Lost) -> io::Result<()> {
-        self.forget()?;
+    /// Takes up `lost` as this app's copy, of which it must have none: it is never without
+    /// one.
+    pub fn adopt(&mut self, lost: Lost) {
         self.copy = Some(lost.copy);
-        Ok(())
     }
 }
 
 impl Lost {
     /// The copy in `folder`, or `None` if there is none, or its app is running.
     fn read(folder: &Path) -> Result<Option<Self>, ObjectFileError> {
-        let text = folder.join(TEXT);
-        if !text.is_file() {
+        let draft = folder.join(DRAFT);
+        if !draft.is_file() {
             return Ok(None);
         }
         let Some(lock) = lock(folder)? else {
             return Ok(None);
         };
-        let written = std::fs::metadata(&text)?.modified()?;
-        let details = std::fs::read(folder.join(DETAILS))?;
-        let Details { name, path } = serde_json::from_slice(&details).map_err(io::Error::from)?;
-        let file = ObjectFile::from_parts(std::fs::read(&text)?, |_| {
-            Ok(std::fs::read(folder.join(MESH))?)
-        })?;
+        let written = std::fs::metadata(&draft)?.modified()?;
+        let text = std::fs::read(&draft)?;
+        let DraftText { name, path, object } =
+            serde_json::from_slice(&text).map_err(io::Error::from)?;
+        let file = ObjectFile::from_parts(&object, |_| Ok(std::fs::read(folder.join(MESH))?))?;
+        let path = path.map(PathBuf::from);
+        let saved_since = (path.as_ref())
+            .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
+            .is_some_and(|saved| saved > written);
         Ok(Some(Self {
             // The clock may have been set back since.
             age: SystemTime::now()
@@ -131,12 +144,17 @@ impl Lost {
                 source: Some(file.source.clone()),
                 _lock: lock,
             },
-            draft: Draft { name, path, file },
+            draft: Draft {
+                name,
+                path: path.filter(|_| !saved_since),
+                file,
+            },
+            saved_since,
         }))
     }
 
     /// Removes it, as it is not wanted.
-    pub fn discard(self) -> io::Result<()> {
+    pub fn discard(mut self) -> io::Result<()> {
         self.copy.remove()
     }
 }
@@ -148,7 +166,10 @@ impl CopyFolder {
         let now = since.unwrap_or_default().as_nanos();
         let folder = root.join(format!("{now}-{}", std::process::id()));
         std::fs::create_dir(&folder)?;
-        let lock = lock(&folder)?.ok_or_else(|| io::Error::other("another app holds it"))?;
+        let lock = lock(&folder)
+            .and_then(|lock| lock.ok_or_else(|| io::Error::other("another app holds it")))
+            // Or each try would leave one more.
+            .inspect_err(|_| _ = std::fs::remove_dir_all(&folder))?;
         Ok(Self {
             folder,
             source: None,
@@ -159,10 +180,9 @@ impl CopyFolder {
     fn write(&mut self, draft: &Draft) -> io::Result<()> {
         let source = &draft.file.source;
         if !self.source.as_ref().is_some_and(|last| last.is(source)) {
-            // Without its text there is no copy, so the last steps are never found with the
-            // new mesh.
+            // So the last steps are never found with the new mesh.
             self.source = None;
-            remove_file(&self.folder.join(TEXT))?;
+            remove_file(&self.folder.join(DRAFT))?;
             if let SourceFile::Mesh(mesh) = source {
                 let mut glb = Vec::new();
                 mesh.write_glb(&mut glb)?;
@@ -170,20 +190,32 @@ impl CopyFolder {
             }
             self.source = Some(source.clone());
         }
-        let details = Details {
+        // In full, as the app may next start in another folder. One that is not text is left
+        // out: the changes matter more than where they were saved.
+        let path = (draft.path.as_ref()).and_then(|path| {
+            std::path::absolute(path)
+                .ok()?
+                .into_os_string()
+                .into_string()
+                .ok()
+        });
+        let text = serde_json::to_vec(&DraftText {
             name: draft.name.clone(),
-            // In full, as the app may next start in another folder.
-            path: (draft.path.as_ref()).map(std::path::absolute).transpose()?,
-        };
-        let details = serde_json::to_vec(&details)?;
-        files::replace(&self.folder.join(DETAILS), &details)?;
-        files::replace(&self.folder.join(TEXT), draft.file.text().as_bytes())
+            path,
+            object: draft.file.text(),
+        })?;
+        files::replace(&self.folder.join(DRAFT), &text)
     }
 
-    fn remove(self) -> io::Result<()> {
+    /// Removes the folder. If that fails it can be tried again, or written to.
+    fn remove(&mut self) -> io::Result<()> {
+        self.source = None;
         // First, so that one only half removed is no copy.
-        remove_file(&self.folder.join(TEXT))?;
-        std::fs::remove_dir_all(&self.folder)
+        remove_file(&self.folder.join(DRAFT))?;
+        match std::fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -322,7 +354,7 @@ mod tests {
         let mut store = Store::new(root.clone());
         let lost = store.lost().remove(0);
         let mut restored = lost.draft.clone();
-        store.adopt(lost).unwrap();
+        store.adopt(lost);
         restored.file.steps.clear();
         store.keep(&restored).unwrap();
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
@@ -341,8 +373,64 @@ mod tests {
                 .unwrap();
         }
         let one = std::fs::read_dir(&root).unwrap().next().unwrap().unwrap();
-        std::fs::write(one.path().join(TEXT), "(format: 1").unwrap();
+        std::fs::write(one.path().join(DRAFT), "{\"name\": ").unwrap();
         assert_eq!(Store::new(root.clone()).lost().len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Restored and saved, it would otherwise write over newer work.
+    #[test]
+    fn a_copy_of_an_object_saved_since_does_not_say_where() {
+        let root = root("since");
+        std::fs::create_dir_all(&root).unwrap();
+        let saved = root.with_extension("distill");
+        std::fs::write(&saved, "before").unwrap();
+        let mut draft = draft(mesh(1), "a");
+        draft.path = Some(saved.clone());
+        Store::new(root.clone()).keep(&draft).unwrap();
+        let lost = || Store::new(root.clone()).lost().remove(0);
+        assert!(!lost().saved_since);
+        assert_eq!(lost().draft.path.as_ref(), Some(&saved));
+
+        let later = SystemTime::now() + Duration::from_secs(60);
+        let file = File::options().write(true).open(&saved).unwrap();
+        file.set_modified(later).unwrap();
+        assert!(lost().saved_since);
+        assert_eq!(lost().draft.path, None);
+        std::fs::remove_file(saved).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_path_that_is_not_text_does_not_stop_a_copy() {
+        use std::os::unix::ffi::OsStringExt;
+        let root = root("not-text");
+        let mut draft = draft(mesh(1), "a");
+        draft.path = Some(std::ffi::OsString::from_vec(b"mod\xe8le.distill".into()).into());
+        Store::new(root.clone()).keep(&draft).unwrap();
+        let lost = Store::new(root.clone()).lost();
+        assert_eq!(lost[0].draft.path, None);
+        assert_eq!(lost[0].draft.file, draft.file);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One that cannot be removed is still the app's, so it is not offered as lost, and goes
+    /// when it can be.
+    #[test]
+    fn a_copy_that_cannot_be_removed_is_tried_again() {
+        let root = root("stuck");
+        let mut store = Store::new(root.clone());
+        store.keep(&draft(mesh(1), "a")).unwrap();
+        // A folder in its file's place cannot be removed as a file.
+        let file = store.copy.as_ref().unwrap().folder.join(DRAFT);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        store.forget().unwrap_err();
+        store.forget().unwrap_err();
+        std::fs::remove_dir(&file).unwrap();
+        store.forget().unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

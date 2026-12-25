@@ -52,8 +52,9 @@ by a crash, and is offered back.
 
 The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
 unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
-nothing of it. A copy is an object file unpacked into a folder, so a change writes the steps
-and not the mesh. A browser keeps none yet.
+nothing of it. A copy is a folder with the mesh in a file of its own, so a change writes the
+rest and not the mesh. If the object's own file is newer than the copy, the offer says so,
+and what is restored is saved as another. A browser keeps none yet.
 
 ## Commands and history
 

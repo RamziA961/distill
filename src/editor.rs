@@ -156,7 +156,6 @@ impl Editor {
     }
 
     /// The script being typed in and its text, if any of it is still settling.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub fn typing(&self) -> Option<(AssetId<ScriptSource>, &str)> {
         let open = self.open.as_ref()?;
         open.edited_at?;
