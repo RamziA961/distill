@@ -9,7 +9,7 @@ use distill_gpu::ScriptError;
 use super::{Actions, Model, Placement};
 use crate::{
     command::Command,
-    editor::{Editor, OpenScript, highlight, step_name},
+    editor::{Editor, OpenScript, highlight, icon::Icon, step_name},
     operation,
 };
 
@@ -78,14 +78,14 @@ fn header(
                 .push(Command::RenameStep { step: index, name });
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (placement, label, hint) in [
-                (Placement::Floating, "⧉", "Float as a window"),
-                (Placement::Right, "▶", "Dock on the right"),
-                (Placement::Left, "◀", "Dock on the left"),
+            for (placement, icon, hint) in [
+                (Placement::Floating, Icon::Float, "Float as a window"),
+                (Placement::Right, Icon::DockRight, "Dock on the right"),
+                (Placement::Left, Icon::DockLeft, "Dock on the left"),
             ] {
                 let current = editor.placement == placement;
                 if ui
-                    .selectable_label(current, label)
+                    .selectable_label(current, icon.glyph())
                     .on_hover_text(hint)
                     .clicked()
                     && !current

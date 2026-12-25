@@ -43,7 +43,7 @@ The window's title marks unsaved changes with `*`, and the app asks before losin
 
 A pipeline is a list of steps run in order, each reading what the one before left. In the
 Pipeline window you add, rename, reorder, switch off and remove steps, and preview the model
-as any step leaves it (👁). Every change shows as soon as the steps have run again.
+as any step leaves it (the eye). Every change shows as soon as the steps have run again.
 
 Undo and Redo, below the steps, take back and put back changes to the steps, their scripts
 and their values. History lists every change since the object was opened, marking those an
@@ -83,27 +83,27 @@ it.
 The toolbar at the top of the 3D view holds the tools for inspecting the result:
 
 - **View mode**, one of:
-  - Shaded (☀): the surface.
-  - Thin walls (⚠): marks walls thinner than the thickness set beside it, such as a
-    printer's thinnest wall, red where thinnest.
-  - Step count (🔥): colours each ray by how many times it sampled the field, to see where
+  - Shaded: the surface.
+  - Thin walls: marks walls thinner than the thickness set beside it, such as a printer's
+    thinnest wall, red where thinnest.
+  - Step count: colours each ray by how many times it sampled the field, to see where
     drawing is costly.
-  - Sign (👁): an x-ray shading each ray by how much of it is inside the solid, so cavities,
+  - Sign: an x-ray shading each ray by how much of it is inside the solid, so cavities,
     walls and stray specks show without a section. Red marks where the inside reaches the
     grid's edge, a sign error from a mesh with holes.
-- **Section** (✂): cuts the model with a plane to show inside it, such as a hollow's wall.
-  The buttons set it square to X, Y or Z, flip which side is cut away and move it. In the 3D
+- **Section**: cuts the model with a plane to show inside it, such as a hollow's wall. The
+  buttons set it square to X, Y or Z, flip which side is cut away and move it. In the 3D
   view, drag its arrow to move it and its rings to tilt it. A rectangle on the plane marks
   the solid it cuts, and the key gives its size.
-- **Ruler** (📏): click two points on the surface for the distance between them and its X, Y
-  and Z parts. Hovering shows the coordinates of the point under the cursor; drag an end to
-  move it. Hold Shift to keep the line along X, Y or Z.
-- **Thickness** (|↔|): hover the surface to see the wall there and the gaps either side of
-  it, along the surface's normal; click to keep it, read again as the model changes. On a
+- **Ruler**: click two points on the surface for the distance between them and its X, Y and
+  Z parts. Hovering shows the coordinates of the point under the cursor; drag an end to move
+  it. Hold Shift to keep the line along X, Y or Z.
+- **Thickness**: hover the surface to see the wall there and the gaps either side of it,
+  along the surface's normal; click to keep it, read again as the model changes. On a
   section's cut face it measures across the wall the cut shows.
-- **Camera** (🎥): front, side and top views, and framing the model.
-- **Light from the camera** (🔦): has the lights follow the camera, so whatever you look at
-  is well lit. Otherwise they stay where they are, brightest on the model's front.
+- **Camera**: front, side and top views, and framing the model.
+- **Light from the camera**: has the lights follow the camera, so whatever you look at is
+  well lit. Otherwise they stay where they are, brightest on the model's front.
 
 The key below the 3D view shows the model's size and volume, the size of the solid the
 section cuts, and the colours of the view mode and section when they are on.

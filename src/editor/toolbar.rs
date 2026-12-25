@@ -3,32 +3,28 @@
 //! the list of controls.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use bevy_egui::{EguiContexts, egui};
+use bevy_egui::egui;
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
-use super::measure::{Measure, ModelTotals, Tool};
+use super::{
+    icon::Icon,
+    measure::{Measure, ModelTotals, Tool},
+};
 use crate::{keymap::Action, lighting::CameraLight};
 
 /// Space between the toolbar or the key and the edge of the 3D view, in logical pixels.
 pub(super) const MARGIN: f32 = 8.0;
 
-/// Size of the view modes' icons, in logical pixels.
-const ICON_SIZE: f32 = 18.0;
-
-/// A font family of egui's own emoji-icon-font alone. egui draws emoji from Noto Emoji
-/// first, whose movie camera stands on a tripod; this font's is the camera with two reels
-/// on top that the camera menu shows.
-const ICON_FAMILY: &str = "icons";
-
-/// The camera menu's icon: a movie camera.
-const CAMERA_ICON: &str = "🎥";
-
 /// The view modes: each one's icon in the dropdown, and its name, shown as a tooltip.
-const VIEWS: [(PreviewView, &str, &str); 4] = [
-    (PreviewView::Shaded, "☀", "Shaded"),
-    (PreviewView::StepCount, "🔥", "Step count"),
-    (PreviewView::ThinWalls, "⚠", "Thin walls"),
-    (PreviewView::Sign, "👁", "Sign: an x-ray of the inside"),
+const VIEWS: [(PreviewView, Icon, &str); 4] = [
+    (PreviewView::Shaded, Icon::Shaded, "Shaded"),
+    (PreviewView::StepCount, Icon::StepCount, "Step count"),
+    (PreviewView::ThinWalls, Icon::ThinWalls, "Thin walls"),
+    (
+        PreviewView::Sign,
+        Icon::Sign,
+        "Sign: an x-ray of the inside",
+    ),
 ];
 
 /// The axes the section can be square to, with their labels.
@@ -39,11 +35,10 @@ const AXES: [(SectionAxis, &str); 3] = [
 ];
 
 fn icon(view: PreviewView) -> egui::RichText {
-    let icon = VIEWS
-        .iter()
+    let (_, icon, _) = (VIEWS.iter())
         .find(|(mode, ..)| *mode == view)
-        .map_or("", |(_, icon, _)| icon);
-    egui::RichText::new(icon).size(ICON_SIZE)
+        .expect("every view is listed");
+    icon.large()
 }
 
 /// What the 3D view shows: what the toolbar changes, and the key explains.
@@ -103,7 +98,7 @@ pub(super) fn draw_toolbar(
                     camera_menu(ui, requests);
                     camera_light_toggle(ui, &mut camera_light.0, chosen);
                     if ui
-                        .button(egui::RichText::new("?").size(ICON_SIZE))
+                        .button(Icon::Help.large())
                         .on_hover_text(Action::Help.hint())
                         .clicked()
                     {
@@ -125,8 +120,7 @@ pub(super) fn draw_toolbar(
 /// Has the lights follow the camera or not, in the views that are lit.
 fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, view: PreviewView) {
     let lit = matches!(view, PreviewView::Shaded | PreviewView::ThinWalls);
-    let torch = egui::RichText::new("🔦").size(ICON_SIZE);
-    ui.add_enabled_ui(lit, |ui| ui.toggle_value(on, torch))
+    ui.add_enabled_ui(lit, |ui| ui.toggle_value(on, Icon::CameraLight.large()))
         .inner
         .on_hover_text("Light from the camera")
         .on_disabled_hover_text("Light from the camera: this view is not lit");
@@ -148,11 +142,8 @@ fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
 /// Turns the section on and off and, while it is on, picks its axis, which side is cut
 /// away, and where it crosses the grid.
 fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
-    ui.toggle_value(
-        &mut section.enabled,
-        egui::RichText::new("✂").size(ICON_SIZE),
-    )
-    .on_hover_text("Section");
+    ui.toggle_value(&mut section.enabled, Icon::Section.large())
+        .on_hover_text("Section");
     if !section.enabled {
         return;
     }
@@ -165,7 +156,7 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
             section.direction = axis.unit();
         }
     }
-    ui.toggle_value(&mut section.flipped, "↔")
+    ui.toggle_value(&mut section.flipped, Icon::Flip.large())
         .on_hover_text("Cut away the other side");
     ui.add(egui::Slider::new(&mut section.position, 0.0..=1.0).show_value(false))
         .on_hover_text("Where the section crosses the grid");
@@ -175,14 +166,13 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
 fn measure_tools(ui: &mut egui::Ui, tool: &mut Option<Tool>) {
     let current = *tool;
     let ruler = ui
-        .selectable_label(
-            current == Some(Tool::Ruler),
-            egui::RichText::new("📏").size(ICON_SIZE),
-        )
+        .selectable_label(current == Some(Tool::Ruler), Icon::Ruler.large())
         .on_hover_text("Ruler: click two points on the model");
-    let gauge = gauge_button(ui, current == Some(Tool::Gauge)).on_hover_text(
-        "Thickness: the wall under the cursor and the gaps either side; click to keep it",
-    );
+    let gauge = ui
+        .selectable_label(current == Some(Tool::Gauge), Icon::Thickness.large())
+        .on_hover_text(
+            "Thickness: the wall under the cursor and the gaps either side; click to keep it",
+        );
     for (which, response) in [(Tool::Ruler, ruler), (Tool::Gauge, gauge)] {
         if response.clicked() {
             *tool = (current != Some(which)).then_some(which);
@@ -190,76 +180,9 @@ fn measure_tools(ui: &mut egui::Ui, tool: &mut Option<Tool>) {
     }
 }
 
-/// A button showing a thickness gauge, two walls with an arrow between them, which no
-/// bundled font has. It is the size of the toolbar's other icons: an icon drawn
-/// transparent sizes it.
-fn gauge_button(ui: &mut egui::Ui, selected: bool) -> egui::Response {
-    let response = ui.selectable_label(
-        selected,
-        egui::RichText::new("📏")
-            .size(ICON_SIZE)
-            .color(egui::Color32::TRANSPARENT),
-    );
-    let color = ui
-        .style()
-        .interact_selectable(&response, selected)
-        .fg_stroke
-        .color;
-    let stroke = egui::Stroke::new(1.5, color);
-    let icon = egui::Rect::from_center_size(
-        response.rect.center(),
-        egui::vec2(ICON_SIZE * 0.85, ICON_SIZE * 0.7),
-    );
-    let painter = ui.painter();
-    // The walls.
-    for x in [icon.left(), icon.right()] {
-        painter.line_segment(
-            [egui::pos2(x, icon.top()), egui::pos2(x, icon.bottom())],
-            stroke,
-        );
-    }
-    // The arrow between them, its heads touching the walls.
-    let (left, right) = (icon.left() + 2.5, icon.right() - 2.5);
-    let y = icon.center().y;
-    let head = ICON_SIZE * 0.18;
-    painter.line_segment([egui::pos2(left, y), egui::pos2(right, y)], stroke);
-    for (tip, back) in [(left, left + head), (right, right - head)] {
-        for side in [-head, head] {
-            painter.line_segment([egui::pos2(tip, y), egui::pos2(back, y + side)], stroke);
-        }
-    }
-    response
-}
-
-/// Adds [`ICON_FAMILY`] to the editor's fonts. They take effect from egui's next frame.
-pub(super) fn add_icon_font(mut contexts: EguiContexts, mut added: Local<bool>) -> Result {
-    if *added {
-        return Ok(());
-    }
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.families.insert(
-        egui::FontFamily::Name(ICON_FAMILY.into()),
-        vec!["emoji-icon-font".into()],
-    );
-    contexts.ctx_mut()?.set_fonts(fonts);
-    *added = true;
-    Ok(())
-}
-
-/// The camera menu's icon, in [`ICON_FAMILY`] once egui has it.
-fn camera_icon(ui: &egui::Ui) -> egui::RichText {
-    let family = egui::FontFamily::Name(ICON_FAMILY.into());
-    let icon = egui::RichText::new(CAMERA_ICON).size(ICON_SIZE);
-    if ui.fonts(|fonts| fonts.families().contains(&family)) {
-        icon.family(family)
-    } else {
-        icon
-    }
-}
-
 /// A menu of the camera's views, each with its key.
 fn camera_menu(ui: &mut egui::Ui, requests: &mut MessageWriter<Action>) {
-    ui.menu_button(camera_icon(ui), |ui| {
+    ui.menu_button(Icon::Camera.large(), |ui| {
         for action in [
             Action::FrameAll,
             Action::ViewFront,

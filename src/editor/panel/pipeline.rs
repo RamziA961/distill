@@ -9,7 +9,7 @@ use strum::IntoEnumIterator;
 use super::{Actions, Model};
 use crate::{
     command::Command,
-    editor::{Editor, step_name},
+    editor::{Editor, icon::Icon, step_name},
     keymap::Action,
     operation,
     output::PickedSliceKind,
@@ -206,16 +206,22 @@ fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize, previewed: bool) -
         }
     };
     let remove = Command::RemoveStep { step };
-    button(ui, true, "🗑", "Remove this step", remove);
+    button(ui, true, Icon::Remove.glyph(), "Remove this step", remove);
     let down = Command::MoveStep { step, to: step + 1 };
-    button(ui, step + 1 < count, "⬇", "Move down", down);
+    button(
+        ui,
+        step + 1 < count,
+        Icon::MoveDown.glyph(),
+        "Move down",
+        down,
+    );
     let up = Command::MoveStep {
         step,
         to: step.saturating_sub(1),
     };
-    button(ui, step > 0, "⬆", "Move up", up);
+    button(ui, step > 0, Icon::MoveUp.glyph(), "Move up", up);
     let preview = ui
-        .selectable_label(previewed, "👁")
+        .selectable_label(previewed, Icon::Preview.glyph())
         .on_hover_text(if previewed {
             "Show the result again"
         } else {
@@ -241,9 +247,8 @@ fn step_text(
     let failed = status.is_some_and(|status| status.step_error(index).is_some());
     match (step.enabled, failed) {
         (false, _) => egui::RichText::new(label).weak(),
-        (true, true) => {
-            egui::RichText::new(format!("{label} ⚠")).color(ui.visuals().error_fg_color)
-        }
+        (true, true) => egui::RichText::new(format!("{label} {}", Icon::Failed.glyph()))
+            .color(ui.visuals().error_fg_color),
         (true, false) => egui::RichText::new(label),
     }
 }

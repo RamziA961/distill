@@ -44,6 +44,8 @@ distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
 distill_protocol = { path = "crates/distill_protocol" }
+# The editor's icons, for the egui bevy_egui uses.
+egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 # Native file dialogs for opening and saving objects: the desktop portal on Linux.
 rfd = "0.18.0"
