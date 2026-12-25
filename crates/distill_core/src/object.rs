@@ -22,8 +22,8 @@ pub const OBJECT_EXTENSION: &str = "distill";
 const FORMAT: u32 = 1;
 
 /// The files in an object file.
-const TEXT: &str = "object.ron";
-const MESH: &str = "mesh.glb";
+pub const TEXT: &str = "object.ron";
+pub const MESH: &str = "mesh.glb";
 
 /// The most a file in an object file may unpack to, in bytes, as a small zip can unpack to far
 /// more than memory holds.
@@ -260,8 +260,29 @@ pub enum ObjectFileError {
 impl ObjectFile {
     pub fn read(bytes: &[u8]) -> Result<Self, ObjectFileError> {
         let mut zip = ZipArchive::new(Cursor::new(bytes))?;
-        let text =
-            String::from_utf8(unpack(&mut zip, TEXT)?).map_err(|_| ObjectFileError::NotText)?;
+        let text = unpack(&mut zip, TEXT)?;
+        Self::from_parts(text, |name| unpack(&mut zip, name))
+    }
+
+    pub fn write(&self) -> Result<Vec<u8>, ObjectFileError> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(TEXT, options)?;
+        zip.write_all(self.text().as_bytes())?;
+        if let SourceFile::Mesh(mesh) = &self.source {
+            zip.start_file(MESH, options)?;
+            mesh.write_glb(&mut zip)?;
+        }
+        Ok(zip.finish()?.into_inner())
+    }
+
+    /// The object whose files are apart, not in a zip: `text` is what [`TEXT`] holds, and
+    /// `file` gives what the other it names does, if it has a mesh.
+    pub fn from_parts(
+        text: Vec<u8>,
+        file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
+    ) -> Result<Self, ObjectFileError> {
+        let text = String::from_utf8(text).map_err(|_| ObjectFileError::NotText)?;
         // The format is checked first, so a newer file is refused for its version rather
         // than for a field this version does not know.
         #[derive(Deserialize)]
@@ -276,7 +297,7 @@ impl ObjectFile {
         let source = match source {
             SourceText::Mesh(name) => {
                 let alone = |_: &str| Err(io::Error::other("a mesh in an object is one file"));
-                let mesh = TriangleMesh::read_gltf(&unpack(&mut zip, &name)?, alone)?;
+                let mesh = TriangleMesh::read_gltf(&file(&name)?, alone)?;
                 SourceFile::Mesh(Arc::new(mesh))
             }
             SourceText::Blank { size } => SourceFile::Blank(WorkBox::new(size)?),
@@ -284,31 +305,21 @@ impl ObjectFile {
         Ok(Self { steps, source })
     }
 
-    pub fn write(&self) -> Result<Vec<u8>, ObjectFileError> {
-        let source = match &self.source {
-            SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
-            SourceFile::Blank(work_box) => SourceText::Blank {
-                size: work_box.side(),
-            },
-        };
+    /// What [`TEXT`] holds: all of the object but its mesh, which is [`MESH`].
+    pub fn text(&self) -> String {
         let text = ObjectText {
             format: FORMAT,
-            source,
+            source: match &self.source {
+                SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
+                SourceFile::Blank(work_box) => SourceText::Blank {
+                    size: work_box.side(),
+                },
+            },
             steps: self.steps.clone(),
         };
         let config = ron::ser::PrettyConfig::new().escape_strings(false);
         // Only plain data, which RON always writes.
-        let text = ron::ser::to_string_pretty(&text, config).expect("objects serialize");
-
-        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        zip.start_file(TEXT, options)?;
-        zip.write_all(text.as_bytes())?;
-        if let SourceFile::Mesh(mesh) = &self.source {
-            zip.start_file(MESH, options)?;
-            mesh.write_glb(&mut zip)?;
-        }
-        Ok(zip.finish()?.into_inner())
+        ron::ser::to_string_pretty(&text, config).expect("objects serialize")
     }
 }
 
@@ -325,6 +336,16 @@ fn unpack(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, Ob
 }
 
 impl SourceFile {
+    /// Whether it is `other`, without comparing two meshes' triangles: two read apart are not
+    /// the same.
+    pub fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Mesh(mesh), Self::Mesh(other)) => Arc::ptr_eq(mesh, other),
+            (Self::Blank(work_box), Self::Blank(other)) => work_box == other,
+            _ => false,
+        }
+    }
+
     /// Its work box's size, if it has no mesh.
     pub fn box_size(&self) -> Option<f32> {
         match self {
@@ -353,13 +374,6 @@ mod tests {
 
     fn triangle() -> SourceFile {
         SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(TRIANGLE).unwrap()))
-    }
-
-    /// The text of `object` as it is saved.
-    fn text(object: &ObjectFile) -> String {
-        let written = object.write().unwrap();
-        let mut zip = ZipArchive::new(Cursor::new(&written[..])).unwrap();
-        String::from_utf8(unpack(&mut zip, TEXT).unwrap()).unwrap()
     }
 
     /// An object file with `text`, and no mesh.
@@ -404,7 +418,7 @@ mod tests {
 
     #[test]
     fn scripts_are_written_line_by_line() {
-        let text = text(&object(vec![step(None, "line one\nline two\n")]));
+        let text = (object(vec![step(None, "line one\nline two\n")])).text();
         assert!(text.contains("\nline two\n"), "{text}");
     }
 
@@ -429,7 +443,7 @@ mod tests {
 
     #[test]
     fn defaults_are_left_out() {
-        let text = text(&object(vec![step(None, "s")]));
+        let text = (object(vec![step(None, "s")])).text();
         assert!(!text.contains("name"), "{text}");
         assert!(!text.contains("values"), "{text}");
         let file = of_text("(format: 1, source: Blank(size: 2.0), steps: [(script: \"s\")])");

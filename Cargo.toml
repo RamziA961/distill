@@ -57,6 +57,10 @@ wgsl-parse = { workspace = true }
 # Slices in one file.
 zip = { workspace = true }
 
+# The user's data folder, for copies of unsaved changes.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+dirs = "7.0"
+
 # In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }

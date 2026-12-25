@@ -16,6 +16,7 @@ flowchart LR
 ```
 
 - [The open object](#the-open-object)
+- [Recovery](#recovery)
 - [Commands and history](#commands-and-history)
 - [The editor](#the-editor)
 - [Exports and measuring](#exports-and-measuring)
@@ -41,6 +42,18 @@ it. In it are:
 
 A mesh is much smaller there than as text, and is an entry of its own, apart from the steps
 that change far more often.
+
+## Recovery
+
+While the open object has unsaved changes, a copy of it is kept in the user's data folder,
+written about every two seconds if anything changed. It goes once they are saved or
+discarded. One still there when the app starts, with no app running that holds it, was left
+by a crash, and is offered back.
+
+The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
+unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
+nothing of it. A copy is an object file unpacked into a folder, so a change writes the steps
+and not the mesh. A browser keeps none yet.
 
 ## Commands and history
 
@@ -121,6 +134,7 @@ clients, and the sub-agents of others, cannot read resources.
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
+| Recovery | `src/recovery.rs`, with its folders in `src/recovery/disk.rs`; `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |

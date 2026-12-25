@@ -28,6 +28,8 @@ mod object;
 mod operation;
 mod output;
 mod pace;
+#[cfg(not(target_family = "wasm"))]
+mod recovery;
 #[cfg(feature = "remote")]
 mod remote;
 mod scene;
@@ -68,6 +70,17 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     #[cfg(feature = "distill-dev")]
     app.add_plugins(wireframes);
     app.add_plugins(editing(first));
+    #[cfg(not(target_family = "wasm"))]
+    match recovery::users_folder() {
+        Some(folder) => {
+            _ = app.add_plugins(recovery::RecoveryPlugin {
+                folder,
+                every: recovery::EVERY,
+                offers: job.is_none(),
+            })
+        }
+        None => warn!("There is no folder to keep copies of unsaved changes in."),
+    }
     if let Some(job) = job {
         app.add_plugins(job::JobPlugin { job, exits: false });
     }
