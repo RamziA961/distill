@@ -63,6 +63,12 @@ impl OrbitCamera {
         self.pitch = (self.pitch + pitch).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
+    /// It with its tilt within [`PITCH_LIMIT`].
+    pub(super) fn tilted(mut self) -> Self {
+        self.orbit(0.0, 0.0);
+        self
+    }
+
     /// Moves the camera and its target together by `offset`.
     pub fn pan(&mut self, offset: Vec3) {
         self.target += offset;

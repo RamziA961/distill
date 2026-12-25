@@ -50,10 +50,11 @@ Undo and Redo, in the top bar, take back and put back changes to the steps, thei
 and their values. The clock beside them lists every change since the object was opened,
 marking those an agent made; click one to go back, or forward, to just after it.
 
-**+ Add step** adds a script, or a step built into the app. There is one so far: **True
-distances** measures the distances around the model again from its surface. Add it before a
-hollow or an offset, after a step that distorts the model, such as a twist, a bend, ripples
-or a smooth join: without it the wall comes out uneven.
+**+ Script** adds a step with a script of its own. **+ Built in** lists the steps built into
+the app, which do what a script cannot; the icon before a step says which kind it is. There
+is one built in so far: **True distances** measures the distances around the model again
+from its surface. Add it before a hollow or an offset, after a step that distorts the model,
+such as a twist, a bend, ripples or a smooth join: without it the wall comes out uneven.
 
 ## Scripts
 
@@ -114,7 +115,6 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
 - **Thickness**: hover the surface to see the wall there and the gaps either side of it,
   along the surface's normal; click to keep it, read again as the model changes. On a
   section's cut face it measures across the wall the cut shows.
-- **Camera**: front, side and top views, and framing the model.
 - **Light from the camera**: has the lights follow the camera, so whatever you look at is
   well lit. Otherwise they stay where they are, brightest on the model's front.
 - **Floor**: shows or hides the grid under the model's lowest point. Its lines are in model
@@ -122,8 +122,14 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
   The red line is where Z is 0 and the blue one where X is 0. From below, the floor is not
   drawn, so you can see what the model stands on.
 
-The corner of the 3D view shows the model's size and volume, the size of the solid the
-section cuts, and the colours of the view mode. Hover any of them for what it means.
+The cube in the top right corner shows which way you are looking. Click a side, an edge or a
+corner to look from there, drag it to turn the model, or click an arrow to turn it an eighth
+of the way round. The lines along it are the model's X, Y and Z. The camera button under it
+has the front, side and top views, and frames the model.
+
+The bottom left corner of the 3D view shows the model's size and volume, the size of the
+solid the section cuts, and the colours of the view mode. Hover any of them for what it
+means.
 
 Warnings show there too, over the size, when the model is cut off at a side, has less detail
 than set to fit in memory, or may have holes or missing parts. Hover one for what to do.
