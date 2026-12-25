@@ -2,7 +2,7 @@
 //! its target, right- or middle-drag (or Shift and left-drag) pans, and the wheel zooms
 //! towards the point under the cursor. It takes the mouse only over the 3D view, where no
 //! editor window is. The keymap's view actions frame everything shown and turn the camera
-//! to the front, side and top.
+//! to the front, side and top, and the editor's view cube to any side.
 
 use bevy::prelude::*;
 
@@ -11,6 +11,7 @@ use pointer::ViewPointerTaken;
 mod controls;
 pub(crate) mod orbit;
 pub(crate) mod pointer;
+pub(crate) mod turn;
 pub(crate) mod views;
 
 /// The camera the 3D view is drawn through, which the mouse orbits.
@@ -26,11 +27,13 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ViewPointerTaken>().add_systems(
-            Update,
-            (views::turn_or_frame, controls::orbit_with_mouse)
-                .chain()
-                .in_set(CameraControls),
-        );
+        app.init_resource::<ViewPointerTaken>()
+            .add_message::<turn::Turn>()
+            .add_systems(
+                Update,
+                (views::turn_or_frame, turn::turn, controls::orbit_with_mouse)
+                    .chain()
+                    .in_set(CameraControls),
+            );
     }
 }

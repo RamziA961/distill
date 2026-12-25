@@ -41,8 +41,10 @@ pub(super) enum Icon {
     History,
     /// The pipeline's panel.
     Pipeline,
-    /// The script editor.
+    /// The script editor, and a step that runs a script.
     Script,
+    /// A step built into the app.
+    BuiltIn,
     /// Move to a window of its own.
     PopOut,
     /// Move back into the app's window.
@@ -76,6 +78,7 @@ impl Icon {
             Self::History => regular::CLOCK_COUNTER_CLOCKWISE,
             Self::Pipeline => regular::SIDEBAR_SIMPLE,
             Self::Script => regular::CODE,
+            Self::BuiltIn => regular::PACKAGE,
             Self::PopOut => regular::ARROW_SQUARE_OUT,
             Self::PutBack => regular::ARROW_SQUARE_IN,
         }

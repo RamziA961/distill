@@ -13,7 +13,7 @@ use crate::{
     operation,
 };
 
-/// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and a button
+/// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and buttons
 /// to add a step.
 pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: &mut Actions) {
     let Some((target, status, ..)) = model.targets.iter().next() else {
@@ -61,8 +61,7 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
             });
         });
     }
-    let added = ui.menu_button("+ Add step", |ui| new_steps(ui, model.is_empty()));
-    actions.commands.extend(added.inner.flatten());
+    actions.commands.extend(add_step(ui, model.is_empty()));
     pipeline_error(ui, status);
 }
 
@@ -114,31 +113,59 @@ fn built_in(ui: &mut egui::Ui, operation: distill_bevy::Operation) {
     }
 }
 
-/// The steps there are to add, a script and then each built in, and the command adding the
-/// one clicked. `empty` is whether the model has nothing in it yet.
-fn new_steps(ui: &mut egui::Ui, empty: bool) -> Option<Command> {
-    let mut command = None;
-    let mut choice = |ui: &mut egui::Ui, title, hint, built_in| {
-        if ui.button(title).on_hover_text(hint).clicked() {
-            command = Some(Command::AddStep {
-                name: None,
-                script: None,
-                built_in,
-            });
+/// Buttons to add a step: one with a script of its own, and one of those built in. Gives the
+/// command adding the one clicked. `empty` is whether the model has nothing in it yet.
+fn add_step(ui: &mut egui::Ui, empty: bool) -> Option<Command> {
+    let hint = match empty {
+        true => "Add a step with a script of its own, starting with a shape",
+        false => "Add a step with a script of its own, starting blank",
+    };
+    ui.horizontal(|ui| {
+        let script = ui.button(format!("{} + Script", Icon::Script.glyph()));
+        let built_in = format!("{} + Built in", Icon::BuiltIn.glyph());
+        let chosen = ui.menu_button(built_in, built_in_steps).inner.flatten();
+        (script.on_hover_text(hint).clicked())
+            .then_some(None)
+            .or(chosen.map(Some))
+    })
+    .inner
+    .map(|built_in| Command::AddStep {
+        name: None,
+        script: None,
+        built_in,
+    })
+}
+
+/// How wide the list of built-in steps is, in logical pixels.
+const BUILT_IN_WIDTH: f32 = 280.0;
+
+/// The steps built in, each with what it does, and the one clicked.
+fn built_in_steps(ui: &mut egui::Ui) -> Option<Operation> {
+    ui.set_width(BUILT_IN_WIDTH);
+    let mut chosen = None;
+    for operation in Operation::iter() {
+        let about = operation::about(operation::from_client(operation));
+        let mut text = egui::text::LayoutJob::default();
+        let title = egui::TextStyle::Button.resolve(ui.style());
+        let does = egui::TextStyle::Small.resolve(ui.style());
+        let visuals = ui.visuals();
+        for (line, font, color) in [
+            (
+                format!("{}\n", about.title),
+                title,
+                visuals.strong_text_color(),
+            ),
+            (about.does.to_string(), does, visuals.text_color()),
+        ] {
+            text.append(&line, 0.0, egui::TextFormat::simple(font, color));
         }
-    };
-    let script = match empty {
-        true => "A step with a new script, to start from",
-        false => "A step with a new, blank script",
-    };
-    choice(ui, "Script", script, None);
-    ui.separator();
-    ui.weak("Built in");
-    for built_in in Operation::iter() {
-        let about = operation::about(operation::from_client(built_in));
-        choice(ui, about.title, about.does, Some(built_in));
+        let row = egui::Button::new(text).wrap();
+        let row = ui.add_sized([ui.available_width(), 0.0], row);
+        if row.on_hover_text(about.when).clicked() {
+            chosen = Some(operation);
+        }
     }
-    command
+    chosen
 }
 
 /// Shows the model as step `step` leaves it, or the result again if it is `previewed`.
@@ -184,7 +211,7 @@ fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize) -> Option<Command>
     command
 }
 
-/// "2. ripple", marked when the step is off or failing.
+/// "2. ripple", after an icon of its kind, marked when the step is off or failing.
 fn step_text(
     ui: &egui::Ui,
     index: usize,
@@ -192,7 +219,11 @@ fn step_text(
     status: Option<&PipelineStatus>,
     asset_server: &AssetServer,
 ) -> egui::RichText {
-    let label = step_title(index, step, asset_server);
+    let kind = match step.kind {
+        StepKind::Script(_) => Icon::Script,
+        StepKind::BuiltIn(_) => Icon::BuiltIn,
+    };
+    let label = format!("{} {}", kind.glyph(), step_title(index, step, asset_server));
     let failed = status.is_some_and(|status| status.step_error(index).is_some());
     match (step.enabled, failed) {
         (false, _) => egui::RichText::new(label).weak(),
@@ -212,8 +243,8 @@ fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
 mod tests {
     use super::*;
 
-    /// What clicking at `pos` in the list of steps to add gives.
-    fn click(ctx: &egui::Context, pos: egui::Pos2) -> Option<Command> {
+    /// What clicking at `pos` in the list of built-in steps gives.
+    fn click(ctx: &egui::Context, pos: egui::Pos2) -> Option<Operation> {
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -225,36 +256,28 @@ mod tests {
             vec![button(true)],
             vec![button(false)],
         ];
-        let mut command = None;
+        let mut chosen = None;
         for events in frames {
             let input = egui::RawInput {
                 events,
                 ..default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                command = command.take().or(new_steps(ui, false));
+                chosen = chosen.or(built_in_steps(ui));
             });
             // Nothing draws the frame, so its font textures are never uploaded.
             output.textures_delta.clear();
         }
-        command
+        chosen
     }
 
     #[test]
-    fn a_script_and_every_built_in_step_can_be_added() {
+    fn every_built_in_step_can_be_added() {
         let ctx = egui::Context::default();
         let mut added: Vec<_> = (0..40)
             .filter_map(|row| click(&ctx, egui::pos2(20.0, 4.0 * row as f32)))
-            .map(|command| match command {
-                Command::AddStep { built_in, .. } => built_in,
-                command => panic!("{command:?} adds no step"),
-            })
             .collect();
         added.dedup();
-        let built_in = Operation::iter().map(Some);
-        assert_eq!(
-            added,
-            std::iter::once(None).chain(built_in).collect::<Vec<_>>()
-        );
+        assert_eq!(added, Operation::iter().collect::<Vec<_>>());
     }
 }

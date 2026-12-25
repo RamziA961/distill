@@ -24,6 +24,7 @@ mod measure;
 mod notes;
 mod section_gizmo;
 mod toolbar;
+mod view_cube;
 mod warnings;
 
 pub use measure::ModelTotals;

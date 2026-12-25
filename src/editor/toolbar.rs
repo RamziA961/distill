@@ -1,5 +1,5 @@
 //! The toolbar centred at the top of the 3D view: how the raymarched
-//! preview is shown, the section through it, the measuring tools, the camera's views, and
+//! preview is shown, the section through it, the measuring tools, the light, the floor, and
 //! the list of controls.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -60,21 +60,21 @@ pub(super) struct Shown<'w> {
 }
 
 /// Draws the toolbar centred over `view`, the part of the window the 3D view covers, and
-/// changes `shown` as its controls are used. The camera's views and the list of controls
-/// are sent as actions.
+/// changes `shown` as its controls are used. The list of controls is sent as an action.
+/// Gives where it is.
 pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
     shown: &mut Shown,
     requests: &mut MessageWriter<Action>,
-) {
+) -> egui::Rect {
     let mut chosen = *shown.preview;
     let mut threshold = shown.thin.threshold;
     let mut cut = *shown.section;
     let mut tool = *shown.measure;
     let mut camera_light = *shown.camera_light;
     let mut floor = *shown.floor;
-    egui::Area::new(egui::Id::new("toolbar"))
+    let toolbar = egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
         .show(ctx, |ui| {
@@ -104,7 +104,6 @@ pub(super) fn draw_toolbar(
                     ui.separator();
                     measure_tools(ui, &mut tool.0);
                     ui.separator();
-                    camera_menu(ui, requests);
                     camera_light_toggle(ui, &mut camera_light.0, chosen);
                     floor_toggle(ui, &mut floor.0, shown.floor_spacing.0);
                     if ui
@@ -130,6 +129,7 @@ pub(super) fn draw_toolbar(
     if threshold != shown.thin.threshold {
         shown.thin.threshold = threshold;
     }
+    toolbar.response.rect
 }
 
 /// Has the lights follow the camera or not, in the views that are lit.
@@ -205,26 +205,6 @@ fn measure_tools(ui: &mut egui::Ui, tool: &mut Option<Tool>) {
             *tool = (current != Some(which)).then_some(which);
         }
     }
-}
-
-/// A menu of the camera's views, each with its key.
-fn camera_menu(ui: &mut egui::Ui, requests: &mut MessageWriter<Action>) {
-    ui.menu_button(Icon::Camera.large(), |ui| {
-        for action in [
-            Action::FrameAll,
-            Action::ViewFront,
-            Action::ViewSide,
-            Action::ViewTop,
-        ] {
-            let button =
-                egui::Button::new(action.name()).shortcut_text(action.keys().unwrap_or_default());
-            if ui.add(button).clicked() {
-                requests.write(action);
-            }
-        }
-    })
-    .response
-    .on_hover_text("Camera");
 }
 
 #[cfg(test)]

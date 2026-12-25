@@ -17,10 +17,11 @@ use super::{
     Editor, ScriptPlace,
     legends::{draw_empty, draw_legends, draw_spinner},
     toolbar::{Shown, draw_toolbar},
+    view_cube::draw_view_cube,
     warnings::Warning,
 };
 use crate::{
-    camera::MainCamera,
+    camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     command::{Command, RunCommand},
     keymap::Action,
     object::{History, OpenObject},
@@ -146,11 +147,13 @@ pub(super) fn draw_editor(
     mut slice_kind: ResMut<PickedSliceKind>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut camera: Single<&mut Camera, With<MainCamera>>,
+    camera: Single<(&mut Camera, &OrbitCamera), With<MainCamera>>,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
+    mut turns: MessageWriter<Turn>,
     mut commands: MessageWriter<RunCommand>,
 ) -> Result {
+    let (mut camera, orbit) = camera.into_inner();
     let ctx = contexts.ctx_mut()?.clone();
     let mut actions = Actions::default();
     let now = time.elapsed_secs_f64();
@@ -198,7 +201,9 @@ pub(super) fn draw_editor(
     }
     let view = root.available_rect_before_wrap();
 
-    draw_toolbar(&ctx, view, &mut shown, &mut requests);
+    let toolbar = draw_toolbar(&ctx, view, &mut shown, &mut requests);
+    let rotation = orbit.rotation();
+    draw_view_cube(&ctx, view, toolbar, rotation, &mut turns, &mut requests);
     if model.is_empty() {
         draw_empty(&ctx, view);
     }

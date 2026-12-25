@@ -1,13 +1,12 @@
 //! The camera's set views: from the front, side and top, and framing everything shown.
 
-use std::f32::consts::FRAC_PI_2;
-
 use bevy::{camera::primitives::Aabb, prelude::*};
 
 use crate::{
     camera::{
         MainCamera,
-        orbit::{MAX_DISTANCE, MIN_DISTANCE, OrbitCamera, PITCH_LIMIT},
+        orbit::{MAX_DISTANCE, MIN_DISTANCE, OrbitCamera},
+        turn::Turn,
     },
     keymap::Action,
 };
@@ -15,8 +14,9 @@ use crate::{
 /// The front view looks from +Z, where the camera starts, at the result in the middle and,
 /// with the `distill-dev` feature, the source mesh to its left; the side view looks from
 /// +X, the front view's right.
-const FRONT_YAW: f32 = 0.0;
-const SIDE_YAW: f32 = FRAC_PI_2;
+const FRONT: Vec3 = Vec3::Z;
+const SIDE: Vec3 = Vec3::X;
+const TOP: Vec3 = Vec3::Y;
 
 /// How much room to leave around what is framed, as a share of its size.
 pub(crate) const FRAME_MARGIN: f32 = 1.1;
@@ -24,15 +24,22 @@ pub(crate) const FRAME_MARGIN: f32 = 1.1;
 /// Turns the camera to the front, side and top views, and frames everything shown.
 pub(super) fn turn_or_frame(
     mut actions: MessageReader<Action>,
+    mut turns: MessageWriter<Turn>,
     camera: Single<(&mut OrbitCamera, &Projection), With<MainCamera>>,
     shown: Query<(&Aabb, &GlobalTransform, &ViewVisibility), With<Mesh3d>>,
 ) {
     let (mut orbit, projection) = camera.into_inner();
     for action in actions.read() {
         match action {
-            Action::ViewFront => (orbit.yaw, orbit.pitch) = (FRONT_YAW, 0.0),
-            Action::ViewSide => (orbit.yaw, orbit.pitch) = (SIDE_YAW, 0.0),
-            Action::ViewTop => (orbit.yaw, orbit.pitch) = (FRONT_YAW, -PITCH_LIMIT),
+            Action::ViewFront => {
+                turns.write(Turn::From(FRONT));
+            }
+            Action::ViewSide => {
+                turns.write(Turn::From(SIDE));
+            }
+            Action::ViewTop => {
+                turns.write(Turn::From(TOP));
+            }
             Action::FrameAll => {
                 let boxes = shown
                     .iter()
@@ -91,6 +98,8 @@ fn fit_distance(radius: f32, projection: &Projection) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
     use super::*;
 
     fn perspective(fov: f32, aspect_ratio: f32) -> Projection {

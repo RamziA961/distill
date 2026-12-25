@@ -115,3 +115,4 @@ none.
 | 2026-12-25 | The editor is laid out in `src/editor/layout.rs`, in place of `panel.rs`: a top bar for the object, a pipeline panel on the left and a script panel along the bottom. The Pipeline window, and docking or floating the script panel, are gone. |
 | 2026-12-25 | The script editor can move to a second window (`src/editor/layout/script_window.rs`), drawn by a camera, an egui context and a schedule of its own. |
 | 2026-12-25 | The 3D view has a floor and a background (`src/scene.rs`), each a material of the app's own, as Bevy's grid would bring its developer tools into every build. |
+| 2026-12-25 | A view cube in the 3D view's corner (`src/editor/view_cube.rs`) turns the camera. It and the view keys send a `Turn` (`src/camera/turn.rs`), which swings the camera round rather than jumping. |
