@@ -3,8 +3,8 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, PipelineStatus, PipelineStep,
-    ScriptSource, SdfData, SdfPipeline, Sides, VoxelizeTargetMarker, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, Pipeline, PipelineStatus,
+    PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides, VoxelizeTargetMarker, VoxelizedSdf,
 };
 use distill_core::SdfGrid;
 
@@ -822,6 +822,80 @@ fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
         });
         let grids = settle_counting_grids(&mut app, piped, "the value to be set");
         assert_eq!(grids.len(), 1, "at {x}: {grids:?}");
+    }
+}
+
+/// Tunnels all through the mesh, `width` in radius: thin ones take more bricks than their
+/// cells' corners show.
+const TUNNELS: &str = "
+    override width: f32 = 0.03;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let q = fract((p - vec3<f32>(0.06)) * 6.0) / 6.0;
+        let tunnels = min(length(q.xy), min(length(q.yz), length(q.zx)));
+        return select(d, -d, tunnels < width);
+    }
+";
+
+/// An app allowed `budget` bricks, in which a sphere has just been given [`TUNNELS`] of
+/// `width`.
+fn tunnelled(budget: u32, width: f64) -> (App, Handle<Pipeline>, Entity) {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+    let script = add_script(&mut app, TUNNELS);
+    let step = PipelineStep::new(script).with_values([("width", width)]);
+    let pipeline = add_pipeline(&mut app, vec![step]);
+    let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
+    app.world_mut()
+        .entity_mut(piped)
+        .insert(SdfPipeline::new(pipeline.clone()));
+    (app, pipeline, piped)
+}
+
+/// The bricks [`TUNNELS`] of `width` are counted to take, from a budget they do not fit in.
+fn tunnels_counted(width: f64) -> u32 {
+    let (mut app, _, piped) = tunnelled(1000, width);
+    settle(&mut app, piped, "the tunnels to run");
+    let coarsened = app.world().get::<Coarsened>(piped);
+    coarsened.expect("more than the budget").bricks
+}
+
+/// Steps with detail the corners miss had the mesh coarsened; once a value takes that detail
+/// away it is as fine as set again, though the forecast for the value still expected it.
+#[test]
+fn detail_taken_away_gives_the_resolution_back() {
+    // Just enough for no tunnels.
+    let plain = tunnels_counted(0.0);
+    let (mut app, pipeline, piped) = tunnelled(plain + plain / 50, 0.03);
+    settle(&mut app, piped, "the tunnels to run");
+    assert!(app.world().get::<Coarsened>(piped).is_some());
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps[0].script_mut().unwrap().values = vec![("width".into(), 0.0)];
+    });
+    settle(&mut app, piped, "the tunnels to be taken away");
+    assert_eq!(app.world().get::<Coarsened>(piped), None);
+}
+
+/// A budget raised at any point about when a run is found to take more than the last allowed
+/// ends as if it had been that all along: the run dropped is made again.
+#[test]
+fn a_budget_raised_as_a_run_is_dropped_shows_it() {
+    // The forecast fits, and the run does not.
+    let counted = tunnels_counted(0.03);
+    let mut fine = None;
+    for frames in 0..10 {
+        let (mut app, _, piped) = tunnelled(counted + counted / 50, 0.03);
+        update_until(&mut app, "the mesh to be voxelized", |world| {
+            (world.get::<VoxelizedSdf>(piped)).is_some_and(VoxelizedSdf::is_voxelized)
+        });
+        for _ in 0..frames {
+            super::update(&mut app);
+        }
+        app.insert_resource(BrickBudget::default());
+        settle(&mut app, piped, "the tunnels to run with the larger budget");
+        assert_eq!(app.world().get::<Coarsened>(piped), None, "{frames} frames");
+        let result = read_back(app.world(), piped);
+        let fine = fine.get_or_insert_with(|| result.clone());
+        assert!(*fine == result, "raised after {frames} frames");
     }
 }
 

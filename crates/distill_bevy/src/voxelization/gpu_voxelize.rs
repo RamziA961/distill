@@ -44,7 +44,9 @@ use crate::{
     slabs::{Slabs, record_slabs},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution, VoxelizationSystems,
-        VoxelizeTargetMarker, VoxelizedSdf, fits_gpu, fitted::FittedGrid, voxelized::HeldBricks,
+        VoxelizeTargetMarker, VoxelizedSdf, fits_gpu,
+        fitted::FittedGrid,
+        voxelized::{HeldBricks, Progress},
     },
 };
 
@@ -402,7 +404,7 @@ fn queue_voxelization(
                 // A blank field has no surface to hold values about.
                 band: band.copied().filter(|_| !blank).unwrap_or_default(),
                 blank,
-                voxelized: false,
+                progress: Progress::Waiting,
             },
             AwaitingSdf,
         ));
@@ -430,11 +432,12 @@ fn receive_voxelized(
         match done {
             Voxelized::Done(bricks) => {
                 data.bricks = bricks;
-                data.voxelized = true;
+                data.progress = Progress::Done;
                 info!("Queued the voxelization of entity {entity:?} on the GPU.");
             }
             Voxelized::TooManyBricks { bricks, most } => data.coarsen(&mut commands, bricks, most),
             Voxelized::Failed(error) => {
+                data.progress = Progress::Failed;
                 error!(
                     "Cannot voxelize entity {entity:?}'s mesh: its bricks' count did not come \
                      back: {error}"

@@ -9,7 +9,7 @@ use distill_core::SdfGrid;
 use distill_gpu::{Band, FaceProbe, SparseSdf, StepCount, StepCounts};
 
 use super::{
-    fitting::Fitting,
+    fitting::{Fitting, Ran},
     forecast::with_slack,
     job::PendingRun,
     outputs::StepOutputs,
@@ -226,12 +226,20 @@ pub(super) fn read_counts(limit: BrickLimit, mut query: Query<Counted>) {
 
             let bricks = found.bricks().max(voxelized.bricks().count());
             if let (Some(fitting), Some(keys)) = (&mut fitting, keys) {
-                let steps = (fingerprint(keys), scripts_fingerprint(keys));
-                fitting.ran(steps, voxelized.grid, voxelized.resolution(), bricks);
+                fitting.ran(Ran {
+                    steps: fingerprint(keys),
+                    scripts: scripts_fingerprint(keys),
+                    bands: found.steps.iter().map(|&(_, band)| band).collect(),
+                    mesh: voxelized.field.id(),
+                    grid: voxelized.grid,
+                    resolution: voxelized.resolution(),
+                    bricks,
+                });
             }
             if bricks > most {
                 // Never shown: the mesh is to be voxelized coarser for them, or on the grid
-                // being fitted to them.
+                // being fitted to them, or they run again should the limit rise past them.
+                outputs.past_limit = Some(bricks);
                 settle(&mut status, false);
                 continue;
             }

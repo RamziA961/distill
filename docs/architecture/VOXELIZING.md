@@ -101,7 +101,8 @@ Detail finer than a cell can take bricks the corners do not show, a few in a hun
 models tried. So the count leaves some spare, and every run is still checked: one that needs
 more is run again, or the mesh voxelized coarser. How much more a run took than was counted
 goes into later forecasts of the same scripts, so a value dragged on them does not have the
-mesh voxelized too finely, and then coarser, on every change.
+mesh voxelized too finely, and then coarser, on every change. Should a run of a coarsened
+mesh show clearly fewer than expected, its bricks are counted again.
 
 While a mesh is voxelized again, its entity keeps only the field its preview draws and, if
 its bricks can be copied, the mesh's own.
@@ -120,6 +121,11 @@ voxelized again, once, with the room, the resolution and the depth it found.
 - All that a grid is fitted to is one value, `Needs`: the steps, their room, how deep each
   field holds its values, the resolution and the budget. Other steps begin a round; anything
   else that changes has only the bricks counted again.
+- A run says something only of what it ran: its steps, how deep each of its fields held
+  values, and the voxelized mesh it started from. One of anything else never has the mesh
+  coarsened.
+- A run dropped for taking too many bricks is made again if the budget rises to allow it,
+  and a mesh that could not be voxelized is tried again when its grid is next fitted.
 
 What steps settled on is not remembered for when they come back: a round takes a fraction of
 a second, and remembering would be one more state to keep right.

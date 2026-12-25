@@ -155,11 +155,7 @@ fn queue_runs(
             preview,
         };
 
-        if outputs
-            .asked
-            .as_ref()
-            .is_some_and(|last| last.covers(&asked))
-        {
+        if outputs.covers(&asked, limit.most()) {
             let compiled = pipeline.is_none_or(|pipeline| assets.scripts_compiled(pipeline));
             let fitted = room.is_none_or(GridRoom::is_settled)
                 && fitting.is_none_or(|fitting| fitting.is_fitted_to(wanted.fingerprint()));
@@ -195,6 +191,7 @@ fn queue_runs(
             check_faces,
         ));
         outputs.asked = Some(asked);
+        outputs.past_limit = None;
         status.start(wanted);
     }
 }

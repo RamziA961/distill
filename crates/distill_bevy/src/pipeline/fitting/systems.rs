@@ -149,11 +149,11 @@ type Forecasting<'a> = (
     &'a mut Fitting,
     &'a Forecast,
     Option<&'a VoxelizedSdf>,
-    Has<Coarsened>,
+    Option<&'a Coarsened>,
 );
 
 /// Ends the round of each forecast that has arrived: the mesh is voxelized again, if its
-/// grid, its resolution or its band is not the one fitted.
+/// grid, its resolution or its band is not the one fitted, or it could not be.
 fn take_forecasts(
     mut commands: Commands,
     done: Res<JobsDone<ForecastJob>>,
@@ -161,7 +161,7 @@ fn take_forecasts(
 ) {
     for (entity, request, fit) in done.take() {
         // The entity may have been despawned meanwhile, or its pipeline removed.
-        let Ok((mut fitting, forecast, voxelized, was_coarsened)) = query.get_mut(entity) else {
+        let Ok((mut fitting, forecast, voxelized, was)) = query.get_mut(entity) else {
             continue;
         };
         if !matches!(fitting.stage, Stage::Counting(asked) if asked == request) {
@@ -173,15 +173,30 @@ fn take_forecasts(
             (Some(fit.count), fit.coarsened, fit.holds)
         });
         entity.remove::<Forecast>().insert(holds);
+        if let Some(Coarsened {
+            resolution,
+            bricks,
+            most,
+        }) = coarsened
+            && was.is_none_or(|was| resolution < was.resolution)
+        {
+            warn!(
+                "Entity {:?}'s steps would take about {bricks} bricks, more than the {most} \
+                 allowed; voxelizing it at resolution {resolution} rather than {}.",
+                entity.id(),
+                forecast.needs.resolution
+            );
+        }
         match coarsened {
             Some(coarsened) => entity.insert(coarsened),
             None => entity.remove::<Coarsened>(),
         };
         debug!(?count, ?coarsened, needs = ?forecast.needs, "Fitted entity {:?}'s grid.", entity.id());
         if let Some(voxelized) = voxelized
-            && (voxelized.room != forecast.needs.room
+            && (voxelized.has_failed()
+                || voxelized.room != forecast.needs.room
                 || (voxelized.band != holds && !voxelized.blank)
-                || count.map_or(was_coarsened, |count| {
+                || count.map_or(was.is_some(), |count| {
                     count.resolution != voxelized.resolution()
                 }))
         {
@@ -197,6 +212,7 @@ fn take_forecasts(
         fitting.fitted = Some(Fitted {
             needs: forecast.needs.clone(),
             count,
+            unseen: forecast.unseen,
         });
         fitting.stage = Stage::Idle;
     }
@@ -285,7 +301,8 @@ struct ToFit {
 
 /// Begins a round of fitting for each entity whose steps have changed, goes on with one
 /// whose look is in, and has bricks counted again when anything else the grid is fitted to
-/// changes. A mesh a run took too many bricks on is voxelized coarser.
+/// changes, or a run shows a coarsened mesh's steps to take clearly fewer. A mesh a run took
+/// too many bricks on is voxelized coarser.
 fn fit_grids(
     mut commands: Commands,
     assets: PipelineAssets,
@@ -360,7 +377,9 @@ fn fit_grids(
             resolution: resolution.0,
             most,
         };
-        if (fitting.fitted.as_ref()).is_none_or(|fitted| fitted.needs != needs) {
+        if (fitting.fitted.as_ref()).is_none_or(|fitted| fitted.needs != needs)
+            || (coarsened.is_some() && fitting.takes_clearly_fewer(&steps))
+        {
             fitting_on();
             let request = RequestId::new();
             fitting.stage = Stage::Counting(request);
@@ -373,8 +392,9 @@ fn fit_grids(
                 steps,
             });
         } else if let Some(voxelized) = voxelized
-            && let Some(ran) = fitting.overran(&voxelized.grid, most)
-            && ran.steps == steps.fingerprint
+            && let Some(ran) = fitting.overran(voxelized.field.id(), most)
+            // Another is on its way otherwise.
+            && ran.is_of(&needs)
         {
             fitting_on();
             voxelized.coarsen(&mut entity, ran.bricks, most);
@@ -382,8 +402,8 @@ fn fit_grids(
     }
 }
 
-/// Whether an entity's mesh, `voxelized`, is on the grid `shown`, or a run on it took more
-/// than `most` bricks, and so will not be.
+/// Whether an entity's mesh, `voxelized`, is on the grid `shown`, or will not be: it could
+/// not be voxelized, or a run on it took more than `most` bricks.
 fn is_shown(
     voxelized: Option<&VoxelizedSdf>,
     shown: Option<&SdfData>,
@@ -391,9 +411,10 @@ fn is_shown(
     most: u32,
 ) -> bool {
     voxelized.is_some_and(|voxelized| {
-        voxelized.is_voxelized()
-            && (shown.is_some_and(|shown| shown.grid == voxelized.grid)
-                || fitting.overran(&voxelized.grid, most).is_some())
+        voxelized.has_failed()
+            || (voxelized.is_voxelized()
+                && (shown.is_some_and(|shown| shown.grid == voxelized.grid)
+                    || fitting.overran(voxelized.field.id(), most).is_some()))
     })
 }
 
@@ -437,9 +458,11 @@ fn look_at(
 mod tests {
     use std::sync::Arc;
 
+    use distill_core::SdfGrid;
     use distill_gpu::{CornerExtent, Reads};
 
     use super::*;
+    use crate::voxelization::Progress;
 
     /// A look whose readings could not be read back still fits the room to where the result
     /// reaches, and leaves the readings as they were; one whose readings came back takes
@@ -483,5 +506,23 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(room.reached().face(1), 0.5);
         assert_eq!(reads.reads(), vec![found]);
+    }
+
+    /// A mesh being voxelized is waited for; one that could not be is not, so that new steps
+    /// have it tried again.
+    #[test]
+    fn a_mesh_that_failed_to_voxelize_is_not_waited_for() {
+        let grid = SdfGrid {
+            min: Vec3::ZERO,
+            voxel_size: 0.5,
+            resolution: UVec3::splat(64),
+        };
+        let shown = |progress| {
+            let voxelized = VoxelizedSdf::at(grid, 512, progress);
+            is_shown(Some(&voxelized), None, &Fitting::default(), 1000)
+        };
+        assert!(!shown(Progress::Waiting));
+        assert!(!shown(Progress::Done));
+        assert!(shown(Progress::Failed));
     }
 }
