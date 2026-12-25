@@ -48,7 +48,8 @@ fn most_buffer_bytes(device: &wgpu::Device) -> u64 {
 }
 
 /// Bytes of a field's counter: its count, flags, the first brick of the latest round of
-/// bricks given, padding, how far its step read inside and outside its input's surface, and
+/// bricks given and of the part of it being written, how far its step read inside and outside
+/// its input's surface, and
 /// padding. Mirrors `Counter` in `sparse.wesl`.
 const COUNTER_BYTES: u64 = 32;
 

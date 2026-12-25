@@ -1,5 +1,6 @@
 //! Heavy GPU work split into slabs, each a short submission of its own spread over frames
-//! and sized from how long the one before took: a mesh's bricks, or a pipeline's steps.
+//! and sized from how long the one before took: a mesh's bricks, or the work of a pipeline's
+//! steps.
 //!
 //! While work is queued on the GPU nothing else is drawn, on the whole desktop: other
 //! programs' work waits behind everything submitted before it. So what matters is how much
@@ -15,13 +16,13 @@ use std::{
 use bevy::{
     log::debug,
     render::{
-        render_resource::{CommandEncoder, WgpuFeatures},
+        render_resource::{CommandEncoder, CommandEncoderDescriptor, WgpuFeatures},
         renderer::{RenderDevice, RenderQueue},
     },
 };
-use distill_gpu::PassTimer;
+use distill_gpu::{BRICK_VOXELS, PassTimer, StepWork};
 
-use crate::render_jobs::Encoder;
+use crate::{render_jobs::Encoder, steps::StepsWork};
 
 /// How long a slab should keep the GPU, timed on it. With [`SLABS_IN_FLIGHT`] of them, the
 /// desktop mostly waits about 11 ms for its turn, inside a 60 Hz frame. Shorter ones leave
@@ -45,6 +46,14 @@ const UNTIMED_SLABS_IN_FLIGHT: usize = 2;
 /// even for a mesh of millions of triangles, and half of one at 2 µs a voxel, many times
 /// what the heaviest mesh tried has cost.
 const FIRST_SLAB_VOXELS: u64 = 1 << 18;
+
+/// Items of steps' work in one submission, at most, and in the first slab, before any has
+/// been timed. A slab's size is guessed from the one before, whose bricks may have been
+/// fewer than its items or its scripts lighter, so a slab can take many times what it
+/// should: made of submissions this small it only holds up the desktop, where one long
+/// submission would have the driver stop the app. A light script's take a small GPU about
+/// 40 ms, so one twenty times heavier stays inside a second.
+const SUBMISSION_ITEMS: u32 = 1 << 13;
 
 /// Voxels in the smallest slab: a slab takes the GPU a few milliseconds however little it
 /// holds, so one sized by its time alone could shrink to nothing and never finish.
@@ -134,12 +143,13 @@ impl Slabs {
         Some(slab)
     }
 
-    /// Items each heavy enough to be a slab of its own, and the only one in flight, until one
-    /// has been timed, such as a pipeline's steps.
-    pub(crate) fn of_heavy(items: u32) -> Self {
+    /// Items of steps' work, each a brick's worth: scripts can be light or heavy, so one slab
+    /// is in flight until one has been timed.
+    pub(crate) fn of_steps(items: u32) -> Self {
         Self {
             most_untimed: 1,
-            ..Self::new(items, FIRST_SLAB_VOXELS)
+            size: SUBMISSION_ITEMS,
+            ..Self::new(items, u64::from(BRICK_VOXELS))
         }
     }
 
@@ -211,30 +221,59 @@ fn wall_timing(encoder: &mut Encoder) -> Timing {
     })
 }
 
-/// Records several passes with `record`, timed together by `timer` if given.
-pub(crate) fn timed(
-    encoder: &mut CommandEncoder,
-    timer: Option<&PassTimer>,
-    record: impl FnOnce(&mut CommandEncoder),
-) {
-    let Some(timer) = timer else {
-        return record(encoder);
-    };
-    timer.begin(encoder);
-    record(encoder);
-    timer.end(encoder);
-    timer.resolve(encoder);
+/// `items` of steps' work, as those of each submission that holds them.
+fn submissions(items: Range<u32>) -> impl Iterator<Item = Range<u32>> {
+    let end = items.end;
+    items
+        .step_by(SUBMISSION_ITEMS as usize)
+        .map(move |first| first..first.saturating_add(SUBMISSION_ITEMS).min(end))
 }
 
-/// Records as many of `slabs` with `record` as may be in flight, each a submission of its
-/// own, timed unless it is the last, as what reads the work is submitted after it. Returns
+/// Records as much of `work` as `slabs`, made for its items, may have in flight, calling
+/// `done` after the last item of each step's as [`StepsWork::record_part`] does. Returns
+/// whether all of it has now been recorded.
+pub(crate) fn record_steps(
+    slabs: &mut Slabs,
+    work: &StepsWork,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    encoder: &mut Encoder,
+    mut done: impl FnMut(&mut CommandEncoder, usize),
+) -> bool {
+    record_slabs(slabs, device, queue, encoder, |encoder, slab, timer| {
+        if let Some(timer) = timer {
+            timer.begin(encoder.get());
+        }
+        for part in submissions(slab) {
+            encoder.split();
+            work.record_part(device, encoder.get(), part, &mut done);
+        }
+        if let Some(timer) = timer {
+            timer.end(encoder.get());
+            timer.resolve(encoder.get());
+        }
+    })
+}
+
+/// Submits `work` to `queue` in parts none of which keeps a small GPU busy for long, for work
+/// something waits for: nothing is timed, or spread over frames.
+pub(crate) fn submit_in_parts(work: &StepWork, device: &RenderDevice, queue: &RenderQueue) {
+    for part in submissions(0..work.items()) {
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        work.record_part(device.wgpu_device(), &mut encoder, part);
+        queue.submit([encoder.finish()]);
+    }
+}
+
+/// Records as many of `slabs` with `record` as may be in flight, each begun in a submission
+/// of its own, timed unless it is the last, as what reads the work is submitted after it. Returns
 /// whether every slab has now been recorded.
 pub(crate) fn record_slabs(
     slabs: &mut Slabs,
     device: &RenderDevice,
     queue: &RenderQueue,
     encoder: &mut Encoder,
-    mut record: impl FnMut(&mut CommandEncoder, Range<u32>, Option<&PassTimer>),
+    mut record: impl FnMut(&mut Encoder, Range<u32>, Option<&PassTimer>),
 ) -> bool {
     let wgpu_device = device.wgpu_device();
     let timestamps = wgpu_device
@@ -253,7 +292,7 @@ pub(crate) fn record_slabs(
             PassTimer::new(wgpu_device, queue)
         };
         encoder.split();
-        record(encoder.get(), slab.clone(), timer.as_ref());
+        record(encoder, slab.clone(), timer.as_ref());
         if !last {
             let timing = match timer {
                 Some(timer) => gpu_timing(timer, encoder),
@@ -267,8 +306,6 @@ pub(crate) fn record_slabs(
 
 #[cfg(test)]
 mod tests {
-    use distill_gpu::BRICK_VOXELS;
-
     use super::*;
 
     /// Slabs, recorded as the GPU finishes each, from a GPU taking `per_voxel` a voxel,
@@ -415,12 +452,13 @@ mod tests {
         assert!(count < 250, "{count} slabs");
     }
 
-    /// Heavy items go one at a time until one is timed, then as many as their time allows.
+    /// Steps go one slab at a time until one is timed, then as many items as their time
+    /// allows.
     #[test]
-    fn heavy_items_wait_until_one_is_timed() {
-        let mut slabs = Slabs::of_heavy(10);
+    fn steps_wait_until_a_slab_is_timed() {
+        let mut slabs = Slabs::of_steps(1_000_000);
         let first = slabs.next(2).unwrap();
-        assert_eq!(first, 0..1);
+        assert_eq!(first, 0..8192);
         let done = Arc::new(OnceLock::new());
         let read = done.clone();
         slabs.sent(
@@ -429,6 +467,6 @@ mod tests {
         );
         assert_eq!(slabs.next(2), None, "the first is not timed");
         _ = done.set(Reading::Took(SLAB_TIME / 4, Clock::Gpu));
-        assert_eq!(slabs.next(2), Some(1..5));
+        assert_eq!(slabs.next(2), Some(8192..5 * 8192));
     }
 }

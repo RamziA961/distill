@@ -5,9 +5,10 @@ use crate::{
     Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
     shaders::{self, ShaderError},
     sparse,
+    step_work::{Bricks, Dispatch, Over, StepWork},
     wgpu_helpers::{
-        buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline, pipeline_layout,
-        read, read_write, shader, uniform, uniform_buffer, write_pool,
+        buffer_group, filled_buffer, group, group_layout, pipeline, pipeline_layout, read,
+        read_write, shader, uniform, uniform_buffer, write_pool,
     },
 };
 
@@ -125,25 +126,12 @@ pub struct StepRunner {
     propagate: wgpu::ComputePipeline,
 }
 
-/// A compute pass in `encoder` with `groups` set, each at its index.
-fn begin<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    label: &str,
-    groups: &[(u32, &wgpu::BindGroup)],
-) -> wgpu::ComputePass<'a> {
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some(label),
-        timestamp_writes: None,
-    });
-    for &(index, group) in groups {
-        pass.set_bind_group(index, group, &[]);
-    }
-    pass
-}
-
 /// Rounds of bricks a step gives to cells its surface leaked into, after the first. A
 /// round with nothing to do dispatches no bricks, and costs a check of the bricks' faces.
 const LEAK_ROUNDS: u32 = 6;
+
+/// How many times fewer bricks each of those rounds is taken to go over than the first.
+const FEWER_LEAKED: u32 = 16;
 
 impl StepRunner {
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
@@ -160,7 +148,11 @@ impl StepRunner {
                 write_pool(4),
             ],
         );
-        let dispatch_layout = group_layout(device, "distill step dispatch", &[read_write(0)]);
+        let dispatch_layout = group_layout(
+            device,
+            "distill step dispatch",
+            &[read_write(0), uniform(2)],
+        );
         let propagate_layout = group_layout(device, "distill step input counter", &[read(1)]);
         let marks_layout = group_layout(
             device,
@@ -200,10 +192,7 @@ impl StepRunner {
         })
     }
 
-    /// Records the pass running `step` from `input` into `output`, two fields on the same
-    /// grid: the script at every corner, the cells where the output may come within its
-    /// band given bricks, and the script at every voxel of those the pool holds; then
-    /// rounds giving bricks to cells the surface leaked into, all on the GPU.
+    /// Records running `step` from `input` into `output`, all at once: see [`Self::work`].
     pub fn run(
         &self,
         device: &wgpu::Device,
@@ -212,97 +201,109 @@ impl StepRunner {
         input: Banded,
         output: Banded,
     ) {
-        let grid = input.field.grid();
+        self.work(device, step, input, output)
+            .record(device, encoder);
+    }
+
+    /// The work running `step` from `input` into `output`, two fields on the same grid: the
+    /// script at every corner, the cells where the output may come within its band given
+    /// bricks, and the script at every voxel of those the pool holds; then rounds giving
+    /// bricks to cells the surface leaked into, all on the GPU.
+    pub fn work(
+        &self,
+        device: &wgpu::Device,
+        step: &ScriptStep,
+        input: Banded,
+        output: Banded,
+    ) -> StepWork {
         // Nothing read from an input exact everywhere can be off.
         let nudge = if input.band == Band::EVERYWHERE {
             0.0
         } else {
-            interpolation_error(grid)
+            interpolation_error(input.field.grid())
         };
         let writer = Writer {
             corners: &step.corners,
             values: step.values.uniform(),
             nudge,
-            prepare: None,
+            brick_items: 1,
+            prepare: Vec::new(),
+            own: None,
         };
-        self.write(device, encoder, &writer, &step.bricks, input, output);
+        self.write(device, writer, &step.bricks, input, output)
     }
 
-    /// Records the pass in which `writer` writes `output` from `input`, and `bricks` its
-    /// values at every voxel of the latest round of bricks given: see [`Self::run`].
+    /// The work in which `writer` writes `output` from `input`, and `bricks` its values at
+    /// every voxel of the latest round of bricks given: see [`Self::work`].
     pub(crate) fn write(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        writer: &Writer,
+        writer: Writer,
         bricks: &wgpu::ComputePipeline,
         input: Banded,
         output: Banded,
-    ) {
-        let grid = input.field.grid();
+    ) -> StepWork {
         let ScriptGroups { read, write, marks } =
             self.script_groups(device, &writer.values, input, output, writer.nudge);
         let (input, output) = (input.field, output.field);
         let read_output = output.read_group(device, &self.read_layout);
-        let dispatch = buffer_group(
-            device,
-            "distill step dispatch",
-            &self.dispatch_layout,
-            &[(0, output.dispatch())],
-        );
         let counted = buffer_group(
             device,
             "distill step input counter",
             &self.propagate_layout,
             &[(1, input.counter())],
         );
-        let cells = sparse::cells(grid);
-        let corners = cells + 1;
-        encoder.clear_buffer(output.counter(), 0, None);
-        encoder.clear_buffer(output.marks(), 0, None);
-        // One pass for the whole step, as wgpu gives each pass command buffers of its own,
-        // about 100 KB of GPU memory each, and never frees them. Each dispatch uses only the
-        // groups in its pipeline's layout, so one can read the pool another wrote.
-        let mut pass = begin(encoder, "distill step", &[(1, &write), (3, &marks)]);
-        let own = |pass: &mut wgpu::ComputePass| {
-            if let Some((_, group)) = writer.prepare {
-                pass.set_bind_group(2, group, &[]);
+        let cells = sparse::cells(input.grid());
+        let over_cells = || Over::grid(WORKGROUP_SIZE, cells);
+
+        // What reads the input and writes the output.
+        let dispatch = |pipeline: &wgpu::ComputePipeline, over| {
+            let mut groups = vec![(0, read.clone()), (1, write.clone()), (3, marks.clone())];
+            groups.extend(writer.own.clone().map(|own| (2, own)));
+            Dispatch {
+                pipeline: pipeline.clone(),
+                groups,
+                over,
             }
         };
-        let write_bricks = |pass: &mut wgpu::ComputePass| {
-            pass.set_pipeline(&self.arguments);
-            pass.set_bind_group(2, &dispatch, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(bricks);
-            pass.set_bind_group(0, &read, &[]);
-            own(pass);
-            pass.dispatch_workgroups_indirect(output.dispatch(), 0);
-            pass.set_pipeline(&self.leaks);
-            pass.set_bind_group(0, &read_output, &[]);
-            dispatch_over(pass, WORKGROUP_SIZE, cells);
+        let all_bricks = output.capacity().max(1).saturating_mul(writer.brick_items);
+        let latest_bricks = |items: u32| {
+            Over::Bricks(Bricks {
+                most: output.capacity().max(1),
+                items: items.max(1),
+                arguments: self.arguments.clone(),
+                groups: vec![(1, write.clone())],
+                part_layout: self.dispatch_layout.clone(),
+                workgroups: output.dispatch().clone(),
+            })
         };
-
-        pass.set_bind_group(0, &read, &[]);
-        if let Some((prepare, _)) = writer.prepare {
-            prepare(&mut pass);
-        }
-        own(&mut pass);
-        pass.set_pipeline(writer.corners);
-        dispatch_over(&mut pass, WORKGROUP_SIZE, corners);
-        pass.set_pipeline(&self.choose);
-        dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
-        write_bricks(&mut pass);
+        let leaks = || Dispatch {
+            pipeline: self.leaks.clone(),
+            groups: vec![(0, read_output.clone()), (3, marks.clone())],
+            over: over_cells(),
+        };
+        let mut dispatches = writer.prepare;
+        dispatches.extend([
+            dispatch(writer.corners, Over::grid(WORKGROUP_SIZE, cells + 1)),
+            dispatch(&self.choose, over_cells()),
+            dispatch(bricks, latest_bricks(all_bricks)),
+            leaks(),
+        ]);
         for _ in 0..LEAK_ROUNDS {
-            pass.set_bind_group(0, &read, &[]);
-            pass.set_pipeline(&self.begin_round);
-            pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(&self.choose_marked);
-            dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
-            write_bricks(&mut pass);
+            dispatches.extend([
+                dispatch(&self.begin_round, Over::once()),
+                dispatch(&self.choose_marked, over_cells()),
+                dispatch(bricks, latest_bricks(all_bricks / FEWER_LEAKED)),
+                leaks(),
+            ]);
         }
-        pass.set_pipeline(&self.propagate);
-        pass.set_bind_group(2, &counted, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        dispatches.push(Dispatch {
+            pipeline: self.propagate.clone(),
+            groups: vec![(1, write.clone()), (2, counted), (3, marks.clone())],
+            over: Over::once(),
+        });
+        let clear = vec![output.counter().clone(), output.marks().clone()];
+        StepWork::new("distill step", clear, dispatches)
     }
 
     /// The layout of the pipelines of a [`Writer`] that binds a group of its own, laid out as
@@ -317,16 +318,7 @@ impl StepRunner {
         pipeline_layout(device, "distill step writer", &groups)
     }
 
-    /// Records the passes running `step` from `input` into `output` at their cells'
-    /// corners alone, giving no cell a brick: a rough look at what the step makes over a
-    /// grid too large for bricks, from an input of corners alone, such as
-    /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
-    /// step reads its input through the corners, so detail finer than a cell is smoothed.
-    /// How far from its input's surface it reads where that matters is left in the
-    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
-    /// it reads matters where nudging it by `nudge` moves the result, which should be the
-    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges, or 0
-    /// for an input exact everywhere.
+    /// Records taking a rough look at `step`, all at once: see [`Self::corners_work`].
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
@@ -336,26 +328,48 @@ impl StepRunner {
         output: &SparseSdf,
         nudge: f32,
     ) {
+        self.corners_work(device, step, input, output, nudge)
+            .record(device, encoder);
+    }
+
+    /// The work running `step` from `input` into `output` at their cells'
+    /// corners alone, giving no cell a brick: a rough look at what the step makes over a
+    /// grid too large for bricks, from an input of corners alone, such as
+    /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
+    /// step reads its input through the corners, so detail finer than a cell is smoothed.
+    /// How far from its input's surface it reads where that matters is left in the
+    /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
+    /// it reads matters where nudging it by `nudge` moves the result, which should be the
+    /// [`interpolation_error`] of the grid the step will run on, as a run there nudges, or 0
+    /// for an input exact everywhere.
+    pub fn corners_work(
+        &self,
+        device: &wgpu::Device,
+        step: &LookStep,
+        input: &SparseSdf,
+        output: &SparseSdf,
+        nudge: f32,
+    ) -> StepWork {
         let writer = Writer {
             corners: &step.look,
             values: step.values.uniform(),
             nudge,
-            prepare: None,
+            brick_items: 1,
+            prepare: Vec::new(),
+            own: None,
         };
-        self.write_corners(device, encoder, &writer, input, output);
+        self.write_corners(device, writer, input, output)
     }
 
-    /// Records the pass in which `writer` writes `output` from `input` at their cells'
-    /// corners alone: see [`Self::run_corners`].
+    /// The work in which `writer` writes `output` from `input` at their cells' corners
+    /// alone: see [`Self::corners_work`].
     pub(crate) fn write_corners(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        writer: &Writer,
+        writer: Writer,
         input: &SparseSdf,
         output: &SparseSdf,
-    ) {
-        let grid = input.grid();
+    ) -> StepWork {
         let ScriptGroups { read, write, marks } = self.script_groups(
             device,
             &writer.values,
@@ -363,20 +377,24 @@ impl StepRunner {
             output.banded(Band::SURFACE),
             writer.nudge,
         );
-        encoder.clear_buffer(output.counter(), 0, None);
-        let mut pass = begin(
-            encoder,
-            "distill step corners",
-            &[(0, &read), (1, &write), (3, &marks)],
-        );
-        if let Some((prepare, group)) = writer.prepare {
-            prepare(&mut pass);
-            pass.set_bind_group(2, group, &[]);
-        }
-        pass.set_pipeline(writer.corners);
-        dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid) + 1);
-        pass.set_pipeline(&self.no_bricks);
-        dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid));
+        let cells = sparse::cells(input.grid());
+        let mut groups = vec![(0, read), (1, write), (3, marks)];
+        groups.extend(writer.own.map(|own| (2, own)));
+        let mut dispatches = writer.prepare;
+        dispatches.extend([
+            Dispatch {
+                pipeline: writer.corners.clone(),
+                groups: groups.clone(),
+                over: Over::grid(WORKGROUP_SIZE, cells + 1),
+            },
+            Dispatch {
+                pipeline: self.no_bricks.clone(),
+                groups,
+                over: Over::grid(WORKGROUP_SIZE, cells),
+            },
+        ]);
+        let clear = vec![output.counter().clone()];
+        StepWork::new("distill step corners", clear, dispatches)
     }
 
     /// The groups the passes running a script, or choosing its bricks, bind: `input` to
@@ -445,10 +463,6 @@ pub fn interpolation_error(grid: &distill_core::SdfGrid) -> f32 {
     0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
 }
 
-/// Records what a [`Writer`] needs worked out first, in the step's pass, the input bound at
-/// group 0.
-pub(crate) type Prepare<'a> = &'a dyn Fn(&mut wgpu::ComputePass);
-
 /// What works out a step's output: a script, or a step built in.
 pub(crate) struct Writer<'a> {
     /// Writes the output at every cell's corners.
@@ -457,9 +471,13 @@ pub(crate) struct Writer<'a> {
     pub(crate) values: Vec<u32>,
     /// How far to nudge what is read outside the input's bricks: see [`interpolation_error`].
     pub(crate) nudge: f32,
-    /// What it needs worked out first, and the group of its own holding that, which the
-    /// pipelines writing the output bind at group 2.
-    pub(crate) prepare: Option<(Prepare<'a>, &'a wgpu::BindGroup)>,
+    /// How many times a light script's work at a brick its own is: see [`StepWork`].
+    pub(crate) brick_items: u32,
+    /// What works out what it needs first.
+    pub(crate) prepare: Vec<Dispatch>,
+    /// The group of its own holding that, which the pipelines writing the output bind at
+    /// group 2.
+    pub(crate) own: Option<wgpu::BindGroup>,
 }
 
 /// What [`StepRunner::script_groups`] gives.

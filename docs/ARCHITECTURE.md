@@ -122,6 +122,11 @@ comes back to the main world.
 
 While work is queued on the GPU the whole desktop waits for it, other programs too. So a job
 is split into slabs of about 10 ms, spread over frames, with at most two on the GPU at once.
-A single step is never split, so a very heavy one can still cost the desktop a frame.
+
+A slab's size is guessed from how long the last took, and a guess can be far off: steps
+range from light to very heavy, and only the GPU knows how many bricks they fill. So steps'
+work is also cut into submissions of a fixed amount, whatever the guess. A wrong one then
+holds the desktop up for a moment, where one long submission would have the driver stop the
+app.
 
 Code: `crates/distill_bevy/src/render_jobs.rs` and `crates/distill_bevy/src/slabs.rs`.

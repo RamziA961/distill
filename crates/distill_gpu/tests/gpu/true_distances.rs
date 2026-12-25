@@ -230,6 +230,64 @@ fn a_field_that_only_comes_near_zero_has_no_surface_there() {
     }
 }
 
+/// Recorded a few items at a time, each in a submission of its own, a step gives what it
+/// does all at once: a script finer than its cells, whose bricks come in several rounds,
+/// and distances measured again.
+#[test]
+fn a_step_in_parts_is_the_step_all_at_once() {
+    let (device, queue) = gpu();
+    let grid = grid(96);
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
+    let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let step = |script: &str| {
+        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
+        ScriptStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let bumps = step(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return length(p) - 1.0 + 0.1 * sin(40.0 * p.x) * sin(40.0 * p.y) * sin(40.0 * p.z);
+         }",
+    );
+    let ball = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return 0.5 * (length(p) - 1.0); }");
+    let run = |items: u32| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let blank = blanks.record(&device, &mut encoder, &grid, 10.0);
+        queue.submit([encoder.finish()]);
+        let [bumpy, shallow, measured] =
+            std::array::from_fn(|_| SparseSdf::new(&device, &grid, 13_u32.pow(3)).unwrap());
+        let blank = blank.banded(Band::EVERYWHERE);
+        let input = shallow.banded(Band::SURFACE);
+        let works = [
+            runner.work(&device, &bumps, blank, bumpy.banded(Band::SURFACE)),
+            runner.work(&device, &ball, blank, input),
+            true_distances.work(&device, &runner, input, measured.banded(WIDE)),
+        ];
+        for work in works {
+            for first in (0..work.items()).step_by(items as usize) {
+                let part = first..first.saturating_add(items).min(work.items());
+                let mut encoder = device.create_command_encoder(&Default::default());
+                work.record_part(&device, &mut encoder, part);
+                queue.submit([encoder.finish()]);
+            }
+        }
+        [&bumpy, &measured].map(|field| read_sparse(&device, &queue, field).unwrap())
+    };
+    let (whole, parts) = (run(u32::MAX), run(101));
+    // Bricks lie in the pool in any order, and sampling rounds by where they lie, so
+    // measuring again gives the same only to within that.
+    for (index, allowed) in [0.0, 0.05 * grid.voxel_size].into_iter().enumerate() {
+        assert!(whole[index].brick_count() > 300);
+        assert_eq!(whole[index].brick_count(), parts[index].brick_count());
+        let (whole, parts) = (Field::sparse(&whole[index]), Field::sparse(&parts[index]));
+        for voxel in voxels(&grid) {
+            let off = (whole.at(voxel) - parts.at(voxel)).abs();
+            assert!(off <= allowed, "{off} at {voxel}");
+        }
+    }
+}
+
 /// Held at corners alone, a field too steep or too shallow measured again reaches as far
 /// once grown as a true distance would, to within a small part of a cell.
 #[test]

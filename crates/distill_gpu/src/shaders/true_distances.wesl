@@ -37,9 +37,9 @@ var<storage, read_write> learned: array<SurfacePoint>;
 @group(2) @binding(2)
 var<storage, read_write> found: array<u32>;
 
-// How many corners away `spread` looks.
+// How many corners away `spread` looks, or the first layer of cells `find` goes over.
 @group(2) @binding(3)
-var<uniform> reach: vec4<u32>;
+var<uniform> pass_at: vec4<u32>;
 
 // Steps along each axis of a cell that a packed point is held to.
 const PACKED_STEPS: f32 = 1023.0;
@@ -127,7 +127,8 @@ fn seed(@builtin(global_invocation_id) corner: vec3<u32>) {
 // Finds the points of the surface nearest each corner of a cell with a brick, among those
 // where the field changes sign between two neighbouring voxels.
 @compute @workgroup_size(4, 4, 4)
-fn find(@builtin(global_invocation_id) cell: vec3<u32>) {
+fn find(@builtin(global_invocation_id) id: vec3<u32>) {
+    let cell = id + vec3<u32>(0u, 0u, pass_at.x);
     let n = cells_of(grid.resolution);
     if (any(cell >= n)) {
         return;
@@ -225,7 +226,7 @@ fn spread(@builtin(global_invocation_id) corner: vec3<u32>) {
     var nearest = NOWHERE;
     for (var i = 0u; i < 27u; i++) {
         let step = vec3<i32>(vec3<u32>(i % 3u, (i / 3u) % 3u, i / 9u)) - 1;
-        let other = vec3<i32>(corner) + step * i32(reach.x);
+        let other = vec3<i32>(corner) + step * i32(pass_at.x);
         if (any(other < vec3<i32>(0)) || any(other > vec3<i32>(n))) {
             continue;
         }

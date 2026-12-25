@@ -20,6 +20,11 @@ import package::script::{
 @group(2) @binding(0)
 var<storage, read_write> dispatch: array<u32, 3>;
 
+// The bricks of the latest round `arguments` sizes the dispatch for: from the first of
+// these, counted from the round's first, to before the second.
+@group(2) @binding(2)
+var<uniform> part: vec4<u32>;
+
 // The input's counter, read by `propagate` for the flags the input's steps found.
 struct Counted {
     count: u32,
@@ -242,11 +247,13 @@ fn propagate() {
 // The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
 const MAX_WORKGROUPS: u32 = 65535u;
 
-// One workgroup a brick of the latest round, along x and on along y past MAX_WORKGROUPS.
+// One workgroup a brick of the part of the latest round, along x and on along y past MAX_WORKGROUPS.
 @compute @workgroup_size(1)
 fn arguments() {
     let end = min(atomicLoad(&output_counter.count), pool_capacity());
-    let bricks = end - min(output_counter.first, end);
+    let first = min(output_counter.first + part.x, end);
+    let bricks = min(output_counter.first + part.y, end) - first;
+    output_counter.part = first;
     dispatch[0] = min(bricks, MAX_WORKGROUPS);
     dispatch[1] = (bricks + MAX_WORKGROUPS - 1u) / MAX_WORKGROUPS;
     dispatch[2] = 1u;

@@ -2,16 +2,16 @@
 //! bent, stretched or displaced it. See `true_distances.wesl`.
 
 use distill_core::SdfGrid;
-use glam::UVec3;
 
 use crate::{
     Banded, SparseSdf, StepRunner,
     shaders::{self, ShaderError},
     sparse,
     step::Writer,
+    step_work::{Dispatch, Over, StepWork},
     wgpu_helpers::{
-        buffer, buffer_group, dispatch_over, group_layout, pipeline, pipeline_layout, read,
-        read_write, shader, uniform, uniform_buffer,
+        buffer, buffer_group, group_layout, pipeline, pipeline_layout, read, read_write, shader,
+        uniform, uniform_buffer,
     },
 };
 
@@ -24,6 +24,15 @@ pub(crate) const POINT_BYTES: u64 = 8;
 /// Bytes of the points found in each brick: one packed in a word for each of its cell's
 /// corners.
 pub(crate) const FOUND_BYTES: u64 = 8 * 4;
+
+/// How many times a light script's work at a brick measuring again is, as timed on a large
+/// and a small GPU: 8 and 15.
+const BRICK_ITEMS: u32 = 16;
+
+/// Dispatches finding the points of a field's surface is split into, and how many times a
+/// light script's work at a brick it is.
+const FIND_PARTS: u32 = 16;
+const FIND_ITEMS: u32 = 2;
 
 /// Makes a field a true distance to its own surface, as a step: the surface stays where it
 /// is, and the values about it become how far away it is. It reads its input near the
@@ -74,8 +83,8 @@ impl TrueDistances {
         })
     }
 
-    /// Records the pass writing `input`'s distances, measured again, into `output`, two
-    /// fields on the same grid, as [`StepRunner::run`] does a script's.
+    /// Records measuring `input`'s distances again into `output`, all at once: see
+    /// [`Self::work`].
     pub fn run(
         &self,
         device: &wgpu::Device,
@@ -84,29 +93,47 @@ impl TrueDistances {
         input: Banded,
         output: Banded,
     ) {
+        self.work(device, runner, input, output)
+            .record(device, encoder);
+    }
+
+    /// The work writing `input`'s distances, measured again, into `output`, two fields on
+    /// the same grid, as [`StepRunner::work`] is for a script.
+    pub fn work(
+        &self,
+        device: &wgpu::Device,
+        runner: &StepRunner,
+        input: Banded,
+        output: Banded,
+    ) -> StepWork {
         let cells = sparse::cells(input.field.grid());
-        let points = self.points(device, input.field);
-        let prepare = |pass: &mut wgpu::ComputePass| {
-            pass.set_bind_group(2, &points.first, &[]);
-            pass.set_pipeline(&self.find);
-            dispatch_over(pass, WORKGROUP_SIZE, cells);
-            pass.set_pipeline(&self.gather);
-            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
-            self.spread(pass, &points, cells);
-        };
+        // In layers of cells, as finding points in many bricks at once takes long.
+        let layers = cells
+            .z
+            .div_ceil(FIND_PARTS)
+            .next_multiple_of(WORKGROUP_SIZE);
+        let part = cells.with_z(layers);
+        let groups = part.map(|n| n.div_ceil(WORKGROUP_SIZE));
+        let items = (FIND_ITEMS * input.field.capacity()).div_ceil(FIND_PARTS);
+        let mut first: Vec<_> = (0..cells.z)
+            .step_by(layers as usize)
+            .map(|layer| (&self.find, layer, Over::Workgroups(groups, items)))
+            .collect();
+        first.push((&self.gather, 0, Over::grid(WORKGROUP_SIZE, cells + 1)));
+        let (prepare, known) = self.prepare(device, input.field, first);
         let writer = Writer {
             corners: &self.corners,
             values: vec![0; 4],
             // What it reads is not checked: it reads its input at the surface alone.
             nudge: 0.0,
-            prepare: Some((&prepare, &points.known)),
+            brick_items: BRICK_ITEMS,
+            prepare,
+            own: Some(known),
         };
-        runner.write(device, encoder, &writer, &self.bricks, input, output);
+        runner.write(device, writer, &self.bricks, input, output)
     }
 
-    /// Records the pass writing `input`'s distances, measured again roughly, into `output`,
-    /// two fields held at their cells' corners alone, as [`StepRunner::run_corners`] does a
-    /// script's: so a rough look sees the steps after reach as far as they will.
+    /// Records measuring distances again roughly, all at once: see [`Self::corners_work`].
     pub fn run_corners(
         &self,
         device: &wgpu::Device,
@@ -115,98 +142,82 @@ impl TrueDistances {
         input: &SparseSdf,
         output: &SparseSdf,
     ) {
-        let cells = sparse::cells(input.grid());
-        let points = self.points(device, input);
-        let prepare = |pass: &mut wgpu::ComputePass| {
-            pass.set_bind_group(2, &points.first, &[]);
-            pass.set_pipeline(&self.seed);
-            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
-            self.spread(pass, &points, cells);
-        };
+        self.corners_work(device, runner, input, output)
+            .record(device, encoder);
+    }
+
+    /// The work writing `input`'s distances, measured again roughly, into `output`, two
+    /// fields held at their cells' corners alone, as [`StepRunner::corners_work`] is for a
+    /// script: so a rough look sees the steps after reach as far as they will.
+    pub fn corners_work(
+        &self,
+        device: &wgpu::Device,
+        runner: &StepRunner,
+        input: &SparseSdf,
+        output: &SparseSdf,
+    ) -> StepWork {
+        let corners = sparse::cells(input.grid()) + 1;
+        let first = vec![(&self.seed, 0, Over::grid(WORKGROUP_SIZE, corners))];
+        let (prepare, known) = self.prepare(device, input, first);
         let writer = Writer {
             corners: &self.rough,
             values: vec![0; 4],
             nudge: 0.0,
-            prepare: Some((&prepare, &points.known)),
+            brick_items: BRICK_ITEMS,
+            prepare,
+            own: Some(known),
         };
-        runner.write_corners(device, encoder, &writer, input, output);
+        runner.write_corners(device, writer, input, output)
     }
 
-    /// Records the rounds passing `points` on from corner to corner of a grid of `cells`.
-    fn spread(&self, pass: &mut wgpu::ComputePass, points: &Points, cells: UVec3) {
-        pass.set_pipeline(&self.spread);
-        for round in &points.rounds {
-            pass.set_bind_group(2, round, &[]);
-            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
-        }
-    }
-
-    /// Room for the points of `field`'s surface.
-    fn points(&self, device: &wgpu::Device, field: &SparseSdf) -> Points {
-        let grid = field.grid();
-        let cells = sparse::cells(grid);
-        let points = |label| {
-            let corners = (cells + 1).as_u64vec3().element_product();
-            buffer(
-                device,
-                label,
-                corners * POINT_BYTES,
-                wgpu::BufferUsages::STORAGE,
-            )
-        };
-        // Each pass reads what the one before wrote.
-        let points = [
-            points("distill surface points"),
-            points("distill surface points spread"),
-        ];
+    /// What finds the points of `field`'s surface, by the passes of `first`, each told a
+    /// number and going over so much, then spreads them from corner to corner; and the
+    /// group holding the points each corner knows of in the end.
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        field: &SparseSdf,
+        first: Vec<(&wgpu::ComputePipeline, u32, Over)>,
+    ) -> (Vec<Dispatch>, wgpu::BindGroup) {
+        const LABEL: &str = "distill surface points";
+        let corners = sparse::cells(field.grid()) + 1;
+        let bytes = corners.as_u64vec3().element_product() * POINT_BYTES;
+        // Each round of spreading reads what the one before wrote, and writes the other.
+        let points = [(); 2].map(|()| buffer(device, LABEL, bytes, wgpu::BufferUsages::STORAGE));
         let found = buffer(
             device,
             "distill surface points found",
             u64::from(field.capacity().max(1)) * FOUND_BYTES,
             wgpu::BufferUsages::STORAGE,
         );
-        let prepare_group = |from: usize, reach: u32| {
-            let reach = uniform_buffer(device, "distill surface points reach", &[reach, 0, 0, 0]);
-            buffer_group(
-                device,
-                "distill surface points",
-                &self.prepare_layout,
-                &[
-                    (0, &points[from]),
-                    (1, &points[1 - from]),
-                    (2, &found),
-                    (3, &reach),
-                ],
-            )
+        let read = field.read_group(device, &SparseSdf::read_layout(device));
+        let dispatch = |pipeline: &wgpu::ComputePipeline, told: u32, from: usize, over| {
+            let told = uniform_buffer(device, LABEL, &[told, 0, 0, 0]);
+            let buffers = [
+                (0, &points[from]),
+                (1, &points[1 - from]),
+                (2, &found),
+                (3, &told),
+            ];
+            let group = buffer_group(device, LABEL, &self.prepare_layout, &buffers);
+            Dispatch {
+                pipeline: pipeline.clone(),
+                groups: vec![(0, read.clone()), (2, group)],
+                over,
+            }
         };
-        // The first of `points` is written first, and by each round the other.
-        let first = prepare_group(1, 0);
-        let rounds: Vec<_> = reaches(grid)
-            .enumerate()
-            .map(|(round, reach)| prepare_group(round % 2, reach))
+        let mut dispatches: Vec<_> = (first.into_iter())
+            .map(|(pipeline, told, over)| dispatch(pipeline, told, 1, over))
             .collect();
-        let known = buffer_group(
-            device,
-            "distill surface points known",
-            &self.known_layout,
-            &[(0, &points[rounds.len() % 2])],
-        );
-        Points {
-            first,
-            rounds,
-            known,
+        let mut from = 0;
+        for reach in reaches(field.grid()) {
+            let over = Over::grid(WORKGROUP_SIZE, corners);
+            dispatches.push(dispatch(&self.spread, reach, from, over));
+            from = 1 - from;
         }
+        let known = buffer_group(device, LABEL, &self.known_layout, &[(0, &points[from])]);
+        (dispatches, known)
     }
-}
-
-/// What the passes finding the points of a field's surface bind.
-struct Points {
-    /// For the passes finding the first points.
-    first: wgpu::BindGroup,
-    /// For each round of spreading them.
-    rounds: Vec<wgpu::BindGroup>,
-    /// The points each corner knows of in the end, for the passes writing the output.
-    known: wgpu::BindGroup,
 }
 
 /// How many corners away each round of spreading looks on `grid`: one, then halving from

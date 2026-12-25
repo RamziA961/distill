@@ -165,6 +165,32 @@ fn a_shape_grown_after_measuring_distances_again_is_whole() {
     }
 }
 
+/// A shape measured again and hollowed, then trimmed to less than it, keeps the wall whose
+/// outside the trimming took away: the grid holds the shape as it was measured, not only
+/// what is left of it.
+#[test]
+fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
+    let mut app = headless_app();
+    let [ball, hollow, trim] = [
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.1; }",
+        "import distill::sdf::shell;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return shell(d, 0.2); }",
+        "import distill::sdf::box;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, box(p, vec3<f32>(0.95))); }",
+    ]
+    .map(|script| PipelineStep::new(add_script(&mut app, script)));
+    let measure = PipelineStep::built_in(Operation::TrueDistances);
+    let entity = blank(&mut app, vec![ball, measure, hollow, trim]);
+    let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+    let values = read_back(app.world(), entity);
+    // Along z, the wall is from 0.9 to where the box trims it.
+    for (z, solid) in [(0.85, false), (0.925, true), (0.97, false)] {
+        let voxel = ((Vec3::new(0.0, 0.0, z) - grid.min) / grid.voxel_size).as_uvec3();
+        let value = values[grid.linear_index(voxel)];
+        assert_eq!(value < 0.0, solid, "{value} at {z}");
+    }
+}
+
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
 #[test]
 fn nothing_stays_nothing_until_a_shape_is_added() {

@@ -81,6 +81,10 @@ not done after each one: it takes several times as long as a script, softens sha
 little, and only steps that rely on distances need it. It reads its input at the surface
 alone, so the field before it holds no more than that.
 
+It cannot see past the grid. The grid makes room for all of the shape it measures, but of
+one with no end, such as a tilted ground plane, distances by the grid's edge can be too
+large.
+
 ## A step's bricks
 
 A step runs its script at every cell's corners first, then in the bricks of the cells near
@@ -135,7 +139,7 @@ computed again first, just as its run did.
 | Asking for runs and taking them up | `crates/distill_bevy/src/pipeline/run.rs` |
 | Recording a run | `crates/distill_bevy/src/pipeline/job.rs`, over the fields in `crates/distill_bevy/src/pipeline/fields.rs` |
 | Programs | `crates/distill_bevy/src/steps.rs` |
-| One step on the GPU | `crates/distill_gpu/src/step.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
+| One step on the GPU, and its work in parts | `crates/distill_gpu/src/step.rs` and `crates/distill_gpu/src/step_work.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
 | Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/` |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |
 | Bricks used, and running again | `crates/distill_bevy/src/pipeline/counts.rs` |

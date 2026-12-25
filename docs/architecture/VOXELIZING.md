@@ -75,6 +75,9 @@ Rules it keeps:
   and would grow and shrink it for ever.
 - A result with no end on a side, such as a ground plane, gets no room there and is reported
   as cut.
+- A step that needs all of its input's surface, such as `TrueDistances`, gets room for that
+  input too, though the steps after trim it: a surface past the grid would be missed. An
+  input with no end on a side gets none there.
 - Room comes in whole steps and shrinks only once well past what is needed, so dragging a
   value rarely voxelizes again.
 

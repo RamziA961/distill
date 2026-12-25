@@ -1,15 +1,18 @@
 //! Running a pipeline's steps on the GPU: each step's [`StepProgram`], its script with its
 //! values and what the GPU built from them, and [`GpuSteps`], which runs them.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 use bevy::{
     prelude::*,
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
 use distill_gpu::{
-    Banded, BrickTally, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
-    StepRunner, TrueDistances,
+    Banded, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf, StepRunner,
+    StepWork, TrueDistances,
 };
 
 use crate::Operation;
@@ -49,6 +52,15 @@ pub(crate) enum StepProgram {
 }
 
 impl StepProgram {
+    /// Whether it must find its input's whole surface within the grid, not only what the
+    /// steps after leave of it.
+    pub(crate) fn needs_whole_surface(&self) -> bool {
+        match self {
+            Self::Script(_) => false,
+            Self::BuiltIn(Operation::TrueDistances) => true,
+        }
+    }
+
     /// Whether it may read its input past the surface: how far its input holds values in
     /// bricks then follows from how far its output does.
     pub(crate) fn reads_past_surface(&self) -> bool {
@@ -176,72 +188,100 @@ impl GpuSteps {
         })
     }
 
-    /// Records running `program` from `input` into `output`, and counting the bricks it
-    /// asks for into `tally` if given. A script the GPU refuses passes its input through,
-    /// and its error is returned.
-    pub(crate) fn run(
+    /// The work running `program` from `input` into `output`. A script the GPU refuses
+    /// passes its input through, and its error is given.
+    pub(crate) fn work(
         &self,
         device: &RenderDevice,
-        encoder: &mut CommandEncoder,
         program: &StepProgram,
         input: Banded,
         output: Banded,
-        tally: Option<&mut BrickTally>,
-    ) -> Result<(), ScriptError> {
+    ) -> (StepWork, Option<ScriptError>) {
         let wgpu_device = device.wgpu_device();
-        let ran = match program {
+        match program {
             StepProgram::Script(program) => {
                 let built = program.step(device, &self.runner);
                 let step = built.as_ref().unwrap_or(&self.identity);
-                self.runner.run(wgpu_device, encoder, step, input, output);
-                built.map(|_| ())
+                let work = self.runner.work(wgpu_device, step, input, output);
+                (work, built.err())
             }
             StepProgram::BuiltIn(Operation::TrueDistances) => {
-                self.true_distances
-                    .run(wgpu_device, encoder, &self.runner, input, output);
-                Ok(())
+                let work = self
+                    .true_distances
+                    .work(wgpu_device, &self.runner, input, output);
+                (work, None)
             }
-        };
-        if let Some(tally) = tally {
-            tally.record(encoder, output.field);
         }
-        ran
     }
 
-    /// Records running `program` from `input` into `output` at their cells' corners alone,
-    /// nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A script the GPU
-    /// refuses passes its input through, and its error is returned.
-    pub(crate) fn run_corners(
+    /// The work running `program` from `input` into `output` at their cells' corners alone,
+    /// nudging what it reads by `nudge`: see [`StepRunner::corners_work`]. A script the GPU
+    /// refuses passes its input through, as in a run, which reports it.
+    pub(crate) fn corners_work(
         &self,
         device: &RenderDevice,
-        encoder: &mut CommandEncoder,
         program: &StepProgram,
         input: &SparseSdf,
         output: &SparseSdf,
         nudge: f32,
-    ) -> Result<(), ScriptError> {
-        let built = match program {
-            StepProgram::Script(program) => program.look(device, &self.runner),
-            StepProgram::BuiltIn(Operation::TrueDistances) => {
-                self.true_distances.run_corners(
-                    device.wgpu_device(),
-                    encoder,
-                    &self.runner,
-                    input,
-                    output,
-                );
-                return Ok(());
+    ) -> StepWork {
+        let wgpu_device = device.wgpu_device();
+        match program {
+            StepProgram::Script(program) => {
+                let built = program.look(device, &self.runner);
+                let look = built.as_ref().unwrap_or(&self.identity_look);
+                self.runner
+                    .corners_work(wgpu_device, look, input, output, nudge)
             }
-        };
-        self.runner.run_corners(
-            device.wgpu_device(),
-            encoder,
-            built.as_ref().unwrap_or(&self.identity_look),
-            input,
-            output,
-            nudge,
-        );
-        built.map(|_| ())
+            StepProgram::BuiltIn(Operation::TrueDistances) => {
+                self.true_distances
+                    .corners_work(wgpu_device, &self.runner, input, output)
+            }
+        }
+    }
+}
+
+/// The work of several steps, one after another: its items are all of theirs, in order.
+pub(crate) struct StepsWork(Vec<StepWork>);
+
+impl StepsWork {
+    pub(crate) fn new(steps: Vec<StepWork>) -> Self {
+        Self(steps)
+    }
+
+    /// How many steps' work it is.
+    pub(crate) fn steps(&self) -> usize {
+        self.0.len()
+    }
+
+    /// How many items it has.
+    pub(crate) fn items(&self) -> u32 {
+        self.0.iter().map(StepWork::items).sum()
+    }
+
+    /// Records `part` of its items, calling `done` after the last of each step's with the
+    /// step's index: the next step may write over what it wrote.
+    pub(crate) fn record_part(
+        &self,
+        device: &RenderDevice,
+        encoder: &mut CommandEncoder,
+        part: Range<u32>,
+        mut done: impl FnMut(&mut CommandEncoder, usize),
+    ) {
+        let mut first = 0;
+        for (index, step) in self.0.iter().enumerate() {
+            let end = first + step.items();
+            let part = part.start.max(first)..part.end.min(end);
+            if !part.is_empty() {
+                let last = part.end == end;
+                let part = part.start - first..part.end - first;
+                step.record_part(device.wgpu_device(), encoder, part);
+                if last {
+                    done(encoder, index);
+                }
+            }
+            first = end;
+        }
     }
 }
 
