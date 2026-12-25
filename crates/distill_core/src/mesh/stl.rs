@@ -19,11 +19,7 @@ impl TriangleMesh {
             Some(triangles) => binary_corners(triangles?)?,
             None => text_corners(&String::from_utf8_lossy(bytes))?,
         };
-        let mesh = joined(&corners);
-        if mesh.is_empty() {
-            return Err(ReadMeshError::NoTriangles);
-        }
-        Ok(mesh)
+        joined(&corners)
     }
 }
 
@@ -147,7 +143,8 @@ mod tests {
             [Vec3::ZERO, Vec3::X, Vec3::Y],
             [-Vec3::ZERO, Vec3::Y, Vec3::Z],
             [Vec3::X, Vec3::X, Vec3::Y],
-        ]);
+        ])
+        .unwrap();
         assert_eq!(mesh.positions.len(), 4);
         assert_eq!(mesh.triangles, [[0, 1, 2], [0, 2, 3]]);
     }

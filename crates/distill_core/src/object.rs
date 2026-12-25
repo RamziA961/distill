@@ -12,7 +12,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
-use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError};
+use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError, mesh::MOST_TRIANGLES};
 
 /// The extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill";
@@ -25,9 +25,12 @@ const FORMAT: u32 = 1;
 const TEXT: &str = "object.ron";
 const MESH: &str = "mesh.glb";
 
-/// The most a file in an object file may unpack to, in bytes: far past any mesh that can be
-/// worked on. A small zip can unpack to far more than memory holds.
-const MOST_BYTES: u64 = 1 << 31;
+/// The most a file in an object file may unpack to, in bytes, as a small zip can unpack to far
+/// more than memory holds.
+const MOST_BYTES: u64 = 3 << 30;
+// Any mesh that can be read fits, or an object could be saved and never opened: a triangle
+// takes 48 bytes in a GLB at most, for its indices and three corners of its own.
+const _: () = assert!(MOST_TRIANGLES as u64 * 48 < MOST_BYTES);
 
 /// An object as it is saved.
 #[derive(Clone, Debug, PartialEq)]

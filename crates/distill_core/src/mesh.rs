@@ -35,10 +35,24 @@ pub enum ReadMeshError {
     File { path: String, error: String },
     #[error("it has no triangles")]
     NoTriangles,
+    #[error("it has more than {MOST_TRIANGLES} triangles, the most a mesh may have")]
+    TooManyTriangles,
 }
 
-/// The mesh of `triangles`, corners in the same place made one vertex.
-fn joined(triangles: &[[Vec3; 3]]) -> TriangleMesh {
+/// The most triangles a mesh may be read with, whatever its format, so that one read from any
+/// of them can be saved in an object and read back.
+#[cfg(not(test))]
+pub(crate) const MOST_TRIANGLES: usize = 50_000_000;
+/// Few enough to test with.
+#[cfg(test)]
+pub(crate) const MOST_TRIANGLES: usize = 10_000;
+
+/// The mesh of `triangles`, corners in the same place made one vertex. A triangle left with
+/// fewer than three corners has no area and is dropped.
+fn joined(triangles: &[[Vec3; 3]]) -> Result<TriangleMesh, ReadMeshError> {
+    if triangles.len() > MOST_TRIANGLES {
+        return Err(ReadMeshError::TooManyTriangles);
+    }
     let mut mesh = TriangleMesh::default();
     let mut vertices: FxHashMap<[u32; 3], u32> = FxHashMap::default();
     for corners in triangles {
@@ -55,7 +69,10 @@ fn joined(triangles: &[[Vec3; 3]]) -> TriangleMesh {
             mesh.triangles.push(triangle);
         }
     }
-    mesh
+    if mesh.is_empty() {
+        return Err(ReadMeshError::NoTriangles);
+    }
+    Ok(mesh)
 }
 
 /// The point the next three of `words` give, if they are numbers.
@@ -192,6 +209,33 @@ mod tests {
         assert_eq!(u32::from_le_bytes(out[80..84].try_into().unwrap()), 1);
         let normal_z = f32::from_le_bytes(out[92..96].try_into().unwrap());
         assert_eq!(normal_z, 1.0);
+    }
+
+    /// One read from any format can be saved as a GLB in an object, which must open again.
+    #[test]
+    fn a_mesh_has_the_same_most_triangles_in_every_format() {
+        let strip = |triangles: usize| TriangleMesh {
+            positions: (0..triangles + 2)
+                .map(|i| Vec3::new(i as f32, (i % 2) as f32, 0.0))
+                .collect(),
+            triangles: (0..triangles as u32).map(|i| [i, i + 1, i + 2]).collect(),
+        };
+        let read = |mesh: &TriangleMesh| {
+            let (mut obj, mut stl, mut glb) = (Vec::new(), Vec::new(), Vec::new());
+            mesh.write_obj(&mut obj).unwrap();
+            mesh.write_stl(&mut stl).unwrap();
+            mesh.write_glb(&mut glb).unwrap();
+            [
+                TriangleMesh::read_obj(str::from_utf8(&obj).unwrap()),
+                TriangleMesh::read_stl(&stl),
+                TriangleMesh::read_gltf(&glb, |_| unreachable!()),
+            ]
+        };
+        let most = strip(MOST_TRIANGLES);
+        assert!(read(&most).iter().all(|read| read.as_ref() == Ok(&most)));
+        for read in read(&strip(MOST_TRIANGLES + 1)) {
+            assert_eq!(read, Err(ReadMeshError::TooManyTriangles));
+        }
     }
 
     #[test]

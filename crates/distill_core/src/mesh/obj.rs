@@ -61,11 +61,7 @@ impl TriangleMesh {
             return Err(ReadMeshError::MissingVertex(furthest.1));
         }
         let corners: Vec<_> = (mesh.iter_triangles()).map(|t| [t.a, t.b, t.c]).collect();
-        let mesh = joined(&corners);
-        if mesh.is_empty() {
-            return Err(ReadMeshError::NoTriangles);
-        }
-        Ok(mesh)
+        joined(&corners)
     }
 }
 

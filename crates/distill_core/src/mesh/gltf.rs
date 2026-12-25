@@ -15,11 +15,8 @@ use glam::{Mat4, Quat, Vec3};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, de::IgnoredAny};
 
-use super::{ReadMeshError, TriangleMesh, joined};
+use super::{MOST_TRIANGLES, ReadMeshError, TriangleMesh, joined};
 
-/// The most triangles a scene may have. A small file can place one mesh many times over, and
-/// each takes 36 bytes while it is read.
-const MOST_TRIANGLES: usize = 50_000_000;
 /// The most elements an accessor may have that are not in the file, but zero.
 const MOST_ZEROS: usize = 1 << 24;
 
@@ -64,11 +61,7 @@ impl TriangleMesh {
             buffers,
             read,
         };
-        let mesh = joined(&file.scene_corners()?);
-        if mesh.is_empty() {
-            return Err(ReadMeshError::NoTriangles);
-        }
-        Ok(mesh)
+        joined(&file.scene_corners()?)
     }
 }
 
@@ -330,8 +323,9 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
                 _ => vertices.len().saturating_sub(2),
             };
             if corners.len() + count > MOST_TRIANGLES {
-                let many = format!("more than {MOST_TRIANGLES} triangles");
-                return Err(ReadMeshError::Unsupported(many));
+                // A small file can place one mesh many times over, and each triangle takes
+                // 36 bytes here, so they are counted before they are read.
+                return Err(ReadMeshError::TooManyTriangles);
             }
             for i in 0..count {
                 let [a, b, c] = match primitive.mode {
