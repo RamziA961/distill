@@ -78,7 +78,7 @@ The code is a Cargo workspace of six crates, on Bevy 0.20:
 flowchart TD
     app["distill<br/>the app"] --> bevy["distill_bevy<br/>Bevy plugins"]
     bevy --> gpu["distill_gpu<br/>GPU passes, WESL library"]
-    bevy --> core["distill_core<br/>geometry, no GPU"]
+    bevy --> core["distill_core<br/>meshes, fields, objects; no GPU"]
     gpu --> core
     app --> core
     app --> protocol["distill_protocol<br/>methods and commands"]
@@ -91,7 +91,7 @@ flowchart TD
 | `distill`, in `src/` | The app: the window, camera and scene, the open object, the editor, exports, the command line and the control server. |
 | `crates/distill_bevy` | One Bevy plugin per stage of turning a mesh into a model. `DistillPlugins` adds them all. |
 | `crates/distill_gpu` | GPU passes against wgpu, with no Bevy: the voxelizer, the script runner, sparse fields, checks of a field and reading one back; and the shared WESL modules. |
-| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes, and questions about a field. |
+| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and questions about a field. |
 | `crates/distill_protocol` | What the running app can be asked and what it answers, each type with a JSON schema. |
 | `crates/distill_mcp` | The MCP server, which turns the control server into tools. No state. |
 

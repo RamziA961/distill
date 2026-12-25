@@ -8,10 +8,11 @@ use distill_bevy::{
     BvhTargetMarker, FieldSource, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker,
     WorkBox,
 };
+use distill_core::object::{OBJECT_EXTENSION, ObjectFile, SourceFile};
 
 use super::{
     OpenObject,
-    file::{self, OBJECT_EXTENSION, ObjectError, ObjectFile, Source, SourceFile},
+    file::{self, ObjectError, Source},
     file_name,
 };
 use crate::{
@@ -70,7 +71,7 @@ impl Models<'_, '_> {
     /// steps.
     fn resize(&mut self, object: &mut OpenObject, size: f32) -> Result<(), ObjectError> {
         let source = SourceFile::Blank { size };
-        let loaded = source.load()?;
+        let loaded = file::load(&source)?;
         let pipeline = self
             .targets
             .get(object.model)
@@ -96,7 +97,7 @@ impl Models<'_, '_> {
         let (object_path, file) = if command == FileCommand::Open {
             (Some(path.to_path_buf()), ObjectFile::read(&bytes)?)
         } else {
-            let source = SourceFile::import(path, bytes)?;
+            let source = file::import(path, bytes)?;
             let steps = Vec::new();
             (None, ObjectFile { steps, source })
         };
@@ -127,7 +128,7 @@ impl Models<'_, '_> {
         name: String,
         file: ObjectFile,
     ) -> Result<(), ObjectError> {
-        let source = file.source.load()?;
+        let source = file::load(&file.source)?;
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
         }

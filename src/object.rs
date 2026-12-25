@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
+use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
-use file::{ObjectError, ObjectFile, SourceFile, StepFile};
+use file::ObjectError;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};

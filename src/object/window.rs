@@ -9,10 +9,10 @@ use bevy::{
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use distill_bevy::{Pipeline, ScriptSource};
+use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
     FileCommand, OpenObject,
-    file::OBJECT_EXTENSION,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{

@@ -7,10 +7,9 @@ use std::{
 };
 
 use bevy::{ecs::system::SystemParam, prelude::*};
+use distill_core::object::Operation;
 
-use super::{
-    Operation, Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError,
-};
+use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},

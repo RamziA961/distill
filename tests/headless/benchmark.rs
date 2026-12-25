@@ -8,20 +8,33 @@
 use std::{f32::consts::PI, path::PathBuf};
 
 use bevy::math::Vec3;
+use distill_core::object::StepFile;
 use distill_protocol::{Hit, Measurement};
 
-use super::{asset, edit_object, folder, measure};
+use super::{asset, edit_steps, folder, measure};
 
-/// Benchmark `name`'s object, with its text changed from `from` to `to` if given: the same
-/// pipeline with one thing changed, to measure what that thing does.
-fn object(name: &str, edit: Option<(&str, &str)>) -> PathBuf {
-    let file = asset(&format!("benchmark/{name}.distill"));
-    let Some((from, to)) = edit else {
-        return file;
-    };
+/// Benchmark `name`'s object.
+fn object(name: &str) -> PathBuf {
+    asset(&format!("benchmark/{name}.distill"))
+}
+
+/// Benchmark `name`'s object with its steps as `change` leaves them: the same pipeline with
+/// one thing changed, to measure what that thing does.
+fn changed(name: &str, change: impl FnOnce(&mut [StepFile])) -> PathBuf {
     let edited = folder(&format!("benchmark_{name}")).join(format!("{name}.distill"));
-    edit_object(&file, &edited, from, to);
+    edit_steps(&object(name), &edited, change);
     edited
+}
+
+/// Sets the parameter `name` of the one step of `steps` whose script has it.
+fn set(steps: &mut [StepFile], name: &str, value: f64) {
+    let declared = format!("override {name}: f32");
+    let mut scripts = (steps.iter_mut())
+        .filter_map(StepFile::script_mut)
+        .filter(|script| script.text.contains(&declared));
+    let script = scripts.next().expect("a step has the parameter");
+    script.values.insert(name.into(), value);
+    assert!(scripts.next().is_none(), "two steps have {name}");
 }
 
 /// A point or direction as `distill measure` reads it.
@@ -75,8 +88,8 @@ fn moved(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> f32 {
 #[test]
 fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let thickness = 0.004;
-    let hollow = object("hollow", None);
-    let solid = object("hollow", Some(("enabled: true", "enabled: false")));
+    let hollow = object("hollow");
+    let solid = changed("hollow", |steps| steps[0].enabled = false);
     let source = measure(&solid, &box_and_volume());
     let (min, max) = extent(&source);
 
@@ -191,7 +204,7 @@ fn a_vase_is_a_cylinder_hollowed_with_its_top_open() {
     let mut asked = box_and_volume();
     asked.extend(down(0.0, 0.0, 60.0));
     asked.extend(ray([-40.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    let vase = measure(&object("vase", None), &asked);
+    let vase = measure(&object("vase"), &asked);
     let voxel = vase.voxel_size;
 
     let expected = ([-radius, bottom, -radius], [radius, top, radius]);
@@ -239,14 +252,8 @@ fn a_fillet_is_the_shape_and_size_asked_for() {
     let mut asked = box_and_volume();
     asked.extend(down(post + k / 4.0, 0.0, 40.0));
     asked.extend(down(post + k + 1.0, 0.0, 40.0));
-    let filleted = measure(&object("fillet", None), &asked);
-    let sharp = measure(
-        &object(
-            "fillet",
-            Some(("override k: f32 = 6.0;", "override k: f32 = 0.001;")),
-        ),
-        &asked,
-    );
+    let filleted = measure(&object("fillet"), &asked);
+    let sharp = measure(&changed("fillet", |steps| set(steps, "k", 0.001)), &asked);
 
     let voxel = filleted.voxel_size.max(sharp.voxel_size);
     let off = moved(extent(&filleted), extent(&sharp));
@@ -297,12 +304,9 @@ fn embossed_studs_stand_where_and_as_high_as_asked_for() {
             .flat_map(|&(x, z)| down(x, z, 20.0)),
     );
 
-    let embossed = measure(&object("emboss", None), &asked);
+    let embossed = measure(&object("emboss"), &asked);
     let plain = measure(
-        &object(
-            "emboss",
-            Some(("override height: f32 = 1.5;", "override height: f32 = 0.0;")),
-        ),
+        &changed("emboss", |steps| set(steps, "height", 0.0)),
         &asked,
     );
     let voxel = embossed.voxel_size.max(plain.voxel_size);

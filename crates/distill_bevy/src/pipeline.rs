@@ -19,9 +19,7 @@ mod run;
 mod status;
 mod wanted;
 
-pub use assets::{
-    Operation, PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript, step_label,
-};
+pub use assets::{PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript};
 pub(crate) use fitting::Fitting;
 pub use status::{PipelineStatus, StepError};
 

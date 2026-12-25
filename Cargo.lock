@@ -2726,7 +2726,6 @@ dependencies = [
  "js-sys",
  "kittest",
  "rfd",
- "ron",
  "serde",
  "serde_json",
  "strum",
@@ -2759,10 +2758,12 @@ dependencies = [
  "bytemuck",
  "glam",
  "percent-encoding",
+ "ron",
  "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@ use std::{
     process::Output,
 };
 
-use super::{asset, distill, edit_object, folder};
+use super::{asset, distill, edit_steps, folder};
 
 /// Runs `distill export` on `file`, writing into `dir`.
 fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
@@ -79,7 +79,9 @@ fn the_files_take_the_name_given() {
 fn a_step_that_does_not_compile_fails_the_run_and_writes_nothing() {
     let dir = folder("export_fails");
     let file = dir.join("broken.distill");
-    edit_object(&cow(), &file, "return d - amount;", "return d - amount +;");
+    edit_steps(&cow(), &file, |steps| {
+        steps[0].script_mut().unwrap().text.push_str("not a script");
+    });
     let export = dir.join("out");
 
     let output = export_into(&file, &export, &[]);

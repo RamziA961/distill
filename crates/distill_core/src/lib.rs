@@ -1,4 +1,4 @@
-//! Engine-independent geometry for distill.
+//! distill's model, apart from any engine: meshes, fields, and the objects they are saved in.
 //!
 //! Nothing here depends on Bevy or on a GPU API, so it can be unit tested on any
 //! machine. Types that are uploaded to the GPU are plain `#[repr(C)]` structs whose
@@ -9,6 +9,7 @@ pub mod field;
 pub mod geometry;
 pub mod grid;
 pub mod mesh;
+pub mod object;
 pub mod parallel;
 pub mod shape;
 pub mod sparse;

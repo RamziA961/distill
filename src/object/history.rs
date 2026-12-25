@@ -12,11 +12,9 @@
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
+use distill_core::object::{ScriptFile, StepFile};
 
-use super::{
-    OpenObject,
-    file::{ScriptFile, StepFile},
-};
+use super::{OpenObject, file::step_of};
 use crate::{
     command::{CommandError, Outcome},
     editor::Editor,
@@ -226,7 +224,9 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
         .iter()
         .zip(scripts)
         .map(|(step, script)| {
-            step.step(|_| script.expect("every step with a script was given one"))
+            step_of(step, |_| {
+                script.expect("every step with a script was given one")
+            })
         })
         .collect();
 }
@@ -326,10 +326,9 @@ pub fn move_history(
 
 #[cfg(test)]
 mod tests {
-    use distill_bevy::Operation;
+    use distill_core::object::{KindFile, Operation};
 
     use super::*;
-    use crate::object::file::KindFile;
 
     fn step(name: &str, script: &str) -> StepFile {
         StepFile::of_script(Some(name), script)
@@ -385,7 +384,11 @@ mod tests {
         history.note(id, first.clone(), Actor::You, 0.0);
         let with = |value: f64| {
             let mut steps = first.clone();
-            steps[0].script_mut().values.insert("amount".into(), value);
+            steps[0]
+                .script_mut()
+                .unwrap()
+                .values
+                .insert("amount".into(), value);
             steps
         };
         history.note(id, with(0.1), Actor::You, 1.0);
@@ -413,7 +416,11 @@ mod tests {
         history.note(id, first.clone(), Actor::You, 0.0);
         let with = |value: f64| {
             let mut steps = first.clone();
-            steps[0].script_mut().values.insert("amount".into(), value);
+            steps[0]
+                .script_mut()
+                .unwrap()
+                .values
+                .insert("amount".into(), value);
             steps
         };
         history.note(id, with(0.1), Actor::You, 1.0);
@@ -450,14 +457,14 @@ mod tests {
         world.init_resource::<Time<Real>>();
         let mut sources = Assets::<ScriptSource>::default();
         let mut pipelines = Assets::<Pipeline>::default();
-        let pipeline = pipelines.add(super::super::file::pipeline_of(&steps(), &mut sources));
+        let pipeline = pipelines.add(crate::object::file::pipeline_of(&steps(), &mut sources));
         world.insert_resource(sources);
         world.insert_resource(pipelines);
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: super::super::file::SourceFile::Blank { size: 2.0 },
+            source: distill_core::object::SourceFile::Blank { size: 2.0 },
             saved_size: None,
             pipeline: pipeline.clone(),
             saved: steps(),
@@ -535,7 +542,7 @@ mod tests {
         let world = app.world_mut();
         let pipeline = {
             let mut sources = world.resource_mut::<Assets<ScriptSource>>();
-            super::super::file::pipeline_of(&steps(), &mut sources)
+            crate::object::file::pipeline_of(&steps(), &mut sources)
         };
         let script = pipeline.steps[0].script().unwrap().source.clone();
         let pipeline = world.resource_mut::<Assets<Pipeline>>().add(pipeline);
@@ -543,7 +550,7 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: super::super::file::SourceFile::Blank { size: 2.0 },
+            source: distill_core::object::SourceFile::Blank { size: 2.0 },
             saved_size: None,
             pipeline,
             saved: steps(),
@@ -586,7 +593,7 @@ mod tests {
     #[test]
     fn restoring_reuses_the_scripts_that_hold_each_text() {
         let mut sources = Assets::<ScriptSource>::default();
-        let mut pipeline = super::super::file::pipeline_of(&steps(), &mut sources);
+        let mut pipeline = crate::object::file::pipeline_of(&steps(), &mut sources);
         let sources_of = |pipeline: &Pipeline| -> Vec<_> {
             let scripts = pipeline.steps.iter().filter_map(PipelineStep::script);
             scripts.map(|script| script.source.clone()).collect()
@@ -594,7 +601,7 @@ mod tests {
         let handles = sources_of(&pipeline);
         let mut target = steps();
         target.swap(0, 2);
-        target[1].script_mut().text = "b2".into();
+        target[1].script_mut().unwrap().text = "b2".into();
         let built_in = KindFile::BuiltIn(Operation::TrueDistances);
         target.insert(
             1,
@@ -612,7 +619,7 @@ mod tests {
         assert_eq!(scripts[2], handles[0]);
         assert!(!handles.contains(&scripts[3]));
         assert_eq!(
-            super::super::file::steps_of(&pipeline, &sources).unwrap(),
+            crate::object::file::steps_of(&pipeline, &sources).unwrap(),
             target
         );
     }

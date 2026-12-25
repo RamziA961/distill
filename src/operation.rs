@@ -1,7 +1,7 @@
 //! A built-in step's operation: as clients name it, as the pipeline does, and as the editor
 //! tells of it.
 
-use distill_bevy::Operation;
+use distill_core::object::Operation;
 use distill_protocol::Operation as Named;
 
 /// The operation a client names as `operation`.

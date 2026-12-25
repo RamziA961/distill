@@ -105,7 +105,7 @@ pub(super) fn selected_step(
 }
 
 /// What a step doing `operation` does and when to use it.
-fn built_in(ui: &mut egui::Ui, operation: distill_bevy::Operation) {
+fn built_in(ui: &mut egui::Ui, operation: distill_core::object::Operation) {
     let about = operation::about(operation);
     for text in [about.does, about.when] {
         ui.add_space(ui.spacing().item_spacing.y);

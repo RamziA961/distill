@@ -7,6 +7,7 @@ use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
     prelude::*,
 };
+use distill_core::object::{Operation, step_label};
 use serde::{Deserialize, Serialize};
 
 use crate::ScriptSource;
@@ -36,31 +37,6 @@ pub struct PipelineStep {
 pub enum StepKind {
     Script(StepScript),
     BuiltIn(Operation),
-}
-
-/// What a built-in step does: work no script can, as a script runs at each point on its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Operation {
-    /// Measures the distances again from the surface as the steps before left it, which
-    /// stays where it is: see [`distill_gpu::TrueDistances`].
-    TrueDistances,
-}
-
-impl Operation {
-    /// What a step doing it is called, unless it is named.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::TrueDistances => "true distances",
-        }
-    }
-}
-
-/// What a step goes by wherever steps are listed: the `name` it was given, unless that is
-/// blank, or else what it does, if it is built in. `None` for a script with no name.
-pub fn step_label(name: Option<&str>, operation: Option<Operation>) -> Option<&str> {
-    name.map(str::trim)
-        .filter(|name| !name.is_empty())
-        .or_else(|| operation.map(Operation::name))
 }
 
 /// A script and the values a step runs it with. The same script may run in several steps
