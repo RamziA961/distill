@@ -2745,8 +2745,6 @@ dependencies = [
  "distill_core",
  "distill_gpu",
  "naga",
- "ron",
- "serde",
  "thiserror 2.0.21",
 ]
 

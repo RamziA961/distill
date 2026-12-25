@@ -130,3 +130,4 @@ none.
 | 2026-12-25 | `distill export` and `export_mesh` write one file, an STL unless asked for an OBJ, in place of both. |
 | 2026-12-25 | The script library has patterns to texture a surface with (`distill::pattern`), each a height from 0 to 1, and ways to lay flat ones on a model. |
 | 2026-12-25 | Object files are `.distill` zips, holding the steps as `object.ron` and the mesh as `mesh.glb`, in place of one RON text file with the mesh as OBJ. The format moved to `distill_core::object`. `.distill.ron` files no longer open. |
+| 2026-12-25 | Removed `.pipeline.ron` files, which the app never opened: steps are saved only in objects. |
