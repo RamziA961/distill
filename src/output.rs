@@ -9,24 +9,26 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::{ReadbackError, SdfData};
+use distill_bevy::{FieldAt, PendingSparseRead, ReadbackError, SdfData};
 use distill_core::{Field, SparseField};
+use distill_protocol::{MeshFormat, SliceKind};
 
-use crate::{command::CommandError, object::OpenObject};
+use crate::{
+    command::{CommandError, Outcome},
+    object::OpenObject,
+};
 
 mod export;
 mod panel;
 mod snapshot;
 
-pub use export::export_mesh;
 pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
-pub use snapshot::export_slices;
 
 /// What to name an export's files: `name` if given, else the open object's name, checked to
 /// be a file name and not a path. With several SDFs, each after the first is numbered.
 fn export_names(
     name: Option<String>,
-    object: Option<&OpenObject>,
+    object: Option<&str>,
     count: usize,
 ) -> Result<Vec<String>, CommandError> {
     let name = match name {
@@ -39,7 +41,7 @@ fn export_names(
             }
             name
         }
-        None => object.map_or("model", OpenObject::export_name).to_string(),
+        None => object.unwrap_or("model").to_string(),
     };
     Ok((0..count)
         .map(|index| match index {
@@ -49,29 +51,143 @@ fn export_names(
         .collect())
 }
 
-/// A computed SDF's entity and its field, read back from the GPU.
-type ReadBack = (Entity, SparseField);
+/// What to export, and where to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportRequest {
+    /// The folder to write into, or a new one in `temp/`.
+    pub dir: Option<PathBuf>,
+    /// The files' name, or the object's.
+    pub name: Option<String>,
+    pub kind: ExportKind,
+}
 
-/// Every computed SDF's field, read back from the GPU. Refused if none can be read, or there
-/// is nothing in any.
-fn read_back(
-    sdfs: &Query<(Entity, &SdfData)>,
-    device: &RenderDevice,
-    queue: &RenderQueue,
-) -> Result<Vec<ReadBack>, CommandError> {
-    let mut read = Vec::new();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    /// The surface as a mesh, in this format or each there is.
+    Mesh(Option<MeshFormat>),
+    /// An image for each of the grid's layers.
+    Slices(SliceKind),
+}
+
+/// An export under way: its fields' copies on their way back from the GPU. Once they are
+/// here the open object is needed no more, and the rest can be done on any thread.
+struct Exporting {
+    request: ExportRequest,
+    object: Option<String>,
+    copies: Vec<(Entity, PendingSparseRead)>,
+    /// Why others are left out.
+    problems: Vec<String>,
+}
+
+/// Starts exporting every computed SDF as `request` asks, without waiting for the GPU.
+fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, CommandError> {
+    world
+        .run_system_cached_with(copy_fields, request)
+        .map_err(|error| CommandError::new(format!("The export could not start: {error}")))
+}
+
+fn copy_fields(
+    In(request): In<ExportRequest>,
+    object: Option<Res<OpenObject>>,
+    sdfs: Query<(Entity, &SdfData)>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) -> Exporting {
+    let mut copies = Vec::new();
     let mut problems = Vec::new();
     for (entity, sdf) in sdfs.iter() {
-        match sdf.read_back(device, queue) {
+        match sdf.start_read_back_at(FieldAt::Result, &device, &queue) {
             None => problems.push(format!("{entity} is not computed yet.")),
-            Some(Err(ReadbackError::NotWhole)) => problems.push(format!(
-                "{entity}'s steps are still being run again; try once they settle."
-            )),
-            Some(Err(error)) => problems.push(format!("Cannot read the SDF of {entity}: {error}")),
-            Some(Ok(field)) => read.push((entity, field)),
+            Some(copy) => copies.push((entity, copy)),
         }
     }
-    if read.is_empty() {
+    Exporting {
+        request,
+        object: object.map(|object| object.export_name().to_string()),
+        copies,
+        problems,
+    }
+}
+
+/// Exports as `request` asks, waiting for the GPU: for the command line and the control
+/// server, which answer once it is done.
+pub fn export(world: &mut World, request: ExportRequest) -> Result<Outcome, CommandError> {
+    let exporting = start_export(world, request)?;
+    let device = world.resource::<RenderDevice>().wgpu_device();
+    exporting.finish(|copy| copy.wait(device))
+}
+
+impl Exporting {
+    /// Whether the fields are here, without waiting for them.
+    fn is_ready(&self, device: &RenderDevice) -> Result<bool, CommandError> {
+        for (entity, copy) in &self.copies {
+            let ready = copy.is_ready(device.wgpu_device());
+            if !ready.map_err(|error| cannot_read(*entity, &error))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Writes the files, answering with what was written.
+    ///
+    /// # Panics
+    ///
+    /// Before [`Self::is_ready`] says so.
+    fn write(self) -> Result<Outcome, CommandError> {
+        self.finish(PendingSparseRead::finish)
+    }
+
+    /// As [`Self::write`], with each field had from its copy by `read`.
+    fn finish(
+        self,
+        read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
+    ) -> Result<Outcome, CommandError> {
+        let Self {
+            request: ExportRequest { dir, name, kind },
+            object,
+            copies,
+            problems,
+        } = self;
+        let fields = fields(copies, problems, read)?;
+        let names = export_names(name, object.as_deref(), fields.len())?;
+        let fields = fields.into_iter().zip(names);
+        match kind {
+            ExportKind::Mesh(format) => {
+                export::write_meshes(output_dir(dir, "export")?, format, fields)
+            }
+            ExportKind::Slices(kind) => {
+                snapshot::write_slices(output_dir(dir, "snapshot")?, kind, fields)
+            }
+        }
+    }
+}
+
+fn cannot_read(entity: Entity, error: &ReadbackError) -> CommandError {
+    CommandError::new(format!("Cannot read the SDF of {entity}: {error}"))
+}
+
+/// An SDF's entity and its field, read back from the GPU.
+type ReadBack = (Entity, SparseField);
+
+/// The field `read` has from each of `copies`. Refused if none can be read, or there is
+/// nothing in any.
+fn fields(
+    copies: Vec<(Entity, PendingSparseRead)>,
+    mut problems: Vec<String>,
+    read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
+) -> Result<Vec<ReadBack>, CommandError> {
+    let mut fields = Vec::new();
+    for (entity, copy) in copies {
+        match read(copy) {
+            Err(ReadbackError::NotWhole) => problems.push(format!(
+                "{entity}'s steps are still being run again; try once they settle."
+            )),
+            Err(error) => problems.push(cannot_read(entity, &error).to_string()),
+            Ok(field) => fields.push((entity, field)),
+        }
+    }
+    if fields.is_empty() {
         let why = if problems.is_empty() {
             "Nothing to export: no object is open.".to_string()
         } else {
@@ -86,12 +202,12 @@ fn read_back(
         let field = Field::sparse(field);
         field.extent(&field.grid.bounds()).is_none()
     };
-    if read.iter().all(|(_, field)| empty(field)) {
+    if fields.iter().all(|(_, field)| empty(field)) {
         return Err(CommandError::new(
             "Nothing to export: the result has no solid in it.",
         ));
     }
-    Ok(read)
+    Ok(fields)
 }
 
 /// `dir`, made if it is not there, or else a new folder in `temp/` for `kind`.

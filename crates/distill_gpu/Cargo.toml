@@ -9,7 +9,6 @@ description = "GPU passes for distill, written against wgpu"
 [dependencies]
 bytemuck = { workspace = true }
 distill_core = { path = "../distill_core" }
-futures-lite = "2"
 glam = { workspace = true }
 half = "2"
 naga = { workspace = true }
@@ -18,6 +17,7 @@ wesl = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
+futures-lite = "2"
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12"] }
 
 [features]

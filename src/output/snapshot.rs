@@ -2,20 +2,13 @@
 
 use std::path::PathBuf;
 
-use bevy::{
-    prelude::*,
-    render::renderer::{RenderDevice, RenderQueue},
-};
-use distill_bevy::SdfData;
-use distill_core::Field;
+use bevy::prelude::*;
+use distill_core::{Field, parallel};
 use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 
-use super::{export_names, output_dir, read_back};
-use crate::{
-    command::{CommandError, Outcome},
-    object::OpenObject,
-};
+use super::ReadBack;
+use crate::command::{CommandError, Outcome};
 
 /// The short name slice files carry for `kind`.
 pub(super) fn file_tag(kind: SliceKind) -> &'static str {
@@ -27,30 +20,23 @@ pub(super) fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-/// Writes every computed SDF as PNG slices of `kind`, or their occupancy, into
-/// `dir` or a new folder in `temp/`, named starting with `name` or after the object.
-pub fn export_slices(
-    In((dir, kind, name)): In<(Option<PathBuf>, Option<SliceKind>, Option<String>)>,
-    object: Option<Res<OpenObject>>,
-    sdfs: Query<(Entity, &SdfData)>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+/// Writes each of `fields` as PNG slices of `kind` into `dir`, named starting with its name.
+pub(super) fn write_slices(
+    dir: PathBuf,
+    kind: SliceKind,
+    fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
-    let kind = kind.unwrap_or_default();
-    let read = read_back(&sdfs, &device, &queue)?;
-    let names = export_names(name, object.as_deref(), read.len())?;
-    let dir = output_dir(dir, "snapshot")?;
     let mut count = 0;
-    for ((entity, read), name) in read.into_iter().zip(names) {
+    for ((entity, read), name) in fields {
         let field = Field::sparse(&read);
         let layers = field.grid.resolution.y;
         let path = |i: u32| dir.join(format!("{name}_{}_{i:03}.png", file_tag(kind)));
         count += match kind {
-            SliceKind::Occupancy => write_slices(layers, path, occupancy(&field)),
-            SliceKind::SignedDistance => write_slices(layers, path, signed_distance(&field)),
-            SliceKind::AbsoluteDistance => write_slices(layers, path, absolute_distance(&field)),
+            SliceKind::Occupancy => write_layers(layers, path, occupancy(&field)),
+            SliceKind::SignedDistance => write_layers(layers, path, signed_distance(&field)),
+            SliceKind::AbsoluteDistance => write_layers(layers, path, absolute_distance(&field)),
             SliceKind::MaximumSurfaceProjection => {
-                write_slices(1, path, |_| max_surface_projection(&field))
+                write_layers(1, path, |_| max_surface_projection(&field))
             }
         }?;
         info!("Slices for entity {entity:?} written to {}.", dir.display());
@@ -67,12 +53,12 @@ fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
 
 /// Writes `slice`'s image of each of `layers` layers to its `path`, returning how many.
 /// Each is let go of once written: all of a large grid's together take gigabytes.
-fn write_slices(
+fn write_layers(
     layers: u32,
     path: impl Fn(u32) -> PathBuf + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, CommandError> {
-    let written = in_parallel(layers, |i| {
+    let written = parallel::each(layers, |i| {
         let path = path(i);
         slice(i)
             .save(&path)
@@ -81,30 +67,6 @@ fn write_slices(
     written
         .into_iter()
         .try_fold(0, |count, slice| slice.map(|()| count + 1))
-}
-
-/// What `layer` gives for each of `layers` layers: on every thread the CPU offers, as each
-/// reads its layer's voxels alone.
-fn in_parallel<T: Send>(layers: u32, layer: impl Fn(u32) -> T + Sync) -> Vec<T> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-    let per_thread = layers.div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..layers)
-            .step_by(per_thread as usize)
-            .map(|start| {
-                let layer = &layer;
-                scope.spawn(move || {
-                    (start..(start + per_thread).min(layers))
-                        .map(layer)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().expect("a slice's thread does not panic"))
-            .collect()
-    })
 }
 
 fn signed_distance(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
@@ -185,8 +147,8 @@ fn occupancy(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
 
 fn max_surface_projection(field: &Field) -> DynamicImage {
     let n = field.grid.resolution;
-    // Each row of the image, across x, on a thread of its own.
-    let rows = in_parallel(n.z, |z| {
+    // Each row of the image, across x, several at a time.
+    let rows = parallel::each(n.z, |z| {
         let mut row = GrayImage::new(1, n.x);
         for x in 0..n.x {
             let mut max_density = 0.0f32;

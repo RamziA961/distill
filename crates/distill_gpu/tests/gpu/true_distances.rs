@@ -3,7 +3,7 @@
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptError, ScriptStep, ScriptValues,
+    Band, BlankFields, Building, ExtentCheck, LookStep, Script, ScriptStep, ScriptValues,
     SparseSdf, StepRunner, TrueDistances, read_sparse,
 };
 use glam::{UVec3, Vec3};
@@ -43,12 +43,14 @@ impl Setup {
     /// `script` built with its defaults by `build`, to run or to take a rough look at.
     fn step<T>(
         &self,
-        build: impl FnOnce(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> Result<T, ScriptError>,
+        build: impl FnOnce(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> Building<T>,
         script: &str,
     ) -> T {
         let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
         let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
-        build(&self.device, &self.runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
+        build(&self.device, &self.runner, &script, values)
+            .unless_refused()
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 }
 

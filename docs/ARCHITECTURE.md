@@ -45,6 +45,9 @@ on purpose, and say so in the change log.
   function in the library that each imports.
 - **`distill_protocol` and `distill_mcp` use no Bevy**, and the MCP server reaches the app
   only over HTTP, so a Bevy upgrade touches only `distill` and `distill_bevy`.
+- **The editor never waits for the GPU**, which a browser does not allow and which stops
+  frames; only the command line and the control server may. Work shared between threads goes
+  through `distill_core`'s `parallel`, as a browser has none.
 - **`distill_core` uses no GPU**, so it is tested on the CPU in CI.
 
 ## People and agents

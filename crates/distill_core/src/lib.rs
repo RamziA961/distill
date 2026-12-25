@@ -9,6 +9,7 @@ pub mod field;
 pub mod geometry;
 pub mod grid;
 pub mod mesh;
+pub mod parallel;
 pub mod shape;
 pub mod sparse;
 pub mod surface_nets;

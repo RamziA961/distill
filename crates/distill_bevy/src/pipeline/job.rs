@@ -321,6 +321,12 @@ impl RenderJob for Run {
             return None;
         }
         if job.recording.is_none() {
+            let programs = job.passes.iter().map(|pass| &pass.program);
+            if let Some(steps) = &steps
+                && !steps.are_built(device, programs)
+            {
+                return None;
+            }
             job.recording = Some(job.plan(steps.as_deref(), device, fields));
         }
         let Recording {

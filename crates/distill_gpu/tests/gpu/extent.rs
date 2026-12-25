@@ -34,7 +34,7 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step = script
             .values(&[])
-            .and_then(|values| LookStep::new(&device, &runner, &script, values))
+            .and_then(|values| LookStep::new(&device, &runner, &script, values).unless_refused())
             .unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
         record(
