@@ -44,10 +44,10 @@ pub enum Command {
         #[serde(default)]
         discard_unsaved: bool,
     },
-    /// Imports an OBJ mesh as a new object with no steps. Refused while the open object has
+    /// Imports an OBJ or STL mesh as a new object with no steps. Refused while the open object has
     /// unsaved changes, unless they are to be discarded.
     Import {
-        /// The OBJ file, relative to the folder the app runs in or absolute.
+        /// The mesh file, relative to the folder the app runs in or absolute.
         path: PathBuf,
         /// Imports even though the open object has unsaved changes, losing them.
         #[serde(default)]

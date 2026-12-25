@@ -190,7 +190,11 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
     let objects = |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &["ron"]);
     let picked = match command {
         FileCommand::Open => objects(dialog).pick_file().boxed(),
-        FileCommand::ImportMesh => dialog.add_filter("OBJ mesh", &["obj"]).pick_file().boxed(),
+        FileCommand::ImportMesh => dialog
+            // Some desktops tell the cases apart.
+            .add_filter("Mesh", &["obj", "stl", "OBJ", "STL"])
+            .pick_file()
+            .boxed(),
         _ => {
             let stem = object.map_or("untitled", |object| {
                 object

@@ -59,7 +59,7 @@ flowchart LR
         server --> model
     end
     model <-->|"voxelize, run steps, draw"| gpu["GPU<br/>the SDF lives here"]
-    in["OBJ mesh<br/>.distill.ron object"] --> model
+    in["OBJ or STL mesh<br/>.distill.ron object"] --> model
     model --> out[".distill.ron object<br/>OBJ, STL, PNG slices"]
 ```
 
@@ -88,7 +88,7 @@ flowchart TD
 | `distill`, in `src/` | The app: the window, camera and scene, the open object, the editor, exports, the command line and the control server. |
 | `crates/distill_bevy` | One Bevy plugin per stage of turning a mesh into a model. `DistillPlugins` adds them all. |
 | `crates/distill_gpu` | GPU passes against wgpu, with no Bevy: the voxelizer, the script runner, sparse fields, checks of a field and reading one back; and the shared WESL modules. |
-| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, mesh writers, and questions about a field. |
+| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes, and questions about a field. |
 | `crates/distill_protocol` | What the running app can be asked and what it answers, each type with a JSON schema. |
 | `crates/distill_mcp` | The MCP server, which turns the control server into tools. No state. |
 

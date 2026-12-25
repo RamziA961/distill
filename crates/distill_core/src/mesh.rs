@@ -1,10 +1,37 @@
-//! Indexed triangle meshes and the files they are written to.
+//! Indexed triangle meshes, and the files they are read from and written to.
 
 use std::io::{self, Write};
 
 use glam::Vec3;
 
 use crate::geometry::Triangle;
+
+mod obj;
+mod stl;
+
+/// Why a mesh file could not be read. Lines and triangles are counted from 1.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReadMeshError {
+    #[error("the vertex on line {0} is not three numbers")]
+    Vertex(usize),
+    #[error("the face on line {0} is not at least three vertices")]
+    Face(usize),
+    #[error("the face on line {0} names a vertex the file does not have")]
+    MissingVertex(usize),
+    #[error("triangle {0} has a corner that is not a number")]
+    Triangle(usize),
+    #[error("the file ends before its mesh does")]
+    CutShort,
+    #[error("it has no triangles")]
+    NoTriangles,
+}
+
+/// The point the next three of `words` give, if they are numbers.
+fn coordinates<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<Vec3> {
+    let mut next = || words.next()?.parse().ok();
+    let point = Vec3::new(next()?, next()?, next()?);
+    point.is_finite().then_some(point)
+}
 
 /// An indexed triangle mesh. Triangles wind counter-clockwise seen from outside.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,6 +52,34 @@ impl TriangleMesh {
 
     pub fn iter_triangles(&self) -> impl Iterator<Item = Triangle> + '_ {
         (0..self.triangles.len()).map(|i| self.triangle(i))
+    }
+
+    /// A normal for each corner of each triangle, to shade the mesh by: the normals of the
+    /// triangles about its vertex, by their areas, but for those turned more than
+    /// `sharpest` radians from its own. So what is round looks round, and edges stay sharp.
+    pub fn corner_normals(&self, sharpest: f32) -> Vec<[Vec3; 3]> {
+        // As long as twice the triangles' areas.
+        let areas: Vec<Vec3> = (self.iter_triangles())
+            .map(|t| (t.b - t.a).cross(t.c - t.a))
+            .collect();
+        let normals: Vec<Vec3> = areas.iter().map(|area| area.normalize_or_zero()).collect();
+        let mut about = vec![Vec::new(); self.positions.len()];
+        for (triangle, index) in self.triangles.iter().zip(0..) {
+            for &vertex in triangle {
+                about[vertex as usize].push(index);
+            }
+        }
+        let least = sharpest.cos();
+        (self.triangles.iter().zip(&normals))
+            .map(|(triangle, &own)| {
+                triangle.map(|vertex| {
+                    let near = (about[vertex as usize].iter())
+                        .filter(|&&other: &&usize| normals[other].dot(own) >= least);
+                    let sum: Vec3 = near.map(|&other| areas[other]).sum();
+                    sum.normalize_or(own)
+                })
+            })
+            .collect()
     }
 
     /// Volume enclosed by a closed mesh: positive when triangles face outward.
@@ -110,5 +165,32 @@ mod tests {
             triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
         };
         assert!((mesh.signed_volume() - 1.0 / 6.0).abs() < 1e-6);
+    }
+
+    /// Two squares meeting at `angle`, from flat, along the y axis.
+    fn folded(angle: f32) -> TriangleMesh {
+        let far = Vec3::new(angle.cos(), 0.0, angle.sin());
+        TriangleMesh {
+            positions: vec![
+                -Vec3::X,
+                Vec3::Y - Vec3::X,
+                Vec3::ZERO,
+                Vec3::Y,
+                far,
+                far + Vec3::Y,
+            ],
+            triangles: vec![[0, 2, 1], [2, 3, 1], [2, 4, 3], [4, 5, 3]],
+        }
+    }
+
+    #[test]
+    fn a_shallow_fold_is_shaded_round_and_a_sharp_one_is_not() {
+        let normals = |angle: f32| folded(angle).corner_normals(1.0);
+        // The first triangle's corner on the fold: between both squares' normals, or its own.
+        let round = normals(0.5)[0][1];
+        assert!(round.x < -0.1 && round.z > 0.9, "{round}");
+        assert_eq!(normals(1.5)[0][1], Vec3::Z);
+        // Away from the fold, its own either way.
+        assert_eq!(normals(0.5)[0][0], Vec3::Z);
     }
 }

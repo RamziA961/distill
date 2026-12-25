@@ -16,7 +16,8 @@ distill measure FILE …         # open it and measure the result
 optimized build and passes its arguments on:
 `mise run run-release export assets/objects/cow.distill.ron out --headless`.
 
-A `FILE` is a `.distill.ron` object, or an OBJ mesh to import as an object with no steps.
+A `FILE` is a `.distill.ron` object, or an OBJ or STL mesh to import as an object with no
+steps.
 
 ## `distill new`
 

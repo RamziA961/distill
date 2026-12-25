@@ -20,7 +20,7 @@ pub use bvh::{
 pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
-pub use mesh::TriangleMesh;
+pub use mesh::{ReadMeshError, TriangleMesh};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BRICK, SparseField};
 pub use surface_nets::surface_nets;

@@ -34,7 +34,7 @@ pub enum LaunchCommand {
         )]
         size: f32,
     },
-    /// Opens a .distill.ron object, or an OBJ mesh as an object with no steps.
+    /// Opens a .distill.ron object, or an OBJ or STL mesh as an object with no steps.
     Open { file: PathBuf },
     #[command(flatten)]
     Job(Job),
@@ -70,7 +70,7 @@ impl Job {
 /// pipeline may take.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ObjectArgs {
-    /// The .distill.ron object, or an OBJ mesh as an object with no steps.
+    /// The .distill.ron object, or an OBJ or STL mesh as an object with no steps.
     pub file: PathBuf,
     /// Opens no window, and exits once done: with 0, or 1 if anything failed.
     #[arg(long)]
