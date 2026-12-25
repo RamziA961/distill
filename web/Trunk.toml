@@ -1,0 +1,7 @@
+# The page distill runs in: `mise run web` serves it, `mise run web-build` builds it.
+[build]
+target = "index.html"
+dist = "../target/web"
+
+[watch]
+watch = ["../src", "../crates", "../Cargo.toml", "."]

@@ -157,8 +157,9 @@ before it writes. A note says what was saved and where.
 
 In a browser, exporting and saving download the file instead, to wherever the browser keeps
 downloads, with slices together in a zip. A page cannot tell whether a download was
-cancelled, so an object counts as saved once its download starts. A `.gltf` that needs other
-files beside it cannot be imported there: use a `.glb`.
+cancelled, so an object counts as saved once its download starts. Until then, the browser
+asks before it closes the tab. A `.gltf` that needs other files beside it cannot be imported
+there: use a `.glb`.
 
 ## Size and detail
 

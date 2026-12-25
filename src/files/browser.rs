@@ -13,7 +13,7 @@ use js_sys::{Array, Promise, Uint8Array};
 use rfd::AsyncFileDialog;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, Url};
+use web_sys::{Blob, BlobPropertyBag, Event, HtmlAnchorElement, Url};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{Opened, Picking};
@@ -60,6 +60,23 @@ pub fn pick_folder(_: AsyncFileDialog) -> Picking<PathBuf> {
 /// cancelled.
 pub fn replace(path: &Path, text: &str) -> io::Result<()> {
     download(&path.to_string_lossy(), text.as_bytes())
+}
+
+/// Shows `title` in the browser's tab, and while there are `unsaved` changes has the browser
+/// ask before it is closed.
+pub fn show_in_tab(title: &str, unsaved: bool) {
+    thread_local! {
+        static ASK: Closure<dyn FnMut(Event)> = Closure::new(|event: Event| event.prevent_default());
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Some(document) = window.document() {
+        document.set_title(title);
+    }
+    ASK.with(|ask| {
+        window.set_onbeforeunload(unsaved.then(|| ask.as_ref().unchecked_ref()));
+    });
 }
 
 /// Where files written are, as the user is told it.

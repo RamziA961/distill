@@ -46,6 +46,9 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
     std::fs::rename(&partial, path)
 }
 
+/// Shows `title` in the browser's tab: here, there is none.
+pub fn show_in_tab(_title: &str, _unsaved: bool) {}
+
 /// Where files written to `folder` are, as the user is told it.
 pub fn place(folder: &Path) -> String {
     folder.display().to_string()

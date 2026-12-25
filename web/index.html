@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>distill</title>
+    <link rel="icon" href="data:," />
+    <link
+      data-trunk
+      rel="rust"
+      href="../Cargo.toml"
+      data-bin="distill"
+      data-cargo-no-default-features
+      data-cargo-profile-dev="release"
+      data-cargo-profile-release="web"
+      data-wasm-opt="s"
+      data-wasm-opt-params="--all-features"
+      data-initializer="start.mjs"
+    />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #1b1b1b;
+        color: #d8d8d8;
+        font: 15px/1.5 system-ui, sans-serif;
+      }
+      canvas {
+        display: block;
+      }
+      /* Until the app draws, and over it if it stops. */
+      #cover {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        padding: 24px;
+        background: #1b1b1bee;
+        text-align: center;
+      }
+      #cover[hidden] {
+        display: none;
+      }
+      #cover h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      #cover p {
+        max-width: 460px;
+        margin: 0;
+        color: #969696;
+      }
+      progress {
+        appearance: none;
+        width: 240px;
+        height: 6px;
+        border: 0;
+        border-radius: 3px;
+        overflow: hidden;
+        background: #333;
+      }
+      ::-webkit-progress-bar {
+        background: #333;
+      }
+      ::-webkit-progress-value {
+        background: #0a84c1;
+      }
+      ::-moz-progress-bar {
+        background: #0a84c1;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="cover" role="status">
+      <h1 id="title">distill</h1>
+      <p id="message">Loading…</p>
+      <progress id="progress" value="0"></progress>
+    </div>
+    <noscript>distill needs JavaScript.</noscript>
+  </body>
+</html>
