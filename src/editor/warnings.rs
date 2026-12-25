@@ -1,0 +1,142 @@
+//! What may be wrong with the model shown, though every step ran: parts cut off, detail lost
+//! or holes. Said in the corner of the 3D view, over the model's size.
+
+use bevy_egui::egui;
+use distill_bevy::{Coarsened, FACE_NAMES, GridRoom, PipelineStatus, VoxelResolution};
+
+use super::icon::Icon;
+
+/// Something that may be wrong with the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Warning {
+    /// It runs on past these sides of the grid, and is cut off there.
+    CutOff(Vec<&'static str>),
+    /// Parts of it may lie wholly past these sides of the grid, and be lost.
+    MayGoOn(Vec<&'static str>),
+    /// Its voxels are coarser than set, for its bricks to fit in memory.
+    Coarser { used: u32, set: u32 },
+    /// The surface these steps left, counted from 0, may have holes.
+    Holes(Vec<usize>),
+}
+
+impl Warning {
+    /// What may be wrong with a model that has settled.
+    pub(super) fn of(
+        room: Option<&GridRoom>,
+        coarsened: Option<&Coarsened>,
+        VoxelResolution(set): VoxelResolution,
+        status: &PipelineStatus,
+        steps: usize,
+    ) -> Vec<Self> {
+        let cut = faces(room.map_or([false; 6], GridRoom::cut));
+        let past = faces(room.map_or([false; 6], GridRoom::heads_past));
+        let used = coarsened.map_or(set, |coarsened| coarsened.resolution);
+        let leaked: Vec<_> = (0..steps).filter(|&step| status.leaked(step)).collect();
+        let warnings = [
+            (!cut.is_empty()).then_some(Self::CutOff(cut)),
+            (!past.is_empty()).then_some(Self::MayGoOn(past)),
+            (used < set).then_some(Self::Coarser { used, set }),
+            (!leaked.is_empty()).then_some(Self::Holes(leaked)),
+        ];
+        warnings.into_iter().flatten().collect()
+    }
+
+    /// Whether it says that the surface step `step`, counted from 0, left may have holes.
+    pub(super) fn is_holes_after(&self, step: usize) -> bool {
+        matches!(self, Self::Holes(steps) if steps.contains(&step))
+    }
+
+    /// It in a few words.
+    fn text(&self) -> String {
+        match self {
+            Self::CutOff(sides) => format!("Cut off at {}", sides.join(", ")),
+            Self::MayGoOn(sides) => format!("Parts may be missing past {}", sides.join(", ")),
+            Self::Coarser { used, set } => format!("Less detail: {used} of {set}"),
+            Self::Holes(steps) => {
+                let steps: Vec<_> = steps.iter().map(|step| (step + 1).to_string()).collect();
+                format!("There may be holes after step {}", steps.join(", "))
+            }
+        }
+    }
+
+    /// What it means, and what to do about it.
+    fn hint(&self) -> &'static str {
+        match self {
+            Self::CutOff(_) => {
+                "The model goes on past the most room it can have there. That is as it should be \
+                 for a shape with no end, such as a ground plane; otherwise, cut the shape to \
+                 size in a step."
+            }
+            Self::MayGoOn(_) => {
+                "The field heads for a surface just outside the space worked on, so a part there \
+                 may be lost. Bring that part closer to the rest."
+            }
+            Self::Coarser { .. } => {
+                "The model takes more memory than it may at the detail set, so it is worked out \
+                 coarser. A smaller surface, or fewer deep offsets, brings the detail back."
+            }
+            Self::Holes(_) => {
+                "The surface is finer than the grid can follow there. Make thin parts thicker, or \
+                 the script smoother."
+            }
+        }
+    }
+}
+
+/// The names of the grid's `faces` that are set.
+fn faces(faces: [bool; 6]) -> Vec<&'static str> {
+    let named = FACE_NAMES.into_iter().zip(faces);
+    named
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect()
+}
+
+/// Lists `warnings`, each explained when hovered.
+pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
+    for warning in warnings {
+        let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
+        let text = egui::RichText::new(text).color(ui.visuals().warn_fg_color);
+        let label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+        ui.add(label.selectable(false))
+            .on_hover_text(warning.hint());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_with_nothing_wrong_has_no_warnings() {
+        let (set, status) = (VoxelResolution(512), PipelineStatus::default());
+        let of = |coarsened: Option<Coarsened>| {
+            Warning::of(
+                Some(&GridRoom::default()),
+                coarsened.as_ref(),
+                set,
+                &status,
+                3,
+            )
+        };
+        assert_eq!(of(None), []);
+        let coarsened = |resolution| Coarsened {
+            resolution,
+            bricks: 2,
+            most: 1,
+        };
+        assert_eq!(of(Some(coarsened(512))), [], "as fine as set");
+        let coarser = Warning::Coarser {
+            used: 436,
+            set: 512,
+        };
+        assert_eq!(of(Some(coarsened(436))), [coarser]);
+    }
+
+    #[test]
+    fn warnings_name_the_sides_and_count_steps_from_one() {
+        let sides = faces([false, true, false, false, true, false]);
+        assert_eq!(Warning::CutOff(sides).text(), "Cut off at +x, -z");
+        let holes = Warning::Holes(vec![0, 2]);
+        assert_eq!(holes.text(), "There may be holes after step 1, 3");
+    }
+}

@@ -10,8 +10,8 @@ use bevy::{
     remote::BrpResult,
 };
 use distill_bevy::{
-    FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
+    FACE_NAMES, FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep,
+    ScriptSource, Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -125,7 +125,7 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelReso
 
 /// The names of the sides the result is cut off at.
 fn cut_sides(room: &GridRoom) -> Vec<String> {
-    ["-x", "+x", "-y", "+y", "-z", "+z"]
+    FACE_NAMES
         .iter()
         .zip(room.cut())
         .filter(|(_, cut)| *cut)

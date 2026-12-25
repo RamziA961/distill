@@ -17,7 +17,7 @@ pub(crate) use fitted::{expected_interpolation_error, free_reach};
 pub(crate) use gpu_voxelize::GpuVoxelizer;
 pub(crate) use looks::{both_looks, closer_grid, rough_grid, with_inputs};
 pub use room::GridRoom;
-pub use sides::Sides;
+pub use sides::{FACE_NAMES, Sides};
 pub use voxelized::{MeshBand, VoxelizedSdf};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,

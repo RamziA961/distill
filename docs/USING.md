@@ -70,13 +70,20 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ```
 
+Each parameter has a field on the left, below the steps: drag it, or click to type. The
+model follows as you drag, and a whole drag is one change to undo. The arrow beside a value
+goes back to the script's own. A value whose parameter is no longer in the script stops the
+step until you remove it.
+
 Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
 and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and bend shapes or the
 model (`distill::space`), noise (`distill::noise`), and reading and smoothing the field
 (`distill::script`). The examples in `assets/scripts` show what they can do.
 
-A script that does not compile shows its error with the line marked, and its last version
-that did keeps running.
+A script that does not compile shows its error beside the line it is on, and its last
+version that did keeps running. A parameter that needs a value is marked the same way, and
+so is a step whose surface may have holes. The first is also beside the step's name: click
+it to go to its line.
 
 Drag the edge of either panel to resize it, or past its smallest size to hide it. The
 buttons at the right of the top bar show and hide them too. The button in the script panel's
@@ -113,6 +120,9 @@ The toolbar at the top of the 3D view holds the tools for inspecting the result:
 
 The corner of the 3D view shows the model's size and volume, the size of the solid the
 section cuts, and the colours of the view mode. Hover any of them for what it means.
+
+Warnings show there too, over the size, when the model is cut off at a side, has less detail
+than set to fit in memory, or may have holes or missing parts. Hover one for what to do.
 
 ## Exporting
 

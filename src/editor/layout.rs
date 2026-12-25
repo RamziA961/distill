@@ -7,12 +7,17 @@ use bevy_egui::{
     EguiContexts,
     egui::{self, LayerId, UiBuilder},
 };
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError};
+use distill_bevy::{
+    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError,
+    StepScript, VoxelResolution,
+};
+use distill_gpu::Parameter;
 
 use super::{
     Editor, ScriptPlace,
     legends::{draw_empty, draw_legends, draw_spinner},
     toolbar::{Shown, draw_toolbar},
+    warnings::Warning,
 };
 use crate::{
     camera::MainCamera,
@@ -27,6 +32,7 @@ mod pipeline;
 mod script;
 mod script_window;
 mod top_bar;
+mod values;
 
 pub(super) use script_window::ScriptWindowPlugin;
 
@@ -45,12 +51,23 @@ struct Actions {
     select: Option<usize>,
     /// Edits to the pipeline, sent as commands.
     commands: Vec<Command>,
+    /// Whether one of a step's values is being dragged.
+    dragging: bool,
 }
+
+/// What the editor reads of the model's entity.
+type Target = (
+    &'static SdfPipeline,
+    Option<&'static PipelineStatus>,
+    Option<&'static GridRoom>,
+    Option<&'static Coarsened>,
+);
 
 /// The open object's pipeline and its scripts.
 #[derive(SystemParam)]
 pub(super) struct Model<'w, 's> {
-    targets: Query<'w, 's, (&'static SdfPipeline, Option<&'static PipelineStatus>)>,
+    targets: Query<'w, 's, Target>,
+    resolution: Res<'w, VoxelResolution>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
     scripts: Res<'w, Scripts>,
@@ -60,7 +77,7 @@ pub(super) struct Model<'w, 's> {
 impl Model<'_, '_> {
     /// The pipeline, once loaded.
     fn pipeline(&self) -> Option<&Pipeline> {
-        let (target, _) = self.targets.iter().next()?;
+        let (target, ..) = self.targets.iter().next()?;
         self.pipelines.get(&target.pipeline)
     }
 
@@ -80,9 +97,32 @@ impl Model<'_, '_> {
         self.targets.iter().next()?.1?.step_error(step)
     }
 
+    /// The parameters `script` declares, as it last compiled.
+    fn parameters(&self, script: &StepScript) -> &[Parameter] {
+        let compiled = self.scripts.get(&script.source);
+        let script = compiled.and_then(|compiled| compiled.script());
+        script.map_or(&[], |script| script.parameters())
+    }
+
+    /// What may be wrong with the model shown, or `None` while it settles, as it is not known.
+    fn warnings(&self) -> Option<Vec<Warning>> {
+        let Some((_, status, room, coarsened)) = self.targets.iter().next() else {
+            return Some(Vec::new());
+        };
+        let status = status.filter(|status| status.is_settled())?;
+        let steps = self.pipeline()?.steps.len();
+        Some(Warning::of(
+            room,
+            coarsened,
+            *self.resolution,
+            status,
+            steps,
+        ))
+    }
+
     /// Whether what is shown is not yet what the pipeline asks for.
     fn is_settling(&self) -> bool {
-        let mut statuses = self.targets.iter().map(|(_, status)| status);
+        let mut statuses = self.targets.iter().map(|(_, status, ..)| status);
         statuses.any(|status| status.is_none_or(|status| !status.is_settled()))
     }
 
@@ -102,7 +142,7 @@ pub(super) fn draw_editor(
     mut contexts: EguiContexts,
     mut editor: ResMut<Editor>,
     model: Model,
-    history: Res<History>,
+    mut history: ResMut<History>,
     mut slice_kind: ResMut<PickedSliceKind>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -162,9 +202,16 @@ pub(super) fn draw_editor(
     if model.is_empty() {
         draw_empty(&ctx, view);
     }
-    draw_legends(&ctx, view, &shown);
+    // While the model settles, the last still hold, so they do not come and go as it does.
+    if let Some(found) = model.warnings() {
+        editor.warnings = found;
+    }
+    draw_legends(&ctx, view, &shown, &editor.warnings);
     draw_spinner(&ctx, view, model.is_settling());
 
+    if actions.dragging {
+        history.hold(now);
+    }
     apply(&mut editor, actions, &mut commands);
     fit_camera(&mut camera, &window, view);
     Ok(())

@@ -145,6 +145,17 @@ impl History {
         self.current = Some((pipeline, steps));
     }
 
+    /// Keeps the last change open at `now` to take in more of the same, while the user still
+    /// holds what makes it, such as a value being dragged: however long it is held, it is one
+    /// change.
+    pub fn hold(&mut self, now: f64) {
+        if let Some(last) = self.entries.last_mut()
+            && now - last.at < MERGE_SECONDS
+        {
+            last.at = now;
+        }
+    }
+
     /// Moves one change back or forward, answering with the change and the steps to put in
     /// place, or `None` if there is nothing that way. The next change noted after them is
     /// not taken into the one moved over.
@@ -391,6 +402,29 @@ mod tests {
         assert_eq!(history.entries().count(), 3);
         // Changed back within the run: nothing left to undo of it.
         history.note(id, with(0.4), Actor::Agent, 10.0);
+        assert_eq!(history.entries().count(), 2);
+    }
+
+    #[test]
+    fn a_value_dragged_with_a_pause_is_one_change() {
+        let id = AssetId::<Pipeline>::default();
+        let mut history = History::default();
+        let first = steps();
+        history.note(id, first.clone(), Actor::You, 0.0);
+        let with = |value: f64| {
+            let mut steps = first.clone();
+            steps[0].script_mut().values.insert("amount".into(), value);
+            steps
+        };
+        history.note(id, with(0.1), Actor::You, 1.0);
+        for at in 2..20 {
+            history.hold(f64::from(at));
+        }
+        history.note(id, with(0.2), Actor::You, 20.0);
+        assert_eq!(history.entries().count(), 1);
+        // Let go of, and picked up again long after.
+        history.hold(40.0);
+        history.note(id, with(0.3), Actor::You, 40.5);
         assert_eq!(history.entries().count(), 2);
     }
 

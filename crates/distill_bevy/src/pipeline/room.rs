@@ -15,8 +15,8 @@ use super::{
     wanted::PipelineAssets,
 };
 use crate::{
-    Coarsened, FieldSource, GridRoom, ScriptSystems, VoxelResolution, VoxelizationSystems,
-    VoxelizedSdf,
+    Coarsened, FACE_NAMES, FieldSource, GridRoom, ScriptSystems, VoxelResolution,
+    VoxelizationSystems, VoxelizedSdf,
     render_jobs::JobsDone,
     steps::{StepProgram, StepPrograms},
     voxelization::{expected_interpolation_error, fits_gpu, free_reach, rough_grid},
@@ -158,8 +158,7 @@ fn take_look(
 /// Warns of faces the field newly heads below zero just past, as a part lying outside the
 /// grid would have it, once each, not on every check while it stays.
 fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
-    let names = ["-x", "+x", "-y", "+y", "-z", "+z"];
-    let new: Vec<_> = (names.iter().zip(before.iter().zip(now)))
+    let new: Vec<_> = (FACE_NAMES.iter().zip(before.iter().zip(now)))
         .filter(|(_, (before, now))| *now && !**before)
         .map(|(name, _)| *name)
         .collect();

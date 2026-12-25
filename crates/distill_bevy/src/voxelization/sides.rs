@@ -3,6 +3,9 @@
 use bevy::prelude::*;
 use distill_core::Aabb;
 
+/// The names of a grid's faces, in the order [`Sides::face`] takes them.
+pub const FACE_NAMES: [&str; 6] = ["-x", "+x", "-y", "+y", "-z", "+z"];
+
 /// A distance on each side of a box: `low` below its minimum on each axis, `high` above
 /// its maximum.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
