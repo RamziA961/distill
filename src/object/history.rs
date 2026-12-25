@@ -457,7 +457,7 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: super::super::file::SourceFile::Obj(String::new()),
+            source: super::super::file::SourceFile::Blank { size: 2.0 },
             saved_size: None,
             pipeline: pipeline.clone(),
             saved: steps(),
@@ -543,7 +543,7 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: super::super::file::SourceFile::Obj(String::new()),
+            source: super::super::file::SourceFile::Blank { size: 2.0 },
             saved_size: None,
             pipeline,
             saved: steps(),

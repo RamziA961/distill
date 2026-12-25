@@ -9,6 +9,7 @@ mod import;
 
 use std::{
     ffi::OsStr,
+    io::{Cursor, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -33,6 +34,42 @@ fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Outpu
         )
         .output()
         .unwrap()
+}
+
+/// The text in an object file: its steps, and what they start from.
+const OBJECT_TEXT: &str = "object.ron";
+
+/// Writes an object with `text` and no mesh to `path`.
+fn write_object(path: &Path, text: &str) {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file(OBJECT_TEXT, options).unwrap();
+    zip.write_all(text.as_bytes()).unwrap();
+    zip.finish().unwrap();
+}
+
+/// Writes the object in `file` to `edited`, with `from`, which its text must have, changed to
+/// `to` where it is first.
+fn edit_object(file: &Path, edited: &Path, from: &str, to: &str) {
+    let object = std::fs::read(file).unwrap();
+    let mut object = zip::ZipArchive::new(Cursor::new(object)).unwrap();
+    let mut text = String::new();
+    let mut entry = object.by_name(OBJECT_TEXT).unwrap();
+    entry.read_to_string(&mut text).unwrap();
+    drop(entry);
+    assert!(text.contains(from), "{} has no {from:?}", file.display());
+    write_object(edited, &text.replacen(from, to, 1));
+
+    // Whatever else is in it, as it is.
+    let edited = std::fs::File::options().read(true).write(true).open(edited);
+    let mut edited = zip::ZipWriter::new_append(edited.unwrap()).unwrap();
+    for i in 0..object.len() {
+        let entry = object.by_index_raw(i).unwrap();
+        if entry.name().unwrap() != OBJECT_TEXT {
+            edited.raw_copy_file(entry).unwrap();
+        }
+    }
+    edited.finish().unwrap();
 }
 
 /// A file in the app's `assets/` folder.

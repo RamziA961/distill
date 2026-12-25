@@ -10,19 +10,17 @@ use std::{f32::consts::PI, path::PathBuf};
 use bevy::math::Vec3;
 use distill_protocol::{Hit, Measurement};
 
-use super::{asset, folder, measure};
+use super::{asset, edit_object, folder, measure};
 
 /// Benchmark `name`'s object, with its text changed from `from` to `to` if given: the same
 /// pipeline with one thing changed, to measure what that thing does.
 fn object(name: &str, edit: Option<(&str, &str)>) -> PathBuf {
-    let file = asset(&format!("benchmark/{name}.distill.ron"));
+    let file = asset(&format!("benchmark/{name}.distill"));
     let Some((from, to)) = edit else {
         return file;
     };
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.contains(from), "{name} has no {from:?}");
-    let edited = folder(&format!("benchmark_{name}")).join(format!("{name}.distill.ron"));
-    std::fs::write(&edited, text.replacen(from, to, 1)).unwrap();
+    let edited = folder(&format!("benchmark_{name}")).join(format!("{name}.distill"));
+    edit_object(&file, &edited, from, to);
     edited
 }
 

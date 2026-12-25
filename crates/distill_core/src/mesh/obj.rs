@@ -1,11 +1,13 @@
 //! Reading Wavefront OBJ: positions and faces, all that a field is made from. Normals,
 //! texture coordinates, materials, groups and curves are passed over.
 
-use super::{ReadMeshError, TriangleMesh, coordinates};
+use super::{ReadMeshError, TriangleMesh, coordinates, joined};
 
 impl TriangleMesh {
     /// Reads the mesh in an OBJ file's `text`, every object and group in it as one. A face
-    /// of more than three corners is cut into a fan of triangles from its first.
+    /// of more than three corners is cut into a fan of triangles from its first. Corners in
+    /// exactly the same place become one vertex, as in the other formats, and a triangle left
+    /// with fewer than three is dropped.
     pub fn read_obj(text: &str) -> Result<Self, ReadMeshError> {
         let mut mesh = Self::default();
         // The furthest vertex a face names, which may come after it, and its line.
@@ -57,6 +59,11 @@ impl TriangleMesh {
         }
         if furthest.0 as usize >= mesh.positions.len() {
             return Err(ReadMeshError::MissingVertex(furthest.1));
+        }
+        let corners: Vec<_> = (mesh.iter_triangles()).map(|t| [t.a, t.b, t.c]).collect();
+        let mesh = joined(&corners);
+        if mesh.is_empty() {
+            return Err(ReadMeshError::NoTriangles);
         }
         Ok(mesh)
     }
@@ -121,6 +128,17 @@ mod tests {
         // The face came before its last vertex.
         assert_eq!(mesh.triangles, [[0, 1, 2]]);
         assert_eq!(mesh.positions, [Vec3::ZERO, Vec3::X, Vec3::Y]);
+    }
+
+    #[test]
+    fn corners_in_the_same_place_are_joined() {
+        let text = format!("{SQUARE}v 1 0 0\nv 1 1 0\nf 1 2 4\nf 5 6 4\nf 2 5 3\n");
+        let mesh = TriangleMesh::read_obj(&text).unwrap();
+        assert_eq!(
+            mesh.positions,
+            [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ONE.with_z(0.0)]
+        );
+        assert_eq!(mesh.triangles, [[0, 1, 2], [1, 3, 2]]);
     }
 
     #[test]

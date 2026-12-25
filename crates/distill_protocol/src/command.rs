@@ -35,7 +35,7 @@ pub enum Command {
         #[serde(default)]
         discard_unsaved: bool,
     },
-    /// Opens a .distill.ron object file in place of the open object. Refused while the open
+    /// Opens a .distill object file in place of the open object. Refused while the open
     /// object has unsaved changes, unless they are to be discarded.
     Open {
         /// The object file, relative to the folder the app runs in or absolute.
@@ -53,9 +53,9 @@ pub enum Command {
         #[serde(default)]
         discard_unsaved: bool,
     },
-    /// Saves the object, with its pipeline and every script, as one .distill.ron file.
+    /// Saves the object, with its pipeline and every script, as one .distill file.
     Save {
-        /// Where to save it, given the .distill.ron extension if it lacks it. By default,
+        /// Where to save it, given the .distill extension if it lacks it. By default,
         /// where it was last saved.
         #[serde(default)]
         path: Option<PathBuf>,

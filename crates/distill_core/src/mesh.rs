@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 use crate::geometry::Triangle;
 
+mod glb;
 mod gltf;
 mod obj;
 mod stl;

@@ -37,7 +37,7 @@ resin printer's layers and pixels.
 
 ```sh
 mise install                                           # Rust toolchain with clippy and rustfmt
-mise run run -- open assets/objects/cow.distill.ron    # build and open the example object
+mise run run -- open assets/objects/cow.distill    # build and open the example object
 ```
 
 The example is a cow with two steps, grow and ripple; press M over it to see the mesh it was

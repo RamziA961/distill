@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
 
-use file::{OBJECT_EXTENSION, ObjectError, ObjectFile, SourceFile, StepFile};
+use file::{ObjectError, ObjectFile, SourceFile, StepFile};
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
@@ -71,7 +71,7 @@ impl OpenObject {
     }
 
     /// What files made from it are named by default: the object's file name without its extension,
-    /// `cow` for `cow.distill.ron` or `cow.obj`.
+    /// `cow` for `cow.distill` or `cow.obj`.
     pub fn export_name(&self) -> &str {
         stem(&self.name)
     }
@@ -100,20 +100,21 @@ impl OpenObject {
         sources: &Assets<ScriptSource>,
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
-        let text = ObjectFile::new(self.source.clone(), steps.clone()).write();
-        crate::files::replace(&path, text.as_bytes())?;
+        let source = self.source.clone();
+        let file = ObjectFile { steps, source };
+        crate::files::replace(&path, &file.write()?)?;
         self.name = file_name(&path);
         self.path = Some(path);
-        self.saved = steps;
+        self.saved = file.steps;
         self.saved_size = self.box_size();
         Ok(())
     }
 }
 
-/// `name` without its extension: `cow` for `cow.distill.ron` or `cow.obj`.
+/// `name` without its extension: `cow` for `cow.distill` or `cow.obj`.
 fn stem(name: &str) -> &str {
-    name.strip_suffix(&format!(".{OBJECT_EXTENSION}"))
-        .or_else(|| name.rsplit_once('.').map(|(stem, _)| stem))
+    name.rsplit_once('.')
+        .map(|(stem, _)| stem)
         .filter(|stem| !stem.is_empty())
         .unwrap_or(name)
 }
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn exports_are_named_after_the_file_without_its_extension() {
-        assert_eq!(stem("cow.distill.ron"), "cow");
+        assert_eq!(stem("cow.distill"), "cow");
         assert_eq!(stem("cow.obj"), "cow");
         assert_eq!(stem("my.cow.obj"), "my.cow");
         assert_eq!(stem("cow"), "cow");

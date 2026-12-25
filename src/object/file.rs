@@ -1,11 +1,13 @@
-//! The object file: one RON text file holding a model's mesh, or that it has none, its
-//! pipeline's steps and the source of every script they run, so it opens anywhere with
-//! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
-//! line by line and diff well.
+//! The object file: a zip holding `object.ron`, the pipeline's steps with the source of every
+//! script they run, and the mesh, if it has one, as `mesh.glb`. So it opens anywhere with
+//! nothing else, and other programs can unpack it and read what is in it. Strings in the text
+//! are written as they are, not escaped, so scripts read line by line.
 
 use std::{
     collections::BTreeMap,
+    io::{self, Cursor, Read, Write},
     path::{Component, Path},
+    sync::Arc,
 };
 
 use bevy::{
@@ -18,40 +20,58 @@ use distill_bevy::{
 };
 use distill_core::{ReadMeshError, TriangleMesh};
 use serde::{Deserialize, Serialize};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::files;
 
 /// The extension of object files.
-pub const OBJECT_EXTENSION: &str = "distill.ron";
+pub const OBJECT_EXTENSION: &str = "distill";
 
-/// The version of the format an object with a mesh is written in. An object is written in the
-/// oldest version that holds it, so older apps still open every object they can. Files of a
-/// version not known are refused, not guessed at.
-const MESH_FORMAT: u32 = 1;
-/// Of an object without a mesh.
-const BLANK_FORMAT: u32 = 2;
-/// Of an object with a built-in step.
-const BUILT_IN_FORMAT: u32 = 3;
-/// The newest version, which this app reads up to.
-const LATEST_FORMAT: u32 = BUILT_IN_FORMAT;
+/// The version of the format, which goes up when an older app could not read what is written.
+/// Files of a newer version are refused, not guessed at.
+const FORMAT: u32 = 1;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// The files in an object file.
+const TEXT: &str = "object.ron";
+const MESH: &str = "mesh.glb";
+
+/// The most a file in an object file may unpack to, in bytes: far past any mesh that can be
+/// worked on. A small zip can unpack to far more than memory holds.
+const MOST_BYTES: u64 = 1 << 31;
+
+/// An object as it is saved.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ObjectFile {
-    pub format: u32,
     pub steps: Vec<StepFile>,
-    /// Last, as a mesh is by far the longest.
-    #[serde(rename = "mesh")]
     pub source: SourceFile,
 }
 
 /// What the steps start from.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SourceFile {
-    /// A mesh: the text of an OBJ file, kept as it was read so saving writes it back
-    /// unchanged. Meshes of other formats are turned into one as they are imported.
-    Obj(String),
+    /// A mesh, whatever format it was imported from. Shared, as it is large and never changes.
+    Mesh(Arc<TriangleMesh>),
     /// Nothing, in a work box `size` model units a side.
     Blank { size: f32 },
+}
+
+/// An [`ObjectFile`]'s text.
+#[derive(Serialize, Deserialize)]
+struct ObjectText {
+    format: u32,
+    source: SourceText,
+    /// Last, as scripts are long.
+    steps: Vec<StepFile>,
+}
+
+/// A [`SourceFile`] in an object's text.
+#[derive(Serialize, Deserialize)]
+enum SourceText {
+    /// The name of the file beside the text that holds the mesh, a `.glb`.
+    Mesh(String),
+    Blank {
+        size: f32,
+    },
 }
 
 /// A [`SourceFile`] loaded.
@@ -228,10 +248,16 @@ pub enum ObjectError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("not an object file: {0}")]
+    Zip(#[from] ZipError),
+    #[error("the object's {TEXT} cannot be read: {0}")]
     Ron(#[from] ron::error::SpannedError),
-    #[error("written in format {0}, but only formats up to {LATEST_FORMAT} can be read")]
+    #[error("written in format {0}, but only formats up to {FORMAT} can be read")]
     Format(u32),
-    #[error("the mesh is not text")]
+    #[error("the object's {0} is too large")]
+    TooLarge(String),
+    #[error("it is an object from an older version of distill, which can no longer be opened")]
+    Discontinued,
+    #[error("it is not text")]
     NotText,
     #[error("the mesh cannot be read: {0}")]
     Mesh(#[from] ReadMeshError),
@@ -246,39 +272,67 @@ pub enum ObjectError {
 }
 
 impl ObjectFile {
-    pub fn new(source: SourceFile, steps: Vec<StepFile>) -> Self {
-        let built_in = |step: &StepFile| matches!(step.kind, KindFile::BuiltIn(_));
-        let format = match source {
-            _ if steps.iter().any(built_in) => BUILT_IN_FORMAT,
-            SourceFile::Obj(_) => MESH_FORMAT,
-            SourceFile::Blank { .. } => BLANK_FORMAT,
-        };
-        Self {
-            format,
-            steps,
-            source,
-        }
-    }
-
-    pub fn read(text: &str) -> Result<Self, ObjectError> {
+    pub fn read(bytes: &[u8]) -> Result<Self, ObjectError> {
+        let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+        let text = String::from_utf8(unpack(&mut zip, TEXT)?).map_err(|_| ObjectError::NotText)?;
         // The format is checked first, so a newer file is refused for its version rather
         // than for a field this version does not know.
         #[derive(Deserialize)]
         struct Format {
             format: u32,
         }
-        let Format { format } = ron::from_str(text)?;
-        if !(MESH_FORMAT..=LATEST_FORMAT).contains(&format) {
+        let Format { format } = ron::from_str(&text)?;
+        if format != FORMAT {
             return Err(ObjectError::Format(format));
         }
-        Ok(ron::from_str(text)?)
+        let ObjectText { source, steps, .. } = ron::from_str(&text)?;
+        let source = match source {
+            SourceText::Mesh(name) => {
+                let alone = |_: &str| Err(io::Error::other("a mesh in an object is one file"));
+                let mesh = TriangleMesh::read_gltf(&unpack(&mut zip, &name)?, alone)?;
+                SourceFile::Mesh(Arc::new(mesh))
+            }
+            SourceText::Blank { size } => SourceFile::Blank { size },
+        };
+        Ok(Self { steps, source })
     }
 
-    pub fn write(&self) -> String {
+    pub fn write(&self) -> Result<Vec<u8>, ObjectError> {
+        let source = match &self.source {
+            SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
+            &SourceFile::Blank { size } => SourceText::Blank { size },
+        };
+        let text = ObjectText {
+            format: FORMAT,
+            source,
+            steps: self.steps.clone(),
+        };
         let config = ron::ser::PrettyConfig::new().escape_strings(false);
         // Only plain data, which RON always writes.
-        ron::ser::to_string_pretty(self, config).expect("object files serialize")
+        let text = ron::ser::to_string_pretty(&text, config).expect("objects serialize");
+
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(TEXT, options)?;
+        zip.write_all(text.as_bytes())?;
+        if let SourceFile::Mesh(mesh) = &self.source {
+            zip.start_file(MESH, options)?;
+            mesh.write_glb(&mut zip)?;
+        }
+        Ok(zip.finish()?.into_inner())
     }
+}
+
+/// What the file `name` in `zip` holds.
+fn unpack(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, ObjectError> {
+    let mut bytes = Vec::new();
+    // The size a zip gives is not to be trusted.
+    let file = zip.by_name(name)?;
+    file.take(MOST_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MOST_BYTES {
+        return Err(ObjectError::TooLarge(name.into()));
+    }
+    Ok(bytes)
 }
 
 impl SourceFile {
@@ -290,34 +344,26 @@ impl SourceFile {
             named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
         };
         let mesh = if is("stl") {
-            Some(TriangleMesh::read_stl(&bytes)?)
+            TriangleMesh::read_stl(&bytes)?
         } else if is("glb") || is("gltf") {
             let folder = path.parent().unwrap_or(Path::new(""));
             let read = |file: &str| read_beside(folder, file);
-            Some(TriangleMesh::read_gltf(&bytes, read)?)
+            TriangleMesh::read_gltf(&bytes, read)?
+        } else if is("ron") {
+            // Objects were once text with an OBJ in it, which would read as a mesh without
+            // its steps.
+            return Err(ObjectError::Discontinued);
         } else {
-            None
+            let text = str::from_utf8(&bytes).map_err(|_| ObjectError::NotText)?;
+            TriangleMesh::read_obj(text)?
         };
-        let obj = match mesh {
-            Some(mesh) => {
-                let mut obj = Vec::new();
-                mesh.write_obj(&mut obj)?;
-                obj
-            }
-            None => bytes,
-        };
-        String::from_utf8(obj)
-            .map(Self::Obj)
-            .map_err(|_| ObjectError::NotText)
+        Ok(Self::Mesh(Arc::new(mesh)))
     }
 
     /// What it is in the app.
     pub fn load(&self) -> Result<Source, ObjectError> {
         Ok(match self {
-            Self::Obj(text) => {
-                let mesh = TriangleMesh::read_obj(text)?;
-                Source::Mesh(Box::new(shaded(&mesh)))
-            }
+            Self::Mesh(mesh) => Source::Mesh(Box::new(shaded(mesh))),
             Self::Blank { size } => {
                 Source::Blank(WorkBox::new(*size).ok_or(ObjectError::BoxSize(*size))?)
             }
@@ -327,7 +373,7 @@ impl SourceFile {
     /// Its work box's size, if it has no mesh.
     pub fn box_size(&self) -> Option<f32> {
         match self {
-            Self::Obj(_) => None,
+            Self::Mesh(_) => None,
             Self::Blank { size } => Some(*size),
         }
     }
@@ -419,7 +465,29 @@ mod tests {
     }
 
     fn object(steps: Vec<StepFile>) -> ObjectFile {
-        ObjectFile::new(SourceFile::Obj(TRIANGLE.to_string()), steps)
+        ObjectFile {
+            steps,
+            source: triangle(),
+        }
+    }
+
+    fn triangle() -> SourceFile {
+        SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(TRIANGLE).unwrap()))
+    }
+
+    /// The text of `object` as it is saved.
+    fn text(object: &ObjectFile) -> String {
+        let written = object.write().unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(&written[..])).unwrap();
+        String::from_utf8(unpack(&mut zip, TEXT).unwrap()).unwrap()
+    }
+
+    /// An object file with `text`, and no mesh.
+    fn of_text(text: &str) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(TEXT, SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
     }
 
     #[test]
@@ -435,67 +503,81 @@ mod tests {
         );
         off.enabled = false;
         let written = object(vec![values, off, step(None, "")]);
-        assert_eq!(ObjectFile::read(&written.write()).unwrap(), written);
+        assert_eq!(
+            ObjectFile::read(&written.write().unwrap()).unwrap(),
+            written
+        );
     }
 
     #[test]
-    fn scripts_and_the_mesh_are_written_line_by_line() {
-        let text = object(vec![step(None, "line one\nline two\n")]).write();
+    fn an_object_without_a_mesh_reads_back_as_written() {
+        let blank = ObjectFile {
+            steps: vec![step(None, "s"), true_distances()],
+            source: SourceFile::Blank { size: 3.5 },
+        };
+        assert_eq!(ObjectFile::read(&blank.write().unwrap()).unwrap(), blank);
+    }
+
+    #[test]
+    fn scripts_are_written_line_by_line() {
+        let text = text(&object(vec![step(None, "line one\nline two\n")]));
         assert!(text.contains("\nline two\n"), "{text}");
-        assert!(text.contains("\nv 1 0 0\n"), "{text}");
     }
 
-    /// An STL is kept as the text of an OBJ, so it is saved as any mesh is, whatever the case
-    /// of its extension.
+    /// Other programs can read the mesh once it is unpacked.
     #[test]
-    fn an_stl_is_imported_as_an_obj() {
+    fn the_mesh_is_a_glb() {
+        let written = object(Vec::new()).write().unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(&written[..])).unwrap();
+        let glb = unpack(&mut zip, "mesh.glb").unwrap();
+        let imported = SourceFile::import(Path::new("mesh.glb"), glb).unwrap();
+        assert_eq!(imported, triangle());
+    }
+
+    #[test]
+    fn an_object_whose_mesh_is_not_there_is_refused() {
+        let file = of_text("(format: 1, source: Mesh(\"mesh.glb\"), steps: [])");
+        assert!(matches!(ObjectFile::read(&file), Err(ObjectError::Zip(_))));
+    }
+
+    #[test]
+    fn an_stl_is_imported_whatever_the_case_of_its_extension() {
         let mut stl = Vec::new();
         let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
         mesh.write_stl(&mut stl).unwrap();
         for name in ["part.stl", "PART.STL"] {
             let source = SourceFile::import(Path::new(name), stl.clone()).unwrap();
-            assert_eq!(source, SourceFile::Obj(TRIANGLE.into()), "{name}");
+            assert_eq!(source, triangle(), "{name}");
         }
-        let source = SourceFile::import(Path::new("part.obj"), TRIANGLE.into()).unwrap();
-        assert_eq!(source, SourceFile::Obj(TRIANGLE.into()));
+    }
+
+    /// One would otherwise be imported as the mesh in it, and its steps be lost.
+    #[test]
+    fn an_object_in_the_text_format_of_before_is_refused() {
+        let old = format!("(format: 1, steps: [], mesh: Obj(\"{TRIANGLE}\"))");
+        let path = Path::new("old.distill.ron");
+        assert!(matches!(
+            SourceFile::import(path, old.into()),
+            Err(ObjectError::Discontinued)
+        ));
     }
 
     #[test]
     fn defaults_are_left_out() {
-        let text = object(vec![step(None, "s")]).write();
+        let text = text(&object(vec![step(None, "s")]));
         assert!(!text.contains("name"), "{text}");
         assert!(!text.contains("values"), "{text}");
-        let read = ObjectFile::read(&text.replace("enabled: true,", "")).unwrap();
-        assert!(read.steps[0].enabled);
-    }
-
-    #[test]
-    fn another_format_is_refused() {
-        let text = object(Vec::new()).write().replace("format: 1", "format: 4");
-        assert!(matches!(
-            ObjectFile::read(&text),
-            Err(ObjectError::Format(4))
-        ));
+        let file = of_text("(format: 1, source: Blank(size: 2.0), steps: [(script: \"s\")])");
+        assert!(ObjectFile::read(&file).unwrap().steps[0].enabled);
     }
 
     #[test]
     fn a_newer_format_is_refused_for_its_version_not_its_fields() {
-        let text = "(format: 4, something_new: true)";
+        let file = of_text("(format: 2, something_new: true)");
         assert!(matches!(
-            ObjectFile::read(text),
-            Err(ObjectError::Format(4))
+            ObjectFile::read(&file),
+            Err(ObjectError::Format(2))
         ));
-    }
-
-    /// Apps from before objects without a mesh refuse one for its version, and still open
-    /// those with a mesh.
-    #[test]
-    fn only_an_object_without_a_mesh_is_in_the_newer_format() {
-        assert!(object(Vec::new()).write().contains("format: 1"));
-        let blank = ObjectFile::new(SourceFile::Blank { size: 3.5 }, vec![step(None, "s")]);
-        let text = blank.write();
-        assert!(text.contains("format: 2"), "{text}");
-        assert_eq!(ObjectFile::read(&text).unwrap(), blank);
     }
 
     fn true_distances() -> StepFile {
@@ -504,16 +586,6 @@ mod tests {
             enabled: true,
             kind: KindFile::BuiltIn(Operation::TrueDistances),
         }
-    }
-
-    /// Apps from before built-in steps refuse an object with one for its version.
-    #[test]
-    fn a_built_in_step_is_written_in_the_newest_format() {
-        let written = object(vec![step(None, "s"), true_distances()]);
-        let text = written.write();
-        assert!(text.contains("format: 3"), "{text}");
-        assert!(text.contains("built_in: TrueDistances"), "{text}");
-        assert_eq!(ObjectFile::read(&text).unwrap(), written);
     }
 
     #[test]
@@ -537,16 +609,20 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_an_object_is_refused() {
+    fn what_is_not_an_object_is_refused() {
         assert!(matches!(
-            ObjectFile::read("v 0 0 0"),
+            ObjectFile::read(b"v 0 0 0"),
+            Err(ObjectError::Zip(_))
+        ));
+        assert!(matches!(
+            ObjectFile::read(&of_text("v 0 0 0")),
             Err(ObjectError::Ron(_))
         ));
     }
 
     #[test]
     fn the_mesh_becomes_a_bevy_mesh() {
-        let source = SourceFile::Obj(TRIANGLE.to_string()).load().unwrap();
+        let source = triangle().load().unwrap();
         assert!(matches!(source, Source::Mesh(mesh) if mesh.count_vertices() == 3));
     }
 
@@ -588,7 +664,7 @@ mod tests {
         let import = || SourceFile::import(&folder.join("part.GLTF"), gltf.into());
         let imported = import();
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(imported.unwrap(), SourceFile::Obj(TRIANGLE.into()));
+        assert_eq!(imported.unwrap(), triangle());
         assert!(matches!(
             import(),
             Err(ObjectError::Mesh(ReadMeshError::File { .. }))
@@ -623,9 +699,9 @@ mod tests {
             let mut opened = 0;
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
-                let text = std::fs::read_to_string(&path).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
                 let object =
-                    ObjectFile::read(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    ObjectFile::read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 object.source.load().unwrap();
                 for script in object.steps.iter().filter_map(StepFile::script) {
                     distill_gpu::Script::compile(&script.text)

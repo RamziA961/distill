@@ -14,7 +14,7 @@ and [GLOSSARY.md](GLOSSARY.md) the words used here.
 ## Objects
 
 The app works on one object at a time: a mesh and the pipeline run on it, saved together in
-a `.distill.ron` file with the source of every script, so it opens anywhere. Started with no
+a `.distill` file with the source of every script, so it opens anywhere. Started with no
 file, the app opens empty. From the **File** menu, open an object, import an OBJ, STL or
 glTF mesh, such as those in `assets/models`, or start a new object. The
 [command line](CLI.md) can do each as it starts the app.

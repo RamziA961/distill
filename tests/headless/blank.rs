@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use crate::{distill, folder, measure};
+use crate::{distill, folder, measure, write_object};
 
 /// An object in a box of 2 with `steps` and no mesh, written to a folder named `name`.
 fn blank(name: &str, steps: &str) -> PathBuf {
-    let file = folder(name).join("blank.distill.ron");
-    let text = format!("(format: 2, steps: [{steps}], mesh: Blank(size: 2.0))");
-    std::fs::write(&file, text).unwrap();
+    let file = folder(name).join("blank.distill");
+    let text = format!("(format: 1, source: Blank(size: 2.0), steps: [{steps}])");
+    write_object(&file, &text);
     file
 }
 

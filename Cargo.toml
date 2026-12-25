@@ -54,8 +54,8 @@ strum = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
-# Slices in one file.
-zip = { version = "9.10", default-features = false }
+# Object files, and slices in one file.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]

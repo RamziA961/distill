@@ -5,7 +5,7 @@ something specific here, and change it when its meaning does.
 
 ## The object
 
-- **Object**: a mesh, or none, and its pipeline, opened from and saved to one `.distill.ron`
+- **Object**: a mesh, or none, and its pipeline, opened from and saved to one `.distill`
   file, scripts included. The app has one open at a time.
 - **Source**: what an object starts from, before any step: a mesh, or nothing.
 - **Blank object**: one with no mesh, whose steps add its shapes.
