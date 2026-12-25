@@ -217,6 +217,7 @@ impl RenderJob for Voxelize {
                 }
                 Stage::Coarse(voxelization, mut slabs) => {
                     let all = record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                        let e = e.get();
                         voxelizer.record_coarse(wgpu_device, e, &voxelization, part, t);
                     });
                     Recorded::Later(if all {
@@ -240,6 +241,7 @@ impl RenderJob for Voxelize {
                 },
                 Stage::Copies(voxelization, mut slabs, chosen) => {
                     let all = record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                        let e = e.get();
                         voxelizer.record_copies(wgpu_device, e, &voxelization, part, t);
                     });
                     if all {
@@ -251,6 +253,7 @@ impl RenderJob for Voxelize {
                 }
                 Stage::Bricks(voxelization, mut slabs, chosen) => {
                     let all = record_slabs(&mut slabs, device, queue, encoder, |e, part, t| {
+                        let e = e.get();
                         voxelizer.record_bricks(wgpu_device, e, &voxelization, part, t);
                     });
                     if all {

@@ -146,9 +146,22 @@ pub struct PipelineStatus {
     pub steepness: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// What a built-in step does: work no script can, as a script runs at each point on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    /// Measures the distances again from the surface as the steps before left it, which stays
+    /// where it is. For before a shell or an offset, after a step that bent them: a twist, a
+    /// bend, ripples, noise, a smooth join, `ellipsoid` or a wrong scale.
+    TrueDistances,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StepStatus {
     pub name: Option<String>,
+    /// What it does, if it is built in; otherwise it runs a script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built_in: Option<Operation>,
     /// A step off passes its input through.
     pub enabled: bool,
     /// Why its script's latest version does not compile. The last version that compiled

@@ -84,26 +84,40 @@ pub(crate) fn closer_grid(
     None
 }
 
+/// What `result`, a look at a result, finds together with `inputs`, looks at each step's
+/// input the grid must hold all of: a closer look goes over the box of both, so those steps
+/// find in it the surface they need. An input adds nothing on a side it is unbounded on.
+pub(crate) fn with_inputs(result: CornerExtent, inputs: &[CornerExtent]) -> CornerExtent {
+    inputs.iter().fold(result, |all, input| CornerExtent {
+        solid: grown(all.solid, input.solid, input),
+        near: grown(all.near, input.near, input),
+        ..all
+    })
+}
+
+/// `found` grown to hold `other`, a box the look `by` found, but on sides whose faces the
+/// solid reaches there; or whichever of them there is.
+fn grown(found: Option<Aabb>, other: Option<Aabb>, by: &CornerExtent) -> Option<Aabb> {
+    let (Some(mut both), Some(other)) = (found, other) else {
+        return found.or(other);
+    };
+    for axis in 0..3 {
+        if !by.touches(2 * axis) {
+            both.min[axis] = both.min[axis].min(other.min[axis]);
+        }
+        if !by.touches(2 * axis + 1) {
+            both.max[axis] = both.max[axis].max(other.max[axis]);
+        }
+    }
+    Some(both)
+}
+
 /// What two looks found together: `rough`, over the largest grid, and `closer`, over the
 /// box of what it found. A side whose face the solid reaches in the closer look, as only a
 /// field that is no distance has it, goes on for longer than that look can tell: it is
 /// left as the rough one found it, for the check of the faces after the run.
 pub(crate) fn both_looks(rough: CornerExtent, closer: &CornerExtent) -> CornerExtent {
-    let solid = match (rough.solid, closer.solid) {
-        (Some(a), Some(b)) => {
-            let mut both = a;
-            for axis in 0..3 {
-                if !closer.touches(2 * axis) {
-                    both.min[axis] = a.min[axis].min(b.min[axis]);
-                }
-                if !closer.touches(2 * axis + 1) {
-                    both.max[axis] = a.max[axis].max(b.max[axis]);
-                }
-            }
-            Some(both)
-        }
-        (a, b) => a.or(b),
-    };
+    let solid = grown(rough.solid, closer.solid, closer);
     CornerExtent { solid, ..rough }
 }
 

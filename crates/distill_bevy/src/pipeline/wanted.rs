@@ -8,7 +8,9 @@ use std::{
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use super::{Pipeline, PipelineStep, SdfPipeline, status::StepError};
+use super::{
+    Operation, Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError,
+};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
@@ -25,6 +27,7 @@ pub(super) enum StepKey {
         /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
         values: Vec<(String, u64)>,
     },
+    BuiltIn(Operation),
 }
 
 /// A number that changes whenever `keys`, what the steps compute, do.
@@ -136,15 +139,31 @@ impl PipelineAssets<'_> {
         step: &PipelineStep,
         programs: &StepPrograms,
     ) -> Option<(StepKey, StepPlan)> {
-        let pass = |error| Some((StepKey::Pass, StepPlan::Pass(error)));
         if !step.enabled {
-            return pass(None);
+            return Some((StepKey::Pass, StepPlan::Pass(None)));
         }
-        let id = step.script.id();
+        match &step.kind {
+            StepKind::Script(script) => self.wanted_script(script, programs),
+            StepKind::BuiltIn(operation) => Some((
+                StepKey::BuiltIn(*operation),
+                StepPlan::Run(Arc::new(StepProgram::BuiltIn(*operation))),
+            )),
+        }
+    }
+
+    /// What a step running the script `step` names should compute now, or `None` while that
+    /// is still loading.
+    fn wanted_script(
+        &self,
+        step: &StepScript,
+        programs: &StepPrograms,
+    ) -> Option<(StepKey, StepPlan)> {
+        let pass = |error| Some((StepKey::Pass, StepPlan::Pass(Some(error))));
+        let id = step.source.id();
         let compiled = self.scripts.get(id);
         let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
             return match compiled {
-                Some(_) => pass(Some(StepError::NoVersionCompiles)),
+                Some(_) => pass(StepError::NoVersionCompiles),
                 // Wait while a version may soon compile: the script is loading, or has
                 // loaded and compiles this frame.
                 None if self.sources.contains(id)
@@ -153,13 +172,13 @@ impl PipelineAssets<'_> {
                     None
                 }
                 // It failed to load, or was removed.
-                None => pass(Some(StepError::ScriptNotLoaded)),
+                None => pass(StepError::ScriptNotLoaded),
             };
         };
         let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let values = match script.values(&values) {
             Ok(values) => values,
-            Err(error) => return pass(Some(error.into())),
+            Err(error) => return pass(error.into()),
         };
         let key = StepKey::Script {
             script: id,
@@ -170,7 +189,8 @@ impl PipelineAssets<'_> {
                 .map(|(name, value)| (name.clone(), value.to_bits()))
                 .collect(),
         };
-        Some((key, StepPlan::Run(programs.get(script, values))))
+        let program = StepProgram::Script(programs.get(script, values));
+        Some((key, StepPlan::Run(Arc::new(program))))
     }
 
     /// Whether every enabled step's script has compiled its current text, or failed to: a
@@ -184,12 +204,13 @@ impl PipelineAssets<'_> {
             .steps
             .iter()
             .filter(|step| step.enabled)
-            .all(|step| match self.sources.get(&step.script) {
+            .filter_map(PipelineStep::script)
+            .all(|script| match self.sources.get(&script.source) {
                 Some(source) => self
                     .scripts
-                    .get(&step.script)
+                    .get(&script.source)
                     .is_some_and(|compiled| compiled.text() == source.text),
-                None => !self.asset_server.load_state(&step.script).is_loading(),
+                None => !self.asset_server.load_state(&script.source).is_loading(),
             })
     }
 }

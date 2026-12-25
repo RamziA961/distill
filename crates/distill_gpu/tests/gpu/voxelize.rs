@@ -459,8 +459,9 @@ fn a_field_read_back_holds_the_bricks_counted() {
     assert!(bricks > 0 && (bricks as usize) < sparse.cell_count());
 }
 
-/// A field is made only for a grid whose coarse grid fits the GPU's largest storage
-/// binding: a fine one does, one past it by a cell along each axis does not.
+/// A field is made only for a grid where eight bytes for each cell's corner, the most a step
+/// takes, fit the GPU's largest storage binding: a fine one does, one past it by a cell
+/// along each axis does not.
 #[test]
 fn a_field_fits_only_a_grid_the_gpu_binds() {
     let (device, _) = gpu();
@@ -474,8 +475,8 @@ fn a_field_fits_only_a_grid_the_gpu_binds() {
     let most = limits
         .max_storage_buffer_binding_size
         .min(limits.max_buffer_size);
-    // Corners along each axis whose cube of words just passes the limit.
-    let corners = ((most / 4) as f64).cbrt().ceil() as u32 + 1;
+    // Corners along each axis whose cube of eight bytes just passes the limit.
+    let corners = ((most / 8) as f64).cbrt().ceil() as u32 + 1;
     assert!(!SparseSdf::fits(&device, &grid((corners - 1) * 8)));
 }
 

@@ -59,13 +59,13 @@ fn changing_a_step_reruns_the_pipeline() {
     // Values that reach about as far, so the grid keeps its room and is not voxelized
     // again.
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].values = vec![("amount".into(), 0.4)];
+        p.steps[1].script_mut().unwrap().values = vec![("amount".into(), 0.4)];
     });
     update_until(&mut app, "the second step's change to run", |world| {
         is_offset(world, piped, 0.65)
     });
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), 0.15)];
+        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.15)];
     });
     update_until(&mut app, "the first step's change to run", |world| {
         is_offset(world, piped, 0.55)
@@ -95,7 +95,7 @@ fn steps_after_one_that_cannot_run_still_run() {
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amout".into(), 0.1)];
+        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
     });
     update_until(&mut app, "the first step to pass its input", |world| {
         is_offset(world, piped, 0.5)
@@ -112,7 +112,7 @@ fn a_steps_error_follows_it_when_nothing_runs_again() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amout".into(), 0.1)];
+        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
         p.steps[1].enabled = false;
     });
     let errors = |world: &World| [0, 1].map(|step| status(world, piped).step_error(step).is_some());
@@ -332,7 +332,7 @@ fn the_pipeline_settles_once_a_change_has_run() {
     });
 
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].values = vec![("amount".into(), 0.1)];
+        p.steps[1].script_mut().unwrap().values = vec![("amount".into(), 0.1)];
     });
     update(&mut app);
     assert!(
@@ -361,7 +361,9 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
         .get(&pipeline)
         .unwrap()
         .steps[0]
-        .script
+        .script()
+        .unwrap()
+        .source
         .clone();
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
@@ -431,7 +433,7 @@ fn drag_a_value(app: &mut App) {
         // Shrinking, so the grid keeps its room.
         let amount = 0.125 - 0.005 * f64::from(frame);
         edit_pipeline(app, &pipeline, |p| {
-            p.steps[2].values = vec![("amount".into(), amount)];
+            p.steps[2].script_mut().unwrap().values = vec![("amount".into(), amount)];
         });
         update(app);
     }
@@ -593,7 +595,7 @@ fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let mut settled = |slabs: f64| {
         edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].values = vec![("slabs".into(), slabs)];
+            p.steps[0].script_mut().unwrap().values = vec![("slabs".into(), slabs)];
         });
         update_until(&mut app, "the pipeline to settle", |world| {
             status(world, piped).is_settled()
@@ -654,7 +656,7 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     let middle = (-first / grid.voxel_size).round().as_uvec3() / 8 * 8 + 4;
     let axis = grid.voxel_center(middle);
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].values = vec![
+        p.steps[1].script_mut().unwrap().values = vec![
             ("x".into(), f64::from(axis.x)),
             ("z".into(), f64::from(axis.z)),
             ("width".into(), f64::from(1.5 * grid.voxel_size)),
@@ -713,7 +715,7 @@ fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {
 
 fn edit_first(app: &mut App, pipeline: &Handle<Pipeline>, amount: f64) {
     edit_pipeline(app, pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), amount)];
+        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
     });
 }
 

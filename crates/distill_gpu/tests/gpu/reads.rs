@@ -9,7 +9,7 @@ use distill_gpu::{
 };
 use glam::{Quat, Vec3};
 
-use super::{gpu, voxelize::cube};
+use super::{gpu, record, voxelize::cube};
 
 /// A cube's half side, about the origin, tilted so no face lies along the grid.
 const HALF: f32 = 0.75;
@@ -56,12 +56,15 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
     let output = SparseSdf::new(&device, &grid, cells).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 1);
-    runner.run(
+    record(
         &device,
         &mut encoder,
-        &step,
-        input.banded(input_band),
-        output.banded(Band::SURFACE),
+        &runner.work(
+            &device,
+            &step,
+            input.banded(input_band),
+            output.banded(Band::SURFACE),
+        ),
     );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();
@@ -87,13 +90,10 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
         voxel_size: grid.voxel_size / 10.0,
         ..grid
     };
-    runner.run_corners(
+    record(
         &device,
         &mut encoder,
-        &step,
-        &input,
-        &output,
-        interpolation_error(&fine),
+        &runner.corners_work(&device, &step, &input, &output, interpolation_error(&fine)),
     );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();

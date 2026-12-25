@@ -6,12 +6,11 @@ use std::sync::Arc;
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::Aabb;
-use distill_gpu::{CornerExtent, Reads};
 
 use super::{
     SdfPipeline,
     reads::StepReads,
-    rough::{Look, Looked, RoughLook},
+    rough::{Found, Look, Looked, RoughLook},
     status::{PipelineStatus, settle},
     wanted::PipelineAssets,
 };
@@ -111,17 +110,16 @@ pub(super) fn read_rough_looks(
         }
         commands.entity(entity).remove::<RoughLook>();
         match found {
-            Ok((extent, found)) => {
+            Ok(found) => {
                 debug!(
-                    ?extent,
-                    ?found,
+                    extent = ?found.extent,
+                    inputs = ?found.inputs,
+                    reads = ?found.reads,
                     "A rough look at entity {entity:?}'s result is in."
                 );
                 let mesh = source.bounds();
                 let free = free_reach(&mesh, Coarsened::resolution(coarsened, *resolution));
-                if let Err(error) =
-                    take_look(&mut room, &mut reads, steps, &extent, found, &mesh, free)
-                {
+                if let Err(error) = take_look(&mut room, &mut reads, steps, found, &mesh, free) {
                     warn!(
                         "Cannot read back how far entity {entity:?}'s steps read in its rough \
                          look; each run finds it alone: {error}"
@@ -139,8 +137,8 @@ pub(super) fn read_rough_looks(
     }
 }
 
-/// Fits `room` to a rough look's `extent` at `steps`, over a mesh with bounds `mesh` and
-/// `free` reach, and takes how far it found each step reads, `found`, into `reads`. Where
+/// Fits `room` to what a rough look at `steps` found, over a mesh with bounds `mesh` and
+/// `free` reach, and takes how far it found each step reads into `reads`. Where
 /// the result reaches does not wait on how far the steps read: if that could not be read
 /// back, the room is fitted all the same, `reads` keeps what it had, and the error is
 /// returned.
@@ -148,13 +146,12 @@ fn take_look(
     room: &mut GridRoom,
     reads: &mut StepReads,
     steps: u64,
-    extent: &CornerExtent,
-    found: Result<Vec<Reads>, String>,
+    found: Found,
     mesh: &Aabb,
     free: f32,
 ) -> Result<(), String> {
-    room.rough(extent, mesh, free);
-    reads.take_look(steps, &found?);
+    room.rough(&found.extent, &found.inputs, mesh, free);
+    reads.take_look(steps, &found.reads?);
     Ok(())
 }
 
@@ -260,6 +257,8 @@ fn size_rooms(
 
 #[cfg(test)]
 mod tests {
+    use distill_gpu::{CornerExtent, Reads};
+
     use super::*;
 
     /// A look whose readings could not be read back still fits the room to where the result
@@ -274,12 +273,17 @@ mod tests {
             solid: Some(Aabb::new(Vec3::splat(-1.0), Vec3::new(1.5, 1.0, 1.0))),
             near: None,
         };
-        let look = |found| {
+        let look = |reads_found| {
             let (mut room, mut reads) = (GridRoom::default(), StepReads::default());
+            let found = Found {
+                extent,
+                inputs: Vec::new(),
+                reads: reads_found,
+            };
             room.set_steps(1);
             room.look();
             reads.set_steps(1, 1);
-            let result = take_look(&mut room, &mut reads, 1, &extent, found, &mesh, 0.0);
+            let result = take_look(&mut room, &mut reads, 1, found, &mesh, 0.0);
             (room, reads, result)
         };
 

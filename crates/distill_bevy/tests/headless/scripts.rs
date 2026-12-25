@@ -41,7 +41,7 @@ fn values_set_parameters_and_changing_them_reruns() {
     assert_offset(app.world(), piped, 0.5);
 
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amount".into(), 0.1)];
+        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.1)];
     });
     update_until(&mut app, "the new value to apply", |world| {
         is_offset(world, piped, 0.1)
@@ -56,7 +56,7 @@ fn bad_values_pass_the_input_through() {
     let (piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
 
     edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].values = vec![("amout".into(), 0.1)];
+        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
     });
     update_until(&mut app, "the bad value to be reported", |world| {
         step_error(world, piped) && is_offset(world, piped, 0.0)

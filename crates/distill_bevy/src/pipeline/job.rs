@@ -11,7 +11,6 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        render_resource::CommandEncoder,
         renderer::{RenderDevice, RenderQueue},
     },
 };
@@ -30,8 +29,8 @@ use crate::{
     VoxelizedSdf,
     render_jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
-    slabs::{Slabs, record_slabs, timed},
-    steps::{GpuSteps, SharedSteps, StepProgram},
+    slabs::{Slabs, record_steps},
+    steps::{GpuSteps, SharedSteps, StepProgram, StepsWork},
 };
 
 pub(super) struct RunJobPlugin;
@@ -253,9 +252,12 @@ pub(super) struct RunJob {
     recording: Option<Recording>,
 }
 
-/// A run partly recorded: its slabs' items are its passes.
+/// A run partly recorded: its slabs' items are those of its passes' work.
 struct Recording {
     slabs: Slabs,
+    work: StepsWork,
+    /// What each pass writes.
+    outputs: Vec<Arc<SparseSdf>>,
     tally: BrickTally,
     /// Steps the GPU refused, which passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
@@ -320,42 +322,18 @@ impl RenderJob for Run {
         if !job.passes.is_empty() && steps.is_none() {
             return None;
         }
-        let recording = job.recording.get_or_insert_with(|| Recording {
-            slabs: Slabs::of_heavy(job.passes.len() as u32),
-            tally: BrickTally::new(device.wgpu_device(), job.passes.len() as u32),
-            errors: Vec::new(),
-        });
+        if job.recording.is_none() {
+            job.recording = Some(job.plan(steps.as_deref(), device, fields));
+        }
         let Recording {
             slabs,
+            work,
+            outputs,
             tally,
-            errors,
-        } = recording;
-        let mut record = |commands: &mut CommandEncoder, pass: &Pass| {
-            let steps = steps.as_ref().expect("checked above");
-            let input = (fields.get(pass.input))
-                .expect("the mesh's, or written by the pass before")
-                .clone();
-            let output = pass.output_field(device, fields, &job.grid, capacity);
-            let run = steps.run(
-                device,
-                commands,
-                &pass.program,
-                input.banded(pass.input_band),
-                output.banded(pass.band),
-                Some(tally),
-            );
-            if let Err(error) = run {
-                // Checked before it got here, so this is the GPU refusing the script, which
-                // passes its input through.
-                errors.push((pass.step, error));
-            }
-        };
-        let recorded = record_slabs(slabs, device, queue, encoder, |commands, part, timer| {
-            timed(commands, timer, |commands| {
-                for pass in &job.passes[part.start as usize..part.end as usize] {
-                    record(commands, pass);
-                }
-            });
+            ..
+        } = job.recording.as_mut().expect("made above");
+        let recorded = record_steps(slabs, work, device, queue, encoder, |commands, pass| {
+            tally.record(commands, &outputs[pass]);
         });
         if !recorded {
             return None;
@@ -395,6 +373,47 @@ impl RenderJob for Run {
                 capacity,
             },
         })
+    }
+}
+
+impl RunJob {
+    /// Its passes' work, by `steps`, without which it has none, none of it recorded yet. The
+    /// mesh's field is one of `fields`, and those the passes write join them.
+    fn plan(
+        &self,
+        steps: Option<&GpuSteps>,
+        device: &RenderDevice,
+        fields: &mut SparseFields,
+    ) -> Recording {
+        let mut errors = Vec::new();
+        let mut outputs = Vec::new();
+        let mut work = Vec::new();
+        for pass in &self.passes {
+            let steps = steps.expect("no pass is planned without them");
+            let input = (fields.get(pass.input))
+                .expect("the mesh's, or written by the pass before")
+                .clone();
+            let output = pass.output_field(device, fields, &self.grid, self.capacity);
+            let (step, error) = steps.work(
+                device,
+                &pass.program,
+                input.banded(pass.input_band),
+                output.banded(pass.band),
+            );
+            // Checked before it got here, so an error is the GPU refusing the script, which
+            // passes its input through.
+            errors.extend(error.map(|error| (pass.step, error)));
+            work.push(step);
+            outputs.push(output);
+        }
+        let work = StepsWork::new(work);
+        Recording {
+            slabs: Slabs::of_steps(work.items()),
+            work,
+            outputs,
+            tally: BrickTally::new(device.wgpu_device(), self.passes.len() as u32),
+            errors,
+        }
     }
 }
 

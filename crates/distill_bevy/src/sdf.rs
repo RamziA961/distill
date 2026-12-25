@@ -14,6 +14,7 @@ use distill_core::{SdfGrid, SparseField};
 
 use crate::{
     preview::FieldBinding,
+    slabs::submit_in_parts,
     steps::{GpuSteps, StepProgram},
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
@@ -235,7 +236,6 @@ impl SdfData {
                 .map(Arc::new)
                 .expect("the run made fields as large")
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
         let mut input = source;
         let mut input_band = source_band;
         let running = self.recipe[..=last].iter().flatten();
@@ -244,18 +244,16 @@ impl SdfData {
             // run's did, which the step's input, its own corners and its band decide. One
             // the GPU refuses passes its input through, as in the run.
             let output = spare[index % 2].clone();
-            _ = steps.run(
+            let (work, _) = steps.work(
                 device,
-                &mut encoder,
                 program,
                 input.banded(input_band),
                 output.banded(*band),
-                None,
             );
+            submit_in_parts(&work, device, queue);
             input = output;
             input_band = *band;
         }
-        queue.submit([encoder.finish()]);
         Some(input)
     }
 }

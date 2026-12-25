@@ -1,24 +1,30 @@
-//! The object file: one RON text file holding a model's mesh, or that it has
-//! none, its pipeline's steps and the
-//! source of every script they run, so it opens anywhere with nothing else. Strings are
-//! written as they are, not escaped, so scripts and the mesh read line by line and diff
-//! well.
+//! The object file: one RON text file holding a model's mesh, or that it has none, its
+//! pipeline's steps and the source of every script they run, so it opens anywhere with
+//! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
+//! line by line and diff well.
 
 use std::collections::BTreeMap;
 
 use bevy::{mesh::Mesh, prelude::*};
 use bevy_obj::{ObjSettings, mesh::load_obj_as_mesh};
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, WorkBox};
+use distill_bevy::{
+    Operation, Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox, step_label,
+};
 use serde::{Deserialize, Serialize};
 
 /// The extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill.ron";
 
-/// The version of the format an object with a mesh is written in, and, since 2, one without:
-/// apps that read only 1 then still open every object they can. Files of another version are
-/// refused, not guessed at.
+/// The version of the format an object with a mesh is written in. An object is written in the
+/// oldest version that holds it, so older apps still open every object they can. Files of a
+/// version not known are refused, not guessed at.
 const MESH_FORMAT: u32 = 1;
+/// Of an object without a mesh.
 const BLANK_FORMAT: u32 = 2;
+/// Of an object with a built-in step.
+const BUILT_IN_FORMAT: u32 = 3;
+/// The newest version, which this app reads up to.
+const LATEST_FORMAT: u32 = BUILT_IN_FORMAT;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ObjectFile {
@@ -46,17 +52,162 @@ pub enum Source {
     Blank(WorkBox),
 }
 
-/// A step of the pipeline, with its script's source.
+/// A step of the pipeline.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(try_from = "FlatStep", into = "FlatStep")]
 pub struct StepFile {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default = "enabled")]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kind: KindFile,
+}
+
+/// What a step runs: a [`StepKind`] with its script's source.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KindFile {
+    Script(ScriptFile),
+    BuiltIn(Operation),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptFile {
     pub values: BTreeMap<String, f64>,
+    pub text: String,
+}
+
+/// A [`StepFile`] as it is written: with a script and its values, or `built_in`.
+#[derive(Serialize, Deserialize)]
+struct FlatStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default = "enabled")]
+    enabled: bool,
+    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
+    built_in: Option<Operation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    values: BTreeMap<String, f64>,
     /// Last, so a step's settings come before its long script.
-    pub script: String,
+    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
+    script: Option<String>,
+}
+
+/// Writes an optional field that is there as its value alone, without RON's `Some`.
+mod bare {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<T: Serialize, S: Serializer>(
+        value: &Option<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .expect("left out when none")
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<T>, D::Error> {
+        T::deserialize(deserializer).map(Some)
+    }
+}
+
+impl From<StepFile> for FlatStep {
+    fn from(
+        StepFile {
+            name,
+            enabled,
+            kind,
+        }: StepFile,
+    ) -> Self {
+        let (built_in, values, script) = match kind {
+            KindFile::Script(ScriptFile { values, text }) => (None, values, Some(text)),
+            KindFile::BuiltIn(operation) => (Some(operation), BTreeMap::new(), None),
+        };
+        Self {
+            name,
+            enabled,
+            built_in,
+            values,
+            script,
+        }
+    }
+}
+
+impl TryFrom<FlatStep> for StepFile {
+    type Error = &'static str;
+
+    fn try_from(flat: FlatStep) -> Result<Self, Self::Error> {
+        let values = flat.values;
+        let kind = match (flat.script, flat.built_in) {
+            (Some(text), None) => KindFile::Script(ScriptFile { values, text }),
+            (None, Some(operation)) if values.is_empty() => KindFile::BuiltIn(operation),
+            (None, Some(_)) => return Err("a built-in step has no values"),
+            (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`"),
+            (None, None) => return Err("a step has neither `script` nor `built_in`"),
+        };
+        Ok(Self {
+            name: flat.name,
+            enabled: flat.enabled,
+            kind,
+        })
+    }
+}
+
+impl StepFile {
+    /// Its script, if it runs one.
+    pub fn script(&self) -> Option<&ScriptFile> {
+        match &self.kind {
+            KindFile::Script(script) => Some(script),
+            KindFile::BuiltIn(_) => None,
+        }
+    }
+
+    /// What it goes by, as [`PipelineStep::label`] has it.
+    pub fn label(&self) -> Option<&str> {
+        let operation = match &self.kind {
+            KindFile::Script(_) => None,
+            KindFile::BuiltIn(operation) => Some(*operation),
+        };
+        step_label(self.name.as_deref(), operation)
+    }
+
+    /// The step it describes, whose script, if it runs one, `source` gives the asset of.
+    pub fn step(&self, source: impl FnOnce(&ScriptFile) -> Handle<ScriptSource>) -> PipelineStep {
+        PipelineStep {
+            name: self.name.clone(),
+            enabled: self.enabled,
+            kind: match &self.kind {
+                KindFile::Script(script) => StepKind::Script(StepScript {
+                    source: source(script),
+                    values: script.values.clone().into_iter().collect(),
+                }),
+                KindFile::BuiltIn(operation) => StepKind::BuiltIn(*operation),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+impl StepFile {
+    /// A step running the script `text`.
+    pub fn of_script(name: Option<&str>, text: &str) -> Self {
+        Self {
+            name: name.map(str::to_string),
+            enabled: true,
+            kind: KindFile::Script(ScriptFile {
+                text: text.to_string(),
+                ..default()
+            }),
+        }
+    }
+
+    /// Its script to change, which it must run.
+    pub fn script_mut(&mut self) -> &mut ScriptFile {
+        match &mut self.kind {
+            KindFile::Script(script) => script,
+            KindFile::BuiltIn(_) => panic!("the step is built in"),
+        }
+    }
 }
 
 fn enabled() -> bool {
@@ -69,7 +220,7 @@ pub enum ObjectError {
     Io(#[from] std::io::Error),
     #[error("not an object file: {0}")]
     Ron(#[from] ron::error::SpannedError),
-    #[error("written in format {0}, but only formats up to {BLANK_FORMAT} can be read")]
+    #[error("written in format {0}, but only formats up to {LATEST_FORMAT} can be read")]
     Format(u32),
     #[error("the mesh is not text")]
     NotText,
@@ -87,7 +238,9 @@ pub enum ObjectError {
 
 impl ObjectFile {
     pub fn new(source: SourceFile, steps: Vec<StepFile>) -> Self {
+        let built_in = |step: &StepFile| matches!(step.kind, KindFile::BuiltIn(_));
         let format = match source {
+            _ if steps.iter().any(built_in) => BUILT_IN_FORMAT,
             SourceFile::Obj(_) => MESH_FORMAT,
             SourceFile::Blank { .. } => BLANK_FORMAT,
         };
@@ -106,7 +259,7 @@ impl ObjectFile {
             format: u32,
         }
         let Format { format } = ron::from_str(text)?;
-        if !(MESH_FORMAT..=BLANK_FORMAT).contains(&format) {
+        if !(MESH_FORMAT..=LATEST_FORMAT).contains(&format) {
             return Err(ObjectError::Format(format));
         }
         Ok(ron::from_str(text)?)
@@ -158,14 +311,20 @@ pub fn steps_of(
         .steps
         .iter()
         .map(|step| {
-            let source = sources
-                .get(&step.script)
-                .ok_or(ObjectError::ScriptNotLoaded)?;
+            let kind = match &step.kind {
+                StepKind::Script(script) => {
+                    let source = sources.get(&script.source);
+                    KindFile::Script(ScriptFile {
+                        values: script.values.iter().cloned().collect(),
+                        text: source.ok_or(ObjectError::ScriptNotLoaded)?.text.clone(),
+                    })
+                }
+                StepKind::BuiltIn(operation) => KindFile::BuiltIn(*operation),
+            };
             Ok(StepFile {
                 name: step.name.clone(),
                 enabled: step.enabled,
-                values: step.values.iter().cloned().collect(),
-                script: source.text.clone(),
+                kind,
             })
         })
         .collect()
@@ -176,12 +335,7 @@ pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pi
     Pipeline {
         steps: steps
             .iter()
-            .map(|step| PipelineStep {
-                script: sources.add(ScriptSource::new(step.script.clone())),
-                name: step.name.clone(),
-                values: step.values.clone().into_iter().collect(),
-                enabled: step.enabled,
-            })
+            .map(|step| step.step(|script| sources.add(ScriptSource::new(script.text.clone()))))
             .collect(),
     }
 }
@@ -193,12 +347,7 @@ mod tests {
     const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 
     fn step(name: Option<&str>, script: &str) -> StepFile {
-        StepFile {
-            name: name.map(str::to_string),
-            enabled: true,
-            values: BTreeMap::new(),
-            script: script.to_string(),
-        }
+        StepFile::of_script(name, script)
     }
 
     fn object(steps: Vec<StepFile>) -> ObjectFile {
@@ -211,7 +360,7 @@ mod tests {
             Some("grow"),
             "fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d - amount;\n}\n",
         );
-        values.values.insert("amount".into(), 0.25);
+        values.script_mut().values.insert("amount".into(), 0.25);
         let mut off = step(
             None,
             "// \"quoted\", a \\ and a \"# in a comment\nfn sdf() {}\n",
@@ -239,19 +388,19 @@ mod tests {
 
     #[test]
     fn another_format_is_refused() {
-        let text = object(Vec::new()).write().replace("format: 1", "format: 3");
+        let text = object(Vec::new()).write().replace("format: 1", "format: 4");
         assert!(matches!(
             ObjectFile::read(&text),
-            Err(ObjectError::Format(3))
+            Err(ObjectError::Format(4))
         ));
     }
 
     #[test]
     fn a_newer_format_is_refused_for_its_version_not_its_fields() {
-        let text = "(format: 3, something_new: true)";
+        let text = "(format: 4, something_new: true)";
         assert!(matches!(
             ObjectFile::read(text),
-            Err(ObjectError::Format(3))
+            Err(ObjectError::Format(4))
         ));
     }
 
@@ -264,6 +413,36 @@ mod tests {
         let text = blank.write();
         assert!(text.contains("format: 2"), "{text}");
         assert_eq!(ObjectFile::read(&text).unwrap(), blank);
+    }
+
+    fn true_distances() -> StepFile {
+        StepFile {
+            name: None,
+            enabled: true,
+            kind: KindFile::BuiltIn(Operation::TrueDistances),
+        }
+    }
+
+    /// Apps from before built-in steps refuse an object with one for its version.
+    #[test]
+    fn a_built_in_step_is_written_in_the_newest_format() {
+        let written = object(vec![step(None, "s"), true_distances()]);
+        let text = written.write();
+        assert!(text.contains("format: 3"), "{text}");
+        assert!(text.contains("built_in: TrueDistances"), "{text}");
+        assert_eq!(ObjectFile::read(&text).unwrap(), written);
+    }
+
+    #[test]
+    fn a_step_is_a_script_or_built_in_and_not_both() {
+        for step in [
+            "(enabled: true)",
+            "(built_in: TrueDistances, script: \"s\")",
+            "(built_in: TrueDistances, values: {\"amount\": 1.0})",
+        ] {
+            let read = ron::from_str::<StepFile>(step);
+            assert!(read.is_err(), "{step}: {read:?}");
+        }
     }
 
     #[test]
@@ -300,9 +479,9 @@ mod tests {
     fn a_pipeline_round_trips_through_its_steps() {
         let mut sources = Assets::<ScriptSource>::default();
         let mut grow = step(Some("grow"), "a");
-        grow.values.insert("amount".into(), 0.5);
+        grow.script_mut().values.insert("amount".into(), 0.5);
         grow.enabled = false;
-        let steps = vec![grow, step(None, "b")];
+        let steps = vec![grow, true_distances(), step(None, "b")];
         let pipeline = pipeline_of(&steps, &mut sources);
         assert_eq!(steps_of(&pipeline, &sources).unwrap(), steps);
     }
@@ -320,8 +499,8 @@ mod tests {
                 let object =
                     ObjectFile::read(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 object.source.load().unwrap();
-                for step in &object.steps {
-                    distill_gpu::Script::compile(&step.script)
+                for script in object.steps.iter().filter_map(StepFile::script) {
+                    distill_gpu::Script::compile(&script.text)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 }
                 opened += 1;
@@ -334,6 +513,7 @@ mod tests {
     fn every_step_gets_a_script_of_its_own() {
         let mut sources = Assets::<ScriptSource>::default();
         let pipeline = pipeline_of(&[step(None, "same"), step(None, "same")], &mut sources);
-        assert_ne!(pipeline.steps[0].script, pipeline.steps[1].script);
+        let script = |step: usize| &pipeline.steps[step].script().unwrap().source;
+        assert_ne!(script(0), script(1));
     }
 }

@@ -10,9 +10,11 @@ mod readback;
 mod reads;
 mod scripts;
 mod steepness;
+mod true_distances;
 mod voxelize;
 
 use distill_core::SdfGrid;
+use distill_gpu::StepWork;
 use glam::UVec3;
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
@@ -44,6 +46,11 @@ fn device(adapter: &wgpu::Adapter, features: wgpu::Features) -> (wgpu::Device, w
     };
     futures_lite::future::block_on(adapter.request_device(&descriptor))
         .expect("the adapter gives a device with default limits")
+}
+
+/// Records all of `work` at once.
+fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, work: &StepWork) {
+    work.record_part(device, encoder, 0..work.items());
 }
 
 /// Every voxel of `grid`, in [`SdfGrid::linear_index`] order.

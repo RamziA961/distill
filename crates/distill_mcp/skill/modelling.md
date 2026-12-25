@@ -84,7 +84,8 @@ count as one.
 
 - **Shapes and cuts first, then hollowing, then distortions and surface detail.** Hollowing
   and offsets need `d` to be a true distance, which noise, twists, bends and smooth joins
-  upset.
+  upset. Where the hollow must come after one of those, put a built-in `true_distances` step
+  just before it: see distill://skill/modelling/distances.
 - **A cut before hollowing gets a wall of its own and stays closed; a cut after it opens the
   cavity.** Decide for each cut which you want.
 - **Choose sizes from the model's bounds and voxel size**, never from habit: a 0.1 offset is

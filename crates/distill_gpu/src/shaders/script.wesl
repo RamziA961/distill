@@ -333,10 +333,10 @@ fn pool_capacity() -> u32 {
     return atlas.x * atlas.y * atlas.z;
 }
 
-// The brick the `group`th workgroup of a dispatch over the latest round of bricks given
-// runs in: see `arguments` in `step.wesl`.
+// The brick the `group`th workgroup of a dispatch over a part of the latest round of bricks
+// given runs in: see `arguments` in `step.wesl`.
 fn brick_slot(group: vec3<u32>) -> u32 {
-    return output_counter.first + group.x + group.y * 65535u;
+    return output_counter.part + group.x + group.y * 65535u;
 }
 
 // Whether brick `slot` was given out and fits in the pool; the host runs workgroups past

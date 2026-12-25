@@ -109,3 +109,6 @@ none.
 | 2026-12-24 | Measuring can answer with the solid's shape as a whole (`distill_core`'s `shape.rs`): its pieces, what it rests on, and its size from bottom to top. |
 | 2026-12-24 | The MCP server has a `guide` tool that reads the modelling guides and the script library, for agents that cannot read resources. |
 | 2026-12-24 | The scene is lit by three lights from set directions (`lighting.rs`) in place of a point above the origin; the toolbar can have them follow the camera. A render is lit from its own camera unless asked for the scene's lights. |
+| 2026-12-24 | A `PipelineStep` holds a `StepKind`: a script with its values, or a built-in `Operation`, for steps that are not scripts. The first, `TrueDistances`, measures a field's distances again from its own surface. Commands, the status and pipeline files name it, and an object with one is written in format 3. |
+| 2026-12-25 | A step's GPU work is a `StepWork`, a list of dispatches recorded any part at a time, so runs and rough looks are cut into short submissions within a step, not only between steps. |
+| 2026-12-25 | `GridRoom` also holds the whole input of each step that needs its input's surface, as `TrueDistances` does. |

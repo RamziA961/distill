@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
+    FieldSource, GridRoom, MeshBand, Operation, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
     VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
 };
 
@@ -100,6 +100,123 @@ fn shapes_blend_and_hollow_as_worked_out_directly() {
         let blended = b + (a - b) * h - 0.2 * h * (1.0 - h);
         blended.max(-blended - 0.1)
     });
+}
+
+/// A shape whose distances are half what they should be hollows to a wall twice as thick,
+/// and to the wall asked for once they are measured again.
+#[test]
+fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
+    let mut app = headless_app();
+    let shallow = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return 0.5 * (length(p) - 0.7); }",
+    );
+    let hollow = add_script(
+        &mut app,
+        "import distill::sdf::shell;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return shell(d, 0.1); }",
+    );
+    let steps = vec![
+        PipelineStep::new(shallow),
+        PipelineStep::built_in(Operation::TrueDistances),
+        PipelineStep::new(hollow),
+    ];
+    let entity = blank(&mut app, steps);
+    let wall = |ball: f32, thickness: f32| ball.max(-ball - thickness);
+    assert_result(app.world(), entity, |p| wall(p.length() - 0.7, 0.1));
+
+    // Switched off, it leaves the distances as they were.
+    let pipeline = app.world().get::<SdfPipeline>(entity).unwrap();
+    let pipeline = pipeline.pipeline.clone();
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
+    settle(&mut app, entity);
+    assert_result(app.world(), entity, |p| wall(0.5 * (p.length() - 0.7), 0.1));
+}
+
+/// A shape grown once its distances are measured again keeps all it grew by, however wrong
+/// they were: the grid makes room for that, not for what the wrong ones would grow to.
+#[test]
+fn a_shape_grown_after_measuring_distances_again_is_whole() {
+    for steepness in [0.05, 0.5, 4.0] {
+        let mut app = headless_app();
+        let ball = add_script(
+            &mut app,
+            &format!(
+                "fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {steepness:?} * (length(p) - 0.9); }}"
+            ),
+        );
+        let grow = add_script(
+            &mut app,
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.3; }",
+        );
+        let steps = vec![
+            PipelineStep::new(ball),
+            PipelineStep::built_in(Operation::TrueDistances),
+            PipelineStep::new(grow),
+        ];
+        let entity = blank(&mut app, steps);
+        let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+        let reach = grid
+            .voxel_center(grid.resolution - 1)
+            .min(-grid.min)
+            .min_element();
+        assert!(reach > 1.2, "{steepness}: the grid reaches {reach}");
+        assert_result(app.world(), entity, |p| p.length() - 1.2);
+    }
+}
+
+/// A shape measured again and hollowed, then trimmed to less than it, keeps the wall whose
+/// outside the trimming took away: the grid holds the shape as it was measured, not only
+/// what is left of it.
+#[test]
+fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
+    let mut app = headless_app();
+    let [ball, hollow, trim] = [
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 1.1; }",
+        "import distill::sdf::shell;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return shell(d, 0.2); }",
+        "import distill::sdf::box;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, box(p, vec3<f32>(0.95))); }",
+    ]
+    .map(|script| PipelineStep::new(add_script(&mut app, script)));
+    let measure = PipelineStep::built_in(Operation::TrueDistances);
+    let entity = blank(&mut app, vec![ball, measure, hollow, trim]);
+    let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+    let values = read_back(app.world(), entity);
+    // Along z, the wall is from 0.9 to where the box trims it.
+    for (z, solid) in [(0.85, false), (0.925, true), (0.97, false)] {
+        let voxel = ((Vec3::new(0.0, 0.0, z) - grid.min) / grid.voxel_size).as_uvec3();
+        let value = values[grid.linear_index(voxel)];
+        assert_eq!(value < 0.0, solid, "{value} at {z}");
+    }
+}
+
+/// A rod past the grid, too thin for the corners of the first rough look, is measured again
+/// and grown back into the grid though the rest of it is trimmed: the closer look finds it.
+#[test]
+fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
+    let mut app = headless_app();
+    let [shape, grow, trim] = [
+        "import distill::sdf::{capsule, op_union, sphere};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let end = vec3<f32>(0.3, 1.156, 0.031);
+             let rod = capsule(p, end * vec3<f32>(-1.0, 1.0, 1.0), end, 0.02);
+             return op_union(sphere(p, 0.5), rod);
+         }",
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.3; }",
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, p.y - 0.95); }",
+    ]
+    .map(|script| PipelineStep::new(add_script(&mut app, script)));
+    let measure = PipelineStep::built_in(Operation::TrueDistances);
+    let entity = blank(&mut app, vec![shape, measure, grow, trim]);
+    let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+    let values = read_back(app.world(), entity);
+    // The ball reaches 0.8, and the rod comes down to 0.836.
+    for (y, solid) in [(0.75, true), (0.9, true), (0.97, false)] {
+        let voxel = ((Vec3::new(0.0, y, 0.031) - grid.min) / grid.voxel_size).as_uvec3();
+        let value = values[grid.linear_index(voxel)];
+        assert_eq!(value < 0.0, solid, "{value} at {y}");
+    }
 }
 
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.

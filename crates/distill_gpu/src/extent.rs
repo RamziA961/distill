@@ -1,6 +1,6 @@
 //! Where a field of corners alone reaches: a rough look at a pipeline's result over a large
 //! grid, from its cells' corners, to fit the grid it runs on before running it there. See
-//! [`crate::Voxelizer::voxelize_corners`] and [`crate::StepRunner::run_corners`].
+//! [`crate::Voxelizer::voxelize_corners`] and [`crate::StepRunner::corners_work`].
 
 use distill_core::{Aabb, BRICK, SdfGrid};
 use glam::Vec3;

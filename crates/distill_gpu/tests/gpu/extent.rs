@@ -6,7 +6,7 @@ use distill_core::{Aabb, Bvh, SdfGrid};
 use distill_gpu::{CornerExtent, ExtentCheck, LookStep, Script, SparseSdf, StepRunner, Voxelizer};
 use glam::{Quat, Vec3};
 
-use super::{gpu, voxelize::cube};
+use super::{gpu, record, voxelize::cube};
 
 /// A cube's centre and half its side.
 const CENTER: Vec3 = Vec3::new(0.3, 0.0, -0.2);
@@ -35,7 +35,11 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
             .and_then(|values| LookStep::new(&device, &runner, &script, values))
             .unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
-        runner.run_corners(&device, &mut encoder, &step, &field, &output, 0.01);
+        record(
+            &device,
+            &mut encoder,
+            &runner.corners_work(&device, &step, &field, &output, 0.01),
+        );
         field = output;
     }
     let probe = check.record(&device, &mut encoder, &field);

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::{EnumDiscriminants, EnumIter, EnumString, IntoStaticStr};
 
+use crate::Operation;
+
 /// One thing to do to the open object, with everything it needs: no dialog or question is
 /// left to ask. Written as JSON with its name in `command`, such as
 /// `{"command": "set_enabled", "step": 1, "enabled": false}`. Steps are counted from 0.
@@ -90,7 +92,7 @@ pub enum Command {
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
-        /// The step's name. By default "step N".
+        /// The step's name. By default "step N", or what a built-in step does.
         #[serde(default)]
         name: Option<String>,
         /// The step's WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
@@ -98,6 +100,9 @@ pub enum Command {
         /// an object with no mesh, one that adds a ball.
         #[serde(default)]
         script: Option<String>,
+        /// What a built-in step does, in place of a script.
+        #[serde(default)]
+        built_in: Option<Operation>,
     },
     /// Removes a step.
     RemoveStep {
@@ -124,8 +129,8 @@ pub enum Command {
         /// Its new name; an empty name leaves it going by its script's file.
         name: String,
     },
-    /// Replaces a step's script. It compiles over the next frames; its compile error, if
-    /// any, is in the status.
+    /// Replaces a step's script; a built-in step has none. It compiles over the next frames;
+    /// its compile error, if any, is in the status.
     SetScript {
         /// The step, counted from 0.
         step: usize,

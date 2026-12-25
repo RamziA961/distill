@@ -78,12 +78,25 @@ struct Counter {
     count: atomic<u32>,
     flags: atomic<u32>,
     first: u32,
-    pad: u32,
+    // The first brick of that round the dispatch running now goes over.
+    part: u32,
     // How far inside and outside its input's surface the step that wrote the field read
     // where it mattered, in model units, as float bits, which order as unsigned integers
     // for values of zero and more: see `report_reads` in `script.wesl`.
     read_inside: atomic<u32>,
     read_outside: atomic<u32>,
+    pad_2: u32,
+    pad_3: u32,
+}
+
+// A `Counter` as a pass that only reads it binds it, as atomics can only be written.
+struct Counted {
+    count: u32,
+    flags: u32,
+    first: u32,
+    part: u32,
+    read_inside: u32,
+    read_outside: u32,
     pad_2: u32,
     pad_3: u32,
 }
