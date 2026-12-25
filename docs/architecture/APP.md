@@ -65,7 +65,8 @@ contents and takes the same shortcuts; only the app's own window asks to quit wh
 
 - **Meshes** come from naive surface nets over the result, written as OBJ, STL or both. They
   are not manifold where a cell holds two sheets of the surface.
-- **Slices** are PNGs, one per layer of the grid.
+- **Slices** are PNGs, one per layer of the grid, in one zip. The command line and the
+  control server write them as files of their own when asked, for an agent to look at.
 - **Measuring** asks `distill_core`'s `Field` about a copy of the field: its value anywhere,
   the box around the solid in a region, its volume, where a ray crosses the surface, and its
   shape as a whole: its pieces, what it rests on and its cross sections, which tell an agent

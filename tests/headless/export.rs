@@ -23,7 +23,7 @@ fn cow() -> PathBuf {
 fn an_object_runs_and_its_result_is_written() {
     let dir = folder("export_writes");
     let export = dir.join("out");
-    let output = export_into(&cow(), &export, &["--slices", "occupancy"]);
+    let output = export_into(&cow(), &export, &["--slices", "occupancy", "--unzipped"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
 
@@ -58,9 +58,16 @@ fn the_files_take_the_name_given() {
     );
     assert!(export.join("bust.obj").is_file());
     assert!(export.join("bust.stl").is_file());
-    let output = export_into(&cow(), &export, &["--name", "one", "--format", "stl"]);
+    let one = ["--name", "one", "--format", "stl", "--slices", "occupancy"];
+    let output = export_into(&cow(), &export, &one);
     let printed = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(printed.trim(), export.join("one.stl").display().to_string());
+    let files = [export.join("one.stl"), export.join("one_occ.zip")];
+    assert_eq!(
+        printed.lines().map(PathBuf::from).collect::<Vec<_>>(),
+        files
+    );
+    let zip = std::fs::File::open(&files[1]).unwrap();
+    assert!(zip::ZipArchive::new(zip).unwrap().len() >= 128);
     assert!(export.join("one.stl").is_file() && !export.join("one.obj").exists());
     let refused = export_into(&cow(), &export, &["--name", "out/bust"]);
     assert_eq!(refused.status.code(), Some(1));

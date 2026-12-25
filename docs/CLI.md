@@ -64,28 +64,29 @@ With `--headless`:
 ## `distill export FILE DIR`
 
 Writes the result into `DIR`, made if missing: the mesh as OBJ and STL, or one of them, and
-a PNG for each layer of the grid if `--slices` asks for them.
+a PNG for each layer of the grid, together in a zip, if `--slices` asks for them.
 
 | Option | Default | |
 | --- | --- | --- |
 | `--name NAME` | The file's name without its extension, such as `cow` | What to name the files, without an extension or a folder. |
 | `--format FORMAT` | Both | Write the mesh as `obj` or `stl` alone. |
-| `--slices KIND` | None | Also write slices showing `KIND`, one of the four below. |
+| `--slices KIND` | None | Also write slices showing `KIND`, one of the four below: `cow_occ.zip`, or a PNG for the kind that is one image. |
+| `--unzipped` | Off | Write each slice as a file of its own in `DIR`, rather than in a zip. |
 
-| Slice kind | Shows | Files |
+| Slice kind | Shows | Images |
 | --- | --- | --- |
 | `occupancy` | White outside the surface, black inside. | `cow_occ_000.png`, … |
 | `signed_distance` | Blue inside, red outside, green near the surface. | `cow_sd_000.png`, … |
 | `absolute_distance` | The distance to the surface, from black near it to white far away. | `cow_ad_000.png`, … |
-| `maximum_surface_projection` | One image looking down the grid, brightest where the surface is. | `cow_msp_000.png` |
+| `maximum_surface_projection` | One image looking down the grid, brightest where the surface is. | `cow_msp.png` |
 
-It prints each mesh file written, then the slices' folder if it wrote slices, one a line:
+It prints each file written, one a line, or `DIR` for unzipped slices:
 
 ```sh
 $ distill export assets/objects/cow.distill.ron out --slices occupancy --headless
 out/cow.obj
 out/cow.stl
-out
+out/cow_occ.zip
 ```
 
 The files are written beside `DIR` and moved into it once all of them are, so an export that

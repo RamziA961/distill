@@ -80,8 +80,9 @@ pub enum Command {
         #[serde(default)]
         format: Option<MeshFormat>,
     },
-    /// Writes the result as a stack of PNG slices, one per layer of the grid. Answers with
-    /// the folder and how many slices it holds.
+    /// Writes the result as a stack of PNG slices, one per layer of the grid, together in a
+    /// zip, or as a PNG for a kind that is one image. Answers with the file, or when `unzipped`
+    /// with the folder and how many slices it holds. To look at slices, ask for them unzipped.
     ExportSlices {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
@@ -89,10 +90,13 @@ pub enum Command {
         /// What the slices show. By default, occupancy.
         #[serde(default)]
         kind: Option<SliceKind>,
-        /// What to start the slices' names with: `name_<kind>_<layer>.png`. By default the
-        /// object's file name without its extension, such as `cow`.
+        /// What to start the names with: `name_<kind>.zip`, and `name_<kind>_<layer>.png` for
+        /// each slice. By default the object's file name without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
+        /// Write each slice as a file of its own, to be looked at, rather than in a zip.
+        #[serde(default)]
+        unzipped: bool,
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
@@ -362,6 +366,7 @@ mod tests {
                 dir: None,
                 kind: Some(SliceKind::SignedDistance),
                 name: None,
+                unzipped: false,
             }
         );
         assert_eq!(

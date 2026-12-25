@@ -46,8 +46,8 @@ pub enum LaunchCommand {
 pub enum Job {
     /// Writes the result as a mesh, and as PNG slices if asked for.
     ///
-    /// The mesh is written as OBJ and as STL, or as one of them. Prints each mesh file written and the slices'
-    /// folder, one a line; writes nothing if anything fails.
+    /// The mesh is written as OBJ and as STL, or as one of them. Prints each file written, one a
+    /// line, or the folder for unzipped slices; writes nothing if anything fails.
     Export(ExportArgs),
     /// Measures the result.
     ///
@@ -99,9 +99,12 @@ pub struct ExportArgs {
     /// Writes the mesh in this format alone. By default as OBJ and as STL, a file of each.
     #[arg(long, value_name = "FORMAT")]
     pub format: Option<Format>,
-    /// Writes a PNG for each layer of the grid too, showing this.
+    /// Writes a PNG for each layer of the grid too, showing this, together in a zip.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<Slices>,
+    /// Writes each slice as a file of its own, rather than in a zip.
+    #[arg(long, requires = "slices")]
+    pub unzipped: bool,
 }
 
 /// Measuring the result. Each flag asks one thing, and each but `--shape`, `--volume` and `--step`
@@ -363,6 +366,7 @@ mod tests {
                 name: None,
                 format: None,
                 slices: Some(Slices::SignedDistance),
+                unzipped: false,
             })))
         );
         let line = "export cow.obj out --name bust --format stl";
@@ -437,6 +441,7 @@ mod tests {
             "export",
             "export cow.obj",
             "export cow.obj out --slices sideways",
+            "export cow.obj out --unzipped",
             "export cow.obj out --format ply",
             "export cow.obj out --wait",
             "export cow.obj out --timeout soon",

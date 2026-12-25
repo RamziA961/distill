@@ -2,9 +2,8 @@
 //! keeps downloads.
 
 use std::{
-    io::{self, Cursor, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
     time::Duration,
 };
 
@@ -14,7 +13,6 @@ use rfd::AsyncFileDialog;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, Event, HtmlAnchorElement, Url};
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{Opened, Picking};
 
@@ -51,15 +49,10 @@ pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     Picking(IoTaskPool::get().spawn(async { Some(name.into()) }))
 }
 
-/// No folder in particular, at once: the browser decides where downloads go.
-pub fn pick_folder(_: AsyncFileDialog) -> Picking<PathBuf> {
-    Picking(IoTaskPool::get().spawn(async { Some(PathBuf::new()) }))
-}
-
-/// Downloads `text` as the file `path`. A page is not told whether the download is then
+/// Downloads `contents` as the file `path`. A page is not told whether the download is then
 /// cancelled.
-pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    download(&path.to_string_lossy(), text.as_bytes())
+pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
+    download(&path.to_string_lossy(), contents)
 }
 
 /// Shows `title` in the browser's tab, and while there are `unsaved` changes has the browser
@@ -112,25 +105,19 @@ async fn let_page_draw() {
     _ = JsFuture::from(turn).await;
 }
 
-/// Files to download together: one as it is, and several as a zip named as the folder.
-pub struct Folder {
-    path: PathBuf,
-    files: Mutex<Vec<(String, Vec<u8>)>>,
-}
+/// Files to download, each by itself: here, a folder is only its path.
+pub struct Folder(PathBuf);
 
 impl Folder {
     pub fn create(path: PathBuf) -> io::Result<Self> {
-        Ok(Self {
-            path,
-            files: Mutex::default(),
-        })
+        Ok(Self(path))
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.0
     }
 
-    /// Adds the file `name` with what `write` puts in it.
+    /// Downloads the file `name` with what `write` puts in it.
     pub fn write(
         &self,
         name: &str,
@@ -138,27 +125,7 @@ impl Folder {
     ) -> io::Result<()> {
         let mut contents = Vec::new();
         write(&mut contents)?;
-        let mut files = self.files.lock().expect("no writer panics");
-        files.push((name.to_string(), contents));
-        Ok(())
-    }
-
-    /// Downloads the files.
-    pub fn finish(self) -> io::Result<()> {
-        let files = self.files.into_inner().expect("no writer panics");
-        if let [(name, contents)] = files.as_slice() {
-            return download(name, contents);
-        }
-        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        // Images are compressed already.
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        for (name, contents) in files {
-            zip.start_file(name, options)?;
-            zip.write_all(&contents)?;
-        }
-        let name = self.path.file_name().unwrap_or("distill".as_ref());
-        let name = format!("{}.zip", name.to_string_lossy());
-        download(&name, zip.finish()?.get_ref())
+        download(name, &contents)
     }
 }
 

@@ -149,17 +149,16 @@ Export (Ctrl + E, or the button in the top bar) opens a panel to pick a format i
   file to write.
 - **PNG slices** (Ctrl + Shift + E opens the panel on them): an image for each layer of
   voxels, showing the inside and outside, the signed or absolute distance, or one image of
-  the surface seen from above. The export button then asks for a folder, and puts them in a
-  new one inside it, such as `cow_occ`.
+  the surface seen from above. The export button then asks for the file to write: a zip of
+  the images, such as `cow_occ.zip`, or a PNG if there is only one.
 
 It keeps the format and the folder until the app closes, and waits for the steps to finish
 before it writes. A note says what was saved and where.
 
 In a browser, exporting and saving download the file instead, to wherever the browser keeps
-downloads, with slices together in a zip. A page cannot tell whether a download was
-cancelled, so an object counts as saved once its download starts. Until then, the browser
-asks before it closes the tab. A `.gltf` that needs other files beside it cannot be imported
-there: use a `.glb`.
+downloads. A page cannot tell whether a download was cancelled, so an object counts as saved
+once its download starts. Until then, the browser asks before it closes the tab. A `.gltf`
+that needs other files beside it cannot be imported there: use a `.glb`.
 
 ## Size and detail
 

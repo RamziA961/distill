@@ -101,7 +101,7 @@ impl OpenObject {
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
         let text = ObjectFile::new(self.source.clone(), steps.clone()).write();
-        crate::files::replace(&path, &text)?;
+        crate::files::replace(&path, text.as_bytes())?;
         self.name = file_name(&path);
         self.path = Some(path);
         self.saved = steps;

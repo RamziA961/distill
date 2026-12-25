@@ -1,5 +1,10 @@
 //! Writing the result as PNG slices, one per layer of the grid.
 
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
 use bevy::prelude::*;
 use distill_core::{Field, parallel};
 use distill_protocol::SliceKind;
@@ -8,11 +13,11 @@ use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage, codecs::png::PngEncode
 use super::{ReadBack, cannot_write};
 use crate::{
     command::{CommandError, Outcome},
-    files::{self, Folder},
+    files::{self, Folder, Pack},
 };
 
 /// The short name slice files carry for `kind`.
-pub(super) fn file_tag(kind: SliceKind) -> &'static str {
+fn file_tag(kind: SliceKind) -> &'static str {
     match kind {
         SliceKind::Occupancy => "occ",
         SliceKind::SignedDistance => "sd",
@@ -21,9 +26,69 @@ pub(super) fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-/// Writes each of `fields` as PNG slices of `kind` into `folder`, named starting with its name.
+/// The extension of the one file slices of `kind` are written to.
+pub(super) fn extension(kind: SliceKind) -> &'static str {
+    match kind {
+        SliceKind::MaximumSurfaceProjection => "png",
+        _ => "zip",
+    }
+}
+
+/// What to call the one file slices of `kind` are written to, for the model `name`.
+pub(super) fn file_name(name: &str, kind: SliceKind) -> String {
+    format!("{name}_{}.{}", file_tag(kind), extension(kind))
+}
+
+/// Where slices are written.
+pub(super) enum SlicesIn {
+    /// Each as a file in a folder.
+    Folder(Folder),
+    /// All as one file.
+    File(PathBuf, Pack),
+}
+
+impl SlicesIn {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Folder(folder) => folder.path(),
+            Self::File(path, _) => path,
+        }
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<()> {
+        match self {
+            Self::Folder(folder) => folder.write(name, write),
+            Self::File(_, pack) => pack.write(name, write),
+        }
+    }
+
+    /// Finishes writing the `count` slices, answering with what was written.
+    fn finish(self, count: usize) -> Result<Outcome, CommandError> {
+        match self {
+            Self::Folder(folder) => Ok(Outcome::Slices {
+                dir: folder.path().to_path_buf(),
+                count,
+            }),
+            Self::File(path, pack) => {
+                (pack.finish())
+                    .and_then(|contents| files::replace(&path, &contents))
+                    .map_err(|error| cannot_write(&path, &error))?;
+                Ok(Outcome::Written {
+                    dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+                    files: vec![path],
+                })
+            }
+        }
+    }
+}
+
+/// Writes each of `fields` as PNG slices of `kind` to `into`, named starting with its name.
 pub(super) async fn write_slices(
-    folder: Folder,
+    into: SlicesIn,
     kind: SliceKind,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
@@ -33,27 +98,23 @@ pub(super) async fn write_slices(
         let layers = field.grid.resolution.y;
         let file = |i: u32| format!("{name}_{}_{i:03}.png", file_tag(kind));
         count += match kind {
-            SliceKind::Occupancy => write_layers(&folder, layers, file, occupancy(&field)).await,
+            SliceKind::Occupancy => write_layers(&into, layers, file, occupancy(&field)).await,
             SliceKind::SignedDistance => {
-                write_layers(&folder, layers, file, signed_distance(&field)).await
+                write_layers(&into, layers, file, signed_distance(&field)).await
             }
             SliceKind::AbsoluteDistance => {
-                write_layers(&folder, layers, file, absolute_distance(&field)).await
+                write_layers(&into, layers, file, absolute_distance(&field)).await
             }
             SliceKind::MaximumSurfaceProjection => {
-                write_layers(&folder, 1, file, |_| max_surface_projection(&field)).await
+                write_layers(&into, 1, file, |_| max_surface_projection(&field)).await
             }
         }?;
         info!(
             "Slices for entity {entity:?} written to {}.",
-            folder.path().display()
+            into.path().display()
         );
     }
-    let dir = folder.path().to_path_buf();
-    folder
-        .finish()
-        .map_err(|error| cannot_write(&dir, &error))?;
-    Ok(Outcome::Slices { dir, count })
+    into.finish(count)
 }
 
 /// The least and greatest of `values`.
@@ -63,21 +124,21 @@ fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
     })
 }
 
-/// Writes `slice`'s image of each of `layers` layers to its `file` in `folder`, returning how
+/// Writes `slice`'s image of each of `layers` layers as its `file` to `into`, returning how
 /// many. Each is let go of once written: all of a large grid's together take gigabytes.
 async fn write_layers(
-    folder: &Folder,
+    into: &SlicesIn,
     layers: u32,
     file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, CommandError> {
     let written = files::each(layers, |i| {
         let file = file(i);
-        let written = folder.write(&file, |out| {
+        let written = into.write(&file, |out| {
             let image = slice(i);
             (image.write_with_encoder(PngEncoder::new(out))).map_err(std::io::Error::other)
         });
-        written.map_err(|error| cannot_write(&folder.path().join(&file), &error))
+        written.map_err(|error| cannot_write(&into.path().join(&file), &error))
     })
     .await;
     written

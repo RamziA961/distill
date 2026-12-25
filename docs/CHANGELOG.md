@@ -126,3 +126,4 @@ none.
 | 2026-12-25 | The app builds for a browser and runs in one with WebGPU, though not yet with files. Bricks hold 32-bit floats there, as wgpu cannot yet ask a browser to write half floats from shaders; elsewhere they stay half floats (`format.rs`). |
 | 2026-12-25 | In a browser, objects and meshes are opened by upload, and saved and exported by download. All the app's reading and writing of the user's files goes through `src/files.rs`, which has one half for disk and one for a browser. |
 | 2026-12-25 | A web page for the app, in `web/`, built by Trunk. A `web` profile and `wasm-opt` make it small to download. |
+| 2026-12-25 | Slices are written as one zip everywhere, not only in a browser. `distill export --unzipped` and `unzipped` in `export_slices` still write a folder of images. |

@@ -28,21 +28,16 @@ pub fn pick_to_write(dialog: AsyncFileDialog, name: String) -> Picking<PathBuf> 
     Picking(IoTaskPool::get().spawn(async move { path(picked.await) }))
 }
 
-/// Has `dialog` ask for a folder.
-pub fn pick_folder(dialog: AsyncFileDialog) -> Picking<PathBuf> {
-    let picked = dialog.pick_folder();
-    Picking(IoTaskPool::get().spawn(async move { path(picked.await) }))
-}
-
 fn path(picked: Option<FileHandle>) -> Option<PathBuf> {
     Some(picked?.path().to_path_buf())
 }
 
-/// Writes `text` to `path`, beside and then moved over what is there, so a failed write
+/// Writes `contents` to `path`, beside and then moved over what is there, so a failed write
 /// leaves that whole.
-pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let partial = path.with_extension("ron.partial");
-    std::fs::write(&partial, text)?;
+pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    std::fs::write(&partial, contents)?;
     std::fs::rename(&partial, path)
 }
 
@@ -82,10 +77,5 @@ impl Folder {
         let mut file = BufWriter::new(File::create(self.0.join(name))?);
         write(&mut file)?;
         file.flush()
-    }
-
-    /// Hands the files over once all are written: here, they already are.
-    pub fn finish(self) -> io::Result<()> {
-        Ok(())
     }
 }

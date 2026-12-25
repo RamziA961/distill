@@ -16,7 +16,7 @@ pub use distill_protocol::{Command, Outcome};
 
 use crate::{
     object::{self, Actor, Move},
-    output::{self, ExportKind, ExportRequest},
+    output::{self, ExportKind, ExportRequest, SlicesAs},
 };
 
 pub struct CommandPlugin;
@@ -94,8 +94,17 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
             let kind = ExportKind::Mesh(format);
             output::export(world, ExportRequest { dir, name, kind })
         }
-        Command::ExportSlices { dir, kind, name } => {
-            let kind = ExportKind::Slices(kind.unwrap_or_default());
+        Command::ExportSlices {
+            dir,
+            kind,
+            name,
+            unzipped,
+        } => {
+            let written_as = match unzipped {
+                true => SlicesAs::Files,
+                false => SlicesAs::OneFile(None),
+            };
+            let kind = ExportKind::Slices(kind.unwrap_or_default(), written_as);
             output::export(world, ExportRequest { dir, name, kind })
         }
         Command::AddStep { .. }

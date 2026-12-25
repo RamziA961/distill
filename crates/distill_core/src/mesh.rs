@@ -148,8 +148,13 @@ impl TriangleMesh {
             // The last two bytes count attributes, of which there are none.
             let mut record = [0; 50];
             let numbers = [normal, t.a, t.b, t.c].map(|v| v.to_array());
-            for (bytes, x) in record.chunks_exact_mut(4).zip(numbers.as_flattened()) {
-                bytes.copy_from_slice(&x.to_le_bytes());
+            for (bytes, x) in record
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(numbers.as_flattened())
+            {
+                *bytes = x.to_le_bytes();
             }
             out.write_all(&record)?;
         }

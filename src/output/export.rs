@@ -57,8 +57,5 @@ pub(super) fn write_meshes(
         warn!("{problem}");
     }
     let dir = folder.path().to_path_buf();
-    folder
-        .finish()
-        .map_err(|error| cannot_write(&dir, &error))?;
     Ok(Outcome::Written { dir, files })
 }
