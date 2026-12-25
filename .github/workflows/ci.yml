@@ -27,7 +27,7 @@ jobs:
       - run: mise run lint-dev
 
   lint-release:
-    name: Lint without developer overlays
+    name: Lint for desktop release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
