@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use distill_bevy::WorkBox;
+use distill_core::WorkBox;
 
 use super::{Actions, Model, history};
 use crate::{

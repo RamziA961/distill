@@ -6,9 +6,9 @@ use bevy::{
 };
 use distill_bevy::{
     FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
-    VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
+    VoxelizeTargetMarker, VoxelizedSdf,
 };
-use distill_core::{SparseField, object::Operation};
+use distill_core::{SparseField, WorkBox, object::Operation};
 use distill_gpu::ReadbackError;
 
 use super::{

@@ -464,7 +464,7 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: distill_core::object::SourceFile::Blank { size: 2.0 },
+            source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,
             pipeline: pipeline.clone(),
             saved: steps(),
@@ -550,7 +550,7 @@ mod tests {
         world.insert_resource(OpenObject {
             path: None,
             name: "test".into(),
-            source: distill_core::object::SourceFile::Blank { size: 2.0 },
+            source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,
             pipeline,
             saved: steps(),

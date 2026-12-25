@@ -2,14 +2,17 @@
 
 use std::path::PathBuf;
 
-use distill_core::object::{ObjectFile, SourceFile, StepFile};
+use distill_core::{
+    WorkBox,
+    object::{ObjectFile, SourceFile, StepFile},
+};
 
 use crate::{distill, folder, measure};
 
 /// An object in a box of 2 with `steps` and no mesh, written to a folder named `name`.
 fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
     let file = folder(name).join("blank.distill");
-    let source = SourceFile::Blank { size: 2.0 };
+    let source = SourceFile::Blank(WorkBox::default());
     let object = ObjectFile { steps, source };
     std::fs::write(&file, object.write().unwrap()).unwrap();
     file

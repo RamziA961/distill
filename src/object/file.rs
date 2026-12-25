@@ -11,9 +11,9 @@ use bevy::{
     mesh::{Mesh, PrimitiveTopology},
     prelude::*,
 };
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind, StepScript};
 use distill_core::{
-    ReadMeshError, TriangleMesh,
+    ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
     object::{KindFile, ObjectFileError, ScriptFile, SourceFile, StepFile},
 };
 
@@ -38,12 +38,8 @@ pub enum ObjectError {
     NotText,
     #[error("the mesh cannot be read: {0}")]
     Mesh(#[from] ReadMeshError),
-    #[error(
-        "the work box's size, {0}, must be from {min} to {max}",
-        min = WorkBox::SIDES.start(),
-        max = WorkBox::SIDES.end()
-    )]
-    BoxSize(f32),
+    #[error(transparent)]
+    WorkBox(#[from] WorkBoxError),
     #[error("a script has not loaded yet")]
     ScriptNotLoaded,
 }
@@ -73,13 +69,11 @@ pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
 }
 
 /// What `source` is in the app.
-pub fn load(source: &SourceFile) -> Result<Source, ObjectError> {
-    Ok(match source {
+pub fn load(source: &SourceFile) -> Source {
+    match source {
         SourceFile::Mesh(mesh) => Source::Mesh(Box::new(shaded(mesh))),
-        SourceFile::Blank { size } => {
-            Source::Blank(WorkBox::new(*size).ok_or(ObjectError::BoxSize(*size))?)
-        }
-    })
+        SourceFile::Blank(work_box) => Source::Blank(*work_box),
+    }
 }
 
 /// The step `file` describes, whose script, if it runs one, `source` gives the asset of.
@@ -226,16 +220,8 @@ mod tests {
     }
 
     #[test]
-    fn a_work_box_without_a_size_is_refused() {
-        assert!(matches!(
-            load(&SourceFile::Blank { size: 0.0 }),
-            Err(ObjectError::BoxSize(_))
-        ));
-    }
-
-    #[test]
     fn the_mesh_becomes_a_bevy_mesh() {
-        let source = load(&triangle()).unwrap();
+        let source = load(&triangle());
         assert!(matches!(source, Source::Mesh(mesh) if mesh.count_vertices() == 3));
     }
 
@@ -318,7 +304,7 @@ mod tests {
                 let bytes = std::fs::read(&path).unwrap();
                 let object =
                     ObjectFile::read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                load(&object.source).unwrap();
+                load(&object.source);
                 for script in object.steps.iter().filter_map(StepFile::script) {
                     distill_gpu::Script::compile(&script.text)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));

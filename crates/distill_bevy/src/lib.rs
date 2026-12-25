@@ -39,7 +39,7 @@ pub use script::{
     CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
 };
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
-pub use source::{FieldSource, WorkBox};
+pub use source::FieldSource;
 pub use voxelization::{
     BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,

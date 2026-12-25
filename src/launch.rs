@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand};
-use distill_bevy::WorkBox;
+use distill_core::WorkBox;
 use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
 /// Runs shader steps over a mesh's signed distance field, and exports the result.
@@ -175,16 +175,8 @@ fn work_box(text: &str) -> Result<f32, String> {
     let size: f32 = text
         .parse()
         .map_err(|_| format!("{text:?} is not a number"))?;
-    let sides = WorkBox::SIDES;
-    if sides.contains(&size) {
-        Ok(size)
-    } else {
-        Err(format!(
-            "it must be from {} to {}",
-            sides.start(),
-            sides.end()
-        ))
-    }
+    let work_box = WorkBox::new(size).map_err(|error| error.to_string())?;
+    Ok(work_box.side())
 }
 
 /// `x,y,z`.

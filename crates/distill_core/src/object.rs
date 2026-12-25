@@ -12,7 +12,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
-use crate::{ReadMeshError, TriangleMesh};
+use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError};
 
 /// The extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill";
@@ -41,8 +41,8 @@ pub struct ObjectFile {
 pub enum SourceFile {
     /// A mesh, whatever format it was imported from. Shared, as it is large and never changes.
     Mesh(Arc<TriangleMesh>),
-    /// Nothing, in a work box `size` model units a side.
-    Blank { size: f32 },
+    /// Nothing, in this work box.
+    Blank(WorkBox),
 }
 
 /// An [`ObjectFile`]'s text.
@@ -250,6 +250,8 @@ pub enum ObjectFileError {
     TooLarge(String),
     #[error("the mesh cannot be read: {0}")]
     Mesh(#[from] ReadMeshError),
+    #[error(transparent)]
+    WorkBox(#[from] WorkBoxError),
 }
 
 impl ObjectFile {
@@ -274,7 +276,7 @@ impl ObjectFile {
                 let mesh = TriangleMesh::read_gltf(&unpack(&mut zip, &name)?, alone)?;
                 SourceFile::Mesh(Arc::new(mesh))
             }
-            SourceText::Blank { size } => SourceFile::Blank { size },
+            SourceText::Blank { size } => SourceFile::Blank(WorkBox::new(size)?),
         };
         Ok(Self { steps, source })
     }
@@ -282,7 +284,9 @@ impl ObjectFile {
     pub fn write(&self) -> Result<Vec<u8>, ObjectFileError> {
         let source = match &self.source {
             SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
-            &SourceFile::Blank { size } => SourceText::Blank { size },
+            SourceFile::Blank(work_box) => SourceText::Blank {
+                size: work_box.side(),
+            },
         };
         let text = ObjectText {
             format: FORMAT,
@@ -322,7 +326,7 @@ impl SourceFile {
     pub fn box_size(&self) -> Option<f32> {
         match self {
             Self::Mesh(_) => None,
-            Self::Blank { size } => Some(*size),
+            Self::Blank(work_box) => Some(work_box.side()),
         }
     }
 }
@@ -390,7 +394,7 @@ mod tests {
     fn an_object_without_a_mesh_reads_back_as_written() {
         let blank = ObjectFile {
             steps: vec![step(None, "s"), true_distances()],
-            source: SourceFile::Blank { size: 3.5 },
+            source: SourceFile::Blank(WorkBox::new(3.5).unwrap()),
         };
         assert_eq!(ObjectFile::read(&blank.write().unwrap()).unwrap(), blank);
     }
@@ -427,6 +431,15 @@ mod tests {
         assert!(!text.contains("values"), "{text}");
         let file = of_text("(format: 1, source: Blank(size: 2.0), steps: [(script: \"s\")])");
         assert!(ObjectFile::read(&file).unwrap().steps[0].enabled);
+    }
+
+    #[test]
+    fn a_work_box_without_a_size_is_refused() {
+        let file = of_text("(format: 1, source: Blank(size: 0.0), steps: [])");
+        assert!(matches!(
+            ObjectFile::read(&file),
+            Err(ObjectFileError::WorkBox(_))
+        ));
     }
 
     #[test]

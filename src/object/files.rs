@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use bevy::{camera::primitives::Aabb, ecs::system::SystemParam, prelude::*};
 use distill_bevy::{
     BvhTargetMarker, FieldSource, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker,
-    WorkBox,
 };
-use distill_core::object::{OBJECT_EXTENSION, ObjectFile, SourceFile};
+use distill_core::{
+    WorkBox,
+    object::{OBJECT_EXTENSION, ObjectFile, SourceFile},
+};
 
 use super::{
     OpenObject,
@@ -70,8 +72,8 @@ impl Models<'_, '_> {
     /// Works on `object`, which has no mesh, in a box `size` model units a side, keeping its
     /// steps.
     fn resize(&mut self, object: &mut OpenObject, size: f32) -> Result<(), ObjectError> {
-        let source = SourceFile::Blank { size };
-        let loaded = file::load(&source)?;
+        let source = SourceFile::Blank(WorkBox::new(size)?);
+        let loaded = file::load(&source);
         let pipeline = self
             .targets
             .get(object.model)
@@ -111,10 +113,10 @@ impl Models<'_, '_> {
         size: Option<f32>,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
-        let size = size.unwrap_or(WorkBox::default().side());
+        let work_box = size.map_or(Ok(WorkBox::default()), WorkBox::new)?;
         let file = ObjectFile {
             steps: Vec::new(),
-            source: SourceFile::Blank { size },
+            source: SourceFile::Blank(work_box),
         };
         self.replace(old, None, BLANK_NAME.into(), file)
     }
@@ -128,7 +130,7 @@ impl Models<'_, '_> {
         name: String,
         file: ObjectFile,
     ) -> Result<(), ObjectError> {
-        let source = file::load(&file.source)?;
+        let source = file::load(&file.source);
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
         }

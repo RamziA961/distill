@@ -14,6 +14,7 @@ pub mod parallel;
 pub mod shape;
 pub mod sparse;
 pub mod surface_nets;
+pub mod work_box;
 
 pub use bvh::{
     Bvh, BvhError, GpuBoundary, GpuBvhNode, GpuDipole, GpuTriangle, MOST_BOUNDARY_PIECES,
@@ -26,3 +27,4 @@ pub use mesh::{ReadMeshError, TriangleMesh};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BRICK, SparseField};
 pub use surface_nets::surface_nets;
+pub use work_box::{WorkBox, WorkBoxError};
