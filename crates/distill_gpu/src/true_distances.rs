@@ -2,6 +2,7 @@
 //! bent, stretched or displaced it. See `true_distances.wesl`.
 
 use distill_core::SdfGrid;
+use glam::UVec3;
 
 use crate::{
     Banded, SparseSdf, StepRunner,
@@ -14,25 +15,27 @@ use crate::{
     },
 };
 
-/// Must match `@workgroup_size` of `find`, `gather` and `spread` in `true_distances.wesl`.
+/// Must match `@workgroup_size` of `seed`, `find`, `gather` and `spread` in `true_distances.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
 /// Bytes of a `SurfacePoint` in `true_distances.wesl`.
-const POINT_BYTES: u64 = 8;
+pub(crate) const POINT_BYTES: u64 = 8;
 
 /// Bytes of the points found in each brick: one packed in a word for each of its cell's
 /// corners.
-const FOUND_BYTES: u64 = 8 * 4;
+pub(crate) const FOUND_BYTES: u64 = 8 * 4;
 
 /// Makes a field a true distance to its own surface, as a step: the surface stays where it
 /// is, and the values about it become how far away it is. It reads its input near the
 /// surface alone, whatever its output holds.
 pub struct TrueDistances {
+    seed: wgpu::ComputePipeline,
     find: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
     spread: wgpu::ComputePipeline,
     corners: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
+    rough: wgpu::ComputePipeline,
     /// What the passes finding and spreading points bind.
     prepare_layout: wgpu::BindGroupLayout,
     /// The points each corner knows of, which the passes writing the output read.
@@ -59,11 +62,13 @@ impl TrueDistances {
         let write = runner.writer_layout(device, &known_layout);
         let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
         Ok(Self {
+            seed: pipeline("seed", &prepare),
             find: pipeline("find", &prepare),
             gather: pipeline("gather", &prepare),
             spread: pipeline("spread", &prepare),
             corners: pipeline("corners", &write),
             bricks: pipeline("bricks", &write),
+            rough: pipeline("rough", &write),
             prepare_layout,
             known_layout,
         })
@@ -79,7 +84,66 @@ impl TrueDistances {
         input: Banded,
         output: Banded,
     ) {
-        let grid = input.field.grid();
+        let cells = sparse::cells(input.field.grid());
+        let points = self.points(device, input.field);
+        let prepare = |pass: &mut wgpu::ComputePass| {
+            pass.set_bind_group(2, &points.first, &[]);
+            pass.set_pipeline(&self.find);
+            dispatch_over(pass, WORKGROUP_SIZE, cells);
+            pass.set_pipeline(&self.gather);
+            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
+            self.spread(pass, &points, cells);
+        };
+        let writer = Writer {
+            corners: &self.corners,
+            values: vec![0; 4],
+            // What it reads is not checked: it reads its input at the surface alone.
+            nudge: 0.0,
+            prepare: Some((&prepare, &points.known)),
+        };
+        runner.write(device, encoder, &writer, &self.bricks, input, output);
+    }
+
+    /// Records the pass writing `input`'s distances, measured again roughly, into `output`,
+    /// two fields held at their cells' corners alone, as [`StepRunner::run_corners`] does a
+    /// script's: so a rough look sees the steps after reach as far as they will.
+    pub fn run_corners(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        runner: &StepRunner,
+        input: &SparseSdf,
+        output: &SparseSdf,
+    ) {
+        let cells = sparse::cells(input.grid());
+        let points = self.points(device, input);
+        let prepare = |pass: &mut wgpu::ComputePass| {
+            pass.set_bind_group(2, &points.first, &[]);
+            pass.set_pipeline(&self.seed);
+            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
+            self.spread(pass, &points, cells);
+        };
+        let writer = Writer {
+            corners: &self.rough,
+            values: vec![0; 4],
+            nudge: 0.0,
+            prepare: Some((&prepare, &points.known)),
+        };
+        runner.write_corners(device, encoder, &writer, input, output);
+    }
+
+    /// Records the rounds passing `points` on from corner to corner of a grid of `cells`.
+    fn spread(&self, pass: &mut wgpu::ComputePass, points: &Points, cells: UVec3) {
+        pass.set_pipeline(&self.spread);
+        for round in &points.rounds {
+            pass.set_bind_group(2, round, &[]);
+            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
+        }
+    }
+
+    /// Room for the points of `field`'s surface.
+    fn points(&self, device: &wgpu::Device, field: &SparseSdf) -> Points {
+        let grid = field.grid();
         let cells = sparse::cells(grid);
         let points = |label| {
             let corners = (cells + 1).as_u64vec3().element_product();
@@ -98,7 +162,7 @@ impl TrueDistances {
         let found = buffer(
             device,
             "distill surface points found",
-            u64::from(input.field.capacity()) * FOUND_BYTES,
+            u64::from(field.capacity().max(1)) * FOUND_BYTES,
             wgpu::BufferUsages::STORAGE,
         );
         let prepare_group = |from: usize, reach: u32| {
@@ -115,8 +179,8 @@ impl TrueDistances {
                 ],
             )
         };
-        // `gather` writes the first of `points`, and each round the other.
-        let gathered = prepare_group(1, 0);
+        // The first of `points` is written first, and by each round the other.
+        let first = prepare_group(1, 0);
         let rounds: Vec<_> = reaches(grid)
             .enumerate()
             .map(|(round, reach)| prepare_group(round % 2, reach))
@@ -127,28 +191,22 @@ impl TrueDistances {
             &self.known_layout,
             &[(0, &points[rounds.len() % 2])],
         );
-        let prepare = |pass: &mut wgpu::ComputePass| {
-            pass.set_bind_group(2, &gathered, &[]);
-            pass.set_pipeline(&self.find);
-            dispatch_over(pass, WORKGROUP_SIZE, cells);
-            pass.set_pipeline(&self.gather);
-            dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
-            pass.set_pipeline(&self.spread);
-            for round in &rounds {
-                pass.set_bind_group(2, round, &[]);
-                dispatch_over(pass, WORKGROUP_SIZE, cells + 1);
-            }
-        };
-        let writer = Writer {
-            corners: &self.corners,
-            bricks: &self.bricks,
-            values: vec![0; 4],
-            // What it reads is not checked: it reads its input at the surface alone.
-            nudge: 0.0,
-            prepare: Some((&prepare, &known)),
-        };
-        runner.write(device, encoder, &writer, input, output);
+        Points {
+            first,
+            rounds,
+            known,
+        }
     }
+}
+
+/// What the passes finding the points of a field's surface bind.
+struct Points {
+    /// For the passes finding the first points.
+    first: wgpu::BindGroup,
+    /// For each round of spreading them.
+    rounds: Vec<wgpu::BindGroup>,
+    /// The points each corner knows of in the end, for the passes writing the output.
+    known: wgpu::BindGroup,
 }
 
 /// How many corners away each round of spreading looks on `grid`: one, then halving from

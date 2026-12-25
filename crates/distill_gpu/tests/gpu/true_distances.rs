@@ -3,7 +3,8 @@
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BlankFields, Script, ScriptStep, SparseSdf, StepRunner, TrueDistances, read_sparse,
+    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptStep, SparseSdf, StepRunner,
+    TrueDistances, read_sparse,
 };
 use glam::{UVec3, Vec3};
 
@@ -169,7 +170,7 @@ fn a_true_distance_is_kept() {
 
 /// Parts a voxel or two thick, sharp tips and all, stay smooth: beside the surface no value
 /// jumps from its neighbour's by much more than the voxel between them, so the preview can
-/// trust them.
+/// trust them, however steep the field they come from.
 #[test]
 fn thin_and_sharp_parts_do_not_jump() {
     let grid = grid(64);
@@ -185,22 +186,84 @@ fn thin_and_sharp_parts_do_not_jump() {
             "max(length(q.yz) * 0.97 - (1.0 - q.x) * 0.24, -1.0 - q.x)".to_string(),
         ),
     ];
-    for (name, shape) in shapes {
+    let steepened = shapes.iter().flat_map(|shape| [(shape, 1.0), (shape, 6.0)]);
+    for ((name, shape), steepness) in steepened {
         let script = format!(
             "import distill::sdf::box;
              fn sdf(p: vec3<f32>, d: f32) -> f32 {{
                  let r = vec3<f32>(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y, p.z);
                  let q = vec3<f32>(r.x, 0.8 * r.y - 0.6 * r.z, 0.6 * r.y + 0.8 * r.z);
-                 return {shape};
+                 return {steepness:?} * ({shape});
              }}"
         );
         let fields = measured_again(&grid, &script, Band::SURFACE);
         let jumps = fields
             .each_ref()
             .map(|field| largest_jump(&Field::sparse(field)));
-        eprintln!("{name}: jumps {jumps:?} voxels");
+        eprintln!("{name}, {steepness} times too steep: jumps {jumps:?} voxels");
         assert!(jumps[1] < 1.3, "{name}: {} voxels", jumps[1]);
         assert_same_solid(&fields);
+    }
+}
+
+/// Deep in a solid, a field that comes within a voxel of zero without reaching it has no
+/// surface there.
+#[test]
+fn a_field_that_only_comes_near_zero_has_no_surface_there() {
+    let grid = grid(64);
+    let voxel = grid.voxel_size;
+    let middle = grid.resolution / 2;
+    let lowest = grid.voxel_center(middle);
+    // Round at its lowest, a tenth of a voxel from zero, so its slope alone puts zero close by.
+    let script = format!(
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+             let away = distance(p, vec3<f32>({:?}, {:?}, {:?})) / {voxel:?};
+             return max(length(p) - 1.0, -{voxel:?} * (0.1 + 0.25 * away * away));
+         }}",
+        lowest.x, lowest.y, lowest.z
+    );
+    let [_, after] = measured_again(&grid, &script, WIDE);
+    let after = Field::sparse(&after);
+    for near in voxels(&grid).filter(|near| near.as_vec3().distance(middle.as_vec3()) < 3.0) {
+        let value = after.at(near);
+        assert!(value < -0.8, "{value} at {near}");
+    }
+}
+
+/// Held at corners alone, a field too steep or too shallow measured again reaches as far
+/// once grown as a true distance would, to within a small part of a cell.
+#[test]
+fn a_rough_look_sees_how_far_true_distances_reach() {
+    let (device, queue) = gpu();
+    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
+    let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let check = ExtentCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let look = |script: &str| {
+        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
+        LookStep::new(&device, &runner, &script, values).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let grow = look("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.6; }");
+    for steepness in [0.05, 0.5, 1.0, 5.0] {
+        let ball = look(&format!(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {steepness:?} * (length(p) - 1.0); }}"
+        ));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let blank = blanks.record(&device, &mut encoder, &grid, 10.0);
+        let [distorted, measured, grown] =
+            std::array::from_fn(|_| SparseSdf::new(&device, &grid, 0).unwrap());
+        runner.run_corners(&device, &mut encoder, &ball, &blank, &distorted, 0.0);
+        true_distances.run_corners(&device, &mut encoder, &runner, &distorted, &measured);
+        runner.run_corners(&device, &mut encoder, &grow, &measured, &grown, 0.0);
+        let probe = check.record(&device, &mut encoder, &grown);
+        queue.submit([encoder.finish()]);
+        probe.start();
+        let solid = probe.wait(&device).unwrap().solid.unwrap();
+        eprintln!("{steepness}: reaches {solid:?}");
+        let off = (solid.max - 1.6).abs().max((solid.min + 1.6).abs());
+        assert!(off.max_element() < 0.05, "{steepness}: {solid:?}");
     }
 }
 

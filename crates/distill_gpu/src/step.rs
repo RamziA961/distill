@@ -221,20 +221,21 @@ impl StepRunner {
         };
         let writer = Writer {
             corners: &step.corners,
-            bricks: &step.bricks,
             values: step.values.uniform(),
             nudge,
             prepare: None,
         };
-        self.write(device, encoder, &writer, input, output);
+        self.write(device, encoder, &writer, &step.bricks, input, output);
     }
 
-    /// Records the pass in which `writer` writes `output` from `input`: see [`Self::run`].
+    /// Records the pass in which `writer` writes `output` from `input`, and `bricks` its
+    /// values at every voxel of the latest round of bricks given: see [`Self::run`].
     pub(crate) fn write(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         writer: &Writer,
+        bricks: &wgpu::ComputePipeline,
         input: Banded,
         output: Banded,
     ) {
@@ -268,11 +269,11 @@ impl StepRunner {
                 pass.set_bind_group(2, group, &[]);
             }
         };
-        let bricks = |pass: &mut wgpu::ComputePass| {
+        let write_bricks = |pass: &mut wgpu::ComputePass| {
             pass.set_pipeline(&self.arguments);
             pass.set_bind_group(2, &dispatch, &[]);
             pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(writer.bricks);
+            pass.set_pipeline(bricks);
             pass.set_bind_group(0, &read, &[]);
             own(pass);
             pass.dispatch_workgroups_indirect(output.dispatch(), 0);
@@ -290,14 +291,14 @@ impl StepRunner {
         dispatch_over(&mut pass, WORKGROUP_SIZE, corners);
         pass.set_pipeline(&self.choose);
         dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
-        bricks(&mut pass);
+        write_bricks(&mut pass);
         for _ in 0..LEAK_ROUNDS {
             pass.set_bind_group(0, &read, &[]);
             pass.set_pipeline(&self.begin_round);
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&self.choose_marked);
             dispatch_over(&mut pass, WORKGROUP_SIZE, cells);
-            bricks(&mut pass);
+            write_bricks(&mut pass);
         }
         pass.set_pipeline(&self.propagate);
         pass.set_bind_group(2, &counted, &[]);
@@ -335,13 +336,32 @@ impl StepRunner {
         output: &SparseSdf,
         nudge: f32,
     ) {
+        let writer = Writer {
+            corners: &step.look,
+            values: step.values.uniform(),
+            nudge,
+            prepare: None,
+        };
+        self.write_corners(device, encoder, &writer, input, output);
+    }
+
+    /// Records the pass in which `writer` writes `output` from `input` at their cells'
+    /// corners alone: see [`Self::run_corners`].
+    pub(crate) fn write_corners(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        writer: &Writer,
+        input: &SparseSdf,
+        output: &SparseSdf,
+    ) {
         let grid = input.grid();
         let ScriptGroups { read, write, marks } = self.script_groups(
             device,
-            &step.values.uniform(),
+            &writer.values,
             input.banded(Band::SURFACE),
             output.banded(Band::SURFACE),
-            nudge,
+            writer.nudge,
         );
         encoder.clear_buffer(output.counter(), 0, None);
         let mut pass = begin(
@@ -349,7 +369,11 @@ impl StepRunner {
             "distill step corners",
             &[(0, &read), (1, &write), (3, &marks)],
         );
-        pass.set_pipeline(&step.look);
+        if let Some((prepare, group)) = writer.prepare {
+            prepare(&mut pass);
+            pass.set_bind_group(2, group, &[]);
+        }
+        pass.set_pipeline(writer.corners);
         dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid) + 1);
         pass.set_pipeline(&self.no_bricks);
         dispatch_over(&mut pass, WORKGROUP_SIZE, sparse::cells(grid));
@@ -429,14 +453,12 @@ pub(crate) type Prepare<'a> = &'a dyn Fn(&mut wgpu::ComputePass);
 pub(crate) struct Writer<'a> {
     /// Writes the output at every cell's corners.
     pub(crate) corners: &'a wgpu::ComputePipeline,
-    /// Writes the output at every voxel of the latest round of bricks given.
-    pub(crate) bricks: &'a wgpu::ComputePipeline,
     /// The script's values, or zeros, a uniform's worth.
     pub(crate) values: Vec<u32>,
     /// How far to nudge what is read outside the input's bricks: see [`interpolation_error`].
     pub(crate) nudge: f32,
-    /// What it needs worked out first, and the group of its own holding that, which both
-    /// pipelines bind at group 2.
+    /// What it needs worked out first, and the group of its own holding that, which the
+    /// pipelines writing the output bind at group 2.
     pub(crate) prepare: Option<(Prepare<'a>, &'a wgpu::BindGroup)>,
 }
 

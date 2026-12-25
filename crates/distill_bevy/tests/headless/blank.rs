@@ -133,6 +133,38 @@ fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
     assert_result(app.world(), entity, |p| wall(0.5 * (p.length() - 0.7), 0.1));
 }
 
+/// A shape grown once its distances are measured again keeps all it grew by, however wrong
+/// they were: the grid makes room for that, not for what the wrong ones would grow to.
+#[test]
+fn a_shape_grown_after_measuring_distances_again_is_whole() {
+    for steepness in [0.05, 0.5, 4.0] {
+        let mut app = headless_app();
+        let ball = add_script(
+            &mut app,
+            &format!(
+                "fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {steepness:?} * (length(p) - 0.9); }}"
+            ),
+        );
+        let grow = add_script(
+            &mut app,
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.3; }",
+        );
+        let steps = vec![
+            PipelineStep::new(ball),
+            PipelineStep::built_in(Operation::TrueDistances),
+            PipelineStep::new(grow),
+        ];
+        let entity = blank(&mut app, steps);
+        let grid = app.world().get::<SdfData>(entity).unwrap().grid;
+        let reach = grid
+            .voxel_center(grid.resolution - 1)
+            .min(-grid.min)
+            .min_element();
+        assert!(reach > 1.2, "{steepness}: the grid reaches {reach}");
+        assert_result(app.world(), entity, |p| p.length() - 1.2);
+    }
+}
+
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
 #[test]
 fn nothing_stays_nothing_until_a_shape_is_added() {

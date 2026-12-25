@@ -210,8 +210,7 @@ impl GpuSteps {
 
     /// Records running `program` from `input` into `output` at their cells' corners alone,
     /// nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A script the GPU
-    /// refuses passes its input through, and its error is returned; so does one measuring
-    /// distances again, which leaves the surface where it is and needs bricks to find it.
+    /// refuses passes its input through, and its error is returned.
     pub(crate) fn run_corners(
         &self,
         device: &RenderDevice,
@@ -223,7 +222,16 @@ impl GpuSteps {
     ) -> Result<(), ScriptError> {
         let built = match program {
             StepProgram::Script(program) => program.look(device, &self.runner),
-            StepProgram::BuiltIn(Operation::TrueDistances) => Ok(self.identity_look.clone()),
+            StepProgram::BuiltIn(Operation::TrueDistances) => {
+                self.true_distances.run_corners(
+                    device.wgpu_device(),
+                    encoder,
+                    &self.runner,
+                    input,
+                    output,
+                );
+                return Ok(());
+            }
         };
         self.runner.run_corners(
             device.wgpu_device(),

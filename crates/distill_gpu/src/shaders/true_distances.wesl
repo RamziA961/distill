@@ -6,6 +6,9 @@
 // its cells found, and rounds of `spread` pass them on from corner to corner, further than
 // a cell at first (jump flooding). Then `corners` and `bricks`, run as a script's are, slide
 // along the surface from the points a voxel's cell knows of to the one nearest the voxel.
+//
+// A rough look has corners alone: there `seed` gives them their first points, and `rough`
+// takes the distance to the one each ends up knowing of.
 
 import package::script::{
     brick_slot, brick_voxel, corner_voxel, is_brick, is_corner, write_brick, write_corner,
@@ -73,6 +76,52 @@ fn place(point: SurfacePoint) -> vec3<f32> {
 // The corner of a cell at `index`, of eight, x changing fastest.
 fn corner_step(index: u32) -> vec3<u32> {
     return vec3<u32>(index & 1u, (index >> 1u) & 1u, (index >> 2u) & 1u);
+}
+
+// The point `at` voxels from the grid's first, as `place` reads it back.
+fn point_at(at: vec3<f32>) -> SurfacePoint {
+    let n = cells_of(grid.resolution);
+    let cell = vec3<u32>(clamp(floor(at / f32(BRICK)), vec3<f32>(0.0), vec3<f32>(n - 1u)));
+    let local = clamp(at - vec3<f32>(cell * BRICK), vec3<f32>(0.0), vec3<f32>(f32(BRICK)));
+    return SurfacePoint(cell_index_of(cell, n), pack(local));
+}
+
+// Gives each corner within a cell of the surface about where it is nearest, in a field held
+// at corners alone: where the field would reach zero, changing as fast as it does towards
+// the neighbours it differs most from. A part thinner than a cell is seen too, as the field
+// about it changes as fast though no corner is within it.
+@compute @workgroup_size(4, 4, 4)
+fn seed(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!is_corner(corner)) {
+        return;
+    }
+    let n = cells_of(grid.resolution);
+    let id = corner_voxel(corner);
+    let value = field_at(id);
+    var slope = vec3<f32>(0.0);
+    for (var index = 0u; index < 6u; index++) {
+        let axis = index / 2u;
+        var other = corner;
+        if (index % 2u == 0u) {
+            other[axis] = max(corner[axis], 1u) - 1u;
+        } else {
+            other[axis] = min(corner[axis] + 1u, n[axis]);
+        }
+        let there = corner_voxel(other);
+        if (there[axis] == id[axis]) {
+            continue;
+        }
+        let change = (field_at(there) - value) / (f32(there[axis]) - f32(id[axis]));
+        if (abs(change) > abs(slope[axis])) {
+            slope[axis] = change;
+        }
+    }
+    var point = SurfacePoint(EMPTY, 0u);
+    // Never where the field is flat, which tells of no surface.
+    if (abs(value) < f32(BRICK) * length(slope)) {
+        point = point_at(vec3<f32>(id) - slope * value / dot(slope, slope));
+    }
+    learned[corner_index_of(corner, n)] = point;
 }
 
 // Finds the points of the surface nearest each corner of a cell with a brick, among those
@@ -242,30 +291,40 @@ fn neighbour(id: vec3<u32>, index: u32) -> vec3<u32> {
     return next;
 }
 
-// The least distance, in voxels, from voxel `id`, whose value is `value`, to where the field
-// changes sign between it and a neighbour, or NOWHERE. That is on the surface for certain,
-// where on a part a voxel or two thick, or at a sharp edge, a slide can lose its way.
-fn crossing(id: vec3<u32>, value: f32) -> f32 {
-    var nearest = NOWHERE;
-    for (var index = 0u; index < 6u; index++) {
-        let beyond = field_at(neighbour(id, index));
-        if ((beyond < 0.0) != (value < 0.0)) {
-            nearest = min(nearest, value / (value - beyond));
-        }
-    }
-    return nearest;
+// What a voxel's six neighbours tell of the field at it: the least distance, in voxels, to
+// where it changes sign on the way to one, or NOWHERE, and how much it changes over a voxel.
+// Where it changes sign is on the surface for certain, where on a part a voxel or two thick,
+// or at a sharp edge, a slide can lose its way.
+struct Beside {
+    crossing: f32,
+    steepness: f32,
 }
 
-// No less than how far voxel `id`, whose value is `value`, is from the surface, in voxels,
-// known from where the field changes sign beside it or beside its neighbours, or NOWHERE.
-fn at_most(id: vec3<u32>, value: f32) -> f32 {
-    var most = crossing(id, value);
+// What the neighbours of voxel `id`, whose value is `value`, tell of the field there.
+fn beside(id: vec3<u32>, value: f32) -> Beside {
+    var crossing = NOWHERE;
+    // The most it changes by along each axis.
+    var change = vec3<f32>(0.0);
+    for (var index = 0u; index < 6u; index++) {
+        let beyond = field_at(neighbour(id, index));
+        change[index / 2u] = max(change[index / 2u], abs(value - beyond));
+        if ((beyond < 0.0) != (value < 0.0)) {
+            crossing = min(crossing, value / (value - beyond));
+        }
+    }
+    return Beside(crossing, length(change));
+}
+
+// No less than how far voxel `id` is from the surface, in voxels, known from where the field
+// changes sign beside it, `crossing`, or beside its neighbours, or NOWHERE.
+fn at_most(id: vec3<u32>, crossing: f32) -> f32 {
+    var most = crossing;
     if (most < NOWHERE) {
         return most;
     }
     for (var index = 0u; index < 6u; index++) {
         let next = neighbour(id, index);
-        most = min(most, 1.0 + crossing(next, field_at(next)));
+        most = min(most, 1.0 + beside(next, field_at(next)).crossing);
     }
     return most;
 }
@@ -310,11 +369,15 @@ fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
         return d;
     }
     var least = NOWHERE;
-    if (abs(d) < NEAR * grid.voxel_size) {
-        least = at_most(id, d / grid.voxel_size);
-        // The field itself says the surface is near. About a sharp edge or tip it can pass
-        // between the samples a slide looks for it with.
-        least = slide(voxel, voxel, true, least);
+    let value = d / grid.voxel_size;
+    let about = beside(id, value);
+    // By how fast the field changes here, as it may be far too steep or too shallow.
+    if (abs(value) < NEAR * about.steepness) {
+        least = at_most(id, about.crossing);
+        // About a sharp edge or tip the surface can pass between the samples a slide looks
+        // for it with. With none known of close by, the field only comes near zero here.
+        let trusted = least < NOWHERE || away[0] < f32(BRICK);
+        least = slide(voxel, voxel, trusted, least);
     }
     for (var i = 0u; i < STARTS; i++) {
         if (away[i] < NOWHERE) {
@@ -335,6 +398,22 @@ fn corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     let d = field_at(id) * grid.voxel_size;
     let cell = min(corner, cells_of(grid.resolution) - 1u);
     write_corner(corner, true_distance(id, cell, d), d);
+}
+
+// Writes each corner of a field held at corners alone: how far the point it knows of is.
+@compute @workgroup_size(4, 4, 4)
+fn rough(@builtin(global_invocation_id) corner: vec3<u32>) {
+    if (!is_corner(corner)) {
+        return;
+    }
+    let id = corner_voxel(corner);
+    let d = field_at(id) * grid.voxel_size;
+    let point = known[corner_index_of(corner, cells_of(grid.resolution))];
+    var least = abs(d);
+    if (point.cell != EMPTY) {
+        least = distance(vec3<f32>(id), place(point)) * grid.voxel_size;
+    }
+    write_corner(corner, select(least, -least, d < 0.0), d);
 }
 
 @compute @workgroup_size(9, 9, 1)
