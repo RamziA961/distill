@@ -65,7 +65,10 @@ run = "cargo test --workspace --features remote,trace"
 
 [tasks.test-gpu]
 description = "Run the tests that need a GPU"
-run = "cargo test --workspace --all-features --test headless --test gpu"
+run = [
+  "cargo test --workspace --all-features --test headless --test gpu",
+  "cargo test --all-features --bin distill ui_tests::gpu::",
+]
 
 [tasks.ci]
 description = "Everything CI runs"

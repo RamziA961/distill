@@ -67,6 +67,10 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "Url", "Window"] }
 zip = { version = "9.10", default-features = false }
 
+# Finds what the editor draws by its name, in tests; the version made for egui's.
+[dev-dependencies]
+kittest = "0.4"
+
 [[test]]
 name = "headless"
 required-features = ["gpu-tests"]

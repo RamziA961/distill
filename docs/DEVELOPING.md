@@ -34,6 +34,10 @@ Tests log nothing unless `DISTILL_TEST_LOG` asks, filtered as `RUST_LOG` would b
 `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. Add `-- --test-threads=1` to keep
 each test's logs together.
 
+The app's `ui_tests` press the editor's buttons and keys and read what it says, with neither
+a window nor a GPU, so CI runs them. They answer the file dialogs themselves. They see no
+colours or layout, and no steps run, but in `ui_tests::gpu`, which needs a GPU.
+
 The app's `headless` tests run its commands as separate processes with `--headless`, as a
 script would. Their benchmark checks the objects in `assets/benchmark/` against what each
 modelling task asks for. The modelling evals, for agents, are in

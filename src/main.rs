@@ -32,6 +32,8 @@ mod pace;
 mod remote;
 mod scene;
 mod source_view;
+#[cfg(test)]
+mod ui_tests;
 
 fn main() -> AppExit {
     // A page has no command line.
@@ -58,33 +60,14 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         return AppExit::from_code(1);
     }
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(gpu::render_plugin()).set(WindowPlugin {
-        primary_window: Some(Window {
-            present_mode: present_mode(),
-            // In a browser, as large as the page's element that holds it.
-            fit_canvas_to_parent: true,
-            ..default()
-        }),
-        // Closing the window asks about unsaved changes first; see `object::window`.
-        close_when_requested: false,
-        ..default()
-    }));
+    app.add_plugins(
+        DefaultPlugins
+            .set(gpu::render_plugin())
+            .set(window_plugin()),
+    );
     #[cfg(feature = "distill-dev")]
     app.add_plugins(wireframes);
-
-    app.add_plugins((
-        DistillPlugins,
-        CameraPlugin,
-        lighting::LightingPlugin,
-        scene::ScenePlugin,
-        source_view::SourceViewPlugin,
-        command::CommandPlugin,
-        output::ExportPanelPlugin,
-        editor::EditorPlugin,
-        keymap::KeymapPlugin,
-        object::ObjectPlugin,
-        object::ObjectWindowPlugin { first },
-    ));
+    app.add_plugins(editing(first));
     if let Some(job) = job {
         app.add_plugins(job::JobPlugin { job, exits: false });
     }
@@ -98,8 +81,44 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         remote::DistillRemotePlugin,
     ));
 
-    app.add_systems(Startup, spawn_camera);
     app.run()
+}
+
+/// The app's window.
+fn window_plugin() -> WindowPlugin {
+    WindowPlugin {
+        primary_window: Some(Window {
+            present_mode: present_mode(),
+            // In a browser, as large as the page's element that holds it.
+            fit_canvas_to_parent: true,
+            ..default()
+        }),
+        // Closing the window asks about unsaved changes first; see `object::window`.
+        close_when_requested: false,
+        ..default()
+    }
+}
+
+/// What the app does in its window, on `first` if given.
+fn editing(first: Option<First>) -> impl Plugin {
+    move |app: &mut App| {
+        app.add_plugins((
+            DistillPlugins,
+            CameraPlugin,
+            lighting::LightingPlugin,
+            scene::ScenePlugin,
+            source_view::SourceViewPlugin,
+            command::CommandPlugin,
+            output::ExportPanelPlugin,
+            editor::EditorPlugin,
+            keymap::KeymapPlugin,
+            object::ObjectPlugin,
+            object::ObjectWindowPlugin {
+                first: first.clone(),
+            },
+        ))
+        .add_systems(Startup, spawn_camera);
+    }
 }
 
 /// Draws wireframes: the box around the grid, and the source mesh's edges.
