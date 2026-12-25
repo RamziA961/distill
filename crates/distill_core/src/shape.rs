@@ -26,7 +26,7 @@ const PIECE_VOXELS: u32 = 8;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     /// Its separate pieces, the largest first. Two that touch only along an edge or at a
-    /// corner are apart. Crumbs of under [`PIECE_VOXELS`] are left out, unless they are all
+    /// corner are apart. Crumbs of under `PIECE_VOXELS` are left out, unless they are all
     /// there is.
     pub pieces: Vec<Piece>,
     /// The largest piece's.

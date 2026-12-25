@@ -13,6 +13,7 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 | `mise run profile` | Profile an optimized build with developer overlays in samply |
 | `mise run web` | Serve the app as a web page on this computer, built again on changes |
 | `mise run web-build` | Build the web page into `target/web`, small to download |
+| `mise run docs` | Build the code's documentation, and put it in `target/web/docs`, after `web-build`, which empties `target/web` |
 | `mise run fmt` | Format all code and Markdown |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays, and for the browser |
 | `mise run test` | Run the tests that need no GPU |
@@ -62,9 +63,16 @@ to a running one fails.
 The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU.
 [Trunk](https://trunkrs.dev) builds the page for it from `web/index.html`, which shows
 loading and what went wrong, by `web/start.mjs`. `mise run web-build` makes a folder of
-files for any web server, small to download but slow to build; the server should compress
-them. What differs in the app is behind `cfg(target_family = "wasm")`. A page cannot wait
-for the GPU, start threads or read the clock with `std::time::Instant`, so take Bevy's.
+files for any web server, in any folder of it, small to download but slow to build; the
+server should compress them. What differs in the app is behind
+`cfg(target_family = "wasm")`. A page cannot wait for the GPU, start threads or read the
+clock with `std::time::Instant`, so take Bevy's.
+
+## The website
+
+`.github/workflows/deploy.yml` puts the app and its code's documentation on GitHub Pages:
+the page `mise run web-build` makes at <https://ramzia961.github.io/distill/>, and what
+`mise run docs` does in `docs/` beside it. It runs once CI passes on `main`, or by hand.
 
 ## Cargo features
 

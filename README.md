@@ -1,12 +1,20 @@
 # distill
 
-distill reshapes 3D models for printing. It turns a triangle mesh into a signed distance
-field (SDF) on the GPU, runs a pipeline of small shader scripts over it, each one a step
-such as growing, hollowing, cutting or adding a shape, and turns the result back into a
-mesh, or into PNG slices for a resin printer.
+distill is a 3D modelling tool where models are made with code: small shader scripts, run
+live on the GPU, on the desktop and [in the browser](https://ramzia961.github.io/distill/).
+Build a shape from nothing, or start from a mesh and hollow it, cut it, blend shapes into
+it, or bend, twist and texture it. A model is a list of steps, each a script you can edit,
+tune, reorder or switch off, and it follows as you do.
 
-**Status:** early development. It opens OBJ, STL and glTF meshes and exports OBJ and STL
-meshes and PNG slices; the slicer for resin printers is still to come.
+Underneath, the model is a signed distance field (SDF): for every point, how far it is from
+the surface. The GPU makes one from the mesh and runs the steps over it in order. The result
+can be cut open and measured, and exported as a mesh or as PNG slices.
+
+It opens OBJ, STL and glTF meshes, and exports STL and OBJ. It also runs from the command
+line, and coding agents can model with it through its MCP server.
+
+**Status:** early development. Slices come out at the model's own resolution, not yet at a
+resin printer's layers and pixels.
 
 ## Requirements
 
@@ -37,8 +45,10 @@ made from. Select a step on the left to edit its script below, which reruns a mo
 you stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list of
 controls.
 
-It also runs in a browser with WebGPU, such as Chrome: `mise run web`, then open
-<http://localhost:8080>.
+It also runs in a browser with WebGPU, such as a recent Chrome or Edge:
+<https://ramzia961.github.io/distill/>. On Linux, Chrome and Brave need Vulkan turned on, at
+`chrome://flags/#enable-vulkan` or `brave://flags/#enable-vulkan`. Models stay on your
+computer. To serve it yourself, `mise run web`, then open <http://localhost:8080>.
 
 A step's script is a function that returns the new distance to the surface at a point, given
 the distance the steps before left there:
@@ -61,6 +71,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 | Build, test and profile distill | [Developing](docs/DEVELOPING.md) |
 | Learn how it is built, and the rules it keeps | [Architecture](docs/ARCHITECTURE.md) |
 | Add a command, a method, a library function or a guide | [Extending](docs/EXTENDING.md) |
+| Look up a type or function in the code | [Code reference](https://ramzia961.github.io/distill/docs/) |
 | Look up a word | [Glossary](docs/GLOSSARY.md) |
 | See how the architecture got here | [Change log](docs/CHANGELOG.md) |
 

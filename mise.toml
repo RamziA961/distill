@@ -32,7 +32,22 @@ run = "trunk --config web/Trunk.toml serve"
 
 [tasks.web-build]
 description = "Build the web page into target/web"
-run = "trunk --config web/Trunk.toml build --release --minify"
+run = [
+  "trunk --config web/Trunk.toml build --release --minify",
+  # What there is to load: a server that compresses the app gives only its compressed size.
+  'sed -i "s/data-size=0/data-size=$(cat target/web/*_bg.wasm | wc -c)/" target/web/index.html',
+]
+
+[tasks.docs]
+description = "Build the code's documentation, and put it in target/web/docs"
+run = [
+  "cargo doc --workspace --no-deps --all-features",
+  "rm -rf target/web/docs",
+  "mkdir -p target/web",
+  "cp -r target/doc target/web/docs",
+  "rm -f target/web/docs/.lock",
+  "cp web/docs.html target/web/docs/index.html",
+]
 
 [tasks.fmt]
 description = "Format all code and Markdown"

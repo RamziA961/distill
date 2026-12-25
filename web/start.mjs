@@ -33,9 +33,9 @@ addEventListener("unhandledrejection", (event) => onError(event.reason));
 export default () => ({
   onStart: checkGpu,
   onProgress({ current, total }) {
-    if (total) {
-      at("progress").value = current / total;
-    }
+    // `total` is the compressed size where the server compresses, and `current` never is.
+    const size = Number(at("progress").dataset.size) || total;
+    if (size) at("progress").value = current / size;
   },
   onSuccess() {
     // Unless it says why the app does not run.
