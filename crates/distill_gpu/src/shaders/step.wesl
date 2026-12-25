@@ -46,7 +46,7 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// A cell gets a brick if its corners lie on both sides of the surface; or unless its
+// Whether `cell`, of `n`, gets a brick: if its corners lie on both sides of the surface; or unless its
 // corners show the output cannot come within its band of any voxel the brick is chosen by,
 // those of the brick and REACH past it (see `corners_prove_far`). The output changes no
 // faster than its gradient at a corner, as the corner's three edges show it, and at least
@@ -55,14 +55,8 @@ fn give_brick(cell: vec3<u32>, index: u32) {
 // a shell's inner wall or an offset, and drop the input's bricks where its surface moved
 // away, so a step's bricks are not every step's before it. But an input brick that the
 // input's own corners would have proved far holds detail too fine for corners to see, such
-// as noise, which the step may carry on: it is kept. A cell past the pool's capacity gets
-// none, but is counted, so the run can be redone with a larger pool.
-@compute @workgroup_size(4, 4, 4)
-fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
-    let n = cells_of(grid.resolution);
-    if (any(cell >= n)) {
-        return;
-    }
+// as noise, which the step may carry on: it is kept.
+fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
     let index = cell_index_of(cell, n);
     let origin = vec3<i32>(cell * BRICK);
     let last = vec3<i32>(grid.resolution) - 1;
@@ -101,22 +95,37 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     // bricks as may be are kept.
     let fine_detail =
         field_table[index] != EMPTY && corners_prove_far(input, at, first, end, input_band);
-    let near = fine_detail || !far || (inside != 0u && inside != 8u);
+    return fine_detail || !far || (inside != 0u && inside != 8u);
+}
+
+// Gives bricks to the cells that need one. A cell past the pool's capacity gets none, but
+// is counted, so the run can be redone with a larger pool.
+@compute @workgroup_size(4, 4, 4)
+fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
+    let n = cells_of(grid.resolution);
+    if (any(cell >= n)) {
+        return;
+    }
+    let index = cell_index_of(cell, n);
     output_table[index] = EMPTY;
-    if (near) {
+    if (needs_brick(cell, n)) {
         give_brick(cell, index);
     }
 }
 
-// Leaves every cell of the output without a brick, in place of `choose`: a step run at
-// its corners alone, over a field of corners alone, as a rough look at its result needs.
+// Counts the cells of the output that need a brick and leaves every one without, in place
+// of `choose`: a step run at its corners alone, over a field of corners alone, as a rough
+// look at its result needs.
 @compute @workgroup_size(4, 4, 4)
-fn no_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
+fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
     if (any(cell >= n)) {
         return;
     }
     output_table[cell_index_of(cell, n)] = EMPTY;
+    if (needs_brick(cell, n)) {
+        atomicAdd(&output_counter.count, 1u);
+    }
 }
 
 // Starts a round of bricks for cells `leaks` marked: the round's bricks come after those

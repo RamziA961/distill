@@ -7,8 +7,8 @@ use distill_gpu::SparseSdf;
 
 /// How fine every mesh's voxels are: as many as a cube this many voxels a side are spent on
 /// the box around the mesh. The room its steps need adds more of the same size, up to eight
-/// times as many in all, past which they are coarser. Changing it affects meshes voxelized
-/// afterwards.
+/// times as many in all, past which they are coarser. Meshes with a
+/// pipeline are fitted again when it changes, others as they are voxelized next.
 ///
 /// One budget for every mesh until it is chosen per mesh, from its size and finest features.
 /// Fields keep fine voxels only near the surface, so what a resolution costs is its bricks,
@@ -26,8 +26,8 @@ impl Default for VoxelResolution {
 
 /// The most memory a mesh's field may spend on bricks, the fine voxels near its surface, in
 /// bytes. A mesh whose bricks, or whose steps' bricks, would pass it is voxelized again on
-/// coarser voxels, as far as it needs, and keeps a [`Coarsened`] saying so. Changing it
-/// affects meshes voxelized afterwards.
+/// coarser voxels, as far as it needs, and keeps a [`Coarsened`] saying so. Meshes
+/// with a pipeline are fitted again when it changes, others as they are voxelized next.
 ///
 /// The default, 256 MiB, about 180,000 bricks, is a start rather than measured: a pipeline
 /// holds about four fields, so about 1 GiB, what an 8 GB machine can spare. A GPU with more
@@ -81,8 +81,8 @@ pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 
 /// On an entity whose mesh, or the steps run on it, took more bricks than the
 /// [`BrickBudget`] or the GPU allow at [`VoxelResolution`]: the resolution it is voxelized
-/// at instead, as it last needed. It goes once its steps' bricks would fit at
-/// [`VoxelResolution`] again.
+/// at instead, as it last needed. It goes once the entity's steps are
+/// found to fit at [`VoxelResolution`].
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Coarsened {
     /// The resolution its mesh is voxelized at.

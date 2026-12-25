@@ -58,6 +58,8 @@ pub(super) struct StepOutputs {
     pub(super) running: Vec<bool>,
     /// What the last run was asked for; `None` for the steps to run again whatever it was.
     pub(super) asked: Option<Asked>,
+    /// The bricks that run took, if more than the limit then, so that it was not shown.
+    pub(super) past_limit: Option<u32>,
     /// The step whose output the preview field holds after the last run shown, and the
     /// field.
     pub(super) previewed: Option<(usize, FieldHandle)>,
@@ -101,6 +103,13 @@ impl StepOutputs {
                 ..default()
             };
         }
+    }
+
+    /// Whether the last run gives all that `wanted` asks for, with at most `most` bricks
+    /// allowed: not if it was dropped for taking more than were, and now they are.
+    pub(super) fn covers(&self, wanted: &Asked, most: u32) -> bool {
+        self.asked.as_ref().is_some_and(|last| last.covers(wanted))
+            && self.past_limit.is_none_or(|bricks| bricks > most)
     }
 
     /// Counts a new run, which from now on the GPU may be writing `kept` for, and returns
@@ -167,7 +176,7 @@ impl StepOutputs {
 }
 
 /// Lets go of the fields of an entity whose mesh is to be voxelized again, on a grid grown
-/// for its steps' room or coarsened or restored for their bricks, but for the one its
+/// for its steps' room or refitted for their bricks, but for the one its
 /// preview draws until the new grid's first run is back: the voxelized mesh's, the steps'
 /// outputs, and those kept to compute them again. So while it is voxelized again the GPU
 /// holds the new grid's fields and that one, not every field of both.
@@ -333,6 +342,24 @@ mod tests {
         outputs.measured(2, &[a], Some(vec![4.0]));
         assert!(outputs.unmeasured.is_empty());
         assert_eq!(outputs.steepness, HashMap::from([(a, 4.0), (b, 2.0)]));
+    }
+
+    /// A run dropped for the limit is asked for again once the limit allows it, and not
+    /// before.
+    #[test]
+    fn a_run_past_the_limit_runs_again_once_the_limit_allows_it() {
+        let asked = || Asked {
+            keys: vec![StepKey::Pass],
+            bands: vec![Band::SURFACE],
+            preview: None,
+        };
+        let mut outputs = StepOutputs::default();
+        assert!(!outputs.covers(&asked(), 1000));
+        outputs.asked = Some(asked());
+        assert!(outputs.covers(&asked(), 1000));
+        outputs.past_limit = Some(1200);
+        assert!(outputs.covers(&asked(), 1000));
+        assert!(!outputs.covers(&asked(), 1200));
     }
 
     #[test]

@@ -549,9 +549,10 @@ fn the_resolution_follows_the_bricks_the_steps_need() {
         .entity_mut(piped)
         .insert(SdfPipeline::new(pipeline.clone()));
     let voxel_size = |world: &World| world.get::<SdfData>(piped).unwrap().grid.voxel_size;
-    // Before its steps are counted, at the resolution set.
+    // The mesh alone, at the resolution set.
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
     update_until(&mut app, "the mesh to be voxelized", |world| {
-        world.get::<SdfData>(piped).is_some()
+        is_computed(world, piped) && status(world, piped).is_settled()
     });
     let fine = voxel_size(app.world());
     // As often as the steps ask for it, not only the first time.

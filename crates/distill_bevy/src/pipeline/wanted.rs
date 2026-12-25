@@ -39,6 +39,34 @@ pub(super) fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u6
     hasher.finish()
 }
 
+/// A number that changes whenever which scripts and operations run, and in what order, do,
+/// but not with their values.
+pub(super) fn scripts_fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for key in keys {
+        match key {
+            StepKey::Pass => {}
+            StepKey::Script {
+                script, revision, ..
+            } => (script, revision).hash(&mut hasher),
+            StepKey::BuiltIn(operation) => operation.hash(&mut hasher),
+        }
+    }
+    hasher.finish()
+}
+
+/// The steps an entity runs, as they were when a look, a forecast or a run of them was asked
+/// for.
+#[derive(Clone, Debug)]
+pub(crate) struct StepSet {
+    /// What they compute: see [`Wanted::fingerprint`].
+    pub(super) fingerprint: u64,
+    /// The scripts and operations they are, whatever their values.
+    pub(super) scripts: u64,
+    /// The program of each step that runs, in order.
+    pub(super) programs: Arc<[Arc<StepProgram>]>,
+}
+
 /// What a step does, and why not if it passes its input through.
 pub(super) enum StepPlan {
     Pass(Option<StepError>),
@@ -68,6 +96,15 @@ impl Wanted {
     /// A number that changes whenever what the steps compute does.
     pub(super) fn fingerprint(&self) -> u64 {
         fingerprint(self.steps.iter().map(|(key, _)| key))
+    }
+
+    /// The steps it runs.
+    pub(super) fn step_set(&self) -> StepSet {
+        StepSet {
+            fingerprint: self.fingerprint(),
+            scripts: scripts_fingerprint(self.steps.iter().map(|(key, _)| key)),
+            programs: self.programs().cloned().collect(),
+        }
     }
 
     /// Each step's key.

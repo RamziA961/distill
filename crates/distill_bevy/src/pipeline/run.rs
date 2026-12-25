@@ -28,9 +28,11 @@ use bevy::prelude::*;
 
 use super::{
     SdfPipeline,
-    bands::{bands, reads_of, size_mesh_bands},
+    bands::{bands, reads_of},
     counts::{Counting, Unshown, read_counts},
     fields::{Shown, shown},
+    fitting::Fitting,
+    forecast::with_slack,
     job::{PendingRun, Run, RunJobPlugin, StepsUnavailable},
     outputs::{
         Asked, StepOutputs, forget_old_grid, read_steepness, release_fields, update_preview,
@@ -49,15 +51,6 @@ pub(super) struct RunPlugin;
 impl Plugin for RunPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RunJobPlugin);
-        app.add_systems(
-            Update,
-            size_mesh_bands
-                .after(ScriptSystems)
-                // So the mesh's band follows how far a rough look finds its steps read.
-                .after(super::room::read_rough_looks)
-                // So a mesh is voxelized as deep as its first step reads.
-                .before(VoxelizationSystems),
-        );
         app.add_systems(
             Update,
             (
@@ -107,6 +100,7 @@ type RunState<'a> = (
     &'a mut StepOutputs,
     Option<&'a PendingRun>,
     Option<&'a GridRoom>,
+    Option<&'a Fitting>,
     Option<(&'a SdfPipeline, &'a mut StepPrograms, &'a mut StepReads)>,
 );
 
@@ -119,7 +113,9 @@ fn queue_runs(
     unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
-    for (entity, voxelized, mut status, mut outputs, pending, room, pipeline) in query.iter_mut() {
+    for (entity, voxelized, mut status, mut outputs, pending, room, fitting, pipeline) in
+        query.iter_mut()
+    {
         if !voxelized.is_voxelized() {
             settle(&mut status, false);
             continue;
@@ -159,17 +155,14 @@ fn queue_runs(
             preview,
         };
 
-        if outputs
-            .asked
-            .as_ref()
-            .is_some_and(|last| last.covers(&asked))
-        {
+        if outputs.covers(&asked, limit.most()) {
             let compiled = pipeline.is_none_or(|pipeline| assets.scripts_compiled(pipeline));
-            let room_settled = room.is_none_or(GridRoom::is_settled);
+            let fitted = room.is_none_or(GridRoom::is_settled)
+                && fitting.is_none_or(|fitting| fitting.is_fitted_to(wanted.fingerprint()));
             // A run's brick counts may yet ask for it again with room for more.
             let done = pending.is_none() && outputs.is_read_back();
             explain(&mut status, wanted);
-            settle(&mut status, compiled && room_settled && done);
+            settle(&mut status, compiled && fitted && done);
             continue;
         }
         settle(&mut status, false);
@@ -184,16 +177,21 @@ fn queue_runs(
             ?reads,
             "Running entity {entity:?}'s steps, each output held as far as the step after it reads."
         );
+        let expected = fitting
+            .and_then(|fitting| fitting.expected(wanted.fingerprint()))
+            .map(with_slack);
         let check_faces = room.is_some();
         commands.entity(entity).insert(PendingRun::new(
             &wanted,
             &asked,
             voxelized,
             &mut outputs,
+            expected,
             limit.most(),
             check_faces,
         ));
         outputs.asked = Some(asked);
+        outputs.past_limit = None;
         status.start(wanted);
     }
 }
@@ -207,14 +205,14 @@ type Received<'a> = (
 
 /// Starts reading back what each run just submitted found, which says whether to show it.
 fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
-    for (entity, done) in done.take() {
+    for (entity, generation, done) in done.take() {
         // The entity may have been despawned meanwhile.
         let Ok((mut status, mut outputs, pending)) = query.get_mut(entity) else {
             continue;
         };
         // Only the run asked for last says what the SDF now is; an earlier one that
         // finished first is followed by it.
-        let Some(run) = pending.filter(|run| run.generation == done.generation) else {
+        let Some(run) = pending.filter(|run| run.generation == generation) else {
             continue;
         };
         if let Some(faces) = &done.faces {

@@ -16,18 +16,18 @@ const CLEAR_VOXELS: f32 = 2.0;
 const MOST_GROWN: u64 = 8;
 
 /// The grid to voxelize a mesh on.
-pub(super) struct FittedGrid {
-    pub(super) grid: SdfGrid,
+pub(crate) struct FittedGrid {
+    pub(crate) grid: SdfGrid,
     /// The resolution its voxels are of.
-    pub(super) resolution: u32,
+    pub(crate) resolution: u32,
     /// The finest resolution its room and the GPU allow.
-    pub(super) finest: u32,
+    pub(crate) finest: u32,
 }
 
 impl FittedGrid {
     /// The grid for a mesh with bounds `mesh` and `room` around it: at `resolution`, or
     /// `coarsened` if its bricks need it coarser than its size does, and one that `fits`.
-    pub(super) fn new(
+    pub(crate) fn new(
         mesh: &Aabb,
         room: &Sides,
         resolution: u32,

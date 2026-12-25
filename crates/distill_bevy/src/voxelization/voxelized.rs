@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{Band, ChosenBricks};
 
-use super::Sides;
+use super::{Coarsened, Sides};
 use crate::sdf::FieldHandle;
 
 /// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and its field.
@@ -18,9 +18,6 @@ pub struct VoxelizedSdf {
     /// The resolution the grid was fitted with, and the most bricks it may take.
     pub(super) resolution: u32,
     pub(super) most_bricks: u32,
-    /// The finest resolution its room and the GPU allow: [`Self::resolution`], unless
-    /// [`Coarsened`] for its bricks.
-    pub(super) finest: u32,
     /// The bricks it took, once voxelized.
     pub(super) bricks: ChosenBricks,
     /// How far from its surface its field holds values in bricks, in model units: the
@@ -29,8 +26,18 @@ pub struct VoxelizedSdf {
     /// Whether it is of no mesh, and so exact everywhere with no bricks.
     pub(crate) blank: bool,
     pub(crate) field: FieldHandle,
-    /// Whether the field has been submitted to the GPU.
-    pub(super) voxelized: bool,
+    pub(super) progress: Progress,
+}
+
+/// How far voxelizing a mesh into its field has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Progress {
+    #[default]
+    Waiting,
+    /// The field has been submitted to the GPU.
+    Done,
+    /// It could not be voxelized; it is tried again when its grid is next fitted.
+    Failed,
 }
 
 impl VoxelizedSdf {
@@ -50,7 +57,12 @@ impl VoxelizedSdf {
     }
 
     pub fn is_voxelized(&self) -> bool {
-        self.voxelized
+        self.progress == Progress::Done
+    }
+
+    /// Whether voxelizing it failed, so nothing will run on it.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.progress == Progress::Failed
     }
 
     /// The bricks it took, once voxelized: those sampled, and those copied from the field
@@ -77,21 +89,36 @@ impl VoxelizedSdf {
         self.resolution
     }
 
-    /// The finest resolution its grid could have with the room it has, its bricks aside.
-    pub(crate) fn finest(&self) -> u32 {
-        self.finest
-    }
-
     /// Has `entity`'s mesh, voxelized as this, voxelized again, for another room or band,
     /// from the bricks it holds. One not voxelized yet leaves those it was to start from.
     pub(crate) fn voxelize_again(&self, entity: &mut EntityCommands) {
-        if self.voxelized {
+        if self.is_voxelized() {
             entity.insert(HeldBricks {
                 grid: self.grid,
                 field: self.field.clone(),
             });
         }
         entity.remove::<VoxelizedSdf>();
+    }
+
+    /// Has `entity`'s mesh, voxelized as this, voxelized again as coarse as `bricks`, which it
+    /// or its steps turned out to take, need to fit in `most`.
+    pub(crate) fn coarsen(&self, entity: &mut EntityCommands, bricks: u32, most: u32) {
+        let deep = self.band.deep_cells(&self.grid);
+        let resolution = Coarsened::refit(self.resolution, bricks, most, deep);
+        warn!(
+            bricks,
+            most,
+            "Entity {:?} takes {bricks} bricks at resolution {}, more than the {most} allowed; \
+             voxelizing it at {resolution} instead.",
+            entity.id(),
+            self.resolution
+        );
+        entity.remove::<VoxelizedSdf>().insert(Coarsened {
+            resolution,
+            bricks,
+            most,
+        });
     }
 }
 
@@ -127,6 +154,24 @@ impl MeshBand {
         Band {
             inside: Band::SURFACE.inside + voxels(self.inside),
             outside: Band::SURFACE.outside + voxels(self.outside),
+        }
+    }
+}
+
+#[cfg(test)]
+impl VoxelizedSdf {
+    /// A mesh on `grid` at `resolution`, as far voxelized as `progress` says.
+    pub(crate) fn at(grid: SdfGrid, resolution: u32, progress: Progress) -> Self {
+        Self {
+            grid,
+            room: Sides::ZERO,
+            resolution,
+            most_bricks: u32::MAX,
+            bricks: ChosenBricks::default(),
+            band: MeshBand::default(),
+            blank: false,
+            field: FieldHandle::new(),
+            progress,
         }
     }
 }

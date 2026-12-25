@@ -9,7 +9,7 @@
 //! used, a look takes the GPU about 12 ms. A long pipeline's is spread over frames, as its
 //! runs are.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 use bevy::{
     ecs::system::{
@@ -23,27 +23,26 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{
-    BrickTally, CornerExtent, ExtentCheck, ExtentProbe, Reads, SparseSdf, StepCounts,
-};
+use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads};
 
+use super::{
+    corners::{Bands, CornersCounts, CornersPlan, CornersRun, Gpu},
+    wanted::StepSet,
+};
 use crate::{
     FieldSource,
-    render_jobs::{Encoder, RenderJob, add_render_jobs},
-    slabs::{Slabs, record_steps},
-    steps::{GpuSteps, SharedSteps, StepProgram, StepsWork},
+    render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+    steps::SharedSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
 };
 
 /// Asks for a rough look at what an entity's steps compute, until it is in.
 #[derive(Component, Clone, Debug)]
 pub(super) struct RoughLook {
-    /// What the steps compute, as [`crate::GridRoom`] knows it.
-    pub(super) steps: u64,
+    pub(super) request: RequestId,
+    pub(super) steps: StepSet,
     /// The grid to look over.
     pub(super) grid: SdfGrid,
-    /// The program of each step that runs, in order.
-    pub(super) programs: Arc<[Arc<StepProgram>]>,
     /// How far to nudge each value a step reads to see whether its result depends on it:
     /// see [`crate::voxelization::expected_interpolation_error`].
     pub(super) nudge: f32,
@@ -107,22 +106,21 @@ struct Sent {
     probes: VecDeque<ExtentProbe>,
     /// What those that are back found, in order.
     extents: Vec<CornerExtent>,
-    counts: StepCounts,
+    counts: CornersCounts,
 }
 
 impl Sent {
     /// What the look found, once all of it is back.
     fn poll(&mut self, device: &RenderDevice) -> Option<Result<Found, String>> {
-        let device = device.wgpu_device();
         while let Some(probe) = self.probes.front() {
-            match probe.poll(device)? {
+            match probe.poll(device.wgpu_device())? {
                 Ok(extent) => self.extents.push(extent),
                 Err(error) => return Some(Err(error.to_string())),
             }
             self.probes.pop_front();
         }
         let reads = (self.counts.poll(device)?)
-            .map(|counts| counts.iter().map(|count| count.reads).collect())
+            .map(|counts| counts.steps.iter().map(|count| count.reads).collect())
             .map_err(|error| error.to_string());
         let mut extents = std::mem::take(&mut self.extents).into_iter();
         Some(Ok(Found {
@@ -144,31 +142,20 @@ pub(super) struct Found {
     pub(super) reads: Result<Vec<Reads>, String>,
 }
 
-/// A rough look partly recorded: its slabs' items are those of its steps' work.
+/// A rough look partly recorded.
 struct Recording {
-    slabs: Slabs,
-    work: StepsWork,
-    /// What the steps start from, and one more field: each step reads the one the step
-    /// before wrote, and writes the other.
-    fields: [SparseSdf; 2],
-    tally: BrickTally,
+    run: CornersRun,
     /// The checks of where inputs the grid must hold all of reach.
     inputs: Vec<ExtentProbe>,
-}
-
-/// How a rough look ended, for the steps it was asked for: what it found, or why it could
-/// not be made.
-pub(super) struct Looked {
-    pub(super) steps: u64,
-    pub(super) found: Result<Found, String>,
 }
 
 impl RenderJob for Look {
     type Request = (Read<FieldSource>, Read<RoughLook>);
     type Filter = ();
-    type Key = u64;
+    type Key = RequestId;
     type Job = Job;
-    type Done = Looked;
+    /// What it found, or why it could not be made.
+    type Done = Result<Found, String>;
     type Param = (
         Option<SRes<GpuVoxelizer>>,
         Option<SRes<SharedSteps>>,
@@ -178,8 +165,8 @@ impl RenderJob for Look {
 
     const LABEL: &'static str = "distill rough look";
 
-    fn key((_, look): &(&FieldSource, &RoughLook)) -> u64 {
-        look.steps
+    fn key((_, look): &(&FieldSource, &RoughLook)) -> RequestId {
+        look.request
     }
 
     fn job((source, look): (&FieldSource, &RoughLook)) -> Job {
@@ -196,10 +183,16 @@ impl RenderJob for Look {
         (voxelizer, steps, check, queue): &mut SystemParamItem<Self::Param>,
         device: &RenderDevice,
         encoder: &mut Encoder,
-    ) -> Option<Looked> {
+    ) -> Option<Self::Done> {
         let (Some(voxelizer), Some(steps), Some(check)) = (voxelizer, steps, check) else {
             let error = "the voxelizer, the steps or the check is unavailable";
-            return Some(job.ended(Err(error.into())));
+            return Some(Err(error.into()));
+        };
+        let gpu = Gpu {
+            device,
+            queue,
+            voxelizer,
+            steps: &steps.0,
         };
         if let Stage::Sent(sent) = &mut job.stage {
             let found = match sent.poll(device)? {
@@ -207,14 +200,14 @@ impl RenderJob for Look {
                 Err(error) => Some(Err(error)),
             };
             if let Some(found) = found {
-                return Some(job.ended(found));
+                return Some(found);
             }
         }
         let mut recording = match std::mem::take(&mut job.stage) {
             Stage::Recording(recording) => recording,
-            _ => Box::new(Recording::new(job, voxelizer, &steps.0, device, encoder)),
+            _ => Box::new(Recording::new(job, device)),
         };
-        job.stage = if recording.record(job, &check.0, device, queue, encoder) {
+        job.stage = if recording.record(job, &check.0, &gpu, encoder) {
             recording.send(&check.0, device, encoder)
         } else {
             Stage::Recording(recording)
@@ -224,13 +217,6 @@ impl RenderJob for Look {
 }
 
 impl Job {
-    fn ended(&self, found: Result<Found, String>) -> Looked {
-        Looked {
-            steps: self.look.steps,
-            found,
-        }
-    }
-
     /// What the looks found together, now that the one sent found `found`; or `None` with a
     /// closer look to make over where that reaches.
     fn found(&mut self, found: Found, device: &RenderDevice) -> Option<Found> {
@@ -257,73 +243,31 @@ impl Job {
 }
 
 impl Recording {
-    /// Records what `job`'s steps start from, and plans their work.
-    fn new(
-        job: &Job,
-        voxelizer: &GpuVoxelizer,
-        steps: &GpuSteps,
-        device: &RenderDevice,
-        encoder: &mut Encoder,
-    ) -> Self {
-        let Job { source, look, .. } = job;
-        let wgpu_device = device.wgpu_device();
-        // A submission of its own, apart from the steps'.
-        encoder.split();
-        let start = match source {
-            FieldSource::Mesh(bvh) => {
-                voxelizer
-                    .meshes
-                    .voxelize_corners(wgpu_device, encoder.get(), bvh, &look.grid)
-            }
-            FieldSource::Blank(work_box) => voxelizer.blanks.record(
-                wgpu_device,
-                encoder.get(),
-                &look.grid,
-                work_box.blank_distance(),
-            ),
+    fn new(job: &Job, device: &RenderDevice) -> Self {
+        let RoughLook {
+            steps, grid, nudge, ..
+        } = &job.look;
+        let plan = CornersPlan {
+            source: job.source.clone(),
+            programs: steps.programs.clone(),
+            grid: *grid,
+            bands: Bands::surface(steps.programs.len()),
+            nudge: *nudge,
         };
-        let other = SparseSdf::new(wgpu_device, &look.grid, 0).expect("one brick fits any GPU");
-        let fields = [start, other];
-        let work = look.programs.iter().enumerate().map(|(step, program)| {
-            let [input, output] = [step, step + 1].map(|field| &fields[field % 2]);
-            // An object with nothing in it is exact everywhere.
-            let blank = step == 0 && matches!(source, FieldSource::Blank(_));
-            let nudge = if blank { 0.0 } else { look.nudge };
-            steps.corners_work(device, program, input, output, nudge)
-        });
-        let work = StepsWork::new(work.collect());
         Self {
-            slabs: Slabs::of_steps(work.items()),
-            work,
-            fields,
-            tally: BrickTally::new(wgpu_device, look.programs.len() as u32),
+            run: CornersRun::new(plan, device),
             inputs: Vec::new(),
         }
     }
 
     /// Records as much more of `job`'s look as may be in flight, and returns whether all of
     /// it now is.
-    fn record(
-        &mut self,
-        job: &Job,
-        check: &ExtentCheck,
-        device: &RenderDevice,
-        queue: &RenderQueue,
-        encoder: &mut Encoder,
-    ) -> bool {
-        let Self {
-            slabs,
-            work,
-            fields,
-            tally,
-            inputs,
-        } = self;
-        record_steps(slabs, work, device, queue, encoder, |commands, step| {
-            let output = &fields[(step + 1) % 2];
-            tally.record(commands, output);
-            if job.look.programs[step].needs_whole_surface() {
+    fn record(&mut self, job: &Job, check: &ExtentCheck, gpu: &Gpu, encoder: &mut Encoder) -> bool {
+        let Self { run, inputs } = self;
+        run.record(gpu, encoder, |commands, step, output| {
+            if job.look.steps.programs[step].needs_whole_surface() {
                 // Its output's surface is its input's.
-                inputs.push(check.record(device.wgpu_device(), commands, output));
+                inputs.push(check.record(gpu.device.wgpu_device(), commands, output));
             }
         })
     }
@@ -331,20 +275,15 @@ impl Recording {
     /// Records the check of where the result reaches, once the rest is recorded, and has it
     /// and what else the look finds read back.
     fn send(self, check: &ExtentCheck, device: &RenderDevice, encoder: &mut Encoder) -> Stage {
-        let result = &self.fields[self.work.steps() % 2];
-        let result = check.record(device.wgpu_device(), encoder.get(), result);
+        let result = check.record(device.wgpu_device(), encoder.get(), self.run.result());
         let mut probes = VecDeque::from(self.inputs);
         probes.push_front(result);
-        let counts = self.tally.finish();
-        let (extents, reads) = (probes.clone(), counts.clone());
-        encoder.after_submit(move || {
-            extents.iter().for_each(ExtentProbe::start);
-            reads.start();
-        });
+        let extents = probes.clone();
+        encoder.after_submit(move || extents.iter().for_each(ExtentProbe::start));
         Stage::Sent(Sent {
             extents: Vec::with_capacity(probes.len()),
             probes,
-            counts,
+            counts: self.run.counts(encoder),
         })
     }
 }

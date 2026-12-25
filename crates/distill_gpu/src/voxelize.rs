@@ -31,7 +31,7 @@ const MAX_WORKGROUPS: u32 = 65535;
 pub struct Voxelizer {
     coarse: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
-    no_bricks: wgpu::ComputePipeline,
+    count_bricks: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
     copy: wgpu::ComputePipeline,
     mesh_layout: wgpu::BindGroupLayout,
@@ -219,7 +219,7 @@ impl Voxelizer {
         Ok(Self {
             coarse: pipeline("sample_coarse", &[mesh, corners, None, Some(&part_layout)]),
             choose: pipeline("choose", &[None, corners, cells, Some(&held_layout)]),
-            no_bricks: pipeline("no_bricks", &[None, corners, cells]),
+            count_bricks: pipeline("count_bricks", &[None, corners, cells]),
             bricks: pipeline(
                 "sample_bricks",
                 &[mesh, grid, brick_cells, Some(&bricks_layout)],
@@ -285,18 +285,20 @@ impl Voxelizer {
 
     /// Voxelizes `bvh`'s mesh on `grid` at its cells' corners alone, giving no cell a
     /// brick: a rough look at the mesh over a grid too large for bricks, such as to find
-    /// where a pipeline's result reaches before fitting the grid it runs on. Records into
-    /// `encoder`; the field is written once the encoder is submitted.
+    /// where a pipeline's result reaches before fitting the grid it runs on. The bricks it
+    /// would take to hold `band` are left in the field's counter. Records into `encoder`;
+    /// the field is written once the encoder is submitted.
     pub fn voxelize_corners(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         bvh: &Bvh,
         grid: &SdfGrid,
+        band: Band,
     ) -> SparseSdf {
-        let voxelization = self.prepare(device, bvh, grid, Band::SURFACE, None);
+        let voxelization = self.prepare(device, bvh, grid, band, None);
         self.record_coarse(device, encoder, &voxelization, 0..u32::MAX, None);
-        self.record_no_bricks(encoder, &voxelization);
+        self.record_count(encoder, &voxelization);
         voxelization.into_field()
     }
 
@@ -500,16 +502,16 @@ impl Voxelizer {
         BrickChoice(voxelization.count.clone())
     }
 
-    /// Records the pass leaving every cell without a brick, in place of
+    /// Records the pass counting the cells that need a brick, and giving none one, in place of
     /// [`Self::record_choose`] and the bricks, once every layer of the coarse grid is
     /// recorded: the field is its corners alone. See [`Self::voxelize_corners`].
-    fn record_no_bricks(&self, encoder: &mut wgpu::CommandEncoder, voxelization: &Voxelization) {
+    pub fn record_count(&self, encoder: &mut wgpu::CommandEncoder, voxelization: &Voxelization) {
         let n = sparse::cells(voxelization.field.grid());
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("distill voxelize no bricks"),
+            label: Some("distill voxelize count"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.no_bricks);
+        pass.set_pipeline(&self.count_bricks);
         pass.set_bind_group(1, &voxelization.corners, &[]);
         pass.set_bind_group(2, &voxelization.cells, &[]);
         dispatch_over(&mut pass, WORKGROUP_SIZE, n);

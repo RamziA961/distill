@@ -60,6 +60,10 @@ something specific here, and change it when its meaning does.
 - **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
   may take, the steps run there at corners, and where the result reaches read back from
   them, to fit the grid before voxelizing the mesh and measure how far each step reads.
+- **Forecast**: the steps run at the corners of the grid they would run on, to count the
+  bricks they would take before the mesh is voxelized, and so how fine it can be.
+- **Fitting**: finding the grid an entity's steps need, by a rough look and a forecast,
+  before the mesh is voxelized on it.
 - **Reads**: how far from its input's surface a step reads, inside and outside, where its
   result depends on what it reads: measured by the rough look, and raised by any run that
   finds its step reading further.
