@@ -14,6 +14,9 @@ use crate::editor::{
 /// Space between the end of a line and the note beside it, in logical pixels.
 const NOTE_GAP: f32 = 24.0;
 
+/// Space either side of the lines' numbers, in logical pixels.
+const NUMBERS_GAP: f32 = 8.0;
+
 /// The least room beside a line to write a note in, in logical pixels.
 const NOTE_LEAST: f32 = 80.0;
 
@@ -127,15 +130,22 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
         job.wrap.max_width = wrap_width;
         ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
+    let lines = text.split('\n').count();
     let changed = egui::ScrollArea::vertical()
         .show(ui, |ui| {
+            let numbers = numbers_width(ui, lines);
             let output = egui::TextEdit::multiline(text)
                 .id(id)
                 .code_editor()
+                .margin(egui::Margin {
+                    left: numbers as i8,
+                    ..egui::Margin::symmetric(4, 2)
+                })
                 .desired_width(f32::INFINITY)
                 .min_size(ui.available_size())
                 .layouter(&mut layouter)
                 .show(ui);
+            draw_numbers(ui, &output, text, notes);
             let mut noted_lines = Vec::new();
             for (index, note) in notes.iter().enumerate() {
                 if text.get(note.span.clone()).is_none() {
@@ -155,6 +165,52 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
         .inner;
     if changed {
         open.edited_at = Some(now);
+    }
+}
+
+/// The width to leave left of a script of `lines` lines for their numbers.
+fn numbers_width(ui: &egui::Ui, lines: usize) -> f32 {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let digit = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+    // Room for two from the start, so the text does not move at the tenth line.
+    let digits = lines.to_string().len().max(2);
+    (digits as f32 * digit + 2.0 * NUMBERS_GAP)
+        .ceil()
+        .min(f32::from(i8::MAX))
+}
+
+/// Writes the number of each line of `text`, drawn as `output`, left of it, in the colour of
+/// a note on the line if `notes` has one. A line wrapped over several rows has one number.
+fn draw_numbers(
+    ui: &egui::Ui,
+    output: &egui::text_edit::TextEditOutput,
+    text: &str,
+    notes: &[Note],
+) {
+    let painter = ui.painter().with_clip_rect(ui.clip_rect());
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let noted: Vec<_> = (notes.iter())
+        .filter(|note| text.get(note.span.clone()).is_some())
+        .map(|note| {
+            (
+                text[..note.span.start].matches('\n').count() + 1,
+                note.severity,
+            )
+        })
+        .collect();
+    let mut line = 1;
+    let mut starts = true;
+    for row in &output.galley.rows {
+        if starts {
+            let severity = noted.iter().find(|(noted, _)| *noted == line);
+            let color = severity.map_or(ui.visuals().weak_text_color(), |(_, severity)| {
+                severity.color(ui.visuals())
+            });
+            let place = output.galley_pos + row.pos.to_vec2() - egui::vec2(NUMBERS_GAP, 0.0);
+            painter.text(place, egui::Align2::RIGHT_TOP, line, font.clone(), color);
+            line += 1;
+        }
+        starts = row.ends_with_newline;
     }
 }
 
@@ -315,5 +371,33 @@ mod tests {
         on_screen(true);
         // It scrolls there over a few frames.
         assert!((0..5).any(|_| on_screen(false)));
+    }
+
+    /// Lines are numbered as they are in the text, one that wraps once.
+    #[test]
+    fn each_line_has_one_number() {
+        let ctx = egui::Context::default();
+        let mut open = OpenScript::new(Handle::default());
+        open.take_asset_text(&format!("a\n{}\n\nb\n", "long ".repeat(60)));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 400.0),
+            )),
+            ..default()
+        };
+        let mut output = ctx.run_ui(input, |ui| code(ui, &mut open, &[], false, 0.0));
+        output.textures_delta.clear();
+        let mut numbers: Vec<(u32, f32)> = (output.shapes.iter())
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(drawn) => Some((drawn.galley.text().parse().ok()?, drawn.pos.y)),
+                _ => None,
+            })
+            .collect();
+        numbers.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let (lines, heights): (Vec<_>, Vec<_>) = numbers.into_iter().unzip();
+        assert_eq!(lines, [1, 2, 3, 4, 5]);
+        let gap = |line: usize| heights[line] - heights[line - 1];
+        assert!(gap(2) > 2.0 * gap(1), "the second line wraps: {heights:?}");
     }
 }
