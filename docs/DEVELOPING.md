@@ -11,6 +11,8 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run profile` | Profile an optimized build with developer overlays in samply |
+| `mise run web` | Serve the app as a web page on this computer, built again on changes |
+| `mise run web-build` | Build the web page into `target/web`, small to download |
 | `mise run fmt` | Format all code and Markdown |
 | `mise run lint` | Check formatting and run clippy with `-D warnings`, with and without developer overlays, and for the browser |
 | `mise run test` | Run the tests that need no GPU |
@@ -53,10 +55,12 @@ to a running one fails.
 
 ## In a browser
 
-The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU. There is
-no page for it yet: `mise run lint-web` keeps it building. What differs is behind
-`cfg(target_family = "wasm")`. A page cannot wait for the GPU, start threads or read the
-clock with `std::time::Instant`, so take Bevy's.
+The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU.
+[Trunk](https://trunkrs.dev) builds the page for it from `web/index.html`, which shows
+loading and what went wrong, by `web/start.mjs`. `mise run web-build` makes a folder of
+files for any web server, small to download but slow to build; the server should compress
+them. What differs in the app is behind `cfg(target_family = "wasm")`. A page cannot wait
+for the GPU, start threads or read the clock with `std::time::Instant`, so take Bevy's.
 
 ## Cargo features
 

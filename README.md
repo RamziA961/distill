@@ -37,6 +37,9 @@ made from. Select a step on the left to edit its script below, which reruns a mo
 you stop typing, and press Ctrl + E to export the result as a mesh. Press ? for the list of
 controls.
 
+It also runs in a browser with WebGPU, such as Chrome: `mise run web`, then open
+<http://localhost:8080>.
+
 A step's script is a function that returns the new distance to the surface at a point, given
 the distance the steps before left there:
 

@@ -271,17 +271,15 @@ fn show_title(
     if !edited && !replaced {
         return;
     }
+    let unsaved = (object.as_ref()).is_some_and(|object| object.unsaved(&pipelines, &sources));
     let title = match object {
         Some(object) => {
-            let star = if object.unsaved(&pipelines, &sources) {
-                " *"
-            } else {
-                ""
-            };
+            let star = if unsaved { " *" } else { "" };
             format!("{}{star} — distill", object.name)
         }
         None => "distill".to_string(),
     };
+    files::show_in_tab(&title, unsaved);
     if window.title != title {
         window.title = title;
     }

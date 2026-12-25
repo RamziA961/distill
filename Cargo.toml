@@ -64,7 +64,7 @@ js-sys = "0.3"
 rfd = { version = "0.18.0", features = ["file-handle-inner"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "HtmlAnchorElement", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "Url", "Window"] }
 zip = { version = "9.10", default-features = false }
 
 [[test]]
@@ -91,6 +91,17 @@ opt-level = 3
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+# For the web page: small to download. Names, about half of it, are dropped by wasm-opt.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+# What reads, voxelizes and writes meshes on the CPU, for as long as the page is held up.
+[profile.web.package.distill_core]
+opt-level = 3
 
 [features]
 # Wireframes, of the grid's box and the source mesh, and asset hot reload.
