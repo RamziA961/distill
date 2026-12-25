@@ -28,22 +28,30 @@ pub fn pick_to_write(dialog: AsyncFileDialog, name: String) -> Picking<PathBuf> 
     Picking(IoTaskPool::get().spawn(async move { path(picked.await) }))
 }
 
-/// Has `dialog` ask for a folder.
-pub fn pick_folder(dialog: AsyncFileDialog) -> Picking<PathBuf> {
-    let picked = dialog.pick_folder();
-    Picking(IoTaskPool::get().spawn(async move { path(picked.await) }))
-}
-
 fn path(picked: Option<FileHandle>) -> Option<PathBuf> {
     Some(picked?.path().to_path_buf())
 }
 
-/// Writes `text` to `path`, beside and then moved over what is there, so a failed write
-/// leaves that whole.
-pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let partial = path.with_extension("ron.partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, path)
+/// Writes `contents` to `path`, as [`write_whole`] does.
+pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_whole(path, |file| file.write_all(contents))
+}
+
+/// Writes what `write` does to `path`, beside and then moved over what is there, so a failed
+/// write leaves that whole.
+fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let written = || {
+        let mut file = BufWriter::new(File::create(&partial)?);
+        write(&mut file)?;
+        file.flush()?;
+        std::fs::rename(&partial, path)
+    };
+    written().inspect_err(|_| _ = std::fs::remove_file(&partial))
 }
 
 /// Shows `title` in the browser's tab: here, there is none.
@@ -55,7 +63,7 @@ pub fn place(folder: &Path) -> String {
 }
 
 /// What `item`, such as writing a file, gives for each number under `count`, in order.
-pub async fn each<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
+pub async fn each_while_drawing<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
     parallel::each(count, item)
 }
 
@@ -79,13 +87,26 @@ impl Folder {
         name: &str,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut file = BufWriter::new(File::create(self.0.join(name))?);
-        write(&mut file)?;
-        file.flush()
+        write_whole(&self.0.join(name), write)
     }
+}
 
-    /// Hands the files over once all are written: here, they already are.
-    pub fn finish(self) -> io::Result<()> {
-        Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_leaves_the_file_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("distill-whole-{}", std::process::id()));
+        let folder = Folder::create(dir.clone()).unwrap();
+        folder.write("a", |out| out.write_all(b"before")).unwrap();
+        let failed = folder.write("a", |out| {
+            out.write_all(b"half")?;
+            Err(io::Error::other("no more room"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"before");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

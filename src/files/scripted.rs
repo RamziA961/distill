@@ -36,10 +36,6 @@ pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     picked(|path| path)
 }
 
-pub fn pick_folder(_: AsyncFileDialog) -> Picking<PathBuf> {
-    picked(|path| path)
-}
-
 /// A dialog already answered, so a test need not wait for it.
 fn picked<T: Send + 'static>(of: impl FnOnce(PathBuf) -> T) -> Picking<T> {
     let answer = ANSWERS.with_borrow_mut(VecDeque::pop_front);

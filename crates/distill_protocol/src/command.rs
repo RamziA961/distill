@@ -66,22 +66,22 @@ pub enum Command {
         /// The box's side, in model units.
         size: f32,
     },
-    /// Meshes the result and writes it as a file of one format, or of each. Answers with the
-    /// files.
+    /// Meshes the result and writes it as a file. Answers with the file.
     ExportMesh {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
-        /// What to call the files, without an extension: `name.obj` and `name.stl`. By
-        /// default the object's file name without its extension, such as `cow`.
+        /// What to call the file, without an extension. By default the object's file name
+        /// without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
-        /// The format to write. By default both, a file of each.
+        /// The format to write. By default STL.
         #[serde(default)]
         format: Option<MeshFormat>,
     },
-    /// Writes the result as a stack of PNG slices, one per layer of the grid. Answers with
-    /// the folder and how many slices it holds.
+    /// Writes the result as a stack of PNG slices, one per layer of the grid, together in a
+    /// zip, or as a PNG for a kind that is one image. Answers with the file, or when `unzipped`
+    /// with the folder and how many slices it holds. To look at slices, ask for them unzipped.
     ExportSlices {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
@@ -89,10 +89,13 @@ pub enum Command {
         /// What the slices show. By default, occupancy.
         #[serde(default)]
         kind: Option<SliceKind>,
-        /// What to start the slices' names with: `name_<kind>_<layer>.png`. By default the
-        /// object's file name without its extension, such as `cow`.
+        /// What to start the names with: `name_<kind>.zip`, and `name_<kind>_<layer>.png` for
+        /// each slice. By default the object's file name without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
+        /// Write each slice as a file of its own, to be looked at, rather than in a zip.
+        #[serde(default)]
+        unzipped: bool,
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
@@ -228,13 +231,21 @@ pub enum Outcome {
 }
 
 /// A file format a mesh is written in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
+)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
 pub enum MeshFormat {
+    /// Binary STL: triangles alone, as slicers for 3D printers read.
+    #[default]
+    Stl,
     /// Wavefront OBJ, as text: triangles that share their corners.
     Obj,
-    /// Binary STL: triangles alone, as slicers for 3D printers read.
-    Stl,
 }
 
 impl MeshFormat {
@@ -260,6 +271,11 @@ impl MeshFormat {
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
 )]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
 pub enum SliceKind {
     /// White outside the surface, black inside.
     #[default]
@@ -362,6 +378,7 @@ mod tests {
                 dir: None,
                 kind: Some(SliceKind::SignedDistance),
                 name: None,
+                unzipped: false,
             }
         );
         assert_eq!(

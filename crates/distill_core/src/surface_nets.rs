@@ -5,8 +5,6 @@
 //! edge the surface crosses becomes a quad joining the four cells around that edge. The
 //! result is closed wherever the surface stays inside the grid.
 
-use std::collections::HashMap;
-
 use glam::{UVec3, Vec3};
 
 use crate::{field::Field, mesh::TriangleMesh};
@@ -37,21 +35,23 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
         return mesh;
     }
 
-    // Each cell the surface passes through, by its lowest voxel, and its vertex.
-    let mut vertices: HashMap<UVec3, u32> = HashMap::new();
+    let mut vertices = Vertices::new(field.grid.resolution);
     let mut crossed = Vec::new();
     for cell in field.cells_that_may_cross() {
-        if let Some(position) = cell_vertex(field, cell) {
-            vertices.insert(cell, mesh.positions.len() as u32);
-            mesh.positions.push(position);
-            crossed.push(cell);
+        let values = field.cube(cell);
+        let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
+        if inside == 0 || inside == u8::MAX {
+            continue;
         }
+        vertices.insert(cell, mesh.positions.len() as u32);
+        mesh.positions.push(cell_vertex(field, cell, &values));
+        crossed.push((cell, inside));
     }
 
     // Each edge leads from a cell's lowest voxel, so it is one of a crossed cell's.
-    for voxel in crossed {
+    for (voxel, inside) in crossed {
         for axis in 0..3 {
-            if let Some([a, b, c, d]) = edge_quad(field, &vertices, voxel, axis) {
+            if let Some([a, b, c, d]) = edge_quad(&vertices, voxel, inside, axis) {
                 mesh.triangles.push([a, b, c]);
                 mesh.triangles.push([a, c, d]);
             }
@@ -60,48 +60,94 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
     mesh
 }
 
-/// The vertex of the cell whose lowest voxel is `cell`: the average of where the surface
-/// crosses its edges, or `None` if it crosses none.
-fn cell_vertex(field: &Field, cell: UVec3) -> Option<Vec3> {
-    let corners: [UVec3; 8] = std::array::from_fn(|i| {
-        cell + UVec3::new(i as u32 & 1, (i as u32 >> 1) & 1, (i as u32 >> 2) & 1)
-    });
-    let values = corners.map(|corner| field.at(corner));
+/// Cells along each side of a block of [`Vertices`].
+const BLOCK: u32 = 8;
 
+/// No block, or no vertex.
+const NONE: u32 = u32::MAX;
+
+/// The vertex of each cell the surface passes through, by the cell's lowest voxel: held in
+/// blocks of cells, only where there are any.
+struct Vertices {
+    /// Blocks along each axis.
+    size: UVec3,
+    /// Each block's place in `blocks`, or [`NONE`].
+    table: Vec<u32>,
+    blocks: Vec<[u32; BLOCK.pow(3) as usize]>,
+}
+
+impl Vertices {
+    fn new(resolution: UVec3) -> Self {
+        let size = (resolution + BLOCK - 1) / BLOCK;
+        Self {
+            size,
+            table: vec![NONE; size.element_product() as usize],
+            blocks: Vec::new(),
+        }
+    }
+
+    /// Where `cell`'s block is in the table, and `cell` in the block.
+    fn place(&self, cell: UVec3) -> (usize, usize) {
+        let linear = |index: UVec3, size: UVec3| {
+            (index.x + index.y * size.x + index.z * size.x * size.y) as usize
+        };
+        (
+            linear(cell / BLOCK, self.size),
+            linear(cell % BLOCK, UVec3::splat(BLOCK)),
+        )
+    }
+
+    fn insert(&mut self, cell: UVec3, vertex: u32) {
+        let (block, local) = self.place(cell);
+        if self.table[block] == NONE {
+            self.table[block] = self.blocks.len() as u32;
+            self.blocks.push([NONE; BLOCK.pow(3) as usize]);
+        }
+        self.blocks[self.table[block] as usize][local] = vertex;
+    }
+
+    fn get(&self, cell: UVec3) -> Option<u32> {
+        let (block, local) = self.place(cell);
+        let block = self.blocks.get(self.table[block] as usize)?;
+        Some(block[local]).filter(|&vertex| vertex != NONE)
+    }
+}
+
+/// The vertex of the cell whose lowest voxel is `cell`, with `values` at its corners, on both
+/// sides of the surface: the average of where the surface crosses its edges.
+fn cell_vertex(field: &Field, cell: UVec3, values: &[f32; 8]) -> Vec3 {
+    let corner = |i: usize| {
+        let i = i as u32;
+        let corner = cell + UVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        field.grid.voxel_center(corner)
+    };
     let mut sum = Vec3::ZERO;
     let mut crossings = 0;
     for (a, b) in CELL_EDGES {
         let (va, vb) = (values[a], values[b]);
         if (va < 0.0) != (vb < 0.0) {
-            let pa = field.grid.voxel_center(corners[a]);
-            let pb = field.grid.voxel_center(corners[b]);
+            let (pa, pb) = (corner(a), corner(b));
             sum += pa + (pb - pa) * (va / (va - vb));
             crossings += 1;
         }
     }
-    (crossings > 0).then(|| sum / crossings as f32)
+    sum / crossings as f32
 }
 
 /// The quad across the edge from `voxel` to the next along `axis`, joining the vertices of
-/// the four cells around it, counter-clockwise seen from outside. `None` if the surface
-/// does not cross the edge, or a cell around it has no vertex: it lies past the grid, or
-/// its brick is missing.
-fn edge_quad(
-    field: &Field,
-    vertices: &HashMap<UVec3, u32>,
-    voxel: UVec3,
-    axis: usize,
-) -> Option<[u32; 4]> {
+/// the four cells around it, counter-clockwise seen from outside. `inside` has a bit for each
+/// corner of the voxel's own cell in the solid. `None` if the surface does not cross the edge,
+/// or a cell around it has no vertex: it lies past the grid, or its brick is missing.
+fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Option<[u32; 4]> {
     // (axis, u, v) is a cyclic order, so u × v points along +axis.
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     // The cells around the edge are the voxel's own and those before it across the edge.
     if voxel[u] == 0 || voxel[v] == 0 {
         return None;
     }
-    let mut next = voxel;
-    next[axis] += 1;
-    let inside = field.at(voxel) < 0.0;
-    if inside == (field.at(next) < 0.0) {
+    let next_inside = inside >> (1 << axis) & 1 == 1;
+    let inside = inside & 1 == 1;
+    if inside == next_inside {
         return None;
     }
 
@@ -109,7 +155,7 @@ fn edge_quad(
         let mut cell = voxel;
         cell[u] -= du;
         cell[v] -= dv;
-        vertices.get(&cell).copied()
+        vertices.get(cell)
     };
     // Counter-clockwise around +axis, which points outside when `voxel` is inside.
     let [a, b, c, d] = [vertex(1, 1)?, vertex(0, 1)?, vertex(0, 0)?, vertex(1, 0)?];
@@ -118,6 +164,8 @@ fn edge_quad(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
 

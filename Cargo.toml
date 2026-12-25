@@ -42,7 +42,7 @@ clap = { version = "4", features = ["derive"] }
 distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
-distill_protocol = { path = "crates/distill_protocol" }
+distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
 # The editor's icons, for the egui bevy_egui uses.
 egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
@@ -54,18 +54,19 @@ strum = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
 wgsl-parse = { workspace = true }
+# Slices in one file.
+zip = { version = "9.10", default-features = false }
 
 # In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }
-# Downloads, several files in one as a zip.
+# Downloads.
 js-sys = "0.3"
 # With the file picked, as rfd never answers for one that cannot be read.
 rfd = { version = "0.18.0", features = ["file-handle-inner"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "Url", "Window"] }
-zip = { version = "9.10", default-features = false }
 
 # Finds what the editor draws by its name, in tests; the version made for egui's.
 [dev-dependencies]

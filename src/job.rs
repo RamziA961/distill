@@ -186,18 +186,18 @@ fn write(world: &mut World, args: &ExportArgs) -> Result<(), String> {
     let written = write_into(world, &staging, args)
         .and_then(|written| move_into(&staging, dir).map(|()| written));
     let _ = std::fs::remove_dir_all(&staging);
-    let (mesh, sliced) = written?;
-    for file in mesh {
+    let (files, in_folder) = written?;
+    for file in files {
         println!("{}", dir.join(file).display());
     }
-    if sliced {
+    if in_folder {
         println!("{}", dir.display());
     }
     Ok(())
 }
 
-/// Runs the export commands `args` ask for, into `dir`: answers with the mesh files' names and whether
-/// slices were written.
+/// Runs the export commands `args` ask for, into `dir`: answers with the files' names, and
+/// whether slices were written as files of their own, which are not named.
 fn write_into(
     world: &mut World,
     dir: &Path,
@@ -206,31 +206,32 @@ fn write_into(
     let mut commands = vec![Command::ExportMesh {
         dir: Some(dir.to_path_buf()),
         name: args.name.clone(),
-        format: args.format.map(Into::into),
+        format: Some(args.format),
     }];
     if let Some(kind) = args.slices {
         commands.push(Command::ExportSlices {
             dir: Some(dir.to_path_buf()),
-            kind: Some(kind.into()),
+            kind: Some(kind),
             name: args.name.clone(),
+            unzipped: args.unzipped,
         });
     }
-    let (mut mesh, mut sliced) = (Vec::new(), false);
+    let (mut written, mut in_folder) = (Vec::new(), false);
     for command in commands {
         match command::run(world, command).map_err(|error| error.to_string())? {
             Outcome::Written { files, .. } => {
-                mesh.extend(
+                written.extend(
                     files
                         .iter()
                         .filter_map(|file| file.file_name())
                         .map(Into::into),
                 );
             }
-            Outcome::Slices { .. } => sliced = true,
+            Outcome::Slices { .. } => in_folder = true,
             _ => {}
         }
     }
-    Ok((mesh, sliced))
+    Ok((written, in_folder))
 }
 
 /// Where a run writes before moving its files into `dir`: a hidden folder beside it, on

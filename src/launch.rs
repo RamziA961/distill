@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand};
 use distill_bevy::WorkBox;
 use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
@@ -46,8 +46,8 @@ pub enum LaunchCommand {
 pub enum Job {
     /// Writes the result as a mesh, and as PNG slices if asked for.
     ///
-    /// The mesh is written as OBJ and as STL, or as one of them. Prints each mesh file written and the slices'
-    /// folder, one a line; writes nothing if anything fails.
+    /// Prints each file written, one a
+    /// line, or the folder for unzipped slices; writes nothing if anything fails.
     Export(ExportArgs),
     /// Measures the result.
     ///
@@ -96,12 +96,15 @@ pub struct ExportArgs {
     /// name without its extension, such as `cow`.
     #[arg(long)]
     pub name: Option<String>,
-    /// Writes the mesh in this format alone. By default as OBJ and as STL, a file of each.
-    #[arg(long, value_name = "FORMAT")]
-    pub format: Option<Format>,
-    /// Writes a PNG for each layer of the grid too, showing this.
+    /// The format to write the mesh in.
+    #[arg(long, value_name = "FORMAT", default_value = "stl")]
+    pub format: MeshFormat,
+    /// Writes a PNG for each layer of the grid too, showing this, together in a zip.
     #[arg(long, value_name = "KIND")]
-    pub slices: Option<Slices>,
+    pub slices: Option<SliceKind>,
+    /// Writes each slice as a file of its own, rather than in a zip.
+    #[arg(long, requires = "slices")]
+    pub unzipped: bool,
 }
 
 /// Measuring the result. Each flag asks one thing, and each but `--shape`, `--volume` and `--step`
@@ -229,54 +232,9 @@ fn region(text: &str) -> Result<Region, String> {
     Ok(region)
 }
 
-/// A mesh's file format, named as the control server names it.
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-#[value(rename_all = "snake_case")]
-pub enum Format {
-    /// Binary STL, as slicers for 3D printers read.
-    Stl,
-    /// Wavefront OBJ, as text.
-    Obj,
-}
-
-impl From<Format> for MeshFormat {
-    fn from(format: Format) -> Self {
-        match format {
-            Format::Stl => MeshFormat::Stl,
-            Format::Obj => MeshFormat::Obj,
-        }
-    }
-}
-
-/// What slices show, named as the control server names them.
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-#[value(rename_all = "snake_case")]
-pub enum Slices {
-    /// White outside the surface, black inside.
-    Occupancy,
-    /// Blue inside, red outside, green near the surface.
-    SignedDistance,
-    /// The distance to the surface, from black near it to white far away.
-    AbsoluteDistance,
-    /// One image looking down the grid, brightest where the surface is.
-    MaximumSurfaceProjection,
-}
-
-impl From<Slices> for SliceKind {
-    fn from(slices: Slices) -> Self {
-        match slices {
-            Slices::Occupancy => SliceKind::Occupancy,
-            Slices::SignedDistance => SliceKind::SignedDistance,
-            Slices::AbsoluteDistance => SliceKind::AbsoluteDistance,
-            Slices::MaximumSurfaceProjection => SliceKind::MaximumSurfaceProjection,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-    use strum::IntoEnumIterator;
+    use clap::{CommandFactory, ValueEnum};
 
     use super::*;
 
@@ -361,17 +319,18 @@ mod tests {
                 },
                 dir: "out".into(),
                 name: None,
-                format: None,
-                slices: Some(Slices::SignedDistance),
+                format: MeshFormat::Stl,
+                slices: Some(SliceKind::SignedDistance),
+                unzipped: false,
             })))
         );
-        let line = "export cow.obj out --name bust --format stl";
+        let line = "export cow.obj out --name bust --format obj";
         let Some(LaunchCommand::Job(Job::Export(args))) = read(line).unwrap().command else {
             panic!("not an export");
         };
         assert_eq!(args.object.timeout, 300);
         assert_eq!(args.name.as_deref(), Some("bust"));
-        assert_eq!(args.format, Some(Format::Stl));
+        assert_eq!(args.format, MeshFormat::Obj);
     }
 
     #[test]
@@ -437,6 +396,7 @@ mod tests {
             "export",
             "export cow.obj",
             "export cow.obj out --slices sideways",
+            "export cow.obj out --unzipped",
             "export cow.obj out --format ply",
             "export cow.obj out --wait",
             "export cow.obj out --timeout soon",
@@ -452,13 +412,14 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_of_slice_has_its_control_server_name() {
-        for slices in Slices::value_variants() {
-            let name = slices.to_possible_value().unwrap().get_name().to_string();
-            let kind = SliceKind::from(*slices);
-            let json = serde_json::to_value(kind).unwrap();
-            assert_eq!(name, json);
+    fn formats_and_slices_have_their_control_server_names() {
+        fn alike<T: ValueEnum + serde::Serialize>() {
+            for value in T::value_variants() {
+                let name = value.to_possible_value().unwrap().get_name().to_string();
+                assert_eq!(name, serde_json::to_value(value).unwrap());
+            }
         }
-        assert_eq!(Slices::value_variants().len(), SliceKind::iter().count());
+        alike::<MeshFormat>();
+        alike::<SliceKind>();
     }
 }

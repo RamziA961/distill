@@ -70,7 +70,7 @@ impl OpenObject {
         self.path.as_deref()
     }
 
-    /// What exports are named by default: the object's file name without its extension,
+    /// What files made from it are named by default: the object's file name without its extension,
     /// `cow` for `cow.distill.ron` or `cow.obj`.
     pub fn export_name(&self) -> &str {
         stem(&self.name)
@@ -101,7 +101,7 @@ impl OpenObject {
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
         let text = ObjectFile::new(self.source.clone(), steps.clone()).write();
-        crate::files::replace(&path, &text)?;
+        crate::files::replace(&path, text.as_bytes())?;
         self.name = file_name(&path);
         self.path = Some(path);
         self.saved = steps;

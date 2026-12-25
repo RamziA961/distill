@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2024"
 description = "What can be asked of the running distill app and what it answers, shared by the app and its clients"
 
+[features]
+# Has the command line read what the app is asked in the same words.
+clap = ["dep:clap"]
+
 [dependencies]
+clap = { version = "4", features = ["derive"], optional = true }
 schemars = "1.2"
 serde_json = "1"
 serde = { workspace = true }

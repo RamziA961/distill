@@ -16,13 +16,15 @@ use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
     command::{CommandError, Outcome},
-    files::Folder,
+    files::{Folder, Pack},
     object::OpenObject,
 };
 
 mod export;
 mod panel;
 mod snapshot;
+
+use snapshot::SlicesIn;
 
 pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
 
@@ -63,12 +65,22 @@ pub struct ExportRequest {
     pub kind: ExportKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportKind {
-    /// The surface as a mesh, in this format or each there is.
-    Mesh(Option<MeshFormat>),
+    /// The surface as a mesh, in this format.
+    Mesh(MeshFormat),
     /// An image for each of the grid's layers.
-    Slices(SliceKind),
+    Slices(SliceKind, SlicesAs),
+}
+
+/// How slices are written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlicesAs {
+    /// Together in one file, called this or after the model: a zip, or the image if there is
+    /// only one.
+    OneFile(Option<String>),
+    /// Each as a file of its own.
+    Files,
 }
 
 /// An export under way: its fields' copies on their way back from the GPU. Once they are
@@ -153,13 +165,22 @@ impl Exporting {
         } = self;
         let fields = fields(copies, problems, read)?;
         let names = export_names(name, object.as_deref(), fields.len())?;
+        let name = names[0].clone();
         let fields = fields.into_iter().zip(names);
         match kind {
             ExportKind::Mesh(format) => {
                 export::write_meshes(output_dir(dir, "export")?, format, fields)
             }
-            ExportKind::Slices(kind) => {
-                snapshot::write_slices(output_dir(dir, "snapshot")?, kind, fields).await
+            ExportKind::Slices(kind, written_as) => {
+                let folder = output_dir(dir, "snapshot")?;
+                let into = match written_as {
+                    SlicesAs::Files => SlicesIn::Folder(folder),
+                    SlicesAs::OneFile(file) => {
+                        let file = file.unwrap_or_else(|| snapshot::file_name(&name, kind));
+                        SlicesIn::File(folder.path().join(file), Pack::default())
+                    }
+                };
+                snapshot::write_slices(into, kind, fields).await
             }
         }
     }

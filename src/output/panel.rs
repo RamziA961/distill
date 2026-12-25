@@ -17,7 +17,7 @@ use distill_bevy::PipelineStatus;
 use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
-use super::{ExportKind, ExportRequest, Exporting, snapshot::file_tag, start_export};
+use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export};
 use crate::{
     command::{CommandError, Outcome, run_sent},
     dialog::{FAILED, MARGIN, QUIET, ROUNDING},
@@ -68,7 +68,7 @@ impl Default for ExportPanel {
     fn default() -> Self {
         Self {
             stage: None,
-            format: Format::Mesh(MeshFormat::Stl),
+            format: Format::Mesh(MeshFormat::default()),
             slices: SliceKind::default(),
             folder: None,
             error: None,
@@ -112,31 +112,53 @@ impl ExportPanel {
     fn request(&self, path: &Path) -> Result<ExportRequest, CommandError> {
         match self.format {
             Format::Mesh(format) => mesh_request(path, format),
-            Format::Slices => Ok(ExportRequest {
-                dir: Some(path.to_path_buf()),
-                name: None,
-                kind: ExportKind::Slices(self.slices),
-            }),
+            Format::Slices => slices_request(path, self.slices),
         }
     }
 }
 
-/// What writes a mesh as `format` to `path`, as picked: its extension may have
-/// been left out, or be another format's.
+/// What writes a mesh as `format` to `path`, as picked.
 fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, CommandError> {
+    let known: Vec<_> = MeshFormat::iter()
+        .map(|format| format.extension())
+        .collect();
+    let (dir, name) = place_to_write(path, format.extension(), &known)?;
+    Ok(ExportRequest {
+        dir: Some(dir),
+        name: Some(name),
+        kind: ExportKind::Mesh(format),
+    })
+}
+
+/// What writes slices of `kind` to the one file `path`, as picked.
+fn slices_request(path: &Path, kind: SliceKind) -> Result<ExportRequest, CommandError> {
+    let extension = snapshot::extension(kind);
+    let (dir, name) = place_to_write(path, extension, &["zip", "png"])?;
+    Ok(ExportRequest {
+        dir: Some(dir),
+        name: None,
+        kind: ExportKind::Slices(kind, SlicesAs::OneFile(Some(format!("{name}.{extension}")))),
+    })
+}
+
+/// The folder, and the name without its extension, of the file to write for `path`, as
+/// picked: its extension may have been left out, or be another of those `known`. Refused if
+/// that is a file the dialog did not ask about.
+fn place_to_write(
+    path: &Path,
+    extension: &str,
+    known: &[&str],
+) -> Result<(PathBuf, String), CommandError> {
     let unusable = || CommandError::new(format!("Cannot write to {}.", path.display()));
     let file = path.file_name().and_then(|name| name.to_str());
     let file = file.ok_or_else(unusable)?;
     let name = match file.rsplit_once('.') {
-        Some((name, extension))
-            if MeshFormat::iter()
-                .any(|format| extension.eq_ignore_ascii_case(format.extension())) =>
-        {
+        Some((name, ending)) if known.iter().any(|known| ending.eq_ignore_ascii_case(known)) => {
             name
         }
         _ => file,
     };
-    let written = path.with_file_name(format!("{name}.{}", format.extension()));
+    let written = path.with_file_name(format!("{name}.{extension}"));
     // The dialog asked before replacing the file picked, not this one.
     if written != path && written.exists() {
         return Err(CommandError::new(format!(
@@ -144,20 +166,8 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, Comman
             written.file_name().unwrap_or_default().display()
         )));
     }
-    Ok(ExportRequest {
-        dir: Some(path.parent().ok_or_else(unusable)?.to_path_buf()),
-        name: Some(name.to_string()),
-        kind: ExportKind::Mesh(Some(format)),
-    })
-}
-
-/// A folder in `parent` that is not there yet: `name`, numbered if it is taken.
-fn new_folder(parent: &Path, name: &str) -> PathBuf {
-    let numbered = (2..).map(|number| parent.join(format!("{name}-{number}")));
-    std::iter::once(parent.join(name))
-        .chain(numbered)
-        .find(|folder| !folder.exists())
-        .expect("some number is free")
+    let dir = path.parent().ok_or_else(unusable)?.to_path_buf();
+    Ok((dir, name.to_string()))
 }
 
 fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>) {
@@ -185,8 +195,7 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
     }
 }
 
-/// Asks where to write `object`: a file for a mesh, and for slices the folder to put theirs
-/// in.
+/// Asks which file to write `object` to.
 fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking<PathBuf> {
     let beside = object.path().and_then(Path::parent);
     let dialog = starting_in(panel.folder.as_deref().or(beside));
@@ -196,12 +205,16 @@ fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking<PathBuf> {
             let name = format!("{}.{extension}", object.export_name());
             files::pick_to_write(dialog.add_filter(format.name(), &[extension]), name)
         }
-        Format::Slices => files::pick_folder(dialog),
+        Format::Slices => {
+            let extension = snapshot::extension(panel.slices);
+            let name = snapshot::file_name(object.export_name(), panel.slices);
+            files::pick_to_write(dialog.add_filter("PNG slices", &[extension]), name)
+        }
     }
 }
 
 /// Goes on to write once the dialog is answered, or back to the panel if it was cancelled.
-fn finish_dialog(mut panel: ResMut<ExportPanel>, object: Option<Res<OpenObject>>) {
+fn finish_dialog(mut panel: ResMut<ExportPanel>) {
     // Not marked as changed each frame.
     if !panel.is_picking() {
         return;
@@ -213,22 +226,11 @@ fn finish_dialog(mut panel: ResMut<ExportPanel>, object: Option<Res<OpenObject>>
         return;
     };
     let model = *model;
-    let (Some(picked), Some(object)) = (answer, object) else {
+    let Some(path) = answer else {
         panel.stage = Some(Stage::Choosing);
         return;
     };
-    let path = match panel.format {
-        Format::Mesh(_) => {
-            panel.folder = picked.parent().map(Path::to_path_buf);
-            picked
-        }
-        Format::Slices => {
-            let name = format!("{}_{}", object.export_name(), file_tag(panel.slices));
-            let path = new_folder(&picked, &name);
-            panel.folder = Some(picked);
-            path
-        }
-    };
+    panel.folder = path.parent().map(Path::to_path_buf);
     panel.stage = Some(Stage::Settling { path, model });
 }
 
@@ -298,18 +300,13 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
 
 /// What `outcome` says was written.
 fn saved(outcome: Outcome) -> Option<Saved> {
-    let (what, folder) = match outcome {
-        Outcome::Written { dir, files } => {
-            let names = files.iter().filter_map(|file| file.file_name()?.to_str());
-            (names.collect::<Vec<_>>().join(", "), dir)
-        }
-        Outcome::Slices { dir, count: 1 } => ("1 image".to_string(), dir),
-        Outcome::Slices { dir, count } => (format!("{count} images"), dir),
-        _ => return None,
+    let Outcome::Written { dir, files } = outcome else {
+        return None;
     };
+    let names = files.iter().filter_map(|file| file.file_name()?.to_str());
     Some(Saved {
-        what,
-        folder,
+        what: names.collect::<Vec<_>>().join(", "),
+        folder: dir,
         left: SAVED_SECONDS,
     })
 }
@@ -566,9 +563,9 @@ mod tests {
         let mut app = App::new();
         app.add_message::<Action>()
             .insert_resource(ExportPanel {
-                saved: saved(Outcome::Slices {
+                saved: saved(Outcome::Written {
                     dir: PathBuf::new(),
-                    count: 1,
+                    files: Vec::new(),
                 }),
                 ..default()
             })
@@ -600,7 +597,7 @@ mod tests {
             let expected = ExportRequest {
                 dir: Some(dir.clone()),
                 name: Some(name.into()),
-                kind: ExportKind::Mesh(Some(MeshFormat::Stl)),
+                kind: ExportKind::Mesh(MeshFormat::Stl),
             };
             assert_eq!(request, Ok(expected), "{picked}");
         }
@@ -619,11 +616,15 @@ mod tests {
     }
 
     #[test]
-    fn slices_go_in_a_folder_of_their_own() {
+    fn slices_are_written_as_one_file() {
         let dir = folder("export-slices");
-        assert_eq!(new_folder(&dir, "cow_occ"), dir.join("cow_occ"));
-        std::fs::create_dir(dir.join("cow_occ")).unwrap();
-        assert_eq!(new_folder(&dir, "cow_occ"), dir.join("cow_occ-2"));
+        let written = |picked: &str, kind| slices_request(&dir.join(picked), kind).unwrap().kind;
+        let file =
+            |kind, name: &str| ExportKind::Slices(kind, SlicesAs::OneFile(Some(name.into())));
+        let (many, one) = (SliceKind::Occupancy, SliceKind::MaximumSurfaceProjection);
+        assert_eq!(written("cow.zip", many), file(many, "cow.zip"));
+        assert_eq!(written("cow", many), file(many, "cow.zip"));
+        assert_eq!(written("cow.zip", one), file(one, "cow.png"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
