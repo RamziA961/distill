@@ -13,13 +13,19 @@ use rfd::AsyncFileDialog;
 #[cfg(target_family = "wasm")]
 mod browser;
 #[cfg(not(target_family = "wasm"))]
+#[cfg_attr(test, allow(dead_code))]
 mod disk;
+#[cfg(test)]
+pub mod scripted;
 
 // Each has the same functions.
 #[cfg(target_family = "wasm")]
 pub use browser::*;
 #[cfg(not(target_family = "wasm"))]
 pub use disk::*;
+// In place of those that open the system's.
+#[cfg(test)]
+pub use scripted::{pick_folder, pick_to_read, pick_to_write};
 
 /// Whether files are on disk, and not uploaded and downloaded.
 pub const ON_DISK: bool = !cfg!(target_family = "wasm");

@@ -11,7 +11,7 @@ mod ruler;
 mod section;
 mod view;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, render::renderer::RenderDevice};
 use bevy_egui::EguiPrimaryContextPass;
 
 use crate::source_view::result_is_shown;
@@ -58,7 +58,8 @@ impl Plugin for MeasurePlugin {
                 Update,
                 (
                     view::clear_labels,
-                    field::read_field,
+                    // There is none in tests of the editor alone.
+                    field::read_field.run_if(resource_exists::<RenderDevice>),
                     (section::section_extent, ruler::measure, gauge::measure)
                         .chain()
                         .run_if(result_is_shown),
