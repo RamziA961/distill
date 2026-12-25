@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::StepFile;
+use super::{KindFile, ScriptFile, StepFile};
 
 /// What a run of changes taken as one is to: a step's name, a value or its script. The
 /// name field renames the step as each letter is typed.
@@ -67,26 +67,42 @@ fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
         }) {
             let state = if new.enabled { "on" } else { "off" };
             (format!("Switched {step} {state}"), None)
-        } else if only(StepFile {
-            script: new.script.clone(),
-            ..old_but()
-        }) {
-            let edited = format!("Edited {step}'s script");
-            (edited, Some(Merge::Script(index)))
-        } else if only(StepFile {
-            values: new.values.clone(),
-            ..old_but()
-        }) && let [key] = changed_keys(&old.values, &new.values)[..]
+        } else if let (Some(old_script), Some(new_script)) = (old.script(), new.script())
+            && only(StepFile {
+                kind: new.kind.clone(),
+                ..old_but()
+            })
+            && let Some(described) = script_changed(index, &step, old_script, new_script)
         {
-            let set = match new.values.get(key) {
-                Some(value) => format!("Set {key} on {step} to {value}"),
-                None => format!("Reset {key} on {step}"),
-            };
-            (set, Some(Merge::Value(index, key.clone())))
+            described
         } else {
             (format!("Changed {step}"), None)
         },
     )
+}
+
+/// A change from `old` to `new` of the script of `step`, at `index`: its text, or one value.
+fn script_changed(
+    index: usize,
+    step: &str,
+    old: &ScriptFile,
+    new: &ScriptFile,
+) -> Option<Described> {
+    if old.values == new.values {
+        let edited = format!("Edited {step}'s script");
+        return Some((edited, Some(Merge::Script(index))));
+    }
+    let [key] = changed_keys(&old.values, &new.values)[..] else {
+        return None;
+    };
+    if old.text != new.text {
+        return None;
+    }
+    let set = match new.values.get(key) {
+        Some(value) => format!("Set {key} on {step} to {value}"),
+        None => format!("Reset {key} on {step}"),
+    };
+    Some((set, Some(Merge::Value(index, key.clone()))))
 }
 
 /// A step moved, the ones between shifting along.
@@ -108,11 +124,13 @@ fn moved(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     None
 }
 
-/// What to call the step at `index`: its name, or its place without one.
+/// What to call the step at `index`: its name, or without one its operation or its place.
 fn name(steps: &[StepFile], index: usize) -> String {
-    match steps[index].name.as_deref().map(str::trim) {
-        Some(name) if !name.is_empty() => name.to_string(),
-        _ => format!("step {}", index + 1),
+    let step = &steps[index];
+    match (step.name.as_deref().map(str::trim), &step.kind) {
+        (Some(name), _) if !name.is_empty() => name.to_string(),
+        (_, KindFile::BuiltIn(operation)) => operation.name().to_string(),
+        (_, KindFile::Script(_)) => format!("step {}", index + 1),
     }
 }
 
@@ -138,15 +156,12 @@ fn changed_keys<'a>(
 
 #[cfg(test)]
 mod tests {
+    use distill_bevy::Operation;
+
     use super::*;
 
     fn step(name: &str, script: &str) -> StepFile {
-        StepFile {
-            name: Some(name.to_string()),
-            enabled: true,
-            values: BTreeMap::new(),
-            script: script.to_string(),
-        }
+        StepFile::of_script(Some(name), script)
     }
 
     fn steps() -> Vec<StepFile> {
@@ -165,6 +180,14 @@ mod tests {
         assert_eq!(change(&before, &added), "Added step 4");
         assert_eq!(change(&before, &before[1..]), "Removed grow");
 
+        let mut built_in = before.clone();
+        built_in.push(StepFile {
+            name: None,
+            enabled: true,
+            kind: KindFile::BuiltIn(Operation::TrueDistances),
+        });
+        assert_eq!(change(&before, &built_in), "Added true distances");
+
         let mut moved = before.clone();
         let grow = moved.remove(0);
         moved.insert(2, grow);
@@ -177,11 +200,11 @@ mod tests {
         off[2].enabled = false;
         assert_eq!(change(&before, &off), "Switched hollow off");
         let mut edited = before.clone();
-        edited[0].script = "a2".into();
+        edited[0].script_mut().text = "a2".into();
         assert_eq!(change(&before, &edited), "Edited grow's script");
 
         let mut set = before.clone();
-        set[0].values.insert("amount".into(), 0.25);
+        set[0].script_mut().values.insert("amount".into(), 0.25);
         assert_eq!(change(&before, &set), "Set amount on grow to 0.25");
         assert_eq!(change(&set, &before), "Reset amount on grow");
     }

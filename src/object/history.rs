@@ -13,7 +13,10 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 
-use super::{OpenObject, file::StepFile};
+use super::{
+    OpenObject,
+    file::{KindFile, ScriptFile, StepFile},
+};
 use crate::{
     command::{CommandError, Outcome},
     editor::Editor,
@@ -179,14 +182,15 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
     let text_of = |handle: &Handle<ScriptSource>, sources: &Assets<ScriptSource>| {
         sources.get(handle).map(|source| source.text.clone())
     };
-    // Scripts already holding each step's text.
+    // Scripts already holding each step's text; a built-in step needs none.
     let mut scripts: Vec<Option<Handle<ScriptSource>>> = steps
         .iter()
         .map(|step| {
+            let text = &step.script()?.text;
             let found = unused.iter().position(|handle| {
                 handle
                     .as_ref()
-                    .is_some_and(|handle| text_of(handle, sources).as_ref() == Some(&step.script))
+                    .is_some_and(|handle| text_of(handle, sources).as_ref() == Some(text))
             })?;
             unused[found].take()
         })
@@ -194,23 +198,25 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
     // The rest take what is left over, given the step's text, or new scripts.
     let mut left = unused.into_iter().flatten();
     for (script, step) in scripts.iter_mut().zip(steps) {
-        if script.is_some() {
+        let (None, Some(ScriptFile { text, .. })) = (&script, step.script()) else {
             continue;
-        }
+        };
         *script = Some(match left.next() {
             Some(handle) => {
                 if let Some(mut source) = sources.get_mut(&handle) {
-                    source.text = step.script.clone();
+                    source.text = text.clone();
                 }
                 handle
             }
-            None => sources.add(ScriptSource::new(step.script.clone())),
+            None => sources.add(ScriptSource::new(text.clone())),
         });
     }
     pipeline.steps = steps
         .iter()
         .zip(scripts)
-        .map(|(step, script)| step.with_script(script.expect("every step was given a script")))
+        .map(|(step, script)| {
+            step.step(|_| script.expect("every step with a script was given one"))
+        })
         .collect();
 }
 
@@ -309,17 +315,12 @@ pub fn move_history(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use distill_bevy::Operation;
 
     use super::*;
 
     fn step(name: &str, script: &str) -> StepFile {
-        StepFile {
-            name: Some(name.to_string()),
-            enabled: true,
-            values: BTreeMap::new(),
-            script: script.to_string(),
-        }
+        StepFile::of_script(Some(name), script)
     }
 
     fn steps() -> Vec<StepFile> {
@@ -372,7 +373,7 @@ mod tests {
         history.note(id, first.clone(), Actor::You, 0.0);
         let with = |value: f64| {
             let mut steps = first.clone();
-            steps[0].values.insert("amount".into(), value);
+            steps[0].script_mut().values.insert("amount".into(), value);
             steps
         };
         history.note(id, with(0.1), Actor::You, 1.0);
@@ -552,13 +553,21 @@ mod tests {
         let mut sources = Assets::<ScriptSource>::default();
         let mut pipeline = super::super::file::pipeline_of(&steps(), &mut sources);
         let sources_of = |pipeline: &Pipeline| -> Vec<_> {
-            let script = |step: &PipelineStep| step.script().unwrap().source.clone();
-            pipeline.steps.iter().map(script).collect()
+            let scripts = pipeline.steps.iter().filter_map(PipelineStep::script);
+            scripts.map(|script| script.source.clone()).collect()
         };
         let handles = sources_of(&pipeline);
         let mut target = steps();
         target.swap(0, 2);
-        target[1].script = "b2".into();
+        target[1].script_mut().text = "b2".into();
+        let built_in = KindFile::BuiltIn(Operation::TrueDistances);
+        target.insert(
+            1,
+            StepFile {
+                kind: built_in,
+                ..target[1].clone()
+            },
+        );
         target.push(step("base", "e"));
         restore(&target, &mut pipeline, &mut sources);
 

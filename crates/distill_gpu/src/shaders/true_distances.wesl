@@ -195,8 +195,10 @@ fn spread(@builtin(global_invocation_id) corner: vec3<u32>) {
 
 // The least distance found from `voxel` to the surface, in voxels, or `least` if that is
 // less: moving from `start` onto the surface and along it towards the point nearest
-// `voxel`, both at once.
-fn slide(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
+// `voxel`, both at once. Only places the surface is seen to pass count, as a field can come
+// near zero with none there, unless the start is `trusted` to be near it: then those within a
+// voxel of it as the field tells do too.
+fn slide(voxel: vec3<f32>, start: vec3<f32>, trusted: bool, least: f32) -> f32 {
     var best = least;
     var at = start;
     for (var moved = 0u; moved <= MOVES; moved++) {
@@ -211,7 +213,8 @@ fn slide(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
         let steepness = max(length(slope), 1e-3);
         let normal = slope / steepness;
         let off = field_sample(at) / steepness;
-        if (min(min(a, b), min(c, d)) < 0.0 && max(max(a, b), max(c, d)) > 0.0) {
+        let passes = min(min(a, b), min(c, d)) < 0.0 && max(max(a, b), max(c, d)) > 0.0;
+        if (passes || (trusted && abs(off) < 1.0)) {
             // It may lie as much further from the surface as this point is off it.
             best = min(best, distance(voxel, at) + abs(off));
         }
@@ -225,6 +228,46 @@ fn slide(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
         at += along - normal * clamp(off, -1.0, 1.0);
     }
     return best;
+}
+
+// The voxel beside `id` in direction `index`, of six, or `id` itself past the grid's faces.
+fn neighbour(id: vec3<u32>, index: u32) -> vec3<u32> {
+    let axis = index / 2u;
+    var next = id;
+    if (index % 2u == 0u) {
+        next[axis] = max(id[axis], 1u) - 1u;
+    } else {
+        next[axis] = min(id[axis] + 1u, grid.resolution[axis] - 1u);
+    }
+    return next;
+}
+
+// The least distance, in voxels, from voxel `id`, whose value is `value`, to where the field
+// changes sign between it and a neighbour, or NOWHERE. That is on the surface for certain,
+// where on a part a voxel or two thick, or at a sharp edge, a slide can lose its way.
+fn crossing(id: vec3<u32>, value: f32) -> f32 {
+    var nearest = NOWHERE;
+    for (var index = 0u; index < 6u; index++) {
+        let beyond = field_at(neighbour(id, index));
+        if ((beyond < 0.0) != (value < 0.0)) {
+            nearest = min(nearest, value / (value - beyond));
+        }
+    }
+    return nearest;
+}
+
+// No less than how far voxel `id`, whose value is `value`, is from the surface, in voxels,
+// known from where the field changes sign beside it or beside its neighbours, or NOWHERE.
+fn at_most(id: vec3<u32>, value: f32) -> f32 {
+    var most = crossing(id, value);
+    if (most < NOWHERE) {
+        return most;
+    }
+    for (var index = 0u; index < 6u; index++) {
+        let next = neighbour(id, index);
+        most = min(most, 1.0 + crossing(next, field_at(next)));
+    }
+    return most;
 }
 
 // The distance from voxel `id`, in `cell`, to the surface, in model units, negative inside,
@@ -268,11 +311,14 @@ fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
     }
     var least = NOWHERE;
     if (abs(d) < NEAR * grid.voxel_size) {
-        least = slide(voxel, voxel, least);
+        least = at_most(id, d / grid.voxel_size);
+        // The field itself says the surface is near. About a sharp edge or tip it can pass
+        // between the samples a slide looks for it with.
+        least = slide(voxel, voxel, true, least);
     }
     for (var i = 0u; i < STARTS; i++) {
         if (away[i] < NOWHERE) {
-            least = slide(voxel, starts[i], least);
+            least = slide(voxel, starts[i], false, least);
         }
     }
     // The points themselves are on the surface, to within how they are packed.

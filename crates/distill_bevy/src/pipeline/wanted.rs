@@ -8,7 +8,9 @@ use std::{
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError};
+use super::{
+    Operation, Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError,
+};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
@@ -25,6 +27,7 @@ pub(super) enum StepKey {
         /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
         values: Vec<(String, u64)>,
     },
+    BuiltIn(Operation),
 }
 
 /// A number that changes whenever `keys`, what the steps compute, do.
@@ -141,6 +144,10 @@ impl PipelineAssets<'_> {
         }
         match &step.kind {
             StepKind::Script(script) => self.wanted_script(script, programs),
+            StepKind::BuiltIn(operation) => Some((
+                StepKey::BuiltIn(*operation),
+                StepPlan::Run(Arc::new(StepProgram::BuiltIn(*operation))),
+            )),
         }
     }
 
@@ -182,7 +189,8 @@ impl PipelineAssets<'_> {
                 .map(|(name, value)| (name.clone(), value.to_bits()))
                 .collect(),
         };
-        Some((key, StepPlan::Run(programs.get(script, values))))
+        let program = StepProgram::Script(programs.get(script, values));
+        Some((key, StepPlan::Run(Arc::new(program))))
     }
 
     /// Whether every enabled step's script has compiled its current text, or failed to: a

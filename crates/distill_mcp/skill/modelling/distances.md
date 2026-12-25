@@ -16,6 +16,13 @@ keep it true, others bend it:
   result's `steepness`: 1 for a true distance, more for a steeper field. A scale written as
   `sdf(p / s)` without multiplying back by `s` is the usual mistake.
 
+To make them true again, add a built-in step after the one that bent them and before the
+shell or offset: `add_step` with `built_in: "true_distances"` and no script. It measures the
+distances again from the surface as it stands, which stays where it is, but for a voxel at
+most at sharp edges. Add it only where a later step needs it: on a shape whose distances are
+true already it does nothing but soften edges a little. Without it, a wall after a twist, a
+bend or ripples can come out about half as thick as asked for in places.
+
 ## How the grid follows the steps
 
 - A step declares nothing about how far it moves the surface or reads `d`: both are

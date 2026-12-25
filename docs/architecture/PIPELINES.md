@@ -16,6 +16,7 @@ flowchart LR
 - [Scripts](#scripts)
 - [Pipelines](#pipelines)
 - [Runs](#runs)
+- [Distances made true again](#distances-made-true-again)
 - [A step's bricks](#a-steps-bricks)
 - [Exact values where steps read](#exact-values-where-steps-read)
 - [What a run reports](#what-a-run-reports)
@@ -38,9 +39,10 @@ documented with `///`, so `///` marks what a script may use.
 ## Pipelines
 
 A `Pipeline` is an asset: steps in order, each reading what the step before wrote. A step's
-`StepKind` says what it runs, so steps that are not scripts can join: today every step is a
-script with its own values. The open object's steps hold their scripts in memory. Pipelines
-can also be `.pipeline.ron` files, with examples in `assets/pipelines`.
+`StepKind` says what it runs: a script with its own values, or an `Operation` built in, for
+work no script can do as each point of a script runs on its own. The open object's steps
+hold their scripts in memory. Pipelines can also be `.pipeline.ron` files, with examples in
+`assets/pipelines`.
 
 A step switched off passes its input through. One the GPU refuses does too, and its error is
 on the entity's `PipelineStatus`.
@@ -69,6 +71,15 @@ previewed step or the voxelized mesh.
 
 The main world names each field by a `FieldHandle`, and the render world, which holds them
 in `SparseFields`, forgets a field once every handle to it is dropped.
+
+## Distances made true again
+
+A step that twists, bends, stretches or displaces a shape leaves its surface right and the
+distances about it wrong, so a hollow or an offset after it comes out uneven. The built-in
+`TrueDistances` operation measures them again from the surface. It is a step the user adds,
+not done after each one: it takes several times as long as a script, softens sharp edges a
+little, and only steps that rely on distances need it. It reads its input at the surface
+alone, so the field before it holds no more than that.
 
 ## A step's bricks
 
@@ -125,7 +136,7 @@ computed again first, just as its run did.
 | Recording a run | `crates/distill_bevy/src/pipeline/job.rs`, over the fields in `crates/distill_bevy/src/pipeline/fields.rs` |
 | Programs | `crates/distill_bevy/src/steps.rs` |
 | One step on the GPU | `crates/distill_gpu/src/step.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
-| Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/`; no step uses it yet |
+| Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/` |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |
 | Bricks used, and running again | `crates/distill_bevy/src/pipeline/counts.rs` |
 | Fields and `SdfData` | `crates/distill_bevy/src/sdf.rs` |

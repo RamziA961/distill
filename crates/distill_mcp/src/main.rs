@@ -41,7 +41,9 @@ steps add shapes.
 Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at each point \
 `p` of the model in model units, given the distance `d` the steps before left there, \
 returning the new distance (negative inside). Its parameters are `override` declarations \
-with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value.
+with defaults, such as `override amount: f32 = 0.1;`, set per step with set_value. A step \
+can instead be built in, for what no script can do: `true_distances` makes `d` a distance \
+again after a step that bent it, before one that hollows or offsets.
 
 Before modelling, read distill://skill/modelling, with the `guide` tool: the coordinates, and how to plan, build and \
 check a model. It lists further guides and recipes with when to read each: read those the \

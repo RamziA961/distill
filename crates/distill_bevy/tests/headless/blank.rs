@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
+    FieldSource, GridRoom, MeshBand, Operation, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
     VoxelizeTargetMarker, VoxelizedSdf, WorkBox,
 };
 
@@ -100,6 +100,37 @@ fn shapes_blend_and_hollow_as_worked_out_directly() {
         let blended = b + (a - b) * h - 0.2 * h * (1.0 - h);
         blended.max(-blended - 0.1)
     });
+}
+
+/// A shape whose distances are half what they should be hollows to a wall twice as thick,
+/// and to the wall asked for once they are measured again.
+#[test]
+fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
+    let mut app = headless_app();
+    let shallow = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return 0.5 * (length(p) - 0.7); }",
+    );
+    let hollow = add_script(
+        &mut app,
+        "import distill::sdf::shell;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return shell(d, 0.1); }",
+    );
+    let steps = vec![
+        PipelineStep::new(shallow),
+        PipelineStep::built_in(Operation::TrueDistances),
+        PipelineStep::new(hollow),
+    ];
+    let entity = blank(&mut app, steps);
+    let wall = |ball: f32, thickness: f32| ball.max(-ball - thickness);
+    assert_result(app.world(), entity, |p| wall(p.length() - 0.7, 0.1));
+
+    // Switched off, it leaves the distances as they were.
+    let pipeline = app.world().get::<SdfPipeline>(entity).unwrap();
+    let pipeline = pipeline.pipeline.clone();
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
+    settle(&mut app, entity);
+    assert_result(app.world(), entity, |p| wall(0.5 * (p.length() - 0.7), 0.1));
 }
 
 /// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.

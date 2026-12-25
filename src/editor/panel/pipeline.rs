@@ -168,6 +168,7 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
         actions.commands.push(Command::AddStep {
             name: None,
             script: None,
+            built_in: None,
         });
     }
     pipeline_error(ui, status);

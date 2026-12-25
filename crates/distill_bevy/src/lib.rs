@@ -25,8 +25,8 @@ mod voxelization;
 pub use bvh::{BvhPlugin, BvhTargetMarker};
 pub use distill_gpu::{PendingSparseRead, ReadbackError};
 pub use pipeline::{
-    PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline,
-    StepError, StepKind, StepScript,
+    Operation, PIPELINE_EXTENSION, Pipeline, PipelinePlugin, PipelineStatus, PipelineStep,
+    SdfPipeline, StepError, StepKind, StepScript,
 };
 pub use preview::{
     MAX_MARCH_STEEPNESS, PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension,

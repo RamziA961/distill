@@ -23,8 +23,8 @@ pub use library::{Library, LibraryModule};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{
-    Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
-    Sides, Status, StatusParams, StepStatus,
+    Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Operation, Parameter,
+    PipelineStatus, Sides, Status, StatusParams, StepStatus,
 };
 pub use view::{
     Axis, CameraParams, CameraState, Lighting, PreviewMode, RenderParams, Screenshot,

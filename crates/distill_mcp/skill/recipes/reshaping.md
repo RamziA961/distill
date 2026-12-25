@@ -18,7 +18,9 @@ axis through `axis_point`, usually the middle of the bounds. Each height turns b
 times its height above `axis_point`, so the top turns `rate * height` against the bottom: a
 quarter turn over the model's height is `rate = 1.57 / height`. Parts far from the axis,
 like ears, swing a long way; render before going further. Twisting breaks true distances, so
-hollow or offset before it, not after. Bending is the same with `bend`.
+hollow or offset before it, or add a built-in `true_distances` step between the two; a wall
+hollowed before is twisted with the rest, so only after gives an even one. Bending is the
+same with `bend`.
 
 ## Rough or organic surface
 

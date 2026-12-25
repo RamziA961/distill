@@ -18,7 +18,8 @@ use crate::{MeshBand, VoxelizedSdf, steps::StepPrograms};
 /// far each step that runs reads past its output's band, in the order they run. From the
 /// result back: the result holds only the surface's band, and each field as far as the
 /// step after it reads, which is where its output's band is and as far again as it reads
-/// past that. A step that does not read its input asks nothing of it.
+/// past that. A step that reads its input at the surface alone, or not at all, asks no more
+/// of it.
 pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
     let mut bands = vec![MeshBand::default(); steps.len()];
     let mut read = MeshBand::default();
@@ -29,7 +30,7 @@ pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<Mesh
         };
         *band = read;
         let reads = past.next().copied().unwrap_or_default();
-        read = if program.script().reads_input() {
+        read = if program.reads_past_surface() {
             let either = read.inside.max(read.outside);
             MeshBand {
                 inside: either + reads.inside.max(0.0),
@@ -135,12 +136,15 @@ mod tests {
     use distill_gpu::{Band, Script};
 
     use super::*;
-    use crate::steps::StepProgram;
+    use crate::{
+        Operation,
+        steps::{ScriptProgram, StepProgram},
+    };
 
     fn run(source: &str, values: &[(&str, f64)]) -> (StepKey, StepPlan) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
-        let program = StepProgram::new(Arc::new(script), values);
+        let program = StepProgram::Script(ScriptProgram::new(Arc::new(script), values));
         (StepKey::Pass, StepPlan::Run(Arc::new(program)))
     }
 
@@ -186,6 +190,16 @@ mod tests {
         );
         assert_eq!(fields, [band(1.0, 0.0), none, none]);
         assert_eq!(mesh, band(1.0, 1.5));
+
+        // Measured again from the surface, the field before need hold no more than that.
+        let true_distances = StepProgram::BuiltIn(Operation::TrueDistances);
+        let true_distances = (StepKey::Pass, StepPlan::Run(Arc::new(true_distances)));
+        let (fields, mesh) = bands(
+            &[run(OFFSET, &[]), true_distances, run(SHELL, &[])],
+            &[reads(0.0, 0.5), Reads::default(), reads(1.0, 0.0)],
+        );
+        assert_eq!(fields, [none, band(1.0, 0.0), none]);
+        assert_eq!(mesh, band(0.0, 0.5));
 
         // On a grid, past the surface's band.
         let (_, mesh) = bands(&[run(SHELL, &[])], &[reads(2.0, 0.0)]);

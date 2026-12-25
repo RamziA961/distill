@@ -3,7 +3,7 @@
 //! as they move.
 
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
+use distill_bevy::{Operation, Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
 
 use super::OpenObject;
 use crate::{
@@ -79,7 +79,25 @@ pub fn edit_steps(
             source.text = script;
             return Ok(Outcome::Done);
         }
-        Command::AddStep { name, script } => {
+        Command::AddStep {
+            name,
+            built_in: Some(operation),
+            script,
+        } => {
+            if script.is_some() {
+                return Err(CommandError::new(
+                    "A step is either a script or built in: give one of `script` and `built_in`.",
+                ));
+            }
+            let mut step = PipelineStep::built_in(operation_of(operation));
+            step.name = name.filter(|name| !name.trim().is_empty());
+            StepEdit::Add(step)
+        }
+        Command::AddStep {
+            name,
+            built_in: None,
+            script,
+        } => {
             let script = script.or_else(|| match object.box_size() {
                 Some(side) if count == 0 => Some(first_shape_script(side)),
                 _ => None,
@@ -138,11 +156,20 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
     }))
 }
 
+/// The operation a client names as `operation`.
+fn operation_of(operation: distill_protocol::Operation) -> Operation {
+    match operation {
+        distill_protocol::Operation::TrueDistances => Operation::TrueDistances,
+    }
+}
+
 /// The script of step `step` of `steps`, refused if it runs none.
 fn script_of(steps: &[PipelineStep], step: usize) -> Result<&StepScript, CommandError> {
-    steps[step]
-        .script()
-        .ok_or_else(|| CommandError::new(format!("Step {step} does not run a script.")))
+    steps[step].script().ok_or_else(|| {
+        CommandError::new(format!(
+            "Step {step} is built in: it has no script or values."
+        ))
+    })
 }
 
 /// A new step to add after `steps`, running `script`, which is held in memory only. It is

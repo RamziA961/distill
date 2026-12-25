@@ -5,7 +5,7 @@ use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BlankFields, Script, ScriptStep, SparseSdf, StepRunner, TrueDistances, read_sparse,
 };
-use glam::Vec3;
+use glam::{UVec3, Vec3};
 
 use super::{gpu, voxels};
 
@@ -165,6 +165,66 @@ fn a_true_distance_is_kept() {
     assert!(face < 0.02, "{face} voxels moved at a face");
     assert!(edge < 0.75, "{edge} voxels moved at an edge");
     assert_same_solid(&fields);
+}
+
+/// Parts a voxel or two thick, sharp tips and all, stay smooth: beside the surface no value
+/// jumps from its neighbour's by much more than the voxel between them, so the preview can
+/// trust them.
+#[test]
+fn thin_and_sharp_parts_do_not_jump() {
+    let grid = grid(64);
+    let thin = 0.75 * grid.voxel_size;
+    let shapes = [
+        ("sheet", format!("box(q, vec3<f32>(1.0, {thin:?}, 1.0))")),
+        (
+            "rod",
+            format!("length(q - vec3<f32>(clamp(q.x, -1.0, 1.0), 0.0, 0.0)) - {thin:?}"),
+        ),
+        (
+            "cone",
+            "max(length(q.yz) * 0.97 - (1.0 - q.x) * 0.24, -1.0 - q.x)".to_string(),
+        ),
+    ];
+    for (name, shape) in shapes {
+        let script = format!(
+            "import distill::sdf::box;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 let r = vec3<f32>(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y, p.z);
+                 let q = vec3<f32>(r.x, 0.8 * r.y - 0.6 * r.z, 0.6 * r.y + 0.8 * r.z);
+                 return {shape};
+             }}"
+        );
+        let fields = measured_again(&grid, &script, Band::SURFACE);
+        let jumps = fields
+            .each_ref()
+            .map(|field| largest_jump(&Field::sparse(field)));
+        eprintln!("{name}: jumps {jumps:?} voxels");
+        assert!(jumps[1] < 1.3, "{name}: {} voxels", jumps[1]);
+        assert_same_solid(&fields);
+    }
+}
+
+/// The most a value beside the surface differs from a neighbour's along an axis, in voxels.
+fn largest_jump(field: &Field) -> f32 {
+    let grid = field.grid;
+    let mut largest = 0.0_f32;
+    for voxel in voxels(&grid) {
+        let value = field.at(voxel);
+        let near: Vec<f32> = UVec3::AXES
+            .into_iter()
+            .flat_map(|axis| [voxel.checked_add(axis), voxel.checked_sub(axis)])
+            .flatten()
+            .filter(|near| near.cmplt(grid.resolution).all())
+            .map(|near| field.at(near))
+            .collect();
+        if near.iter().any(|near| (*near < 0.0) != (value < 0.0)) {
+            let jumps = near
+                .iter()
+                .map(|near| (near - value).abs() / grid.voxel_size);
+            largest = jumps.fold(largest, f32::max);
+        }
+    }
+    largest
 }
 
 /// With no surface to measure from, a field is passed through.

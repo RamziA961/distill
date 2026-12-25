@@ -10,8 +10,8 @@ use bevy::{
     remote::BrpResult,
 };
 use distill_bevy::{
-    FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
+    FieldSource, GridRoom, Operation, Pipeline, PipelineStatus as RunStatus, PipelineStep,
+    ScriptSource, Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -155,7 +155,19 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
 
 /// `step` and its script, whatever its last run found.
 fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> StepStatus {
-    let StepKind::Script(run) = &step.kind;
+    let run = match &step.kind {
+        StepKind::Script(run) => run,
+        StepKind::BuiltIn(operation) => {
+            return StepStatus {
+                name: step.name.clone(),
+                enabled: step.enabled,
+                built_in: Some(match operation {
+                    Operation::TrueDistances => distill_protocol::Operation::TrueDistances,
+                }),
+                ..default()
+            };
+        }
+    };
     let compiled = sources.scripts.get(&run.source);
     let script = compiled.and_then(|compiled| compiled.script());
     let declared = script.map_or(&[][..], |script| script.parameters());
@@ -167,6 +179,7 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
     StepStatus {
         name: step.name.clone(),
         enabled: step.enabled,
+        built_in: None,
         compile_error: compiled
             .and_then(|compiled| compiled.error())
             .map(|error| CompileError {

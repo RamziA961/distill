@@ -1,5 +1,5 @@
-//! Pipelines as Bevy assets: `.pipeline.ron` files listing steps, each a script with its
-//! values. Loading a pipeline loads its scripts too.
+//! Pipelines as Bevy assets: `.pipeline.ron` files listing steps: scripts with
+//! their values, and built-in ones. Loading a pipeline loads its scripts too.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +23,8 @@ pub struct Pipeline {
 /// One step of a [`Pipeline`].
 #[derive(Clone, Debug)]
 pub struct PipelineStep {
-    /// What the step is called, if it is named; otherwise it goes by its script's file.
+    /// What the step is called, if it is named; otherwise it goes by its script's file, or
+    /// its operation.
     /// Changing it does not rerun the pipeline.
     pub name: Option<String>,
     /// A step switched off passes its input through.
@@ -35,6 +36,24 @@ pub struct PipelineStep {
 #[derive(Clone, Debug)]
 pub enum StepKind {
     Script(StepScript),
+    BuiltIn(Operation),
+}
+
+/// What a built-in step does: work no script can, as a script runs at each point on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Operation {
+    /// Measures the distances again from the surface as the steps before left it, which
+    /// stays where it is: see [`distill_gpu::TrueDistances`].
+    TrueDistances,
+}
+
+impl Operation {
+    /// What a step doing it is called, unless it is named.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TrueDistances => "true distances",
+        }
+    }
 }
 
 /// A script and the values a step runs it with. The same script may run in several steps
@@ -59,10 +78,20 @@ impl PipelineStep {
         }
     }
 
+    /// A step doing `operation`.
+    pub fn built_in(operation: Operation) -> Self {
+        Self {
+            name: None,
+            enabled: true,
+            kind: StepKind::BuiltIn(operation),
+        }
+    }
+
     /// Its script, if it runs one.
     pub fn script(&self) -> Option<&StepScript> {
         match &self.kind {
             StepKind::Script(script) => Some(script),
+            StepKind::BuiltIn(_) => None,
         }
     }
 
@@ -70,6 +99,7 @@ impl PipelineStep {
     pub fn script_mut(&mut self) -> Option<&mut StepScript> {
         match &mut self.kind {
             StepKind::Script(script) => Some(script),
+            StepKind::BuiltIn(_) => None,
         }
     }
 
@@ -90,7 +120,7 @@ impl PipelineStep {
     }
 }
 
-/// A pipeline as written in its file. Steps are an enum so built-in steps can join scripts.
+/// A pipeline as written in its file.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct PipelineFile {
     steps: Vec<StepFile>,
@@ -105,6 +135,13 @@ enum StepFile {
         name: Option<String>,
         #[serde(default)]
         values: BTreeMap<String, f64>,
+        #[serde(default = "enabled")]
+        enabled: bool,
+    },
+    BuiltIn {
+        operation: Operation,
+        #[serde(default)]
+        name: Option<String>,
         #[serde(default = "enabled")]
         enabled: bool,
     },
@@ -156,6 +193,15 @@ impl AssetLoader for PipelineLoader {
                         values: values.into_iter().collect(),
                     }),
                 },
+                StepFile::BuiltIn {
+                    operation,
+                    name,
+                    enabled,
+                } => PipelineStep {
+                    name,
+                    enabled,
+                    kind: StepKind::BuiltIn(operation),
+                },
             })
             .collect();
         Ok(Pipeline { steps })
@@ -177,6 +223,7 @@ mod tests {
                 steps: [
                     Script(script: "scripts/offset.distill.wesl", name: Some("grow"), values: { "amount": 0.1 }),
                     Script(script: "scripts/ripple.distill.wesl", enabled: false),
+                    BuiltIn(operation: TrueDistances),
                 ],
             )"#,
         )
@@ -196,6 +243,11 @@ mod tests {
                         name: None,
                         values: BTreeMap::new(),
                         enabled: false,
+                    },
+                    StepFile::BuiltIn {
+                        operation: Operation::TrueDistances,
+                        name: None,
+                        enabled: true,
                     },
                 ],
             }

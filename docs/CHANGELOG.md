@@ -111,3 +111,4 @@ none.
 | 2026-12-24 | The scene is lit by three lights from set directions (`lighting.rs`) in place of a point above the origin; the toolbar can have them follow the camera. A render is lit from its own camera unless asked for the scene's lights. |
 | 2026-12-24 | A `PipelineStep` holds a `StepKind`, with the script and its values in the `Script` kind, so steps that are not scripts can join. |
 | 2026-12-24 | `distill_gpu`'s `TrueDistances` measures a field's distances again from its own surface, run by `StepRunner` as a script is. No step uses it yet. |
+| 2026-12-24 | A step can be built in: `StepKind::BuiltIn` holds an `Operation`, the first being `TrueDistances`. Commands, the status and pipeline files name it, and an object with one is written in format 3. |

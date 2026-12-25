@@ -14,7 +14,7 @@ use bevy::{
     render::render_resource::BlendState,
 };
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
-use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline};
+use distill_bevy::{Pipeline, PipelineStep, SCRIPT_EXTENSION, ScriptSource, SdfPipeline, StepKind};
 
 mod highlight;
 mod legends;
@@ -141,17 +141,20 @@ impl Editor {
     }
 }
 
-/// What `step` is listed as: its name, or else its script's file name.
+/// What `step` is listed as: its name, or else its script's file name or its operation.
 fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
     if let Some(name) = step.name.as_deref().map(str::trim)
         && !name.is_empty()
     {
         return name.to_string();
     }
-    step.script()
-        .and_then(|script| asset_server.get_path(script.source.id()))
-        .and_then(|path| script_name(path.path()).map(str::to_string))
-        .unwrap_or_else(|| UNNAMED.to_string())
+    match &step.kind {
+        StepKind::Script(script) => asset_server
+            .get_path(script.source.id())
+            .and_then(|path| script_name(path.path()).map(str::to_string))
+            .unwrap_or_else(|| UNNAMED.to_string()),
+        StepKind::BuiltIn(operation) => operation.name().to_string(),
+    }
 }
 
 /// The name of the script file at `path`: its file name without the extension.

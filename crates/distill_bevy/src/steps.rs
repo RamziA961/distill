@@ -9,11 +9,13 @@ use bevy::{
 };
 use distill_gpu::{
     Banded, BrickTally, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
-    StepRunner,
+    StepRunner, TrueDistances,
 };
 
+use crate::Operation;
+
 /// A script's GPU pipelines. Building them takes from milliseconds to seconds, so each is
-/// built once, when first needed, and shared by every [`StepProgram`] it can run.
+/// built once, when first needed, and shared by every [`ScriptProgram`] it can run.
 struct Pipelines {
     script: Arc<Script>,
     /// The values they are built with, though they run any that share them.
@@ -38,23 +40,38 @@ impl Pipelines {
     }
 }
 
-/// What a step runs: its script, built for the GPU, with its values. The pipelines last as
-/// long as any program holds them.
-pub(crate) struct StepProgram {
+/// What a step runs on the GPU.
+#[derive(Debug)]
+pub(crate) enum StepProgram {
+    Script(ScriptProgram),
+    /// What runs it is built once, in [`GpuSteps`].
+    BuiltIn(Operation),
+}
+
+impl StepProgram {
+    /// Whether it may read its input past the surface: how far its input holds values in
+    /// bricks then follows from how far its output does.
+    pub(crate) fn reads_past_surface(&self) -> bool {
+        match self {
+            Self::Script(program) => program.pipelines.script.reads_input(),
+            Self::BuiltIn(Operation::TrueDistances) => false,
+        }
+    }
+}
+
+/// A script built for the GPU, with its values. The pipelines last as long as any program
+/// holds them.
+pub(crate) struct ScriptProgram {
     pipelines: Arc<Pipelines>,
     values: ScriptValues,
 }
 
-impl StepProgram {
+impl ScriptProgram {
     pub(crate) fn new(script: Arc<Script>, values: ScriptValues) -> Self {
         Self {
             pipelines: Arc::new(Pipelines::new(script, values.clone())),
             values,
         }
-    }
-
-    pub(crate) fn script(&self) -> &Script {
-        &self.pipelines.script
     }
 
     /// What runs it, or why the GPU refuses it.
@@ -86,9 +103,9 @@ impl StepProgram {
     }
 }
 
-impl std::fmt::Debug for StepProgram {
+impl std::fmt::Debug for ScriptProgram {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("StepProgram")
+        f.debug_struct("ScriptProgram")
             .field("values", &self.values)
             .finish_non_exhaustive()
     }
@@ -102,19 +119,22 @@ pub(crate) struct StepPrograms(Vec<Arc<StepProgram>>);
 impl StepPrograms {
     /// The program running `script` with `values`: with the pipelines of one held, if they
     /// run it, or new ones, held once [`Self::hold`] is given it.
-    pub(crate) fn get(&self, script: &Arc<Script>, values: ScriptValues) -> Arc<StepProgram> {
+    pub(crate) fn get(&self, script: &Arc<Script>, values: ScriptValues) -> ScriptProgram {
         let held = self
             .0
             .iter()
-            .map(|program| &program.pipelines)
+            .filter_map(|program| match &**program {
+                StepProgram::Script(program) => Some(&program.pipelines),
+                StepProgram::BuiltIn(_) => None,
+            })
             .find(|pipelines| pipelines.run(script, &values));
-        Arc::new(match held {
-            Some(pipelines) => StepProgram {
+        match held {
+            Some(pipelines) => ScriptProgram {
                 pipelines: pipelines.clone(),
                 values,
             },
-            None => StepProgram::new(script.clone(), values),
-        })
+            None => ScriptProgram::new(script.clone(), values),
+        }
     }
 
     /// Holds `programs`, those the steps now run, and lets go of the rest.
@@ -130,6 +150,7 @@ pub(crate) struct GpuSteps {
     /// a rough look.
     identity: ScriptStep,
     identity_look: LookStep,
+    true_distances: TrueDistances,
 }
 
 impl GpuSteps {
@@ -146,10 +167,12 @@ impl GpuSteps {
                     ))
                 })
                 .map_err(|e| e.to_string())?;
+        let true_distances = TrueDistances::new(device, &runner).map_err(|e| e.to_string())?;
         Ok(Self {
             runner,
             identity,
             identity_look,
+            true_distances,
         })
     }
 
@@ -165,23 +188,30 @@ impl GpuSteps {
         output: Banded,
         tally: Option<&mut BrickTally>,
     ) -> Result<(), ScriptError> {
-        let built = program.step(device, &self.runner);
-        self.runner.run(
-            device.wgpu_device(),
-            encoder,
-            built.as_ref().unwrap_or(&self.identity),
-            input,
-            output,
-        );
+        let wgpu_device = device.wgpu_device();
+        let ran = match program {
+            StepProgram::Script(program) => {
+                let built = program.step(device, &self.runner);
+                let step = built.as_ref().unwrap_or(&self.identity);
+                self.runner.run(wgpu_device, encoder, step, input, output);
+                built.map(|_| ())
+            }
+            StepProgram::BuiltIn(Operation::TrueDistances) => {
+                self.true_distances
+                    .run(wgpu_device, encoder, &self.runner, input, output);
+                Ok(())
+            }
+        };
         if let Some(tally) = tally {
             tally.record(encoder, output.field);
         }
-        built.map(|_| ())
+        ran
     }
 
     /// Records running `program` from `input` into `output` at their cells' corners alone,
     /// nudging what it reads by `nudge`: see [`StepRunner::run_corners`]. A script the GPU
-    /// refuses passes its input through, and its error is returned.
+    /// refuses passes its input through, and its error is returned; so does one measuring
+    /// distances again, which leaves the surface where it is and needs bricks to find it.
     pub(crate) fn run_corners(
         &self,
         device: &RenderDevice,
@@ -191,7 +221,10 @@ impl GpuSteps {
         output: &SparseSdf,
         nudge: f32,
     ) -> Result<(), ScriptError> {
-        let built = program.look(device, &self.runner);
+        let built = match program {
+            StepProgram::Script(program) => program.look(device, &self.runner),
+            StepProgram::BuiltIn(Operation::TrueDistances) => Ok(self.identity_look.clone()),
+        };
         self.runner.run_corners(
             device.wgpu_device(),
             encoder,
@@ -226,7 +259,7 @@ mod tests {
     }
 
     /// The program running `script` with `value` for its `amount`.
-    fn amount(programs: &StepPrograms, script: &Arc<Script>, value: f64) -> Arc<StepProgram> {
+    fn amount(programs: &StepPrograms, script: &Arc<Script>, value: f64) -> ScriptProgram {
         programs.get(script, script.values(&[("amount", value)]).unwrap())
     }
 
@@ -238,13 +271,19 @@ mod tests {
         let mut programs = StepPrograms::default();
         let first = amount(&programs, &script, 0.1);
         let other = amount(&programs, &self::script(), 0.1);
-        programs.hold([other, first.clone()].into_iter());
+        let (pipelines, value) = (first.pipelines.clone(), first.values.clone());
+        programs.hold(
+            [other, first]
+                .map(StepProgram::Script)
+                .map(Arc::new)
+                .into_iter(),
+        );
 
         let moved = amount(&programs, &script, 0.2);
-        assert!(Arc::ptr_eq(&moved.pipelines, &first.pipelines));
-        assert_ne!(moved.values, first.values);
+        assert!(Arc::ptr_eq(&moved.pipelines, &pipelines));
+        assert_ne!(moved.values, value);
         let again = amount(&programs, &self::script(), 0.1);
-        assert!(!Arc::ptr_eq(&again.pipelines, &first.pipelines));
+        assert!(!Arc::ptr_eq(&again.pipelines, &pipelines));
     }
 
     /// Pipelines no step runs any more go, so a script edited does not gather them for each
@@ -254,8 +293,9 @@ mod tests {
         let mut programs = StepPrograms::default();
         let edited = [0.1, 0.2, 0.3].map(|value| {
             let program = amount(&programs, &script(), value);
-            programs.hold(std::iter::once(program.clone()));
-            Arc::downgrade(&program.pipelines)
+            let pipelines = Arc::downgrade(&program.pipelines);
+            programs.hold(std::iter::once(Arc::new(StepProgram::Script(program))));
+            pipelines
         });
         assert_eq!(edited.map(|pipelines| pipelines.strong_count()), [0, 0, 1]);
     }
