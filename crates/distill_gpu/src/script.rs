@@ -9,7 +9,7 @@
 //!
 //! returning the new field at `p` (a voxel centre, in model units) given the input field
 //! `d` there. It may import `distill::script` for `sample_sdf` and the grid, and
-//! `distill::sdf` and `distill::noise` for primitives, combinators and noise. Its parameters
+//! `distill::sdf`, `distill::noise` and `distill::pattern` for shapes, noise and patterns. Its parameters
 //! are WGSL `override` declarations, set by name for each step: see `parameters`.
 
 use naga::{Expression, Module, ScalarKind, TypeInner};

@@ -79,10 +79,10 @@ A job done on an object, with a window or `--headless`: `distill export`, `disti
 ## A library function for scripts
 
 1. Write it in the module it belongs to in `crates/distill_gpu/src/shaders/` (`sdf` for
-   shapes and booleans, `space` for moving points, `noise`, `script` for reading the field).
-   Document it with `///`: what it does, its parameters and their units, how to call it from
-   a step, and whether it keeps distances true. Only `///` items reach the reference a
-   script author reads; helpers take plain `//`.
+   shapes and booleans, `space` for moving points, `noise`, `pattern` for texturing,
+   `script` for reading the field). Document it with `///`: what it does, its parameters and
+   their units, how to call it from a step, and whether it keeps distances true. Only `///`
+   items reach the reference a script author reads; helpers take plain `//`.
 2. A new module for scripts goes in `SCRIPT_MODULES` (`shaders/reference.rs`) and in
    `shaders.rs`'s list of files, with an opening comment saying what it is for.
 3. Test it on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs` against the same formula on

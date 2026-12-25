@@ -32,9 +32,9 @@ compiled keeps running past a broken edit, whose error is kept in the `Scripts` 
 What a script returns is kept a number the grid can hold: NaN gives way to its input, and
 any value stays within the grid's diagonal.
 
-Scripts import the shared WESL modules of package `distill`: `script`, `sdf`, `space` and
-`noise`. The reference a script author reads is made from their source, from each item
-documented with `///`, so `///` marks what a script may use.
+Scripts import the shared WESL modules of package `distill`: `script`, `sdf`, `space`,
+`noise` and `pattern`. The reference a script author reads is made from their source, from
+each item documented with `///`, so `///` marks what a script may use.
 
 ## Pipelines
 

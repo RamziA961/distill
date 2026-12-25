@@ -12,7 +12,7 @@ const RADIUS: f32 = 1.0;
 
 /// A grid around the unit sphere. 37 is not a multiple of the workgroup size, and its rows
 /// need padding on readback.
-fn grid() -> SdfGrid {
+pub(super) fn grid() -> SdfGrid {
     SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 37, 4).unwrap()
 }
 
@@ -61,7 +61,7 @@ fn run_step(
 /// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
 /// reading the field the last one wrote, and reads the result back, as its value at
 /// every voxel.
-fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
+pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
     let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
@@ -102,7 +102,7 @@ fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
 /// storing the input and the output as half floats can move them: up to 1/2048 of each,
 /// carried through the script. Past it, where the output is its cells' corners
 /// interpolated, on the same side and within a cell.
-fn assert_field(
+pub(super) fn assert_field(
     grid: &SdfGrid,
     values: &[f32],
     tolerance: f32,

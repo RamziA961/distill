@@ -159,6 +159,18 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
     return sum / 7.0;
 }
 
+/// Which way the input's surface nearest `p` faces: a unit vector pointing out of the solid,
+/// or zero where the field is flat.
+fn surface_normal(p: vec3<f32>) -> vec3<f32> {
+    let x = vec3<f32>(grid.voxel_size, 0.0, 0.0);
+    let slope = vec3<f32>(
+        sample_sdf(p + x) - sample_sdf(p - x),
+        sample_sdf(p + x.yxz) - sample_sdf(p - x.yxz),
+        sample_sdf(p + x.yzx) - sample_sdf(p - x.yzx),
+    );
+    return slope / max(length(slope), 1e-20);
+}
+
 // The input field at voxel `id`'s centre, in model units.
 fn input(id: vec3<u32>) -> f32 {
     return field_at(id) * grid.voxel_size;
