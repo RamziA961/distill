@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::{PipelineStatus, PipelineStep, WorkBox};
-use distill_protocol::SliceKind;
+use distill_protocol::{Operation, SliceKind};
 use strum::IntoEnumIterator;
 
 use super::{Actions, Model};
@@ -11,6 +11,7 @@ use crate::{
     command::Command,
     editor::{Editor, step_name},
     keymap::Action,
+    operation,
     output::PickedSliceKind,
 };
 
@@ -145,9 +146,11 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
             }
             let selected = index == editor.selected;
             let text = step_text(ui, index, step, status, &model.asset_server);
-            let row = ui
-                .selectable_label(selected, text)
-                .on_hover_text("Edit this step's script");
+            let hint = match step.operation() {
+                Some(_) => "Show what this step does",
+                None => "Edit this step's script",
+            };
+            let row = ui.selectable_label(selected, text).on_hover_text(hint);
             if row.clicked() && !selected {
                 actions.select = Some(index);
             }
@@ -158,20 +161,36 @@ pub(super) fn steps(ui: &mut egui::Ui, editor: &Editor, model: &Model, actions: 
             });
         });
     }
-    let add = ui
-        .button("+ Add step")
-        .on_hover_text(match model.is_empty() {
-            true => "A step with a new script, to start from",
-            false => "A step with a new, blank script",
-        });
-    if add.clicked() {
-        actions.commands.push(Command::AddStep {
-            name: None,
-            script: None,
-            built_in: None,
-        });
-    }
+    let added = ui.menu_button("+ Add step", |ui| new_steps(ui, model.is_empty()));
+    actions.commands.extend(added.inner.flatten());
     pipeline_error(ui, status);
+}
+
+/// The steps there are to add, a script and then each built in, and the command adding the
+/// one clicked. `empty` is whether the model has nothing in it yet.
+fn new_steps(ui: &mut egui::Ui, empty: bool) -> Option<Command> {
+    let mut command = None;
+    let mut choice = |ui: &mut egui::Ui, title, hint, built_in| {
+        if ui.button(title).on_hover_text(hint).clicked() {
+            command = Some(Command::AddStep {
+                name: None,
+                script: None,
+                built_in,
+            });
+        }
+    };
+    let script = match empty {
+        true => "A step with a new script, to start from",
+        false => "A step with a new, blank script",
+    };
+    choice(ui, "Script", script, None);
+    ui.separator();
+    ui.weak("Built in");
+    for built_in in Operation::iter() {
+        let about = operation::about(operation::from_client(built_in));
+        choice(ui, about.title, about.does, Some(built_in));
+    }
+    command
 }
 
 /// Buttons to remove, move and preview step `step` of `count`, from the right, and the
@@ -232,5 +251,56 @@ fn step_text(
 fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
     if let Some(error) = status.and_then(PipelineStatus::error) {
         ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What clicking at `pos` in the list of steps to add gives.
+    fn click(ctx: &egui::Context, pos: egui::Pos2) -> Option<Command> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: default(),
+        };
+        let frames = [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ];
+        let mut command = None;
+        for events in frames {
+            let input = egui::RawInput {
+                events,
+                ..default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                command = command.take().or(new_steps(ui, false));
+            });
+            // Nothing draws the frame, so its font textures are never uploaded.
+            output.textures_delta.clear();
+        }
+        command
+    }
+
+    #[test]
+    fn a_script_and_every_built_in_step_can_be_added() {
+        let ctx = egui::Context::default();
+        let mut added: Vec<_> = (0..40)
+            .filter_map(|row| click(&ctx, egui::pos2(20.0, 4.0 * row as f32)))
+            .map(|command| match command {
+                Command::AddStep { built_in, .. } => built_in,
+                command => panic!("{command:?} adds no step"),
+            })
+            .collect();
+        added.dedup();
+        let built_in = Operation::iter().map(Some);
+        assert_eq!(
+            added,
+            std::iter::once(None).chain(built_in).collect::<Vec<_>>()
+        );
     }
 }

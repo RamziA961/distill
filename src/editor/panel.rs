@@ -10,7 +10,7 @@ use distill_bevy::{Pipeline, PipelineStatus, Scripts, SdfPipeline};
 
 use super::{
     Editor,
-    legends::{draw_empty, draw_legends},
+    legends::{draw_empty, draw_legends, draw_spinner},
     toolbar::{Shown, draw_toolbar},
 };
 use crate::{
@@ -72,6 +72,12 @@ impl Model<'_, '_> {
         self.object.as_ref()?.box_size()
     }
 
+    /// Whether what is shown is not yet what the pipeline asks for.
+    fn is_settling(&self) -> bool {
+        let mut statuses = self.targets.iter().map(|(_, status)| status);
+        statuses.any(|status| status.is_none_or(|status| !status.is_settled()))
+    }
+
     /// Whether there is nothing to show yet: no mesh, and no step that runs.
     fn is_empty(&self) -> bool {
         self.box_size().is_some()
@@ -130,6 +136,7 @@ pub(super) fn draw_panel(
         draw_empty(&ctx, view);
     }
     draw_legends(&ctx, view, &shown);
+    draw_spinner(&ctx, view, model.is_settling());
 
     apply(&mut editor, actions, &mut commands);
     fit_camera(&mut camera, &window, covered);

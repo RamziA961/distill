@@ -1,7 +1,7 @@
 //! The fields an entity's runs write, from run to run: which are shown, which are spare for
 //! the next, and how steep each is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_core::SdfGrid;
@@ -46,22 +46,22 @@ impl Asked {
 pub(super) struct StepOutputs {
     /// The grid the fields are for; a new grid needs new fields.
     pub(super) grid: Option<SdfGrid>,
-    /// The result of the last run heard of, if a step wrote it.
+    /// The result of the last run shown, if a step wrote it.
     pub(super) result: Option<FieldHandle>,
     /// Fields nothing shows or reads, for the next run to write: a run is spread over
     /// frames, so it never writes one that is shown. Let go of once settled.
     pub(super) spare: Vec<FieldHandle>,
-    /// Fields the last run heard of replaced, or wrote on its way, spare once nothing shows
-    /// them.
+    /// Fields a run replaced, wrote on its way, or wrote without room for all of it, spare
+    /// once nothing shows them.
     pub(super) released: Vec<FieldHandle>,
     /// Which steps run, as last asked for.
     pub(super) running: Vec<bool>,
     /// What the last run was asked for; `None` for the steps to run again whatever it was.
     pub(super) asked: Option<Asked>,
-    /// The step whose output the preview field holds after the last run heard of, and
-    /// the field.
+    /// The step whose output the preview field holds after the last run shown, and the
+    /// field.
     pub(super) previewed: Option<(usize, FieldHandle)>,
-    /// The voxelized mesh the last run heard of started from, on the SDF's grid: the mesh
+    /// The voxelized mesh the last run shown started from, on the SDF's grid: the mesh
     /// being voxelized again may be half written, or on another grid.
     pub(super) mesh: Option<FieldHandle>,
     /// How steep each field a step wrote is, as last measured, which the status reports.
@@ -83,8 +83,9 @@ pub(super) struct StepOutputs {
     pub(super) capacity: Option<u32>,
     /// The bricks each step's output of the last run asked for held.
     pub(super) asked_capacity: u32,
-    /// What each step of the runs asked for and found, on its way back from the GPU.
-    pub(super) counting: Vec<Counting>,
+    /// The runs not shown yet, oldest first, until what their steps asked for and found is
+    /// back from the GPU.
+    pub(super) counting: VecDeque<Counting>,
 }
 
 impl StepOutputs {
@@ -113,8 +114,7 @@ impl StepOutputs {
         self.generation
     }
 
-    /// Takes the fields `run`, just submitted, wrote in place of those of the run before,
-    /// which are released.
+    /// Takes the fields `run` wrote in place of those of the run before, which are released.
     pub(super) fn replace(&mut self, run: &PendingRun) {
         let result = (!run.passes.is_empty()).then(|| run.result.clone());
         // Reported as last measured until its own measure is back.
@@ -128,8 +128,15 @@ impl StepOutputs {
         let previewed = std::mem::replace(&mut self.previewed, run.preview.clone());
         self.released.extend(result);
         self.released.extend(previewed.map(|(_, field)| field));
-        self.released.extend(run.scratch.clone());
         self.mesh = Some(run.source.clone());
+    }
+
+    /// Releases the fields `run` wrote, which are not to be shown.
+    pub(super) fn drop_run(&mut self, run: &PendingRun) {
+        let result = (!run.passes.is_empty()).then(|| run.result.clone());
+        self.released.extend(result);
+        self.released
+            .extend(run.preview.clone().map(|(_, field)| field));
     }
 
     /// Whether every measure and count of the runs asked for is back.

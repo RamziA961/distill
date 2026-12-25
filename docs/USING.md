@@ -49,11 +49,17 @@ Undo and Redo, below the steps, take back and put back changes to the steps, the
 and their values. History lists every change since the object was opened, marking those an
 agent made; click one to go back, or forward, to just after it.
 
+**+ Add step** adds a script, or a step built into the app. There is one so far: **True
+distances** measures the distances around the model again from its surface. Add it before a
+hollow or an offset, after a step that distorts the model, such as a twist, a bend, ripples
+or a smooth join: without it the wall comes out uneven.
+
 ## Scripts
 
-Select a step to edit its script. A script is a WESL function that returns the new distance
-at a point `p`, given the distance `d` the steps before left there, negative inside the
-solid. Its `override` declarations are its parameters:
+Select a step to edit its script; for a built-in one the script panel says what it does. A
+script is a WESL function that returns the new distance at a point `p`, given the distance
+`d` the steps before left there, negative inside the solid. Its `override` declarations are
+its parameters:
 
 ```wgsl
 override amount: f32 = 0.05;
@@ -117,6 +123,9 @@ Sizes are in model units, the mesh's own if there is one.
 The model is held on a grid of voxels, as many as a cube of 512 a side has, spent on the box
 around the mesh. Details thinner than about two voxels are lost. Steps that grow or move the
 model get room around it by themselves.
+
+A spinner turns in the bottom right corner while a change is worked out. Until it goes, the
+view may still show the model as it was before.
 
 The voxels are coarser for a model whose surface would take more memory than its budget, 256
 MiB, or whose result reaches far past the mesh. A result with no end on some side, such as a

@@ -6,8 +6,8 @@
 //! preview shows when that is another step's: its steps write the result and one scratch
 //! field in turn, so it writes two or three fields however many steps it has. A long run is
 //! spread over frames, so it writes fields nothing shows, which take the shown ones' place
-//! once it is done; a change made meanwhile runs after it. Other
-//! steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
+//! once it is done and is known to have had room for all it wrote; a change made meanwhile
+//! runs after it. Other steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
 //! switched off passes its input through without a pass of its own. The mesh is voxelized
 //! again only when its grid changes, as the room its steps need does.
 //!
@@ -29,7 +29,7 @@ use bevy::prelude::*;
 use super::{
     SdfPipeline,
     bands::{bands, reads_of, size_mesh_bands},
-    counts::{Counting, read_counts},
+    counts::{Counting, Unshown, read_counts},
     fields::{Shown, shown},
     job::{PendingRun, Run, RunJobPlugin, StepsUnavailable},
     outputs::{
@@ -200,17 +200,16 @@ fn queue_runs(
 
 /// What `receive_runs` reads and writes of each entity.
 type Received<'a> = (
-    &'a mut SdfData,
     &'a mut PipelineStatus,
     &'a mut StepOutputs,
     Option<&'a PendingRun>,
 );
 
-/// Shows what each run just submitted wrote, and starts reading back what it found.
+/// Starts reading back what each run just submitted found, which says whether to show it.
 fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
     for (entity, done) in done.take() {
         // The entity may have been despawned meanwhile.
-        let Ok((mut sdf, mut status, mut outputs, pending)) = query.get_mut(entity) else {
+        let Ok((mut status, mut outputs, pending)) = query.get_mut(entity) else {
             continue;
         };
         // Only the run asked for last says what the SDF now is; an earlier one that
@@ -232,35 +231,23 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
                 outputs.measured(run.generation, &run.measure, Some(ones));
             }
         }
-        done.count.start();
-        outputs.counting.push(Counting {
-            generation: run.generation,
-            capacity: run.capacity,
-            counts: done.count,
-            steps: (run.passes.iter())
-                .map(|pass| (pass.step, pass.band))
-                .collect(),
-            faces: done.faces,
-        });
-        outputs.replace(run);
-
-        sdf.grid = run.grid;
-        sdf.sdf = run.result.clone();
-        sdf.recipe = run.recipe.clone();
-        sdf.kept = done.kept;
-        sdf.replay = Some(done.replay);
-        // Until the step the preview asks for is kept, it shows what it showed.
-        let shown = sdf.preview.id();
-        let still = sdf.fields.remove(&shown);
-        sdf.fields = done.fields;
-        if let Some(still) = still {
-            sdf.fields.entry(shown).or_insert(still);
-        }
-
         for (step, error) in done.errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             status.refuse(step, error);
         }
+        // Done with, whether or not the run is shown.
+        outputs.released.extend(run.scratch.clone());
+        done.count.start();
+        outputs.counting.push_back(Counting {
+            run: Unshown {
+                run: run.clone(),
+                kept: done.kept,
+                replay: done.replay,
+                fields: done.fields,
+            },
+            counts: done.count,
+            faces: done.faces,
+        });
         commands.entity(entity).remove::<PendingRun>();
     }
 }

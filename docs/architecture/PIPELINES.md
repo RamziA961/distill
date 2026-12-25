@@ -59,7 +59,8 @@ previewed step or the voxelized mesh.
   turn, and the previewed step, when it is not the last, a field of its own. A settled
   pipeline holds the voxelized mesh, the result and the previewed output.
 - **What is shown is never half done.** A run is spread over frames, so it writes only
-  fields nothing shows, which replace the shown ones once it is done.
+  fields nothing shows, which replace the shown ones once it is done. One that ran out of
+  room for bricks lacks parts of the model: it is never shown, and runs again with more.
 - **Runs go one at a time.** A change made during one runs after it, so a value dragged
   shows as it goes.
 - **GPU pipelines are built once for a script.** Building them takes from milliseconds to
