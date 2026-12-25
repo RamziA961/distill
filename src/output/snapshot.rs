@@ -1,14 +1,15 @@
 //! Writing the result as PNG slices, one per layer of the grid.
 
-use std::path::PathBuf;
-
 use bevy::prelude::*;
 use distill_core::{Field, parallel};
 use distill_protocol::SliceKind;
-use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
+use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage, codecs::png::PngEncoder};
 
-use super::ReadBack;
-use crate::command::{CommandError, Outcome};
+use super::{ReadBack, cannot_write};
+use crate::{
+    command::{CommandError, Outcome},
+    files::{self, Folder},
+};
 
 /// The short name slice files carry for `kind`.
 pub(super) fn file_tag(kind: SliceKind) -> &'static str {
@@ -20,9 +21,9 @@ pub(super) fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-/// Writes each of `fields` as PNG slices of `kind` into `dir`, named starting with its name.
-pub(super) fn write_slices(
-    dir: PathBuf,
+/// Writes each of `fields` as PNG slices of `kind` into `folder`, named starting with its name.
+pub(super) async fn write_slices(
+    folder: Folder,
     kind: SliceKind,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
@@ -30,17 +31,28 @@ pub(super) fn write_slices(
     for ((entity, read), name) in fields {
         let field = Field::sparse(&read);
         let layers = field.grid.resolution.y;
-        let path = |i: u32| dir.join(format!("{name}_{}_{i:03}.png", file_tag(kind)));
+        let file = |i: u32| format!("{name}_{}_{i:03}.png", file_tag(kind));
         count += match kind {
-            SliceKind::Occupancy => write_layers(layers, path, occupancy(&field)),
-            SliceKind::SignedDistance => write_layers(layers, path, signed_distance(&field)),
-            SliceKind::AbsoluteDistance => write_layers(layers, path, absolute_distance(&field)),
+            SliceKind::Occupancy => write_layers(&folder, layers, file, occupancy(&field)).await,
+            SliceKind::SignedDistance => {
+                write_layers(&folder, layers, file, signed_distance(&field)).await
+            }
+            SliceKind::AbsoluteDistance => {
+                write_layers(&folder, layers, file, absolute_distance(&field)).await
+            }
             SliceKind::MaximumSurfaceProjection => {
-                write_layers(1, path, |_| max_surface_projection(&field))
+                write_layers(&folder, 1, file, |_| max_surface_projection(&field)).await
             }
         }?;
-        info!("Slices for entity {entity:?} written to {}.", dir.display());
+        info!(
+            "Slices for entity {entity:?} written to {}.",
+            folder.path().display()
+        );
     }
+    let dir = folder.path().to_path_buf();
+    folder
+        .finish()
+        .map_err(|error| cannot_write(&dir, &error))?;
     Ok(Outcome::Slices { dir, count })
 }
 
@@ -51,19 +63,23 @@ fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
     })
 }
 
-/// Writes `slice`'s image of each of `layers` layers to its `path`, returning how many.
-/// Each is let go of once written: all of a large grid's together take gigabytes.
-fn write_layers(
+/// Writes `slice`'s image of each of `layers` layers to its `file` in `folder`, returning how
+/// many. Each is let go of once written: all of a large grid's together take gigabytes.
+async fn write_layers(
+    folder: &Folder,
     layers: u32,
-    path: impl Fn(u32) -> PathBuf + Sync,
+    file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, CommandError> {
-    let written = parallel::each(layers, |i| {
-        let path = path(i);
-        slice(i)
-            .save(&path)
-            .map_err(|error| CommandError::new(format!("Cannot write {}: {error}", path.display())))
-    });
+    let written = files::each(layers, |i| {
+        let file = file(i);
+        let written = folder.write(&file, |out| {
+            let image = slice(i);
+            (image.write_with_encoder(PngEncoder::new(out))).map_err(std::io::Error::other)
+        });
+        written.map_err(|error| cannot_write(&folder.path().join(&file), &error))
+    })
+    .await;
     written
         .into_iter()
         .try_fold(0, |count, slice| slice.map(|()| count + 1))

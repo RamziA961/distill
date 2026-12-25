@@ -101,10 +101,7 @@ impl OpenObject {
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
         let text = ObjectFile::new(self.source.clone(), steps.clone()).write();
-        // Written beside and then moved over the old file, so a failed write leaves it whole.
-        let partial = path.with_extension("ron.partial");
-        std::fs::write(&partial, text)?;
-        std::fs::rename(&partial, &path)?;
+        crate::files::replace(&path, &text)?;
         self.name = file_name(&path);
         self.path = Some(path);
         self.saved = steps;

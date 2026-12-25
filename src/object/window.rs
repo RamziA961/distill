@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
     window::{PrimaryWindow, WindowCloseRequested},
 };
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use distill_bevy::{Pipeline, ScriptSource};
 
 use super::{
@@ -17,7 +17,8 @@ use super::{
 };
 use crate::{
     command::{CommandError, CommandFailed, run_sent},
-    file_dialog::{HAS_FILES, NO_FILES, Picking, starting_in},
+    dialog,
+    files::{self, Opened, Picking, starting_in},
     output::ExportPanel,
 };
 
@@ -91,10 +92,10 @@ struct Prompts {
     error: Option<String>,
 }
 
-struct Dialog {
-    /// Open, ImportMesh or SaveAs.
-    command: FileCommand,
-    picking: Picking,
+enum Dialog {
+    /// For Open or ImportMesh.
+    Load(FileCommand, Picking<Opened>),
+    SaveAs(Picking<PathBuf>),
 }
 
 /// Opens what the command line asks for. With nothing asked, the app starts with nothing
@@ -115,7 +116,7 @@ fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Pro
     } else {
         FileCommand::ImportMesh
     };
-    if let Err(error) = models.load(command, path, None) {
+    if let Err(error) = models.load(command, path, std::fs::read(path), None) {
         prompts.error = Some(failure(command, path, &error));
     }
 }
@@ -145,10 +146,6 @@ fn handle_requests(
             continue;
         }
         let command = request.command;
-        if !HAS_FILES && !matches!(command, FileCommand::New | FileCommand::Quit) {
-            prompts.error = Some(NO_FILES.to_string());
-            continue;
-        }
         let mut object = object.as_deref_mut();
         models.flush_editor(object.as_deref_mut());
         match command {
@@ -192,17 +189,17 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
     let folder = object.and_then(|object| object.path.as_deref()?.parent());
     let dialog = starting_in(folder);
     let objects = |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &["ron"]);
-    let picking = match command {
-        FileCommand::Open => Picking::new(objects(dialog).pick_file()),
-        FileCommand::ImportMesh => Picking::new(
-            dialog
+    match command {
+        FileCommand::Open => Dialog::Load(command, files::pick_to_read(objects(dialog))),
+        FileCommand::ImportMesh => {
+            let dialog = dialog
                 // Some desktops tell the cases apart.
                 .add_filter(
                     "Mesh",
                     &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
-                )
-                .pick_file(),
-        ),
+                );
+            Dialog::Load(command, files::pick_to_read(dialog))
+        }
         _ => {
             let stem = object.map_or("untitled", |object| {
                 object
@@ -211,11 +208,10 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
                     .or_else(|| Path::new(&object.name).file_stem().and_then(|s| s.to_str()))
                     .unwrap_or(&object.name)
             });
-            let dialog = objects(dialog).set_file_name(format!("{stem}.{OBJECT_EXTENSION}"));
-            Picking::new(dialog.save_file())
+            let name = format!("{stem}.{OBJECT_EXTENSION}");
+            Dialog::SaveAs(files::pick_to_write(objects(dialog), name))
         }
-    };
-    Dialog { command, picking }
+    }
 }
 
 /// Does what the file dialog was opened for, once it is answered.
@@ -227,21 +223,28 @@ fn finish_dialog(
     let Some(dialog) = prompts.dialog.as_mut() else {
         return;
     };
-    let Some(answer) = dialog.picking.answer() else {
-        return;
+    let result = match dialog {
+        Dialog::Load(command, picking) => {
+            let command = *command;
+            let Some(answer) = picking.answer() else {
+                return;
+            };
+            answer.map_or(Ok(()), |Opened { path, contents }| {
+                models
+                    .load(command, &path, contents, object.as_deref())
+                    .map_err(|error| CommandError::new(failure(command, &path, &error)))
+            })
+        }
+        Dialog::SaveAs(picking) => {
+            let Some(answer) = picking.answer() else {
+                return;
+            };
+            answer.map_or(Ok(()), |path| {
+                save(object.as_deref_mut(), Some(path), &models).map(|_| ())
+            })
+        }
     };
-    let command = dialog.command;
     prompts.dialog = None;
-    let Some(path) = answer else {
-        return;
-    };
-    let result = if command == FileCommand::SaveAs {
-        save(object.as_deref_mut(), Some(path), &models).map(|_| ())
-    } else {
-        models
-            .load(command, &path, object.as_deref())
-            .map_err(|error| CommandError::new(failure(command, &path, &error)))
-    };
     if let Err(error) = result {
         prompts.error = Some(error.to_string());
     }
@@ -294,42 +297,43 @@ fn draw_prompts(
     let ctx = contexts.ctx_mut()?.clone();
     if let Some(command) = prompts.confirm {
         let name = object.as_ref().map_or("The object", |object| &object.name);
-        let can_save = object.as_ref().is_some_and(|object| object.path.is_some());
-        let mut answered = false;
-        egui::Modal::new(egui::Id::new("unsaved changes")).show(&ctx, |ui| {
-            ui.label(format!("{name} has unsaved changes."));
-            ui.horizontal(|ui| {
-                if can_save && ui.button("Save").clicked() {
-                    requests.write(FileRequest::new(FileCommand::Save));
-                    requests.write(FileRequest {
-                        command,
-                        discard_unsaved: true,
-                    });
-                    answered = true;
-                }
-                if ui.button("Discard changes").clicked() {
-                    requests.write(FileRequest {
-                        command,
-                        discard_unsaved: true,
-                    });
-                    answered = true;
-                }
-                answered |= ui.button("Cancel").clicked();
-            });
+        // A download may yet be cancelled, and the object would be gone.
+        let can_save =
+            files::ON_DISK && object.as_ref().is_some_and(|object| object.path.is_some());
+        let (title, body) = if can_save {
+            (
+                format!("Save changes to {name}?"),
+                "They are lost otherwise.",
+            )
+        } else {
+            (
+                format!("Discard changes to {name}?"),
+                "They have not been saved. To keep them, cancel and save first.",
+            )
+        };
+        let go_on = FileRequest {
+            command,
+            discard_unsaved: true,
+        };
+        let (answered, left) = dialog::show(&ctx, "unsaved changes", &title, body, |ui| {
+            let save = can_save && dialog::main_button(ui, "Save");
+            let discard = dialog::losing_button(ui, "Discard");
+            if save {
+                requests.write(FileRequest::new(FileCommand::Save));
+            }
+            if save || discard {
+                requests.write(go_on);
+            }
+            save || discard || dialog::button(ui, "Cancel")
         });
-        if answered {
+        if answered || left {
             prompts.confirm = None;
         }
     }
-    if let Some(error) = prompts.error.clone() {
-        let mut closed = false;
-        egui::Modal::new(egui::Id::new("file error")).show(&ctx, |ui| {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-            closed = ui.button("OK").clicked();
-        });
-        if closed {
-            prompts.error = None;
-        }
+    if let Some(error) = &prompts.error
+        && dialog::show_error(&ctx, error)
+    {
+        prompts.error = None;
     }
     Ok(())
 }

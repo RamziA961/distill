@@ -14,8 +14,9 @@ use crate::{
 
 mod camera;
 mod command;
+mod dialog;
 mod editor;
-mod file_dialog;
+mod files;
 mod gpu;
 mod headless;
 mod job;
