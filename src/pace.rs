@@ -26,12 +26,17 @@ const IDLE_FRAME: Duration = Duration::from_millis(100);
 /// may not wait for the display.
 const UNFOCUSED_FRAME: Duration = Duration::from_nanos(16_666_667);
 
+/// Whether nothing changes, so the window is drawn only a few times a second.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Idle(pub bool);
+
 /// Draws the window only as often as what it shows changes.
 pub struct PacePlugin;
 
 impl Plugin for PacePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(settings(true))
+            .init_resource::<Idle>()
             .add_systems(Last, pace_frames);
     }
 }
@@ -62,6 +67,7 @@ fn pace_frames(
     captures: Query<(), Capturing>,
     mut last_change: Local<Option<Instant>>,
     mut winit: ResMut<WinitSettings>,
+    mut idle: ResMut<Idle>,
 ) {
     let touched = events.read().count() > 0;
     let working = models
@@ -72,6 +78,7 @@ fn pace_frames(
         *last_change = Some(now);
     }
     let active = last_change.is_some_and(|last| now.duration_since(last) < LINGER);
+    idle.set_if_neq(Idle(!active));
     let wanted = settings(active);
     if winit.focused_mode != wanted.focused_mode || winit.unfocused_mode != wanted.unfocused_mode {
         *winit = wanted;

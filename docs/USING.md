@@ -95,6 +95,8 @@ window, or press its button, to put the script back.
 
 The toolbar at the top of the 3D view holds the tools for inspecting the result:
 
+- **Source mesh** (M): shows the mesh the object was made from in the result's place, and
+  the result again, to see what the steps changed. The tools for the result wait meanwhile.
 - **View mode**, one of:
   - Shaded: the surface.
   - Thin walls: marks walls thinner than the thickness set beside it, such as a printer's
@@ -172,8 +174,9 @@ ground plane, is cut at the grid's edge.
 | Ctrl + Shift + E | Export the result as PNG slices |
 | F | Frame everything shown |
 | Numpad 1, 3, 7 | Front, side and top views |
+| M | Show the source mesh in place of the result, or the result again |
 | ? | Show or hide the list of controls |
 
-Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F,
+Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F, M,
 the numpad, ?) work only there and while no text field has the keyboard; click outside the
 panel to give them back. Ctrl + Z in the script editor undoes typing there instead.

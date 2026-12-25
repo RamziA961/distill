@@ -9,8 +9,6 @@ use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
 
 use file::{OBJECT_EXTENSION, ObjectError, ObjectFile, SourceFile, StepFile};
-#[cfg(feature = "remote")]
-pub(crate) use files::SourceView;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};

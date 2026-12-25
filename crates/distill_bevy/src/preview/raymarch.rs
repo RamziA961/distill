@@ -4,7 +4,7 @@
 use crate::{
     gpu_types::GpuSdfGrid,
     preview::{
-        PreviewView, RaymarchMaterial, RaymarchMaterialExtension, SectionView,
+        PreviewView, RaymarchMaterial, RaymarchMaterialExtension, SectionView, SurfaceColor,
         THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness, raymarch_material::GpuSection,
     },
     sdf::SdfData,
@@ -45,6 +45,7 @@ pub(super) struct Look<'w> {
     view: Res<'w, PreviewView>,
     section: Res<'w, SectionView>,
     thin: Res<'w, ThinWalls>,
+    color: Res<'w, SurfaceColor>,
 }
 
 impl Look<'_> {
@@ -52,7 +53,7 @@ impl Look<'_> {
     fn material(&self, sdf: &SdfData, world_from_local: Mat4) -> RaymarchMaterial {
         ExtendedMaterial {
             base: StandardMaterial {
-                base_color: Color::linear_rgba(0.0, 1.0, 0.0, 1.0),
+                base_color: self.color.0,
                 ..default()
             },
             extension: RaymarchMaterialExtension {

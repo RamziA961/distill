@@ -29,6 +29,7 @@ mod pace;
 #[cfg(feature = "remote")]
 mod remote;
 mod scene;
+mod source_view;
 
 fn main() -> AppExit {
     let launch = Launch::parse();
@@ -61,13 +62,14 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         ..default()
     }));
     #[cfg(feature = "distill-dev")]
-    app.add_plugins(dev_overlays);
+    app.add_plugins(wireframes);
 
     app.add_plugins((
         DistillPlugins,
         CameraPlugin,
         lighting::LightingPlugin,
         scene::ScenePlugin,
+        source_view::SourceViewPlugin,
         command::CommandPlugin,
         output::OutputPlugin,
         editor::EditorPlugin,
@@ -82,20 +84,21 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         app.add_plugins(pace::PacePlugin);
     }
     #[cfg(feature = "remote")]
-    app.add_plugins(remote::DistillRemotePlugin);
+    app.add_plugins((
+        // The status gives how long frames take.
+        bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+        remote::DistillRemotePlugin,
+    ));
 
     app.add_systems(Startup, spawn_camera);
     app.run()
 }
 
-/// The overlays for working on distill itself: the frame rate, and wireframes.
+/// Draws wireframes: the box around the grid, and the source mesh's edges.
 #[cfg(feature = "distill-dev")]
-fn dev_overlays(app: &mut App) {
-    use bevy::{
-        dev_tools::fps_overlay::FpsOverlayPlugin,
-        pbr::wireframe::{WireframeConfig, WireframePlugin},
-    };
-    app.add_plugins((WireframePlugin::default(), FpsOverlayPlugin::default()))
+fn wireframes(app: &mut App) {
+    use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
+    app.add_plugins(WireframePlugin::default())
         .insert_resource(WireframeConfig {
             global: false,
             default_color: Color::BLACK,
@@ -130,14 +133,5 @@ fn present_mode() -> PresentMode {
 /// The camera starts on the +Z side, looking at the origin, where the result is drawn.
 fn spawn_camera(mut commands: Commands) {
     let orbit = OrbitCamera::looking_from(Vec3::new(0.0, 5.0, 10.0), Vec3::ZERO);
-    commands.spawn((
-        Camera3d::default(),
-        MainCamera,
-        orbit,
-        orbit.transform(),
-        // Overlays such as the FPS counter go in the 3D view, beside a docked editor rather
-        // than under it on the editor's camera.
-        #[cfg(feature = "distill-dev")]
-        bevy::ui::IsDefaultUiCamera,
-    ));
+    commands.spawn((Camera3d::default(), MainCamera, orbit, orbit.transform()));
 }

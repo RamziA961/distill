@@ -82,12 +82,8 @@ inherits = "release"
 debug = "line-tables-only"
 
 [features]
-# Developer overlays (FPS counter, wireframes and the source mesh beside the result) and
-# asset hot reload.
+# Wireframes, of the grid's box and the source mesh, and asset hot reload.
 distill-dev = [
-    "bevy/bevy_dev_tools",
-    "bevy/render_dev_tools",
-    "bevy/ui",
     # Reloads assets, scripts included, when their files change.
     "bevy/file_watcher",
 ]

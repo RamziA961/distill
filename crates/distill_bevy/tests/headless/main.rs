@@ -30,7 +30,7 @@ use bevy::{
 
 use distill_bevy::{
     BvhTargetMarker, DistillPlugins, FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
-    SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
+    SdfData, SdfPipeline, SurfaceColor, VoxelResolution, VoxelizeTargetMarker,
 };
 
 /// Frames to wait for each stage before giving up.
@@ -97,6 +97,8 @@ fn app(pipelined: bool) -> App {
     // The resolution the tests' limits were measured at: their probes and the facets of
     // their spheres are sized in voxels of it.
     app.insert_resource(VoxelResolution(128));
+    // A colour the tests can tell the surface by.
+    app.insert_resource(SurfaceColor(Color::linear_rgb(0.0, 1.0, 0.0)));
     app.finish();
     app.cleanup();
     app

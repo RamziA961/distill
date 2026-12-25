@@ -9,7 +9,10 @@ use std::f32::consts::{PI, TAU};
 use bevy::prelude::*;
 use distill_bevy::{SectionPlane, SectionView};
 
-use crate::camera::pointer::{CameraView, ViewPointer, ViewPointerTaken};
+use crate::{
+    camera::pointer::{CameraView, ViewPointer, ViewPointerTaken},
+    source_view::result_is_shown,
+};
 use handles::{Handles, Part, PlaneAxes};
 
 mod handles;
@@ -36,6 +39,7 @@ impl Plugin for SectionGizmoPlugin {
             .add_systems(
                 Update,
                 drag_section
+                    .run_if(result_is_shown)
                     .in_set(SectionHandles)
                     .before(crate::camera::CameraControls),
             );

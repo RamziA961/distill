@@ -17,6 +17,7 @@ use super::{
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
+    source_view::source_view,
 };
 
 /// What the editor's buttons, its keys or closing the window ask of the object, before the
@@ -36,8 +37,6 @@ pub enum FileCommand {
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    /// Used to draw the source mesh, with the `distill-dev` feature.
-    #[cfg_attr(not(feature = "distill-dev"), allow(dead_code))]
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
@@ -145,8 +144,8 @@ impl Models<'_, '_> {
         Ok(())
     }
 
-    /// Spawns the entity `pipeline` runs on, from `source`. Only its result, a child, is drawn
-    /// there.
+    /// Spawns the entity `pipeline` runs on, from `source`. Only its children, the result
+    /// and the source mesh, are drawn.
     fn spawn_model(&mut self, source: Source, pipeline: SdfPipeline) -> Entity {
         let common = (VoxelizeTargetMarker, pipeline, Visibility::Hidden);
         match source {
@@ -158,8 +157,9 @@ impl Models<'_, '_> {
                     .commands
                     .spawn((common, BvhTargetMarker, Mesh3d(mesh.clone()), placement))
                     .id();
-                #[cfg(feature = "distill-dev")]
-                self.spawn_source_view(model, mesh, (max - min).max_element());
+                let longest = (max - min).max_element();
+                let view = source_view(model, mesh, longest, &mut self.materials);
+                self.commands.spawn(view);
                 model
             }
             Source::Blank(work_box) => {
@@ -176,23 +176,6 @@ impl Models<'_, '_> {
             }
         }
     }
-
-    /// Draws `mesh`, `longest` along its longest side, beside `model`'s result.
-    #[cfg(feature = "distill-dev")]
-    fn spawn_source_view(&mut self, model: Entity, mesh: Handle<Mesh>, longest: f32) {
-        self.commands.spawn((
-            ChildOf(model),
-            SourceView,
-            Mesh3d(mesh),
-            MeshMaterial3d(self.materials.add(StandardMaterial {
-                base_color: Color::linear_rgba(1.0, 0.0, 0.0, 1.0),
-                ..default()
-            })),
-            bevy::pbr::wireframe::Wireframe,
-            Transform::from_translation(-Vec3::X * SOURCE_APART * longest),
-            Visibility::Visible,
-        ));
-    }
 }
 
 /// What a blank object is called until it is saved.
@@ -202,20 +185,6 @@ const BLANK_NAME: &str = "untitled";
 /// units. Only its transform is scaled: its grid, its scripts and its exports keep the
 /// mesh's units.
 const SHOWN_SIZE: f32 = 2.0;
-
-/// How far the source mesh is drawn from the result, along -X, in lengths of its longest
-/// side: far enough that a result grown by a turn about the middle stays clear of it.
-#[cfg(feature = "distill-dev")]
-const SOURCE_APART: f32 = 1.5;
-
-/// The source mesh drawn for comparison, out of the result's way, only with the
-/// `distill-dev` feature: a child of the model's entity, which is not drawn itself.
-#[cfg_attr(
-    not(feature = "distill-dev"),
-    allow(dead_code, reason = "drawn with the distill-dev feature")
-)]
-#[derive(Component)]
-pub(crate) struct SourceView;
 
 /// The corners of the box around `mesh`, both the origin for one with no vertices.
 fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {

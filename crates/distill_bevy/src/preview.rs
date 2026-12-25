@@ -19,7 +19,7 @@ pub use section::{
 pub use section_plane::{SectionPlane, SectionPlaneMaterial};
 pub use view::{
     PreviewView, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
-    STEP_COUNT_SCALE, THIN_WALL_DEFAULT_VOXELS, ThinWalls,
+    STEP_COUNT_SCALE, SurfaceColor, THIN_WALL_DEFAULT_VOXELS, ThinWalls,
 };
 
 /// The material that draws an SDF by raymarching it.
@@ -38,6 +38,7 @@ impl Plugin for PreviewPlugin {
             MaterialPlugin::<SectionPlaneMaterial>::default(),
         ))
         .init_resource::<PreviewView>()
+        .init_resource::<SurfaceColor>()
         .init_resource::<ThinWalls>()
         .init_resource::<SectionView>();
 

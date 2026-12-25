@@ -33,7 +33,7 @@ mod tools;
 /// What the client is told about distill when it connects, for the model using the tools.
 const INSTRUCTIONS: &str = "\
 distill turns a mesh into a signed distance field (SDF), runs a pipeline of shader steps \
-over it in order, and shows the result beside the source mesh; it exports the result as a \
+over it in order, and shows the result; it exports the result as a \
 mesh or as PNG slices for a resin 3D printer. One object is open at a time: a mesh and its \
 pipeline, saved together as a .distill.ron file. `new` starts one with no mesh, whose \
 steps add shapes.

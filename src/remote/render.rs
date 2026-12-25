@@ -22,8 +22,8 @@ use crate::{
     camera::{MainCamera, orbit::OrbitCamera, views::world_box},
     lighting::studio,
     measure::{read_field, region_box},
-    object::SourceView,
     output::new_output_dir,
+    source_view::SourceView,
 };
 
 mod close_up;
@@ -55,24 +55,50 @@ const RESULT: Layers = Layers {
     camera_lit: 4,
 };
 
+/// How far the source mesh is drawn from the result, along -X, in lengths of its longest
+/// side: far enough that a result grown by a turn about the middle stays clear of it.
+const SOURCE_APART: f32 = 1.5;
+
+/// The source mesh as renders see it: beside the result, where the window shows one in the
+/// other's place.
+#[derive(Component)]
+pub(super) struct RenderedSource;
+
+/// The window's source mesh, just made: what it draws, and whose child it is.
+type NewSource = (
+    &'static SourceView,
+    &'static ChildOf,
+    &'static Mesh3d,
+    &'static MeshMaterial3d<StandardMaterial>,
+);
+
 /// A new preview or section.
 type NewResult = Or<(Added<RaymarchRenderTarget>, Added<SectionPlane>)>;
 /// A light just made that lights the scene, and is on no layer of its own.
 type NewSceneLight = (Added<DirectionalLight>, Without<RenderLayers>);
 
-/// Draws the source mesh and the result each on layers of its own as well as the default
-/// one, and puts the scene's lights on those they light, so a render's camera sees only its
+/// Draws the result on layers of its own as well as the default one, and the source mesh
+/// again, beside it, on layers of its own, and puts the scene's lights on those they light, so a render's camera sees only its
 /// subject, without the gizmos, by the lights it asks for. The app's camera, on the default
 /// layer, sees them as before.
 pub(super) fn layer_subjects(
     mut commands: Commands,
-    sources: Query<Entity, Added<SourceView>>,
+    sources: Query<NewSource, Added<SourceView>>,
     results: Query<Entity, NewResult>,
     lights: Query<Entity, NewSceneLight>,
 ) {
     let layers = |of: Layers| RenderLayers::from_layers(&[0, of.scene_lit, of.camera_lit]);
-    for entity in &sources {
-        commands.entity(entity).insert(layers(SOURCE));
+    for (source, model, mesh, material) in &sources {
+        commands.spawn((
+            RenderedSource,
+            model.clone(),
+            mesh.clone(),
+            material.clone(),
+            Transform::from_translation(-Vec3::X * SOURCE_APART * source.longest),
+            RenderLayers::from_layers(&[SOURCE.scene_lit, SOURCE.camera_lit]),
+            // Its model, which is not drawn itself, is hidden.
+            Visibility::Visible,
+        ));
     }
     for entity in &results {
         commands.entity(entity).insert(layers(RESULT));
@@ -160,8 +186,7 @@ type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
 pub(super) struct Subjects<'w, 's> {
     models: Query<'w, 's, Model>,
     previews: Query<'w, 's, Preview>,
-    /// Drawn, and so a render's subject, only with the `distill-dev` feature.
-    sources: Query<'w, 's, Source, With<SourceView>>,
+    sources: Query<'w, 's, Source, With<RenderedSource>>,
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,
 }
@@ -254,12 +279,7 @@ impl Subjects<'_, '_> {
             .sources
             .iter()
             .find(|(of, ..)| of.parent() == model)
-            .ok_or_else(|| {
-                refused(
-                    "No source mesh is drawn: the object has none, or the app was built without \
-                     the distill-dev feature.",
-                )
-            })?;
+            .ok_or_else(|| refused("The object has no source mesh."))?;
         let bounds = distill_core::Aabb::new(bounds.min().into(), bounds.max().into());
         Framed::new(|region| shared(region, &bounds), region, place)
             .ok_or_else(|| refused("The source mesh does not reach there."))

@@ -1,5 +1,5 @@
-//! The bar across the top of the window: what is done with the object as a whole, and which
-//! panels are shown.
+//! The bar across the top of the window: what is done with the object as a whole, which
+//! panels are shown, and how fast the 3D view is drawn.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
 use super::{Actions, Model, history};
 use crate::{
     command::Command,
-    editor::{Editor, ScriptPlace, icon::Icon},
+    editor::{Editor, ScriptPlace, frame_rate, icon::Icon},
     keymap::Action,
     object::History,
     output::PickedSliceKind,
@@ -48,6 +48,8 @@ pub(super) fn contents(
             }
             ui.toggle_value(&mut editor.show_pipeline, Icon::Pipeline.glyph())
                 .on_hover_text("Pipeline");
+            ui.separator();
+            frame_rate::label(ui, editor.frame_rate);
         });
     });
 }

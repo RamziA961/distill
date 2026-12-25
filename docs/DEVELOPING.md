@@ -7,7 +7,7 @@ built, and [EXTENDING.md](EXTENDING.md) how to add to it.
 
 | Task | What it does |
 | --- | --- |
-| `mise run run` | Run with developer overlays (FPS counter, wireframes) |
+| `mise run run` | Run with wireframes and hot reload |
 | `mise run run-remote` | Run with developer overlays and the control server |
 | `mise run run-release` | Optimized build without developer overlays |
 | `mise run profile` | Profile an optimized build with developer overlays in samply |
@@ -37,8 +37,9 @@ modelling task asks for. The modelling evals, for agents, are in
 ## Profiling
 
 The window is drawn at the display's refresh while something changes, and about ten times a
-second while nothing does, which the FPS overlay then shows. To see what a frame really
-costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the time.
+second while nothing does; the top bar gives the rate while something changes. To see what a
+frame really costs, run with `DISTILL_NO_VSYNC=1`, which draws as fast as it can all the
+time.
 
 `mise run profile` records the app's CPU time with
 [samply](https://github.com/mstange/samply) and opens it in the Firefox Profiler; arguments
@@ -51,7 +52,7 @@ to a running one fails.
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | FPS overlay, wireframes, the source mesh beside the result, and reloading files changed outside the app |
+| `distill-dev` | Yes | Wireframes, of the grid's box and the source mesh, and reloading files changed outside the app |
 | `trace` | No | Bevy tracing spans for profiling, for example with Tracy |
 | `remote` | No | The [control server](DRIVING.md#control-server) |
 | `gpu-tests` | No | Builds the tests that need a GPU |
