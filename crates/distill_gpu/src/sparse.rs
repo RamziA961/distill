@@ -392,6 +392,17 @@ impl Pool {
             });
         }
         let (across, down, deep) = atlas(capacity, most);
+        let mut usage = wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
+        // A browser wipes a texture as it is first used. Chromium's have the GPU clear one that
+        // can be drawn to, but copy zeros into any other from the CPU's memory: for a large
+        // pool that takes about 60 ms, which also makes the work it is timed with seem slow,
+        // and what follows be cut into needlessly small parts.
+        if cfg!(target_arch = "wasm32") {
+            usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+        }
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("distill brick pool"),
             size: wgpu::Extent3d {
@@ -403,10 +414,7 @@ impl Pool {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
             format: SDF_FORMAT,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST,
+            usage,
             view_formats: &[],
         });
         Ok(Self {
@@ -460,7 +468,9 @@ mod tests {
             .into_iter()
             .find(|file| file.name == "sparse_field")
             .unwrap();
-        let module = shaders::compile(sparse).unwrap_or_else(|e| panic!("{e}"));
+        let module = shaders::compile(sparse)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .module;
         assert_eq!(
             binding_size(&module, "grid") as usize,
             size_of::<GpuSdfGrid>()

@@ -156,14 +156,22 @@ fn without_char_range(message: &str) -> String {
         .to_string()
 }
 
+/// A shader that compiled and validated.
+#[derive(Clone, Debug)]
+pub struct Compiled {
+    pub module: naga::Module,
+    /// The WGSL `module` was read from, which browsers take in its place.
+    pub(crate) wgsl: String,
+}
+
 /// Compiles one of this crate's modules and validates the result.
-pub(crate) fn compile(file: ShaderFile) -> Result<naga::Module, ShaderError> {
+pub(crate) fn compile(file: ShaderFile) -> Result<Compiled, ShaderError> {
     compile_module(file.module_path(), file.source, None)
 }
 
 /// Compiles `source`, a WESL module that may import `distill::...` modules, and validates
 /// the result. All of its own declarations are kept, even those no entry point uses.
-pub fn compile_source(source: &str) -> Result<naga::Module, ShaderError> {
+pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
     let root = ModulePath {
         origin: PathOrigin::Absolute,
         components: vec!["main".to_string()],
@@ -176,7 +184,7 @@ fn compile_module(
     root: ModulePath,
     root_source: &str,
     extra: Option<(ModulePath, &str)>,
-) -> Result<naga::Module, ShaderError> {
+) -> Result<Compiled, ShaderError> {
     let mut resolver = VirtualResolver::new();
     for file in LIBRARY.iter().chain([
         &BLANK,
@@ -234,7 +242,7 @@ fn compile_module(
         }
         ShaderError::from_naga(message, span, &wgsl, root_source, e.emit_to_string(&wgsl))
     })?;
-    Ok(module)
+    Ok(Compiled { module, wgsl })
 }
 
 #[cfg(test)]

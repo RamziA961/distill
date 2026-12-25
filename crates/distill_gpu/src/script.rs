@@ -16,7 +16,7 @@ use naga::{Expression, Module, ScalarKind, TypeInner};
 
 use crate::{
     parameters::{self, Parameter, ParameterType, ScriptValues},
-    shaders::{self, ShaderError},
+    shaders::{self, Compiled, ShaderError},
 };
 
 /// The function every script defines.
@@ -70,7 +70,7 @@ impl ScriptError {
 #[derive(Clone, Debug)]
 pub struct Script {
     /// With the entry points that run it.
-    pub(crate) module: Module,
+    pub(crate) shader: Compiled,
     parameters: Vec<Parameter>,
     /// Which of the parameters are read from a uniform as it runs, in the order it holds
     /// them. The rest are built into its pipelines.
@@ -90,7 +90,7 @@ impl Script {
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
         // Compile the script alone first, so a missing or misshapen `sdf` is reported as
         // such rather than as an error in the host's entry point.
-        let alone = shaders::compile_source(source)?;
+        let alone = shaders::compile_source(source)?.module;
         check_entry(&alone)?;
         let reads_input = reads_input(&alone);
 
@@ -103,9 +103,9 @@ impl Script {
             .cloned()
             .collect();
         let source = parameters::loading(source, &loaded);
-        let module = shaders::compile_source(&format!("{source}\n{HOST_ENTRY}"))?;
+        let shader = shaders::compile_source(&format!("{source}\n{HOST_ENTRY}"))?;
         Ok(Self {
-            module,
+            shader,
             parameters,
             loaded,
             reads_input,
