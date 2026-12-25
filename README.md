@@ -1,9 +1,10 @@
 # distill
 
-distill is an editor that reshapes 3D models with small shader scripts, on the desktop and
-[in the browser](https://ramzia961.github.io/distill/). Open a mesh, or start from nothing,
-and build up a list of steps, such as growing, hollowing, cutting or adding a shape. Each is
-a script you can edit, tune, reorder or switch off, and the model follows as you do.
+distill is a 3D modelling tool where models are made with code: small shader scripts, run
+live on the GPU, on the desktop and [in the browser](https://ramzia961.github.io/distill/).
+Build a shape from nothing, or start from a mesh and hollow it, cut it, blend shapes into
+it, or bend, twist and texture it. A model is a list of steps, each a script you can edit,
+tune, reorder or switch off, and it follows as you do.
 
 Underneath, the model is a signed distance field (SDF): for every point, how far it is from
 the surface. The GPU makes one from the mesh and runs the steps over it in order. The result
