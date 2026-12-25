@@ -82,8 +82,8 @@ goes back to the script's own. A value whose parameter is no longer in the scrip
 step until you remove it.
 
 Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
-and cut them (`distill::sdf`), ways to turn, mirror, repeat, twist and bend shapes or the
-model (`distill::space`), noise (`distill::noise`), patterns to texture a surface with
+and cut them (`distill::sdf`), ways to turn, place, mirror, repeat, twist and bend shapes or
+the model (`distill::space`), noise (`distill::noise`), patterns to texture a surface with
 (`distill::pattern`), and reading and smoothing the field (`distill::script`). The examples
 in `assets/scripts` show what they can do.
 

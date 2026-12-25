@@ -518,6 +518,47 @@ fn twist_and_bend_turn_each_slice() {
     );
 }
 
+/// A box as wide, tall and deep as `onto` says it lies: across the way it faces, upright,
+/// turned counterclockwise as seen from in front.
+#[test]
+fn shapes_are_placed_facing_a_way() {
+    let grid = grid();
+    let half = Vec3::new(0.6, 0.3, 0.15);
+    let center = Vec3::new(0.1, -0.2, 0.05);
+    let turn = 0.4_f32;
+    // Each way it faces, and which ways its right and its top then point, unturned.
+    let slant = Vec3::new(0.6, 0.0, 0.8);
+    let ways = [
+        (Vec3::Z, Vec3::X, Vec3::Y),
+        (Vec3::X, -Vec3::Z, Vec3::Y),
+        (Vec3::Y, Vec3::X, -Vec3::Z),
+        (-Vec3::Y, -Vec3::X, -Vec3::Z),
+        (slant, Vec3::new(0.8, 0.0, -0.6), Vec3::Y),
+    ];
+    for (front, right, top) in ways {
+        // Of no unit length, as a script's parameters may give it.
+        let normal = front * 2.0;
+        let source = format!(
+            "import distill::sdf::box;
+             import distill::space::onto;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 let q = onto(
+                     p, vec3<f32>({:?}, {:?}, {:?}), vec3<f32>({:?}, {:?}, {:?}), {turn:?});
+                 return box(q, vec3<f32>({:?}, {:?}, {:?}));
+             }}",
+            center.x, center.y, center.z, normal.x, normal.y, normal.z, half.x, half.y, half.z,
+        );
+        let values = run(&grid, &[(&source, &[])]);
+        let (sin, cos) = turn.sin_cos();
+        let turned = [right * cos + top * sin, top * cos - right * sin, front];
+        assert_field(&grid, &values, 1e-4, |_, p| {
+            let q = Vec3::from_array(turned.map(|axis| axis.dot(p - center)));
+            let past = q.abs() - half;
+            Some(past.max(Vec3::ZERO).length() + past.max_element().min(0.0))
+        });
+    }
+}
+
 /// The model itself moved: its field read back at the moved point. A sphere mirrored is
 /// the same sphere, a sphere twisted about its centre too. Points whose turn would carry
 /// them out of the grid, where the field holds the edge's value, are skipped.

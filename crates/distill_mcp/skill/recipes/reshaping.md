@@ -33,7 +33,7 @@ hollowing, cutting and every boolean.
 **texture** - `d - depth * pattern`, with a pattern from `distill::pattern`: `cells` or
 `wood` at `p / size` on any shape; `knurl`, `hexagons`, `weave` or `scales` through `around`
 on what goes round a vertical axis, such as a handle or a vase, or blended from three sides
-with `facing` on anything else. Make `size` ten voxels or more, or it blurs away, and
-`depth` a tenth to a quarter of `size`. To keep it to one part, multiply the depth by a mask
-that is 1 there and falls to 0, such as `smoothstep(0.0, fade, p.y - from)`. It bends the
-field, so it goes last too.
+with `facing` on anything else, or on one side with `onto` from `distill::space`. Make
+`size` ten voxels or more, or it blurs away, and `depth` a tenth to a quarter of `size`. To
+keep it to one part, multiply the depth by a mask that is 1 there and falls to 0, such as
+`smoothstep(0.0, fade, p.y - from)`. It bends the field, so it goes last too.

@@ -7,8 +7,8 @@
 //
 // `wood` and `cells` fill space, so they suit a surface of any shape as they are. The
 // others are flat, and repeat every 1 along x: lay them on a surface with `around`, for one
-// that goes round the y axis, or on any other from three sides, blended by which way it
-// faces:
+// that goes round the y axis; on one side of it with `distill::space::onto`; or all over any
+// other from three sides, blended by which way it faces:
 //
 //     let w = facing(surface_normal(p));
 //     let q = p / size;

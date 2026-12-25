@@ -51,7 +51,7 @@ task calls for, not all.
 
 Before writing a script, read the library's pages, the same way: distill://library/script shows a \
 whole script and the rules a field follows; distill://library/sdf holds shapes and ways to \
-combine, hollow and cut them; distill://library/space turns, mirrors, repeats, twists and \
+combine, hollow and cut them; distill://library/space turns, places, mirrors, repeats, twists and \
 bends shapes or the model itself; distill://library/noise roughens; distill://library/pattern textures a surface, as knurls, \
 scales or leather do. Each says how to call \
 it. Import and reuse them rather than writing your own.
