@@ -6,6 +6,7 @@
 mod bands;
 mod extent;
 mod faces;
+mod patterns;
 mod readback;
 mod reads;
 mod scripts;

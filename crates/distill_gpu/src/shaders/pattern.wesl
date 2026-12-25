@@ -1,0 +1,122 @@
+// Patterns for a surface: each gives a height from 0 to 1 at a point, to raise the surface
+// by, press it in by, or choose between two things with.
+//
+// Raise a pattern by `depth`, or press it in with `+`:
+//
+//     return d - depth * cells(p / size);
+//
+// `wood` and `cells` fill space, so they suit a surface of any shape as they are. The
+// others are flat, and repeat every 1 along x: lay them on a surface with `around`, for one
+// that goes round the y axis; on one side of it with `distill::space::onto`; or all over any
+// other from three sides, blended by which way it faces:
+//
+//     let w = facing(surface_normal(p));
+//     let q = p / size;
+//     let height = w.x * weave(q.zy) + w.y * weave(q.xz) + w.z * weave(q.xy);
+//     return d - depth * height;
+//
+// `surface_normal` is in `distill::script`. A pattern is sharp only if its smallest part is
+// several voxels wide. Like any displacement, it makes the field steeper than a true
+// distance, more as `depth / size` grows: hollow and cut first, and add it last.
+
+import package::noise::{hash, value_noise};
+
+const TAU: f32 = 6.28318530718;
+
+/// Growth rings about the y axis, one per unit, uneven as in wood: each rises slowly and
+/// falls away fast. A trunk along y shows grain down its sides and rings on its ends. Move
+/// the trunk's middle to `c` with `wood((p - c) / size)`.
+fn wood(p: vec3<f32>) -> f32 {
+    let wander = 0.5 * value_noise(vec3<f32>(p.x, 0.2 * p.y, p.z) * 0.5);
+    let ring = fract(length(p.xz) + wander);
+    return min(ring / 0.8, (1.0 - ring) / 0.2);
+}
+
+/// Pebbles about one unit wide with creases between, no two alike, as in coarse leather.
+/// Pressed in rather than raised, hollows with ridges between, as in beaten metal.
+fn cells(p: vec3<f32>) -> f32 {
+    // No pebble's middle in a cell past the neighbours is nearer than this.
+    const FURTHEST: f32 = 1.15;
+    let cell = vec3<i32>(floor(p));
+    var nearest = FURTHEST;
+    var second = FURTHEST;
+    for (var i = 0; i < 27; i++) {
+        let c = cell + vec3<i32>(i % 3, (i / 3) % 3, i / 9) - 1;
+        let random = vec3<f32>(
+            hash(c),
+            hash(c + vec3<i32>(1031, 0, 0)),
+            hash(c + vec3<i32>(0, 2053, 0)),
+        );
+        let away = distance(p, vec3<f32>(c) + 0.15 + 0.7 * random);
+        second = min(second, max(nearest, away));
+        nearest = min(nearest, away);
+    }
+    // Steepest at the creases, and round on top.
+    let from_crease = min(second - nearest, 1.0);
+    return from_crease * (2.0 - from_crease);
+}
+
+/// Six-sided tiles one unit wide, points along y, with grooves `gap` wide between them.
+fn hexagons(q: vec2<f32>, gap: f32) -> f32 {
+    // Tiles' middles lie on two grids, one half a step from the other.
+    const SPACING: vec2<f32> = vec2<f32>(1.0, 1.73205080757);
+    let a = q - SPACING * round(q / SPACING);
+    let b = q - SPACING * (floor(q / SPACING) + 0.5);
+    let from_middle = abs(select(b, a, dot(a, a) < dot(b, b)));
+    let to_edge = 0.5 - max(from_middle.x, dot(from_middle, vec2<f32>(0.5, 0.86602540378)));
+    return smoothstep(0.0, max(0.5 * gap, 1e-4), to_edge);
+}
+
+/// Four-sided points in a diamond grid, each one unit wide and tall, as on a tool's grip.
+fn knurl(q: vec2<f32>) -> f32 {
+    let ridges = abs(fract(vec2<f32>(q.x + q.y, q.x - q.y)) - 0.5) * 2.0;
+    return min(ridges.x, ridges.y);
+}
+
+/// Round strands passing over and under each other, two each way to a unit.
+fn weave(q: vec2<f32>) -> f32 {
+    let s = 2.0 * q;
+    let strand = floor(s);
+    let round_across = cos(0.5 * TAU * (s - strand - 0.5));
+    // Along y in columns, and along x in rows, each over where the other is under.
+    let along = cos(0.5 * TAU * (s.yx - 0.5 + strand));
+    let over = 0.5 + vec2<f32>(0.5, -0.5) * along;
+    return max(round_across.x * over.x, round_across.y * over.y);
+}
+
+/// Overlapping round scales one unit wide, in rows half a unit apart, their tips towards
+/// -y, as on a fish or a roof. Highest at the tips.
+fn scales(q: vec2<f32>) -> f32 {
+    // The row over this point, whose tips may not reach it, and the one beneath.
+    let row = floor(2.0 * q.y) + 1.0;
+    let upper = scale(q, row);
+    let lower = scale(q, row - 1.0);
+    return mix(lower.x * lower.y, upper.x, upper.y);
+}
+
+// The scale of `row` at `q`: its height, and from 0 past its edge to 1 on it.
+fn scale(q: vec2<f32>, row: f32) -> vec2<f32> {
+    let x = q.x - 0.5 * row;
+    let from_middle = vec2<f32>(x - round(x), q.y - 0.5 * row);
+    let to_edge = 0.5 - length(vec2<f32>(from_middle.x, min(from_middle.y, 0.0)));
+    return vec2<f32>(clamp(0.5 - from_middle.y, 0.0, 1.0), smoothstep(0.0, 0.1, to_edge));
+}
+
+/// Where `p` is on a flat pattern wrapped about the y axis, `repeats` times round, a whole
+/// number so that it meets itself. In proportion on a surface `radius` from the axis, and
+/// stretched along x further out: `d - depth * knurl(around(p, 40.0, radius))`. Across flat
+/// ends it runs in to the axis as streaks: multiply the depth by
+/// `1.0 - facing(surface_normal(p)).y` to leave them plain.
+fn around(p: vec3<f32>, repeats: f32, radius: f32) -> vec2<f32> {
+    let count = max(round(repeats), 1.0);
+    return vec2<f32>(atan2(-p.z, p.x) / TAU, p.y / (TAU * radius)) * count;
+}
+
+/// How much of a flat pattern to take from each side of a surface whose normal is `normal`,
+/// adding up to 1: `x` of the pattern at `p.zy`, `y` of it at `p.xz` and `z` of it at
+/// `p.xy`. Where the surface turns from one side to the next, they blend.
+fn facing(normal: vec3<f32>) -> vec3<f32> {
+    let squared = normal * normal;
+    let weights = squared * squared;
+    return weights / max(weights.x + weights.y + weights.z, 1e-6);
+}

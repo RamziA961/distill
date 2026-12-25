@@ -59,6 +59,7 @@ import package::common_types::sdf_to_texel;
 import package::sparse::{
     BRICK, Band, Counter, SIDE, atlas_origin, cell_at, cells_of, corner_index_of,
     corner_voxel_of, field_at, field_held_at,
+    field_held_between,
 };
 import package::sparse_field::grid;
 
@@ -139,28 +140,9 @@ fn voxel_center(id: vec3<u32>) -> vec3<f32> {
 /// The input field at `p`, in model units, interpolated between voxel centres. Outside the
 /// grid it holds the value of the nearest edge.
 fn sample_sdf(p: vec3<f32>) -> f32 {
-    let last = vec3<i32>(grid.resolution) - 1;
-    let g = (p - grid.min) / grid.voxel_size - 0.5;
-    let base = floor(g);
-    let f = clamp(g - base, vec3<f32>(0.0), vec3<f32>(1.0));
-    let i0 = vec3<u32>(clamp(vec3<i32>(base), vec3<i32>(0), last));
-    let i1 = vec3<u32>(clamp(vec3<i32>(base) + 1, vec3<i32>(0), last));
-
     var held = true;
-    let c000 = field_held_at(vec3<u32>(i0.x, i0.y, i0.z), &held);
-    let c100 = field_held_at(vec3<u32>(i1.x, i0.y, i0.z), &held);
-    let c010 = field_held_at(vec3<u32>(i0.x, i1.y, i0.z), &held);
-    let c110 = field_held_at(vec3<u32>(i1.x, i1.y, i0.z), &held);
-    let c001 = field_held_at(vec3<u32>(i0.x, i0.y, i1.z), &held);
-    let c101 = field_held_at(vec3<u32>(i1.x, i0.y, i1.z), &held);
-    let c011 = field_held_at(vec3<u32>(i0.x, i1.y, i1.z), &held);
-    let c111 = field_held_at(vec3<u32>(i1.x, i1.y, i1.z), &held);
-
-    let x00 = mix(c000, c100, f.x);
-    let x10 = mix(c010, c110, f.x);
-    let x01 = mix(c001, c101, f.x);
-    let x11 = mix(c011, c111, f.x);
-    return note_read(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z) * grid.voxel_size, held);
+    let value = field_held_between((p - grid.min) / grid.voxel_size - 0.5, &held);
+    return note_read(value * grid.voxel_size, held);
 }
 
 /// The input field averaged over `p` and six points `radius` model units away along the
@@ -175,6 +157,18 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
     sum += sample_sdf(p + vec3<f32>(0.0, 0.0, radius));
     sum += sample_sdf(p - vec3<f32>(0.0, 0.0, radius));
     return sum / 7.0;
+}
+
+/// Which way the input's surface nearest `p` faces: a unit vector pointing out of the solid,
+/// or zero where the field is flat.
+fn surface_normal(p: vec3<f32>) -> vec3<f32> {
+    let x = vec3<f32>(grid.voxel_size, 0.0, 0.0);
+    let slope = vec3<f32>(
+        sample_sdf(p + x) - sample_sdf(p - x),
+        sample_sdf(p + x.yxz) - sample_sdf(p - x.yxz),
+        sample_sdf(p + x.yzx) - sample_sdf(p - x.yzx),
+    );
+    return slope / max(length(slope), 1e-20);
 }
 
 // The input field at voxel `id`'s centre, in model units.

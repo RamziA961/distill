@@ -1,12 +1,12 @@
 // Ways to move space: each takes the point `p` and gives the point to evaluate a field at,
-// so the field shows turned, mirrored, repeated, twisted or bent.
+// so the field shows turned, placed, mirrored, repeated, twisted or bent.
 //
 // On a shape, evaluate the shape at the moved point: `box(rotate(p, axis, 0.5), size)`. On
 // the model itself, read the input field there with `distill::script::sample_sdf`:
 //
 //     return sample_sdf(twist(p, 2.0));
 //
-// Turning and mirroring keep a true distance. Twisting and bending stretch the field, more
+// Turning, placing and mirroring keep a true distance. Twisting and bending stretch the field, more
 // as their rate and the model's size grow, so steps after them that rely on true
 // distances, such as `shell`, come out uneven; put those first. Read past the grid's
 // edge, the input field holds the edge's value. The grid leaves room for a model turned
@@ -23,6 +23,29 @@ fn rotate(p: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
     let c = cos(angle);
     let s = sin(angle);
     return p * c - cross(axis, p) * s + axis * dot(axis, p) * (1.0 - c);
+}
+
+/// The point a shape or a flat pattern is evaluated at to show placed at `center`, facing
+/// along `normal`, of any length but 0: x and y lie across it, as seen from in front, and z
+/// is how far in front of it `p` is. Its y points as near to +y as it can, or to -z when it
+/// faces straight up or down, then `turn` radians counterclockwise from there. A slot cut
+/// 0.1 deep: `op_difference(d, box(onto(p, center, normal, 0.0), vec3<f32>(0.3, 0.05, 0.1)))`.
+/// A pattern across it, on a side of the model that faces that way: `knurl(q.xy / size)`,
+/// where `q` is this point.
+fn onto(p: vec3<f32>, center: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f32> {
+    let front = normalize(normal);
+    let level = abs(front.y) > 0.999;
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), level);
+    let right = normalize(cross(up, front));
+    let away = p - center;
+    let across = vec2<f32>(dot(away, right), dot(away, cross(front, right)));
+    let c = cos(turn);
+    let s = sin(turn);
+    return vec3<f32>(
+        c * across.x + s * across.y,
+        c * across.y - s * across.x,
+        dot(away, front),
+    );
 }
 
 /// The point a field is evaluated at to show its side in front of a plane, where
