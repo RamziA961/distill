@@ -83,14 +83,16 @@ impl Models<'_, '_> {
         Ok(())
     }
 
-    /// Opens the object file or imports the mesh at `path`, in place of `old`.
+    /// Opens the object file or imports the mesh at `path`, which holds `contents`, in place
+    /// of `old`.
     pub(super) fn load(
         &mut self,
         command: FileCommand,
         path: &Path,
+        contents: std::io::Result<Vec<u8>>,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
-        let bytes = std::fs::read(path)?;
+        let bytes = contents?;
         let (object_path, file) = if command == FileCommand::Open {
             let text = String::from_utf8(bytes).map_err(|_| ObjectError::NotText)?;
             (Some(path.to_path_buf()), ObjectFile::read(&text)?)
@@ -266,7 +268,7 @@ pub fn run_file_command(
     }
     let mut load = |command: FileCommand, path: &Path| {
         models
-            .load(command, path, object)
+            .load(command, path, std::fs::read(path), object)
             .map_err(|error| failure(command, path, &error))
     };
     match command {

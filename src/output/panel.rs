@@ -20,8 +20,9 @@ use strum::IntoEnumIterator;
 use super::{ExportKind, ExportRequest, Exporting, snapshot::file_tag, start_export};
 use crate::{
     command::{CommandError, Outcome, run_sent},
+    dialog::{FAILED, MARGIN, QUIET, ROUNDING},
     editor::Icon,
-    file_dialog::{HAS_FILES, NO_FILES, Picking, starting_in},
+    files::{self, Picking, starting_in},
     keymap::Action,
     object::OpenObject,
 };
@@ -81,15 +82,18 @@ struct Saved {
     what: String,
     /// The folder it is in.
     folder: PathBuf,
-    /// When, in seconds since the app started.
-    at: f64,
+    /// How much longer to show it, in seconds.
+    left: f32,
 }
 
 enum Stage {
     /// Picking a format.
     Choosing,
     /// Picking where to write `model`, in the system's dialog.
-    Picking { dialog: Picking, model: Entity },
+    Picking {
+        dialog: Picking<PathBuf>,
+        model: Entity,
+    },
     /// Waiting for `model`'s steps to settle, to write it to the path picked.
     Settling { path: PathBuf, model: Entity },
     /// Reading the result back from the GPU.
@@ -172,6 +176,7 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
         }
         if panel.stage.is_none() {
             panel.error = None;
+            panel.saved = None;
             panel.stage = Some(Stage::Choosing);
         }
         if slices {
@@ -182,18 +187,16 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
 
 /// Asks where to write `object`: a file for a mesh, and for slices the folder to put theirs
 /// in.
-fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking {
+fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking<PathBuf> {
     let beside = object.path().and_then(Path::parent);
     let dialog = starting_in(panel.folder.as_deref().or(beside));
     match panel.format {
         Format::Mesh(format) => {
             let extension = format.extension();
-            let dialog = dialog
-                .add_filter(format.name(), &[extension])
-                .set_file_name(format!("{}.{extension}", object.export_name()));
-            Picking::new(dialog.save_file())
+            let name = format!("{}.{extension}", object.export_name());
+            files::pick_to_write(dialog.add_filter(format.name(), &[extension]), name)
         }
-        Format::Slices => Picking::folder(dialog),
+        Format::Slices => files::pick_folder(dialog),
     }
 }
 
@@ -239,11 +242,10 @@ fn export(world: &mut World) {
     let mut panel = world.resource_mut::<ExportPanel>();
     let stage = panel.stage.take().expect("checked above");
     let result = advance(world, stage);
-    let at = world.resource::<Time<Real>>().elapsed_secs_f64();
     let mut panel = world.resource_mut::<ExportPanel>();
     match result {
         Ok(ControlFlow::Continue(stage)) => panel.stage = Some(stage),
-        Ok(ControlFlow::Break(outcome)) => panel.saved = saved(outcome, at),
+        Ok(ControlFlow::Break(outcome)) => panel.saved = saved(outcome),
         Err(error) => {
             panel.error = Some(error);
             panel.stage = Some(Stage::Choosing);
@@ -280,8 +282,7 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
         }
         Stage::Reading(exporting) => {
             if exporting.is_ready(world.resource::<RenderDevice>())? {
-                let written = async move { exporting.write() };
-                Stage::Writing(AsyncComputeTaskPool::get().spawn(written))
+                Stage::Writing(AsyncComputeTaskPool::get().spawn(exporting.write()))
             } else {
                 Stage::Reading(exporting)
             }
@@ -295,8 +296,8 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
     Ok(ControlFlow::Continue(stage))
 }
 
-/// What `outcome` says was written, `at` this time.
-fn saved(outcome: Outcome, at: f64) -> Option<Saved> {
+/// What `outcome` says was written.
+fn saved(outcome: Outcome) -> Option<Saved> {
     let (what, folder) = match outcome {
         Outcome::Written { dir, files } => {
             let names = files.iter().filter_map(|file| file.file_name()?.to_str());
@@ -306,20 +307,21 @@ fn saved(outcome: Outcome, at: f64) -> Option<Saved> {
         Outcome::Slices { dir, count } => (format!("{count} images"), dir),
         _ => return None,
     };
-    Some(Saved { what, folder, at })
+    Some(Saved {
+        what,
+        folder,
+        left: SAVED_SECONDS,
+    })
 }
 
 /// The panel's width, in logical pixels, within its margins.
 const WIDTH: f32 = 272.0;
-/// The space around what is in the panel, and between its parts.
-const MARGIN: i8 = 14;
+/// The space between its parts.
 const GAP: f32 = 12.0;
-const ROUNDING: u8 = 6;
-/// Text that explains, still easy to read on the panel.
-const QUIET: egui::Color32 = egui::Color32::from_gray(150);
-const FAILED: egui::Color32 = egui::Color32::from_rgb(240, 120, 105);
 /// How long what was saved is shown, in seconds.
-const SAVED_SECONDS: f64 = 5.0;
+const SAVED_SECONDS: f32 = 5.0;
+/// The most of that one frame uses up, in seconds: writing holds frames up in a browser.
+const LONGEST_FRAME: f32 = 0.1;
 
 fn button_id() -> egui::Id {
     egui::Id::new("export button")
@@ -355,7 +357,7 @@ fn draw_panel(
     let ctx = contexts.ctx_mut()?.clone();
     let opened = !std::mem::replace(&mut *was_open, panel.stage.is_some());
     if panel.stage.is_none() {
-        draw_saved(&ctx, &mut panel, time.elapsed_secs_f64());
+        draw_saved(&ctx, &mut panel, time.delta_secs());
         return Ok(());
     }
     if opened {
@@ -415,9 +417,7 @@ fn draw_panel(
     // The button in the top bar closes the panel by itself.
     let on_button = (ctx.pointer_interact_pos()).is_some_and(|pointer| button.contains(pointer));
     let outside = shown.response.clicked_elsewhere() && !on_button;
-    if export && !HAS_FILES {
-        panel.error = Some(CommandError::new(NO_FILES));
-    } else if let (true, Some(object)) = (export, object) {
+    if let (true, Some(object)) = (export, object) {
         panel.error = None;
         panel.stage = Some(Stage::Picking {
             dialog: open_dialog(panel, &object),
@@ -529,11 +529,12 @@ fn main_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
 }
 
 /// Notes what was last saved, where the panel was, for [`SAVED_SECONDS`].
-fn draw_saved(ctx: &egui::Context, panel: &mut ResMut<ExportPanel>, now: f64) {
-    let Some(saved) = &panel.saved else {
+fn draw_saved(ctx: &egui::Context, panel: &mut ExportPanel, frame_seconds: f32) {
+    let Some(saved) = &mut panel.saved else {
         return;
     };
-    if now - saved.at > SAVED_SECONDS {
+    saved.left -= frame_seconds.min(LONGEST_FRAME);
+    if saved.left < 0.0 {
         panel.saved = None;
         return;
     }
@@ -548,7 +549,7 @@ fn draw_saved(ctx: &egui::Context, panel: &mut ResMut<ExportPanel>, now: f64) {
                 ui.add(egui::Label::new(egui::RichText::new(&what).strong()).truncate())
                     .on_hover_text(what);
             });
-            let folder = saved.folder.display().to_string();
+            let folder = files::place(&saved.folder);
             ui.add(egui::Label::new(egui::RichText::new(&folder).color(QUIET)).truncate())
                 .on_hover_text(folder);
         });
@@ -558,6 +559,26 @@ fn draw_saved(ctx: &egui::Context, panel: &mut ResMut<ExportPanel>, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Else it would come back once the panel closes, as if of an export that failed since.
+    #[test]
+    fn opening_the_panel_drops_the_note_of_the_last_export() {
+        let mut app = App::new();
+        app.add_message::<Action>()
+            .insert_resource(ExportPanel {
+                saved: saved(Outcome::Slices {
+                    dir: PathBuf::new(),
+                    count: 1,
+                }),
+                ..default()
+            })
+            .add_systems(Update, open_panel);
+        app.world_mut().write_message(Action::Export);
+        app.update();
+        let panel = app.world().resource::<ExportPanel>();
+        assert!(panel.stage.is_some());
+        assert!(panel.saved.is_none());
+    }
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("distill-{name}-{}", std::process::id()));

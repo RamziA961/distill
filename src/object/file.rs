@@ -19,6 +19,8 @@ use distill_bevy::{
 use distill_core::{ReadMeshError, TriangleMesh};
 use serde::{Deserialize, Serialize};
 
+use crate::files;
+
 /// The extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill.ron";
 
@@ -335,6 +337,11 @@ impl SourceFile {
 /// file in the folder or one under it is read: not a device, nor a path to another machine.
 fn read_beside(folder: &Path, file: &str) -> std::io::Result<Vec<u8>> {
     let inside = |part| matches!(part, Component::Normal(_) | Component::CurDir);
+    if !files::ON_DISK {
+        return Err(std::io::Error::other(
+            "a browser gives only the file picked; a .glb holds everything in one",
+        ));
+    }
     let path = folder.join(file);
     if !Path::new(file).components().all(inside) {
         return Err(std::io::Error::other("it is outside the mesh's folder"));

@@ -115,7 +115,7 @@ clients, and the sub-agents of others, cannot read resources.
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, the file's format in `src/object/file.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
-| Dialogs and the window's title | `src/object/window.rs`; the system's file dialogs in `src/file_dialog.rs` |
+| Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |

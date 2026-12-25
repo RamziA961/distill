@@ -1,0 +1,119 @@
+//! What opens over the window, looking alike: questions and errors in its middle, and the
+//! Export panel.
+
+use bevy_egui::egui;
+
+use crate::editor::Icon;
+
+/// The space around what is in a dialog.
+pub const MARGIN: i8 = 14;
+pub const ROUNDING: u8 = 6;
+/// Text that explains, still easy to read.
+pub const QUIET: egui::Color32 = egui::Color32::from_gray(150);
+pub const FAILED: egui::Color32 = egui::Color32::from_rgb(240, 120, 105);
+
+/// A dialog's width, in logical pixels, within its margins.
+const WIDTH: f32 = 340.0;
+const BUTTON: egui::Vec2 = egui::vec2(84.0, 30.0);
+
+/// Shows a dialog in the middle of the window until it is answered: `title`, under it `body`
+/// if there is more to say, and `buttons` from the right. Gives what `buttons` gives, and
+/// whether the dialog was left with Escape or a click beside it.
+pub fn show<T>(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    body: &str,
+    buttons: impl FnOnce(&mut egui::Ui) -> T,
+) -> (T, bool) {
+    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(MARGIN + 4);
+    let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
+    let shown = modal.show(ctx, |ui| {
+        ui.set_width(WIDTH);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        ui.horizontal_top(|ui| {
+            ui.label(
+                egui::RichText::new(Icon::Failed.glyph())
+                    .size(20.0)
+                    .color(FAILED),
+            );
+            ui.vertical(|ui| {
+                ui.add_space(1.0);
+                ui.add(egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap());
+                if !body.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(body).color(QUIET)).wrap());
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let row = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(egui::vec2(WIDTH, BUTTON.y), row, buttons)
+            .inner
+    });
+    let left = shown.should_close();
+    (shown.inner, left)
+}
+
+/// Shows `error`, written as what failed and then why. Gives whether it was dismissed.
+pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
+    let (title, body) = what_and_why(error);
+    let (closed, left) = show(ctx, "error", title, &body, |ui| main_button(ui, "OK"));
+    closed || left || ctx.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
+/// What failed, and why as a sentence of its own.
+fn what_and_why(error: &str) -> (&str, String) {
+    let Some((what, why)) = error.split_once(": ") else {
+        return (error, String::new());
+    };
+    let mut letters = why.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    let mut why: String = first.chain(letters).collect();
+    if !why.ends_with(['.', '!', '?']) {
+        why.push('.');
+    }
+    (what, why)
+}
+
+/// The button most likely wanted, filled. Gives whether it was clicked.
+pub fn main_button(ui: &mut egui::Ui, text: &str) -> bool {
+    let look = ui.visuals().selection;
+    let text = egui::RichText::new(text).color(look.stroke.color);
+    add_button(ui, egui::Button::new(text).fill(look.bg_fill))
+}
+
+/// Another choice. Gives whether it was clicked.
+pub fn button(ui: &mut egui::Ui, text: &str) -> bool {
+    add_button(ui, egui::Button::new(text))
+}
+
+/// A choice that loses something. Gives whether it was clicked.
+pub fn losing_button(ui: &mut egui::Ui, text: &str) -> bool {
+    add_button(
+        ui,
+        egui::Button::new(egui::RichText::new(text).color(FAILED)),
+    )
+}
+
+fn add_button(ui: &mut egui::Ui, button: egui::Button) -> bool {
+    ui.add(button.corner_radius(ROUNDING).min_size(BUTTON))
+        .clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_split_into_what_failed_and_why() {
+        assert_eq!(
+            what_and_why("Could not open cow.obj: the mesh cannot be read: it is empty"),
+            (
+                "Could not open cow.obj",
+                "The mesh cannot be read: it is empty.".to_string()
+            )
+        );
+        let whole = "No object is open.";
+        assert_eq!(what_and_why(whole), (whole, String::new()));
+    }
+}

@@ -1,23 +1,20 @@
 //! Writing the result as a mesh: OBJ and STL.
 
-use std::{
-    fs::File,
-    io::BufWriter,
-    path::{Path, PathBuf},
-};
-
 use bevy::prelude::*;
-use distill_core::{Field, TriangleMesh, surface_nets};
+use distill_core::{Field, surface_nets};
 use distill_protocol::MeshFormat;
 use strum::IntoEnumIterator;
 
-use super::ReadBack;
-use crate::command::{CommandError, Outcome};
+use super::{ReadBack, cannot_write};
+use crate::{
+    command::{CommandError, Outcome},
+    files::Folder,
+};
 
-/// Meshes each of `fields` and writes it into `dir` under its name as `format`, or as each
+/// Meshes each of `fields` and writes it into `folder` under its name as `format`, or as each
 /// there is, in the source mesh's local space.
 pub(super) fn write_meshes(
-    dir: PathBuf,
+    folder: Folder,
     format: Option<MeshFormat>,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
@@ -30,8 +27,13 @@ pub(super) fn write_meshes(
             continue;
         }
         for format in MeshFormat::iter().filter(|each| format.is_none_or(|only| only == *each)) {
-            let path = dir.join(format!("{name}.{}", format.extension()));
-            match write_file(&path, &mesh, format) {
+            let file = format!("{name}.{}", format.extension());
+            let path = folder.path().join(&file);
+            let written = folder.write(&file, |out| match format {
+                MeshFormat::Stl => mesh.write_stl(out),
+                MeshFormat::Obj => mesh.write_obj(out),
+            });
+            match written {
                 Ok(()) => {
                     info!(
                         vertices = mesh.positions.len(),
@@ -41,7 +43,7 @@ pub(super) fn write_meshes(
                     );
                     files.push(path);
                 }
-                Err(error) => problems.push(format!("Cannot write {}: {error}", path.display())),
+                Err(error) => problems.push(cannot_write(&path, &error).to_string()),
             }
         }
     }
@@ -54,13 +56,9 @@ pub(super) fn write_meshes(
     for problem in problems {
         warn!("{problem}");
     }
+    let dir = folder.path().to_path_buf();
+    folder
+        .finish()
+        .map_err(|error| cannot_write(&dir, &error))?;
     Ok(Outcome::Written { dir, files })
-}
-
-fn write_file(path: &Path, mesh: &TriangleMesh, format: MeshFormat) -> std::io::Result<()> {
-    let file = BufWriter::new(File::create(path)?);
-    match format {
-        MeshFormat::Stl => mesh.write_stl(file),
-        MeshFormat::Obj => mesh.write_obj(file),
-    }
 }

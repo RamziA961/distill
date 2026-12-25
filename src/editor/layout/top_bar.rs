@@ -9,6 +9,7 @@ use super::{Actions, Model, history};
 use crate::{
     command::Command,
     editor::{Editor, ScriptPlace, frame_rate, icon::Icon},
+    files,
     keymap::Action,
     object::History,
     output,
@@ -61,8 +62,10 @@ fn file_menu(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>
         menu_item(ui, action, true, requests);
     }
     ui.separator();
-    for action in [Action::Save, Action::SaveAs] {
-        menu_item(ui, action, open, requests);
+    menu_item(ui, Action::Save, open, requests);
+    // A browser downloads the object either way.
+    if files::ON_DISK {
+        menu_item(ui, Action::SaveAs, open, requests);
     }
 }
 

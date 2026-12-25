@@ -58,6 +58,14 @@ wgsl-parse = { workspace = true }
 # In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }
+# Downloads, several files in one as a zip.
+js-sys = "0.3"
+# With the file picked, as rfd never answers for one that cannot be read.
+rfd = { version = "0.18.0", features = ["file-handle-inner"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "HtmlAnchorElement", "Url", "Window"] }
+zip = { version = "9.10", default-features = false }
 
 [[test]]
 name = "headless"

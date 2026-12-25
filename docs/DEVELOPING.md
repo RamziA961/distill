@@ -53,10 +53,10 @@ to a running one fails.
 
 ## In a browser
 
-The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU, but it
-cannot open, save or export there yet, and there is no page for it: `mise run lint-web`
-keeps it building. What differs is behind `cfg(target_family = "wasm")`. A page cannot wait
-for the GPU, start threads or read the clock with `std::time::Instant`, so take Bevy's.
+The app also builds for `wasm32-unknown-unknown` and runs in a browser with WebGPU. There is
+no page for it yet: `mise run lint-web` keeps it building. What differs is behind
+`cfg(target_family = "wasm")`. A page cannot wait for the GPU, start threads or read the
+clock with `std::time::Instant`, so take Bevy's.
 
 ## Cargo features
 

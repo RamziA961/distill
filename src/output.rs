@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
+    tasks::block_on,
 };
 use distill_bevy::{FieldAt, PendingSparseRead, ReadbackError, SdfData};
 use distill_core::{Field, SparseField};
@@ -15,6 +16,7 @@ use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
     command::{CommandError, Outcome},
+    files::Folder,
     object::OpenObject,
 };
 
@@ -114,7 +116,7 @@ fn copy_fields(
 pub fn export(world: &mut World, request: ExportRequest) -> Result<Outcome, CommandError> {
     let exporting = start_export(world, request)?;
     let device = world.resource::<RenderDevice>().wgpu_device();
-    exporting.finish(|copy| copy.wait(device))
+    block_on(exporting.finish(|copy| copy.wait(device)))
 }
 
 impl Exporting {
@@ -134,12 +136,12 @@ impl Exporting {
     /// # Panics
     ///
     /// Before [`Self::is_ready`] says so.
-    fn write(self) -> Result<Outcome, CommandError> {
-        self.finish(PendingSparseRead::finish)
+    async fn write(self) -> Result<Outcome, CommandError> {
+        self.finish(PendingSparseRead::finish).await
     }
 
     /// As [`Self::write`], with each field had from its copy by `read`.
-    fn finish(
+    async fn finish(
         self,
         read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
     ) -> Result<Outcome, CommandError> {
@@ -157,7 +159,7 @@ impl Exporting {
                 export::write_meshes(output_dir(dir, "export")?, format, fields)
             }
             ExportKind::Slices(kind) => {
-                snapshot::write_slices(output_dir(dir, "snapshot")?, kind, fields)
+                snapshot::write_slices(output_dir(dir, "snapshot")?, kind, fields).await
             }
         }
     }
@@ -165,6 +167,10 @@ impl Exporting {
 
 fn cannot_read(entity: Entity, error: &ReadbackError) -> CommandError {
     CommandError::new(format!("Cannot read the SDF of {entity}: {error}"))
+}
+
+fn cannot_write(path: &Path, error: &std::io::Error) -> CommandError {
+    CommandError::new(format!("Cannot write {}: {error}", path.display()))
 }
 
 /// An SDF's entity and its field, read back from the GPU.
@@ -211,12 +217,13 @@ fn fields(
 }
 
 /// `dir`, made if it is not there, or else a new folder in `temp/` for `kind`.
-fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<PathBuf, CommandError> {
+fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<Folder, CommandError> {
     let made = match dir {
-        Some(dir) => std::fs::create_dir_all(&dir).map(|()| dir.clone()),
+        Some(dir) => Ok(dir),
         None => new_output_dir(kind),
     };
-    made.map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
+    made.and_then(Folder::create)
+        .map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
 }
 
 /// A new folder for one press's output, such as `temp/snapshot-003`: the first number not

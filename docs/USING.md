@@ -155,6 +155,11 @@ Export (Ctrl + E, or the button in the top bar) opens a panel to pick a format i
 It keeps the format and the folder until the app closes, and waits for the steps to finish
 before it writes. A note says what was saved and where.
 
+In a browser, exporting and saving download the file instead, to wherever the browser keeps
+downloads, with slices together in a zip. A page cannot tell whether a download was
+cancelled, so an object counts as saved once its download starts. A `.gltf` that needs other
+files beside it cannot be imported there: use a `.glb`.
+
 ## Size and detail
 
 Sizes are in model units, the mesh's own if there is one.
