@@ -25,6 +25,8 @@ pub(super) enum Icon {
     Thickness,
     Camera,
     CameraLight,
+    /// The grid the model stands on.
+    Floor,
     Help,
     Preview,
     MoveUp,
@@ -61,6 +63,7 @@ impl Icon {
             Self::Thickness => regular::ARROWS_IN_LINE_HORIZONTAL,
             Self::Camera => regular::VIDEO_CAMERA,
             Self::CameraLight => regular::FLASHLIGHT,
+            Self::Floor => regular::GRID_FOUR,
             Self::Help => regular::QUESTION,
             Self::Preview => regular::EYE,
             Self::MoveUp => regular::ARROW_UP,

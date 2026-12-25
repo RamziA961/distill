@@ -26,6 +26,9 @@ mod section_gizmo;
 mod toolbar;
 mod warnings;
 
+pub use measure::ModelTotals;
+#[cfg(test)]
+pub use measure::Totals;
 use warnings::Warning;
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for

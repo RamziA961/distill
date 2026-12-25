@@ -26,6 +26,9 @@ mesh does.
   straight ahead hides a groove. They stay where they are, brightest on the front, or follow
   the camera if the user has them. A render brings the same three on its own camera unless
   asked for the scene's, as an agent judges by single pictures from any side.
+- **The floor and the background** are the app's, and only the window's: a render draws its
+  subject alone, as lines around it would tell an agent nothing. The floor follows the size
+  worked out for the key, so it moves once a change has settled.
 - **The same code reads fields everywhere.** The raymarcher and the GPU passes share
   `sparse.wesl`. It takes its bindings from `distill::sparse_field`, which the app replaces
   with one binding the field in a material's group.
@@ -68,4 +71,5 @@ and a resize replaces fields of hundreds of MB.
 | Section's handles | `src/editor/section_gizmo.rs` |
 | Measuring tools | `src/editor/measure.rs`, with each tool in `src/editor/measure/` |
 | Camera, lights | `src/camera.rs`, `src/lighting.rs` |
+| Floor, background | `src/scene.rs`, with the WESL in `src/scene/` |
 | Pace and GPU setup | `src/pace.rs`, `src/gpu.rs` |
