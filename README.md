@@ -1,12 +1,19 @@
 # distill
 
-distill reshapes 3D models for printing. It turns a triangle mesh into a signed distance
-field (SDF) on the GPU, runs a pipeline of small shader scripts over it, each one a step
-such as growing, hollowing, cutting or adding a shape, and turns the result back into a
-mesh, or into PNG slices for a resin printer.
+distill is an editor that reshapes 3D models with small shader scripts, on the desktop and
+[in the browser](https://ramzia961.github.io/distill/). Open a mesh, or start from nothing,
+and build up a list of steps, such as growing, hollowing, cutting or adding a shape. Each is
+a script you can edit, tune, reorder or switch off, and the model follows as you do.
 
-**Status:** early development. It opens OBJ, STL and glTF meshes and exports OBJ and STL
-meshes and PNG slices; the slicer for resin printers is still to come.
+Underneath, the model is a signed distance field (SDF): for every point, how far it is from
+the surface. The GPU makes one from the mesh and runs the steps over it in order. The result
+can be cut open and measured, and exported as a mesh or as PNG slices.
+
+It opens OBJ, STL and glTF meshes, and exports STL and OBJ. It also runs from the command
+line, and coding agents can model with it through its MCP server.
+
+**Status:** early development. Slices come out at the model's own resolution, not yet at a
+resin printer's layers and pixels.
 
 ## Requirements
 
