@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use bevy::{
     prelude::*,
-    tasks::{IoTaskPool, Task, block_on, futures_lite::FutureExt, poll_once},
     window::{PrimaryWindow, WindowCloseRequested},
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -16,7 +15,11 @@ use super::{
     file::OBJECT_EXTENSION,
     files::{Models, failure, is_object_file, not_started, save},
 };
-use crate::command::{CommandError, CommandFailed, run_sent};
+use crate::{
+    command::{CommandError, CommandFailed, run_sent},
+    file_dialog::{Picking, starting_in},
+    output::ExportPanel,
+};
 
 /// What the window adds: the object or mesh to open first, the file dialogs, questions
 /// about unsaved changes, the window's title and closing it.
@@ -91,7 +94,7 @@ struct Prompts {
 struct Dialog {
     /// Open, ImportMesh or SaveAs.
     command: FileCommand,
-    task: Task<Option<PathBuf>>,
+    picking: Picking,
 }
 
 /// Opens what the command line asks for. With nothing asked, the app starts with nothing
@@ -134,9 +137,11 @@ fn handle_requests(
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
     mut exit: MessageWriter<AppExit>,
+    exporting: Res<ExportPanel>,
 ) {
     for request in requests.read() {
-        if prompts.dialog.is_some() {
+        // One of the system's dialogs at a time.
+        if prompts.dialog.is_some() || exporting.is_picking() {
             continue;
         }
         let mut object = object.as_deref_mut();
@@ -180,24 +185,20 @@ fn handle_requests(
 /// Opens the native file dialog for `command` (Open, ImportMesh or SaveAs), in the open
 /// object's folder.
 fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
-    let mut dialog = rfd::AsyncFileDialog::new();
-    if let Some(folder) = object
-        .and_then(|object| object.path.as_deref())
-        .and_then(Path::parent)
-    {
-        dialog = dialog.set_directory(folder);
-    }
+    let folder = object.and_then(|object| object.path.as_deref()?.parent());
+    let dialog = starting_in(folder);
     let objects = |dialog: rfd::AsyncFileDialog| dialog.add_filter("distill object", &["ron"]);
-    let picked = match command {
-        FileCommand::Open => objects(dialog).pick_file().boxed(),
-        FileCommand::ImportMesh => dialog
-            // Some desktops tell the cases apart.
-            .add_filter(
-                "Mesh",
-                &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
-            )
-            .pick_file()
-            .boxed(),
+    let picking = match command {
+        FileCommand::Open => Picking::new(objects(dialog).pick_file()),
+        FileCommand::ImportMesh => Picking::new(
+            dialog
+                // Some desktops tell the cases apart.
+                .add_filter(
+                    "Mesh",
+                    &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
+                )
+                .pick_file(),
+        ),
         _ => {
             let stem = object.map_or("untitled", |object| {
                 object
@@ -206,15 +207,11 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
                     .or_else(|| Path::new(&object.name).file_stem().and_then(|s| s.to_str()))
                     .unwrap_or(&object.name)
             });
-            objects(dialog)
-                .set_file_name(format!("{stem}.{OBJECT_EXTENSION}"))
-                .save_file()
-                .boxed()
+            let dialog = objects(dialog).set_file_name(format!("{stem}.{OBJECT_EXTENSION}"));
+            Picking::new(dialog.save_file())
         }
     };
-    let task = IoTaskPool::get()
-        .spawn(async move { picked.await.map(|handle| handle.path().to_path_buf()) });
-    Dialog { command, task }
+    Dialog { command, picking }
 }
 
 /// Does what the file dialog was opened for, once it is answered.
@@ -226,7 +223,7 @@ fn finish_dialog(
     let Some(dialog) = prompts.dialog.as_mut() else {
         return;
     };
-    let Some(answer) = block_on(poll_once(&mut dialog.task)) else {
+    let Some(answer) = dialog.picking.answer() else {
         return;
     };
     let command = dialog.command;

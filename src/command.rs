@@ -90,8 +90,8 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
         Command::SetBoxSize { size } => {
             ran(world.run_system_cached_with(object::set_box_size, size))
         }
-        Command::ExportMesh { dir, name } => {
-            ran(world.run_system_cached_with(output::export_mesh, (dir, name)))
+        Command::ExportMesh { dir, name, format } => {
+            ran(world.run_system_cached_with(output::export_mesh, (dir, name, format)))
         }
         Command::ExportSlices { dir, kind, name } => {
             ran(world.run_system_cached_with(output::export_slices, (dir, kind, name)))

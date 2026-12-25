@@ -66,7 +66,8 @@ pub enum Command {
         /// The box's side, in model units.
         size: f32,
     },
-    /// Meshes the result and writes it as OBJ and STL files. Answers with the files.
+    /// Meshes the result and writes it as a file of one format, or of each. Answers with the
+    /// files.
     ExportMesh {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
@@ -75,6 +76,9 @@ pub enum Command {
         /// default the object's file name without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
+        /// The format to write. By default both, a file of each.
+        #[serde(default)]
+        format: Option<MeshFormat>,
     },
     /// Writes the result as a stack of PNG slices, one per layer of the grid. Answers with
     /// the folder and how many slices it holds.
@@ -82,7 +86,7 @@ pub enum Command {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
-        /// What the slices show. By default, the kind picked in the pipeline window.
+        /// What the slices show. By default, occupancy.
         #[serde(default)]
         kind: Option<SliceKind>,
         /// What to start the slices' names with: `name_<kind>_<layer>.png`. By default the
@@ -223,6 +227,34 @@ pub enum Outcome {
     Redone { redone: String },
 }
 
+/// A file format a mesh is written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshFormat {
+    /// Wavefront OBJ, as text: triangles that share their corners.
+    Obj,
+    /// Binary STL: triangles alone, as slicers for 3D printers read.
+    Stl,
+}
+
+impl MeshFormat {
+    /// What the format is called where it is picked.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stl => "STL mesh",
+            Self::Obj => "OBJ mesh",
+        }
+    }
+
+    /// The extension of a file in it.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Stl => "stl",
+            Self::Obj => "obj",
+        }
+    }
+}
+
 /// What PNG slices show, one image per layer of the grid.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
@@ -333,10 +365,11 @@ mod tests {
             }
         );
         assert_eq!(
-            read(r#"{"command": "export_mesh", "name": "bust"}"#),
+            read(r#"{"command": "export_mesh", "name": "bust", "format": "stl"}"#),
             Command::ExportMesh {
                 dir: None,
                 name: Some("bust".into()),
+                format: Some(MeshFormat::Stl),
             }
         );
         assert_eq!(

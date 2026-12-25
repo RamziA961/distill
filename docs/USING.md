@@ -143,11 +143,17 @@ than set to fit in memory, or may have holes or missing parts. Hover one for wha
 
 ## Exporting
 
-Export mesh (Ctrl + E) writes the result as OBJ and STL. Export slices (Ctrl + Shift + E)
-writes it as a stack of PNG images, one per layer of voxels, showing what is picked beside
-the button: inside and outside, the signed or absolute distance, or one image of the surface
-seen from above. Each export goes in a new numbered folder in `temp/`, in the folder the app
-runs from, its files named after the object: `cow.obj`, `cow_occ_000.png`.
+Export (Ctrl + E, or the button in the top bar) opens a panel to pick a format in:
+
+- **STL** for 3D printing, or **OBJ** for modelling. The export button then asks for the
+  file to write.
+- **PNG slices** (Ctrl + Shift + E opens the panel on them): an image for each layer of
+  voxels, showing the inside and outside, the signed or absolute distance, or one image of
+  the surface seen from above. The export button then asks for a folder, and puts them in a
+  new one inside it, such as `cow_occ`.
+
+It keeps the format and the folder until the app closes, and waits for the steps to finish
+before it writes. A note says what was saved and where.
 
 ## Size and detail
 
@@ -175,8 +181,8 @@ ground plane, is cut at the grid's edge.
 | Ctrl + O | Open an object |
 | Ctrl + S | Save the object; Ctrl + Shift + S saves it under another name |
 | Ctrl + Z | Undo a change to the steps; Ctrl + Shift + Z redoes it |
-| Ctrl + E | Export the result as a mesh |
-| Ctrl + Shift + E | Export the result as PNG slices |
+| Ctrl + E | Export the result |
+| Ctrl + Shift + E | Export the result, starting with PNG slices |
 | F | Frame everything shown |
 | Numpad 1, 3, 7 | Front, side and top views |
 | M | Show the source mesh in place of the result, or the result again |

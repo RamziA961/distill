@@ -9,7 +9,7 @@ const TOOLBAR_SIZE: f32 = 18.0;
 
 /// What an icon stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter)]
-pub(super) enum Icon {
+pub enum Icon {
     /// The model shaded as a solid.
     Shaded,
     /// How many samples the preview takes for each pixel.
@@ -41,6 +41,14 @@ pub(super) enum Icon {
     Undo,
     Redo,
     History,
+    /// A mesh for 3D printing.
+    StlMesh,
+    /// A mesh for modelling.
+    ObjMesh,
+    /// The model as layers.
+    Slices,
+    /// Something was done.
+    Done,
     /// The pipeline's panel.
     Pipeline,
     /// The script editor, and a step that runs a script.
@@ -55,7 +63,7 @@ pub(super) enum Icon {
 
 impl Icon {
     /// Its character in the icon font, to write within a text.
-    pub(super) fn glyph(self) -> &'static str {
+    pub fn glyph(self) -> &'static str {
         match self {
             Self::Shaded => regular::SPHERE,
             Self::StepCount => regular::FIRE,
@@ -79,6 +87,10 @@ impl Icon {
             Self::Undo => regular::ARROW_U_UP_LEFT,
             Self::Redo => regular::ARROW_U_UP_RIGHT,
             Self::History => regular::CLOCK_COUNTER_CLOCKWISE,
+            Self::StlMesh => regular::CUBE,
+            Self::ObjMesh => regular::CUBE_TRANSPARENT,
+            Self::Slices => regular::STACK,
+            Self::Done => regular::CHECK_CIRCLE,
             Self::Pipeline => regular::SIDEBAR_SIMPLE,
             Self::Script => regular::CODE,
             Self::BuiltIn => regular::PACKAGE,

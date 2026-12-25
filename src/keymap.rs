@@ -36,9 +36,9 @@ pub enum Action {
     Undo,
     /// Puts back the last change undone.
     Redo,
-    /// Meshes every computed SDF and writes OBJ and STL files.
-    ExportMesh,
-    /// Writes every computed SDF as a stack of PNG slices.
+    /// Opens the Export panel, on the format last picked, or closes it.
+    Export,
+    /// Opens the Export panel on PNG slices.
     ExportSlices,
     /// Turns and moves the camera to fit everything shown.
     FrameAll,
@@ -77,10 +77,10 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 15] = {
         (Action::SaveAs, "Save as…", app(CTRL_SHIFT, Key::S)),
         (Action::Undo, "Undo", app(CTRL, Key::Z)),
         (Action::Redo, "Redo", app(CTRL_SHIFT, Key::Z)),
-        (Action::ExportMesh, "Export mesh", app(CTRL, Key::E)),
+        (Action::Export, "Export…", app(CTRL, Key::E)),
         (
             Action::ExportSlices,
-            "Export slices",
+            "Export slices…",
             app(CTRL_SHIFT, Key::E),
         ),
         (
@@ -251,7 +251,7 @@ fn view_keys(
 }
 
 /// Passes the file actions on to the open object, to ask for a path or about unsaved
-/// changes, and sends the export commands.
+/// changes, and sends the commands that need neither.
 fn file_actions(
     mut actions: MessageReader<Action>,
     mut files: MessageWriter<FileRequest>,
@@ -264,21 +264,6 @@ fn file_actions(
             Action::ImportMesh => FileCommand::ImportMesh,
             Action::Save => FileCommand::Save,
             Action::SaveAs => FileCommand::SaveAs,
-            Action::ExportMesh => {
-                commands.write(RunCommand(Command::ExportMesh {
-                    dir: None,
-                    name: None,
-                }));
-                continue;
-            }
-            Action::ExportSlices => {
-                commands.write(RunCommand(Command::ExportSlices {
-                    dir: None,
-                    kind: None,
-                    name: None,
-                }));
-                continue;
-            }
             Action::Undo => {
                 commands.write(RunCommand(Command::Undo));
                 continue;
@@ -394,7 +379,7 @@ mod tests {
             .collect();
         let at = |action| order.iter().position(|a| *a == action).unwrap();
         assert!(at(Action::SaveAs) < at(Action::Save));
-        assert!(at(Action::ExportSlices) < at(Action::ExportMesh));
+        assert!(at(Action::ExportSlices) < at(Action::Export));
     }
 
     #[test]

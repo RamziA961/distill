@@ -80,11 +80,9 @@ fn drive(world: &mut World) {
                     return fail(world, &problems.join("\n"));
                 }
                 let outcome = match &world.resource::<Run>().job {
-                    Job::Export(ExportArgs {
-                        dir, name, slices, ..
-                    }) => {
-                        let (dir, name, slices) = (dir.clone(), name.clone(), *slices);
-                        write(world, dir, name, slices.map(Into::into))
+                    Job::Export(args) => {
+                        let args = args.clone();
+                        write(world, &args)
                     }
                     Job::Measure(args) => {
                         let request = args.request();
@@ -139,7 +137,7 @@ fn open(world: &mut World, file: &Path) -> Result<(), String> {
 }
 
 /// Whether the opened model's pipeline has settled.
-fn settled(world: &mut World) -> bool {
+pub(crate) fn settled(world: &mut World) -> bool {
     let mut statuses = world.query::<&PipelineStatus>();
     let mut statuses = statuses.iter(world).peekable();
     statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
@@ -179,19 +177,14 @@ fn problems(world: &mut World) -> Vec<String> {
     problems
 }
 
-/// Writes the mesh, and the slices if asked for, into `dir`, named `name` or after the
-/// object, printing each mesh file written and then the slices' folder. They are written
+/// Writes the mesh, and the slices if asked for, as `args` say, printing each mesh file written and then the slices' folder. They are written
 /// into a folder beside `dir` and moved in once every one is, so a run that fails partway
 /// leaves nothing behind.
-fn write(
-    world: &mut World,
-    dir: PathBuf,
-    name: Option<String>,
-    slices: Option<distill_protocol::SliceKind>,
-) -> Result<(), String> {
-    let staging = staging_dir(&dir);
-    let written = write_into(world, &staging, name, slices)
-        .and_then(|written| move_into(&staging, &dir).map(|()| written));
+fn write(world: &mut World, args: &ExportArgs) -> Result<(), String> {
+    let dir = &args.dir;
+    let staging = staging_dir(dir);
+    let written = write_into(world, &staging, args)
+        .and_then(|written| move_into(&staging, dir).map(|()| written));
     let _ = std::fs::remove_dir_all(&staging);
     let (mesh, sliced) = written?;
     for file in mesh {
@@ -203,23 +196,23 @@ fn write(
     Ok(())
 }
 
-/// Runs the export commands into `dir`: answers with the mesh files' names and whether
+/// Runs the export commands `args` ask for, into `dir`: answers with the mesh files' names and whether
 /// slices were written.
 fn write_into(
     world: &mut World,
     dir: &Path,
-    name: Option<String>,
-    slices: Option<distill_protocol::SliceKind>,
+    args: &ExportArgs,
 ) -> Result<(Vec<OsString>, bool), String> {
     let mut commands = vec![Command::ExportMesh {
         dir: Some(dir.to_path_buf()),
-        name: name.clone(),
+        name: args.name.clone(),
+        format: args.format.map(Into::into),
     }];
-    if let Some(kind) = slices {
+    if let Some(kind) = args.slices {
         commands.push(Command::ExportSlices {
             dir: Some(dir.to_path_buf()),
-            kind: Some(kind),
-            name,
+            kind: Some(kind.into()),
+            name: args.name.clone(),
         });
     }
     let (mut mesh, mut sliced) = (Vec::new(), false);

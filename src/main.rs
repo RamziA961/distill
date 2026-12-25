@@ -15,6 +15,7 @@ use crate::{
 mod camera;
 mod command;
 mod editor;
+mod file_dialog;
 mod gpu;
 mod headless;
 mod job;
@@ -71,7 +72,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         scene::ScenePlugin,
         source_view::SourceViewPlugin,
         command::CommandPlugin,
-        output::OutputPlugin,
+        output::ExportPanelPlugin,
         editor::EditorPlugin,
         keymap::KeymapPlugin,
         object::ObjectPlugin,
