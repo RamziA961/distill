@@ -4,6 +4,8 @@
 //! CI has no GPU, so these run only locally.
 
 mod blank;
+mod budget;
+mod fitting;
 mod pipelines;
 mod raymarch;
 mod reads;
@@ -13,6 +15,7 @@ mod section;
 mod thin_walls;
 mod voxelize;
 
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use bevy::{
@@ -30,8 +33,9 @@ use bevy::{
 
 use distill_bevy::{
     BvhTargetMarker, DistillPlugins, FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
-    SdfData, SdfPipeline, SurfaceColor, VoxelResolution, VoxelizeTargetMarker,
+    SdfData, SdfPipeline, SurfaceColor, VoxelResolution, VoxelizeTargetMarker, VoxelizedSdf,
 };
+use distill_core::{Field, SdfGrid, SparseField};
 
 /// Frames to wait for each stage before giving up.
 const MAX_FRAMES: u32 = 200;
@@ -201,20 +205,31 @@ fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
 }
 
 /// Copies an entity's field `at` back to the CPU, as its value at every voxel; `None` while
-/// its mesh is voxelized again, or a run that ran out of bricks, or leaked past them, is
-/// still being done again.
+/// [`try_read_sparse_at`] gives none.
 fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f32>> {
+    let read = try_read_sparse_at(world, entity, at)?;
+    let field = Field::sparse(&read);
+    let layers = |z| {
+        layers(&field.grid, z)
+            .map(|index| field.at(index))
+            .collect()
+    };
+    let parts: Vec<Vec<f32>> = on_every_core(&field.grid, layers);
+    Some(parts.concat())
+}
+
+/// Copies an entity's field `at` back to the CPU; `None` while its mesh is voxelized again,
+/// or a run that ran out of bricks, or leaked past them, is still being done again.
+fn try_read_sparse_at(world: &World, entity: Entity, at: FieldAt) -> Option<SparseField> {
     let read = world.get::<SdfData>(entity).unwrap().read_back_at(
         at,
         world.resource::<RenderDevice>(),
         world.resource::<RenderQueue>(),
     )?;
-    let read = match read {
-        Err(distill_gpu::ReadbackError::NotWhole) => return None,
-        read => read.unwrap(),
-    };
-    let field = distill_core::Field::sparse(&read);
-    Some(field.grid.indices().map(|index| field.at(index)).collect())
+    match read {
+        Err(distill_gpu::ReadbackError::NotWhole) => None,
+        read => Some(read.unwrap()),
+    }
 }
 
 /// Grows the shape by `amount`, 0.25 unless set.
@@ -259,21 +274,87 @@ fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
     piped
 }
 
+fn settle(app: &mut App, entity: Entity, what: &str) {
+    update_until(app, what, |world| {
+        world
+            .get::<PipelineStatus>(entity)
+            .is_some_and(PipelineStatus::is_settled)
+    });
+}
+
+/// Settles `entity`'s pipeline as [`settle`] does, giving each grid its mesh was voxelized
+/// on, in turn.
+fn settle_counting_grids(app: &mut App, entity: Entity, what: &str) -> Vec<SdfGrid> {
+    let mut grids: Vec<SdfGrid> = Vec::new();
+    update_until(app, what, |world| {
+        if let Some(voxelized) = world.get::<VoxelizedSdf>(entity)
+            && grids.last() != Some(&voxelized.grid)
+        {
+            grids.push(voxelized.grid);
+        }
+        world
+            .get::<PipelineStatus>(entity)
+            .is_some_and(PipelineStatus::is_settled)
+    });
+    grids
+}
+
+fn status(world: &World, entity: Entity) -> &PipelineStatus {
+    world.get::<PipelineStatus>(entity).unwrap()
+}
+
 /// Whether the piped SDF is the voxelized mesh it started from minus `amount` at every
-/// voxel.
+/// voxel. Asked every frame until it is, so it looks no further than the first voxel that is
+/// not.
 fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
-    let grid = world.get::<SdfData>(piped).unwrap().grid;
-    let Some(plain) = try_read_back_at(world, piped, FieldAt::Source) else {
+    let read = |at| try_read_sparse_at(world, piped, at);
+    let Some((plain, piped)) = read(FieldAt::Source).zip(read(FieldAt::Result)) else {
         return false;
     };
-    let Some(piped) = try_read_back_at(world, piped, FieldAt::Result) else {
-        return false;
+    let (plain, piped) = (Field::sparse(&plain), Field::sparse(&piped));
+    plain.grid.resolution == piped.grid.resolution
+        && on_every_core(&plain.grid, |z| {
+            layers(&plain.grid, z)
+                .all(|index| offset_by(&piped.grid, plain.at(index), amount, piped.at(index)))
+        })
+        .into_iter()
+        .all(|same| same)
+}
+
+/// What `each` makes of the layers of `grid` along z, shared out between the CPU's cores, in
+/// order: fields have millions of voxels, and tests read many.
+fn on_every_core<T: Send>(grid: &SdfGrid, each: impl Fn(Range<u32>) -> T + Sync) -> Vec<T> {
+    let depth = grid.resolution.z;
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
+    let share = depth.div_ceil(cores).max(1);
+    std::thread::scope(|scope| {
+        let each = &each;
+        let parts: Vec<_> = (0..depth)
+            .step_by(share as usize)
+            .map(|start| scope.spawn(move || each(start..(start + share).min(depth))))
+            .collect();
+        (parts.into_iter())
+            .map(|part| part.join().unwrap())
+            .collect()
+    })
+}
+
+/// The voxels of `grid`'s layers `z`, in its storage order.
+fn layers(grid: &SdfGrid, z: Range<u32>) -> impl Iterator<Item = UVec3> {
+    let n = grid.resolution;
+    z.flat_map(move |z| (0..n.y).flat_map(move |y| (0..n.x).map(move |x| UVec3::new(x, y, z))))
+}
+
+/// [`layers`] goes over a grid as its own indices do.
+#[test]
+fn layers_are_in_storage_order() {
+    let grid = SdfGrid {
+        min: Vec3::ZERO,
+        voxel_size: 1.0,
+        resolution: UVec3::new(3, 4, 21),
     };
-    plain.len() == piped.len()
-        && plain
-            .iter()
-            .zip(&piped)
-            .all(|(&p, &s)| offset_by(&grid, p, amount, s))
+    let parts: Vec<Vec<UVec3>> = on_every_core(&grid, |z| layers(&grid, z).collect());
+    assert_eq!(parts.concat(), grid.indices().collect::<Vec<_>>());
 }
 
 fn assert_offset(world: &World, piped: Entity, amount: f32) {
