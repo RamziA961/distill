@@ -67,8 +67,8 @@ pub struct ExportRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportKind {
-    /// The surface as a mesh, in this format or each there is.
-    Mesh(Option<MeshFormat>),
+    /// The surface as a mesh, in this format.
+    Mesh(MeshFormat),
     /// An image for each of the grid's layers.
     Slices(SliceKind, SlicesAs),
 }

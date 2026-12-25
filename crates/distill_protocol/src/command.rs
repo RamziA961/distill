@@ -66,17 +66,16 @@ pub enum Command {
         /// The box's side, in model units.
         size: f32,
     },
-    /// Meshes the result and writes it as a file of one format, or of each. Answers with the
-    /// files.
+    /// Meshes the result and writes it as a file. Answers with the file.
     ExportMesh {
         /// The folder to write into, made if missing. By default a new folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
-        /// What to call the files, without an extension: `name.obj` and `name.stl`. By
-        /// default the object's file name without its extension, such as `cow`.
+        /// What to call the file, without an extension. By default the object's file name
+        /// without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
-        /// The format to write. By default both, a file of each.
+        /// The format to write. By default STL.
         #[serde(default)]
         format: Option<MeshFormat>,
     },
@@ -232,13 +231,21 @@ pub enum Outcome {
 }
 
 /// A file format a mesh is written in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
+)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
 pub enum MeshFormat {
+    /// Binary STL: triangles alone, as slicers for 3D printers read.
+    #[default]
+    Stl,
     /// Wavefront OBJ, as text: triangles that share their corners.
     Obj,
-    /// Binary STL: triangles alone, as slicers for 3D printers read.
-    Stl,
 }
 
 impl MeshFormat {
@@ -264,6 +271,11 @@ impl MeshFormat {
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
 )]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
 pub enum SliceKind {
     /// White outside the surface, black inside.
     #[default]

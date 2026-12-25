@@ -70,7 +70,7 @@ impl OpenObject {
         self.path.as_deref()
     }
 
-    /// What exports are named by default: the object's file name without its extension,
+    /// What files made from it are named by default: the object's file name without its extension,
     /// `cow` for `cow.distill.ron` or `cow.obj`.
     pub fn export_name(&self) -> &str {
         stem(&self.name)

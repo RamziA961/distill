@@ -32,13 +32,26 @@ fn path(picked: Option<FileHandle>) -> Option<PathBuf> {
     Some(picked?.path().to_path_buf())
 }
 
-/// Writes `contents` to `path`, beside and then moved over what is there, so a failed write
-/// leaves that whole.
+/// Writes `contents` to `path`, as [`write_whole`] does.
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_whole(path, |file| file.write_all(contents))
+}
+
+/// Writes what `write` does to `path`, beside and then moved over what is there, so a failed
+/// write leaves that whole.
+fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
-    std::fs::write(&partial, contents)?;
-    std::fs::rename(&partial, path)
+    let written = || {
+        let mut file = BufWriter::new(File::create(&partial)?);
+        write(&mut file)?;
+        file.flush()?;
+        std::fs::rename(&partial, path)
+    };
+    written().inspect_err(|_| _ = std::fs::remove_file(&partial))
 }
 
 /// Shows `title` in the browser's tab: here, there is none.
@@ -74,8 +87,26 @@ impl Folder {
         name: &str,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut file = BufWriter::new(File::create(self.0.join(name))?);
-        write(&mut file)?;
-        file.flush()
+        write_whole(&self.0.join(name), write)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_leaves_the_file_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("distill-whole-{}", std::process::id()));
+        let folder = Folder::create(dir.clone()).unwrap();
+        folder.write("a", |out| out.write_all(b"before")).unwrap();
+        let failed = folder.write("a", |out| {
+            out.write_all(b"half")?;
+            Err(io::Error::other("no more room"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"before");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

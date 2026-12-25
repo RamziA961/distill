@@ -206,12 +206,12 @@ fn write_into(
     let mut commands = vec![Command::ExportMesh {
         dir: Some(dir.to_path_buf()),
         name: args.name.clone(),
-        format: args.format.map(Into::into),
+        format: Some(args.format),
     }];
     if let Some(kind) = args.slices {
         commands.push(Command::ExportSlices {
             dir: Some(dir.to_path_buf()),
-            kind: Some(kind.into()),
+            kind: Some(kind),
             name: args.name.clone(),
             unzipped: args.unzipped,
         });

@@ -91,7 +91,7 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
             ran(world.run_system_cached_with(object::set_box_size, size))
         }
         Command::ExportMesh { dir, name, format } => {
-            let kind = ExportKind::Mesh(format);
+            let kind = ExportKind::Mesh(format.unwrap_or_default());
             output::export(world, ExportRequest { dir, name, kind })
         }
         Command::ExportSlices {

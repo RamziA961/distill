@@ -1,7 +1,7 @@
 //! The open object in the app's window: the file dialogs, the questions about unsaved
 //! changes, the window's title and closing it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevy::{
     prelude::*,
@@ -201,13 +201,7 @@ fn open_dialog(command: FileCommand, object: Option<&OpenObject>) -> Dialog {
             Dialog::Load(command, files::pick_to_read(dialog))
         }
         _ => {
-            let stem = object.map_or("untitled", |object| {
-                object
-                    .name
-                    .strip_suffix(&format!(".{OBJECT_EXTENSION}"))
-                    .or_else(|| Path::new(&object.name).file_stem().and_then(|s| s.to_str()))
-                    .unwrap_or(&object.name)
-            });
+            let stem = object.map_or("untitled", OpenObject::export_name);
             let name = format!("{stem}.{OBJECT_EXTENSION}");
             Dialog::SaveAs(files::pick_to_write(objects(dialog), name))
         }

@@ -127,3 +127,4 @@ none.
 | 2026-12-25 | In a browser, objects and meshes are opened by upload, and saved and exported by download. All the app's reading and writing of the user's files goes through `src/files.rs`, which has one half for disk and one for a browser. |
 | 2026-12-25 | A web page for the app, in `web/`, built by Trunk. A `web` profile and `wasm-opt` make it small to download. |
 | 2026-12-25 | Slices are written as one zip everywhere, not only in a browser. `distill export --unzipped` and `unzipped` in `export_slices` still write a folder of images. |
+| 2026-12-25 | `distill export` and `export_mesh` write one file, an STL unless asked for an OBJ, in place of both. |

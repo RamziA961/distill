@@ -68,7 +68,7 @@ impl Default for ExportPanel {
     fn default() -> Self {
         Self {
             stage: None,
-            format: Format::Mesh(MeshFormat::Stl),
+            format: Format::Mesh(MeshFormat::default()),
             slices: SliceKind::default(),
             folder: None,
             error: None,
@@ -126,7 +126,7 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, Comman
     Ok(ExportRequest {
         dir: Some(dir),
         name: Some(name),
-        kind: ExportKind::Mesh(Some(format)),
+        kind: ExportKind::Mesh(format),
     })
 }
 
@@ -597,7 +597,7 @@ mod tests {
             let expected = ExportRequest {
                 dir: Some(dir.clone()),
                 name: Some(name.into()),
-                kind: ExportKind::Mesh(Some(MeshFormat::Stl)),
+                kind: ExportKind::Mesh(MeshFormat::Stl),
             };
             assert_eq!(request, Ok(expected), "{picked}");
         }

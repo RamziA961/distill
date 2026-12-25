@@ -63,13 +63,13 @@ With `--headless`:
 
 ## `distill export FILE DIR`
 
-Writes the result into `DIR`, made if missing: the mesh as OBJ and STL, or one of them, and
-a PNG for each layer of the grid, together in a zip, if `--slices` asks for them.
+Writes the result into `DIR`, made if missing: the mesh, and a PNG for each layer of the
+grid, together in a zip, if `--slices` asks for them.
 
 | Option | Default | |
 | --- | --- | --- |
 | `--name NAME` | The file's name without its extension, such as `cow` | What to name the files, without an extension or a folder. |
-| `--format FORMAT` | Both | Write the mesh as `obj` or `stl` alone. |
+| `--format FORMAT` | `stl` | Write the mesh as `stl` or `obj`. |
 | `--slices KIND` | None | Also write slices showing `KIND`, one of the four below: `cow_occ.zip`, or a PNG for the kind that is one image. |
 | `--unzipped` | Off | Write each slice as a file of its own in `DIR`, rather than in a zip. |
 
@@ -84,7 +84,6 @@ It prints each file written, one a line, or `DIR` for unzipped slices:
 
 ```sh
 $ distill export assets/objects/cow.distill.ron out --slices occupancy --headless
-out/cow.obj
 out/cow.stl
 out/cow_occ.zip
 ```
