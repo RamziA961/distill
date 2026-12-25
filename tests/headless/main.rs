@@ -5,6 +5,7 @@
 mod benchmark;
 mod blank;
 mod export;
+mod import;
 
 use std::{
     ffi::OsStr,

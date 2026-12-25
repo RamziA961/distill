@@ -5,8 +5,8 @@ field (SDF) on the GPU, runs a pipeline of small shader scripts over it, each on
 such as growing, hollowing, cutting or adding a shape, and turns the result back into a
 mesh, or into PNG slices for a resin printer.
 
-**Status:** early development. It opens OBJ meshes and exports OBJ and STL meshes and PNG
-slices; the slicer for resin printers is still to come.
+**Status:** early development. It opens OBJ and STL meshes and exports OBJ and STL meshes
+and PNG slices; the slicer for resin printers is still to come.
 
 ## Requirements
 

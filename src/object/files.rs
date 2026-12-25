@@ -95,7 +95,10 @@ impl Models<'_, '_> {
             let text = String::from_utf8(bytes).map_err(|_| ObjectError::NotText)?;
             (Some(path.to_path_buf()), ObjectFile::read(&text)?)
         } else {
-            (None, ObjectFile::new(SourceFile::obj(bytes)?, Vec::new()))
+            (
+                None,
+                ObjectFile::new(SourceFile::import(path, bytes)?, Vec::new()),
+            )
         };
         self.replace(old, object_path, file_name(path), file)
     }

@@ -3,13 +3,17 @@
 //! nothing else. Strings are written as they are, not escaped, so scripts and the mesh read
 //! line by line and diff well.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
-use bevy::{mesh::Mesh, prelude::*};
-use bevy_obj::{ObjSettings, mesh::load_obj_as_mesh};
+use bevy::{
+    asset::RenderAssetUsages,
+    mesh::{Mesh, PrimitiveTopology},
+    prelude::*,
+};
 use distill_bevy::{
     Operation, Pipeline, PipelineStep, ScriptSource, StepKind, StepScript, WorkBox, step_label,
 };
+use distill_core::{ReadMeshError, TriangleMesh};
 use serde::{Deserialize, Serialize};
 
 /// The extension of object files.
@@ -39,7 +43,7 @@ pub struct ObjectFile {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum SourceFile {
     /// A mesh: the text of an OBJ file, kept as it was read so saving writes it back
-    /// unchanged.
+    /// unchanged. Meshes of other formats are turned into one as they are imported.
     Obj(String),
     /// Nothing, in a work box `size` model units a side.
     Blank { size: f32 },
@@ -225,7 +229,7 @@ pub enum ObjectError {
     #[error("the mesh is not text")]
     NotText,
     #[error("the mesh cannot be read: {0}")]
-    Mesh(#[from] bevy_obj::mesh::ObjError),
+    Mesh(#[from] ReadMeshError),
     #[error(
         "the work box's size, {0}, must be from {min} to {max}",
         min = WorkBox::SIDES.start(),
@@ -273,9 +277,20 @@ impl ObjectFile {
 }
 
 impl SourceFile {
-    /// The OBJ file in `bytes`.
-    pub fn obj(bytes: Vec<u8>) -> Result<Self, ObjectError> {
-        String::from_utf8(bytes)
+    /// The mesh file called `path`, holding `bytes`: an STL if named as one, or else an OBJ.
+    pub fn import(path: &Path, bytes: Vec<u8>) -> Result<Self, ObjectError> {
+        let is = |extension: &str| {
+            let named = path.extension();
+            named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
+        };
+        let obj = if is("stl") {
+            let mut obj = Vec::new();
+            TriangleMesh::read_stl(&bytes)?.write_obj(&mut obj)?;
+            obj
+        } else {
+            bytes
+        };
+        String::from_utf8(obj)
             .map(Self::Obj)
             .map_err(|_| ObjectError::NotText)
     }
@@ -284,8 +299,8 @@ impl SourceFile {
     pub fn load(&self) -> Result<Source, ObjectError> {
         Ok(match self {
             Self::Obj(text) => {
-                let mesh = load_obj_as_mesh(text.as_bytes(), &ObjSettings::default())?;
-                Source::Mesh(Box::new(mesh))
+                let mesh = TriangleMesh::read_obj(text)?;
+                Source::Mesh(Box::new(shaded(&mesh)))
             }
             Self::Blank { size } => {
                 Source::Blank(WorkBox::new(*size).ok_or(ObjectError::BoxSize(*size))?)
@@ -300,6 +315,24 @@ impl SourceFile {
             Self::Blank { size } => Some(*size),
         }
     }
+}
+
+/// The angle between two triangles, in radians, past which the edge they share is drawn sharp.
+const SHARPEST: f32 = std::f32::consts::FRAC_PI_3;
+
+/// `mesh` as Bevy draws it, each triangle with corners of its own, as edges are shaded by.
+fn shaded(mesh: &TriangleMesh) -> Mesh {
+    let positions: Vec<_> = mesh
+        .iter_triangles()
+        .flat_map(|t| [t.a, t.b, t.c])
+        .collect();
+    let normals = mesh.corner_normals(SHARPEST).into_flattened();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
 /// `pipeline`'s steps as written in a file, or an error if a script has not loaded.
@@ -375,6 +408,21 @@ mod tests {
         let text = object(vec![step(None, "line one\nline two\n")]).write();
         assert!(text.contains("\nline two\n"), "{text}");
         assert!(text.contains("\nv 1 0 0\n"), "{text}");
+    }
+
+    /// An STL is kept as the text of an OBJ, so it is saved as any mesh is, whatever the case
+    /// of its extension.
+    #[test]
+    fn an_stl_is_imported_as_an_obj() {
+        let mut stl = Vec::new();
+        let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
+        mesh.write_stl(&mut stl).unwrap();
+        for name in ["part.stl", "PART.STL"] {
+            let source = SourceFile::import(Path::new(name), stl.clone()).unwrap();
+            assert_eq!(source, SourceFile::Obj(TRIANGLE.into()), "{name}");
+        }
+        let source = SourceFile::import(Path::new("part.obj"), TRIANGLE.into()).unwrap();
+        assert_eq!(source, SourceFile::Obj(TRIANGLE.into()));
     }
 
     #[test]
@@ -470,7 +518,7 @@ mod tests {
     #[test]
     fn a_mesh_that_is_not_text_is_refused() {
         assert!(matches!(
-            SourceFile::obj(vec![0xff, 0xfe]),
+            SourceFile::import(Path::new("part.obj"), vec![0xff, 0xfe]),
             Err(ObjectError::NotText)
         ));
     }

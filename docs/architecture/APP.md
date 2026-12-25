@@ -12,7 +12,7 @@ flowchart LR
     server --> run
     run --> object["Open object<br/>model and pipeline"]
     run --> output["Exports"]
-    object <--> file["*.distill.ron<br/>or an OBJ to import"]
+    object <--> file["*.distill.ron<br/>or an OBJ or STL to import"]
 ```
 
 - [The open object](#the-open-object)
@@ -31,8 +31,9 @@ entity, its pipeline and the source mesh. Opening or importing spawns a new mode
 of the old, scaled on screen so its longest side is 2 units; its own units do not change.
 
 An object file is RON text holding a format version, the pipeline's steps with their whole
-scripts, and the source OBJ, so it opens anywhere. Strings are written unescaped, so scripts
-and the mesh read line by line.
+scripts, and the source mesh as OBJ text, so it opens anywhere. An STL is turned into one as
+it is imported, its corners in the same place joined. Strings are written unescaped, so
+scripts and the mesh read line by line.
 
 ## Commands and history
 

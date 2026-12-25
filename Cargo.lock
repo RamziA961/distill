@@ -1385,18 +1385,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 
 [[package]]
-name = "bevy_obj"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2589001f8572dc251e7f15d907b57a861ce675c229cf86df16c2dd55c578b39d"
-dependencies = [
- "bevy",
- "serde",
- "thiserror 2.0.21",
- "wobj",
-]
-
-[[package]]
 name = "bevy_pbr"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2718,7 +2706,6 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
- "bevy_obj",
  "clap",
  "distill_bevy",
  "distill_core",
@@ -7493,17 +7480,6 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
-]
-
-[[package]]
-name = "wobj"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0502c0794b9b6c0c6b1b868c67b2186149f8ca72d256b424180d750c1dc2bae8"
-dependencies = [
- "ahash",
- "indexmap",
- "winnow",
 ]
 
 [[package]]
