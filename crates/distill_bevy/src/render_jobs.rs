@@ -8,7 +8,11 @@
 //! see `slabs`. A request is extracted once, unless it is replaced by one with another
 //! key; jobs for entities that are despawned, or whose request is gone, are forgotten.
 
-use std::sync::{Mutex, mpsc};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 
 use bevy::{
     ecs::{
@@ -23,6 +27,18 @@ use bevy::{
         renderer::{RenderDevice, RenderQueue},
     },
 };
+
+/// Tells a request from every other, for a [`RenderJob::Key`]: one asked for again is done
+/// again, though it asks the same, and what it gives is told from what the one before did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RequestId(u64);
+
+impl RequestId {
+    pub(crate) fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// A kind of GPU work done for entities in the render world.
 pub(crate) trait RenderJob: Send + Sync + 'static {
@@ -99,21 +115,24 @@ impl Encoder<'_> {
     }
 }
 
+/// A job submitted: its entity, the key of the request it was for, and what it gave.
+pub(crate) type Done<J> = (Entity, <J as RenderJob>::Key, <J as RenderJob>::Done);
+
 /// What the render world has submitted, waiting in the main world to be taken.
 #[derive(Resource)]
-pub(crate) struct JobsDone<J: RenderJob>(Mutex<mpsc::Receiver<(Entity, J::Done)>>);
+pub(crate) struct JobsDone<J: RenderJob>(Mutex<mpsc::Receiver<Done<J>>>);
 
 impl<J: RenderJob> JobsDone<J> {
-    /// Each job submitted since the last call, with its entity, which may since have been
-    /// despawned.
-    pub(crate) fn take(&self) -> Vec<(Entity, J::Done)> {
+    /// Each job submitted since the last call. Its entity may since have been despawned, or
+    /// ask for another.
+    pub(crate) fn take(&self) -> Vec<Done<J>> {
         let receiver = self.0.lock().unwrap_or_else(|e| e.into_inner());
         receiver.try_iter().collect()
     }
 }
 
 #[derive(Resource)]
-struct DoneSender<J: RenderJob>(mpsc::Sender<(Entity, J::Done)>);
+struct DoneSender<J: RenderJob>(mpsc::Sender<Done<J>>);
 
 /// The render world's queue, keyed by the main-world entity.
 #[derive(Resource)]
@@ -218,8 +237,8 @@ fn record_jobs<J: RenderJob>(
         queue.on_submitted_work_done(done);
     }
     for (entity, key, result) in done {
-        submitted.insert(entity, key);
+        submitted.insert(entity, key.clone());
         // The receiver lives as long as the app.
-        _ = sender.0.send((entity, result));
+        _ = sender.0.send((entity, key, result));
     }
 }

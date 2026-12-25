@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{Band, ChosenBricks};
 
-use super::Sides;
+use super::{Coarsened, Sides};
 use crate::sdf::FieldHandle;
 
 /// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and its field.
@@ -18,9 +18,6 @@ pub struct VoxelizedSdf {
     /// The resolution the grid was fitted with, and the most bricks it may take.
     pub(super) resolution: u32,
     pub(super) most_bricks: u32,
-    /// The finest resolution its room and the GPU allow: [`Self::resolution`], unless
-    /// [`Coarsened`] for its bricks.
-    pub(super) finest: u32,
     /// The bricks it took, once voxelized.
     pub(super) bricks: ChosenBricks,
     /// How far from its surface its field holds values in bricks, in model units: the
@@ -77,11 +74,6 @@ impl VoxelizedSdf {
         self.resolution
     }
 
-    /// The finest resolution its grid could have with the room it has, its bricks aside.
-    pub(crate) fn finest(&self) -> u32 {
-        self.finest
-    }
-
     /// Has `entity`'s mesh, voxelized as this, voxelized again, for another room or band,
     /// from the bricks it holds. One not voxelized yet leaves those it was to start from.
     pub(crate) fn voxelize_again(&self, entity: &mut EntityCommands) {
@@ -92,6 +84,26 @@ impl VoxelizedSdf {
             });
         }
         entity.remove::<VoxelizedSdf>();
+    }
+
+    /// Has `entity`'s mesh, voxelized as this, voxelized again as coarse as `bricks`, which it
+    /// or its steps turned out to take, need to fit in `most`.
+    pub(crate) fn coarsen(&self, entity: &mut EntityCommands, bricks: u32, most: u32) {
+        let deep = self.band.deep_cells(&self.grid);
+        let resolution = Coarsened::refit(self.resolution, bricks, most, deep);
+        warn!(
+            bricks,
+            most,
+            "Entity {:?} takes {bricks} bricks at resolution {}, more than the {most} allowed; \
+             voxelizing it at {resolution} instead.",
+            entity.id(),
+            self.resolution
+        );
+        entity.remove::<VoxelizedSdf>().insert(Coarsened {
+            resolution,
+            bricks,
+            most,
+        });
     }
 }
 

@@ -118,11 +118,16 @@ pub(crate) struct Slabs {
 
 impl Slabs {
     pub(crate) fn new(items: u32, item_voxels: u64) -> Self {
+        Self::starting_with(items, item_voxels, FIRST_SLAB_VOXELS)
+    }
+
+    /// Slabs the first of which holds about `voxels`, for work known to be light.
+    pub(crate) fn starting_with(items: u32, item_voxels: u64, voxels: u64) -> Self {
         Self {
             items,
             item_voxels,
             next: 0,
-            size: (FIRST_SLAB_VOXELS / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
+            size: (voxels / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
             slowest: 0.0,
             most_untimed: UNTIMED_SLABS_IN_FLIGHT,
             in_flight: VecDeque::new(),

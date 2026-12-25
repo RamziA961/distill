@@ -130,12 +130,14 @@ pub(super) struct PendingRun {
 
 impl PendingRun {
     /// A run of `wanted`'s steps from the mesh `voxelized`, giving what `asked` says into
-    /// fields of `outputs`, which counts it, within `most_bricks` a field.
+    /// fields of `outputs`, which counts it: each with room for the bricks `expected` of it,
+    /// if known, and at most `most_bricks`.
     pub(super) fn new(
         wanted: &Wanted,
         asked: &Asked,
         voxelized: &VoxelizedSdf,
         outputs: &mut StepOutputs,
+        expected: Option<u32>,
         most_bricks: u32,
         check_faces: bool,
     ) -> Self {
@@ -175,8 +177,8 @@ impl PendingRun {
             .chain(preview.as_ref().map(|(step, field)| (*step, field.id())))
             .collect();
 
-        let capacity = outputs
-            .capacity
+        let capacity = (outputs.capacity)
+            .max(expected)
             .unwrap_or_else(|| voxelized.first_capacity())
             .clamp(1, most_bricks);
         outputs.asked_capacity = capacity;
@@ -218,8 +220,6 @@ pub(super) struct Run;
 
 /// What the main world hears once a run is submitted.
 pub(super) struct RunDone {
-    /// Which run it was, as [`StepOutputs::generation`] counts them.
-    pub(super) generation: u64,
     /// The fields it kept, by the step whose output each holds.
     pub(super) kept: Vec<(usize, Arc<SparseSdf>)>,
     /// Steps the GPU refused, which passed their input through instead.
@@ -238,7 +238,6 @@ pub(super) struct RunDone {
 }
 
 pub(super) struct RunJob {
-    generation: u64,
     passes: Vec<Pass>,
     grid: SdfGrid,
     check_faces: bool,
@@ -294,7 +293,6 @@ impl RenderJob for Run {
 
     fn job(run: &PendingRun) -> RunJob {
         RunJob {
-            generation: run.generation,
             passes: run.passes.clone(),
             grid: run.grid,
             check_faces: run.check_faces,
@@ -353,7 +351,6 @@ impl RenderJob for Run {
             Some((probe, job.measure.clone()))
         });
         Some(RunDone {
-            generation: job.generation,
             faces,
             steepness,
             kept: (job.kept.iter())

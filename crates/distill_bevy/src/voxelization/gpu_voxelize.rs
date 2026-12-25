@@ -38,6 +38,7 @@ use distill_gpu::{
 
 use crate::{
     FieldSource,
+    pipeline::Fitting,
     render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
     slabs::{Slabs, record_slabs},
@@ -87,33 +88,14 @@ struct Job {
     stage: Stage,
 }
 
-/// How a [`Job`] ended, for its field.
+/// How a [`Job`] ended.
 enum Voxelized {
-    /// Its field, now in [`SparseFields`], and how many bricks it took.
-    Done {
-        field: FieldId,
-        bricks: ChosenBricks,
-    },
+    /// Its field is now in [`SparseFields`], and took these bricks.
+    Done(ChosenBricks),
     /// Its cells near the surface took more bricks than the budget or the GPU allow.
-    TooManyBricks {
-        field: FieldId,
-        bricks: u32,
-        most: u32,
-    },
+    TooManyBricks { bricks: u32, most: u32 },
     /// The GPU's count of its bricks could not be read back; it is not voxelized.
-    Failed {
-        field: FieldId,
-        error: ReadbackError,
-    },
-}
-
-impl Voxelized {
-    fn field(&self) -> FieldId {
-        let (Self::Done { field, .. }
-        | Self::TooManyBricks { field, .. }
-        | Self::Failed { field, .. }) = *self;
-        field
-    }
+    Failed(ReadbackError),
 }
 
 /// How far a [`Job`] has got. Each part of the work that can be heavy is recorded in slabs
@@ -151,8 +133,6 @@ impl RenderJob for Voxelize {
     /// Each field is voxelized once: a new grid comes with a new field.
     type Key = FieldId;
     type Job = Job;
-    /// The field voxelized, which may since have been replaced by one on another grid, or
-    /// why it could not be.
     type Done = Voxelized;
     type Param = (
         Option<SRes<GpuVoxelizer>>,
@@ -198,10 +178,7 @@ impl RenderJob for Voxelize {
                             let field =
                                 blanks.record(wgpu_device, encoder.get(), &job.grid, distance);
                             fields.insert(&job.field, Arc::new(field));
-                            return Some(Voxelized::Done {
-                                field: job.field.id(),
-                                bricks: ChosenBricks::default(),
-                            });
+                            return Some(Voxelized::Done(ChosenBricks::default()));
                         }
                     };
                     let held = job.held.as_ref().and_then(|held| fields.get(held.id()));
@@ -233,10 +210,7 @@ impl RenderJob for Voxelize {
                     None => Recorded::Later(Stage::Counting(voxelization, count)),
                     // As with every readback, a failure means the GPU is in trouble:
                     // starting again would only repeat the work each frame.
-                    Some(Err(error)) => Recorded::Ended(Voxelized::Failed {
-                        field: job.field.id(),
-                        error,
-                    }),
+                    Some(Err(error)) => Recorded::Ended(Voxelized::Failed(error)),
                     Some(Ok(chosen)) => job.give_pool(voxelizer, device, voxelization, chosen),
                 },
                 Stage::Copies(voxelization, mut slabs, chosen) => {
@@ -258,10 +232,7 @@ impl RenderJob for Voxelize {
                     });
                     if all {
                         fields.insert(&job.field, Arc::new(voxelization.into_field()));
-                        Recorded::Ended(Voxelized::Done {
-                            field: job.field.id(),
-                            bricks: chosen,
-                        })
+                        Recorded::Ended(Voxelized::Done(chosen))
                     } else {
                         Recorded::Later(Stage::Bricks(voxelization, slabs, chosen))
                     }
@@ -306,11 +277,7 @@ impl Job {
                 .give_pool(device, &mut voxelization, chosen)
                 .is_err()
         {
-            return Recorded::Ended(Voxelized::TooManyBricks {
-                field: self.field.id(),
-                bricks,
-                most,
-            });
+            return Recorded::Ended(Voxelized::TooManyBricks { bricks, most });
         }
         let slabs = Slabs::new(chosen.held, COPIED_BRICK_VOXELS);
         Recorded::Next(Stage::Copies(voxelization, slabs, chosen))
@@ -365,10 +332,11 @@ type Unvoxelized<'a> = (
     Option<&'a Coarsened>,
     Option<&'a MeshBand>,
     Option<&'a HeldBricks>,
+    Option<&'a Fitting>,
 );
 
-/// Gives each entity with a [`FieldSource`] a grid and a field for the render world to fill, once the
-/// [`GridRoom`] around it is known.
+/// Gives each entity with a [`FieldSource`] a grid and a field for the render world to fill:
+/// one with a pipeline, once its grid has been fitted to its steps.
 fn queue_voxelization(
     mut commands: Commands,
     meshes: Query<Unvoxelized, (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
@@ -377,10 +345,11 @@ fn queue_voxelization(
     budget: Res<BrickBudget>,
     device: Option<Res<RenderDevice>>,
 ) {
-    for (entity, source, room, coarsened, band, held) in meshes.iter() {
-        let Some(room) = room.map_or(Some(Sides::ZERO), GridRoom::applied) else {
+    for (entity, source, room, coarsened, band, held, fitting) in meshes.iter() {
+        if fitting.is_some_and(|fitting| !fitting.has_fitted()) {
             continue;
-        };
+        }
+        let room = room.and_then(GridRoom::applied).unwrap_or(Sides::ZERO);
         if unavailable.is_some() {
             warn!("Cannot voxelize entity {entity:?}: the voxelizer is unavailable.");
             commands.entity(entity).remove::<VoxelizeTargetMarker>();
@@ -428,7 +397,6 @@ fn queue_voxelization(
                 room,
                 field: FieldHandle::new(),
                 resolution,
-                finest,
                 most_bricks: budget.bricks(),
                 bricks: ChosenBricks::default(),
                 // A blank field has no surface to hold values about.
@@ -448,40 +416,25 @@ fn receive_voxelized(
     done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
-    for (entity, done) in done.take() {
+    for (entity, field, done) in done.take() {
         // The entity may have been despawned meanwhile, or its grid replaced, as the room
         // its steps need changed; the new field is voxelized by a job of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };
-        if data.field.id() != done.field() {
+        if data.field.id() != field {
             continue;
         }
         let mut commands = commands.entity(entity);
         commands.remove::<(AwaitingSdf, HeldBricks)>();
         match done {
-            Voxelized::Done { bricks, .. } => {
+            Voxelized::Done(bricks) => {
                 data.bricks = bricks;
                 data.voxelized = true;
                 info!("Queued the voxelization of entity {entity:?} on the GPU.");
             }
-            Voxelized::TooManyBricks { bricks, most, .. } => {
-                let deep = data.band.deep_cells(&data.grid);
-                let resolution = Coarsened::refit(data.resolution, bricks, most, deep);
-                warn!(
-                    bricks,
-                    most,
-                    "Entity {entity:?}'s mesh takes {bricks} bricks at resolution {}, more \
-                     than the {most} allowed; voxelizing it at {resolution} instead.",
-                    data.resolution
-                );
-                commands.remove::<VoxelizedSdf>().insert(Coarsened {
-                    resolution,
-                    bricks,
-                    most,
-                });
-            }
-            Voxelized::Failed { error, .. } => {
+            Voxelized::TooManyBricks { bricks, most } => data.coarsen(&mut commands, bricks, most),
+            Voxelized::Failed(error) => {
                 error!(
                     "Cannot voxelize entity {entity:?}'s mesh: its bricks' count did not come \
                      back: {error}"

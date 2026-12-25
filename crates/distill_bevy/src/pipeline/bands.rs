@@ -1,36 +1,51 @@
 //! How far from its surface each field holds its values in bricks: as far as the step after
 //! it is measured to read, worked out from the result back to the voxelized mesh.
 
-use bevy::prelude::*;
+use std::{borrow::Borrow, sync::Arc};
+
 use distill_core::SdfGrid;
 use distill_gpu::Reads;
 
 use super::{
-    SdfPipeline,
     reads::StepReads,
-    status::{PipelineStatus, settle},
-    wanted::{PipelineAssets, StepKey, StepPlan, Wanted},
+    wanted::{StepKey, StepPlan, Wanted},
 };
-use crate::{MeshBand, VoxelizedSdf, steps::StepPrograms};
+use crate::{MeshBand, VoxelizedSdf, steps::StepProgram};
 
 /// How much further from its surface than the band every field holds each step's output
-/// holds its values in bricks, by step, and the voxelized mesh, in model units, given how
-/// far each step that runs reads past its output's band, in the order they run. From the
+/// holds its values in bricks, by step, and the voxelized mesh, as [`program_bands`] says of
+/// those that run. The rest hold no output of their own.
+pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
+    let programs: Vec<_> = steps
+        .iter()
+        .filter_map(|(_, plan)| plan.program())
+        .collect();
+    let (bands, read) = program_bands(&programs, reads);
+    let mut bands = bands.into_iter();
+    let by_step = steps.iter().map(|(_, plan)| {
+        let running = plan.program().and_then(|_| bands.next());
+        running.unwrap_or_default()
+    });
+    (by_step.collect(), read)
+}
+
+/// How much further from its surface than the band every field holds the output of each of
+/// `programs`, the steps that run, in order, holds its values in bricks, and the voxelized
+/// mesh, in model units, given how far each reads past its output's band. From the
 /// result back: the result holds only the surface's band, and each field as far as the
 /// step after it reads, which is where its output's band is and as far again as it reads
 /// past that. A step that reads its input at the surface alone, or not at all, asks no more
 /// of it.
-pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
-    let mut bands = vec![MeshBand::default(); steps.len()];
+pub(super) fn program_bands(
+    programs: &[impl Borrow<Arc<StepProgram>>],
+    reads: &[Reads],
+) -> (Vec<MeshBand>, MeshBand) {
+    let mut bands = vec![MeshBand::default(); programs.len()];
     let mut read = MeshBand::default();
-    let mut past = reads.iter().rev();
-    for ((_, plan), band) in steps.iter().zip(&mut bands).rev() {
-        let Some(program) = plan.program() else {
-            continue;
-        };
-        *band = read;
-        let reads = past.next().copied().unwrap_or_default();
-        read = if program.reads_past_surface() {
+    for (step, program) in programs.iter().enumerate().rev() {
+        bands[step] = read;
+        let reads = reads.get(step).copied().unwrap_or_default();
+        read = if program.borrow().reads_past_surface() {
             let either = read.inside.max(read.outside);
             MeshBand {
                 inside: either + reads.inside.max(0.0),
@@ -77,56 +92,13 @@ fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<
     (band != held).then_some(band)
 }
 
-/// What `size_mesh_bands` reads and writes of each entity.
-type Banding<'a> = (
-    Entity,
-    &'a SdfPipeline,
-    &'a mut StepPrograms,
-    Option<&'a MeshBand>,
-    Option<&'a VoxelizedSdf>,
-    Option<&'a mut PipelineStatus>,
-    &'a mut StepReads,
-);
-
-/// Sets each mesh's [`MeshBand`] from how far its first step reads it, before the mesh is
-/// voxelized, which waits on its [`GridRoom`] until its steps are known; and voxelizes it
-/// again when its first step reads further than it holds, or far less far.
-pub(super) fn size_mesh_bands(
-    mut commands: Commands,
-    assets: PipelineAssets,
-    mut query: Query<Banding>,
-) {
-    for (entity, pipeline, mut programs, band, voxelized, status, mut reads) in query.iter_mut() {
-        let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
-            continue;
-        };
-        let reads = reads_of(&mut reads, &wanted);
-        let wanted = bands(&wanted.steps, &reads).1;
-        let Some(voxelized) = voxelized else {
-            if band != Some(&wanted) {
-                commands.entity(entity).insert(wanted);
-            }
-            continue;
-        };
-        // Exact everywhere already.
-        if voxelized.blank {
-            continue;
-        }
-        let Some(band) = wanted_mesh_band(voxelized.band, &voxelized.grid, wanted) else {
-            continue;
-        };
-        debug!(
-            "Voxelizing entity {entity:?}'s mesh again to hold {} in and {} out past its \
-             surface's band, as its first step reads.",
-            band.inside, band.outside
-        );
-        if let Some(mut status) = status {
-            settle(&mut status, false);
-        }
-        let mut entity = commands.entity(entity);
-        voxelized.voxelize_again(&mut entity);
-        entity.insert(band);
-    }
+/// The band to voxelize a mesh with for its first step to read `wanted`, given how it is
+/// `voxelized` now: as it is, if that does.
+pub(super) fn band_to_hold(voxelized: Option<&VoxelizedSdf>, wanted: MeshBand) -> MeshBand {
+    voxelized.map_or(wanted, |voxelized| {
+        let held = voxelized.band;
+        wanted_mesh_band(held, &voxelized.grid, wanted).unwrap_or(held)
+    })
 }
 
 #[cfg(test)]

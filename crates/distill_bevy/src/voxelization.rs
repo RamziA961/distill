@@ -13,7 +13,7 @@ mod voxelized;
 
 pub use budget::{BRICK_BYTES, BrickBudget, Coarsened, VoxelResolution};
 pub(crate) use budget::{BrickLimit, fits_gpu};
-pub(crate) use fitted::{expected_interpolation_error, free_reach};
+pub(crate) use fitted::{FittedGrid, expected_interpolation_error, free_reach};
 pub(crate) use gpu_voxelize::GpuVoxelizer;
 pub(crate) use looks::{both_looks, closer_grid, rough_grid, with_inputs};
 pub use room::GridRoom;

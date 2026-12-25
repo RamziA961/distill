@@ -51,13 +51,27 @@ impl StepReads {
             .collect()
     }
 
-    /// Takes what a rough look at `steps` found each step that runs reads, in model units,
-    /// if they are still the steps.
+    /// How far each of `running` steps reads past its output's band, or nothing known of
+    /// them if another number run.
+    pub(crate) fn of(&self, running: usize) -> Vec<Reads> {
+        let mut reads = self.reads();
+        if reads.len() != running {
+            reads = vec![Reads::default(); running];
+        }
+        reads
+    }
+
+    /// Takes what a rough look at `steps` found each step that runs reads, in model units. If
+    /// they have changed since, it is what the steps before read, if as many ran.
     pub(crate) fn take_look(&mut self, steps: u64, found: &[Reads]) {
-        if self.steps != Some(steps) || found.len() != self.from_runs.len() {
+        if found.len() != self.from_runs.len() {
             return;
         }
-        self.from_look = Some(found.to_vec());
+        if self.steps == Some(steps) {
+            self.from_look = Some(found.to_vec());
+        } else {
+            self.from_before = found.to_vec();
+        }
     }
 
     /// Takes what a run of `steps` found its `step`th step that runs read past its input,
@@ -81,7 +95,7 @@ impl StepReads {
         };
         // The input should hold a voxel past the furthest value read. A step's input holds
         // its output's band, either way, and as far again as the step reads (see
-        // `super::run::bands`).
+        // `super::bands::program_bands`).
         let given = band.inside.max(band.outside) * grid.voxel_size;
         let past = |units: f32| {
             if units > 0.0 {
@@ -124,7 +138,11 @@ mod tests {
         assert_eq!(steps.reads(), vec![reads(1.0, 0.0), reads(0.0, 2.0)]);
         steps.take_look(2, &[reads(0.5, 0.0), reads(0.0, 2.0)]);
         assert_eq!(steps.reads(), vec![reads(0.5, 0.0), reads(0.0, 2.0)]);
-        // Another number of steps starts from nothing; a look at steps gone is ignored.
+        // A look at the steps before says how far they read, until these have their own.
+        steps.set_steps(4, 2);
+        steps.take_look(2, &[reads(0.25, 0.0), reads(0.0, 1.0)]);
+        assert_eq!(steps.reads(), vec![reads(0.25, 0.0), reads(0.0, 1.0)]);
+        // Another number of steps starts from nothing; a look at as many as before is ignored.
         steps.set_steps(3, 1);
         assert_eq!(steps.reads(), vec![Reads::default()]);
         steps.take_look(2, &[reads(4.0, 4.0), reads(4.0, 4.0)]);

@@ -3,7 +3,8 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    GridRoom, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, GridRoom, MeshBand, PipelineStatus, PipelineStep,
+    ScriptSource, SdfData, SdfPipeline, Sides, VoxelizeTargetMarker, VoxelizedSdf,
 };
 use distill_core::SdfGrid;
 
@@ -120,9 +121,10 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
         regrown += u32::from(now != grid);
         deepened += u32::from(now_band != band);
         if grids.len() == 1 {
-            // Its first field holds nearly every brick of the smaller of the two.
+            // Its first field holds most bricks of the smaller of the two: all but some chosen
+            // on one grid and not the other, about one in nine here.
             assert!(
-                bricks.held * 10 >= held.min(bricks.count()) * 9,
+                bricks.held * 20 >= held.min(bricks.count()) * 17,
                 "at {amount}: {bricks:?}, of {held} held"
             );
         }
@@ -551,4 +553,410 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
     let grids = settle_counting_grids(&mut app, sphere, "the slabs to settle");
     let sizes: Vec<_> = grids.iter().map(|grid| grid.resolution).collect();
     assert_eq!(sizes.len(), 1, "{sizes:?}");
+}
+
+/// Slabs through every cell of a box larger than the sphere, so that both the room and the
+/// resolution its mesh needs change with it.
+const SLABS: &str = "
+    fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let q = abs(p) - vec3<f32>(1.5);
+        let inside = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+        return max(abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01, inside);
+    }
+";
+
+/// A step that needs a coarser mesh has it voxelized once when switched on, there, and gives
+/// the same result however often it is switched off and on.
+#[test]
+fn a_heavy_step_switched_off_and_on_voxelizes_the_mesh_once_a_time() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let script = add_script(&mut app, SLABS);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+        settle_counting_grids(app, piped, "the step to be switched")
+    };
+    let coarsened = |app: &App| app.world().get::<Coarsened>(piped).copied();
+
+    let known = coarsened(&app).expect("the slabs take more than the budget");
+    let grid = app.world().get::<SdfData>(piped).unwrap().grid;
+    let result = read_back(app.world(), piped);
+    for _ in 0..2 {
+        switch(&mut app, false);
+        assert_eq!(coarsened(&app), None);
+        let plain = app.world().get::<SdfData>(piped).unwrap().grid;
+
+        let mut grids = switch(&mut app, true);
+        grids.retain(|&voxelized| voxelized != plain);
+        assert_eq!(grids, [grid]);
+        assert_eq!(coarsened(&app), Some(known));
+        assert!(read_back(app.world(), piped) == result);
+    }
+}
+
+/// A step switched faster than its runs finish ends as it does when switched slowly, however
+/// far the round of fitting and the run it leaves behind had got: they are of other steps.
+#[test]
+fn a_step_switched_quickly_ends_as_one_switched_slowly() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let script = add_script(&mut app, SLABS);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+    };
+    let outcome = |app: &App| {
+        let world = app.world();
+        let grid = world.get::<SdfData>(piped).unwrap().grid;
+        (grid, world.get::<Coarsened>(piped).copied())
+    };
+    let on = outcome(&app);
+    assert!(on.1.is_some());
+    switch(&mut app, false);
+    settle(&mut app, piped, "the step to be switched off");
+    let off = outcome(&app);
+    assert_eq!(off.1, None);
+
+    for frames in 0..12 {
+        for (last, expected) in [(true, on), (false, off)] {
+            // From settled on `last`, away and back.
+            switch(&mut app, last);
+            settle(&mut app, piped, "the step to be switched");
+            switch(&mut app, !last);
+            for _ in 0..frames {
+                app.update();
+            }
+            switch(&mut app, last);
+            settle(&mut app, piped, "the step to be switched back");
+            assert_eq!(outcome(&app), expected, "{last} after {frames} frames");
+        }
+    }
+}
+
+/// Values put back and forth that one grid holds do not voxelize the mesh again, though
+/// each alone would have less room.
+#[test]
+fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
+    let mut app = headless_app();
+    let script = add_script(&mut app, OFFSET);
+    let step = PipelineStep::new(script).with_values([("amount", 0.2)]);
+    let pipeline = add_pipeline(&mut app, vec![step]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let set = |app: &mut App, amount: f64| {
+        edit_pipeline(app, &pipeline, |p| {
+            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
+        });
+        settle_counting_grids(app, piped, "the value to be set")
+    };
+    let small = app.world().get::<SdfData>(piped).unwrap().grid;
+    set(&mut app, 0.3);
+    let large = app.world().get::<SdfData>(piped).unwrap().grid;
+    assert!(large.resolution.cmpgt(small.resolution).all());
+    for amount in [0.2, 0.3, 0.2] {
+        assert_eq!(set(&mut app, amount), [large], "at {amount}");
+        assert!(is_offset(app.world(), piped, amount as f32));
+    }
+}
+
+/// Steps switched to from heavier ones the mesh was coarsened for run at the resolution set,
+/// where they fit, though only just.
+#[test]
+fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
+    let app_with = |budget: u32| {
+        let mut app = headless_app();
+        app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+        let script = add_script(&mut app, OFFSET);
+        let step = PipelineStep::new(script).with_values([("amount", 0.8)]);
+        let pipeline = add_pipeline(&mut app, vec![step]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        (app, pipeline, piped)
+    };
+    let coarsened =
+        |app: &App, piped: Entity| app.world().get::<Coarsened>(piped).map(|c| c.bricks);
+    // The bricks the step takes, from a budget it does not fit in.
+    let (app, _, piped) = app_with(3000);
+    let bricks = coarsened(&app, piped).expect("the step takes more than the budget");
+
+    // Just enough for it.
+    let (mut app, pipeline, piped) = app_with(bricks + bricks / 50);
+    assert_eq!(coarsened(&app, piped), None);
+    let heavier = add_script(&mut app, SLABS);
+    edit_pipeline(&mut app, &pipeline, |p| {
+        p.steps.push(PipelineStep::new(heavier));
+    });
+    settle(&mut app, piped, "the heavier step to run");
+    assert!(coarsened(&app, piped).is_some());
+
+    let mut switch = |first: bool, second: bool| {
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps[0].enabled = first;
+            p.steps[1].enabled = second;
+        });
+        settle(&mut app, piped, "the steps to be switched");
+        coarsened(&app, piped)
+    };
+    assert_eq!(switch(true, false), None);
+    assert!(switch(true, true).is_some());
+    assert_eq!(switch(true, false), None);
+}
+
+/// Steps coarsened to fit are voxelized finely again once the budget is larger, and stay so
+/// when switched off and on.
+#[test]
+fn a_larger_budget_restores_the_resolution_at_once() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let slabs = add_script(&mut app, SLABS);
+    let same = add_script(&mut app, OFFSET);
+    let same = PipelineStep::new(same).with_values([("amount", 0.0)]);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(slabs), same]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let switch = |app: &mut App, on: bool| {
+        edit_pipeline(app, &pipeline, |p| p.steps[0].enabled = on);
+        settle(app, piped, "the step to be switched");
+    };
+    switch(&mut app, false);
+    switch(&mut app, true);
+    assert!(app.world().get::<Coarsened>(piped).is_some());
+
+    app.insert_resource(BrickBudget::default());
+    settle(&mut app, piped, "the steps to be fitted again");
+    assert_eq!(app.world().get::<Coarsened>(piped), None);
+    switch(&mut app, false);
+    switch(&mut app, true);
+    assert_eq!(app.world().get::<Coarsened>(piped), None);
+}
+
+/// Steps never run before that take more than the budget are voxelized once, where they
+/// fit, rather than at the resolution set to find that they do not.
+#[test]
+fn new_steps_past_the_budget_voxelize_the_mesh_once() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let script = add_script(&mut app, SLABS);
+    let mut step = PipelineStep::new(script);
+    step.enabled = false;
+    let pipeline = add_pipeline(&mut app, vec![step]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    let plain = app.world().get::<SdfData>(piped).unwrap().grid;
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = true);
+    let mut grids = settle_counting_grids(&mut app, piped, "the step to run");
+    grids.retain(|&voxelized| voxelized != plain);
+    assert_eq!(grids.len(), 1, "{grids:?}");
+    assert!(app.world().get::<Coarsened>(piped).is_some());
+}
+
+/// A value dragged is still shown as it goes, however fast it changes, though the mesh must
+/// be voxelized again on the way: it is there for the steps to run on throughout.
+#[test]
+fn a_value_dragged_is_shown_as_it_goes() {
+    for frames_each in [1, 4] {
+        let mut app = headless_app();
+        let script = add_script(&mut app, OFFSET);
+        let step = PipelineStep::new(script).with_values([("amount", 0.0)]);
+        let pipeline = add_pipeline(&mut app, vec![step]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        let (mut last, mut unshown, mut longest) = (None, 0, 0);
+        for change in 0..30 {
+            let amount = 0.04 * f64::from(change);
+            edit_pipeline(&mut app, &pipeline, |p| {
+                p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
+            });
+            for _ in 0..frames_each {
+                super::update(&mut app);
+            }
+            let sdf = app.world().get::<SdfData>(piped).unwrap().sdf.clone();
+            unshown = if last.as_ref() == Some(&sdf) {
+                unshown + 1
+            } else {
+                0
+            };
+            longest = longest.max(unshown);
+            last = Some(sdf);
+        }
+        assert!(
+            longest <= 8,
+            "{longest} changes unshown, {frames_each} frames each"
+        );
+    }
+}
+
+/// Steps whose runs take a few more bricks than their corners show, near the budget, are not
+/// voxelized as finely as the corners would have it each time a value changes.
+#[test]
+fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
+    let app_with = |budget: u32| {
+        let mut app = headless_app();
+        app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+        // Tunnels too thin for a cell's corners to see.
+        let script = add_script(
+            &mut app,
+            "override x: f32 = 0.0;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                 let q = abs(p.xz - vec2<f32>(0.06 + x, 0.06));
+                 let tunnel = fract(q * 3.0) / 3.0;
+                 return select(d, -d, length(tunnel) < 0.03 && max(q.x, q.y) < 0.8);
+             }",
+        );
+        let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        (app, pipeline, piped)
+    };
+    let coarsened = |app: &App, piped: Entity| app.world().get::<Coarsened>(piped).copied();
+    // What the corners show, from a forecast that does not fit.
+    let (app, _, piped) = app_with(1000);
+    let counted = coarsened(&app, piped).expect("more than the budget").bricks;
+
+    let (mut app, pipeline, piped) = app_with(counted + 1);
+    assert!(
+        coarsened(&app, piped).is_some(),
+        "the run took no more than {counted}"
+    );
+    for x in [0.001, 0.002, 0.003] {
+        edit_pipeline(&mut app, &pipeline, |p| {
+            p.steps[0].script_mut().unwrap().values = vec![("x".into(), x)];
+        });
+        let grids = settle_counting_grids(&mut app, piped, "the value to be set");
+        assert_eq!(grids.len(), 1, "at {x}: {grids:?}");
+    }
+}
+
+/// An entity whose pipeline is removed has its mesh back as fine as set, though its steps
+/// had it coarser.
+#[test]
+fn removing_the_pipeline_restores_the_resolution() {
+    let mut app = headless_app();
+    app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
+    let script = add_script(&mut app, SLABS);
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    let coarse = app.world().get::<SdfData>(piped).unwrap().grid.voxel_size;
+    app.world_mut().entity_mut(piped).remove::<SdfPipeline>();
+    update_until(&mut app, "the mesh to be voxelized finely", |world| {
+        world.get::<Coarsened>(piped).is_none()
+            && world.get::<SdfData>(piped).unwrap().grid.voxel_size < coarse
+            && is_offset(world, piped, 0.0)
+    });
+}
+
+/// A mesh with no size is given up as one that cannot be voxelized, not asked about for ever.
+#[test]
+fn a_mesh_with_no_size_is_given_up() {
+    let mut app = headless_app();
+    let point = Triangle3d::new(Vec3::ONE, Vec3::ONE, Vec3::ONE)
+        .mesh()
+        .build();
+    let point = spawn_mesh(&mut app, point);
+    let pipeline = add_pipeline(&mut app, Vec::new());
+    app.world_mut()
+        .entity_mut(point)
+        .insert(SdfPipeline::new(pipeline));
+    update_until(&mut app, "the mesh to be given up", |world| {
+        world.get::<VoxelizeTargetMarker>(point).is_none()
+    });
+}
+
+/// A value dragged that outgrows the grid has the grid follow it: what is shown is not cut
+/// off at the grid it started on until the drag ends.
+#[test]
+fn a_grid_follows_a_value_dragged_past_it() {
+    for frames_each in [1, 3, 5] {
+        let mut app = headless_app();
+        let script = add_script(&mut app, OFFSET);
+        let step = PipelineStep::new(script).with_values([("amount", 0.0)]);
+        let pipeline = add_pipeline(&mut app, vec![step]);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        let mut grids = Vec::new();
+        for change in 0..120 / frames_each {
+            let amount = 1.2 * f64::from(change * frames_each) / 120.0;
+            edit_pipeline(&mut app, &pipeline, |p| {
+                p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
+            });
+            for _ in 0..frames_each {
+                super::update(&mut app);
+            }
+            grids.push(app.world().get::<SdfData>(piped).unwrap().grid);
+        }
+        grids.dedup();
+        assert!(
+            grids.len() >= 4,
+            "{} grids shown, a change every {frames_each} frames",
+            grids.len()
+        );
+        let last = grids.last().unwrap();
+        assert!(last.min.x < -1.4, "{last:?}, for a sphere grown to 2.2");
+    }
+}
+
+/// Steps whose corners show all their bricks are not voxelized coarser for detail the steps
+/// before them had: they get the resolution they would alone.
+#[test]
+fn steps_after_finer_ones_are_as_fine_as_alone() {
+    let app_with = |first: Option<&str>, budget: u32| {
+        let mut app = headless_app();
+        app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
+        let offset = add_script(&mut app, OFFSET);
+        let step = PipelineStep::new(offset).with_values([("amount", 0.8)]);
+        let before = first.map(|first| PipelineStep::new(add_script(&mut app, first)));
+        let steps = vec![before.unwrap_or_else(|| step.clone())];
+        let pipeline = add_pipeline(&mut app, steps);
+        let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+        edit_pipeline(&mut app, &pipeline, |p| p.steps = vec![step]);
+        settle(&mut app, piped, "the offset to run");
+        app.world().get::<Coarsened>(piped).copied()
+    };
+    let bricks = app_with(None, 3000).expect("more than the budget").bricks;
+    let just_enough = bricks + bricks / 50;
+    assert_eq!(app_with(None, just_enough), None);
+    // Pits in the surface too thin for a cell's corners to see.
+    let pits = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let q = fract((p.xz - vec2<f32>(0.06)) * 3.0) / 3.0;
+        return select(d, -d, length(q) < 0.03 && d < 0.0);
+    }";
+    assert_eq!(app_with(Some(pits), just_enough), None);
+}
+
+/// Another budget has bricks counted again, not the result looked at again: a side found cut
+/// by its runs, which no look saw, stays cut.
+#[test]
+fn a_side_found_cut_stays_cut_under_another_budget() {
+    let mut app = headless_app();
+    // Endless, and too thin for the looks.
+    let rod = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let rod = length(p.xz - vec2<f32>(0.053, 0.047)) - 0.012;
+             return min(d, max(rod, -p.y));
+         }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(rod)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    let cut = |app: &App| room(app.world(), piped).cut();
+    assert_eq!(cut(&app), [false, false, false, true, false, false]);
+    app.insert_resource(BrickBudget(300 << 20));
+    settle(&mut app, piped, "the bricks to be counted again");
+    assert_eq!(cut(&app), [false, false, false, true, false, false]);
+}
+
+/// A mesh voxelized deep for its first step has no more than its surface's band again once
+/// the pipeline is removed.
+#[test]
+fn removing_the_pipeline_takes_back_the_meshs_band() {
+    let mut app = headless_app();
+    let shell = add_script(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - 0.6); }",
+    );
+    let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(shell)]);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
+    let band = |world: &World| world.get::<VoxelizedSdf>(piped).map(VoxelizedSdf::band);
+    assert!(band(app.world()).unwrap().inside > 0.0);
+    app.world_mut().entity_mut(piped).remove::<SdfPipeline>();
+    update_until(&mut app, "the mesh to be voxelized again", |world| {
+        band(world) == Some(MeshBand::default()) && is_offset(world, piped, 0.0)
+    });
 }

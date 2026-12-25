@@ -295,7 +295,7 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     sided[index] = u32(one_sided(at, distance, sample.y));
 }
 
-// A cell gets a brick unless its corners show the field cannot come within its band at any
+// Whether `cell`, of `n`, gets a brick: unless its corners show the field cannot come within its band at any
 // voxel its brick is chosen by, those of the brick and REACH past it: the field is a
 // distance, so it is no nearer than a corner's value less how far a voxel is from it (see
 // `corners_prove_far`). Or unless a corner shows the field's sign cannot change over those voxels either: a
@@ -304,12 +304,7 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
 // 4π times the distance squared, summed over its pieces, so a corner far enough from both
 // the mesh's boundary and 0.5 rules a seam out. A closed mesh has no boundary, so any far
 // corner rules it out. Each corner judges that once, as it is sampled: see `one_sided`.
-@compute @workgroup_size(4, 4, 4)
-fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
-    let n = cells();
-    if (any(cell >= n)) {
-        return;
-    }
+fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
     let origin = vec3<i32>(cell * BRICK);
     let last = vec3<i32>(grid.resolution) - 1;
     let low = clamp(origin - i32(REACH), vec3<i32>(0), last);
@@ -329,9 +324,18 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let far = corners_prove_far(values, at, low, high, band);
     // Corners on both sides can only be told apart by a seam the bound missed, as the
     // winding number is summed only roughly far away: a brick there too.
-    let near = !(far && fixed_sign) || (inside != 0u && inside != 8u);
+    return !(far && fixed_sign) || (inside != 0u && inside != 8u);
+}
+
+// Gives bricks to the cells that need one, sorted into those to copy and those to sample.
+@compute @workgroup_size(4, 4, 4)
+fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
+    let n = cells();
+    if (any(cell >= n)) {
+        return;
+    }
     let index = cell_index_of(cell, n);
-    if (near) {
+    if (needs_brick(cell, n)) {
         let slot = atomicAdd(&brick_count, 1u);
         table[index] = slot;
         brick_cells[slot] = index;
@@ -384,15 +388,18 @@ fn copy_bricks(
     }
 }
 
-// Leaves every cell without a brick, in place of `choose`: the field is its corners alone,
-// as a rough look at a mesh over a large grid needs, and no bricks are counted.
+// Counts the cells that need a brick and leaves every one without, in place of `choose`: the
+// field is its corners alone, as a rough look at a mesh over a large grid needs.
 @compute @workgroup_size(4, 4, 4)
-fn no_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
+fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells();
     if (any(cell >= n)) {
         return;
     }
     table[cell_index_of(cell, n)] = EMPTY;
+    if (needs_brick(cell, n)) {
+        atomicAdd(&brick_count, 1u);
+    }
 }
 
 // One workgroup a brick, of a row of its texels each along z; workgroups past 65535 along

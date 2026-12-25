@@ -118,7 +118,7 @@ pub struct StepRunner {
     /// the output to write, and the output's marks, the bands and the script's values.
     layout: wgpu::PipelineLayout,
     choose: wgpu::ComputePipeline,
-    no_bricks: wgpu::ComputePipeline,
+    count_bricks: wgpu::ComputePipeline,
     begin_round: wgpu::ComputePipeline,
     choose_marked: wgpu::ComputePipeline,
     arguments: wgpu::ComputePipeline,
@@ -174,7 +174,7 @@ impl StepRunner {
         let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
         Ok(Self {
             choose: pipeline("choose", &script),
-            no_bricks: pipeline("no_bricks", &script),
+            count_bricks: pipeline("count_bricks", &script),
             begin_round: pipeline("begin_round", &script),
             choose_marked: pipeline("choose_marked", &script),
             arguments: pipeline("arguments", &arguments),
@@ -311,6 +311,8 @@ impl StepRunner {
     /// grid too large for bricks, from an input of corners alone, such as
     /// [`crate::Voxelizer::voxelize_corners`] gives or this gave the step before. The
     /// step reads its input through the corners, so detail finer than a cell is smoothed.
+    /// The bricks a run on this grid would give the output, to hold its band, are left in the
+    /// output's counter: all but those for detail too fine for corners to show.
     /// How far from its input's surface it reads where that matters is left in the
     /// output's counter, for a [`crate::BrickTally`] to read back as [`crate::Reads`]: what
     /// it reads matters where nudging it by `nudge` moves the result, which should be the
@@ -321,7 +323,7 @@ impl StepRunner {
         device: &wgpu::Device,
         step: &LookStep,
         input: &SparseSdf,
-        output: &SparseSdf,
+        output: Banded,
         nudge: f32,
     ) -> StepWork {
         let writer = Writer {
@@ -341,13 +343,13 @@ impl StepRunner {
         device: &wgpu::Device,
         writer: Writer,
         input: &SparseSdf,
-        output: &SparseSdf,
+        output: Banded,
     ) -> StepWork {
         let ScriptGroups { read, write, marks } = self.script_groups(
             device,
             writer.values,
             input.banded(Band::SURFACE),
-            output.banded(Band::SURFACE),
+            output,
             writer.nudge,
         );
         let cells = sparse::cells(input.grid());
@@ -361,12 +363,12 @@ impl StepRunner {
                 over: Over::grid(WORKGROUP_SIZE, cells + 1),
             },
             Dispatch {
-                pipeline: self.no_bricks.clone(),
+                pipeline: self.count_bricks.clone(),
                 groups,
                 over: Over::grid(WORKGROUP_SIZE, cells),
             },
         ]);
-        let clear = vec![output.counter().clone()];
+        let clear = vec![output.field.counter().clone()];
         StepWork::new("distill step corners", clear, dispatches)
     }
 

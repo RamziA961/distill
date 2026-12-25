@@ -144,7 +144,7 @@ impl TrueDistances {
         device: &wgpu::Device,
         runner: &StepRunner,
         input: &SparseSdf,
-        output: &SparseSdf,
+        output: Banded,
     ) -> StepWork {
         let corners = sparse::cells(input.grid()) + 1;
         let first = vec![(

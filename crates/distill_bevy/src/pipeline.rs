@@ -6,12 +6,14 @@ use bevy::prelude::*;
 
 mod assets;
 mod bands;
+mod corners;
 mod counts;
 mod fields;
+mod fitting;
+mod forecast;
 mod job;
 mod outputs;
 mod reads;
-mod room;
 mod rough;
 mod run;
 mod status;
@@ -20,6 +22,7 @@ mod wanted;
 pub use assets::{
     Operation, PIPELINE_EXTENSION, Pipeline, PipelineStep, StepKind, StepScript, step_label,
 };
+pub(crate) use fitting::Fitting;
 pub use status::{PipelineStatus, StepError};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or
@@ -31,7 +34,12 @@ impl Plugin for PipelinePlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<Pipeline>()
             .register_asset_loader(assets::PipelineLoader)
-            .add_plugins((run::RunPlugin, room::RoomPlugin, rough::RoughPlugin));
+            .add_plugins((
+                run::RunPlugin,
+                fitting::FittingPlugin,
+                rough::RoughPlugin,
+                forecast::ForecastPlugin,
+            ));
     }
 }
 
@@ -43,7 +51,12 @@ impl Plugin for PipelinePlugin {
 /// comes close to. Each field holds exact values as far from its surface as the step after
 /// it is measured to read.
 #[derive(Component, Clone, Debug)]
-#[require(crate::GridRoom, reads::StepReads, crate::steps::StepPrograms)]
+#[require(
+    crate::GridRoom,
+    reads::StepReads,
+    fitting::Fitting,
+    crate::steps::StepPrograms
+)]
 pub struct SdfPipeline {
     pub pipeline: Handle<Pipeline>,
     /// The step whose output the preview draws, counted from 0; the last step's if `None`

@@ -222,7 +222,7 @@ impl GpuSteps {
         device: &RenderDevice,
         program: &StepProgram,
         input: &SparseSdf,
-        output: &SparseSdf,
+        output: Banded,
         nudge: f32,
     ) -> StepWork {
         let wgpu_device = device.wgpu_device();

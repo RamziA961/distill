@@ -17,6 +17,7 @@ flowchart LR
 - [The grid](#the-grid)
 - [Room for the steps](#room-for-the-steps)
 - [Staying within memory](#staying-within-memory)
+- [Fitting in rounds](#fitting-in-rounds)
 - [Starting from nothing](#starting-from-nothing)
 - [Code](#code)
 
@@ -78,6 +79,8 @@ Rules it keeps:
 - A step that needs all of its input's surface, such as `TrueDistances`, gets room for that
   input too, though the steps after trim it: a surface past the grid would be missed. An
   input with no end on a side gets none there.
+- The check after a run gives more room, and takes none back that the look gave: a little
+  too much costs no detail, while a smaller grid means running everything again.
 - Room comes in whole steps and shrinks only once well past what is needed, so dragging a
   value rarely voxelizes again.
 
@@ -85,12 +88,41 @@ Rules it keeps:
 
 A field may take what the `BrickBudget` resource allows (256 MiB by default) and the GPU can
 hold. When a mesh's bricks, or its steps', would pass that, the mesh is voxelized coarser,
-and its entity keeps a `Coarsened` saying so, which the status reports. Once they would fit
-finer, it is voxelized finer again, once for the same steps, so a mesh that does not fit
-after all is not voxelized back and forth.
+and its entity keeps a `Coarsened` saying so, which the status reports.
+
+How coarse is known before voxelizing. A run gives bricks by cells' corners alone, so a
+forecast runs the mesh and the steps at the corners of the very grid they would run on, and
+counts the bricks, trying a coarser one if there are too many. It takes about a tenth of a
+second where a run that turns out not to fit takes seconds. It is made whenever the steps or
+the room change, always starting from the resolution set, so what steps get does not depend
+on those before them.
+
+Detail finer than a cell can take bricks the corners do not show, a few in a hundred on the
+models tried. So the count leaves some spare, and every run is still checked: one that needs
+more is run again, or the mesh voxelized coarser. How much more a run took than was counted
+goes into later forecasts of the same scripts, so a value dragged on them does not have the
+mesh voxelized too finely, and then coarser, on every change.
 
 While a mesh is voxelized again, its entity keeps only the field its preview draws and, if
 its bricks can be copied, the mesh's own.
+
+## Fitting in rounds
+
+The look and the forecast make a round, for one set of steps: `Fitting` holds how far an
+entity's has got, and everything else asks it. Only at the end of a round is the mesh
+voxelized again, once, with the room, the resolution and the depth it found.
+
+- A round begun is finished though the steps change meanwhile, and the next is for the steps
+  as they then are. Starting over on each change would leave a value dragged on the grid it
+  started from until the drag ended.
+- No round begins before the last one's grid is shown, or a mesh slow to voxelize would be
+  started again and never seen.
+- All that a grid is fitted to is one value, `Needs`: the steps, their room, how deep each
+  field holds its values, the resolution and the budget. Other steps begin a round; anything
+  else that changes has only the bricks counted again.
+
+What steps settled on is not remembered for when they come back: a round takes a fraction of
+a second, and remembering would be one more state to keep right.
 
 ## Starting from nothing
 
@@ -117,6 +149,8 @@ never asks for more.
 | Voxelizer | `crates/distill_gpu/src/voxelize.rs` and `crates/distill_gpu/src/shaders/voxelize.wesl`, run by `crates/distill_bevy/src/voxelization/gpu_voxelize.rs` |
 | Sparse fields | `crates/distill_gpu/src/sparse.rs` on the GPU, `crates/distill_core/src/sparse.rs` on the CPU |
 | Values on the GPU | `crates/distill_gpu/src/format.rs` |
-| Room | `crates/distill_bevy/src/voxelization/room.rs`, kept in step with the pipeline by `crates/distill_bevy/src/pipeline/room.rs` |
+| Room | `crates/distill_bevy/src/voxelization/room.rs`, one part of what is fitted |
+| Fitting a grid to its steps | `crates/distill_bevy/src/pipeline/fitting.rs`, by the systems in `crates/distill_bevy/src/pipeline/fitting/systems.rs` |
+| Brick forecast | `crates/distill_bevy/src/pipeline/forecast.rs`, running steps at corners as rough looks do, by `crates/distill_bevy/src/pipeline/corners.rs` |
 | Rough looks | `crates/distill_bevy/src/pipeline/rough.rs`, over the grids in `crates/distill_bevy/src/voxelization/looks.rs` |
 | Brick budget | `crates/distill_bevy/src/voxelization/budget.rs` |

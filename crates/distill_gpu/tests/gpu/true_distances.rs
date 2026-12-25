@@ -361,17 +361,22 @@ fn a_rough_look_sees_how_far_true_distances_reach() {
         record(
             device,
             &mut encoder,
-            &runner.corners_work(device, &ball, &blank, &distorted, 0.0),
+            &runner.corners_work(device, &ball, &blank, distorted.banded(Band::SURFACE), 0.0),
         );
         record(
             device,
             &mut encoder,
-            &true_distances.corners_work(device, runner, &distorted, &measured),
+            &true_distances.corners_work(
+                device,
+                runner,
+                &distorted,
+                measured.banded(Band::SURFACE),
+            ),
         );
         record(
             device,
             &mut encoder,
-            &runner.corners_work(device, &grow, &measured, &grown, 0.0),
+            &runner.corners_work(device, &grow, &measured, grown.banded(Band::SURFACE), 0.0),
         );
         let probe = check.record(device, &mut encoder, &grown);
         queue.submit([encoder.finish()]);

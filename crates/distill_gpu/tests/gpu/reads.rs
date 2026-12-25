@@ -83,7 +83,7 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let step = step(LookStep::new, &device, &runner, source, values);
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
     let mut encoder = device.create_command_encoder(&Default::default());
-    let input = voxelizer.voxelize_corners(&device, &mut encoder, &bvh(), &grid);
+    let input = voxelizer.voxelize_corners(&device, &mut encoder, &bvh(), &grid, Band::SURFACE);
     let output = SparseSdf::new(&device, &grid, 0).unwrap();
     let mut tally = BrickTally::new(&device, 1);
     let fine = SdfGrid {
@@ -93,7 +93,13 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     record(
         &device,
         &mut encoder,
-        &runner.corners_work(&device, &step, &input, &output, interpolation_error(&fine)),
+        &runner.corners_work(
+            &device,
+            &step,
+            &input,
+            output.banded(Band::SURFACE),
+            interpolation_error(&fine),
+        ),
     );
     tally.record(&mut encoder, &output);
     let counts = tally.finish();
@@ -200,5 +206,47 @@ fn a_look_finds_a_union_and_a_move_read_no_further() {
             reads.inside < ROUGH_SLACK && reads.outside < ROUGH_SLACK,
             "{source}: {reads:?}"
         );
+    }
+}
+
+/// Steps run at corners alone on the grid of a run count the bricks the run gives: the
+/// mesh's, and each step's to hold a band deeper than the surface's.
+#[test]
+fn corners_count_the_bricks_a_run_gives() {
+    let (device, queue) = gpu();
+    let grid = grid();
+    let deep = Band::SURFACE.read_by(10.0, 0.0);
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let (mesh, chosen) = voxelizer
+        .voxelize(&device, &queue, &bvh(), &grid, deep)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let cells = (grid.resolution / BRICK + 1).element_product();
+    let field = |bricks| SparseSdf::new(&device, &grid, bricks).unwrap();
+    for source in [
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.1; }",
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - 0.15); }",
+    ] {
+        let (run, look) = (field(cells), field(0));
+        let run_step = step(ScriptStep::new, &device, &runner, source, &[]);
+        let look_step = step(LookStep::new, &device, &runner, source, &[]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut tally = BrickTally::new(&device, 3);
+        let corners = voxelizer.voxelize_corners(&device, &mut encoder, &bvh(), &grid, deep);
+        tally.record(&mut encoder, &corners);
+        let output = look.banded(deep);
+        let work = runner.corners_work(&device, &look_step, &corners, output, 0.0);
+        record(&device, &mut encoder, &work);
+        tally.record(&mut encoder, &look);
+        let work = runner.work(&device, &run_step, mesh.banded(deep), run.banded(deep));
+        record(&device, &mut encoder, &work);
+        tally.record(&mut encoder, &run);
+        let counts = tally.finish();
+        queue.submit([encoder.finish()]);
+        counts.start();
+        let counts = counts.wait(&device).unwrap();
+        let [corners, look, run] = [0, 1, 2].map(|field| counts[field].bricks);
+        assert_eq!(corners, chosen, "{source}");
+        assert!(run > 0 && look == run, "{look} against {run}: {source}");
     }
 }

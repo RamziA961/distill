@@ -167,7 +167,7 @@ impl StepOutputs {
 }
 
 /// Lets go of the fields of an entity whose mesh is to be voxelized again, on a grid grown
-/// for its steps' room or coarsened or restored for their bricks, but for the one its
+/// for its steps' room or refitted for their bricks, but for the one its
 /// preview draws until the new grid's first run is back: the voxelized mesh's, the steps'
 /// outputs, and those kept to compute them again. So while it is voxelized again the GPU
 /// holds the new grid's fields and that one, not every field of both.
