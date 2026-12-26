@@ -81,6 +81,57 @@ impl std::fmt::Display for ParameterType {
     }
 }
 
+/// What guides whoever sets a parameter's value.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limits {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// What it changes by as it is dragged.
+    pub nudge: Option<f64>,
+}
+
+impl Limits {
+    /// What is wrong with them, if anything is.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        if let (Some(min), Some(max)) = (self.min, self.max)
+            && min > max
+        {
+            return Err("`@min` is more than `@max`");
+        }
+        match self.nudge {
+            Some(nudge) if nudge <= 0.0 => Err("`@nudge` is to be more than 0"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a parameter of type `ty` can have them: each is a value it takes, and a bool
+    /// has none.
+    pub(crate) fn suit(&self, ty: ParameterType) -> bool {
+        let mut given = [self.min, self.max, self.nudge].into_iter().flatten();
+        given.all(|value| ty != ParameterType::Bool && ty.accepts(value))
+    }
+
+    /// `value`, or the nearest to it within them.
+    pub fn nearest(&self, value: f64) -> f64 {
+        let value = self.min.map_or(value, |min| value.max(min));
+        self.max.map_or(value, |max| value.min(max))
+    }
+
+    pub fn contain(&self, value: f64) -> bool {
+        self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
+    }
+
+    /// "from 0 to 1", "at least 0" or "at most 1", if there are any.
+    pub fn in_words(&self) -> Option<String> {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => Some(format!("from {min} to {max}")),
+            (Some(min), None) => Some(format!("at least {min}")),
+            (None, Some(max)) => Some(format!("at most {max}")),
+            (None, None) => None,
+        }
+    }
+}
+
 /// A script parameter: an `override` declaration in the script.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
@@ -95,11 +146,25 @@ pub struct Parameter {
     pub required: bool,
     /// What the values 0, 1 and on are called, if it is a choice between them.
     pub choices: Vec<String>,
+    /// How far it is set, though the script may hold any value.
+    pub limits: Limits,
     /// What the comment above it says it is.
     pub about: Option<String>,
 }
 
 impl Parameter {
+    /// Refuses `value` if it is past the limits.
+    pub(crate) fn check_limits(&self, value: f64) -> Result<(), ScriptError> {
+        match self.limits.in_words() {
+            Some(limits) if !self.limits.contain(value) => Err(ScriptError::PastLimits {
+                name: self.name.clone(),
+                limits,
+                value,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Refuses `value` if it is not one this takes.
     pub(crate) fn check(&self, value: f64) -> Result<(), ScriptError> {
         let name = || self.name.clone();
@@ -246,6 +311,7 @@ pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
                 formula: None,
                 required: o.init.is_none(),
                 choices: Vec::new(),
+                limits: Limits::default(),
                 about: None,
             })
         })
@@ -363,6 +429,7 @@ mod tests {
                     formula: None,
                     required: false,
                     choices: Vec::new(),
+                    limits: Limits::default(),
                     about: None,
                 },
                 Parameter {
@@ -372,6 +439,7 @@ mod tests {
                     formula: None,
                     required: true,
                     choices: Vec::new(),
+                    limits: Limits::default(),
                     about: None,
                 },
             ]

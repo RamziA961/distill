@@ -16,7 +16,7 @@ use wesl::syntax::{Expression, ExpressionNode, LiteralExpression, TranslationUni
 use wgsl_parse::lexer::{Lexer, Token};
 
 use crate::{
-    Parameter, ParameterType, Script, ScriptError,
+    Limits, Parameter, ParameterType, Script, ScriptError,
     attributes::{self, Said},
 };
 
@@ -118,6 +118,7 @@ impl Declared {
             name,
             about,
             choices,
+            limits,
         } = self.said;
         let required = self.value == Value::Missing;
         let (default, formula) = match self.value {
@@ -140,6 +141,7 @@ impl Declared {
             formula,
             required,
             choices,
+            limits,
             about,
         }
     }
@@ -287,6 +289,7 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
             name: declaration.ident.to_string(),
             about: None,
             choices: Vec::new(),
+            limits: Limits::default(),
         });
     }
     Some(Declared {
@@ -314,7 +317,7 @@ pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter
 }
 
 /// `source` with `value` as the value of its parameter `name`, all else in it as it was. One
-/// that is worked out is left to the script.
+/// that is worked out is left to the script, and so is a value past its limits.
 pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValueError> {
     let declared = find(source, name)?;
     if let Value::Formula(formula) = declared.value {
@@ -323,12 +326,12 @@ pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValu
             formula,
         });
     }
-    Ok(write(source, declared, value)?)
+    Ok(write(source, declared, value, Parameter::check_limits)?)
 }
 
-/// As [`set_value`], over a formula too.
+/// As [`set_value`], over a formula and past the limits too.
 pub fn replace_value(source: &str, name: &str, value: f64) -> Result<String, ScriptError> {
-    write(source, find(source, name)?, value)
+    write(source, find(source, name)?, value, |_, _| Ok(()))
 }
 
 fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
@@ -338,7 +341,13 @@ fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
         .ok_or_else(|| ScriptError::UnknownParameter(name.to_string()))
 }
 
-fn write(source: &str, declared: Declared, value: f64) -> Result<String, ScriptError> {
+/// `source` with `value` as what is `declared`, if `check` too lets it take that.
+fn write(
+    source: &str,
+    declared: Declared,
+    value: f64,
+    check: impl Fn(&Parameter, f64) -> Result<(), ScriptError>,
+) -> Result<String, ScriptError> {
     let ty = match declared.ty {
         Some(ty) => ty,
         // Only the compiler can tell.
@@ -357,7 +366,9 @@ fn write(source: &str, declared: Declared, value: f64) -> Result<String, ScriptE
         Value::Number(_) | Value::Formula(_) => "",
     };
     let place = declared.value_at.clone();
-    declared.parameter(ty).check(value)?;
+    let parameter = declared.parameter(ty);
+    parameter.check(value)?;
+    check(&parameter, value)?;
     let mut written = source.to_string();
     written.replace_range(place, &format!("{equals}{}", literal(ty, value)));
     Ok(written)

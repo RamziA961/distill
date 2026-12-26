@@ -120,6 +120,15 @@ only change in the script.
 To show a `u32` or `i32` parameter as a list, put `@choices(Union, Subtraction)` before it.
 The names stand for 0, 1 and so on.
 
+To guide a number, put any of these before it:
+
+- `@min(0.0)` and `@max(1.0)`: the least and the most the field goes to.
+- `@nudge(0.05)`: what it changes by as you drag it.
+
+Write them in the value's own unit: an angle's are in radians. For a `u32` or `i32`, use
+whole numbers. They are for the field, and for agents setting values. The script itself can
+hold any value.
+
 Scripts can import these modules from the `distill` library:
 
 - `distill::sdf`: shapes, and ways to combine, hollow and cut them

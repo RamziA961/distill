@@ -194,6 +194,8 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
                 formula: parameter.formula.clone(),
                 required: parameter.required,
                 choices: parameter.choices.clone(),
+                min: parameter.limits.min,
+                max: parameter.limits.max,
             })
             .collect(),
         script: with_script

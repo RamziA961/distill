@@ -10,12 +10,15 @@ import distill::space::upright;
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
 // How far the seam is rounded over, in model units: 0 leaves it sharp.
+@min(0.0)
 override blend: f32 = 0.0;
 // How wide it is from its middle, in model units.
 @starts_at(0.1 * size)
+@min(0.0)
 override radius: f32 = 0.15;
 // How long it is with its ends, in model units: at least twice its radius.
 @starts_at(0.5 * size)
+@min(0.0)
 override height: f32 = 0.8;
 // Where its middle is, in model units.
 @starts_at(centre_x)
@@ -25,14 +28,17 @@ override y: f32 = 1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way its top points: up, +y, unless changed.
+@nudge(0.05)
 override direction_x: f32 = 0.0;
+@nudge(0.05)
 override direction_y: f32 = 1.0;
+@nudge(0.05)
 override direction_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     let direction = vec3<f32>(direction_x, direction_y, direction_z);
     let q = upright(p, vec3<f32>(x, y, z), direction, 0.0);
-    let end = vec3<f32>(0.0, max(0.5 * height - radius, 1e-6 * radius), 0.0);
+    let end = vec3<f32>(0.0, max(0.5 * height - radius, 0.0), 0.0);
     let shape = capsule(q, -end, end, radius);
     return combine(d, shape, operation, blend);
 }

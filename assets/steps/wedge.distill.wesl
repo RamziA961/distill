@@ -10,13 +10,17 @@ import distill::space::upright;
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
 // How far the seam is rounded over, in model units: 0 leaves it sharp.
+@min(0.0)
 override blend: f32 = 0.0;
 // How long it is along x, y and z before it is turned, in model units.
 @starts_at(0.3 * size)
+@min(0.0)
 override width: f32 = 0.5;
 @starts_at(0.2 * size)
+@min(0.0)
 override height: f32 = 0.3;
 @starts_at(0.4 * size)
+@min(0.0)
 override depth: f32 = 0.6;
 // Where its middle is, in model units.
 @starts_at(centre_x)
@@ -26,10 +30,15 @@ override y: f32 = 1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way its top points: up, +y, unless changed.
+@nudge(0.05)
 override direction_x: f32 = 0.0;
+@nudge(0.05)
 override direction_y: f32 = 1.0;
+@nudge(0.05)
 override direction_z: f32 = 0.0;
 // How far it is turned about that, in radians: 1.57 is a quarter turn.
+// It is dragged by 5 degrees.
+@nudge(0.087266)
 override turn: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

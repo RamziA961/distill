@@ -428,6 +428,30 @@ fn a_tube_is_a_wall_between_two_circles() {
     );
 }
 
+/// As when its sizes are dragged down to 0: it goes, and leaves the rest of the field.
+#[test]
+fn shapes_of_no_size_are_still_shapes() {
+    let grid = grid();
+    for shape in [
+        "capsule(p, vec3<f32>(0.0), vec3<f32>(0.0), 0.0)",
+        "cone(p, 0.0, 0.3, 0.3)",
+        "cone(p, 0.0, 0.0, 0.0)",
+        "wedge(p, vec3<f32>(0.3, 0.0, 0.0))",
+        "wedge(p, vec3<f32>(0.0))",
+    ] {
+        let script = format!(
+            "import distill::sdf::{{capsule, cone, wedge}};
+             override none: f32 = 0.0;
+             fn sdf(at: vec3<f32>, d: f32) -> f32 {{ let p = at + none; return {shape}; }}"
+        );
+        let values = run(&grid, &[(&script, &[])]);
+        let is_outside = values
+            .iter()
+            .all(|value| value.is_finite() && *value >= 0.0);
+        assert!(is_outside, "{shape}");
+    }
+}
+
 /// The cone is checked where its distance is plain: on its axis, against its flat ends,
 /// and its sign everywhere against whether a point is inside.
 #[test]

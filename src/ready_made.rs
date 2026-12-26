@@ -153,6 +153,28 @@ mod tests {
         )
     }
 
+    /// Tall and thin, so a measure along it says nothing of one across.
+    fn pole() -> Extent {
+        filling(Vec3::new(4.8, 0.0, -0.2), Vec3::new(5.2, 2000.0, 0.2))
+    }
+
+    fn plate() -> Extent {
+        filling(Vec3::new(0.0, 9.8, 0.0), Vec3::new(2000.0, 10.2, 1500.0))
+    }
+
+    /// Every turn is in radians, and goes by the same part of one whatever the model's size.
+    #[test]
+    fn turns_go_by_five_degrees() {
+        for step in &READY_MADE {
+            let script = Script::compile(&step.script_for(&bunny())).unwrap();
+            for turn in script.parameters().iter().filter(|p| p.name == "turn") {
+                assert!(turn.about.as_ref().unwrap().contains("in radians"));
+                let nudge = turn.limits.nudge.unwrap();
+                assert!((nudge.to_degrees() - 5.0).abs() < 1e-3, "{}", step.name);
+            }
+        }
+    }
+
     /// Each compiles as it is and for any model, says what it does and when to use it, and
     /// has plain numbers as its values' defaults.
     #[test]
@@ -161,13 +183,22 @@ mod tests {
             assert!(!step.does().is_empty(), "{}", step.name);
             assert!(!step.when().is_empty(), "{}", step.name);
             Script::compile(step.script).unwrap_or_else(|error| panic!("{}: {error}", step.name));
-            for extent in [cow(), bunny()] {
+            for extent in [cow(), bunny(), pole(), plate()] {
                 let script = step.script_for(&extent);
                 assert!(!script.contains("@starts_at"), "{script}");
                 let compiled = Script::compile(&script)
                     .unwrap_or_else(|error| panic!("{}: {error}", step.name));
                 for parameter in compiled.parameters() {
-                    assert!(parameter.default.is_some(), "{}: {parameter:?}", step.name);
+                    let start = parameter.default;
+                    let is_within = start.is_some_and(|start| parameter.limits.contain(start));
+                    assert!(is_within, "{}: {parameter:?}", step.name);
+                    // A least of 0 says so. Any other is there to keep it from that.
+                    let name = &parameter.name;
+                    let said = Script::compile(step.script).unwrap();
+                    let said = said.parameters().iter().find(|p| p.name == *name).unwrap();
+                    if said.limits.min.is_none() {
+                        assert_ne!(parameter.limits.min, Some(0.0), "{}: {name}", step.name);
+                    }
                 }
             }
         }

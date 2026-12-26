@@ -13,8 +13,11 @@ override y: f32 = 0.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way the side cut off is: up, +y, unless changed. Mix them for a slanted cut.
+@nudge(0.05)
 override direction_x: f32 = 0.0;
+@nudge(0.05)
 override direction_y: f32 = 1.0;
+@nudge(0.05)
 override direction_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

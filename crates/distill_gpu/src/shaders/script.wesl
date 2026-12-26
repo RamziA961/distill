@@ -16,7 +16,9 @@
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
 // step, and it imports from the library what it uses. `@choices(Union, Subtraction)` before a
-// `u32` one names what its values 0, 1 and on do, and it takes no others.
+// `u32` one names what its values 0, 1 and on do, and it takes no others. `@min(0.0)`,
+// `@max(1.0)` and `@nudge(0.05)` before a number say how far it is set in the panel and by
+// `set_value`, and what a drag changes it by; the script itself may hold any value.
 //
 //     import distill::sdf::{plane, op_difference};
 //
