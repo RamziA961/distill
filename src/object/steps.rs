@@ -2,14 +2,13 @@
 //! list of steps keep the step open in the editor and the previewed step on the same steps
 //! as they move.
 
-use bevy::{ecs::system::SystemParam, prelude::*};
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfData, SdfPipeline, StepScript};
-use distill_core::Aabb;
+use bevy::prelude::*;
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
 
-use super::OpenObject;
+use super::{OpenObject, size::ModelSize};
 use crate::{
     command::{Command, CommandError, Outcome},
-    editor::{Editor, ModelTotals},
+    editor::Editor,
     operation,
     ready_made::{self, READY_MADE},
 };
@@ -54,7 +53,7 @@ pub fn edit_steps(
     mut sources: ResMut<Assets<ScriptSource>>,
     mut targets: Query<&mut SdfPipeline>,
     mut editor: Option<ResMut<Editor>>,
-    size: ModelSize,
+    mut size: ModelSize,
 ) -> Result<Outcome, CommandError> {
     let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
     let mut target = targets
@@ -95,9 +94,7 @@ pub fn edit_steps(
                 }
                 (None, None, Some(name)) => {
                     let ready_made = ready_made::named(&name).ok_or_else(|| no_such_step(&name))?;
-                    let bounds = size.of(&object).ok_or_else(|| {
-                        CommandError::new("The model is still loading. Try again in a moment.")
-                    })?;
+                    let bounds = size.of(&object, &pipeline.steps)?;
                     let script = ScriptSource::new(ready_made.script_for(&bounds));
                     PipelineStep::new(sources.add(script)).named(ready_made.step_name())
                 }
@@ -150,28 +147,6 @@ pub fn edit_steps(
         target.preview = preview;
     }
     Ok(outcome)
-}
-
-/// What tells how big the open model is.
-#[derive(SystemParam)]
-pub struct ModelSize<'w, 's> {
-    totals: Option<Res<'w, ModelTotals>>,
-    grids: Query<'w, 's, &'static SdfData>,
-}
-
-impl ModelSize<'_, '_> {
-    /// The box around the solid of `object` as it was last measured, or, with none measured,
-    /// what it is worked on in. `None` before there is either.
-    fn of(&self, object: &OpenObject) -> Option<Aabb> {
-        let measured = self.totals.as_ref().and_then(|totals| totals.totals);
-        measured
-            .and_then(|totals| totals.bounds)
-            .or_else(|| {
-                let half = Vec3::splat(object.box_size()? / 2.0);
-                Some(Aabb::new(-half, half))
-            })
-            .or_else(|| Some(self.grids.get(object.model).ok()?.grid.bounds()))
-    }
 }
 
 /// Why there is no ready-made step `name`, and which there are.

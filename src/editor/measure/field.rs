@@ -6,14 +6,12 @@ use std::sync::Arc;
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
-    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use distill_bevy::{
-    FieldAt, PendingSparseRead, PipelineStatus, ReadbackError, SdfData, SdfPipeline, SectionView,
-};
-use distill_core::{Aabb, Field, SparseField};
+use distill_bevy::{FieldAt, PipelineStatus, ReadbackError, SdfData, SdfPipeline, SectionView};
+use distill_core::SparseField;
 
 use super::Measure;
+use crate::measure::{Reading, Totals};
 
 /// What was last read of the field the preview draws: which model and step, a copy of it
 /// while a tool is on, and whether it has changed since; and a read on its way.
@@ -38,34 +36,6 @@ pub(super) struct FieldCopy {
     pub(super) number: u64,
 }
 
-/// A read of the field, which neither waits for the GPU nor works through the values on
-/// this thread: the copy is checked for each frame, and once it arrives another thread takes
-/// the values out of it and works out their [`Totals`].
-enum Reading {
-    Copying(Box<PendingSparseRead>),
-    Totalling(Task<Result<ReadField, ReadbackError>>),
-}
-
-/// A field read back, and its totals.
-type ReadField = (Arc<SparseField>, Totals);
-
-/// The size and volume of the model as the preview draws it, which the key shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Totals {
-    /// The box around the solid, `None` when there is no solid.
-    pub bounds: Option<Aabb>,
-    pub volume: f32,
-}
-
-impl Totals {
-    fn of(field: Option<Field>) -> Self {
-        Self {
-            bounds: field.and_then(|field| field.extent(&field.grid.bounds())),
-            volume: field.map_or(0.0, |field| field.volume()),
-        }
-    }
-}
-
 /// The [`Totals`] of the open model.
 #[derive(Resource, Default)]
 pub struct ModelTotals {
@@ -73,8 +43,6 @@ pub struct ModelTotals {
     pub totals: Option<Totals>,
     /// Whether they are being worked out again, for a field that has changed.
     pub updating: bool,
-    /// Whether they are of the model as it now stands, or as near as can be told.
-    pub current: bool,
     /// While the section is on, the size of the rectangle around the solid it cuts.
     pub section: Option<Vec2>,
 }
@@ -83,32 +51,18 @@ impl ModelField {
     /// Moves the read on its way along, if there is one, and gives the field's totals once
     /// it is in, keeping a copy of the field if `keep`.
     fn advance(&mut self, model: Entity, keep: bool, device: &RenderDevice) -> Option<Totals> {
-        match self.reading.take()? {
-            Reading::Copying(pending) => match pending.is_ready(device.wgpu_device()) {
-                Ok(false) => self.reading = Some(Reading::Copying(pending)),
-                Ok(true) => {
-                    let task = AsyncComputeTaskPool::get().spawn(async move {
-                        let read = Arc::new(pending.finish()?);
-                        let totals = Totals::of(Some(Field::sparse(&read)));
-                        Ok((read, totals))
-                    });
-                    self.reading = Some(Reading::Totalling(task));
-                }
-                Err(error) => self.fail(&error),
-            },
-            Reading::Totalling(mut task) => match block_on(poll_once(&mut task)) {
-                None => self.reading = Some(Reading::Totalling(task)),
-                Some(Ok((field, totals))) => {
-                    self.copies += 1;
-                    self.copy = keep.then_some(FieldCopy {
-                        model,
-                        field,
-                        number: self.copies,
-                    });
-                    return Some(totals);
-                }
-                Some(Err(error)) => self.fail(&error),
-            },
+        match self.reading.take()?.advance(device) {
+            Err(reading) => self.reading = Some(reading),
+            Ok(Err(error)) => self.fail(&error),
+            Ok(Ok((field, totals))) => {
+                self.copies += 1;
+                self.copy = keep.then_some(FieldCopy {
+                    model,
+                    field,
+                    number: self.copies,
+                });
+                return Some(totals);
+            }
         }
         None
     }
@@ -167,12 +121,10 @@ pub(super) fn read_field(
         && !field.failed
         && let Some(pending) = sdf.start_read_back_at(at, &device, &queue)
     {
-        field.reading = Some(Reading::Copying(Box::new(pending)));
+        field.reading = Some(Reading::new(pending));
         field.read = Some((model, at));
         // A change from here on is after this read.
         field.stale = false;
     }
     totals.updating = field.reading.is_some();
-    totals.current =
-        field.failed || (settled && !totals.updating && !field.stale && field.read.is_some());
 }

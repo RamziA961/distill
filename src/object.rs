@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
@@ -14,6 +14,7 @@ use file::ObjectError;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
+pub use size::ModelSize;
 pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin};
 
@@ -21,6 +22,7 @@ mod drafts;
 mod file;
 mod files;
 mod history;
+mod size;
 mod steps;
 mod window;
 
@@ -30,7 +32,13 @@ pub struct ObjectPlugin;
 impl Plugin for ObjectPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<History>()
-            .add_systems(PostUpdate, history::note_other_changes);
+            .init_resource::<size::ResultSize>()
+            .add_systems(PostUpdate, history::note_other_changes)
+            .add_systems(
+                Last,
+                // There is none in tests without a GPU.
+                size::measure_result.run_if(resource_exists::<RenderDevice>),
+            );
     }
 }
 

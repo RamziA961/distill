@@ -12,6 +12,7 @@ use crate::{
     command::{Command, RunCommand},
     dialog,
     keymap::Action,
+    object::{ModelSize, OpenObject},
     operation,
     ready_made::{READY_MADE, ReadyMade},
 };
@@ -49,6 +50,8 @@ struct Open {
     search: String,
     /// Which of the cards found is picked, for Enter to add.
     picked: usize,
+    /// The command for the step chosen, until it can be carried out.
+    chosen: Option<Command>,
 }
 
 /// A step to add.
@@ -73,6 +76,7 @@ fn open(
             cards: cards(contexts.ctx_mut()?),
             search: String::new(),
             picked: 0,
+            chosen: None,
         });
     }
     Ok(())
@@ -127,32 +131,44 @@ fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
     ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
-/// Draws the window while it is open, and sends the command for the step picked.
+/// Draws the window while it is open, and sends the command for the step chosen. A ready-made
+/// step's waits for the model's size, asked for from when the window opens.
 fn draw(
     mut contexts: EguiContexts,
     mut window: ResMut<LibraryWindow>,
     model: Model,
+    object: Option<Res<OpenObject>>,
+    mut size: ModelSize,
     mut commands: MessageWriter<RunCommand>,
 ) -> Result {
     let Some(open) = &mut window.0 else {
         return Ok(());
     };
+    let (Some(object), Some(pipeline)) = (object, model.pipeline()) else {
+        window.0 = None;
+        return Ok(());
+    };
+    let measuring = (size.of(&object, &pipeline.steps)).is_err_and(|error| error.is_not_ready());
     let ctx = contexts.ctx_mut()?;
-    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(dialog::MARGIN);
-    let shown = egui::Modal::new(egui::Id::new("library"))
-        .frame(frame)
-        .show(ctx, |ui| contents(ui, open, model.is_empty()));
-    let added = shown.inner.is_some();
-    commands.write_batch(shown.inner.clone().map(RunCommand));
-    if added || shown.should_close() {
+    let (chosen, left) = dialog::modal(ctx, "library", dialog::MARGIN, |ui, on_top| {
+        contents(ui, open, on_top, model.is_empty())
+    });
+    open.chosen = open.chosen.take().or(chosen);
+    let needs_size = |command: &mut Command| matches!(command, Command::AddStep { ready_made, .. } if ready_made.is_some());
+    let ready = open
+        .chosen
+        .take_if(|command| !(measuring && needs_size(command)));
+    if ready.is_some() || left {
         window.0 = None;
     }
+    commands.write_batch(ready.map(RunCommand));
     Ok(())
 }
 
 /// The search, the cards it finds, what the one picked does, and the button for a blank
-/// script. Gives the command adding the step chosen.
-fn contents(ui: &mut egui::Ui, open: &mut Open, empty: bool) -> Option<Command> {
+/// script. Gives the command adding the step chosen. The keys are its own while it is
+/// `on_top`.
+fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Option<Command> {
     let card_width = PICTURE.x + 2.0 * CARD_MARGIN;
     let columns = COLUMNS as f32;
     ui.set_width(columns * card_width + (columns - 1.0) * GAP);
@@ -160,7 +176,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, empty: bool) -> Option<Command> 
 
     // Before the search takes them.
     let (moved, enter) = ui.input_mut(|input| {
-        let mut pressed = |key| input.consume_key(egui::Modifiers::NONE, key);
+        let mut pressed = |key| on_top && input.consume_key(egui::Modifiers::NONE, key);
         let by = [
             (egui::Key::ArrowLeft, -1),
             (egui::Key::ArrowRight, 1),
@@ -181,7 +197,9 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, empty: bool) -> Option<Command> 
         .desired_width(f32::INFINITY);
     let search = ui.add(search);
     // After it is drawn, so the key that opened the window is not typed in it.
-    search.request_focus();
+    if on_top {
+        search.request_focus();
+    }
     if search.changed() {
         open.picked = 0;
     }
@@ -222,6 +240,9 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, empty: bool) -> Option<Command> 
     ui.allocate_ui(egui::vec2(ui.available_width(), ABOUT_HEIGHT), |ui| {
         ui.set_min_height(ABOUT_HEIGHT);
         match picked {
+            _ if open.chosen.is_some() => {
+                ui.label("Measuring the model first, for sizes that suit it…");
+            }
             Some(card) => {
                 ui.label(&card.does);
                 ui.label(egui::RichText::new(&card.when).color(dialog::QUIET));

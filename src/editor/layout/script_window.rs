@@ -7,10 +7,11 @@ use bevy::{
     prelude::*,
     window::{PresentMode, WindowCloseRequested, WindowRef, WindowResolution},
 };
-use bevy_egui::{EguiContext, EguiSchedule, egui};
+use bevy_egui::{EguiContext, EguiSchedule, PrimaryEguiContext, egui};
 
 use super::{Model, root_ui, script};
 use crate::{
+    dialog,
     editor::{Editor, ScriptPlace},
     keymap::{Action, send_shortcuts},
 };
@@ -87,13 +88,17 @@ fn open_or_close(
 
 fn draw(
     mut context: Single<&mut EguiContext, With<ScriptWindow>>,
+    // Where dialogs open, for either window.
+    mut main: Single<&mut EguiContext, (With<PrimaryEguiContext>, Without<ScriptWindow>)>,
     mut editor: ResMut<Editor>,
     model: Model,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
 ) {
     let ctx = context.get_mut();
-    send_shortcuts(ctx, &mut requests);
+    if !dialog::is_open(main.get_mut()) {
+        send_shortcuts(ctx, &mut requests);
+    }
     egui::CentralPanel::default().show(&mut root_ui(ctx), |ui| {
         script::contents(ui, &mut editor, &model, time.elapsed_secs_f64());
     });

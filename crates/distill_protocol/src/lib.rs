@@ -65,6 +65,10 @@ pub const COMMAND_FAILED: i16 = 1;
 /// object open; its message says why.
 pub const REFUSED: i16 = 2;
 
+/// The error code of a command the app cannot carry out until the steps have run, such as one
+/// that starts from the result's size: send it again until it can.
+pub const NOT_READY: i16 = 3;
+
 /// The JSON schema of `T` with every type it uses written out in place, for clients that
 /// take a schema whole.
 pub fn schema<T: JsonSchema>() -> Value {

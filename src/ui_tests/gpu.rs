@@ -3,8 +3,11 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use distill_bevy::PipelineStatus;
+use distill_protocol::MeasureParams;
+
 use crate::{
-    editor::ModelTotals,
+    command::{self, Command},
     files::scripted::{answer_next, suggested},
 };
 
@@ -12,8 +15,13 @@ const SAVED: &str = "Saved ball.stl";
 
 /// Runs the app until it shows `label`.
 fn wait_for(app: &mut TestApp, label: &str) {
+    run_until(app, |app| app.shows(label));
+}
+
+/// Runs the app until `done`.
+fn run_until(app: &mut TestApp, done: impl Fn(&mut TestApp) -> bool) {
     let started = Instant::now();
-    while !app.shows(label) {
+    while !done(app) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
             "{:#?}",
@@ -53,19 +61,30 @@ fn exports_are_written_and_their_note_goes_once_the_panel_opens_again() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The model's volume, once every step has run and it has been measured.
-fn volume(app: &mut TestApp) -> f32 {
-    let started = Instant::now();
-    // The change itself takes a few frames to be seen.
+/// Adds the ready-made step titled `title` from the window, once the model is measured.
+fn add_ready_made(app: &mut TestApp, title: &str) {
+    app.click(ADD_STEP);
+    app.click(title);
+    run_until(app, |app| !app.shows(BLANK));
     app.settle();
-    loop {
-        let totals = app.app.world().resource::<ModelTotals>();
-        if let (true, Some(totals)) = (totals.current, totals.totals) {
-            return totals.volume;
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "not measured");
-        app.frame();
-    }
+}
+
+/// The model's volume, once every step has run.
+fn volume(app: &mut TestApp) -> f32 {
+    // A change takes a frame to be seen.
+    app.settle();
+    run_until(app, |app| {
+        let world = app.app.world_mut();
+        let mut statuses = world.query::<&PipelineStatus>();
+        statuses.iter(world).all(PipelineStatus::is_settled)
+    });
+    let params = MeasureParams {
+        volume: true,
+        ..default()
+    };
+    let world = app.app.world_mut();
+    let measured = world.run_system_cached_with(crate::measure::measure, params);
+    measured.unwrap().unwrap().volume.unwrap()
 }
 
 /// Each ready-made step on a ball, with the values it starts with, against the volume worked
@@ -86,8 +105,7 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
     let shell = ball - 4.0 / 3.0 * PI * 0.48_f32.powi(3);
     let cap = PI * 0.02_f32.powi(2) * (1.5 - 0.02) / 3.0;
     let mut add = |title: &str| {
-        app.click(ADD_STEP);
-        app.click(title);
+        add_ready_made(&mut app, title);
         volume(&mut app)
     };
     let hollowed = add("Hollow");
@@ -108,13 +126,57 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
         let first = Some(First::Blank { size: 2.0 });
         let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
         add_step(&mut app);
-        volume(&mut app);
-        app.click(ADD_STEP);
-        app.click(title);
+        add_ready_made(&mut app, title);
         let volume = volume(&mut app);
         assert!(
             near(volume, expected),
             "{title}: {volume} is not {expected}"
         );
     }
+}
+
+/// A ready-made step's values start from the result as it stands, whichever step is previewed
+/// and however soon after a change it is added.
+#[test]
+fn a_ready_made_step_starts_from_the_result_as_it_stands() {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_step(&mut app);
+    volume(&mut app);
+    let run = |app: &mut TestApp, command| command::run(app.app.world_mut(), command);
+    let add = |script: Option<&str>, ready_made: Option<&str>| Command::AddStep {
+        name: None,
+        script: script.map(str::to_string),
+        built_in: None,
+        ready_made: ready_made.map(str::to_string),
+    };
+
+    // A ball 4 across in place of one 1 across, which is still what is previewed.
+    let larger = "import distill::sdf::sphere;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return sphere(p, 2.0); }";
+    run(&mut app, add(Some(larger), None)).unwrap();
+    run(&mut app, Command::Preview { step: Some(0) }).unwrap();
+    // Even at once, it is not taken for the size it was.
+    let hollow = add(None, Some("hollow"));
+    assert!(run(&mut app, hollow.clone()).unwrap_err().is_not_ready());
+    run_until(&mut app, |app| run(app, hollow.clone()).is_ok());
+    app.settle();
+    assert!(
+        app.script().contains("thickness: f32 = 0.08;"),
+        "{}",
+        app.script()
+    );
+
+    // Nor is the size before an undo or a new value.
+    volume(&mut app);
+    run(&mut app, Command::Undo).unwrap();
+    run(&mut app, Command::Undo).unwrap();
+    assert!(run(&mut app, hollow.clone()).unwrap_err().is_not_ready());
+    run_until(&mut app, |app| run(app, hollow.clone()).is_ok());
+    app.settle();
+    assert!(
+        app.script().contains("thickness: f32 = 0.02;"),
+        "{}",
+        app.script()
+    );
 }

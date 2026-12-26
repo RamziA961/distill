@@ -10,12 +10,12 @@ cd "$(dirname "$0")/.."
 
 command() { scripts/brp distill/command "$1" >/dev/null; }
 
-# Waits until every step has run and the model is measured.
+# Waits until every step has run.
 settle() {
   for _ in $(seq 200); do
     sleep 0.05
     scripts/brp distill/status |
-      jq --exit-status '.pipeline.settled and .pipeline.measured' >/dev/null && return
+      jq --exit-status '.pipeline.settled' >/dev/null && return
   done
   echo "The steps did not finish." >&2
   exit 1
@@ -23,8 +23,14 @@ settle() {
 
 # Adds the step a JSON object describes.
 add() {
-  settle
-  command "$(jq --compact-output '. + {command: "add_step"}' <<<"$1")"
+  local step
+  step=$(jq --compact-output '. + {command: "add_step"}' <<<"$1")
+  # Refused until the model is measured.
+  for _ in $(seq 200); do
+    command "$step" 2>/dev/null && return
+    sleep 0.05
+  done
+  command "$step"
 }
 
 set_value() { command "{\"command\": \"set_value\", \"step\": $1, \"name\": \"$2\", \"value\": $3}"; }

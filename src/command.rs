@@ -35,12 +35,30 @@ pub struct RunCommand(pub Command);
 
 /// Why a command was not carried out, in a sentence for the user.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-#[error("{0}")]
-pub struct CommandError(pub String);
+#[error("{message}")]
+pub struct CommandError {
+    message: String,
+    /// Whether it can be, once the steps have run: the same command is to be sent again.
+    not_ready: bool,
+}
 
 impl CommandError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            message: message.into(),
+            not_ready: false,
+        }
+    }
+
+    pub fn not_ready(message: impl Into<String>) -> Self {
+        Self {
+            not_ready: true,
+            ..Self::new(message)
+        }
+    }
+
+    pub fn is_not_ready(&self) -> bool {
+        self.not_ready
     }
 }
 

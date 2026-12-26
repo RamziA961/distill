@@ -222,7 +222,7 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
         body += " The object has been saved since, so they may be older than what is in its \
                  file. If you restore them, Save will ask where to put them.";
     }
-    let ((restore, discard), left) = dialog::show(&ctx, "recovery", &title, &body, |ui| {
+    let ((restore, discard), left) = dialog::show(&ctx, "recovery", &title, &body, |ui, _| {
         let restore = dialog::main_button(ui, "Restore");
         (restore, dialog::losing_button(ui, "Discard"))
     });
@@ -259,7 +259,7 @@ fn tell_of_unreadable(ctx: &bevy_egui::egui::Context, recovery: &mut Recovery) {
         unreadable.copy.place()
     );
     let title = "Could not restore unsaved changes";
-    let ((keep, discard), away) = dialog::show(ctx, "unreadable copy", title, &body, |ui| {
+    let ((keep, discard), away) = dialog::show(ctx, "unreadable copy", title, &body, |ui, _| {
         let keep = dialog::main_button(ui, "Keep");
         (keep, dialog::losing_button(ui, "Discard"))
     });

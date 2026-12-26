@@ -154,7 +154,6 @@ mod tests {
             }},
             "pipeline": {
                 "settled": true,
-                "measured": true,
                 "steps": [step("body"), step("hollow")],
                 "preview": null,
                 "error": null,

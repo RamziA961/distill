@@ -79,6 +79,9 @@ by the app only. Their buttons and the keys send commands as messages. The dialo
 unsaved-changes question come before a command is sent. The question comes last, once a file
 is picked, so its answer is about the object as it is; only one of them is open at a time.
 
+Everything that opens over the window and asks something goes through `dialog::modal`. Only
+the one on top has the keys, and the app's own shortcuts wait until none is open.
+
 One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
 its `Action`s, so nothing works only by keyboard.
 

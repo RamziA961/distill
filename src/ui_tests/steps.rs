@@ -56,17 +56,19 @@ fn every_step_there_is_can_be_searched_for_and_added() {
     let ready_made = READY_MADE.iter().map(|step| step.step_name());
     let built_in = distill_protocol::Operation::iter()
         .map(|operation| crate::operation::from_client(operation).name().to_string());
-    for (index, name) in ready_made.chain(built_in).enumerate() {
+    for name in ready_made.chain(built_in) {
         app.click(ADD_STEP);
         app.send(egui::Event::Text(name.clone()));
         app.settle();
         app.press(egui::Key::Enter, NONE);
         assert!(!app.shows(BLANK), "the window is still open after {name}");
-        let step = format!(" {}. {name}", index + 1);
+        let step = format!(" 1. {name}");
         let listed = [Icon::Script, Icon::BuiltIn]
             .iter()
             .any(|icon| app.shows(&format!("{}{step}", icon.glyph())));
         assert!(listed, "{name} was not added");
+        // Nothing is measured with no GPU, but an empty object's size is its box's.
+        app.press(egui::Key::Z, CTRL);
     }
 }
 
@@ -107,4 +109,31 @@ fn a_ready_made_step_starts_at_the_models_size() {
     app.click("Hollow");
     let started = app.script();
     assert!(started.contains("thickness: f32 = 0.04;"), "{started}");
+}
+
+/// What is under a dialog gets no keys: neither the step window's nor the app's.
+#[test]
+fn only_the_dialog_on_top_has_the_keys() {
+    let mut app = edited();
+    app.click(ADD_STEP);
+    app.press(egui::Key::N, CTRL);
+    assert!(
+        !app.shows("Discard"),
+        "a shortcut acted under the step window"
+    );
+
+    app.close_window();
+    assert!(app.shows("Discard") && app.shows("Hollow"));
+    app.press(egui::Key::Enter, NONE);
+    assert!(
+        app.shows("Hollow"),
+        "Enter picked a step under the question"
+    );
+    app.press(egui::Key::Escape, NONE);
+    assert!(!app.shows("Discard") && app.shows("Hollow"));
+
+    // On top again, the keys are the step window's.
+    app.click("Blank script");
+    assert!(!app.shows("Hollow"));
+    assert!(!app.quit);
 }

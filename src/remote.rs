@@ -20,7 +20,8 @@ use bevy::{
     render::view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
 };
 use distill_protocol::{
-    COMMAND_FAILED, CameraParams, CameraState, REFUSED, Screenshot, ScreenshotParams, method,
+    COMMAND_FAILED, CameraParams, CameraState, NOT_READY, REFUSED, Screenshot, ScreenshotParams,
+    method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -121,7 +122,10 @@ fn save_png(image: &Image, path: &Path) -> Result<(), Box<dyn std::error::Error>
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let command: Command = parse(params)?;
     let outcome = command::run_by(world, command, Actor::Agent).map_err(|error| BrpError {
-        code: COMMAND_FAILED,
+        code: match error.is_not_ready() {
+            true => NOT_READY,
+            false => COMMAND_FAILED,
+        },
         message: error.to_string(),
         data: None,
     })?;
