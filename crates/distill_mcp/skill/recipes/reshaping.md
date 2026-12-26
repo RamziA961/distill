@@ -5,11 +5,14 @@ than copying them.
 
 ## Symmetric model
 
-**mirror** - `sample_sdf(mirror(p, normal, offset))` copies the side in front of the plane
-onto the side behind. The bounds' middle is only right for a model that sits square in them:
-measure the extent of the part that should be symmetric (a slab through the head, say) and
-mirror across its middle. Check which side is the good one with a render: the normal points
-into the side that is kept.
+**mirror** - the ready-made `mirror` keeps the side its direction points to and puts its
+reflection on the other. In a script, `sample_sdf(mirror(p, normal, offset))` does the same.
+It starts at the middle of the bounds, which is only right for a model that sits square in
+them: measure the extent of the part that should be symmetric (a slab through the head, say)
+and mirror across its middle. Check which side is the good one with a render: the direction
+points into the side that is kept. A half made to be mirrored should run on past the plane
+by a few voxels, or a seam is left in the middle; add a built-in `true_distances` step after
+the mirror before hollowing, or a wall can be left there too.
 
 ## Twisted or bent sculpture
 
@@ -18,8 +21,27 @@ by an angle that grows with the height. A quarter turn is 1.57 radians from bott
 Parts far from the axis, like ears, swing a long way; render before going further. Twisting
 breaks true distances, so hollow or offset before it, or add a built-in `true_distances`
 step between the two; a wall hollowed before is twisted with the rest, so only after gives
-an even one. Bending has no ready-made step: write
-`sample_sdf(bend(p - start, rate) + start)`.
+an even one.
+
+**bend** - the ready-made `bend` turns the model into an arc about its middle. The line that
+bends keeps its length, so model the part straight, at the length it should have along the
+curve, and bend it last. A part nearer the inside of the bend than the arc's radius,
+`span / turn`, is squeezed, and one past it is lost: bend less, or make the part thinner. It
+breaks true distances as a twist does. For a bend only part of the way along, set `span` to
+that part and join straight parts on after.
+
+## Rough scan, sharp edges, or parts that show their joins
+
+**smooth** - the ready-made `smooth` averages the field over its `reach`, which softens
+every edge and takes away detail finer than that. Flat faces stay where they are; thin parts
+get thinner and can break, so measure the thinnest first. To soften one part alone, blend by
+a mask: `mix(d, smoothed, mask)`.
+
+## Thicker, thinner, or a looser fit
+
+**offset** - the ready-made `offset` moves the surface out, or in with a negative distance.
+For a part that goes in a hole, take the clearance off all round it. It needs true
+distances, so put it before steps that bend the field.
 
 ## Rough or organic surface
 

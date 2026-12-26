@@ -9,7 +9,8 @@ keep it true, others bend it:
 - **Keep it** (exact enough): shapes other than `ellipsoid`; `op_intersection` and
   `op_difference`, which are exact inside the solid, where `shell` reads; `op_union`, exact
   outside, though inside, where two parts meet, a later wall comes out a little thick;
-  `rotate`, `onto`, `mirror`.
+  `rotate`, `onto`, `mirror`, unless the solid is cut off at its plane or just past it, a
+  small offset.
 - **Bend it**: displacement (noise, patterns, ripples), `twist`, `bend`, the smooth `op_*`
   and a ready-made shape's `blend` near their seams, `ellipsoid`, `blur`. After these the
   field is steeper or shallower than a distance, so a later `shell` gives uneven walls and a

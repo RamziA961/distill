@@ -1,0 +1,15 @@
+// Smooths the model: softens sharp edges, and takes away bumps and scratches finer than its
+// reach.
+//
+// Use it on a rough scan, or where parts were joined. Thin parts get thinner, so keep the
+// reach well under their thickness.
+
+import distill::script::blur;
+
+// How far around each point it averages, in model units: further is smoother.
+@starts_at(0.02 * size)
+override reach: f32 = 0.05;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return blur(p, reach);
+}

@@ -140,6 +140,30 @@ fn a_run_notes_how_far_it_read_past_its_input() {
     assert_eq!(run_reads(SHELL, &values, held), Reads::default());
 }
 
+/// A blur averages so many values that none matters much alone, and still the run notes how far
+/// it read, both ways. Held as far as it reaches, it reads nothing it did not hold.
+#[test]
+fn a_run_notes_how_far_a_blur_read() {
+    let radius = 16.0;
+    let blur = "import distill::script::{blur, voxel_size};
+         override radius: f32;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, radius * voxel_size()); }";
+    let values = [("radius", radius)];
+    let reads = run_reads(blur, &values, Band::SURFACE);
+    let furthest = (radius as f32 + 2.0 * Band::SURFACE.outside) * grid().voxel_size;
+    for read in [reads.inside, reads.outside] {
+        assert!(
+            read > 0.5 * furthest && read <= furthest,
+            "{reads:?}, {furthest}"
+        );
+    }
+    let held = Band {
+        inside: 32.0,
+        outside: 32.0,
+    };
+    assert_eq!(run_reads(blur, &values, held), Reads::default());
+}
+
 /// Where a box far from the cube is the surface, the step reads the cube's field far out,
 /// outside its bricks, but its result does not depend on it there: the run notes nothing.
 #[test]

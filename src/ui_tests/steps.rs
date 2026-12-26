@@ -97,6 +97,7 @@ fn the_arrows_pick_and_a_click_adds() {
     assert!(app.shows(&first(&READY_MADE[1].step_name())));
     app.press(egui::Key::Z, CTRL);
     app.click(ADD_STEP);
+    app.click("Print");
     app.click("Flat base");
     assert!(app.shows(&first("flat base")));
 }
@@ -106,6 +107,7 @@ fn the_arrows_pick_and_a_click_adds() {
 fn a_ready_made_step_starts_at_the_models_size() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click(ADD_STEP);
+    app.click("Print");
     app.click("Hollow");
     let started = app.script();
     assert!(started.contains("thickness: f32 = 0.04;"), "{started}");

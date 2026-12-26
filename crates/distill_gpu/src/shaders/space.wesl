@@ -6,8 +6,9 @@
 //
 //     return sample_sdf(twist(p, 2.0));
 //
-// Turning, placing and mirroring keep a true distance. Twisting and bending stretch the field, more
-// as their rate and the model's size grow, so steps after them that rely on true
+// Turning, placing and mirroring keep a true distance, but for a solid cut off at the mirror's
+// plane or just past it, whose distances are to that cut. Twisting and bending stretch the field,
+// more as their rate and the model's size grow, so steps after them that rely on true
 // distances, such as `shell`, come out uneven; put those first. Read past the grid's
 // edge, the input field holds the edge's value. The grid leaves room for a model turned
 // or moved past its mesh's bounds, as a rough look at the result finds it.
@@ -73,7 +74,8 @@ fn upright(p: vec3<f32>, center: vec3<f32>, direction: vec3<f32>, turn: f32) -> 
 }
 
 /// The point a field is evaluated at to show its side in front of a plane, where `dot(p,
-/// normal) > offset`, mirrored onto the side behind.
+/// normal) > offset`, mirrored onto the side behind. A half made to be mirrored should run on
+/// past the plane, or a seam is left there.
 ///
 /// ```
 /// // Make the model symmetric across x = 0, copying its +x half.
@@ -109,14 +111,23 @@ fn twist(p: vec3<f32>, rate: f32) -> vec3<f32> {
     return rotate(p, vec3<f32>(0.0, 1.0, 0.0), rate * p.y);
 }
 
-/// The point a field is evaluated at to show it bent in the xy plane: each slice across x
-/// turned about the z axis by `rate * x` radians, right-handed, so a bar along x curls up for a
-/// positive rate and down for a negative one.
+/// The point a field is evaluated at to show it bent in the xy plane, into an arc about the z
+/// axis: what lies along the x axis keeps its length and turns by `rate` radians for each model
+/// unit of it, its ends curling up, towards +y, or down for a negative rate. The arc's radius is
+/// `1 / rate`: what is further than that from the x axis on the inside of the bend is lost.
 ///
 /// ```
 /// // Bend the model, its ends curling up.
 /// return sample_sdf(bend(p, 0.5));
 /// ```
 fn bend(p: vec3<f32>, rate: f32) -> vec3<f32> {
-    return rotate(p, vec3<f32>(0.0, 0.0, 1.0), rate * p.x);
+    if rate == 0.0 {
+        return p;
+    }
+    // How far `p` is from the arc's middle, as parts of its radius, `1 / rate`.
+    let away = vec2<f32>(rate * p.x, 1.0 - rate * p.y);
+    // The radius less that distance, written so as not to take one large number from another
+    // where the bend is slight.
+    let up = (2.0 * p.y - rate * dot(p.xy, p.xy)) / (1.0 + length(away));
+    return vec3<f32>(atan2(away.x, away.y) / rate, up, p.z);
 }
