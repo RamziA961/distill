@@ -10,8 +10,8 @@ use distill_core::object::{ObjectFile, ObjectFileError, SourceFile};
 use serde::{Deserialize, Serialize};
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use super::place::{Folder, Place, in_full, written};
-use crate::object::Draft;
+use super::place::{Folder, Place, in_full};
+use crate::{files::is_written_since, object::Draft};
 
 /// The files in a copy's folder: all of a [`Draft`] but its mesh, and that. The first is
 /// written last and whole, so there is a copy just when it is there.
@@ -161,9 +161,8 @@ impl Store {
 impl DraftText {
     /// Whether the file the object was saved in has been written since.
     fn is_saved_since(&self) -> bool {
-        (self.path.as_deref())
-            .and_then(|path| written(path.as_ref()))
-            .is_some_and(|saved| saved > self.taken)
+        let path = self.path.as_deref();
+        path.is_some_and(|path| is_written_since(path.as_ref(), self.taken))
     }
 }
 
@@ -188,18 +187,16 @@ impl CopyFolder {
         self.folder.place()
     }
 
-    /// The draft in it, without where it is saved if that was written since: restored and
-    /// saved, it would write over newer work.
+    /// The draft in it.
     pub async fn read(&self) -> Result<Draft, ObjectFileError> {
         let missing = || io::Error::from(io::ErrorKind::NotFound);
         let text = self.folder.read(DRAFT).await?.ok_or_else(missing)?;
         let text: DraftText = serde_json::from_slice(&text).map_err(io::Error::from)?;
         let mesh = self.folder.read(MESH).await?;
         let file = ObjectFile::from_parts(&text.object, |_| mesh.ok_or_else(|| missing().into()))?;
-        let saved_since = text.is_saved_since();
         Ok(Draft {
             name: text.name,
-            path: text.path.map(PathBuf::from).filter(|_| !saved_since),
+            path: text.path.map(PathBuf::from),
             file,
         })
     }
@@ -441,9 +438,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Restored and saved, it would otherwise write over newer work.
     #[test]
-    fn a_copy_of_an_object_saved_since_does_not_say_where() {
+    fn a_copy_says_whether_its_object_was_saved_since() {
         let root = root("since");
         std::fs::create_dir_all(&root).unwrap();
         let saved = root.with_extension("distill");
@@ -458,7 +454,6 @@ mod tests {
         let file = File::options().write(true).open(&saved).unwrap();
         file.set_modified(later).unwrap();
         assert!(left_in(&root)[0].saved_since);
-        assert_eq!(draft_in(&root).path, None);
         std::fs::remove_file(saved).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

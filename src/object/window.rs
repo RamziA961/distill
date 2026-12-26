@@ -13,14 +13,14 @@ use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
-    Draft, DraftRestored, FileCommand, OpenObject,
+    DraftAnswered, FileCommand, OpenObject,
     drafts::RestoreDraft,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{
     command::{CommandFailed, run_sent},
     dialog,
-    files::{self, Picked, Picking, starting_in},
+    files::{self, Picked, Picking, is_written_since, starting_in},
     output::ExportPanel,
 };
 
@@ -48,7 +48,7 @@ impl Plugin for ObjectWindowPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
             .add_message::<RestoreDraft>()
-            .add_message::<DraftRestored>()
+            .add_message::<DraftAnswered>()
             .init_resource::<Prompts>()
             .insert_resource(OpenFirst(self.first.clone()))
             .add_systems(Startup, open_first)
@@ -60,6 +60,7 @@ impl Plugin for ObjectWindowPlugin {
                     restore_draft,
                     finish_dialog,
                     act_on_answer,
+                    answer_restore,
                     show_failures,
                     show_title,
                 )
@@ -77,9 +78,38 @@ pub struct FileRequest(pub FileCommand);
 
 /// What the window waits on the user for, and what went wrong.
 #[derive(Resource, Default)]
-struct Prompts {
+pub(super) struct Prompts {
     asking: Asking,
     error: Option<String>,
+    /// A draft asked for, and how far it has got.
+    restoring: Restoring,
+}
+
+#[derive(Default)]
+enum Restoring {
+    #[default]
+    Nothing,
+    /// Until nothing else waits on the user.
+    Waiting(RestoreDraft),
+    /// Asked about, if need be.
+    Asked,
+    Opened,
+}
+
+/// Whether the window waits on the user, or will once a draft is opened.
+#[derive(SystemParam)]
+pub(super) struct Waiting<'w> {
+    // Neither is there without a window.
+    prompts: Option<Res<'w, Prompts>>,
+    exporting: Option<Res<'w, ExportPanel>>,
+}
+
+impl Waiting<'_> {
+    pub(super) fn is_waiting(&self) -> bool {
+        let asking = |prompts: &Res<Prompts>| !matches!(prompts.asking, Asking::Nothing);
+        let picking = |exporting: &Res<ExportPanel>| exporting.is_picking();
+        self.prompts.as_ref().is_some_and(asking) || self.exporting.as_ref().is_some_and(picking)
+    }
 }
 
 /// One thing at a time.
@@ -105,7 +135,7 @@ enum Next {
     /// The file picked, with Open or ImportMesh.
     Open(FileCommand, Picked),
     /// Changes that were not saved, from before.
-    Restore(Box<Draft>),
+    Restore(Box<RestoreDraft>),
 }
 
 #[derive(Clone, Copy)]
@@ -121,7 +151,6 @@ struct Desk<'w, 's> {
     object: Option<ResMut<'w, OpenObject>>,
     models: Models<'w, 's>,
     exit: MessageWriter<'w, AppExit>,
-    restored: MessageWriter<'w, DraftRestored>,
 }
 
 impl Desk<'_, '_> {
@@ -153,9 +182,13 @@ impl Desk<'_, '_> {
                 (self.models.load(command, &path, picked.read(), object))
                     .map_err(|error| failure(command, &path, &error))
             }
-            Next::Restore(draft) => {
-                self.models.replace(object, *draft, false);
-                self.restored.write(DraftRestored);
+            Next::Restore(restore) => {
+                let RestoreDraft { mut draft, taken } = *restore;
+                // Not before now: its file may just have been saved. Saved there in turn, the
+                // draft would write over newer work.
+                draft.path = draft.path.filter(|path| !is_written_since(path, taken));
+                self.models.replace(object, draft, false);
+                self.prompts.restoring = Restoring::Opened;
                 Ok(())
             }
         };
@@ -247,13 +280,43 @@ fn handle_requests(
     }
 }
 
-/// Opens a draft asked for, unless the window is waiting on the user for something else.
-fn restore_draft(mut drafts: MessageReader<RestoreDraft>, mut desk: Desk) {
-    if let Some(RestoreDraft(draft)) = drafts.read().last()
-        && matches!(desk.prompts.asking, Asking::Nothing)
-    {
-        desk.go_on(Next::Restore(Box::new(draft.clone())));
+/// Opens a draft asked for, once the window waits on the user for nothing else.
+fn restore_draft(
+    mut drafts: MessageReader<RestoreDraft>,
+    mut desk: Desk,
+    exporting: Res<ExportPanel>,
+) {
+    if let Some(asked) = drafts.read().last() {
+        desk.prompts.restoring = Restoring::Waiting(asked.clone());
     }
+    if !matches!(desk.prompts.restoring, Restoring::Waiting(_))
+        || !matches!(desk.prompts.asking, Asking::Nothing)
+        || exporting.is_picking()
+    {
+        return;
+    }
+    let restoring = std::mem::replace(&mut desk.prompts.restoring, Restoring::Asked);
+    if let Restoring::Waiting(draft) = restoring {
+        desk.go_on(Next::Restore(Box::new(draft)));
+    }
+}
+
+/// Says what came of a draft asked for, however the question about it went away.
+fn answer_restore(mut prompts: ResMut<Prompts>, mut answers: MessageWriter<DraftAnswered>) {
+    let is_open = match (&prompts.restoring, &prompts.asking) {
+        (Restoring::Nothing | Restoring::Waiting(_), _) => return,
+        (
+            Restoring::Asked,
+            Asking::Unsaved {
+                next: Next::Restore(_),
+                ..
+            },
+        ) => return,
+        (Restoring::Asked, _) => false,
+        (Restoring::Opened, _) => true,
+    };
+    prompts.restoring = Restoring::Nothing;
+    answers.write(DraftAnswered { is_open });
 }
 
 /// The system's dialogs, which start in the open object's folder.

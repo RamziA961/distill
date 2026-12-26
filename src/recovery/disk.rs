@@ -5,7 +5,6 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use crate::files;
@@ -127,9 +126,4 @@ fn gone(removed: io::Result<()>) -> io::Result<()> {
 /// `path` in full, as the app may next start in another folder.
 pub fn in_full(path: &Path) -> io::Result<PathBuf> {
     std::path::absolute(path)
-}
-
-/// When the file at `path` was last written, if there is one.
-pub fn written(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).ok()?.modified().ok()
 }

@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use bevy::tasks::IoTaskPool;
@@ -41,6 +42,12 @@ pub fn pick_to_write(dialog: AsyncFileDialog, name: String) -> Picking<PathBuf> 
 
 fn path(picked: Option<FileHandle>) -> Option<PathBuf> {
     Some(picked?.path().to_path_buf())
+}
+
+/// Whether the file at `path` was written after `then`.
+pub fn is_written_since(path: &Path, then: SystemTime) -> bool {
+    let written = std::fs::metadata(path).and_then(|file| file.modified());
+    written.is_ok_and(|written| written > then)
 }
 
 /// Writes `contents` to `path`, as [`write_whole`] does.

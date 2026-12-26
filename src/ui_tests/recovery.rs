@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    files::scripted::answer_next,
+    files::scripted::{answer_later, answer_next},
     recovery::{Place, RecoveryPlugin, is_at_rest, look_every},
 };
 
@@ -131,6 +131,65 @@ fn restoring_asks_about_the_open_objects_changes_first() {
     rest(&mut app);
     assert!(app.script().contains(TYPED));
     assert_eq!(copies(&dir), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Or the next save would write the older changes over them.
+#[test]
+fn what_was_saved_before_restoring_is_not_written_over() {
+    const NEWER: &str = "typed_since";
+    let dir = folder("copy-older");
+    let (copies_in, file) = (dir.join("copies"), dir.join("cow.distill"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(cow(), &file).unwrap();
+    let open = || recovering(&copies_in, Some(First::File(file.clone())));
+    let mut app = open();
+    app.type_in_script(TYPED);
+    rest(&mut app);
+    drop(app);
+
+    let mut app = open();
+    app.type_in_script(NEWER);
+    rest(&mut app);
+    click_in_menu(&mut app, "cow.distill, ");
+    app.run_until(|app| app.shows("Save changes to cow.distill?"));
+    app.settle();
+    app.click("Save");
+    rest(&mut app);
+    assert!(app.script().contains(TYPED));
+
+    let saved = std::fs::read(&file).unwrap();
+    answer_next(Some(dir.join("restored.distill")));
+    app.press(egui::Key::S, CTRL);
+    rest_once(&mut app, |_| copies(&copies_in) == 0);
+    assert!(
+        std::fs::read(&file).unwrap() == saved,
+        "it was written over"
+    );
+    assert!(dir.join("restored.distill").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An export under way needs the object it is of, and a dialog to open another comes first.
+#[test]
+fn nothing_is_restored_while_a_file_dialog_is_open() {
+    let dir = folder("copy-dialog");
+    crash(&dir);
+    for exporting in [true, false] {
+        let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
+        assert!(can_restore(&app));
+        let answer = answer_later(dir.join("ball.stl"));
+        if exporting {
+            app.click("Export");
+            app.click("Export STL…");
+        } else {
+            app.press(egui::Key::O, CTRL);
+        }
+        app.settle();
+        assert!(!can_restore(&app), "exporting: {exporting}");
+        drop(app);
+        drop(answer);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

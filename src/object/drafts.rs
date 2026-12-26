@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_core::object::ObjectFile;
+use web_time::SystemTime;
 
-use super::{ObjectError, OpenObject, files::Models};
+use super::{ObjectError, OpenObject, files::Models, window::Waiting};
 
 /// An object as it is at one moment, with what it takes to open it again just so.
 #[derive(Clone, Debug)]
@@ -28,13 +29,20 @@ impl Draft {
     }
 }
 
-/// Asks to open this in place of the open object, which may first ask about that one's changes.
-#[derive(Message)]
-pub(super) struct RestoreDraft(pub(super) Draft);
+/// Asks to open a draft in place of the open object.
+#[derive(Message, Clone)]
+pub(super) struct RestoreDraft {
+    pub(super) draft: Draft,
+    /// When its changes were as they are in it.
+    pub(super) taken: SystemTime,
+}
 
-/// The draft last asked for was opened: its changes are the open object's.
+/// What came of the draft last asked for, once it is known.
 #[derive(Message)]
-pub struct DraftRestored;
+pub struct DraftAnswered {
+    /// Whether it was opened, or the user would rather keep the open object.
+    pub is_open: bool,
+}
 
 /// Taking and restoring drafts of the open object.
 #[derive(SystemParam)]
@@ -42,6 +50,7 @@ pub struct Drafts<'w, 's> {
     object: Option<Res<'w, OpenObject>>,
     models: Models<'w, 's>,
     restore: MessageWriter<'w, RestoreDraft>,
+    waiting: Waiting<'w>,
 }
 
 impl Drafts<'_, '_> {
@@ -54,9 +63,15 @@ impl Drafts<'_, '_> {
         }
     }
 
-    /// Opens `draft` in place of the open object, its changes still not saved, unless the user
-    /// would rather keep changes to that one. [`DraftRestored`] says once it is open.
-    pub fn restore(&mut self, draft: Draft) {
-        self.restore.write(RestoreDraft(draft));
+    /// Whether the window is waiting on the user, so that a draft asked for would wait too.
+    pub fn must_wait(&self) -> bool {
+        self.waiting.is_waiting()
+    }
+
+    /// Opens `draft`, as it was when `taken`, in place of the open object, its changes still
+    /// not saved. The user is first asked about changes that would be lost. [`DraftAnswered`]
+    /// says what came of it; until then, no other is to be asked for.
+    pub fn restore(&mut self, draft: Draft, taken: SystemTime) {
+        self.restore.write(RestoreDraft { draft, taken });
     }
 }

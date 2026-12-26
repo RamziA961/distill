@@ -16,7 +16,6 @@ use wasm_bindgen_futures::{JsFuture, future_to_promise};
 use web_sys::{
     IdbDatabase, IdbKeyRange, IdbObjectStore, IdbOpenDbRequest, IdbRequest, IdbTransactionMode,
 };
-use web_time::SystemTime;
 
 use crate::files::refused;
 
@@ -112,11 +111,6 @@ impl Folder {
 #[expect(clippy::unnecessary_wraps, reason = "on disk it can fail")]
 pub fn in_full(path: &Path) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
-}
-
-/// Not known: a page is told nothing of the files downloaded from it, nor writes over them.
-pub fn written(_: &Path) -> Option<SystemTime> {
-    None
 }
 
 /// What `ask` finds among the copies.

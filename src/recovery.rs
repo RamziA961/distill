@@ -20,7 +20,7 @@ use crate::{
     editor::Icon,
     files,
     notice::{Kind, Notice, Notices},
-    object::{Draft, DraftRestored, Drafts},
+    object::{Draft, DraftAnswered, Drafts},
 };
 pub use place::Place;
 use store::{CopyFolder, Lost, Store};
@@ -55,18 +55,8 @@ pub struct RecoveryPlugin {
 
 impl Plugin for RecoveryPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Recovery {
-            store: Some(Store::new(self.place.clone())),
-            work: None,
-            kept: None,
-            timing: Timing::new(self.every),
-            lost: Vec::new(),
-            wanted: None,
-            read: None,
-            replaced: Vec::new(),
-            unwanted: Vec::new(),
-        })
-        .add_systems(Update, (tend, keep).chain());
+        app.insert_resource(Recovery::new(self.place.clone(), self.every))
+            .add_systems(Update, (tend, keep).chain());
         // A page is closed with no time for it. The browser asks first if there are changes to
         // lose, and they are offered back.
         if files::ON_DISK {
@@ -88,7 +78,7 @@ pub struct Recovery {
     timing: Timing,
     /// The copies left behind, the newest first.
     lost: Vec<Lost>,
-    /// The one last asked to be restored.
+    /// The one being restored, until the window says what came of it.
     wanted: Option<Wanted>,
     /// What was read of it, until it is asked to be opened.
     read: Option<Result<Draft, ObjectFileError>>,
@@ -96,10 +86,13 @@ pub struct Recovery {
     replaced: Vec<Arc<CopyFolder>>,
     /// Copies to remove.
     unwanted: Vec<Arc<CopyFolder>>,
+    /// Whether the window waits on the user for something else.
+    must_wait: bool,
 }
 
 struct Wanted {
     copy: Arc<CopyFolder>,
+    taken: SystemTime,
     /// Whether it has been asked of the store.
     is_read: bool,
 }
@@ -119,7 +112,7 @@ enum Work {
 enum Done {
     Found(io::Result<Vec<Lost>>),
     Kept(Option<Draft>, io::Result<()>),
-    Read(Arc<CopyFolder>, Result<Draft, ObjectFileError>),
+    Read(Result<Draft, ObjectFileError>),
     Told(io::Result<()>),
     Discarded(io::Result<()>),
 }
@@ -133,10 +126,7 @@ impl Work {
                 Done::Kept(Some(draft), kept)
             }
             Self::Keep(None, _) => Done::Kept(None, store.forget().await),
-            Self::Read(copy) => {
-                let read = copy.read().await;
-                Done::Read(copy, read)
-            }
+            Self::Read(copy) => Done::Read(copy.read().await),
             Self::Tell(copies) => {
                 let mut told = Ok(());
                 for copy in copies {
@@ -150,6 +140,21 @@ impl Work {
 }
 
 impl Recovery {
+    fn new(place: Place, every: Duration) -> Self {
+        Self {
+            store: Some(Store::new(place)),
+            work: None,
+            kept: None,
+            timing: Timing::new(every),
+            lost: Vec::new(),
+            wanted: None,
+            read: None,
+            replaced: Vec::new(),
+            unwanted: Vec::new(),
+            must_wait: false,
+        }
+    }
+
     /// Has the store do `work`, if it is not busy.
     fn start(&mut self, work: Work) {
         if let Some(mut store) = self.store.take() {
@@ -184,13 +189,17 @@ impl Recovery {
         }
     }
 
-    /// Has `copy`, one of those left behind, opened as soon as it can be.
-    fn restore(&mut self, copy: Arc<CopyFolder>) {
-        self.read = None;
-        self.wanted = Some(Wanted {
-            copy,
-            is_read: false,
-        });
+    /// Has `copy`, one of those left behind, opened as soon as it can be, unless one is being
+    /// restored already.
+    fn restore(&mut self, copy: &Arc<CopyFolder>) {
+        let lost = self.lost.iter().find(|lost| Arc::ptr_eq(&lost.copy, copy));
+        if let (None, Some(lost)) = (&self.wanted, lost) {
+            self.wanted = Some(Wanted {
+                copy: lost.copy.clone(),
+                taken: lost.taken,
+                is_read: false,
+            });
+        }
     }
 
     /// Takes `copy` off those left behind.
@@ -198,10 +207,13 @@ impl Recovery {
         self.lost.retain(|lost| !Arc::ptr_eq(&lost.copy, copy));
     }
 
-    /// Has `copy`, one of those left behind, removed.
+    /// Has `copy`, one of those left behind, removed, unless it is being restored.
     fn discard(&mut self, copy: Arc<CopyFolder>) {
-        self.take_off(&copy);
-        self.unwanted.push(copy);
+        let wanted = self.wanted.as_ref();
+        if !wanted.is_some_and(|wanted| Arc::ptr_eq(&wanted.copy, &copy)) {
+            self.take_off(&copy);
+            self.unwanted.push(copy);
+        }
     }
 
     /// The same, of the open object as it is. Not if that cannot be read yet.
@@ -216,13 +228,7 @@ impl Recovery {
             Done::Found(Err(error)) => {
                 error!("Could not look for unsaved changes left behind: {error}");
             }
-            Done::Read(copy, read) => {
-                // Unless another has been asked for meanwhile.
-                let wanted = self.wanted.as_ref();
-                if wanted.is_some_and(|wanted| Arc::ptr_eq(&wanted.copy, &copy)) {
-                    self.read = Some(read);
-                }
-            }
+            Done::Read(read) => self.read = Some(read),
             Done::Told(Ok(())) | Done::Discarded(Ok(())) => {}
             Done::Told(Err(error)) => warn!("Could not note that a copy was told of: {error}"),
             Done::Discarded(Err(error)) => error!("Could not remove a copy: {error}"),
@@ -251,13 +257,17 @@ fn find_lost(mut recovery: ResMut<Recovery>) {
 fn tend(
     mut recovery: ResMut<Recovery>,
     mut drafts: Drafts,
-    mut restored: MessageReader<DraftRestored>,
+    mut answered: MessageReader<DraftAnswered>,
     mut notices: ResMut<Notices>,
     mut failures: MessageWriter<CommandFailed>,
 ) {
     let recovery = &mut *recovery;
-    let restored = restored.read().count() > 0;
-    if restored && let Some(Wanted { copy, .. }) = recovery.wanted.take() {
+    recovery.must_wait = drafts.must_wait();
+    let answer = answered.read().last();
+    if let Some(answer) = answer
+        && let Some(Wanted { copy, .. }) = recovery.wanted.take()
+        && answer.is_open
+    {
         recovery.take_off(&copy);
         recovery.replaced.push(copy);
     }
@@ -265,14 +275,14 @@ fn tend(
         return;
     }
     // Not at once: what was restored is the open object from the next frame.
-    if !restored && !recovery.replaced.is_empty() && recovery.is_up_to_date_with(&drafts) {
+    if answer.is_none() && !recovery.replaced.is_empty() && recovery.is_up_to_date_with(&drafts) {
         recovery.unwanted.append(&mut recovery.replaced);
     }
 
-    if let Some(read) = recovery.read.take() {
-        match (read, &recovery.wanted) {
-            (Ok(draft), _) => drafts.restore(draft),
-            (Err(error), Some(wanted)) => {
+    if let (Some(read), Some(wanted)) = (recovery.read.take(), &recovery.wanted) {
+        match read {
+            Ok(draft) => drafts.restore(draft, wanted.taken),
+            Err(error) => {
                 let place = wanted.copy.place();
                 failures.write(CommandFailed(CommandError::new(format!(
                     "Could not restore unsaved changes: the copy cannot be read: {error}. It is \
@@ -280,7 +290,6 @@ fn tend(
                 ))));
                 recovery.wanted = None;
             }
-            (Err(_), None) => {}
         }
     }
     if let Some(wanted) = &mut recovery.wanted
@@ -321,13 +330,18 @@ fn notice_of(new: &[&Lost]) -> Notice {
 }
 
 /// The menu of copies left behind, each to restore or discard. It is greyed out while there are
-/// none, or nowhere to keep them.
+/// none, or nowhere to keep them, and while one is being restored or the window waits on the
+/// user.
 pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
     let Some(recovery) = recovery.filter(|recovery| !recovery.lost.is_empty()) else {
         ui.add_enabled(false, egui::Button::new(MENU))
             .on_disabled_hover_text("There are no unsaved changes from before");
         return;
     };
+    if recovery.must_wait || recovery.wanted.is_some() {
+        ui.add_enabled(false, egui::Button::new(MENU));
+        return;
+    }
     let (mut restore, mut discard) = (None, Vec::new());
     ui.menu_button(MENU, |ui| {
         for lost in &recovery.lost {
@@ -359,7 +373,7 @@ pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
         ui.weak("Unsaved changes are kept for a week");
     });
     if let Some(copy) = restore {
-        recovery.restore(copy);
+        recovery.restore(&copy);
     }
     for copy in discard {
         recovery.discard(copy);
@@ -443,7 +457,42 @@ fn ago(then: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    use distill_core::{
+        WorkBox,
+        object::{ObjectFile, SourceFile},
+    };
+
     use super::*;
+
+    /// What was opened is taken off the list, so it must be the one asked for.
+    #[test]
+    fn one_copy_is_restored_at_a_time() {
+        let folder = std::env::temp_dir().join(format!("distill-one-{}", std::process::id()));
+        let place = Place::in_folder(folder.clone());
+        for name in ["a", "b"] {
+            let draft = Draft {
+                name: name.to_string(),
+                path: None,
+                file: ObjectFile {
+                    steps: Vec::new(),
+                    source: SourceFile::Blank(WorkBox::default()),
+                },
+            };
+            block_on(Store::new(place.clone()).keep(&draft, SystemTime::now())).unwrap();
+        }
+        let mut recovery = Recovery::new(place.clone(), EVERY);
+        recovery.lost = block_on(Store::new(place).left_behind()).unwrap();
+        let copies: Vec<_> = recovery.lost.iter().map(|lost| lost.copy.clone()).collect();
+        recovery.restore(&copies[0]);
+        recovery.restore(&copies[1]);
+        assert!(Arc::ptr_eq(
+            &recovery.wanted.as_ref().unwrap().copy,
+            &copies[0]
+        ));
+        recovery.discard(copies[0].clone());
+        assert_eq!(recovery.lost.len(), 2, "it is being restored");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn how_long_ago_is_said_in_one_unit() {
