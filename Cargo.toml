@@ -15,7 +15,7 @@ members = [
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
-glam = "0.33"
+glam = "0.34"
 # A fast hash for maps keyed by small values, such as a mesh's edges; the version Bevy
 # pulls in.
 rustc-hash = "2.1"
@@ -45,7 +45,7 @@ distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
 distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
 # The editor's icons, for the egui bevy_egui uses.
-egui-phosphor = "0.14"
+egui-phosphor = "0.15"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 # Native file dialogs for opening and saving objects: the desktop portal on Linux.
 rfd = "0.18.0"
@@ -78,7 +78,7 @@ web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", 
 
 # Finds what the editor draws by its name, in tests; the version made for egui's.
 [dev-dependencies]
-kittest = "0.4"
+kittest = "0.5"
 
 [[test]]
 name = "headless"
