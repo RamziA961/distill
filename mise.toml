@@ -79,11 +79,13 @@ description = "Run the tests that need no GPU"
 run = "cargo test --workspace --features remote,trace"
 
 [tasks.test-gpu]
-description = "Run the tests that need a GPU"
-run = [
-  "cargo test --workspace --all-features --test headless --test gpu",
-  "cargo test --all-features --bin distill ui_tests::gpu::",
-]
+description = "Run the tests that need a GPU, one at a time so the desktop stutters less"
+usage = 'flag "--parallel" help="Run several at once: faster, but the desktop stutters more"'
+run = """
+if [ "${usage_parallel:-false}" != true ]; then export RUST_TEST_THREADS=1; fi
+cargo test --workspace --all-features --test headless --test gpu &&
+  cargo test --all-features --bin distill ui_tests::gpu::
+"""
 
 [tasks.ci]
 description = "Everything CI runs"

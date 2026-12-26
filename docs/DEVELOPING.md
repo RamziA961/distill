@@ -18,7 +18,7 @@ This page explains how to build, check and profile distill.
 | `mise run fmt` | Formats all code and Markdown |
 | `mise run lint` | Checks formatting and runs clippy with `-D warnings`, with and without developer overlays and for the browser |
 | `mise run test` | Runs the tests that do not need a GPU |
-| `mise run test-gpu` | Runs the tests that need a GPU |
+| `mise run test-gpu` | Runs the tests that need a GPU, one at a time. With `--parallel` it runs several at once, which is faster but can make the desktop stutter |
 | `mise run ci` | Runs everything that CI runs |
 
 ## Tests
@@ -34,8 +34,8 @@ While you work, run only the tests for what you changed, using the name of their
 
 Tests do not log anything unless you set `DISTILL_TEST_LOG`, which takes the same filters as
 `RUST_LOG`: `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. It is a separate
-variable because `mise.toml` sets `RUST_LOG` for every command. Add `-- --test-threads=1` to
-keep each test's logs together.
+variable because `mise.toml` sets `RUST_LOG` for every command. If you run the tests with
+`cargo test`, add `-- --test-threads=1` to keep each test's logs together.
 
 The app's `ui_tests` press the editor's buttons and keys and check the text it shows. They
 answer the file dialogs themselves. They need neither a window nor a GPU, so CI runs them,
