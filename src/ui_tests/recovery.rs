@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    files::scripted::answer_next,
+    files::scripted::{answer_later, answer_next},
     recovery::{Place, RecoveryPlugin, is_at_rest, look_every},
 };
 
@@ -38,28 +38,158 @@ fn copies(folder: &Path) -> usize {
     std::fs::read_dir(folder).map_or(0, Iterator::count)
 }
 
+const NOTICE: &str = "Unsaved changes to cow.distill are under Restore";
+
+/// Whether there is anything in the Restore menu, which is there all the same.
+fn can_restore(app: &TestApp) -> bool {
+    !app.drawn().get_by_label("Restore").0.is_disabled()
+}
+
+/// Opens the Restore menu, and clicks what in it has `label` in its name.
+fn click_in_menu(app: &mut TestApp, label: &str) {
+    app.click("Restore");
+    let place = {
+        let drawn = app.drawn();
+        // The menu's are drawn last.
+        let item = drawn.query_all_by_label_contains(label).last();
+        item.and_then(|node| node.0.bounding_box())
+    };
+    app.click_in(place.unwrap_or_else(|| panic!("{label} is not in the menu")));
+}
+
+/// Leaves a copy in `folder` of the cow, changed.
+fn crash(folder: &Path) {
+    let mut app = recovering(folder, Some(First::File(cow())));
+    app.type_in_script(TYPED);
+    rest(&mut app);
+}
+
 /// Dropped, an app stops as one that crashed does: without being asked to quit.
 #[test]
 fn changes_are_restored_after_a_crash_and_are_still_not_saved() {
     let dir = folder("crash");
     let mut app = recovering(&dir, Some(First::File(cow())));
     assert_eq!(copies(&dir), 0, "nothing to lose");
+    drop(app);
+    crash(&dir);
+
+    app = recovering(&dir, None);
+    assert!(app.shows(NOTICE));
+    click_in_menu(&mut app, "cow.distill, moments ago");
+    rest(&mut app);
+    assert!(app.script().contains(TYPED));
+    assert_eq!(app.title(), "cow.distill * — distill");
+    assert!(!can_restore(&app), "there is nothing more to restore");
+    // Still kept, should it crash again, and told of again.
+    assert_eq!(copies(&dir), 1);
+    drop(app);
+    let app = recovering(&dir, None);
+    assert!(app.shows(NOTICE));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Passed over, a copy is told of no more, but is in the menu from then on.
+#[test]
+fn a_copy_is_told_of_once_and_stays_in_the_menu() {
+    let dir = folder("copy-told");
+    crash(&dir);
+    let mut app = recovering(&dir, None);
+    app.click(NOTICE);
+    assert!(!app.shows(NOTICE), "a click takes it away");
+    drop(app);
+
+    let mut app = recovering(&dir, None);
+    assert!(!app.shows(NOTICE));
+    click_in_menu(&mut app, "cow.distill, moments ago");
+    rest(&mut app);
+    assert!(app.script().contains(TYPED));
+    assert_eq!(copies(&dir), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn restoring_asks_about_the_open_objects_changes_first() {
+    let dir = folder("copy-over");
+    crash(&dir);
+    let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
+    add_step(&mut app);
+    rest(&mut app);
+    assert_eq!(copies(&dir), 2);
+    let ask = |app: &mut TestApp| {
+        click_in_menu(app, "cow.distill, ");
+        app.run_until(|app| app.shows("Discard changes to untitled?"));
+        app.settle();
+    };
+    ask(&mut app);
+    app.click("Cancel");
+    rest(&mut app);
+    assert!(app.title().starts_with("untitled"));
+    assert_eq!(copies(&dir), 2);
+
+    ask(&mut app);
+    app.click("Discard");
+    rest(&mut app);
+    assert!(app.script().contains(TYPED));
+    assert_eq!(copies(&dir), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Or the next save would write the older changes over them.
+#[test]
+fn what_was_saved_before_restoring_is_not_written_over() {
+    const NEWER: &str = "typed_since";
+    let dir = folder("copy-older");
+    let (copies_in, file) = (dir.join("copies"), dir.join("cow.distill"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(cow(), &file).unwrap();
+    let open = || recovering(&copies_in, Some(First::File(file.clone())));
+    let mut app = open();
     app.type_in_script(TYPED);
     rest(&mut app);
     drop(app);
 
-    let mut app = recovering(&dir, None);
-    assert!(app.shows("Restore unsaved changes to cow.distill?"));
-    app.click("Restore");
+    let mut app = open();
+    app.type_in_script(NEWER);
+    rest(&mut app);
+    click_in_menu(&mut app, "cow.distill, ");
+    app.run_until(|app| app.shows("Save changes to cow.distill?"));
+    app.settle();
+    app.click("Save");
     rest(&mut app);
     assert!(app.script().contains(TYPED));
-    assert_eq!(app.title(), "cow.distill * — distill");
-    // Still kept, should it crash again.
-    assert_eq!(copies(&dir), 1);
-    drop(app);
-    let mut app = recovering(&dir, None);
-    app.click("Restore");
-    assert!(app.script().contains(TYPED));
+
+    let saved = std::fs::read(&file).unwrap();
+    answer_next(Some(dir.join("restored.distill")));
+    app.press(egui::Key::S, CTRL);
+    rest_once(&mut app, |_| copies(&copies_in) == 0);
+    assert!(
+        std::fs::read(&file).unwrap() == saved,
+        "it was written over"
+    );
+    assert!(dir.join("restored.distill").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An export under way needs the object it is of, and a dialog to open another comes first.
+#[test]
+fn nothing_is_restored_while_a_file_dialog_is_open() {
+    let dir = folder("copy-dialog");
+    crash(&dir);
+    for exporting in [true, false] {
+        let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
+        assert!(can_restore(&app));
+        let answer = answer_later(dir.join("ball.stl"));
+        if exporting {
+            app.click("Export");
+            app.click("Export STL…");
+        } else {
+            app.press(egui::Key::O, CTRL);
+        }
+        app.settle();
+        assert!(!can_restore(&app), "exporting: {exporting}");
+        drop(app);
+        drop(answer);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -96,10 +226,11 @@ fn a_copy_goes_when_its_changes_are_discarded() {
     rest(&mut app);
     drop(app);
     let mut app = recovering(&dir, None);
-    app.click("Discard");
+    click_in_menu(&mut app, Icon::Remove.glyph());
     rest(&mut app);
     assert_eq!(copies(&dir), 0);
-    assert!(!app.shows("Restore"));
+    app.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!can_restore(&app));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -110,27 +241,27 @@ fn an_app_still_running_is_not_offered_as_lost() {
     add_step(&mut first);
     rest(&mut first);
     let second = recovering(&dir, None);
-    assert!(!second.shows("Restore"));
+    assert!(!can_restore(&second));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn a_copy_that_cannot_be_read_is_told_of_until_discarded() {
+fn a_copy_that_cannot_be_read_is_kept_and_says_why() {
     let dir = folder("copy-unreadable");
-    let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
-    add_step(&mut app);
-    rest(&mut app);
-    drop(app);
+    crash(&dir);
     let copy = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
     std::fs::write(copy.path().join("draft.json"), "{").unwrap();
-    for (answer, left) in [("Keep", 1), ("Discard", 0)] {
-        let mut app = recovering(&dir, None);
-        assert!(app.shows("Could not restore unsaved changes"));
-        app.click(answer);
-        rest(&mut app);
-        assert!(!app.shows("Could not restore unsaved changes"));
-        assert_eq!(copies(&dir), left);
-    }
+    let mut app = recovering(&dir, None);
+    assert!(app.shows("Unsaved changes to an object are under Restore"));
+    click_in_menu(&mut app, "Cannot be read, ");
+    app.run_until(|app| app.shows("Could not restore unsaved changes"));
+    app.settle();
+    app.click("OK");
+    rest(&mut app);
+    assert_eq!(copies(&dir), 1);
+    click_in_menu(&mut app, Icon::Remove.glyph());
+    rest(&mut app);
+    assert_eq!(copies(&dir), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

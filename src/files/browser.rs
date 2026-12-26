@@ -13,6 +13,7 @@ use rfd::AsyncFileDialog;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, Event, HtmlAnchorElement, Url};
+use web_time::SystemTime;
 
 use super::Picking;
 
@@ -56,6 +57,11 @@ pub fn refused(error: &JsValue) -> io::Error {
         None => error.as_string().unwrap_or_default(),
     };
     io::Error::other(format!("the browser refused: {message}"))
+}
+
+/// Not known: a page is told nothing of the files downloaded from it, nor writes over them.
+pub fn is_written_since(_: &Path, _: SystemTime) -> bool {
+    false
 }
 
 /// `name` at once: the browser decides where downloads go.

@@ -5,6 +5,7 @@ mod export;
 mod files;
 #[cfg(feature = "gpu-tests")]
 mod gpu;
+mod notices;
 mod recovery;
 mod steps;
 

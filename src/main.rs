@@ -24,6 +24,7 @@ mod keymap;
 mod launch;
 mod lighting;
 mod measure;
+mod notice;
 mod object;
 mod operation;
 mod output;
@@ -124,6 +125,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             output::ExportPanelPlugin,
             editor::EditorPlugin,
             keymap::KeymapPlugin,
+            notice::NoticePlugin,
             object::ObjectPlugin,
             object::ObjectWindowPlugin {
                 first: first.clone(),

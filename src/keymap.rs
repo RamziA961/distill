@@ -82,7 +82,7 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
         (Action::SaveAs, "Save as…", app(CTRL_SHIFT, Key::S)),
         (Action::Undo, "Undo", app(CTRL, Key::Z)),
         (Action::Redo, "Redo", app(CTRL_SHIFT, Key::Z)),
-        (Action::Export, "Export…", app(CTRL, Key::E)),
+        (Action::Export, "Export", app(CTRL, Key::E)),
         (
             Action::ExportSlices,
             "Export slices…",

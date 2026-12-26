@@ -97,8 +97,7 @@ fn drop_button(ui: &mut egui::Ui, icon: Icon, hint: &str, given: bool) -> bool {
 }
 
 /// A field for `parameter`, whose step gives it `given`, or a list of its choices if it has
-/// any: the value it was changed to, and
-/// whether it is being dragged.
+/// any: the value it was changed to, and whether it is being dragged.
 fn field(ui: &mut egui::Ui, parameter: &Parameter, given: Option<f64>) -> (Option<f64>, bool) {
     let shown = given.or(parameter.default);
     let hint = match (shown, parameter.required) {

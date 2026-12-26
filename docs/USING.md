@@ -43,12 +43,13 @@ a side unless you change **Work box** in the top bar. The box sets how fine the 
 so make it about the model's size; shapes can still reach past it.
 
 The window's title marks unsaved changes with `*`, and the app asks before losing them.
-Should it crash, it offers them back when it next starts, but for the last few seconds'.
-Restored changes are still not saved: the object's own file is as you left it until you
-save. If you have saved the object since, it says so, and asks where to save what it
-restores. A copy it cannot read it tells you of, with where it is. The list of changes to
-undo is not kept. In a browser the same goes for a tab that crashes, reloads or is closed
-with changes not saved.
+Should it crash, or be stopped from its terminal, they are under **Restore**, at the top of
+the window, when it next starts, but for the last few seconds'. A notice says so once and
+goes by itself; the last ten stay there until you restore or discard them. Restored changes
+are still not saved: the object's own file is as you left it until you save. If you have
+saved the object since, it says so, and asks where to save what it restores. If it cannot
+read a copy, it says why and where the copy is. The list of changes to undo is not kept. In
+a browser the same goes for a tab that crashes, reloads or is closed with changes not saved.
 
 ## The pipeline
 

@@ -9,7 +9,7 @@ use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
-pub use drafts::{Draft, Drafts};
+pub use drafts::{Draft, DraftAnswered, Drafts};
 use file::ObjectError;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
