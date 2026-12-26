@@ -17,11 +17,19 @@ pub fn text_field(
     let ctx = ui.ctx().clone();
     let selected = |state: &TextEditState| state.cursor.char_range();
     let before = TextEditState::load(&ctx, id).as_ref().and_then(selected);
-    if let Some(event) = take_sent(&ctx, id) {
+    // Not once another field is typed in: what is pasted can be a while on its way.
+    let sent = take_sent(&ctx, id).filter(|_| ctx.memory(|memory| memory.has_focus(id)));
+    let is_sent = sent.is_some();
+    if let Some(event) = sent {
         ctx.input_mut(|input| input.events.push(event));
     }
 
     let mut output = field.id(id).show(ui);
+
+    if is_sent {
+        // It is for this field alone.
+        ctx.input_mut(|input| input.events.pop());
+    }
 
     // Any button moves the cursor, but what is selected is what the menu is for.
     let (pressed, down) = ctx.input(|input| {

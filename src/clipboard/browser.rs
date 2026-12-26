@@ -2,6 +2,7 @@
 //! gives what is on it if the user lets it.
 
 use bevy::tasks::{IoTaskPool, Task};
+use js_sys::Reflect;
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::KeyboardEvent;
@@ -49,12 +50,17 @@ fn is_for_clipboard(event: &KeyboardEvent) -> bool {
 /// Reads its text, once the user lets it if the browser asks them.
 pub fn read() -> Task<Contents> {
     // Asked for at once: a browser only allows it soon after a click.
-    let reading = web_sys::window().map(|window| {
-        let clipboard = window.navigator().clipboard();
-        clipboard.read_text()
+    let reading = web_sys::window().and_then(|window| {
+        let navigator = window.navigator();
+        let clipboard = Reflect::get(&navigator, &"clipboard".into()).ok()?;
+        // Calling what is not there would stop the app: a page not served securely has no
+        // clipboard, and an old browser may only write to it.
+        let readable =
+            clipboard.is_object() && Reflect::has(&clipboard, &"readText".into()).unwrap_or(false);
+        readable.then(|| navigator.clipboard().read_text())
     });
     IoTaskPool::get().spawn(async move {
-        let reading = reading.ok_or("There is no window.")?;
+        let reading = reading.ok_or("The browser does not let this page read it.")?;
         let text = JsFuture::from(reading).await;
         text.map(|text| text.as_string().unwrap_or_default())
             .map_err(|error| crate::files::refused(&error).to_string())

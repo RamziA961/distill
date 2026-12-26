@@ -1,11 +1,12 @@
 //! Cutting and pasting from the menu of a field that is right-clicked.
 
-use bevy_egui::egui;
+use bevy::ecs::query::With;
+use bevy_egui::{EguiContext, PrimaryEguiContext, egui};
 use egui::accesskit::Role;
 use kittest::Queryable;
 
 use super::{CTRL, TestApp, edited};
-use crate::clipboard::ON_CLIPBOARD;
+use crate::clipboard::{ON_CLIPBOARD, send_to};
 
 /// Picks `item` from the menu of the first field with `role`.
 fn pick(app: &mut TestApp, role: Role, item: &str) {
@@ -43,4 +44,21 @@ fn pasting_replaces_what_is_selected() {
     app.press(egui::Key::A, CTRL);
     pick(&mut app, Role::MultilineTextInput, "Paste");
     app.run_until(|app| app.script() == ON_CLIPBOARD);
+}
+
+/// What was asked for in one field does not go in the next one typed in.
+#[test]
+fn a_paste_that_comes_late_is_dropped() {
+    let mut app = edited();
+    app.type_in_script("");
+    let before = app.script();
+    let world = app.app.world_mut();
+    let mut contexts = world.query_filtered::<&mut EguiContext, With<PrimaryEguiContext>>();
+    let mut context = contexts.single_mut(world).expect("there is one window");
+    // Drawn before the script, which would take what is left over.
+    let name = egui::Id::new(("step's name", 0_usize));
+    let paste = egui::Event::Paste(ON_CLIPBOARD.to_string());
+    send_to(context.get_mut(), name, paste);
+    app.settle();
+    assert_eq!(app.script(), before);
 }
