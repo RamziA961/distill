@@ -73,13 +73,17 @@ fn cells(p: vec3<f32>) -> f32 {
 /// return d - 0.02 * hexagons(p.xy / 0.2, 0.1);
 /// ```
 fn hexagons(q: vec2<f32>, gap: f32) -> f32 {
+    return smoothstep(0.0, max(0.5 * gap, 1e-4), to_hexagon_edge(q));
+}
+
+// How far `q` is from the edge of its tile, of six-sided ones 1 wide with points along y.
+fn to_hexagon_edge(q: vec2<f32>) -> f32 {
     // Tiles' middles lie on two grids, one half a step from the other.
     const SPACING: vec2<f32> = vec2<f32>(1.0, 1.73205080757);
     let a = q - SPACING * round(q / SPACING);
     let b = q - SPACING * (floor(q / SPACING) + 0.5);
     let from_middle = abs(select(b, a, dot(a, a) < dot(b, b)));
-    let to_edge = 0.5 - max(from_middle.x, dot(from_middle, vec2<f32>(0.5, 0.86602540378)));
-    return smoothstep(0.0, max(0.5 * gap, 1e-4), to_edge);
+    return 0.5 - max(from_middle.x, dot(from_middle, vec2<f32>(0.5, 0.86602540378)));
 }
 
 /// Four-sided points in a diamond grid, each one unit wide and tall, as on a tool's grip.

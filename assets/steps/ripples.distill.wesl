@@ -1,7 +1,8 @@
 // Raises even waves across the model, in bands from one end to the other.
 //
-// Use it for ribs to grip, the rings of a beehive or a ribbed vase. Add it last, after cuts and
-// Hollow, as it distorts the distances.
+// Use it for ribs to grip, the rings of a beehive or a ribbed vase. Add it after cuts. Before
+// Hollow or Lattice, add True distances between them for an even wall; after them, it is on the
+// inside too.
 
 
 // Which way the bands follow one another: Y stacks them.

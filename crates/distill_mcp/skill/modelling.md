@@ -26,9 +26,6 @@ end the pages to read when the task calls for them.
   use absolute positions, not ones relative to the model.
 - **A box made with `new` is centred on the origin**: a size of 80 reaches from -40 to 40 on
   each axis, so the ground is a height you choose near -40, not 0.
-- **A print lies as it is modelled**, with its lowest y on the printer's bed. Model
-  something that prints lying down but is used upright, such as a plaque, lying down from
-  the start, its front facing up, and render it from above.
 - **Angles** are radians, and turn right-handed about their axis.
 - **`render`** looks at the +z side at `yaw` 0, the +x side at 1.57, the back at 3.14 and
   the -x side at -1.57. A negative `pitch` looks down: near -1.5, straight down. The `front`
@@ -76,9 +73,9 @@ count as one.
 distill://library/steps lists steps for common jobs: shapes to add or cut away (a ball, box,
 cylinder, cone, capsule, torus, tube, prism and wedge), cutting, mirroring, offsetting,
 smoothing, bending, twisting, surfaces (knurls, hexagons, scales, weave, leather, wood,
-ripples and noise), hollowing, drain holes and flat bases. Add one with `add_step` and its
-name as `ready_made`, then set its values with `set_value`. Sizes and positions start at
-ones that suit the model as it is then, and do not follow it afterwards.
+ripples and noise), hollowing, a lattice inside, drain holes and flat bases. Add one with
+`add_step` and its name as `ready_made`, then set its values with `set_value`. Sizes and
+positions start at ones that suit the model as it is then, and do not follow it afterwards.
 
 - **A shape can add or cut.** Its `operation` is 0 for a union, 1 for a subtraction and 2
   for an intersection, and `blend` rounds the seam. It starts in the middle of the model's
@@ -102,9 +99,8 @@ ones that suit the model as it is then, and do not follow it afterwards.
   side it is on, rather than a larger image.
 - **See inside** anything hollow or cut with a section (`view`). `mode: sign` x-rays the
   result: brighter where more of the solid is in the way, so an even wall shows as an even
-  glow. For a print, `mode: thin_walls` with `thin_wall` set to the thinnest wall it can
-  hold marks thinner walls red. Turn the section off, and the mode back to `shaded`, when
-  you are done, as they stay on for the user too.
+  glow. `mode: thin_walls` marks walls thinner than `thin_wall` red. Turn the section off,
+  and the mode back to `shaded`, when you are done, as they stay on for the user too.
 
 ## Order and sizes
 
@@ -112,6 +108,8 @@ ones that suit the model as it is then, and do not follow it afterwards.
   and offsets need `d` to be a true distance, which noise, twists, bends and smooth joins
   upset. Where the hollow must come after one of those, put a built-in `true_distances` step
   just before it: see distill://skill/modelling/distances.
+- **A texture can go before the hollow or after it.** Before, with `true_distances` between
+  them, the wall is even and follows the texture. After, the texture is on the inside too.
 - **A cut before hollowing gets a wall of its own and stays closed; a cut after it opens the
   cavity.** Decide for each cut which you want.
 - **Choose sizes from the model's bounds and voxel size**, never from habit: a 0.1 offset is

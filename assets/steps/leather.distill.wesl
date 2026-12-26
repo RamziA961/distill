@@ -1,7 +1,8 @@
 // Covers the model in pebbles with creases between, no two alike, as coarse leather.
 //
 // Use it for a bag, a grip or an animal's skin, or press it in with a negative depth for beaten
-// metal. Add it last, after cuts and Hollow, as it distorts the distances.
+// metal. Add it after cuts. Before Hollow or Lattice, add True distances between them for an
+// even wall; after them, it is on the inside too.
 
 import distill::pattern::cells;
 

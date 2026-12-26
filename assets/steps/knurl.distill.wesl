@@ -1,7 +1,8 @@
 // Covers the model in small four-sided points, as on the grip of a tool.
 //
-// Use it to make a handle, a knob or a lid easy to grip. Add it last, after cuts and Hollow, as
-// it distorts the distances.
+// Use it to make a handle, a knob or a lid easy to grip. Add it after cuts. Before Hollow or
+// Lattice, add True distances between them for an even wall; after them, it is on the inside
+// too.
 
 import distill::pattern::{around, facing, knurl};
 import distill::script::surface_normal;

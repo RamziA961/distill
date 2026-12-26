@@ -1,7 +1,7 @@
-// Covers the model in overlapping round scales, their tips pointing down.
+// Covers the model in overlapping round scales, their tips pointing down or up.
 //
-// Use it for a fish, a dragon or a tiled roof. Add it last, after cuts and Hollow, as it
-// distorts the distances.
+// Use it for a fish, a dragon or a tiled roof. Add it after cuts. Before Hollow or Lattice, add
+// True distances between them for an even wall; after them, it is on the inside too.
 
 import distill::pattern::{around, facing, scales};
 import distill::script::surface_normal;
@@ -10,6 +10,9 @@ import distill::script::surface_normal;
 // which suits what goes round one, as a handle or a vase does.
 @choices(AllSides, Wrapped)
 override laid: u32 = 0u;
+// Which way their tips point.
+@choices(Down, Up)
+override tips: u32 = 0u;
 // How wide a scale is, in model units. Ten voxels or more keep it sharp.
 @starts_at(0.08 * size)
 override size: f32 = 0.16;
@@ -30,11 +33,16 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
     if laid == 1u {
         // Not on the ends, where it would run in to the line.
         let q = around(p - vec3<f32>(centre_x, 0.0, centre_z), 6.2832 * radius / size, radius);
-        return d - depth * (1.0 - sides.y) * scales(q);
+        return d - depth * (1.0 - sides.y) * scales(turned(q));
     }
     let q = p / size;
-    let across_x = sides.x * scales(q.zy);
-    let across_y = sides.y * scales(q.xz);
-    let across_z = sides.z * scales(q.xy);
+    let across_x = sides.x * scales(turned(q.zy));
+    let across_y = sides.y * scales(turned(q.xz));
+    let across_z = sides.z * scales(turned(q.xy));
     return d - depth * (across_x + across_y + across_z);
+}
+
+// `q` the way up that puts the tips where they should be.
+fn turned(q: vec2<f32>) -> vec2<f32> {
+    return select(q, vec2<f32>(q.x, -q.y), tips == 1u);
 }

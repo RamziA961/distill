@@ -11,11 +11,12 @@ Internally, the model is a signed distance field (SDF), which stores how far eac
 from the surface. The GPU creates the field from the mesh and runs the steps over it in
 order. You can cut the result open, measure it, and export it as a mesh or as PNG slices.
 
-distill opens OBJ, STL and glTF meshes, and exports STL and OBJ. It also runs from the
-command line, and coding agents can use it to model through its MCP server.
+distill opens OBJ, STL and glTF meshes, and exports STL and OBJ, for any 3D printer's slicer
+or for other 3D software. It also runs from the command line, and coding agents can use it
+to model through its MCP server.
 
 **Status:** early development. Slices are exported at the model's own resolution. They do
-not yet match a resin printer's layers and pixels.
+not yet match the layers and pixels of a printer that builds from images.
 
 ## Requirements
 

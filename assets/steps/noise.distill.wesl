@@ -1,7 +1,7 @@
 // Roughens the model with uneven bumps, as rock, clay or bark.
 //
-// Use it to make a smooth shape look natural. Add it last, after cuts and Hollow, as it
-// distorts the distances.
+// Use it to make a smooth shape look natural. Add it after cuts. Before Hollow or Lattice, add
+// True distances between them for an even wall; after them, it is on the inside too.
 
 import distill::noise::fbm;
 

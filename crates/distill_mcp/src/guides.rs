@@ -39,7 +39,7 @@ const FIRST: Guide = guide!(
 );
 
 /// The guides to read when a task calls for them, in the order they are listed.
-const OTHERS: [Guide; 9] = [
+const OTHERS: [Guide; 10] = [
     guide!(
         "modelling/from-nothing",
         "Starting from nothing",
@@ -66,6 +66,12 @@ const OTHERS: [Guide; 9] = [
          follows them.",
     ),
     guide!(
+        "modelling/printing",
+        "Modelling for a 3D printer",
+        "Only when the user has said that it is to be printed: how it stands, parts that fit \
+         together, holes that empty a hollow, and which lattice suits which kind of printer.",
+    ),
+    guide!(
         "modelling/troubleshooting",
         "When something looks wrong",
         "An error, a `leaked` step, or a result that vanished, has holes, is uneven or is cut \
@@ -74,7 +80,8 @@ const OTHERS: [Guide; 9] = [
     guide!(
         "recipes/containers",
         "Recipes: containers",
-        "A box or other closed hollow with an opening; a vase, bowl or cup.",
+        "A box or other closed hollow with an opening; a lattice inside, to make a model light but \
+         stiff; a vase, bowl or cup.",
     ),
     guide!(
         "recipes/reshaping",

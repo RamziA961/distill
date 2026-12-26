@@ -50,11 +50,12 @@ macro_rules! shader_file {
 }
 
 /// Modules other shaders import.
-pub const LIBRARY: [ShaderFile; 10] = [
+pub const LIBRARY: [ShaderFile; 11] = [
     shader_file!("common_types"),
     shader_file!("distance_fns"),
     shader_file!("noise"),
     shader_file!("pattern"),
+    shader_file!("lattice"),
     shader_file!("script"),
     shader_file!("sdf"),
     shader_file!("space"),

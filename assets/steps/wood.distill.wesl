@@ -1,7 +1,7 @@
 // Gives the model the grain of wood: lines along its sides, and rings on its ends.
 //
-// Use it for planks, handles and trunks. Add it last, after cuts and Hollow, as it distorts the
-// distances.
+// Use it for planks, handles and trunks. Add it after cuts. Before Hollow or Lattice, add True
+// distances between them for an even wall; after them, it is on the inside too.
 
 import distill::pattern::wood;
 

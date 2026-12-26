@@ -1,4 +1,4 @@
-//! Writes computed SDFs out of the app: meshes, and PNG slices for a resin 3D printer, for
+//! Writes computed SDFs out of the app: meshes, and PNG slices, an image for each layer, for
 //! the export commands. Unless given a folder, each export writes into a new numbered
 //! folder in `temp/`, under the folder the app runs in, so nothing written before is
 //! overwritten. The Export panel asks for the folder first.

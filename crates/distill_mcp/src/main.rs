@@ -34,7 +34,7 @@ mod tools;
 const INSTRUCTIONS: &str = "\
 distill turns a mesh into a signed distance field (SDF), runs a pipeline of shader steps \
 over it in order, and shows the result; it exports the result as a \
-mesh or as PNG slices for a resin 3D printer. One object is open at a time: a mesh and its \
+mesh or as PNG slices, for any kind of 3D printer or other use. One object is open at a time: a mesh and its \
 pipeline, saved together as a .distill file. `new` starts one with no mesh, whose \
 steps add shapes.
 
@@ -57,7 +57,7 @@ Before writing a script, read the library's pages, the same way: distill://libra
 whole script and the rules a field follows; distill://library/sdf holds shapes and ways to \
 combine, hollow and cut them; distill://library/space turns, places, mirrors, repeats, twists and \
 bends shapes or the model itself; distill://library/noise roughens; distill://library/pattern textures a surface, as knurls, \
-scales or leather do. Each says how to call \
+scales or leather do; distill://library/lattice fills a model with rods or thin walls. Each says how to call \
 it. Import and reuse them rather than writing your own.
 
 Build the pipeline from small steps, one job each, named for it (\"flat base\", \"hollow\", \
