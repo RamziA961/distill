@@ -166,7 +166,7 @@ fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
         ready_made,
     };
     let script = format!(
-        "import distill::sdf::{{box, cylinder}};
+        "import distill::sdf::{{box, cylinder, ellipsoid}};
          fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {shape}; }}"
     );
     command::run(app.app.world_mut(), add(Some(script), None)).unwrap();
@@ -445,6 +445,24 @@ fn a_wrapped_pattern_leaves_the_ends_plain() {
     let plain = PI * 0.4 * 0.4 * 1.2;
     let raised = (volume(&mut app) - plain) / (0.03 * 2.0 * PI * 0.4 * 1.2);
     assert!((raised - 1.0 / 3.0).abs() < 0.06, "{raised}");
+}
+
+/// Tapered, each surface covers an egg, and is gone at its tips.
+#[test]
+fn a_tapered_pattern_runs_out_at_the_tips() {
+    let egg = "ellipsoid(p, vec3<f32>(0.5, 0.7, 0.5))";
+    for name in ["knurl", "hexagons", "scales", "weave"] {
+        let mut app = with_step(egg, name, &[("laid", 2.0), ("depth", 0.03)]);
+        let [min, max] = bounds(&mut app);
+        assert!(
+            max[1] < 0.704 && min[1] > -0.704,
+            "{name}: {min:?} to {max:?}"
+        );
+        assert!(max[0] > 0.515 && max[0] < 0.535, "{name}: {max:?}");
+        let plain = 4.0 / 3.0 * std::f32::consts::PI * 0.5 * 0.5 * 0.7;
+        let raised = volume(&mut app) - plain;
+        assert!(raised > 0.02 && raised < 0.12, "{name}: {raised}");
+    }
 }
 
 /// A half that runs on past the plane, its distances made true again once mirrored, hollows

@@ -1,5 +1,5 @@
 // Ways to move space: each takes the point `p` and gives the point to evaluate a field at,
-// so the field shows turned, placed, mirrored, repeated, twisted or bent.
+// so the field shows turned, placed, mirrored, repeated, twisted, bent or laid along a curve.
 //
 // On a shape, evaluate the shape at the moved point: `box(rotate(p, axis, 0.5), size)`. On
 // the model itself, read the input field there with `distill::script::sample_sdf`:
@@ -111,6 +111,114 @@ fn mirror(p: vec3<f32>, normal: vec3<f32>, offset: f32) -> vec3<f32> {
 /// ```
 fn repeat(p: vec3<f32>, spacing: vec3<f32>, count: vec3<f32>) -> vec3<f32> {
     return p - spacing * clamp(round(p / spacing), -count, count);
+}
+
+/// The point a shape is evaluated at to show copies of it round the y axis, one every `spacing`
+/// radians, with `count` copies either side of the first: bolt holes, petals, the spokes of a
+/// wheel. Put the shape where the first copy goes, on the +x side; the others are turned with
+/// it. For a full ring of n, use a spacing of `6.28318 / n` and a count of n.
+///
+/// ```
+/// // Seven holes through a half ring, 0.35 from the middle.
+/// let q = repeat_around(p, 0.45, 3.0);
+/// return op_difference(d, cylinder(q - vec3<f32>(0.35, 0.0, 0.0), 0.05, 10.0));
+/// ```
+fn repeat_around(p: vec3<f32>, spacing: f32, count: f32) -> vec3<f32> {
+    let copy = clamp(round(atan2(-p.z, p.x) / spacing), -count, count);
+    return rotate(p, vec3<f32>(0.0, 1.0, 0.0), copy * spacing);
+}
+
+/// The point a shape made along the x axis is evaluated at to show it along a curve from `a` to
+/// `c`, pulled towards `b` on the way: a handle, a rail, a tail. x is how far along the curve,
+/// from its middle, so it goes half of `curve_length(a, b, c)` either way, and straight on past
+/// the ends; y points to the inside of the bend and z square to it. Give it to `repeat` to space
+/// things evenly along the curve. What is further to the inside than the bend is tight is lost.
+///
+/// ```
+/// // A row of beads along an arch over the model.
+/// let a = vec3<f32>(-0.7, 0.6, 0.0);
+/// let b = vec3<f32>(0.0, 1.1, 0.0);
+/// let c = vec3<f32>(0.7, 0.6, 0.0);
+/// let spacing = curve_length(a, b, c) / 7.0;
+/// let q = repeat(along_curve(p, a, b, c), vec3<f32>(spacing), vec3<f32>(3.0, 0.0, 0.0));
+/// return op_union(d, sphere(q, 0.1));
+/// ```
+fn along_curve(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
+    // The curve is `a + t * (2 * out + t * bend)`, for `t` from 0 to 1.
+    let out = b - a;
+    let bend = a - 2.0 * b + c;
+    // The nearest of some points along it, then where between that one's neighbours the curve
+    // goes square to the way to `p`.
+    const STEPS = 16;
+    var t = 0.0;
+    var nearest = 1e30;
+    for (var i = 0; i <= STEPS; i++) {
+        let at = f32(i) / f32(STEPS);
+        let off = a + at * (2.0 * out + at * bend) - p;
+        if dot(off, off) < nearest {
+            nearest = dot(off, off);
+            t = at;
+        }
+    }
+    var low = max(t - 1.0 / f32(STEPS), 0.0);
+    var high = min(t + 1.0 / f32(STEPS), 1.0);
+    for (var i = 0; i < 16; i++) {
+        t = 0.5 * (low + high);
+        let off = a + t * (2.0 * out + t * bend) - p;
+        if dot(off, out + t * bend) < 0.0 {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    let off = p - (a + t * (2.0 * out + t * bend));
+    // Which way it goes, or from end to end where it stops, as at an end that `b` is at.
+    var way = out + t * bend;
+    if dot(way, way) <= 1e-8 * (dot(out, out) + dot(bend, bend)) {
+        way = c - a;
+    }
+    let forward = normalize(way);
+    // Square to the plane the curve is in, or any way square to it if it is straight.
+    var up = cross(out, bend);
+    if dot(up, up) <= 1e-10 * dot(out, out) * dot(out, out) {
+        let level = abs(forward.z) > 0.9;
+        up = cross(forward, select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), level));
+    }
+    up = normalize(up);
+    // `off` has some of `forward` only past the ends.
+    let along = length_to(out, bend, t) - 0.5 * length_to(out, bend, 1.0) + dot(off, forward);
+    return vec3<f32>(along, dot(off, cross(up, forward)), dot(off, up));
+}
+
+/// How long the curve of `along_curve` is, from `a` to `c`: divide it by how many things to
+/// space along it.
+///
+/// ```
+/// // A tube along a curve, as far as it goes.
+/// let a = vec3<f32>(0.0, 0.6, 0.0);
+/// let b = vec3<f32>(0.0, 1.0, 0.0);
+/// let c = vec3<f32>(0.5, 0.9, 0.0);
+/// let half = vec3<f32>(0.5 * curve_length(a, b, c), 0.0, 0.0);
+/// return op_union(d, capsule(along_curve(p, a, b, c), -half, half, 0.08));
+/// ```
+fn curve_length(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
+    return length_to(b - a, a - 2.0 * b + c, 1.0);
+}
+
+// How long the curve `t * (2 * out + t * bend)` is up to `t`, as the sum of its speed at places
+// along it, weighed as Gauss and Legendre do. The exact sum loses its figures where a curve is
+// nearly straight.
+fn length_to(out: vec3<f32>, bend: vec3<f32>, t: f32) -> f32 {
+    const PARTS = 4;
+    let half = 0.5 * t / f32(PARTS);
+    var sum = 0.0;
+    for (var i = 0; i < PARTS; i++) {
+        let middle = f32(2 * i + 1) * half;
+        sum += 0.8888889 * length(out + middle * bend);
+        sum += 0.5555556 * length(out + (middle - 0.7745967 * half) * bend);
+        sum += 0.5555556 * length(out + (middle + 0.7745967 * half) * bend);
+    }
+    return 2.0 * half * sum;
 }
 
 /// The point a field is evaluated at to show it twisted about the y axis: each slice across y

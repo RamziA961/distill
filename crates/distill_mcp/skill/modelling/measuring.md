@@ -11,6 +11,8 @@ to within about one, so smaller differences say nothing.
   - `piece_count` above 1 means a part floats, or that specks are left over; the pieces'
     boxes say which and where. One piece says that parts touch, not that a joint is strong:
     measure how thick it is. `base` and `center_of_mass` are the largest piece's alone.
+  - `space_count` is how many spaces inside have no way out, and `spaces` where they are. A
+    closed hollow counts as one until a hole opens it; the tubes of a honeycomb count each.
   - `base` is the rectangle around what it rests on. To stand, a model needs
     `center_of_mass` well inside it, the more so the higher it is; a small one is a round or
     narrow underside, which a flat base cut mends.

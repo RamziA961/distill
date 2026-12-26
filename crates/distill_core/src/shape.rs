@@ -1,5 +1,6 @@
 //! What a solid is like as a whole, told in numbers rather than shown: how many pieces it is
-//! in, what it rests on, and how it goes from bottom to top. y is up.
+//! in, what spaces are closed up in it, what it rests on, and how it goes from bottom to top.
+//! y is up.
 //!
 //! The solid is taken as the voxels whose centres are inside it, so everything here is good
 //! to about a voxel. They are gathered as runs along x, a layer of the grid at a time:
@@ -29,6 +30,9 @@ pub struct Shape {
     /// corner are apart. Crumbs of under `PIECE_VOXELS` are left out, unless they are all
     /// there is.
     pub pieces: Vec<Piece>,
+    /// The spaces inside it with no way out, the largest first, but for those of under
+    /// `PIECE_VOXELS`. An opening too thin for the grid to hold does not count as a way out.
+    pub spaces: Vec<Piece>,
     /// The largest piece's.
     pub center_of_mass: Vec3,
     /// The rectangle around what the largest piece rests on.
@@ -37,7 +41,7 @@ pub struct Shape {
     pub levels: Vec<Level>,
 }
 
-/// One piece of a solid.
+/// One piece of a solid, or one space inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub volume: f32,
@@ -65,9 +69,10 @@ impl Field<'_> {
     /// What the solid is like as a whole, with `levels` cross sections, or `None` if there is
     /// no solid.
     pub fn shape(&self, levels: u32) -> Option<Shape> {
-        let layers = Layers::of(self);
+        let layers = Layers::of(self, Part::Solid);
         let (lowest, highest) = layers.ends()?;
         let (pieces, largest) = layers.pieces();
+        let spaces = Layers::of(self, Part::Empty).closed();
         let ground = largest.first()?.y + GROUND_VOXELS;
         let resting = largest.iter().take_while(|run| run.y < ground);
         let level = |index: u32| {
@@ -83,6 +88,7 @@ impl Field<'_> {
         };
         Some(Shape {
             pieces,
+            spaces,
             center_of_mass: center_of_mass(&self.grid, &largest),
             base: section(&self.grid, resting)?,
             levels: (0..levels).filter_map(level).collect(),
@@ -90,7 +96,16 @@ impl Field<'_> {
     }
 }
 
-/// Neighbouring voxels along x that are all inside, from `first` to before `end`.
+/// Which voxels to gather.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Those inside the solid.
+    Solid,
+    /// Those outside it, and in spaces within it.
+    Empty,
+}
+
+/// Neighbouring voxels along x that are all of one part, from `first` to before `end`.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     y: u32,
@@ -117,13 +132,15 @@ impl Run {
 /// What the voxels of a cell of [`BRICK`]³ are.
 #[derive(Clone, Copy, PartialEq)]
 enum Cell {
-    Inside,
-    Outside,
+    /// All of the part.
+    Whole,
+    /// None of it.
+    Without,
     /// To be looked at one by one.
     Mixed,
 }
 
-/// Every run of a solid, by layer from the lowest, each layer's by z and then along x.
+/// Every run of a part, by layer from the lowest, each layer's by z and then along x.
 struct Layers {
     grid: SdfGrid,
     runs: Vec<Run>,
@@ -132,15 +149,16 @@ struct Layers {
 }
 
 impl Layers {
-    fn of(field: &Field) -> Self {
+    fn of(field: &Field, part: Part) -> Self {
+        let solid = part == Part::Solid;
         let grid = field.grid;
         let count = (grid.resolution + BRICK - 1) / BRICK;
         let sparse = field.by_cells();
         let cells: Vec<Cell> = box_indices(count)
             .map(|cell| match sparse {
-                Some(sparse) if !sparse.has_brick(cell) => match sparse.far_inside(cell) {
-                    true => Cell::Inside,
-                    false => Cell::Outside,
+                Some(sparse) if !sparse.has_brick(cell) => match sparse.far_inside(cell) == solid {
+                    true => Cell::Whole,
+                    false => Cell::Without,
                 },
                 _ => Cell::Mixed,
             })
@@ -156,13 +174,13 @@ impl Layers {
                 let row = (y / BRICK * count.x + z / BRICK * count.x * count.y) as usize;
                 let mut open: Option<Run> = None;
                 for (cell, &kind) in (0..).zip(&cells[row..row + count.x as usize]) {
-                    if kind == Cell::Outside {
+                    if kind == Cell::Without {
                         layers.runs.extend(open.take());
                         continue;
                     }
                     let first = cell * BRICK;
                     for x in first..(first + BRICK).min(grid.resolution.x) {
-                        if kind == Cell::Inside || field.at(UVec3::new(x, y, z)) < 0.0 {
+                        if kind == Cell::Whole || (field.at(UVec3::new(x, y, z)) < 0.0) == solid {
                             let run = open.get_or_insert(Run {
                                 y,
                                 z,
@@ -194,6 +212,42 @@ impl Layers {
 
     /// The solid's pieces, the largest first, and that one's runs, in their order.
     fn pieces(&self) -> (Vec<Piece>, Vec<Run>) {
+        let (mut pieces, roots) = self.groups();
+        pieces.truncate(self.not_crumbs(&pieces).max(1));
+
+        let largest = pieces.first().map(|&(root, _)| root);
+        let runs = roots.iter().zip(&self.runs);
+        (
+            pieces.iter().map(|&(_, piece)| piece).collect(),
+            runs.filter(|&(&root, _)| Some(root) == largest)
+                .map(|(_, &run)| run)
+                .collect(),
+        )
+    }
+
+    /// The groups that do not reach the grid's edge, the largest first.
+    fn closed(&self) -> Vec<Piece> {
+        let (mut groups, _) = self.groups();
+        groups.truncate(self.not_crumbs(&groups));
+        // Within half a voxel, for rounding.
+        let grid = self.grid.bounds();
+        let near = 0.5 * self.grid.voxel_size;
+        let (min, max) = (grid.min + near, grid.max - near);
+        (groups.into_iter().map(|(_, group)| group))
+            .filter(|group| group.bounds.min.cmpgt(min).all() && group.bounds.max.cmplt(max).all())
+            .collect()
+    }
+
+    /// How many of `groups`, the largest first, are large enough to say something of the solid.
+    fn not_crumbs(&self, groups: &[(usize, Piece)]) -> usize {
+        // Half a voxel less, for rounding.
+        let least = (PIECE_VOXELS as f32 - 0.5) * self.grid.voxel_size.powi(3);
+        groups.partition_point(|(_, group)| group.volume > least)
+    }
+
+    /// The runs that touch as groups, the largest first, each with the run it is known by, and
+    /// which of those each run is in.
+    fn groups(&self) -> (Vec<(usize, Piece)>, Vec<usize>) {
         let mut groups = Groups::new(self.runs.len());
         for y in 0..self.grid.resolution.y as usize {
             let layer = self.starts[y]..self.starts[y + 1];
@@ -224,19 +278,7 @@ impl Layers {
         }
         let mut pieces: Vec<_> = pieces.into_iter().flatten().collect();
         pieces.sort_by(|(_, a), (_, b)| b.volume.total_cmp(&a.volume));
-        // Half a voxel less, for rounding.
-        let least = (PIECE_VOXELS as f32 - 0.5) * voxel;
-        let whole = pieces.partition_point(|(_, piece)| piece.volume > least);
-        pieces.truncate(whole.max(1));
-
-        let largest = pieces.first().map(|&(root, _)| root);
-        let runs = roots.iter().zip(&self.runs);
-        (
-            pieces.iter().map(|&(_, piece)| piece).collect(),
-            runs.filter(|&(&root, _)| Some(root) == largest)
-                .map(|(_, &run)| run)
-                .collect(),
-        )
+        (pieces, roots)
     }
 }
 
@@ -461,6 +503,36 @@ mod tests {
         assert_eq!(shape.pieces.len(), 2);
         assert!(shape.center_of_mass.length() < 1e-3);
         assert!(shape.base.max.abs_diff_eq(Vec2::splat(0.5), 0.01));
+    }
+
+    #[test]
+    fn a_space_with_no_way_out_is_closed() {
+        let shell = |p: Vec3| (p.length() - 0.8).abs() - 0.1;
+        let closed = shape(shell).unwrap();
+        assert_eq!(closed.pieces.len(), 1);
+        assert_eq!(closed.spaces.len(), 1);
+        let ball = 4.0 / 3.0 * std::f32::consts::PI * 0.7_f32.powi(3);
+        assert_near(closed.spaces[0].volume, ball, 0.03 * ball);
+        assert_near(closed.spaces[0].bounds.extent().y, 1.4, 0.1);
+
+        let drill = |p: Vec3| 0.12 - Vec2::new(p.x, p.z).length();
+        let drained = shape(|p| shell(p).max(drill(p).min(p.y + 0.1))).unwrap();
+        assert_eq!(drained.spaces, []);
+    }
+
+    /// Whether it is a ball with nothing round it, or a block with two holes in it.
+    #[test]
+    fn only_spaces_inside_are_told_of_the_largest_first() {
+        assert_eq!(shape(|p| p.length() - 0.8).unwrap().spaces, []);
+        let hole = |p: Vec3, x: f32, radius: f32| radius - (p - Vec3::X * x).length();
+        let block = |p: Vec3| cuboid(p, Vec3::ZERO, Vec3::new(1.5, 0.8, 0.8));
+        let two = shape(|p| block(p).max(hole(p, -0.8, 0.3)).max(hole(p, 0.6, 0.5))).unwrap();
+        let middles: Vec<_> = (two.spaces.iter())
+            .map(|space| space.bounds.center().x)
+            .collect();
+        assert_eq!(middles.len(), 2);
+        assert_near(middles[0], 0.6, 0.05);
+        assert_near(middles[1], -0.8, 0.05);
     }
 
     #[test]

@@ -177,6 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_hollow_is_a_space() {
+        let (grid, values) = sphere();
+        let hollow: Vec<f32> = values.iter().map(|d| d.max(-d - 0.3)).collect();
+        let asked = MeasureParams {
+            shape: true,
+            ..default()
+        };
+        let spaces = |values: &[f32]| {
+            let shape = answer_with(&Field::new(grid, values).unwrap(), &asked).shape;
+            let shape = shape.unwrap();
+            (shape.space_count, shape.spaces.len())
+        };
+        assert_eq!(spaces(&values), (0, 0));
+        assert_eq!(spaces(&hollow), (1, 1));
+    }
+
+    #[test]
     fn the_volume_is_given_only_when_asked_for() {
         let (grid, values) = sphere();
         let field = Field::new(grid, &values).unwrap();

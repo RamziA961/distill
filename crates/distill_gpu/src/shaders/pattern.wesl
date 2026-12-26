@@ -7,7 +7,7 @@
 //
 // `wood` and `cells` fill space, so they suit a surface of any shape as they are. The
 // others are flat, and repeat every 1 along x: lay them on a surface with `around`, for one
-// that goes round the y axis; on one side of it with `distill::space::onto`; or all over any
+// that goes round the y axis, or `around_egg`, if it narrows to a point; on one side of it with `distill::space::onto`; or all over any
 // other from three sides, blended by which way it faces:
 //
 //     let w = facing(surface_normal(p));
@@ -157,6 +157,36 @@ fn scale(q: vec2<f32>, row: f32) -> vec2<f32> {
 fn around(p: vec3<f32>, repeats: f32, radius: f32) -> vec2<f32> {
     let count = max(round(repeats), 1.0);
     return vec2<f32>(atan2(-p.z, p.x) / TAU, p.y / (TAU * radius)) * count;
+}
+
+/// Where `p` is on a flat pattern wrapped about the y axis on an egg `radius` wide and
+/// `half_height` high from its middle, `repeats` times round all the way up: the pattern gets
+/// smaller towards the tips, and keeps its proportions. A flat end is covered too, so cut one
+/// afterwards. Make its depth less there too, as in
+/// the example, as it is soon too small for the grid.
+///
+/// ```
+/// // Scales that get smaller towards the top and the bottom.
+/// let narrower = min(length(p.xz) / 0.6, 1.0);
+/// return d - 0.04 * narrower * scales(around_egg(p, 20.0, 0.6, 0.8));
+/// ```
+fn around_egg(p: vec3<f32>, repeats: f32, radius: f32, half_height: f32) -> vec2<f32> {
+    let count = max(round(repeats), 1.0);
+    let taller = half_height / radius;
+    // How steeply the egg faces up where it is towards `p`: the tangent, and the sine.
+    let rise = p.y / (taller * taller * max(length(p.xz), 1e-6 * radius));
+    let up = rise / sqrt(1.0 + rise * rise);
+    // How far up a chart that keeps shapes as they are has it, as Mercator's does the Earth.
+    // Of its size alone: far below 0, `asinh` may be worked out as the logarithm of 0.
+    var chart = sign(rise) * asinh(abs(rise));
+    if taller > 1.0 {
+        let longer = sqrt(taller * taller - 1.0);
+        chart += longer * atan(longer * up);
+    } else {
+        let flatter = sqrt(1.0 - taller * taller);
+        chart -= flatter * atanh(flatter * up);
+    }
+    return vec2<f32>(atan2(-p.z, p.x), chart) / TAU * count;
 }
 
 /// How much of a flat pattern to take from each side of a surface whose normal is `normal`,

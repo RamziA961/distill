@@ -131,8 +131,10 @@ hold any value.
 
 Scripts can import these modules from the `distill` library:
 
-- `distill::sdf`: shapes, and ways to combine, hollow and cut them
-- `distill::space`: ways to turn, place, mirror, repeat, twist and bend shapes or the model
+- `distill::sdf`: shapes, flat outlines to give a thickness, and ways to combine, hollow and
+  cut them
+- `distill::space`: ways to turn, place, mirror, repeat, twist and bend shapes or the model,
+  and to lay shapes along a curve
 - `distill::noise`: noise
 - `distill::pattern`: patterns for texturing a surface
 - `distill::lattice`: rods, a gyroid and a honeycomb, to fill a model with or make one of,

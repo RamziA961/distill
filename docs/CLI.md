@@ -135,7 +135,7 @@ The numbers here are shortened. The answer has these fields:
 | `rays` | For each `--ray`, a list of crossings. Each crossing has its `point`, its `distance` from the origin, whether the ray is `entering` or leaving the solid, and the surface's `normal`, a unit vector that points out of the solid. Crossings alternate between entering and leaving, so the distances between them give the thickness of walls and the width of gaps. |
 | `distances` | For each `--point`, the distance to the surface. For a point outside the grid, this is the value at the grid's edge, which is less than the true distance. |
 | `volume` | The volume. Present only with `--volume`. |
-| `shape` | The overall shape of the solid, with y pointing up: `piece_count`, the largest `pieces`, the `center_of_mass` of the largest piece and the `base` it rests on, and `levels`, which are cuts from bottom to top. Present only with `--shape`. |
+| `shape` | The overall shape of the solid, with y pointing up: `piece_count`, the largest `pieces`, the `space_count` and largest `spaces` closed up inside with no way out, the `center_of_mass` of the largest piece and the `base` it rests on, and `levels`, which are cuts from bottom to top. Present only with `--shape`. |
 | `voxel_size` | The side of a voxel on the grid that was measured. Positions on the surface are accurate to about one voxel. |
 
 To measure the thickness of a wall, take a crossing's normal, reverse it, and send a ray
