@@ -1,5 +1,5 @@
-//! Loose pieces taken away from fields, against what `distill_core` finds of the pieces there
-//! were and are, and against the field with only what is kept in it.
+//! Removing crumbs. The pieces are checked against those `distill_core` finds on the CPU, and the
+//! values against a field that never had the crumbs.
 
 use distill_core::{Aabb, Field, SdfGrid, Shape, SparseField};
 use distill_gpu::{Band, RemoveCrumbs, TrueDistances};
@@ -12,7 +12,8 @@ fn grid(resolution: u32) -> SdfGrid {
     SdfGrid::fit(&bounds, resolution, 4).unwrap()
 }
 
-/// The field `script` gives on `grid`, and that without its loose pieces, both held in `band`.
+/// The field that `script` makes on `grid`, before and after removing crumbs. Both have bricks as
+/// far out as `band`.
 fn before_and_after(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
     let script = format!(
         "import distill::sdf::{{box, sphere}};
@@ -34,9 +35,8 @@ fn shape(field: &SparseField) -> Shape {
     Field::sparse(field).shape(1).unwrap()
 }
 
-/// Checks that of the pieces `script` makes, those of under a hundredth of the largest are
-/// gone, down to the last voxel, and the others are as they were; and gives how many there
-/// were and are.
+/// Checks that exactly the pieces of less than a hundredth of the largest are removed, and that the
+/// others do not change. Returns how many pieces there were before and after.
 fn check(grid: &SdfGrid, script: &str) -> (usize, usize) {
     let [before, after] = before_and_after(grid, script, Band::SURFACE);
     let (was, is) = (shape(&before).pieces, shape(&after).pieces);
@@ -47,7 +47,7 @@ fn check(grid: &SdfGrid, script: &str) -> (usize, usize) {
         .copied()
         .collect();
     assert_eq!(is, kept);
-    // Those too small to be told of as pieces included.
+    // `shape` leaves out the very smallest pieces, so count the voxels too.
     let inside = |field: &SparseField| {
         let field = Field::sparse(field);
         voxels(grid).filter(|v| field.at(*v) < 0.0).count() as f32
@@ -68,12 +68,11 @@ fn only_pieces_far_smaller_than_the_largest_are_loose() {
          let speck = sphere(p + vec3<f32>(0.8, 0.0, 0.8), 0.02);
          let smaller = sphere(p - vec3<f32>(0.75, -0.75, 0.0), 0.2);
          return min(min(sphere(p, 0.6), smaller), min(small, speck));";
-    // A small ball holds 0.0024 of what the largest does, and the smaller one 0.037.
+    // The small ball has 0.0024 of the largest one's volume, and the smaller one 0.037.
     assert_eq!(check(&grid(128), balls), (4, 2));
 }
 
-/// A thin coil of 40 turns is one piece however far it runs, and what is by it and in the
-/// middle of it is told apart from it.
+/// A thin coil of 40 turns is one piece, however long it is. The crumb inside it is another.
 #[test]
 fn a_long_strand_is_one_piece() {
     let coil = "let turn = 6.2831853;
@@ -86,7 +85,7 @@ fn a_long_strand_is_one_piece() {
     assert_eq!(check(&grid(300), coil), (2, 1));
 }
 
-/// Several parts of one piece in a brick, and pieces of many bricks and of none.
+/// A plate that spans many bricks, among hundreds of crumbs.
 #[test]
 fn pieces_are_told_apart_across_bricks() {
     let field = "let q = p - round(p / 0.25) * 0.25;
@@ -97,8 +96,8 @@ fn pieces_are_told_apart_across_bricks() {
     assert!(was > 200 && is == 1, "{was} to {is}");
 }
 
-/// Nothing tells of the crumb that was there: the field is that of the ball alone, as far as
-/// it holds values, and exactly as it was where the crumb was not near.
+/// Once the crumb is gone, the field is the distance to the ball alone. Away from the crumb it is
+/// exactly what it was.
 #[test]
 fn the_field_is_as_if_the_piece_was_never_there() {
     let grid = grid(128);
@@ -131,7 +130,7 @@ fn the_field_is_as_if_the_piece_was_never_there() {
     assert!(mended > 1000, "{mended}");
 }
 
-/// With nothing loose, nothing changes.
+/// If there are no crumbs, nothing changes.
 #[test]
 fn one_piece_stays_as_it_is() {
     let grid = grid(96);
@@ -144,8 +143,8 @@ fn one_piece_stays_as_it_is() {
     assert!(voxels(&grid).all(|v| before.at(v) == after.at(v)));
 }
 
-/// Dust of a voxel each, dozens of specks in each brick, with a wall of what is kept passing
-/// through every one of those bricks and touching none of it.
+/// Dozens of specks of one voxel in each brick are all removed. A wall that stays passes through the
+/// same bricks without touching them.
 #[test]
 fn any_amount_of_dust_in_a_brick_goes() {
     let grid = grid(128);
@@ -174,8 +173,8 @@ fn any_amount_of_dust_in_a_brick_goes() {
     assert_eq!(after_counts, (0, kept));
 }
 
-/// Crumbs a voxel or two off a thin strand and off a box's edge leave nothing of themselves:
-/// the field is that of what is kept, and no nearer to a surface than that.
+/// Crumbs one to three voxels from a thin strand and from the edge of a box leave no trace in the
+/// field.
 #[test]
 fn a_crumb_right_by_an_edge_leaves_no_trace() {
     let grid = grid(128);
@@ -197,7 +196,7 @@ fn a_crumb_right_by_an_edge_leaves_no_trace() {
         let [_, after] = before_and_after(&grid, &format!("return min({kept}, {crumbs});"), band);
         let [alone, _] = before_and_after(&grid, &format!("return {kept};"), band);
         let (after, alone) = (Field::sparse(&after), Field::sparse(&alone));
-        // Voxels round the box's edge off by most of one, so it is found further away.
+        // The grid rounds the box's edge off slightly, so it is found up to a voxel too far away.
         let (mut low, mut high) = (0.0_f32, 0.0_f32);
         for v in voxels(&grid) {
             let p = grid.voxel_center(v);
@@ -219,7 +218,7 @@ fn a_crumb_right_by_an_edge_leaves_no_trace() {
     }
 }
 
-/// A box or a ball, at a place, `size` from its middle to its sides.
+/// A box or a ball around `at`. `size` is half a box's size, or a ball's radius.
 #[derive(Clone, Copy)]
 struct Part {
     is_box: bool,
@@ -248,8 +247,8 @@ impl Part {
     }
 }
 
-/// Crumbs strewn close about boxes and balls run together at random leave the distance to those
-/// alone, as worked out from the shapes themselves.
+/// Crumbs near random shapes leave no trace either. Each shape is made of overlapping boxes and
+/// balls, so the right distance can be worked out exactly.
 #[test]
 fn crumbs_about_any_shape_leave_no_trace() {
     let grid = grid(128);
@@ -272,7 +271,7 @@ fn crumbs_about_any_shape_leave_no_trace() {
             at: Vec3::ZERO,
             size: Vec3::splat(0.3),
         };
-        // Each reaches into the middle ball, so all are one piece.
+        // Each overlaps the ball in the middle, so together they are one piece.
         let mut kept = vec![middle];
         for part in 0..5 {
             let at = place(0.29) + place(0.29);
@@ -324,8 +323,9 @@ fn crumbs_about_any_shape_leave_no_trace() {
         }
         offs.sort_by(f32::total_cmp);
         let at = |part: f32| offs[((offs.len() - 1) as f32 * part) as usize];
-        // Never nearer, which a later offset would make a bump of. Further by most of a voxel by a
-        // sharp edge, which voxels round off, and by more only here and there.
+        // Too near would leave a bump after a later offset, so that is not allowed. Too far is less
+        // harmful. It happens at sharp edges, which the grid rounds off by almost a voxel, and is
+        // rarely more than that.
         let told = [at(0.0), at(0.5), at(0.999), at(1.0)];
         assert!(told[0] > -0.1, "shape {shape}: {told:?}");
         assert!(

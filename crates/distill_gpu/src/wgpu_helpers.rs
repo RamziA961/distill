@@ -87,7 +87,7 @@ pub(crate) fn write_pool(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A texture of words the shader reads, filled row after row.
+/// A 2D texture of `u32` that the shader reads.
 pub(crate) fn read_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
         binding,
@@ -99,7 +99,7 @@ pub(crate) fn read_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A texture of words the shader writes, filled row after row.
+/// A 2D texture of `u32` that the shader writes.
 pub(crate) fn write_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
         binding,
@@ -111,12 +111,13 @@ pub(crate) fn write_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A texture of at least `count` words, zeroed, as wide as `device` lets it be.
+/// A 2D texture with room for `count` values of `u32`, all 0. It is as wide as `device` allows, and
+/// meant to be filled row by row.
 pub(crate) fn words_texture(device: &wgpu::Device, label: &str, count: u64) -> wgpu::TextureView {
     let most = device.limits().max_texture_dimension_2d;
     let width = count.clamp(1, u64::from(most)) as u32;
     let mut usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
-    // So a browser has the GPU zero it: see `Pool::new` in `sparse.rs`.
+    // This makes browsers clear it on the GPU, which is faster. See `Pool::new` in `sparse.rs`.
     if cfg!(target_arch = "wasm32") {
         usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
     }
@@ -229,7 +230,7 @@ pub(crate) fn pipeline(
 /// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
 const MAX_WORKGROUPS: u32 = 65_535;
 
-/// `count` workgroups, along y too past the most there are along x.
+/// At least `count` workgroups, spread over x and y if there are too many for x alone.
 pub(crate) fn workgroups(count: u32) -> glam::UVec3 {
     glam::UVec3::new(count.min(MAX_WORKGROUPS), count.div_ceil(MAX_WORKGROUPS), 1)
 }

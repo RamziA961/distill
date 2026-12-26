@@ -66,7 +66,7 @@ impl StepProgram {
         match self {
             Self::Script(program) => program.pipelines.script.reads_input(),
             Self::BuiltIn(Operation::TrueDistances) => false,
-            // It passes on what it reads, but near what it takes away.
+            // It copies most of its input, so the input must hold all that the next step reads.
             Self::BuiltIn(Operation::RemoveCrumbs) => true,
         }
     }
@@ -291,7 +291,7 @@ impl GpuSteps {
                 self.true_distances
                     .corners_work(wgpu_device, &self.runner, input, output)
             }
-            // Corners do not show what touches what, so the look has room for all of it.
+            // The corners cannot show which pieces are separate, so a rough look keeps everything.
             StepProgram::BuiltIn(Operation::RemoveCrumbs) => {
                 self.runner
                     .corners_work(wgpu_device, &self.identity_look, input, output, nudge)

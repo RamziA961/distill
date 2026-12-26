@@ -56,15 +56,15 @@ open_front() {
   set_value "$1" direction_z 1
 }
 
-# Draws what is shown into file $1, seen from $2 round and $3 up or down, framed on what lies in
-# the box $4, or on all of it.
+# Draws the model into file $1, with yaw $2 and pitch $3. The camera frames box $4, or everything if
+# there is none.
 render() {
   settle
   scripts/brp distill/render "{\"path\": \"$1\", \"yaw\": $2, \"pitch\": $3,
     \"width\": 352, \"height\": 264, \"region\": ${4:-null}}" >/dev/null
 }
 
-# Makes drawing $2 picture $1.
+# Saves the drawing in file $2 as picture $1.
 keep() {
   local file=$PWD/assets/steps/$1.png
   # The same picture is never drawn quite alike twice: keep the one there is if they look it.
@@ -87,9 +87,10 @@ picture() {
   rm -r "$folder"
 }
 
-# Writes picture $1 as `picture` does, with what step $4 takes away in orange, framed on
-# the box $5. Both drawings are framed alike if what is left fills the box and reaches as far
-# as what is taken away. Needs ImageMagick.
+# Writes picture $1 as `picture` does, but shows what step $4 removes in orange. It draws the model
+# without and with the step, and colours the difference. The camera frames box $5, and must end up in
+# the same place both times. For that, what stays has to fill the box, and reach as far out as what
+# is removed. Needs ImageMagick.
 picture_of_removed() {
   local folder
   folder=$(mktemp --directory)
@@ -99,7 +100,7 @@ picture_of_removed() {
   render "$folder/after.png" "$2" "$3" "$5"
   magick "$folder/before.png" "$folder/after.png" -compose difference -composite \
     -colorspace gray -threshold 4% "$folder/removed.png"
-  # As the section shows what is outside, where it is brightest.
+  # The orange that a section shows outside the model.
   magick "$folder/before.png" -colorspace gray -level 0,68% -colorspace sRGB \
     +level-colors 'black,#d0964f' "$folder/orange.png"
   magick "$folder/after.png" "$folder/orange.png" "$folder/removed.png" \
@@ -228,9 +229,8 @@ draw() {
       scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
       ;;
     remove_crumbs)
-      # An egg with bits of a few sizes strewn about it. The two balls, out of the picture, are
-      # too large to be taken away: the camera stands clear of everything there is, and so in
-      # the same place without the bits.
+      # An egg with crumbs around it. The two balls are outside the picture and too large to be
+      # removed. They keep the camera in the same place once the crumbs are gone.
       send '{"command": "new", "size": 3.4, "discard_unsaved": true}'
       add "$(jq --null-input '{name: "egg and bits", script: "import distill::sdf::{ellipsoid, sphere};
       fn sdf(p: vec3<f32>, d: f32) -> f32 {

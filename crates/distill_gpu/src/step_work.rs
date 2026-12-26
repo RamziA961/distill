@@ -37,8 +37,8 @@ pub(crate) struct Dispatch {
 pub(crate) enum Over {
     /// This many workgroups, all at once, as so many items.
     Workgroups(UVec3, u32),
-    /// As many workgroups as the GPU has written in the buffer by then, all at once, as so
-    /// many items: those it takes if it is done at all.
+    /// The number of workgroups that the GPU has written to this buffer by then, all at once. An
+    /// earlier pass can so skip this one. The items are for when it is not skipped.
     Written(wgpu::Buffer, u32),
     /// The bricks of the latest round given, any part of them at a time.
     Bricks(Bricks),
@@ -62,14 +62,14 @@ pub(crate) struct Bricks {
 /// Where [`Bricks::arguments`] binds the part it is for.
 const PART_GROUP: u32 = 2;
 
-/// The bricks one dispatch of [`Over::batches`] goes over, and the `@workgroup_size` of a pass
-/// that has an invocation for each.
+/// How many bricks each dispatch of [`Over::batches`] goes over, and the `@workgroup_size` that its
+/// passes must have.
 const BATCH: u32 = 2048;
 const BATCH_WORKGROUP_SIZE: u32 = 64;
 
 impl Over {
-    /// `bricks`, some in each dispatch, for a pass that has an invocation for each and does
-    /// `items` items' work at it: with the first of each some.
+    /// Splits a pass over `bricks` into several dispatches, each with the first brick it is for. The
+    /// pass has one invocation a brick, which takes as long as `items` items.
     pub(crate) fn batches(bricks: u32, items: u32) -> impl Iterator<Item = (u32, Self)> {
         (0..bricks).step_by(BATCH as usize).map(move |first| {
             let some = BATCH.min(bricks - first);

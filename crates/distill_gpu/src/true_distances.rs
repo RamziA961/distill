@@ -24,10 +24,10 @@ const WORKGROUP_SIZE: u32 = 4;
 /// and a small GPU: 8 and 15.
 const BRICK_ITEMS: u32 = 16;
 
-/// How many times a light script's work at a brick finding the points of the surface in it is.
+/// The work of finding a brick's points of the surface, as a multiple of a light script's.
 const FIND_ITEMS: u32 = 2;
 
-/// What the buffers and groups of points are named.
+/// The label of the buffers and bind groups that hold points.
 const POINTS: &str = "distill surface points";
 
 /// Makes a field a true distance to its own surface, as a step: the surface stays where it
@@ -180,8 +180,8 @@ impl TrueDistances {
         (dispatches, known)
     }
 
-    /// The passes giving each corner the nearest of the points found in the bricks of `field`
-    /// about it, then spreading them from corner to corner, each going over `over`.
+    /// Plans the passes that give each corner a nearby point of the surface, from those already
+    /// found in the bricks. `over` says what each pass goes over.
     pub(crate) fn spread_found(
         &self,
         device: &wgpu::Device,
@@ -193,8 +193,8 @@ impl TrueDistances {
         self.spread(device, field, first, points, over)
     }
 
-    /// The passes of `first`, each going over so much, which give corners their first points,
-    /// then those spreading them from corner to corner, each going over `over`.
+    /// Plans the passes of `first`, which give corners their first points, and then the rounds that
+    /// pass points on from corner to corner. `over` says what each round goes over.
     fn spread(
         &self,
         device: &wgpu::Device,
@@ -237,22 +237,22 @@ impl TrueDistances {
     }
 }
 
-/// Every corner of `grid`'s cells, for a pass finding or spreading points.
+/// All the corners of `grid`'s cells, as what a pass goes over.
 pub(crate) fn over_corners(grid: &SdfGrid) -> Over {
     Over::grid(WORKGROUP_SIZE, sparse::cells(grid) + 1)
 }
 
-/// Where points of a surface are held as they are found and spread.
+/// The buffers that points of the surface are found and spread in.
 pub(crate) struct Points<'a> {
-    /// The nearest of each brick to its cell's corners.
+    /// For each brick, the points nearest the corners of its cell.
     pub(crate) found: &'a wgpu::Buffer,
-    /// What each corner knows of: a round reads what the one before wrote, and writes the
-    /// other. The first are written to the first.
+    /// The point each corner knows. The first points go into the first buffer. Each round of
+    /// spreading then reads one buffer and writes the other.
     pub(crate) each: [&'a wgpu::Buffer; 2],
 }
 
 impl<'a> Points<'a> {
-    /// The one of [`Self::each`] holding what the corners of `field`'s cells know of in the end.
+    /// The buffer of [`Self::each`] that the last round writes.
     pub(crate) fn last(&self, field: &SparseSdf) -> &'a wgpu::Buffer {
         self.each[reaches(field.grid()).count() % 2]
     }

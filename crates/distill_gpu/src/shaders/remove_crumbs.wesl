@@ -1,19 +1,21 @@
-// Takes away the loose pieces of a field's solid: those far smaller than its largest, a piece
-// being voxels inside that touch by their faces. See distill_gpu's `RemoveCrumbs`.
+// Removes the small separate pieces of a solid. See distill_gpu's `RemoveCrumbs`, and
+// docs/architecture/BUILT_IN_STEPS.md for how it works as a whole.
 //
-// `label` finds the parts of the solid within each brick, each alone, and `cells` takes each
-// cell with no brick that is inside as one part. `link` and `link_cells` join the parts that
-// touch across cells, and `gather` adds up what each piece holds. Joining follows no strand
-// from end to end: each part points at an earlier one it touches, by way of others, down to
-// the piece's first, so however long a strand is it takes one round. `largest` and `judge`
-// then tell which pieces are loose.
+// Words used here:
+// - Part: voxels inside the solid that are connected within one brick. A cell with no brick
+//   that is entirely inside is also one part. Voxels are connected if they share a face.
+// - Piece: all the parts that are connected across bricks and cells.
+// - Loose: in a piece that is small enough to remove. Everything else is kept.
 //
-// The field about a loose piece tells how far that is, so it is not enough to turn the
-// piece's inside out: a later offset would bring it back. `find_apart` finds the points of the
-// surface nearest each cell's corners, of what is kept and of what is loose apart, which are
-// spread as `true_distances.wesl` does. `tell_corners` hands the passes writing the output what
-// is loose. Where a loose piece is about as near as one that is kept, `corners` and
-// `write_bricks` write how far the kept surface is. Elsewhere the field stays exactly as it was.
+// The passes, in order:
+// 1. `label` and `cells` find the parts.
+// 2. `link` and `link_cells` join parts that touch, which makes the pieces.
+// 3. `gather`, `largest` and `judge` add up each piece's voxels and decide which are loose.
+// 4. `find_apart` finds points on the surfaces of the loose and of the kept pieces. The passes
+//    of `true_distances.wesl` spread them, so that each corner knows a nearby point of both.
+// 5. `tell_corners` copies what is known about the loose pieces into a texture.
+// 6. `corners` and `write_bricks` write the output: the input's value, or near a loose piece
+//    the distance to the kept surface.
 
 import package::script::{
     brick_slot, brick_voxel, corner_voxel, is_brick, is_corner, write_brick, write_corner,
@@ -28,32 +30,36 @@ import package::true_distances::{
     place, slide_on, starts_about,
 };
 
-// A piece is loose if it holds less than this part of what the largest does.
+// A piece is loose if its volume is less than this share of the largest piece's.
 const LEAST: f32 = 0.01;
 
-// Rows of voxels along x in a brick, and the most runs of voxels inside there can be in one.
+// A brick has 64 rows of 8 voxels along x. A run is a stretch of neighbouring voxels in a row
+// that are inside the solid. A row has at most 4, as there is a gap between two.
 const ROWS: u32 = 64u;
 const RUNS: u32 = 4u;
 
-// Words of `labels` a brick has: for each row the part of each of its runs, eight bits each,
-// counted from the brick's first; then which voxels are inside, a bit each; then where the
-// brick's parts past its first are among those of all bricks.
+// What `labels` holds for each brick, in words:
+// - 64 words, one for each row: the number of the part each run is in, 8 bits a run. A brick's
+//   parts are numbered from 0.
+// - 16 words: whether each voxel is inside, 1 bit a voxel.
+// - 1 word: the index in `parents` of the brick's part number 1. See `part_of`.
 const LABEL_WORDS: u32 = 81u;
 const INSIDE_WORDS: u32 = 64u;
 const PARTS_FROM: u32 = 80u;
 
-// Parts there is room for, for each brick there is: each has one, and shares the others.
+// How many parts there is room for, on average, in each brick. Every brick has one of its own.
+// The rest are shared, so a brick can have many more if others have few.
 const PARTS: u32 = 16u;
 
-// Texels telling which voxels of a brick are loose, a bit each.
+// Texels that say which voxels of a brick are loose, 1 bit a voxel.
 const LOOSE_WORDS: u32 = 16u;
 
-// Voxels by which a loose piece may be further than what is kept where the field is measured
-// again: how far off the nearest points a cell's corners know of can be from a voxel's.
+// The output is measured again wherever a loose piece is closer than the kept surface, or up to
+// this many voxels further away. The margin is needed because both distances are estimates, from
+// points that the cell's corners know.
 const DOUBT: f32 = 8.0;
 
-// The most moves along the kept surface near a loose piece, and the least worth making, in
-// voxels.
+// `slide_on_kept` stops after this many moves, or after a move shorter than this many voxels.
 const KEPT_MOVES: u32 = 8u;
 const LEAST_MOVE: f32 = 0.05;
 
@@ -63,123 +69,136 @@ var<storage, read> brick_cells: array<u32>;
 @group(1) @binding(1)
 var<storage, read> counter: Counted;
 
-// The parts of each brick: see `LABEL_WORDS`.
+// The parts in each brick. See `LABEL_WORDS`.
 @group(1) @binding(2)
 var<storage, read_write> labels: array<u32>;
 
-// The part each part points at: the first of each brick, then the others of all of them, then
-// one for each cell. Once judged, 1 if it is loose and 0 if it is kept. The very first is no
-// part: it counts the others given out, then ends up as whether any piece is loose.
+// For each part, another part of the same piece with a lower index, or itself if it has the
+// lowest. Following these leads to the piece's first part. `judge` then replaces each with 1 if
+// the part is loose, or 0 if it is kept.
+//
+// Index 0 is not a part. It counts the shared parts taken so far, and after `judge` it is 1 if
+// any piece is loose. After it come one part for each brick, then the shared parts, then one
+// part for each cell.
 @group(1) @binding(3)
 var<storage, read_write> parents: array<atomic<u32>>;
 
-// The voxels each part holds, then each piece's at its first part. The very first ends up
-// holding the largest piece's.
+// How many voxels each part has. `gather` moves these to the first part of each piece, which then
+// has the size of the piece. Index 0 ends up with the size of the largest.
 @group(1) @binding(4)
 var<storage, read_write> sizes: array<atomic<u32>>;
 
-// The point nearest each corner of each brick's cell, as `true_distances.wesl` has it: of what
-// is kept, and of what is loose.
+// For each brick, the point of the kept surface nearest each of the 8 corners of its cell, packed
+// as in `true_distances.wesl`. `loose_found` is the same for the loose pieces.
 @group(1) @binding(5)
 var<storage, read_write> kept_found: array<u32>;
 
 @group(1) @binding(11)
 var<storage, read_write> loose_found: array<u32>;
 
-// Which voxels of each brick are loose, `LOOSE_WORDS` texels a brick, row after row. This and
-// `loose_corners` are textures as the passes writing the output bind few buffers more.
+// Which voxels of each brick are loose: `LOOSE_WORDS` texels a brick, filling the texture row by
+// row. This and `loose_corners` are textures and not buffers because the passes that write the
+// output are already close to the limit of 8 storage buffers.
 @group(1) @binding(6)
 var loose_voxels: texture_storage_2d<r32uint, write>;
 
-// The first brick a pass over some of them goes over.
+// Passes over bricks are split into several dispatches. This is the first brick of this one.
 @group(1) @binding(7)
 var<uniform> first_brick: u32;
 
-// The workgroups of a round of spreading points: none unless a piece is loose.
+// The workgroups of each pass over the corners, for an indirect dispatch. It stays 0 if no piece
+// is loose, so those passes are skipped.
 @group(1) @binding(8)
 var<storage, read_write> rounds: array<atomic<u32>, 3>;
 
-// The point each corner knows of, of what is loose.
+// The point of a loose piece that each corner knows.
 @group(1) @binding(9)
 var<storage, read> loose_points: array<SurfacePoint>;
 
-// The same, as two texels a corner, row after row: its cell and one, so 0 is none, and where in the
-// cell, with `CELL_IS_LOOSE` if the cell the corner is the first of is loose, with no brick.
+// `loose_points` as a texture, with two texels a corner:
+// - The point's cell plus 1, so that 0 means the corner knows no point.
+// - The point's place in the cell. The top bit is free there, and is used for something else: it
+//   is `CELL_IS_LOOSE` if the cell that starts at this corner has no brick and is loose.
 @group(1) @binding(10)
 var loose_corners: texture_storage_2d<r32uint, write>;
 
 const CELL_IS_LOOSE: u32 = 1u << 31u;
 
-// What `loose_corners` and `loose_voxels` hold, for the passes writing the output. The points of
-// what is kept are `known` to them.
+// `loose_corners` and `loose_voxels`, as the passes that write the output read them. The points of
+// the kept surface are in `known`, from `true_distances.wesl`.
 @group(2) @binding(1)
 var known_corners: texture_2d<u32>;
 
 @group(2) @binding(2)
 var known_voxels: texture_2d<u32>;
 
-// Where texel `index` of a texture `width` across is.
+// Where texel `index` is in a texture that is filled row by row.
 fn texel_of(index: u32, width: u32) -> vec2<u32> {
     return vec2<u32>(index % width, index / width);
 }
 
-// The bricks there is room for.
+// How many bricks there is room for.
 fn brick_room() -> u32 {
     return arrayLength(&labels) / LABEL_WORDS;
 }
 
+// How many bricks the input has.
 fn bricks() -> u32 {
     return min(counter.count, brick_room());
 }
 
+// The index of the part that is all of `cell`.
 fn cell_part(cell: vec3<u32>) -> u32 {
     return 1u + brick_room() * PARTS + cell_index_of(cell, cells_of(grid.resolution));
 }
 
-// Whether `cell`, which has no brick, is inside: all of it is on one side.
+// Whether `cell` is inside the solid, for a cell with no brick. The surface does not pass through
+// such a cell, so one corner is enough to tell.
 fn is_inside(cell: vec3<u32>) -> bool {
     return field_coarse[corner_index_of(cell, cells_of(grid.resolution))] < 0.0;
 }
 
-// Whether `cell` has no brick and is inside.
+// Whether `cell` has no brick and is inside the solid, which makes it one part.
 fn is_whole(cell: vec3<u32>) -> bool {
     return field_table[cell_index_of(cell, cells_of(grid.resolution))] == EMPTY && is_inside(cell);
 }
 
-// Which voxels of row `row` of a brick are inside, a bit each.
+// Which voxels of a brick's row are inside, 1 bit a voxel.
 fn inside_row(slot: u32, row: u32) -> u32 {
     let word = labels[slot * LABEL_WORDS + INSIDE_WORDS + row / 4u];
     return (word >> (8u * (row % 4u))) & 0xffu;
 }
 
-// The first run of voxels in `row`, which has one.
+// The first run of set bits in `row`, which must have one.
 fn first_run(row: u32) -> u32 {
     return row & ~(row + (row & (~row + 1u)));
 }
 
-// The part that is number `name` of brick `slot`.
+// The index in `parents` of part number `name` of a brick. Number 0 is the brick's own part, and
+// the others are next to each other among the shared parts.
 fn part_of(slot: u32, name: u32) -> u32 {
     let others = labels[slot * LABEL_WORDS + PARTS_FROM];
     return select(others + name - 1u, 1u + slot, name == 0u);
 }
 
-// The part of run `run` of row `row` of a brick.
+// The index of the part that a run is in.
 fn run_part(slot: u32, row: u32, run: u32) -> u32 {
     return part_of(slot, (labels[slot * LABEL_WORDS + row] >> (8u * run)) & 0xffu);
 }
 
-// The part of voxel `x` of row `row` of a brick, which is inside.
+// The index of the part that voxel `x` of a row is in. The voxel must be inside.
 fn part_at(slot: u32, row: u32, x: u32) -> u32 {
     let inside = inside_row(slot, row);
     let starts = inside & ~(inside << 1u);
     return run_part(slot, row, countOneBits(starts & ((2u << x) - 1u)) - 1u);
 }
 
-// A brick's runs of voxels, `RUNS` a row: the voxels of each, a bit each, and the run each
-// points at, itself or an earlier one it touches, by way of others.
+// The runs of the brick that `label` is at, `RUNS` for each row. `runs` has the voxels of each as
+// bits. `run_parents` links runs of the same part, in the way that `parents` links parts.
 var<private> runs: array<u32, 256>;
 var<private> run_parents: array<u32, 256>;
 
+// The first run of the part that `run` is in.
 fn first_run_of(run: u32) -> u32 {
     var at = run;
     while (run_parents[at] != at) {
@@ -189,7 +208,7 @@ fn first_run_of(run: u32) -> u32 {
     return at;
 }
 
-// Joins `run` to those of `row` it touches.
+// Links `run` with the runs of `row` that it touches.
 fn join_runs(run: u32, row: u32) {
     for (var other = row * RUNS; other < (row + 1u) * RUNS; other++) {
         if ((runs[run] & runs[other]) != 0u) {
@@ -200,7 +219,7 @@ fn join_runs(run: u32, row: u32) {
     }
 }
 
-// Finds the parts of each brick: runs of voxels that touch, by way of others.
+// Finds the parts of each brick, by linking runs that touch in neighbouring rows.
 @compute @workgroup_size(64)
 fn label(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = first_brick + id.x;
@@ -238,7 +257,8 @@ fn label(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var word = 0u; word < 16u; word++) {
         labels[start + INSIDE_WORDS + word] = inside[word];
     }
-    // Numbers the parts by their first runs, which come before their others.
+    // Number the parts. A part's first run comes before its others, so its number is known by the
+    // time they need it.
     var names: array<u32, 256>;
     var held: array<u32, 256>;
     var count = 0u;
@@ -266,8 +286,8 @@ fn label(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     labels[start + PARTS_FROM] = 1u + brick_room() + given;
     if (given + others > room) {
-        // So much dust that all bricks' parts are too many: this one's are taken as one, so
-        // nothing larger that passes through it is cut.
+        // The shared parts have run out, which takes a model that is mostly dust. Treat all of
+        // this brick as one part: some dust may stay, but nothing large is cut apart.
         for (var row = 0u; row < ROWS; row++) {
             labels[start + row] = 0u;
         }
@@ -283,6 +303,7 @@ fn label(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// Makes a part of each cell that is entirely inside the solid.
 @compute @workgroup_size(4, 4, 4)
 fn cells(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -295,12 +316,13 @@ fn cells(@builtin(global_invocation_id) cell: vec3<u32>) {
     atomicStore(&sizes[own], select(0u, size.x * size.y * size.z, is_whole(cell)));
 }
 
-// The first part of the piece `part` is in, as far as is known.
+// The first part of the piece that `part` is in, going by the links made so far.
 fn first_of(part: u32) -> u32 {
     var at = part;
     var next = atomicLoad(&parents[at]);
     while (next != at) {
-        // Halves the way for the next to ask: only ever to an earlier part.
+        // Skip a link, so the next search from here is shorter. Links only ever change to a lower
+        // index, so this is safe while other invocations follow and change them.
         let after = atomicLoad(&parents[next]);
         atomicMin(&parents[at], after);
         at = after;
@@ -309,7 +331,7 @@ fn first_of(part: u32) -> u32 {
     return at;
 }
 
-// Joins the pieces of two parts, whatever others do to them meanwhile.
+// Joins the pieces that two parts are in. Safe to run for many parts at once.
 fn join(one: u32, other: u32) {
     var a = one;
     var b = other;
@@ -325,12 +347,13 @@ fn join(one: u32, other: u32) {
         if (was == later) {
             return;
         }
-        // Another pointed it elsewhere first: that must be joined too.
+        // Another invocation linked `later` to `was` first. Join with that piece as well.
         a = was;
         b = earlier;
     }
 }
 
+// Joins the parts of each brick to those they touch in the six cells around it.
 @compute @workgroup_size(64)
 fn link(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = first_brick + id.x;
@@ -347,12 +370,13 @@ fn link(@builtin(global_invocation_id) id: vec3<u32>) {
         let axis = index / 2u;
         let side = index % 2u;
         let beside = field_table[cell_index_of(next, n)];
-        // Two bricks are joined by the first of them.
+        // Skip a neighbour that is outside the solid. Two bricks that are neighbours need joining
+        // only once, which the first of them does.
         if (select(side == 0u, !is_inside(next), beside == EMPTY)) {
             continue;
         }
         var last = vec2<u32>(0u);
-        // The rows of the face: all of the brick's, a voxel in each, for one across x.
+        // Go over the rows that lie on this face. On a face across x, every row has one voxel.
         for (var i = 0u; i < select(8u, ROWS, axis == 0u); i++) {
             var row = i;
             var row_beside = i;
@@ -369,7 +393,8 @@ fn link(@builtin(global_invocation_id) id: vec3<u32>) {
             if (beside != EMPTY) {
                 touching &= inside_row(beside, row_beside) << select(0u, 7u, axis == 0u);
             }
-            // Those of a run here that touch a run there are of one part on each side.
+            // Neighbouring voxels that are inside on both sides are in one part on each side, so
+            // it is enough to join them once.
             while (touching != 0u) {
                 let run = first_run(touching);
                 touching &= ~run;
@@ -389,6 +414,7 @@ fn link(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// Joins cells that are each one part to their neighbours that are too.
 @compute @workgroup_size(4, 4, 4)
 fn link_cells(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -404,11 +430,12 @@ fn link_cells(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// The part an invocation of a pass over all of them is for.
+// The part that an invocation is for, in a pass over all the parts.
 fn part_index(id: vec3<u32>, groups: vec3<u32>) -> u32 {
     return id.x + id.y * groups.x * 64u;
 }
 
+// Adds the voxels of each part to its piece's first part.
 @compute @workgroup_size(64)
 fn gather(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let own = part_index(id, groups);
@@ -423,18 +450,19 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups)
     if (first != own) {
         atomicAdd(&sizes[first], held);
         atomicStore(&sizes[own], 0u);
-        // For `judge`: what others do meanwhile leaves it, as nothing is earlier.
+        // Link straight to the first part, as `judge` follows only one link.
         atomicStore(&parents[own], first);
     }
 }
 
+// Finds the size of the largest piece.
 @compute @workgroup_size(64)
 fn largest(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let own = part_index(id, groups);
     if (own == 0u) {
         atomicStore(&parents[0], 0u);
     } else if (own < arrayLength(&sizes)) {
-        // Few hold more than the most so far, and all would wait for each other to say so.
+        // Check before writing: invocations have to take turns to write, and most need not.
         let held = atomicLoad(&sizes[own]);
         if (held > atomicLoad(&sizes[0])) {
             atomicMax(&sizes[0], held);
@@ -442,19 +470,20 @@ fn largest(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups
     }
 }
 
+// Decides which parts are loose, by the size of their piece.
 @compute @workgroup_size(64)
 fn judge(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let own = part_index(id, groups);
     if (own == 0u || own >= arrayLength(&parents)) {
         return;
     }
-    // A part of nothing is never asked about.
+    // Unused parts come out as loose or kept too, but nothing refers to them.
     let held = atomicLoad(&sizes[atomicLoad(&parents[own])]);
     let is_loose = f32(held) < LEAST * f32(atomicLoad(&sizes[0]));
     atomicStore(&parents[own], u32(is_loose));
     if (is_loose && held > 0u) {
         atomicStore(&parents[0], 1u);
-        // As many as cover the corners.
+        // Enough workgroups to cover every corner, now that the passes over them are needed.
         let each = cells_of(grid.resolution) / CORNERS_SIZE + 1u;
         for (var axis = 0u; axis < 3u; axis++) {
             atomicStore(&rounds[axis], each[axis]);
@@ -462,7 +491,7 @@ fn judge(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
 }
 
-// Whether voxel `id`, inside the solid, is in a loose piece.
+// Whether voxel `id` is loose, before `find_apart` has written it down. The voxel must be inside.
 fn is_loose_part(id: vec3<u32>) -> bool {
     let cell = id / BRICK;
     let slot = field_table[cell_index_of(cell, cells_of(grid.resolution))];
@@ -473,14 +502,15 @@ fn is_loose_part(id: vec3<u32>) -> bool {
     return atomicLoad(&parents[part_at(slot, local.y + local.z * 8u, local.x)]) != 0u;
 }
 
-// Which voxels of a brick and of the next cells' first layers are inside, a row along x in each,
-// and which of the brick's own are loose, four rows in each.
+// For the brick that `find_apart` is at. `inside_rows` says which voxels are inside: 9 by 9
+// rows of 9 voxels, as it includes the first voxels of the next cells. `loose_rows` says which of
+// the brick's own voxels are loose, with four rows in each word.
 var<private> inside_rows: array<u32, 81>;
 var<private> loose_rows: array<u32, 16>;
 
-// Marks the loose voxels of each brick, and finds the points of the surface nearest each
-// corner of its cell, of what is kept and of what is loose apart: see `find` in
-// `true_distances.wesl`.
+// Writes down which voxels of each brick are loose. Then finds the points of the surface nearest
+// each corner of its cell, as `find` does in `true_distances.wesl`, but separately for the kept
+// and the loose pieces. It compares whole rows of voxels at a time, which is much faster.
 @compute @workgroup_size(64)
 fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = first_brick + id.x;
@@ -510,7 +540,8 @@ fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
     let cell = cell_at(brick_cells[slot], cells_of(grid.resolution));
     let origin = atlas_origin(slot, textureDimensions(field_pool).xy / SIDE);
     let last = min(vec3<u32>(BRICK), grid.resolution - 1u - cell * BRICK);
-    // The next cells' first layers, as the field tells: the brick's own rows are known.
+    // Add the first voxels of the next cells, which the brick stores too. The brick's own are
+    // already there.
     for (var z = 0u; z <= last.z; z++) {
         for (var y = 0u; y <= last.y; y++) {
             let is_own = y < BRICK && z < BRICK;
@@ -522,7 +553,7 @@ fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
             inside_rows[y + z * SIDE] = row;
         }
     }
-    // Of what is kept, then of what is loose.
+    // The first 8 are for the kept surface, one for each corner, and the last 8 for the loose.
     var nearest: array<f32, 16>;
     var points: array<u32, 16>;
     for (var i = 0u; i < 16u; i++) {
@@ -533,7 +564,7 @@ fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var y = 0u; y <= last.y; y++) {
             let row = inside_rows[y + z * SIDE];
             for (var axis = 0u; axis < 3u; axis++) {
-                // The voxels the next along `axis` is on the other side from.
+                // The voxels where the surface passes between them and the next one along `axis`.
                 var changes = 0u;
                 if (axis == 0u) {
                     changes = (row ^ (row >> 1u)) & ((1u << last.x) - 1u);
@@ -578,8 +609,7 @@ fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// Tells the passes writing the output what each corner knows of what is loose, and whether the
-// cell it is the first of is.
+// Fills `loose_corners` for the passes that write the output.
 @compute @workgroup_size(4, 4, 4)
 fn tell_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     if (!is_corner(corner)) {
@@ -604,7 +634,7 @@ fn corner_texel(index: u32) -> u32 {
     return textureLoad(known_corners, texel_of(index, textureDimensions(known_corners).x), 0).x;
 }
 
-// Which voxels are in a loose piece of the row along x that `id` is in, in its cell: a bit each.
+// Which voxels are loose in the row of 8 that voxel `id` is in, 1 bit a voxel.
 fn loose_row(id: vec3<u32>) -> u32 {
     let cell = id / BRICK;
     let n = cells_of(grid.resolution);
@@ -618,12 +648,12 @@ fn loose_row(id: vec3<u32>) -> u32 {
     return (textureLoad(known_voxels, texel, 0).x >> (8u * (row % 4u))) & 0xffu;
 }
 
-// Whether voxel `id` is in a loose piece.
+// Whether voxel `id` is loose.
 fn is_loose(id: vec3<u32>) -> bool {
     return ((loose_row(id) >> (id.x % 8u)) & 1u) != 0u;
 }
 
-// Whether any voxel the field is told from within half a voxel of `at` is in a loose piece.
+// Whether any of the voxels that `passes_kept` would read around `at` is loose.
 fn is_loose_about(at: vec3<f32>) -> bool {
     let last = grid.resolution - 1u;
     let low = vec3<u32>(clamp(at - 0.5, vec3<f32>(0.0), vec3<f32>(last)));
@@ -642,7 +672,7 @@ fn is_loose_about(at: vec3<f32>) -> bool {
     return false;
 }
 
-// The point `corner` of `cell` knows of, of what is loose or of what is kept.
+// The point that a corner of `cell` knows, of a loose piece or of the kept surface.
 fn known_at(of_loose: bool, cell: vec3<u32>, corner: u32) -> SurfacePoint {
     let index = corner_index_of(cell + corner_step(corner), cells_of(grid.resolution));
     if (of_loose) {
@@ -651,7 +681,8 @@ fn known_at(of_loose: bool, cell: vec3<u32>, corner: u32) -> SurfacePoint {
     return known[index];
 }
 
-// How far the nearest of the points `cell`'s corners know of is from `voxel`, or NOWHERE.
+// The distance from `voxel` to the nearest point that the corners of `cell` know, or NOWHERE if
+// they know none.
 fn nearest_known(of_loose: bool, cell: vec3<u32>, voxel: vec3<f32>) -> f32 {
     var nearest = NOWHERE;
     for (var corner = 0u; corner < 8u; corner++) {
@@ -663,17 +694,18 @@ fn nearest_known(of_loose: bool, cell: vec3<u32>, voxel: vec3<f32>) -> f32 {
     return nearest;
 }
 
-// Whether a loose piece may be about as near as what is kept is, anywhere in the brick of
-// `cell`: judged from its middle, which none of its voxels is 8 voxels from.
+// Whether any voxel in the brick of `cell` may need measuring again. This tests the middle of the
+// brick, and every voxel is within 8 voxels of that. The two distances can therefore differ by up
+// to 16 more than they do there.
 fn may_be_near_loose(cell: vec3<u32>) -> bool {
     let middle = vec3<f32>(cell * BRICK) + 0.5 * f32(BRICK);
     let loose = nearest_known(true, cell, middle);
     return loose < NOWHERE && loose <= nearest_known(false, cell, middle) + DOUBT + 16.0;
 }
 
-// Whether what is kept is on one side of its surface at one of the four samples about `at` that
-// a slide goes by, and on the other at another: the field with the loose voxels turned outside.
-// Asked only where the field itself passes there.
+// Whether the kept surface passes close to `at`. `slide_on` tells whether any surface does, from
+// the signs of four samples. This takes the same samples as if the loose voxels were outside the
+// solid. Call it only where `slide_on` found a surface.
 fn passes_kept(at: vec3<f32>) -> bool {
     if (!is_loose_about(at)) {
         return true;
@@ -705,9 +737,10 @@ fn passes_kept(at: vec3<f32>) -> bool {
     return false;
 }
 
-// As `slide` does in `true_distances.wesl`, from `start` on the kept surface, but a place where
-// a loose piece's surface is all there is to pass does not count. A move ending off the kept
-// surface may have been drawn to one, so it goes half as far instead.
+// The distance from `voxel` to the kept surface, or `least` if that is less. It slides along the
+// surface from `start` as `slide` does in `true_distances.wesl`. The input still contains the loose
+// pieces, so a move can end up on one of those. Such a place does not count, and the next move
+// starts halfway back to the last place on the kept surface.
 fn slide_on_kept(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
     var best = least;
     var at = start;
@@ -729,7 +762,8 @@ fn slide_on_kept(voxel: vec3<f32>, start: vec3<f32>, least: f32) -> f32 {
     return best;
 }
 
-// The field at voxel `id`, in `cell`, without the loose pieces, where it is `d` with them.
+// The value to write for voxel `id`, in `cell`. `d` is the input's value there. The result is the
+// distance to the kept surface near a loose piece, and `d` everywhere else.
 fn without_loose(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
     let taken = d < 0.0 && is_loose(id);
     if (d < 0.0 && !taken) {
@@ -747,7 +781,7 @@ fn without_loose(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
             least = slide_on_kept(voxel, starts.at[i], least);
         }
     }
-    // Never nearer than the field had it: that was to the nearest of all the pieces.
+    // `d` is the distance to the nearest piece of any kind, so the kept surface cannot be nearer.
     return max(d, least * grid.voxel_size);
 }
 

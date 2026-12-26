@@ -465,7 +465,8 @@ fn a_tapered_pattern_runs_out_at_the_tips() {
     }
 }
 
-/// Runs `commands` in turn, each once it is no longer refused, as until the model is measured.
+/// Runs `commands` in order. Each is tried until it is accepted, as some are refused until the model
+/// has been measured.
 fn run_all(app: &mut TestApp, commands: &[&str]) {
     for asked in commands {
         let asked: Command = serde_json::from_str(asked).unwrap();
@@ -474,7 +475,7 @@ fn run_all(app: &mut TestApp, commands: &[&str]) {
     }
 }
 
-/// Crumbs go, and an offset after does not bring them back.
+/// Crumbs are removed, and a later offset does not bring them back.
 #[test]
 fn crumbs_are_removed_for_good() {
     let crumbs = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.6, 0.0, 0.0)) - 0.05)";

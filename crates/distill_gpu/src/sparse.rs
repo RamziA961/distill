@@ -380,10 +380,10 @@ fn atlas(capacity: u32, most: u32) -> (u32, u32, u32) {
     (across, down, deep)
 }
 
-/// The most bricks to ask [`atlas`] for so that it holds no more than `capacity`, itself at
-/// most `most` along any axis.
+/// The most bricks that can be asked of [`atlas`] without getting more than `capacity`, as it rounds
+/// up. `most` is how many bricks fit along an axis.
 fn most_asked(capacity: u32, most: u32) -> u32 {
-    // It has less than one more in each row than it needs.
+    // Rounding up adds less than one brick to each row.
     let rows = capacity.div_ceil(most) + capacity.div_ceil(most.saturating_mul(most));
     let all = most.saturating_mul(most).saturating_mul(most);
     all.min(capacity.saturating_sub(rows)).max(1)
@@ -441,7 +441,7 @@ mod tests {
     use super::*;
     use crate::shaders::{self, tests::binding_size};
 
-    /// However much is asked for, up to the most, the atlas holds no more than there may be.
+    /// Asking for up to the most that may be asked never gives an atlas larger than the limit.
     #[test]
     fn an_atlas_rounds_up_to_no_more_than_the_steps_take() {
         for most in [28, 227, 1820] {
