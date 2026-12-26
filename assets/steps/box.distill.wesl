@@ -1,7 +1,7 @@
 // Adds a box to the model (union), cuts it away (subtraction), or keeps only what is
 // inside it (intersection).
 //
-// Use it for a plinth, a slot or a window.
+// Use it for a block, a slot or a window. Its edges can be rounded.
 
 import distill::sdf::{combine, round_box};
 import distill::space::upright;
@@ -31,12 +31,12 @@ override z: f32 = 0.0;
 override direction_x: f32 = 0.0;
 override direction_y: f32 = 1.0;
 override direction_z: f32 = 0.0;
-// How far it is turned about that, in degrees.
+// How far it is turned about that, in radians: 1.57 is a quarter turn.
 override turn: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     let direction = vec3<f32>(direction_x, direction_y, direction_z);
-    let q = upright(p, vec3<f32>(x, y, z), direction, radians(turn));
+    let q = upright(p, vec3<f32>(x, y, z), direction, turn);
     let half_size = 0.5 * vec3<f32>(width, height, depth);
     let most = min(half_size.x, min(half_size.y, half_size.z));
     let shape = round_box(q, half_size, clamp(rounding, 0.0, most));

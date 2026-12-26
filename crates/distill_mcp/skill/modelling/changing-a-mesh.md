@@ -18,10 +18,12 @@ bounds.
 
 ## Two ways to change it
 
-- **Add or remove shapes**: build a shape from `distill::sdf` at coordinates you measured
-  and combine it with `d` (`op_union`, `op_difference`, their smooth versions). Moving and
-  turning the shape uses `distill::space` on the point you evaluate it at:
-  `box(rotate(p - centre, axis, angle), size)`.
+- **Add or remove shapes**: add a ready-made shape and set its `operation`, position and
+  size from coordinates you measured. In a script of your own, build the shape from
+  `distill::sdf` and combine it with `d` (`op_union`, `op_difference`, their smooth
+  versions). Moving and turning the shape uses `distill::space` on the point you evaluate it
+  at: `box(rotate(p - centre, axis, angle), size)`, or `upright` to point its top in a
+  direction.
 - **Change the model itself**: read the input field at a moved point with `sample_sdf(...)`
   from `distill::script`, which mirrors, twists, bends or repeats the model rather than a
   shape. `d` is only the field at `p`; `sample_sdf` reads it anywhere.

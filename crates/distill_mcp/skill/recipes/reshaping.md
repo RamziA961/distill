@@ -13,14 +13,13 @@ into the side that is kept.
 
 ## Twisted or bent sculpture
 
-**twist** - `sample_sdf(twist(p - axis_point, rate) + axis_point)` twists about a vertical
-axis through `axis_point`, usually the middle of the bounds. Each height turns by `rate`
-times its height above `axis_point`, so the top turns `rate * height` against the bottom: a
-quarter turn over the model's height is `rate = 1.57 / height`. Parts far from the axis,
-like ears, swing a long way; render before going further. Twisting breaks true distances, so
-hollow or offset before it, or add a built-in `true_distances` step between the two; a wall
-hollowed before is twisted with the rest, so only after gives an even one. Bending is the
-same with `bend`.
+**twist** - turn each height of the model about a vertical axis, usually through its middle,
+by an angle that grows with the height. A quarter turn is 1.57 radians from bottom to top.
+Parts far from the axis, like ears, swing a long way; render before going further. Twisting
+breaks true distances, so hollow or offset before it, or add a built-in `true_distances`
+step between the two; a wall hollowed before is twisted with the rest, so only after gives
+an even one. Bending has no ready-made step: write
+`sample_sdf(bend(p - start, rate) + start)`.
 
 ## Rough or organic surface
 

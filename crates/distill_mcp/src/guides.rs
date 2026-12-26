@@ -74,7 +74,7 @@ const OTHERS: [Guide; 9] = [
     guide!(
         "recipes/containers",
         "Recipes: containers",
-        "A piggy bank, box or other closed hollow with an opening; a vase, bowl or cup.",
+        "A box or other closed hollow with an opening; a vase, bowl or cup.",
     ),
     guide!(
         "recipes/reshaping",
@@ -89,7 +89,7 @@ const OTHERS: [Guide; 9] = [
     guide!(
         "recipes/products",
         "Recipes: objects from shapes alone",
-        "A suitcase from nothing, for any product with a body and parts fixed to it.",
+        "A product made from nothing: a body, with seams, guards, handles or wheels fixed to it.",
     ),
 ];
 

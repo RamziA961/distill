@@ -129,7 +129,9 @@ existing ones are `distill export` and `distill measure`.
   contain only what every model needs. Put everything else in a separate page in
   `modelling/` or `recipes/`. The list of pages at the end of `modelling.md` is generated
   from the descriptions. Tests check that every file is served and that every `distill://`
-  link leads to one.
+  link leads to one. Guides should help with any task, so do not spell out the steps or
+  sizes that an eval asks for: the eval would then only test whether the agent can copy
+  them.
 - **Evals** are folders in `crates/distill_mcp/skill/evals/`. Each contains `prompt.md` (the
   settings, then the task), `case.yaml` and `graders/`. The `expected_outcome` in
   `case.yaml` has to match the grader. A test fails if they differ, or if `allowed_tools` is

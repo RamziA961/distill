@@ -35,18 +35,19 @@ end the pages to read when the task calls for them.
 
 1. **Orient.** Read `status`. If nothing is open, open or import a mesh, or start without
    one with `new`. Note:
-   - the model's bounds, and what units they are probably in: a bunny 0.155 tall is in
-     metres, one 155 tall in millimetres. Convert any size the user gives you. If the units
-     are not clear from the size and the object, ask rather than guess, because every
+   - the model's bounds, and what units they are probably in: a figure 0.2 tall is probably
+     in metres, one 200 tall in millimetres. Convert any size the user gives you. If the
+     units are not clear from the size and the object, ask rather than guess, because every
      distance you choose depends on it.
    - the voxel size. Anything thinner than about two voxels is lost, so check every wall,
      slot or detail you plan against it, and say so if the user wants something finer.
 2. **Plan the pipeline before writing code.** List the steps, one job each, named for the
-   job ("flat base", "hollow", "coin slot"), in the order they must run. Tell the user the
+   job ("flat base", "hollow", "drain hole"), in the order they must run. Tell the user the
    plan in a line or two when the task is more than one step.
-3. **Read the library modules you need**, then build one step at a time: `add_step`, read
-   its answer, which comes once the step has run with any compile or step error in it, and
-   fix that before going on.
+3. **Build one step at a time**, starting from a ready-made step where one is close (see
+   *Ready-made steps* below) and reading the library modules you need for the rest. Read the
+   answer to each `add_step`, which comes once the step has run and holds any compile or
+   step error, and fix that before going on.
 4. **Make the knobs parameters.** Anything the user might want to change (a thickness, a
    position, a size, a strength) is an `override` with a sensible default, and a comment
    saying what it is, in what units and where it came from
@@ -65,6 +66,25 @@ takes it back, one change at a time, the user's as well as yours, so stop at wha
 `status` names the change `undo` would take back next. Quick changes to one value or script
 count as one.
 
+## Ready-made steps
+
+distill://library/steps lists steps for common jobs: shapes to add or cut away (a ball, box,
+cylinder, cone, capsule, torus, tube, prism and wedge), cutting, twisting, hollowing, drain
+holes and flat bases. Add one with `add_step` and its name as `ready_made`, then set its
+values with `set_value`. Sizes and positions start at ones that suit the model as it is
+then, and do not follow it afterwards.
+
+- **A shape can add or cut.** Its `operation` is 0 for a union, 1 for a subtraction and 2
+  for an intersection, and `blend` rounds the seam. It starts in the middle of the model's
+  top, so set `x`, `y` and `z`, which place the shape's middle.
+- **It is an ordinary script once added**, and yours to change. When it does nearly what you
+  need, read it with `status` and `scripts: true`, edit it and send it back with
+  `set_script`: to mirror or repeat a shape, for example, or to add a parameter. Update its
+  comments and the step's name if it now does something else.
+- **Write your own whenever that suits the job better**, such as for a shape the list does
+  not have, a part that follows the model's surface, or several shapes that must move
+  together.
+
 ## Looking
 
 - **Measure what can be measured.** A number costs far less than an image and says more
@@ -82,9 +102,6 @@ count as one.
 
 ## Order and sizes
 
-- **Use a ready-made step for a common job**, such as a hollow, a drain hole, a flat base, a
-  cut or a twist: `add_step` with `ready_made`, from the list at distill://library/steps.
-  Its values start at ones that suit the model; change them with `set_value`.
 - **Shapes and cuts first, then hollowing, then distortions and surface detail.** Hollowing
   and offsets need `d` to be a true distance, which noise, twists, bends and smooth joins
   upset. Where the hollow must come after one of those, put a built-in `true_distances` step
@@ -92,6 +109,13 @@ count as one.
 - **A cut before hollowing gets a wall of its own and stays closed; a cut after it opens the
   cavity.** Decide for each cut which you want.
 - **Choose sizes from the model's bounds and voxel size**, never from habit: a 0.1 offset is
-  nothing on a 10-unit cow and swallows a 0.15-unit bunny.
+  nothing on a 10-unit cow and swallows a 0.2-unit figure.
+- **Overlap parts that should join** by at least two voxels. Parts that only just meet can
+  leave a broken line or a gap along the joint, even when they count as one piece.
+- **Give thin cuts that run at a slant a small blend**, as their sharp edges can come out
+  serrated on the grid even when the cut itself is wide enough to hold.
+- **`steepness` in an answer** is about 1 while distances are true. A higher one matters
+  when a later step hollows, offsets or follows the surface at a depth; otherwise it only
+  makes the preview slower to draw.
 - **Smooth unions and differences** take a blend width `k`; a few percent of the smaller
   part's size reads as a fillet, much more melts the parts together.

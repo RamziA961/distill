@@ -6,9 +6,9 @@
 import distill::script::sample_sdf;
 import distill::space::twist;
 
-// How far the top is turned, in degrees: counterclockwise from above, or clockwise if
-// negative.
-override turn: f32 = 90.0;
+// How far the top is turned, in radians: 1.57 is a quarter turn. Counterclockwise from
+// above, or clockwise if negative.
+override turn: f32 = 1.5708;
 // Where the twist starts on y, in model units.
 @starts_at(bottom)
 override bottom: f32 = -1.0;
@@ -23,5 +23,5 @@ override centre_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     let start = vec3<f32>(centre_x, bottom, centre_z);
-    return sample_sdf(twist(p - start, radians(turn) / height) + start);
+    return sample_sdf(twist(p - start, turn / height) + start);
 }
