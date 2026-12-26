@@ -68,6 +68,7 @@ pub(crate) const BLANK: ShaderFile = shader_file!("blank");
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 pub(crate) const STEP: ShaderFile = shader_file!("step");
 pub(crate) const TRUE_DISTANCES: ShaderFile = shader_file!("true_distances");
+pub(crate) const REMOVE_CRUMBS: ShaderFile = shader_file!("remove_crumbs");
 pub(crate) const FACES: ShaderFile = shader_file!("faces");
 pub(crate) const STEEPNESS: ShaderFile = shader_file!("steepness");
 pub(crate) const EXTENT: ShaderFile = shader_file!("extent");
@@ -195,6 +196,7 @@ fn compile_module(
         &VOXELIZE,
         &STEP,
         &TRUE_DISTANCES,
+        &REMOVE_CRUMBS,
         &FACES,
         &STEEPNESS,
         &EXTENT,

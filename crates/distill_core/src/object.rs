@@ -180,6 +180,9 @@ pub enum Operation {
     /// Measures the distances again from the surface as the steps before left it, which
     /// stays where it is: see `TrueDistances` in `distill_gpu`.
     TrueDistances,
+    /// Takes away the pieces of the solid that hold under a hundredth of what the largest does:
+    /// see `RemoveCrumbs` in `distill_gpu`.
+    RemoveCrumbs,
 }
 
 impl Operation {
@@ -187,6 +190,7 @@ impl Operation {
     pub fn name(self) -> &'static str {
         match self {
             Self::TrueDistances => "true distances",
+            Self::RemoveCrumbs => "remove crumbs",
         }
     }
 }

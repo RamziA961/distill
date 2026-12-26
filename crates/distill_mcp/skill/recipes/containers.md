@@ -54,9 +54,9 @@ hollow would.
   closed, make `cell` smaller.
 - **How strong it is**: strands a sixth to a quarter of `cell` wide. Make them four voxels
   or more.
-- **Loose bits** can be left where narrow parts meet the web. Count the pieces with
-  `measure`, and if there are more than there should be, change `cell` or `thickness` a
-  little.
+- **Loose bits** can be left where narrow parts meet the web. Add a built-in `remove_crumbs`
+  after the web, then count the pieces with `measure`. If a larger part has come off, change
+  `cell` or `thickness` a little.
 - **Before a step that thickens or textures it**, add a built-in `true_distances`. Growing
   the surface makes strands thicker on both sides, so holes soon close.
 - **A solid part**, such as a base to stand on: add a shape there after the web, or in the

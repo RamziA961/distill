@@ -9,8 +9,10 @@ to within about one, so smaller differences say nothing.
 - **Shape** (`shape: true`): the solid as a whole, in a few lines of numbers. Ask for it
   after each step that adds or moves a part, before rendering:
   - `piece_count` above 1 means a part floats, or that specks are left over; the pieces'
-    boxes say which and where. One piece says that parts touch, not that a joint is strong:
-    measure how thick it is. `base` and `center_of_mass` are the largest piece's alone.
+    boxes say which and where. A built-in `remove_crumbs` step removes those under a
+    hundredth of the largest; a larger one is a part to join or to take out yourself. One
+    piece says that parts touch, not that a joint is strong: measure how thick it is. `base`
+    and `center_of_mass` are the largest piece's alone.
   - `space_count` is how many spaces inside have no way out, and `spaces` where they are. A
     closed hollow counts as one until a hole opens it; the tubes of a honeycomb count each.
   - `base` is the rectangle around what it rests on. To stand, a model needs

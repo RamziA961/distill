@@ -195,6 +195,13 @@ draw() {
       picture true_distances 0.3 -0.2
       scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
       ;;
+    remove_crumbs)
+      send "{\"command\": \"import\", \"path\": \"$PWD/assets/models/bunny.obj\", \"discard_unsaved\": true}"
+      settle
+      add '{"ready_made": "voronoi_web"}'
+      add '{"built_in": "remove_crumbs"}'
+      picture remove_crumbs 0.5 -0.25
+      ;;
     *)
       echo "There is no picture $1." >&2
       exit 1
@@ -205,7 +212,7 @@ draw() {
 if [[ $# -gt 0 ]]; then
   names=("$@")
 else
-  names=(ball box cylinder cone capsule torus tube prism wedge hollow lattice voronoi_web drain_hole flat_base cut mirror offset smooth bend twist knurl hexagons scales weave leather wood ripples noise true_distances)
+  names=(ball box cylinder cone capsule torus tube prism wedge hollow lattice voronoi_web drain_hole flat_base cut mirror offset smooth bend twist knurl hexagons scales weave leather wood ripples noise true_distances remove_crumbs)
 fi
 for name in "${names[@]}"; do
   draw "$name"

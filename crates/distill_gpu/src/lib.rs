@@ -15,6 +15,7 @@ mod field_pass;
 mod format;
 mod parameters;
 mod readback;
+mod remove_crumbs;
 mod script;
 pub mod shaders;
 mod sparse;
@@ -40,6 +41,7 @@ pub use format::{
 };
 pub use parameters::{Limits, Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
+pub use remove_crumbs::RemoveCrumbs;
 pub use script::{ENTRY_FUNCTION, Script, ScriptError};
 pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{BRICK_SIDE, BRICK_VOXELS, Banded, SparseSdf, TooManyBricks};

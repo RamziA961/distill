@@ -14,7 +14,7 @@ use crate::{
     wgpu_helpers::{
         buffer, buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline,
         pipeline_layout, read, read_pool, read_write, readback_buffer, shader, uniform,
-        uniform_buffer, write_pool,
+        uniform_buffer, workgroups, write_pool,
     },
 };
 
@@ -23,9 +23,6 @@ const WORKGROUP_SIZE: u32 = 4;
 
 /// `Sorted` in `voxelize.wesl`, two words.
 const SORTED_BYTES: u64 = 8;
-
-/// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
-const MAX_WORKGROUPS: u32 = 65535;
 
 /// Samples the signed distance to a mesh into a [`SparseSdf`]: see `voxelize.wesl`.
 pub struct Voxelizer {
@@ -619,7 +616,8 @@ impl Voxelizer {
 
 /// Dispatches a workgroup for each of `count` bricks.
 fn dispatch_each(pass: &mut wgpu::ComputePass, count: u32) {
-    pass.dispatch_workgroups(count.min(MAX_WORKGROUPS), count.div_ceil(MAX_WORKGROUPS), 1);
+    let groups = workgroups(count);
+    pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }
 
 impl Voxelization {

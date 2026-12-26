@@ -116,6 +116,18 @@ It cannot see past the grid. The grid makes room for the whole shape that is mea
 this is not possible for an endless shape, such as a tilted ground plane. In that case,
 distances near the edge of the grid can be too large.
 
+## Crumbs removed
+
+A script sees one point at a time, so it cannot tell a crumb from the model. The built-in
+`RemoveCrumbs` operation can. It labels the parts of the solid in each brick, joins the
+parts that touch across bricks, and adds up the volume of each piece. A piece is loose if it
+holds less than a hundredth of the largest.
+
+The values around a loose piece are distances to that piece, and a later offset would bring
+it back. The operation therefore writes the distance to the remaining surface there.
+Everywhere else it copies its input exactly, so it does not soften edges and the field
+before it has to hold as much as the step after it reads.
+
 ## A step's bricks
 
 A step first runs its script at the corners of every cell, and then in the bricks of the
@@ -181,6 +193,7 @@ way as in its run.
 | Programs | `crates/distill_bevy/src/steps.rs`, told by `crates/distill_gpu/src/building.rs` whether the GPU takes them |
 | One step on the GPU, and its work in parts | `crates/distill_gpu/src/step.rs` and `crates/distill_gpu/src/step_work.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
 | Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/` |
+| Removing crumbs | `crates/distill_gpu/src/remove_crumbs.rs`, with `remove_crumbs.wesl` in `crates/distill_gpu/src/shaders/` |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |
 | Bricks used, and running again | `crates/distill_bevy/src/pipeline/counts.rs` |
 | Fields and `SdfData` | `crates/distill_bevy/src/sdf.rs` |

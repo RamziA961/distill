@@ -10,13 +10,16 @@ mod faces;
 mod patterns;
 mod readback;
 mod reads;
+mod remove_crumbs;
 mod scripts;
 mod steepness;
 mod true_distances;
 mod voxelize;
 
-use distill_core::SdfGrid;
-use distill_gpu::{SDF_FEATURE, StepWork};
+use distill_core::{SdfGrid, SparseField};
+use distill_gpu::{
+    Band, Banded, SDF_FEATURE, Script, ScriptStep, SparseSdf, StepRunner, StepWork, read_sparse,
+};
 use glam::UVec3;
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
@@ -52,6 +55,35 @@ fn device(adapter: &wgpu::Adapter, features: wgpu::Features) -> (wgpu::Device, w
 /// Records all of `work` at once.
 fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, work: &StepWork) {
     work.record_part(device, encoder, 0..work.items());
+}
+
+/// The field `script` gives on `grid`, then what the work `then` plans makes of it, each held in
+/// one of `bands`.
+fn script_then(
+    grid: &SdfGrid,
+    script: &str,
+    bands: [Band; 2],
+    then: impl FnOnce(&wgpu::Device, &StepRunner, Banded, Banded) -> StepWork,
+) -> [SparseField; 2] {
+    let (device, queue) = gpu();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+    let step = ScriptStep::new(&device, &runner, &script, script.values(&[]).unwrap())
+        .unless_refused()
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Room for a brick in every cell, so none runs out.
+    let cells = grid.resolution.map(|n| n.div_ceil(distill_core::BRICK));
+    let [blank, one, other] =
+        [(); 3].map(|()| SparseSdf::new(&device, grid, cells.element_product()).unwrap());
+    let (input, output) = (one.banded(bands[0]), other.banded(bands[1]));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let blank = blank.banded(Band::EVERYWHERE);
+    let first = runner.work(&device, &step, blank, input);
+    record(&device, &mut encoder, &first);
+    let second = then(&device, &runner, input, output);
+    record(&device, &mut encoder, &second);
+    queue.submit([encoder.finish()]);
+    [&one, &other].map(|field| read_sparse(&device, &queue, field).unwrap())
 }
 
 /// Every voxel of `grid`, in [`SdfGrid::linear_index`] order.
