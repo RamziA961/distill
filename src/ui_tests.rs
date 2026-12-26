@@ -8,6 +8,7 @@ mod gpu;
 mod notices;
 mod recovery;
 mod steps;
+mod text_fields;
 
 use std::{
     path::{Path, PathBuf},
@@ -243,6 +244,11 @@ impl TestApp {
 
     /// Clicks in the middle of `place`.
     fn click_in(&mut self, place: Rect) {
+        self.click_with(egui::PointerButton::Primary, place);
+    }
+
+    /// Clicks in the middle of `place` with `button`.
+    fn click_with(&mut self, button: egui::PointerButton, place: Rect) {
         let at = egui::pos2(
             ((place.x0 + place.x1) / 2.0) as f32,
             ((place.y0 + place.y1) / 2.0) as f32,
@@ -251,7 +257,7 @@ impl TestApp {
         for pressed in [true, false] {
             self.send(egui::Event::PointerButton {
                 pos: at,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed,
                 modifiers: default(),
             });

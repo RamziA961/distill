@@ -7,7 +7,7 @@ use distill_bevy::{PipelineStatus, PipelineStep, StepKind};
 use super::{Actions, Model, values::values};
 use crate::{
     command::Command,
-    editor::{Editor, icon::Icon, step_name, step_title},
+    editor::{Editor, icon::Icon, step_name, step_title, text_field::text_field},
     keymap::Action,
     operation,
 };
@@ -93,7 +93,9 @@ pub(super) fn selected_step(
             let field = egui::TextEdit::singleline(&mut name)
                 .hint_text(step_name(step, &model.asset_server))
                 .desired_width(f32::INFINITY);
-            if ui.add(field).on_hover_text("The step's name").changed() {
+            let id = egui::Id::new(("step's name", index));
+            let field = text_field(ui, id, field).response.response;
+            if field.on_hover_text("The step's name").changed() {
                 let rename = Command::RenameStep { step: index, name };
                 actions.commands.push(rename);
             }

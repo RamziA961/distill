@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod camera;
+mod clipboard;
 mod command;
 mod dialog;
 mod editor;
@@ -122,6 +123,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             scene::ScenePlugin,
             source_view::SourceViewPlugin,
             command::CommandPlugin,
+            clipboard::ClipboardPlugin,
             output::ExportPanelPlugin,
             editor::EditorPlugin,
             keymap::KeymapPlugin,
