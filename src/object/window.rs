@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     window::{PrimaryWindow, WindowCloseRequested},
 };
@@ -107,6 +108,62 @@ enum Answer {
     Discard,
 }
 
+/// The open object in its window, and what replaces, saves and closes it there.
+#[derive(SystemParam)]
+struct Desk<'w, 's> {
+    prompts: ResMut<'w, Prompts>,
+    object: Option<ResMut<'w, OpenObject>>,
+    models: Models<'w, 's>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+impl Desk<'_, '_> {
+    /// Does `next`, or first asks about the changes it would lose.
+    fn go_on(&mut self, next: Next) {
+        self.models.flush_editor(self.object.as_deref_mut());
+        let object = self.object.as_deref();
+        if object.is_some_and(|object| self.models.unsaved(object)) {
+            self.prompts.asking = Asking::Unsaved { next, answer: None };
+        } else {
+            self.carry_out(next);
+        }
+    }
+
+    /// Does `next`, whatever is lost.
+    fn carry_out(&mut self, next: Next) {
+        let object = self.object.as_deref();
+        let done = match next {
+            Next::Quit => {
+                self.exit.write(AppExit::Success);
+                Ok(())
+            }
+            Next::New => {
+                (self.models.start_blank(None, object)).map_err(|error| not_started(&error))
+            }
+            Next::Open(command, picked) => {
+                let path = picked.path.clone();
+                // Not before now: the open object may just have been saved there.
+                (self.models.load(command, &path, picked.read(), object))
+                    .map_err(|error| failure(command, &path, &error))
+            }
+        };
+        if let Err(error) = done {
+            self.prompts.error = Some(error);
+        }
+    }
+
+    /// Saves the object at `path`, or where it was last. Gives whether it could, and tells
+    /// the user if not.
+    fn save(&mut self, path: Option<PathBuf>) -> bool {
+        self.models.flush_editor(self.object.as_deref_mut());
+        let saved = save(self.object.as_deref_mut(), path, &self.models);
+        if let Err(error) = &saved {
+            self.prompts.error = Some(error.to_string());
+        }
+        saved.is_ok()
+    }
+}
+
 /// Opens what the command line asks for. With nothing asked, the app starts with nothing
 /// open.
 fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Prompts>) {
@@ -143,14 +200,11 @@ fn ask_to_quit(
 
 fn handle_requests(
     mut requests: MessageReader<FileRequest>,
-    mut prompts: ResMut<Prompts>,
-    mut object: Option<ResMut<OpenObject>>,
-    mut models: Models,
-    mut exit: MessageWriter<AppExit>,
+    mut desk: Desk,
     exporting: Res<ExportPanel>,
 ) {
     for &FileRequest(command) in requests.read() {
-        let waiting = match prompts.asking {
+        let waiting = match desk.prompts.asking {
             Asking::Nothing => exporting.is_picking(),
             // Closing the window asks about that instead.
             Asking::Unsaved { .. } => command != FileCommand::Quit,
@@ -159,83 +213,25 @@ fn handle_requests(
         if waiting {
             continue;
         }
-        let next = match command {
+        match command {
             FileCommand::Save | FileCommand::SaveAs => {
-                let Some(object) = object.as_deref_mut() else {
+                let Some(object) = desk.object.as_deref() else {
                     continue;
                 };
-                models.flush_editor(Some(object));
                 if command == FileCommand::SaveAs || object.path.is_none() {
-                    prompts.asking = Asking::WhereToSave(pick_where_to_save(object));
-                } else if let Err(error) = save(Some(object), None, &models) {
-                    prompts.error = Some(error.to_string());
+                    let picking = pick_where_to_save(object);
+                    desk.prompts.asking = Asking::WhereToSave(picking);
+                } else {
+                    desk.save(None);
                 }
-                continue;
             }
             FileCommand::Open | FileCommand::ImportMesh => {
-                prompts.asking =
-                    Asking::FileToOpen(command, pick_to_open(command, object.as_deref()));
-                continue;
+                let picking = pick_to_open(command, desk.object.as_deref());
+                desk.prompts.asking = Asking::FileToOpen(command, picking);
             }
-            FileCommand::New => Next::New,
-            FileCommand::Quit => Next::Quit,
-        };
-        go_on(
-            next,
-            &mut prompts,
-            object.as_deref_mut(),
-            &mut models,
-            &mut exit,
-        );
-    }
-}
-
-/// Does `next`, or first asks about the changes it would lose.
-fn go_on(
-    next: Next,
-    prompts: &mut Prompts,
-    mut object: Option<&mut OpenObject>,
-    models: &mut Models,
-    exit: &mut MessageWriter<AppExit>,
-) {
-    models.flush_editor(object.as_deref_mut());
-    if object
-        .as_deref()
-        .is_some_and(|object| models.unsaved(object))
-    {
-        prompts.asking = Asking::Unsaved { next, answer: None };
-    } else {
-        carry_out(next, prompts, object.as_deref(), models, exit);
-    }
-}
-
-/// Does `next`, whatever is lost.
-fn carry_out(
-    next: Next,
-    prompts: &mut Prompts,
-    object: Option<&OpenObject>,
-    models: &mut Models,
-    exit: &mut MessageWriter<AppExit>,
-) {
-    prompts.asking = Asking::Nothing;
-    let done = match next {
-        Next::Quit => {
-            exit.write(AppExit::Success);
-            Ok(())
+            FileCommand::New => desk.go_on(Next::New),
+            FileCommand::Quit => desk.go_on(Next::Quit),
         }
-        Next::New => models
-            .start_blank(None, object)
-            .map_err(|error| not_started(&error)),
-        Next::Open(command, picked) => {
-            let path = picked.path.clone();
-            // Not before now: the open object may just have been saved there.
-            models
-                .load(command, &path, picked.read(), object)
-                .map_err(|error| failure(command, &path, &error))
-        }
-    };
-    if let Err(error) = done {
-        prompts.error = Some(error);
     }
 }
 
@@ -265,38 +261,25 @@ fn pick_where_to_save(object: &OpenObject) -> Picking<PathBuf> {
 }
 
 /// Does what the file dialog was opened for, once it is answered.
-fn finish_dialog(
-    mut prompts: ResMut<Prompts>,
-    mut object: Option<ResMut<OpenObject>>,
-    mut models: Models,
-    mut exit: MessageWriter<AppExit>,
-) {
-    match &mut prompts.asking {
+fn finish_dialog(mut desk: Desk) {
+    match &mut desk.prompts.asking {
         Asking::FileToOpen(command, picking) => {
             let command = *command;
             let Some(answer) = picking.answer() else {
                 return;
             };
-            prompts.asking = Asking::Nothing;
-            if let Some(opened) = answer {
-                go_on(
-                    Next::Open(command, opened),
-                    &mut prompts,
-                    object.as_deref_mut(),
-                    &mut models,
-                    &mut exit,
-                );
+            desk.prompts.asking = Asking::Nothing;
+            if let Some(picked) = answer {
+                desk.go_on(Next::Open(command, picked));
             }
         }
         Asking::WhereToSave(picking) => {
             let Some(answer) = picking.answer() else {
                 return;
             };
-            prompts.asking = Asking::Nothing;
-            if let Some(path) = answer
-                && let Err(error) = save(object.as_deref_mut(), Some(path), &models)
-            {
-                prompts.error = Some(error.to_string());
+            desk.prompts.asking = Asking::Nothing;
+            if let Some(path) = answer {
+                desk.save(Some(path));
             }
         }
         Asking::Nothing | Asking::Unsaved { .. } => {}
@@ -305,37 +288,24 @@ fn finish_dialog(
 
 /// Saves the unsaved changes asked about, or not, then does what waited on that. If they
 /// cannot be saved it is not done, as they would be lost.
-fn act_on_answer(
-    mut prompts: ResMut<Prompts>,
-    mut object: Option<ResMut<OpenObject>>,
-    mut models: Models,
-    mut exit: MessageWriter<AppExit>,
-) {
+fn act_on_answer(mut desk: Desk) {
     let Asking::Unsaved {
         answer: Some(answer),
         ..
-    } = prompts.asking
+    } = desk.prompts.asking
     else {
         return;
     };
-    let Asking::Unsaved { next, .. } = std::mem::take(&mut prompts.asking) else {
+    let Asking::Unsaved { next, .. } = std::mem::take(&mut desk.prompts.asking) else {
         return;
     };
-    let mut object = object.as_deref_mut();
-    models.flush_editor(object.as_deref_mut());
-    if matches!(answer, Answer::Save)
-        && let Err(error) = save(object.as_deref_mut(), None, &models)
-    {
-        prompts.error = Some(error.to_string());
-        return;
+    let go_on = match answer {
+        Answer::Save => desk.save(None),
+        Answer::Discard => true,
+    };
+    if go_on {
+        desk.carry_out(next);
     }
-    carry_out(
-        next,
-        &mut prompts,
-        object.as_deref(),
-        &mut models,
-        &mut exit,
-    );
 }
 
 /// Shows why a command sent from the editor or the keys could not be carried out.

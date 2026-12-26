@@ -140,7 +140,7 @@ clients, and the sub-agents of others, cannot read resources.
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
-| Recovery | `src/recovery.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
+| Recovery | `src/recovery.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |

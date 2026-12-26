@@ -7,7 +7,6 @@
 use std::{io, time::Duration};
 
 use bevy::{
-    platform::time::Instant,
     prelude::*,
     tasks::{IoTaskPool, Task, block_on, poll_once},
 };
@@ -20,17 +19,17 @@ use crate::{
 };
 pub use place::Place;
 use store::{CopyFolder, LeftBehind, Store};
+use timing::Timing;
 
 // Each has the same functions.
 #[cfg_attr(target_family = "wasm", path = "recovery/browser.rs")]
 #[cfg_attr(not(target_family = "wasm"), path = "recovery/disk.rs")]
 mod place;
 mod store;
+mod timing;
 
 /// How often changes are looked for, and so about the most that is lost.
 pub const EVERY: Duration = Duration::from_secs(2);
-/// How long it is at most between tries that fail.
-const LONGEST_WAIT: Duration = Duration::from_mins(1);
 
 /// Keeps a copy of changes not saved, and offers those left behind.
 pub struct RecoveryPlugin {
@@ -45,12 +44,10 @@ pub struct RecoveryPlugin {
 impl Plugin for RecoveryPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Recovery {
-            store: Slot::Here(Store::new(self.place.clone())),
+            store: Some(Store::new(self.place.clone())),
+            work: None,
             kept: None,
-            every: self.every,
-            looked: None,
-            keeping: false,
-            failures: 0,
+            timing: Timing::new(self.every),
             left: LeftBehind::default(),
         })
         .add_systems(Update, keep);
@@ -68,26 +65,14 @@ impl Plugin for RecoveryPlugin {
 
 #[derive(Resource)]
 struct Recovery {
-    store: Slot,
+    /// Gone while it has work to do, as writing must not hold up a frame.
+    store: Option<Store>,
+    work: Option<Task<(Store, Done)>>,
     /// What there is a copy of, if any.
     kept: Option<Draft>,
-    every: Duration,
-    /// When changes were last looked for.
-    looked: Option<Instant>,
-    /// Whether a copy was last to be kept, not removed: there may be one, whatever came of it.
-    keeping: bool,
-    /// How many times in a row it could not be written or removed. Only the first is told of.
-    failures: u32,
+    timing: Timing,
     /// What is still to be offered.
     left: LeftBehind,
-}
-
-/// The store, or the work under way with it, as writing must not hold up a frame.
-enum Slot {
-    Here(Store),
-    Busy(Task<(Store, Done)>),
-    /// While it goes from one to the other.
-    Moving,
 }
 
 /// What the store can be asked for, off the frame.
@@ -122,30 +107,27 @@ impl Work {
 impl Recovery {
     /// Has the store do `work`, if it is not busy.
     fn start(&mut self, work: Work) {
-        self.store = match std::mem::replace(&mut self.store, Slot::Moving) {
-            Slot::Here(mut store) => Slot::Busy(IoTaskPool::get().spawn(async move {
+        if let Some(mut store) = self.store.take() {
+            self.work = Some(IoTaskPool::get().spawn(async move {
                 let done = work.run(&mut store).await;
                 (store, done)
-            })),
-            busy => busy,
-        };
+            }));
+        }
     }
 
     /// The store, once what it was doing is done: at once, if `wait`.
     fn store(&mut self, wait: bool) -> Option<&mut Store> {
-        if let Slot::Busy(task) = &mut self.store {
+        if let Some(work) = &mut self.work {
             let (store, done) = if wait {
-                block_on(task)
+                block_on(work)
             } else {
-                block_on(poll_once(task))?
+                block_on(poll_once(work))?
             };
-            self.store = Slot::Here(store);
+            self.work = None;
+            self.store = Some(store);
             self.take_in(done);
         }
-        match &mut self.store {
-            Slot::Here(store) => Some(store),
-            _ => None,
-        }
+        self.store.as_mut()
     }
 
     fn take_in(&mut self, done: Done) {
@@ -158,13 +140,12 @@ impl Recovery {
             Done::Discarded(Err(error)) => error!("Could not remove a copy: {error}"),
             Done::Kept(draft, Ok(())) => {
                 self.kept = draft;
-                self.failures = 0;
+                self.timing.worked();
             }
             Done::Kept(_, Err(error)) => {
                 // What is there now is not known, so it is written again.
                 self.kept = None;
-                self.failures += 1;
-                if self.failures == 1 {
+                if self.timing.failed() {
                     error!("Could not keep a copy of unsaved changes: {error}");
                 }
             }
@@ -183,8 +164,8 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
     if recovery.store(false).is_none() {
         return;
     }
-    let since = (recovery.looked).map_or(Duration::MAX, |looked| looked.elapsed());
-    if since < recovery.every && !recovery.keeping {
+    // Reading the object is not for every frame.
+    if !recovery.timing.is_due(true) && !recovery.timing.is_due(false) {
         return;
     }
     let taken = SystemTime::now();
@@ -192,33 +173,19 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
     let Ok(unsaved) = drafts.unsaved() else {
         return;
     };
-    let wait = match (&unsaved, recovery.keeping) {
-        // At once, as a page may be closed just after saving, and would offer it back.
-        (None, true) => Duration::ZERO,
-        (Some(_), false) => recovery.every,
-        _ => until_next(recovery.every, recovery.failures),
-    };
-    if since < wait {
+    if !recovery.timing.is_due(unsaved.is_some()) {
         return;
     }
-    recovery.looked = Some(Instant::now());
+    recovery.timing.look();
     let same = match (&unsaved, &recovery.kept) {
         (Some(unsaved), Some(kept)) => unsaved.is(kept),
-        (None, None) => !recovery.keeping && recovery.failures == 0,
+        (None, None) => recovery.timing.is_clear(),
         _ => false,
     };
     if !same {
-        recovery.keeping = unsaved.is_some();
+        recovery.timing.start(unsaved.is_some());
         recovery.start(Work::Keep(unsaved, taken));
     }
-}
-
-/// How long to wait before looking again: longer after each of the last `failures`, as each
-/// try may write a large mesh.
-fn until_next(every: Duration, failures: u32) -> Duration {
-    every
-        .saturating_mul(2_u32.saturating_pow(failures))
-        .min(every.max(LONGEST_WAIT))
 }
 
 /// Leaves no copy when the app is closed as it should be, which asks about unsaved changes
@@ -241,7 +208,7 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
         return Ok(());
     }
     // Restoring needs the store, with no copy of its own.
-    if recovery.store(false).is_none() || recovery.kept.is_some() || recovery.failures > 0 {
+    if recovery.store(false).is_none() || !recovery.timing.is_clear() {
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?.clone();
@@ -268,7 +235,7 @@ fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts:
             store.adopt(lost);
         }
         recovery.kept = Some(draft.clone());
-        recovery.keeping = true;
+        recovery.timing.start(true);
         drafts.restore(draft);
     } else if discard {
         let copy = recovery.left.lost.remove(0).copy;
@@ -321,12 +288,6 @@ fn ago(age: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tries_that_fail_come_further_apart() {
-        let waits = [0, 1, 2, 5, 40].map(|failures| until_next(EVERY, failures).as_secs());
-        assert_eq!(waits, [2, 4, 8, 60, 60]);
-    }
 
     #[test]
     fn how_long_ago_is_said_in_one_unit() {
