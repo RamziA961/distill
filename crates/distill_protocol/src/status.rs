@@ -201,6 +201,9 @@ pub struct Parameter {
     pub required: bool,
     /// The value the step gives it, if any.
     pub value: Option<f64>,
+    /// What the values 0, 1 and on are called, if it is a choice between them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

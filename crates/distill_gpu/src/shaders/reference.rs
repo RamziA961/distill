@@ -20,26 +20,6 @@ pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     paragraphs.into_iter()
 }
 
-/// What `source` says of its parameter `name`: the comment right above its `override`, as
-/// one line. `None` when there is none.
-pub fn about_parameter(source: &str, name: &str) -> Option<String> {
-    let lines: Vec<&str> = source.lines().map(str::trim).collect();
-    let declared = lines.iter().position(|line| {
-        line.strip_prefix("override ")
-            .and_then(|rest| rest.split([':', '=', ';']).next())
-            .is_some_and(|declared| declared.trim() == name)
-    })?;
-    let first = lines[..declared]
-        .iter()
-        .rposition(|line| !line.starts_with("//"))
-        .map_or(0, |above| above + 1);
-    let comment: Vec<&str> = lines[first..declared]
-        .iter()
-        .map(|line| line.trim_start_matches('/').trim())
-        .collect();
-    (!comment.is_empty()).then(|| comment.join(" "))
-}
-
 /// `source` as a script author needs it: its opening comment, then each item documented
 /// with `///`, its docs above its signature, without bodies. Items without `///` docs, such
 /// as the host's bindings and helpers, are left out: `///` marks what a script may use.
@@ -120,16 +100,6 @@ mod tests {
         assert_eq!(summary(MODULE).as_deref(), Some("Shapes. Second line."));
         assert_eq!(summary("fn sdf() {}"), None);
         assert_eq!(summary("/// Docs.\nfn f() {}"), None);
-    }
-
-    #[test]
-    fn a_parameter_is_told_of_by_the_comment_above_it() {
-        let source = "// A script.\n\n// How big,\n// in model units.\n\
-            override size: f32 = 1.0;\noverride size_y: f32 = 1.0;\n";
-        let about = |name| about_parameter(source, name);
-        assert_eq!(about("size").as_deref(), Some("How big, in model units."));
-        assert_eq!(about("size_y"), None);
-        assert_eq!(about("other"), None);
     }
 
     #[test]

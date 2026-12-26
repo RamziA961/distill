@@ -75,6 +75,34 @@ pub struct Parameter {
     pub default: Option<f64>,
     /// Whether it has no default, so a value must be given.
     pub required: bool,
+    /// What the values 0, 1 and on are called, if it is a choice between them.
+    pub choices: Vec<String>,
+    /// What the comment above it says it is.
+    pub about: Option<String>,
+}
+
+impl Parameter {
+    /// Refuses `value` if it is not one this takes.
+    pub(crate) fn check(&self, value: f64) -> Result<(), ScriptError> {
+        let name = || self.name.clone();
+        if !self.ty.accepts(value) {
+            return Err(ScriptError::InvalidValue {
+                name: name(),
+                ty: self.ty,
+                value,
+            });
+        }
+        if !self.choices.is_empty() && !(0.0..self.choices.len() as f64).contains(&value) {
+            let choices = self.choices.iter().enumerate();
+            let choices: Vec<_> = choices.map(|(i, name)| format!("{i} ({name})")).collect();
+            return Err(ScriptError::NotAChoice {
+                name: name(),
+                choices: choices.join(" or "),
+                value,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Values for a script's parameters, as [`crate::Script::values`] checked them.
@@ -139,13 +167,7 @@ pub(crate) fn check(parameters: &[Parameter], given: &[(&str, f64)]) -> Result<(
         let Some(parameter) = parameters.iter().find(|p| p.name == name) else {
             return Err(ScriptError::UnknownParameter(name.to_string()));
         };
-        if !parameter.ty.accepts(value) {
-            return Err(ScriptError::InvalidValue {
-                name: name.to_string(),
-                ty: parameter.ty,
-                value,
-            });
-        }
+        parameter.check(value)?;
     }
     let missing = parameters
         .iter()
@@ -193,6 +215,8 @@ pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
                 ty,
                 default,
                 required: o.init.is_none(),
+                choices: Vec::new(),
+                about: None,
             })
         })
         .collect()
@@ -306,13 +330,17 @@ mod tests {
                     name: "amount".into(),
                     ty: ParameterType::F32,
                     default: Some(0.25),
-                    required: false
+                    required: false,
+                    choices: Vec::new(),
+                    about: None,
                 },
                 Parameter {
                     name: "count".into(),
                     ty: ParameterType::U32,
                     default: None,
-                    required: true
+                    required: true,
+                    choices: Vec::new(),
+                    about: None,
                 },
             ]
         );

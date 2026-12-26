@@ -5,7 +5,7 @@
 import distill::sdf::{op_difference, plane};
 
 // Where the base is on y, in model units: everything below it goes.
-// Starts at: bottom + 2% of height
+@starts_at(bottom + 0.02 * height)
 override height: f32 = -0.9;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

@@ -535,6 +535,60 @@ fn rotate_turns_counterclockwise_about_its_axis() {
     );
 }
 
+/// Pointing up it only moves and turns the shape; pointing along +x, the shape's top is there.
+#[test]
+fn upright_points_a_shapes_top_where_it_says() {
+    let shape = "import distill::sdf::box;
+        import distill::space::upright;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let q = upright(p, vec3<f32>(0.1, -0.2, 0.0), DIRECTION, TURN);
+            return box(q - vec3<f32>(0.1, 0.4, 0.2), vec3<f32>(0.1, 0.3, 0.2));
+        }";
+    let script = |direction, turn| shape.replace("DIRECTION", direction).replace("TURN", turn);
+    let offset = Vec3::new(0.1, 0.4, 0.2);
+    let half = Vec3::new(0.1, 0.3, 0.2);
+    let from_middle = |p: Vec3| p - Vec3::new(0.1, -0.2, 0.0);
+    check(&script("vec3<f32>(0.0, 2.0, 0.0)", "0.7"), 1e-5, |p| {
+        cuboid(turned_back(from_middle(p), Vec3::Y, 0.7) - offset, half)
+    });
+    check(&script("vec3<f32>(3.0, 0.0, 0.0)", "0.0"), 1e-5, |p| {
+        let q = from_middle(p);
+        cuboid(Vec3::new(-q.z, q.x, -q.y) - offset, half)
+    });
+}
+
+#[test]
+fn combine_is_a_union_subtraction_or_intersection() {
+    let ball = |p: Vec3| (p - Vec3::X).length() - 0.6;
+    let smooth = |a: f32, b: f32, k: f32| {
+        let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+        b + (a - b) * h - k * h * (1.0 - h)
+    };
+    for blend in [0.0, 0.2] {
+        for operation in 0..3 {
+            let script = format!(
+                "import distill::sdf::{{combine, sphere}};
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                     let ball = sphere(p - vec3<f32>(1.0, 0.0, 0.0), 0.6);
+                     return combine(d, ball, {operation}u, {blend:?});
+                 }}"
+            );
+            let join = |a: f32, b: f32| {
+                if blend > 0.0 {
+                    smooth(a, b, blend)
+                } else {
+                    a.min(b)
+                }
+            };
+            check(&script, 1e-5, |p| match operation {
+                0 => join(sphere(p), ball(p)),
+                1 => -join(-sphere(p), ball(p)),
+                _ => -join(-sphere(p), -ball(p)),
+            });
+        }
+    }
+}
+
 #[test]
 fn repeat_copies_a_shape_a_limited_number_of_times() {
     check(

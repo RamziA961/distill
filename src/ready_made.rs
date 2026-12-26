@@ -1,44 +1,65 @@
 //! The steps that come ready made: each a script in `assets/steps`, with a picture of what
 //! it does. Once added, one is a step like any other, with its script the object's own.
 //!
-//! A script tells of itself in its comments. Its first paragraph is what it does, its second
-//! when to use it, and what is above an `override` is what that value is. A line
-//! `// Starts at: bottom + 2% of height` there says what the value starts at, worked out from
-//! the model as the step is added, as models come in any units.
+//! A script's opening comment tells of it: its first paragraph is what it does, its second
+//! when to use it. A value that depends on the model, as models come in any units, has a
+//! `@starts_at`, worked out as the step is added.
 
-use distill_core::Aabb;
-use distill_gpu::shaders::paragraphs;
+use distill_gpu::{Places, shaders::paragraphs, start_at};
 
-/// What starts the line saying what the value under it starts at.
-const STARTS_AT: &str = "// Starts at: ";
+use crate::object::Extent;
+
+/// What a step to add is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
+pub enum Category {
+    /// Puts a shape together with the model.
+    Shapes,
+    /// Changes the model's own shape.
+    Change,
+    /// Gets the model ready to print.
+    Print,
+    /// Mends the model or its field as a whole.
+    Repair,
+}
 
 /// A step that comes ready made.
 #[derive(Debug)]
 pub struct ReadyMade {
     /// What clients name it as, in words joined by `_`.
     pub name: &'static str,
+    pub category: Category,
     script: &'static str,
     /// What it does to a model, as a PNG.
     pub picture: &'static [u8],
 }
 
 macro_rules! ready_made {
-    ($name:literal) => {
+    ($category:ident, $name:literal) => {
         ReadyMade {
             name: $name,
+            category: Category::$category,
             script: include_str!(concat!("../assets/steps/", $name, ".distill.wesl")),
             picture: include_bytes!(concat!("../assets/steps/", $name, ".png")),
         }
     };
 }
 
-/// The steps, those used most first.
-pub const READY_MADE: [ReadyMade; 5] = [
-    ready_made!("hollow"),
-    ready_made!("drain_hole"),
-    ready_made!("flat_base"),
-    ready_made!("cut"),
-    ready_made!("twist"),
+/// The steps, by category, and those used most first.
+pub const READY_MADE: [ReadyMade; 14] = [
+    ready_made!(Shapes, "ball"),
+    ready_made!(Shapes, "box"),
+    ready_made!(Shapes, "cylinder"),
+    ready_made!(Shapes, "cone"),
+    ready_made!(Shapes, "capsule"),
+    ready_made!(Shapes, "torus"),
+    ready_made!(Shapes, "tube"),
+    ready_made!(Shapes, "prism"),
+    ready_made!(Shapes, "wedge"),
+    ready_made!(Change, "cut"),
+    ready_made!(Change, "twist"),
+    ready_made!(Print, "hollow"),
+    ready_made!(Print, "drain_hole"),
+    ready_made!(Print, "flat_base"),
 ];
 
 /// The step clients name as `name`.
@@ -62,109 +83,71 @@ impl ReadyMade {
         paragraphs(self.script).nth(1).unwrap_or_default()
     }
 
-    /// Its script for a model that fills `bounds`: each value that says what it starts at
-    /// has that as its default, in place of saying so.
-    pub fn script_for(&self, bounds: &Aabb) -> String {
-        let mut script = String::new();
-        let mut starts_at = None;
-        for line in self.script.lines() {
-            if let Some(start) = line.strip_prefix(STARTS_AT) {
-                starts_at = Some(start);
-                continue;
-            }
-            match starts_at.take() {
-                None => script.push_str(line),
-                Some(start) => {
-                    let (declared, _) = line.split_once('=').expect("a value has a default");
-                    let value = value_at(start, bounds).expect("what it starts at can be read");
-                    script.push_str(&format!("{declared}= {value:?};"));
-                }
-            }
-            script.push('\n');
-        }
-        script
-    }
-}
-
-/// What `start`, such as `bottom + 2% of height`, comes to for a model that fills `bounds`,
-/// rounded to about a thousandth of its size. `None` if it cannot be read.
-fn value_at(start: &str, bounds: &Aabb) -> Option<f64> {
-    let terms: Option<Vec<f32>> = start
-        .split(" + ")
-        .map(|term| term_at(term, bounds))
-        .collect();
-    let value = f64::from(terms?.iter().sum::<f32>());
-    let size = f64::from(bounds.extent().max_element());
-    let decimals = (3.0 - size.log10().floor()).clamp(0.0, 12.0) as usize;
-    let rounded: f64 = format!("{value:.decimals$}").parse().ok()?;
-    // Not -0.
-    Some(rounded + 0.0)
-}
-
-/// A place on the model, or a share of its size.
-fn term_at(term: &str, bounds: &Aabb) -> Option<f32> {
-    let centre = (bounds.min + bounds.max) / 2.0;
-    if let Some((share, of)) = term.split_once("% of ") {
-        let whole = match of {
-            "size" => bounds.extent().max_element(),
-            "height" => bounds.extent().y,
-            _ => return None,
+    /// Its script for a model that reaches as far as `extent`, its values starting at what
+    /// they say they do.
+    pub fn script_for(&self, extent: &Extent) -> String {
+        let bounds = &extent.bounds;
+        let centre = bounds.min.midpoint(bounds.max).as_dvec3().to_array();
+        let places = Places {
+            bottom: bounds.min.y.into(),
+            // Where something added shows, or the middle while there is nothing to hide it.
+            top: match extent.is_empty {
+                true => centre[1],
+                false => bounds.max.y.into(),
+            },
+            centre,
+            height: bounds.extent().y.into(),
+            size: bounds.extent().max_element().into(),
         };
-        return Some(share.parse::<f32>().ok()? / 100.0 * whole);
+        start_at(self.script, &places).expect("the steps that come with the app are right")
     }
-    Some(match term {
-        "bottom" => bounds.min.y,
-        "centre x" => centre.x,
-        "centre y" => centre.y,
-        "centre z" => centre.z,
-        _ => return None,
-    })
+}
+
+/// A name in a script as it is shown: "Drain hole" for `drain_hole`.
+pub fn in_words(name: &str) -> String {
+    let words = name.replace('_', " ");
+    let mut letters = words.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use bevy::math::Vec3;
+    use distill_core::Aabb;
     use distill_gpu::Script;
 
     use super::*;
 
-    fn cow() -> Aabb {
-        Aabb::new(Vec3::new(-4.0, -3.637, -1.7), Vec3::new(6.4, 2.763, 1.7))
+    fn filling(min: Vec3, max: Vec3) -> Extent {
+        Extent {
+            bounds: Aabb::new(min, max),
+            is_empty: false,
+        }
     }
 
-    fn bunny() -> Aabb {
-        Aabb::new(
+    fn cow() -> Extent {
+        filling(Vec3::new(-4.0, -3.637, -1.7), Vec3::new(6.4, 2.763, 1.7))
+    }
+
+    fn bunny() -> Extent {
+        filling(
             Vec3::new(-0.095, 0.033, -0.062),
             Vec3::new(0.061, 0.187, 0.059),
         )
     }
 
-    #[test]
-    fn a_value_starts_at_a_tidy_number_for_the_models_size() {
-        for (start, on_cow, on_bunny) in [
-            ("2% of size", 0.21, 0.0031),
-            ("bottom", -3.64, 0.033),
-            ("centre x", 1.2, -0.017),
-            ("centre z", 0.0, -0.0015),
-            ("bottom + 2% of height", -3.51, 0.0361),
-        ] {
-            assert_eq!(value_at(start, &cow()), Some(on_cow), "{start}");
-            assert_eq!(value_at(start, &bunny()), Some(on_bunny), "{start}");
-        }
-        assert_eq!(value_at("2% of nothing", &cow()), None);
-        assert_eq!(value_at("somewhere", &cow()), None);
-    }
-
-    /// Each compiles for any model, says what it does and when to use it, and what its
-    /// values start at shows as their defaults and not as a comment that does nothing.
+    /// Each compiles as it is and for any model, says what it does and when to use it, and
+    /// has plain numbers as its values' defaults.
     #[test]
     fn every_step_tells_of_itself_and_compiles() {
         for step in &READY_MADE {
             assert!(!step.does().is_empty(), "{}", step.name);
             assert!(!step.when().is_empty(), "{}", step.name);
-            for bounds in [cow(), bunny()] {
-                let script = step.script_for(&bounds);
-                assert!(!script.contains("Starts at"), "{script}");
+            Script::compile(step.script).unwrap_or_else(|error| panic!("{}: {error}", step.name));
+            for extent in [cow(), bunny()] {
+                let script = step.script_for(&extent);
+                assert!(!script.contains("@starts_at"), "{script}");
                 let compiled = Script::compile(&script)
                     .unwrap_or_else(|error| panic!("{}: {error}", step.name));
                 for parameter in compiled.parameters() {
@@ -172,8 +155,19 @@ mod tests {
                 }
             }
         }
+        let top = |extent: Extent| {
+            let script = Script::compile(&named("ball").unwrap().script_for(&extent)).unwrap();
+            let y = script.parameters().iter().find(|p| p.name == "y").unwrap();
+            y.default.map(|value| value as f32)
+        };
+        assert_eq!(top(cow()), Some(2.76));
+        let empty = Extent {
+            is_empty: true,
+            ..cow()
+        };
+        assert_eq!(top(empty), Some(-0.44));
         let thickness = |bounds| {
-            let script = Script::compile(&READY_MADE[0].script_for(&bounds)).unwrap();
+            let script = Script::compile(&named("hollow").unwrap().script_for(&bounds)).unwrap();
             script.parameters()[0].default.map(|value| value as f32)
         };
         assert_eq!(thickness(cow()), Some(0.21));

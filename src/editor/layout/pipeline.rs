@@ -104,13 +104,7 @@ pub(super) fn selected_step(
     }
     match &step.kind {
         StepKind::Script(script) => {
-            let edited = values(
-                ui,
-                index,
-                script,
-                model.parameters(script),
-                model.text(script),
-            );
+            let edited = values(ui, index, script, model.parameters(script));
             actions.commands.extend(edited.command);
             actions.dragging |= edited.dragging;
         }

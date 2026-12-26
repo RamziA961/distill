@@ -142,6 +142,7 @@ can be read. One that was not kept is computed again first, just as its run did.
 | --- | --- |
 | Script assets | `crates/distill_bevy/src/script.rs`, compiled and checked by `crates/distill_gpu/src/script.rs` |
 | Parameters and their values | `crates/distill_gpu/src/parameters.rs` |
+| `@choices`, `@starts_at` and the comments on parameters | `crates/distill_gpu/src/attributes.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
 | Ready-made steps | `src/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |
 | Pipeline assets and status | `crates/distill_bevy/src/pipeline/assets.rs`, `crates/distill_bevy/src/pipeline/status.rs` |

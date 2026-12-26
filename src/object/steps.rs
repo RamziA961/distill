@@ -94,8 +94,8 @@ pub fn edit_steps(
                 }
                 (None, None, Some(name)) => {
                     let ready_made = ready_made::named(&name).ok_or_else(|| no_such_step(&name))?;
-                    let bounds = size.of(&object, &pipeline.steps)?;
-                    let script = ScriptSource::new(ready_made.script_for(&bounds));
+                    let extent = size.of(&object, &pipeline.steps)?;
+                    let script = ScriptSource::new(ready_made.script_for(&extent));
                     PipelineStep::new(sources.add(script)).named(ready_made.step_name())
                 }
                 (script, None, None) => {

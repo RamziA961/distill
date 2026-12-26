@@ -3,9 +3,9 @@
 
 use bevy_egui::egui;
 use distill_bevy::StepScript;
-use distill_gpu::{Parameter, ParameterType, shaders::about_parameter};
+use distill_gpu::{Parameter, ParameterType};
 
-use crate::{command::Command, editor::icon::Icon};
+use crate::{command::Command, editor::icon::Icon, ready_made::in_words};
 
 /// How much of itself a value changes by for each pixel dragged, as models come in any
 /// units.
@@ -22,14 +22,12 @@ pub(super) struct Edited {
     pub(super) dragging: bool,
 }
 
-/// Draws the values of step `index`, which runs `script` with `parameters`, as its `text`
-/// tells of them.
+/// Draws the values of step `index`, which runs `script` with `parameters`.
 pub(super) fn values(
     ui: &mut egui::Ui,
     index: usize,
     script: &StepScript,
     parameters: &[Parameter],
-    text: &str,
 ) -> Edited {
     let mut edited = Edited::default();
     let mut set = |name: &str, value| {
@@ -45,7 +43,7 @@ pub(super) fn values(
         let given = given.map(|(_, value)| *value);
         // Fields of their own for each script, so text typed for one is not left for the next.
         ui.push_id((script.source.id(), name), |ui| {
-            row(ui, name, about_parameter(text, name), |ui| {
+            row(ui, name, parameter.about.as_deref(), |ui| {
                 if drop_button(
                     ui,
                     Icon::Reset,
@@ -78,7 +76,7 @@ pub(super) fn values(
 
 /// A row for the parameter `name`, telling `about` it if there is more to say, with `contents`
 /// laid out from the right.
-fn row(ui: &mut egui::Ui, name: &str, about: Option<String>, contents: impl FnOnce(&mut egui::Ui)) {
+fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             contents(ui);
@@ -98,7 +96,8 @@ fn drop_button(ui: &mut egui::Ui, icon: Icon, hint: &str, given: bool) -> bool {
     ui.add_visible(given, button).on_hover_text(hint).clicked()
 }
 
-/// A field for `parameter`, whose step gives it `given`: the value it was changed to, and
+/// A field for `parameter`, whose step gives it `given`, or a list of its choices if it has
+/// any: the value it was changed to, and
 /// whether it is being dragged.
 fn field(ui: &mut egui::Ui, parameter: &Parameter, given: Option<f64>) -> (Option<f64>, bool) {
     let shown = given.or(parameter.default);
@@ -111,6 +110,9 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, given: Option<f64>) -> (Optio
         let mut on = shown.is_some_and(|value| value != 0.0);
         let changed = ui.checkbox(&mut on, "").changed();
         return (changed.then_some(f64::from(u8::from(on))), false);
+    }
+    if !parameter.choices.is_empty() {
+        return (choice(ui, parameter, shown), false);
     }
     let mut value = shown.unwrap_or(0.0);
     let field = egui::DragValue::new(&mut value).update_while_editing(false);
@@ -146,6 +148,31 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, given: Option<f64>) -> (Optio
     )
 }
 
+/// A list of the choices `parameter` has, the place of one in it being the value: the one
+/// picked, if another was.
+fn choice(ui: &mut egui::Ui, parameter: &Parameter, shown: Option<f64>) -> Option<f64> {
+    let choices = &parameter.choices;
+    let value = |index: usize| index as f64;
+    let named = (0..choices.len()).find(|index| shown == Some(value(*index)));
+    let text = match (named, shown) {
+        (Some(index), _) => in_words(&choices[index]),
+        (None, Some(other)) => other.to_string(),
+        (None, None) => "–".to_string(),
+    };
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(&parameter.name)
+        .selected_text(text)
+        .show_ui(ui, |ui| {
+            for (index, choice) in choices.iter().enumerate() {
+                let current = named == Some(index);
+                if ui.selectable_label(current, in_words(choice)).clicked() && !current {
+                    picked = Some(value(index));
+                }
+            }
+        });
+    picked
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::{asset::Handle, utils::default};
@@ -158,6 +185,8 @@ mod tests {
             ty,
             default,
             required: false,
+            choices: Vec::new(),
+            about: None,
         }
     }
 
@@ -204,7 +233,7 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 command = command
                     .take()
-                    .or(values(ui, 2, &script, parameters, "").command);
+                    .or(values(ui, 2, &script, parameters).command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.
             output.textures_delta.clear();

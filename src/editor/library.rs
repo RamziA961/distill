@@ -14,7 +14,7 @@ use crate::{
     keymap::Action,
     object::{ModelSize, OpenObject},
     operation,
-    ready_made::{READY_MADE, ReadyMade},
+    ready_made::{Category, READY_MADE, ReadyMade, in_words},
 };
 
 /// The button that adds a step with a script to write.
@@ -26,8 +26,12 @@ const PICTURE: egui::Vec2 = egui::vec2(104.0, 78.0);
 const CARD_MARGIN: f32 = 4.0;
 const TITLE_HEIGHT: f32 = 22.0;
 const GAP: f32 = 8.0;
+/// How wide the list of categories is.
+const CATEGORIES_WIDTH: f32 = 84.0;
+/// Room for everything in the window but the cards.
+const AROUND_CARDS: f32 = 300.0;
 /// The tallest the cards are before they scroll.
-const CARDS_HEIGHT: f32 = 3.4 * (PICTURE.y + TITLE_HEIGHT);
+const CARDS_HEIGHT: f32 = 3.0 * (PICTURE.y + CARD_MARGIN + TITLE_HEIGHT) + 2.0 * GAP;
 /// Room for what the longest step says of itself, so the window keeps its size.
 const ABOUT_HEIGHT: f32 = 84.0;
 
@@ -48,6 +52,8 @@ struct LibraryWindow(Option<Open>);
 struct Open {
     cards: Vec<Card>,
     search: String,
+    /// The only one whose steps are shown, or every one's.
+    category: Option<Category>,
     /// Which of the cards found is picked, for Enter to add.
     picked: usize,
     /// The command for the step chosen, until it can be carried out.
@@ -57,6 +63,7 @@ struct Open {
 /// A step to add.
 struct Card {
     title: String,
+    category: Category,
     does: String,
     when: String,
     picture: egui::TextureHandle,
@@ -75,6 +82,7 @@ fn open(
         window.0 = Some(Open {
             cards: cards(contexts.ctx_mut()?),
             search: String::new(),
+            category: None,
             picked: 0,
             chosen: None,
         });
@@ -90,10 +98,9 @@ fn cards(ctx: &egui::Context) -> Vec<Card> {
 }
 
 fn ready_made_card(ctx: &egui::Context, step: &ReadyMade) -> Card {
-    let title = step.step_name();
-    let (first, rest) = title.split_at(1);
     Card {
-        title: first.to_uppercase() + rest,
+        title: in_words(step.name),
+        category: step.category,
         does: step.does(),
         when: step.when(),
         picture: picture(ctx, step.name, step.picture),
@@ -110,6 +117,7 @@ fn built_in_card(ctx: &egui::Context, operation: Operation) -> Card {
     let about = operation::about(operation::from_client(operation));
     Card {
         title: about.title.to_string(),
+        category: Category::Repair,
         does: about.does.to_string(),
         when: about.when.to_string(),
         picture: picture(ctx, about.title, about.picture),
@@ -171,7 +179,9 @@ fn draw(
 fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Option<Command> {
     let card_width = PICTURE.x + 2.0 * CARD_MARGIN;
     let columns = COLUMNS as f32;
-    ui.set_width(columns * card_width + (columns - 1.0) * GAP);
+    let cards_width = columns * card_width + (columns - 1.0) * GAP;
+    // Room beside the cards for a scroll bar.
+    ui.set_width(CATEGORIES_WIDTH + GAP + cards_width + GAP);
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
 
     // Before the search takes them.
@@ -202,39 +212,57 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     }
     if search.changed() {
         open.picked = 0;
+        // Wherever it is.
+        open.category = None;
     }
 
-    let found = found(&open.cards, &open.search);
+    let found = found(&open.cards, &open.search, open.category);
     let last = found.len().saturating_sub(1);
     let mut picked = open.picked.min(last);
     if let Some(to) = picked.checked_add_signed(moved).filter(|to| *to <= last) {
         picked = to;
     }
+    // At least a row, however short the app's window is.
+    let fits = ui.ctx().content_rect().height() - AROUND_CARDS;
+    let cards_height = CARDS_HEIGHT.min(fits.max(PICTURE.y + TITLE_HEIGHT));
     let mut chosen = None;
-    egui::ScrollArea::vertical()
-        .max_height(CARDS_HEIGHT)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            for (row, cards) in found.chunks(COLUMNS).enumerate() {
-                ui.horizontal(|ui| {
-                    for (column, card) in cards.iter().enumerate() {
-                        let index = row * COLUMNS + column;
-                        let response = draw_card(ui, card, index == picked);
-                        // Only as the pointer moves: resting there, it leaves the keys be.
-                        if response.hovered() && ui.input(|i| i.pointer.is_moving()) {
-                            picked = index;
-                        }
-                        if moved != 0 && index == picked {
-                            response.scroll_to_me(None);
-                        }
-                        if response.clicked() {
-                            chosen = Some(*card);
-                        }
+    let mut category = open.category;
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui(egui::vec2(CATEGORIES_WIDTH, cards_height), |ui| {
+            categories(ui, &mut category);
+        });
+        egui::ScrollArea::vertical()
+            .max_height(cards_height)
+            .min_scrolled_height(cards_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    for (row, cards) in found.chunks(COLUMNS).enumerate() {
+                        ui.horizontal(|ui| {
+                            for (column, card) in cards.iter().enumerate() {
+                                let index = row * COLUMNS + column;
+                                let response = draw_card(ui, card, index == picked);
+                                // Only as the pointer moves: resting there, it leaves the keys be.
+                                if response.hovered() && ui.input(|i| i.pointer.is_moving()) {
+                                    picked = index;
+                                }
+                                if moved != 0 && index == picked {
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() {
+                                    chosen = Some(*card);
+                                }
+                            }
+                        });
                     }
                 });
-            }
-        });
+            });
+    });
     open.picked = picked;
+    if category != open.category {
+        open.category = category;
+        open.picked = 0;
+    }
 
     let picked = found.get(picked).copied();
     ui.allocate_ui(egui::vec2(ui.available_width(), ABOUT_HEIGHT), |ui| {
@@ -271,8 +299,25 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     })
 }
 
-/// The cards with every word of `search` in them, those with all of it in their title first.
-fn found<'a>(cards: &'a [Card], search: &str) -> Vec<&'a Card> {
+/// The categories down the side, to show the steps of one alone or of all.
+fn categories(ui: &mut egui::Ui, shown: &mut Option<Category>) {
+    ui.vertical(|ui| {
+        ui.set_width(CATEGORIES_WIDTH);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for category in std::iter::once(None).chain(Category::iter().map(Some)) {
+            let name = category.map_or("All", |category| category.into());
+            let row = egui::Button::selectable(*shown == category, name)
+                .min_size(egui::vec2(CATEGORIES_WIDTH, 24.0));
+            if ui.add(row).clicked() {
+                *shown = category;
+            }
+        }
+    });
+}
+
+/// The cards of `category`, if any, with every word of `search` in them, those with all of it
+/// in their title first.
+fn found<'a>(cards: &'a [Card], search: &str, category: Option<Category>) -> Vec<&'a Card> {
     let search = search.to_lowercase();
     let words: Vec<&str> = search.split_whitespace().collect();
     let has = |text: &str| {
@@ -281,6 +326,7 @@ fn found<'a>(cards: &'a [Card], search: &str) -> Vec<&'a Card> {
     };
     let (mut titled, told): (Vec<&Card>, Vec<&Card>) = cards
         .iter()
+        .filter(|card| category.is_none_or(|category| card.category == category))
         .filter(|card| has(&format!("{} {} {}", card.title, card.does, card.when)))
         .partition(|card| has(&card.title));
     titled.extend(told);

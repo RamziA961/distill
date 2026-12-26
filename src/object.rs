@@ -14,7 +14,7 @@ use file::ObjectError;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
-pub use size::ModelSize;
+pub use size::{Extent, ModelSize};
 pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin};
 

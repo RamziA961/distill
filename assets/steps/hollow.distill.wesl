@@ -7,7 +7,7 @@
 import distill::sdf::shell;
 
 // How thick the wall is, in model units.
-// Starts at: 2% of size
+@starts_at(0.02 * size)
 override thickness: f32 = 0.05;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

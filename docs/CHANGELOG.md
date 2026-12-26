@@ -135,3 +135,4 @@ none.
 | 2026-12-26 | Unsaved changes are kept in a browser too, in IndexedDB. The rules for copies are shared (`store.rs`), and only where they are kept differs (`Place`). |
 | 2026-12-26 | Steps come ready made (`src/ready_made.rs`): scripts in `assets/steps` whose comments say what they do and what their values start at for the model. One searchable window, with pictures, adds these, the built-in ones and blank scripts, in place of two buttons. |
 | 2026-12-26 | `distill::sdf` has a prism with any number of sides, a wedge and a tube, all true distances. |
+| 2026-12-26 | Nine shapes come as ready-made steps, each a union, subtraction or intersection with the model. A script names a value's choices with `@choices(…)`, shown as a list, and the window for adding a step has categories. |

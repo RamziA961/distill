@@ -1,0 +1,28 @@
+// Adds a ball to the model (union), cuts it away (subtraction), or keeps only what is
+// inside it (intersection).
+//
+// Use it for a knob, an eye or a dent.
+
+import distill::sdf::{combine, sphere};
+
+// What it does with the model.
+@choices(Union, Subtraction, Intersection)
+override operation: u32 = 0u;
+// How far the seam is rounded over, in model units: 0 leaves it sharp.
+override blend: f32 = 0.0;
+// How far it reaches from its middle, in model units.
+@starts_at(0.2 * size)
+override radius: f32 = 0.3;
+// Where its middle is, in model units.
+@starts_at(centre_x)
+override x: f32 = 0.0;
+@starts_at(top)
+override y: f32 = 1.0;
+@starts_at(centre_z)
+override z: f32 = 0.0;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    let q = p - vec3<f32>(x, y, z);
+    let shape = sphere(q, radius);
+    return combine(d, shape, operation, blend);
+}

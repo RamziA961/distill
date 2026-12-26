@@ -6,11 +6,11 @@
 import distill::sdf::{op_intersection, plane};
 
 // A point the cut goes through, in model units.
-// Starts at: centre x
+@starts_at(centre_x)
 override x: f32 = 0.0;
-// Starts at: centre y
+@starts_at(centre_y)
 override y: f32 = 0.0;
-// Starts at: centre z
+@starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way the side cut off is: up, +y, unless changed. Mix them for a slanted cut.
 override direction_x: f32 = 0.0;

@@ -93,12 +93,12 @@ fn the_arrows_pick_and_a_click_adds() {
     app.press(egui::Key::ArrowRight, NONE);
     app.press(egui::Key::ArrowLeft, NONE);
     app.press(egui::Key::Enter, NONE);
-    let nth = |n: usize| format!("{} 1. {}", Icon::Script.glyph(), READY_MADE[n].step_name());
-    assert!(app.shows(&nth(1)));
+    let first = |name: &str| format!("{} 1. {name}", Icon::Script.glyph());
+    assert!(app.shows(&first(&READY_MADE[1].step_name())));
     app.press(egui::Key::Z, CTRL);
     app.click(ADD_STEP);
     app.click("Flat base");
-    assert!(app.shows(&nth(2)));
+    assert!(app.shows(&first("flat base")));
 }
 
 /// A step's values start from the model as last measured, or the box while it is empty.
@@ -136,4 +136,36 @@ fn only_the_dialog_on_top_has_the_keys() {
     app.click("Blank script");
     assert!(!app.shows("Hollow"));
     assert!(!app.quit);
+}
+
+#[test]
+fn a_category_shows_its_steps_alone_and_a_search_looks_in_all() {
+    let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
+    app.click(ADD_STEP);
+    app.click("Print");
+    assert!(app.shows("Hollow") && !app.shows("Ball") && !app.shows("True distances"));
+    app.click("Repair");
+    assert!(app.shows("True distances") && !app.shows("Hollow"));
+    app.send(egui::Event::Text("doughnut".to_string()));
+    app.settle();
+    assert!(app.shows("Torus") && !app.shows("True distances"));
+}
+
+/// Choices a script names are picked by name, and the step's value is set.
+#[test]
+fn a_choice_is_picked_from_a_list() {
+    let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
+    app.click(ADD_STEP);
+    app.click("Cylinder");
+    let place = |app: &TestApp, shown: &str| {
+        let drawn = app.drawn();
+        let mut lists = drawn.query_all_by_role(Role::ComboBox);
+        let list = lists.find(|list| list.0.value().as_deref() == Some(shown))?;
+        list.0.bounding_box()
+    };
+    // Its script tells what values it has once it has compiled.
+    app.run_until(|app| place(app, "Union").is_some());
+    app.click_in(place(&app, "Union").unwrap());
+    app.click("Subtraction");
+    assert!(place(&app, "Union").is_none() && place(&app, "Subtraction").is_some());
 }

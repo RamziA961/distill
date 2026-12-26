@@ -16,6 +16,14 @@ use distill_core::Aabb;
 use super::{History, OpenObject};
 use crate::{command::CommandError, measure::Reading};
 
+/// What a step added now would start on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extent {
+    /// The box around the model, or the work box while there is nothing in it.
+    pub bounds: Aabb,
+    pub is_empty: bool,
+}
+
 /// A model, and how many changes its steps had been through.
 type Version = (Entity, u64);
 
@@ -39,17 +47,19 @@ pub struct ModelSize<'w> {
 }
 
 impl ModelSize<'_> {
-    /// The box around the result of `object`, whose steps are `steps`, or its work box while
-    /// there is nothing in it. Refused as not ready while it is not known, which has it
+    /// How far the result of `object`, whose steps are `steps`, reaches. Refused as not ready while it is not known, which has it
     /// measured: ask again each frame until it is.
     pub fn of(
         &mut self,
         object: &OpenObject,
         steps: &[PipelineStep],
-    ) -> Result<Aabb, CommandError> {
+    ) -> Result<Extent, CommandError> {
         let work_box = object.box_size().map(|side| {
             let half = Vec3::splat(side / 2.0);
-            Aabb::new(-half, half)
+            Extent {
+                bounds: Aabb::new(-half, half),
+                is_empty: true,
+            }
         });
         if let Some(work_box) = work_box
             && steps.iter().all(|step| !step.enabled)
@@ -59,7 +69,10 @@ impl ModelSize<'_> {
         let version = (object.model, self.history.version());
         match &self.result.measured {
             Some((of, size)) if *of == version => match size {
-                Ok(Some(bounds)) => Ok(*bounds),
+                Ok(Some(bounds)) => Ok(Extent {
+                    bounds: *bounds,
+                    is_empty: false,
+                }),
                 Ok(None) => work_box.ok_or_else(|| {
                     CommandError::new("The steps leave nothing of the model to add that to.")
                 }),

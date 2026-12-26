@@ -48,6 +48,16 @@ fn onto(p: vec3<f32>, center: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f
     );
 }
 
+/// The point a shape around the y axis, such as `cylinder`, is evaluated at to show placed at
+/// `center`, its y axis pointing along `direction`, of any length but 0, and turned `turn`
+/// radians about it, counterclockwise with it pointing at you. Pointing straight up with no
+/// turn, it is only moved: `cone(upright(p, center, vec3<f32>(1.0, 0.0, 0.0), 0.0), 0.5, 0.2, 0.0)`
+/// points its tip along +x.
+fn upright(p: vec3<f32>, center: vec3<f32>, direction: vec3<f32>, turn: f32) -> vec3<f32> {
+    let q = onto(p, center, direction, turn);
+    return vec3<f32>(q.x, q.z, -q.y);
+}
+
 /// The point a field is evaluated at to show its side in front of a plane, where
 /// `dot(p, normal) > offset`, mirrored onto the side behind. To make a model symmetric
 /// across x = 0, copying its +x half: `sample_sdf(mirror(p, vec3<f32>(1.0, 0.0, 0.0), 0.0))`.

@@ -4,6 +4,7 @@
 //! The wgpu version must match Bevy's, so that Bevy's device, queue and textures can be
 //! passed straight in.
 
+mod attributes;
 mod band;
 mod blank;
 mod building;
@@ -26,6 +27,7 @@ mod true_distances;
 mod voxelize;
 mod wgpu_helpers;
 
+pub use attributes::{Places, start_at};
 pub use band::Band;
 pub use blank::BlankFields;
 pub use building::Building;
