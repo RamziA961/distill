@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use super::Model;
+use super::{Model, functions};
 use crate::editor::{
     Editor, OpenScript, ScriptPlace, highlight,
     icon::Icon,
@@ -43,6 +43,9 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
             if !cfg!(target_family = "wasm") {
                 move_button(ui, &mut editor.script);
             }
+            if runs {
+                functions_button(ui, &mut editor.functions);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if let Some(note) = problems.notes.first() {
                     show_note = first_note(ui, note);
@@ -57,9 +60,15 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
     for message in &problems.elsewhere {
         ui.colored_label(ui.visuals().error_fg_color, message);
     }
-    if let Some(open) = editor.open.as_mut() {
-        code(ui, open, &problems.notes, show_note, now);
+    let Some(open) = editor.open.as_mut() else {
+        return;
+    };
+    if let Some(shown) = &mut editor.functions {
+        functions::pane(ui, shown);
     }
+    egui::CentralPanel::no_frame().show(ui, |ui| {
+        code(ui, open, &problems.notes, show_note, now);
+    });
 }
 
 /// Everything wrong with `open`, the script of step `index`, from loading it to running it.
@@ -113,6 +122,21 @@ fn move_button(ui: &mut egui::Ui, place: &mut ScriptPlace) {
     let button = ui.add(egui::Button::new(icon.glyph()).small());
     if button.on_hover_text(hint).clicked() {
         *place = to;
+    }
+}
+
+/// Shows the library's functions beside the script, or hides them.
+fn functions_button(ui: &mut egui::Ui, shown: &mut Option<functions::Functions>) {
+    let text = format!("{} Functions", Icon::Functions.glyph());
+    let button = ui.add(egui::Button::selectable(shown.is_some(), text).small());
+    if button
+        .on_hover_text("Find what the library has for scripts to use")
+        .clicked()
+    {
+        *shown = match shown {
+            Some(_) => None,
+            None => Some(default()),
+        };
     }
 }
 

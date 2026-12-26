@@ -75,7 +75,9 @@ mod location;
 mod reference;
 
 pub use location::SourceLocation;
-pub use reference::{SCRIPT_MODULES, paragraphs, reference, summary};
+pub use reference::{
+    Function, Input, SCRIPT_MODULES, example_script, functions, paragraphs, reference, summary,
+};
 
 /// A shader that failed to compile or validate.
 #[derive(Clone, Debug, PartialEq)]

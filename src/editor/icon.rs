@@ -34,7 +34,6 @@ pub enum Icon {
     MoveUp,
     MoveDown,
     Remove,
-    /// Put back what it was.
     /// Something went wrong.
     Failed,
     Undo,
@@ -52,6 +51,8 @@ pub enum Icon {
     Pipeline,
     /// The script editor, and a step that runs a script.
     Script,
+    /// What scripts can use of the library.
+    Functions,
     /// A step built into the app.
     BuiltIn,
     /// Move to a window of its own.
@@ -91,6 +92,7 @@ impl Icon {
             Self::Done => regular::CHECK_CIRCLE,
             Self::Pipeline => regular::SIDEBAR_SIMPLE,
             Self::Script => regular::CODE,
+            Self::Functions => regular::BOOK_OPEN,
             Self::BuiltIn => regular::PACKAGE,
             Self::PopOut => regular::ARROW_SQUARE_OUT,
             Self::PutBack => regular::ARROW_SQUARE_IN,

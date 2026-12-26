@@ -7,7 +7,10 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_protocol::Operation;
 use strum::IntoEnumIterator;
 
-use super::layout::{Model, draw_editor};
+use super::{
+    layout::{Model, draw_editor},
+    search::found,
+};
 use crate::{
     command::{Command, RunCommand},
     dialog,
@@ -216,7 +219,15 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
         open.category = None;
     }
 
-    let found = found(&open.cards, &open.search, open.category);
+    let category = open.category;
+    let cards = (open.cards.iter())
+        .filter(|card| category.is_none_or(|category| card.category == category));
+    let found = found(
+        cards,
+        &open.search,
+        |card| card.title.clone(),
+        |card| format!("{} {}", card.does, card.when),
+    );
     let last = found.len().saturating_sub(1);
     let mut picked = open.picked.min(last);
     if let Some(to) = picked.checked_add_signed(moved).filter(|to| *to <= last) {
@@ -313,24 +324,6 @@ fn categories(ui: &mut egui::Ui, shown: &mut Option<Category>) {
             }
         }
     });
-}
-
-/// The cards of `category`, if any, with every word of `search` in them, those with all of it
-/// in their title first.
-fn found<'a>(cards: &'a [Card], search: &str, category: Option<Category>) -> Vec<&'a Card> {
-    let search = search.to_lowercase();
-    let words: Vec<&str> = search.split_whitespace().collect();
-    let has = |text: &str| {
-        let text = text.to_lowercase();
-        words.iter().all(|word| text.contains(word))
-    };
-    let (mut titled, told): (Vec<&Card>, Vec<&Card>) = cards
-        .iter()
-        .filter(|card| category.is_none_or(|category| card.category == category))
-        .filter(|card| has(&format!("{} {} {}", card.title, card.does, card.when)))
-        .partition(|card| has(&card.title));
-    titled.extend(told);
-    titled
 }
 
 /// A card's picture with its title under it, marked if it is `picked`.

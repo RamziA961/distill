@@ -30,6 +30,7 @@ use crate::{
     recovery::Recovery,
 };
 
+mod functions;
 mod history;
 mod pipeline;
 mod script;
@@ -37,6 +38,7 @@ mod script_window;
 mod top_bar;
 mod values;
 
+pub(super) use functions::Functions;
 pub(super) use script_window::ScriptWindowPlugin;
 
 /// The pipeline panel's starting width, in logical pixels.

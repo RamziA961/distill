@@ -24,6 +24,7 @@ mod legends;
 mod library;
 mod measure;
 mod notes;
+mod search;
 mod section_gizmo;
 mod toolbar;
 mod view_cube;
@@ -31,6 +32,7 @@ mod warnings;
 
 use frame_rate::FrameRate;
 pub use icon::Icon;
+use layout::Functions;
 #[cfg(test)]
 pub use library::BLANK;
 pub use measure::ModelTotals;
@@ -99,6 +101,8 @@ pub struct Editor {
     /// Whether the pipeline's panel is shown.
     show_pipeline: bool,
     script: ScriptPlace,
+    /// The library's functions beside the script, while they are shown.
+    functions: Option<Functions>,
     box_edit: Option<BoxEdit>,
     /// What may be wrong with the model, as it last settled.
     warnings: Vec<Warning>,
@@ -112,6 +116,7 @@ impl Default for Editor {
             selected: 0,
             show_pipeline: true,
             script: ScriptPlace::Panel,
+            functions: None,
             box_edit: None,
             warnings: Vec::new(),
             frame_rate: FrameRate::default(),

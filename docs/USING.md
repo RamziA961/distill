@@ -128,6 +128,12 @@ Scripts can import these modules from the `distill` library:
 - `distill::pattern`: patterns for texturing a surface
 - `distill::script`: functions for reading and smoothing the field
 
+To find a function, click **Functions** at the top of the script panel. Type what you want,
+such as "hole" or "round", and click a function to see what it does and how to use it.
+**Copy call** copies a call of it, to paste in your script and fill in its inputs. It uses
+the function's full path, so you do not have to import it. **Copy example** copies a whole
+script that works.
+
 The examples in `assets/scripts` show what they can do.
 
 If a script does not compile, the error is shown next to the line that caused it, and the
