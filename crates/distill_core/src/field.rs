@@ -230,7 +230,7 @@ impl<'a> Field<'a> {
         let past = |i: i32, j: i32, di: i32, dj: i32| {
             let inside = self.sample(at(i, j)?);
             let outside = self.sample(at(i + di, j + dj)?);
-            (inside < 0.0 && outside >= 0.0).then(|| inside / (inside - outside) * h)
+            (inside < 0.0 && outside >= 0.0).then_some(inside / (inside - outside) * h)
         };
         let furthest =
             |past: &mut dyn Iterator<Item = Option<f32>>| past.flatten().fold(0.0, f32::max);

@@ -106,7 +106,7 @@ impl SdfGrid {
         let inner = resolution.saturating_sub(2 * margin);
         let longest = bounds.extent().max_element();
         (inner > 0 && longest.is_finite() && longest > 0.0)
-            .then(|| longest * margin as f32 / inner as f32)
+            .then_some(longest * margin as f32 / inner as f32)
     }
 
     /// The grid's size along each axis.

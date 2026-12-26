@@ -479,7 +479,7 @@ fn the_ellipsoid_matches_its_formula() {
     assert_field(&grid, &values, 1e-5, |_, p| {
         let k0 = (p / radii).length();
         let k1 = (p / (radii * radii)).length();
-        (p.length() > grid.voxel_size / 2.0).then(|| k0 * (k0 - 1.0) / k1)
+        (p.length() > grid.voxel_size / 2.0).then_some(k0 * (k0 - 1.0) / k1)
     });
     let centre = values[grid.linear_index(grid.resolution / 2)];
     assert!(centre.is_finite() && centre < 0.0, "the centre: {centre}");

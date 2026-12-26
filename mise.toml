@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100", components = "clippy,rustfmt,rust-analyzer", targets = "wasm32-unknown-unknown" }
+rust = { version = "1.101", components = "clippy,rustfmt,rust-analyzer", targets = "wasm32-unknown-unknown" }
 # A sampling profiler, for `mise run profile`.
 "cargo:samply" = "0.13.1"
 # Formats Markdown, as `dprint.json` says.
