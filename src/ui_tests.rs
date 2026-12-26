@@ -6,6 +6,7 @@ mod files;
 #[cfg(feature = "gpu-tests")]
 mod gpu;
 mod notices;
+mod panels;
 mod recovery;
 mod steps;
 mod text_fields;
