@@ -9,6 +9,7 @@ use crate::editor::{
     icon::Icon,
     notes::{Note, Problems},
     step_title,
+    text_field::text_field,
 };
 
 /// Space between the end of a line and the note beside it, in logical pixels.
@@ -161,8 +162,7 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
     let changed = egui::ScrollArea::vertical()
         .show(ui, |ui| {
             let numbers = numbers_width(ui, lines);
-            let output = egui::TextEdit::multiline(text)
-                .id(id)
+            let field = egui::TextEdit::multiline(text)
                 .code_editor()
                 .margin(egui::Margin {
                     left: numbers as i8,
@@ -170,8 +170,8 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
                 })
                 .desired_width(f32::INFINITY)
                 .min_size(ui.available_size())
-                .layouter(&mut layouter)
-                .show(ui);
+                .layouter(&mut layouter);
+            let output = text_field(ui, id, field);
             draw_numbers(ui, &output, text, notes);
             let mut noted_lines = Vec::new();
             for (index, note) in notes.iter().enumerate() {

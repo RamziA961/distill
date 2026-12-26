@@ -4,7 +4,7 @@
 use bevy_egui::egui;
 use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
 
-use crate::editor::{highlight, search::found};
+use crate::editor::{highlight, search::found, text_field::text_field};
 
 /// Its starting and least widths, in logical pixels.
 const WIDTH: f32 = 340.0;
@@ -36,10 +36,9 @@ pub(super) fn pane(ui: &mut egui::Ui, shown: &mut Functions) {
 fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
     // Its own id rather than one from its place, as the script's is, for the same reason.
     let search = egui::TextEdit::singleline(&mut shown.search)
-        .id(search_id())
         .hint_text("Search functions, such as round or hole")
         .desired_width(f32::INFINITY);
-    let searched = ui.add(search).changed();
+    let searched = text_field(ui, search_id(), search).response.changed();
     let searching = !shown.search.trim().is_empty();
     let found = found(
         functions().iter().enumerate(),

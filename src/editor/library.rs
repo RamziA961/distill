@@ -10,6 +10,7 @@ use strum::IntoEnumIterator;
 use super::{
     layout::{Model, draw_editor},
     search::found,
+    text_field::text_field,
 };
 use crate::{
     command::{Command, RunCommand},
@@ -208,7 +209,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
         .hint_text("Search")
         .margin(egui::vec2(8.0, 6.0))
         .desired_width(f32::INFINITY);
-    let search = ui.add(search);
+    let search = text_field(ui, egui::Id::new("step search"), search).response;
     // After it is drawn, so the key that opened the window is not typed in it.
     if on_top {
         search.request_focus();

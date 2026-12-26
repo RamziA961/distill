@@ -65,7 +65,7 @@ js-sys = "0.3"
 rfd = { version = "0.18.0", features = ["file-handle-inner"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "IdbDatabase", "IdbFactory", "IdbKeyRange", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "DomException", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Clipboard", "Document", "Event", "HtmlAnchorElement", "IdbDatabase", "IdbFactory", "IdbKeyRange", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "KeyboardEvent", "Navigator", "DomException", "Url", "Window"] }
 
 [dev-dependencies]
 # Keep on a version made for bevy_egui's egui.

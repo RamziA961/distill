@@ -26,6 +26,7 @@ mod measure;
 mod notes;
 mod search;
 mod section_gizmo;
+mod text_field;
 mod toolbar;
 mod view_cube;
 mod warnings;
