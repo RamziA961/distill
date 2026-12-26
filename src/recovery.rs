@@ -1,24 +1,29 @@
 //! Keeping the open object's unsaved changes safe from a crash: a copy of them is kept while
-//! there are any, and one left behind is offered when the app next starts.
+//! there are any. One left behind is told of once, when the app next starts, and is in the
+//! Restore [`menu`] from then on, for a week.
 //!
 //! What there is to lose comes from [`Drafts`], and is put back through it; nothing else of
-//! the app is known here, nor is this known to it. The copies are the [`Store`]'s.
+//! objects is known here, nor is this known to them. The copies are the [`Store`]'s.
 
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task, block_on, poll_once},
 };
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::egui;
+use distill_core::object::ObjectFileError;
 use web_time::SystemTime;
 
 use crate::{
-    dialog, files,
-    object::{Draft, Drafts},
+    command::{CommandError, CommandFailed},
+    editor::Icon,
+    files,
+    notice::{Kind, Notice, Notices},
+    object::{Draft, DraftRestored, Drafts},
 };
 pub use place::Place;
-use store::{CopyFolder, LeftBehind, Store};
+use store::{CopyFolder, Lost, Store};
 use timing::Timing;
 
 // Each has the same functions.
@@ -31,13 +36,20 @@ mod timing;
 /// How often changes are looked for, and so about the most that is lost.
 pub const EVERY: Duration = Duration::from_secs(2);
 
+/// What the menu of copies left behind is called.
+const MENU: &str = "Restore";
+/// What the notice of them is about.
+const NOTICE: &str = "unsaved changes";
+/// How long it is shown for, in seconds.
+const NOTICE_SECONDS: f32 = 10.0;
+
 /// Keeps a copy of changes not saved, and offers those left behind.
 pub struct RecoveryPlugin {
     /// Where every running app's copies are.
     pub place: Place,
     /// How often changes are looked for.
     pub every: Duration,
-    /// Whether to offer copies left behind: not while the app has a job to do.
+    /// Whether to look for copies left behind: not while the app has a job to do.
     pub offers: bool,
 }
 
@@ -48,31 +60,48 @@ impl Plugin for RecoveryPlugin {
             work: None,
             kept: None,
             timing: Timing::new(self.every),
-            left: LeftBehind::default(),
+            lost: Vec::new(),
+            wanted: None,
+            read: None,
+            replaced: Vec::new(),
+            unwanted: Vec::new(),
         })
-        .add_systems(Update, keep);
+        .add_systems(Update, (tend, keep).chain());
         // A page is closed with no time for it. The browser asks first if there are changes to
         // lose, and they are offered back.
         if files::ON_DISK {
             app.add_systems(Last, forget_on_quitting);
         }
         if self.offers {
-            app.add_systems(Startup, find_lost)
-                .add_systems(EguiPrimaryContextPass, offer);
+            app.add_systems(Startup, find_lost);
         }
     }
 }
 
 #[derive(Resource)]
-struct Recovery {
+pub struct Recovery {
     /// Gone while it has work to do, as writing must not hold up a frame.
     store: Option<Store>,
     work: Option<Task<(Store, Done)>>,
     /// What there is a copy of, if any.
     kept: Option<Draft>,
     timing: Timing,
-    /// What is still to be offered.
-    left: LeftBehind,
+    /// The copies left behind, the newest first.
+    lost: Vec<Lost>,
+    /// The one last asked to be restored.
+    wanted: Option<Wanted>,
+    /// What was read of it, until it is asked to be opened.
+    read: Option<Result<Draft, ObjectFileError>>,
+    /// Copies of what is now open, needed until there is one of this app's.
+    replaced: Vec<Arc<CopyFolder>>,
+    /// Copies to remove.
+    unwanted: Vec<Arc<CopyFolder>>,
+}
+
+struct Wanted {
+    copy: Arc<CopyFolder>,
+    /// Whether it has been asked of the store.
+    is_read: bool,
 }
 
 /// What the store can be asked for, off the frame.
@@ -80,13 +109,18 @@ enum Work {
     Find,
     /// Keep a copy of this as it was then, or none.
     Keep(Option<Draft>, SystemTime),
-    Discard(CopyFolder),
+    Read(Arc<CopyFolder>),
+    /// Note that the user was told of these.
+    Tell(Vec<Arc<CopyFolder>>),
+    Discard(Vec<Arc<CopyFolder>>),
 }
 
 /// What came of it.
 enum Done {
-    Found(io::Result<LeftBehind>),
+    Found(io::Result<Vec<Lost>>),
     Kept(Option<Draft>, io::Result<()>),
+    Read(Arc<CopyFolder>, Result<Draft, ObjectFileError>),
+    Told(io::Result<()>),
     Discarded(io::Result<()>),
 }
 
@@ -99,7 +133,18 @@ impl Work {
                 Done::Kept(Some(draft), kept)
             }
             Self::Keep(None, _) => Done::Kept(None, store.forget().await),
-            Self::Discard(copy) => Done::Discarded(store.discard(copy).await),
+            Self::Read(copy) => {
+                let read = copy.read().await;
+                Done::Read(copy, read)
+            }
+            Self::Tell(copies) => {
+                let mut told = Ok(());
+                for copy in copies {
+                    told = told.and(copy.tell().await);
+                }
+                Done::Told(told)
+            }
+            Self::Discard(copies) => Done::Discarded(store.discard(copies).await),
         }
     }
 }
@@ -139,13 +184,47 @@ impl Recovery {
         }
     }
 
+    /// Has `copy`, one of those left behind, opened as soon as it can be.
+    fn restore(&mut self, copy: Arc<CopyFolder>) {
+        self.read = None;
+        self.wanted = Some(Wanted {
+            copy,
+            is_read: false,
+        });
+    }
+
+    /// Takes `copy` off those left behind.
+    fn take_off(&mut self, copy: &Arc<CopyFolder>) {
+        self.lost.retain(|lost| !Arc::ptr_eq(&lost.copy, copy));
+    }
+
+    /// Has `copy`, one of those left behind, removed.
+    fn discard(&mut self, copy: Arc<CopyFolder>) {
+        self.take_off(&copy);
+        self.unwanted.push(copy);
+    }
+
+    /// The same, of the open object as it is. Not if that cannot be read yet.
+    fn is_up_to_date_with(&self, drafts: &Drafts) -> bool {
+        let unsaved = drafts.unsaved();
+        unsaved.is_ok_and(|unsaved| self.is_up_to_date(unsaved.as_ref()))
+    }
+
     fn take_in(&mut self, done: Done) {
         match done {
-            Done::Found(Ok(left)) => self.left = left,
+            Done::Found(Ok(lost)) => self.lost = lost,
             Done::Found(Err(error)) => {
                 error!("Could not look for unsaved changes left behind: {error}");
             }
-            Done::Discarded(Ok(())) => {}
+            Done::Read(copy, read) => {
+                // Unless another has been asked for meanwhile.
+                let wanted = self.wanted.as_ref();
+                if wanted.is_some_and(|wanted| Arc::ptr_eq(&wanted.copy, &copy)) {
+                    self.read = Some(read);
+                }
+            }
+            Done::Told(Ok(())) | Done::Discarded(Ok(())) => {}
+            Done::Told(Err(error)) => warn!("Could not note that a copy was told of: {error}"),
             Done::Discarded(Err(error)) => error!("Could not remove a copy: {error}"),
             Done::Kept(draft, Ok(())) => {
                 self.kept = draft;
@@ -165,6 +244,126 @@ impl Recovery {
 /// Looks for copies left behind, off the frame, as they may be large.
 fn find_lost(mut recovery: ResMut<Recovery>) {
     recovery.start(Work::Find);
+}
+
+/// Tells of the copies left behind, and restores and removes those asked for, a step at a time
+/// as the store is free.
+fn tend(
+    mut recovery: ResMut<Recovery>,
+    mut drafts: Drafts,
+    mut restored: MessageReader<DraftRestored>,
+    mut notices: ResMut<Notices>,
+    mut failures: MessageWriter<CommandFailed>,
+) {
+    let recovery = &mut *recovery;
+    let restored = restored.read().count() > 0;
+    if restored && let Some(Wanted { copy, .. }) = recovery.wanted.take() {
+        recovery.take_off(&copy);
+        recovery.replaced.push(copy);
+    }
+    if recovery.store(false).is_none() {
+        return;
+    }
+    // Not at once: what was restored is the open object from the next frame.
+    if !restored && !recovery.replaced.is_empty() && recovery.is_up_to_date_with(&drafts) {
+        recovery.unwanted.append(&mut recovery.replaced);
+    }
+
+    if let Some(read) = recovery.read.take() {
+        match (read, &recovery.wanted) {
+            (Ok(draft), _) => drafts.restore(draft),
+            (Err(error), Some(wanted)) => {
+                let place = wanted.copy.place();
+                failures.write(CommandFailed(CommandError::new(format!(
+                    "Could not restore unsaved changes: the copy cannot be read: {error}. It is \
+                     in {place}"
+                ))));
+                recovery.wanted = None;
+            }
+            (Err(_), None) => {}
+        }
+    }
+    if let Some(wanted) = &mut recovery.wanted
+        && !wanted.is_read
+    {
+        wanted.is_read = true;
+        let copy = wanted.copy.clone();
+        notices.dismiss(NOTICE);
+        recovery.start(Work::Read(copy));
+    } else if !recovery.unwanted.is_empty() {
+        notices.dismiss(NOTICE);
+        let unwanted = std::mem::take(&mut recovery.unwanted);
+        recovery.start(Work::Discard(unwanted));
+    } else if recovery.lost.iter().any(|lost| !lost.told) {
+        let new: Vec<_> = recovery.lost.iter().filter(|lost| !lost.told).collect();
+        notices.show(notice_of(&new));
+        let copies: Vec<_> = new.iter().map(|lost| lost.copy.clone()).collect();
+        for lost in &mut recovery.lost {
+            lost.told = true;
+        }
+        recovery.start(Work::Tell(copies));
+    }
+}
+
+/// Tells of `new`, the copies not told of before, and where they are.
+fn notice_of(new: &[&Lost]) -> Notice {
+    let whose = match new {
+        [one] => one.name.clone().unwrap_or_else(|| "an object".to_string()),
+        several => format!("{} objects", several.len()),
+    };
+    Notice {
+        about: NOTICE,
+        kind: Kind::Reminder,
+        text: format!("Unsaved changes to {whose} are under {MENU}"),
+        more: "At the top of the window, for a week".to_string(),
+        seconds: NOTICE_SECONDS,
+    }
+}
+
+/// The menu of copies left behind, each to restore or discard. It is greyed out while there are
+/// none, or nowhere to keep them.
+pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
+    let Some(recovery) = recovery.filter(|recovery| !recovery.lost.is_empty()) else {
+        ui.add_enabled(false, egui::Button::new(MENU))
+            .on_disabled_hover_text("There are no unsaved changes from before");
+        return;
+    };
+    let (mut restore, mut discard) = (None, Vec::new());
+    ui.menu_button(MENU, |ui| {
+        for lost in &recovery.lost {
+            ui.horizontal(|ui| {
+                let name = lost.name.as_deref().unwrap_or("Cannot be read");
+                let item = ui.button(format!("{name}, {}", ago(lost.taken)));
+                let item = if lost.saved_since {
+                    item.on_hover_text(
+                        "The object has been saved since, so these changes may be older than \
+                         what is in its file. Save will ask where to put them.",
+                    )
+                } else {
+                    item
+                };
+                if item.clicked() {
+                    restore = Some(lost.copy.clone());
+                    ui.close();
+                }
+                let bin = ui.button(Icon::Remove.glyph());
+                if bin.on_hover_text("Discard").clicked() {
+                    discard.push(lost.copy.clone());
+                }
+            });
+        }
+        ui.separator();
+        if recovery.lost.len() > 1 && ui.button("Discard all").clicked() {
+            discard = recovery.lost.iter().map(|lost| lost.copy.clone()).collect();
+        }
+        ui.weak("Unsaved changes are kept for a week");
+    });
+    if let Some(copy) = restore {
+        recovery.restore(copy);
+    }
+    for copy in discard {
+        recovery.discard(copy);
+    }
 }
 
 /// Keeps the copy as the object is: written when it has changed, and gone once it is saved.
@@ -202,8 +401,11 @@ pub fn look_every(world: &mut World, every: Duration) {
 #[cfg(test)]
 pub fn is_at_rest(world: &mut World) -> bool {
     let at_rest = |recovery: Res<Recovery>, drafts: Drafts| {
-        let unsaved = drafts.unsaved();
-        recovery.work.is_none() && unsaved.is_ok_and(|it| recovery.is_up_to_date(it.as_ref()))
+        let reading = recovery.wanted.as_ref().is_some_and(|it| !it.is_read);
+        let tending = reading || recovery.read.is_some() || !recovery.replaced.is_empty();
+        let told = recovery.lost.iter().all(|lost| lost.told);
+        (recovery.work.is_none() && !tending && told && recovery.unwanted.is_empty())
+            && recovery.is_up_to_date_with(&drafts)
     };
     world.run_system_cached(at_rest).unwrap()
 }
@@ -211,89 +413,23 @@ pub fn is_at_rest(world: &mut World) -> bool {
 /// Leaves no copy when the app is closed as it should be, which asks about unsaved changes
 /// first. One stopped otherwise, as from its terminal, leaves its copy.
 fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Recovery>) {
-    if exits.read().any(AppExit::is_success)
-        && let Some(store) = recovery.store(true)
-        && let Err(error) = block_on(store.forget())
+    if !exits.read().any(AppExit::is_success) {
+        return;
+    }
+    let mut unwanted = std::mem::take(&mut recovery.unwanted);
+    unwanted.append(&mut recovery.replaced);
+    if let Some(store) = recovery.store(true)
+        && let Err(error) =
+            block_on(async { store.discard(unwanted).await.and(store.forget().await) })
     {
         error!("Could not remove the copy of changes no longer wanted: {error}");
     }
 }
 
-/// Offers the copies left behind, one at a time, until one is restored.
-fn offer(mut contexts: EguiContexts, mut recovery: ResMut<Recovery>, mut drafts: Drafts) -> Result {
-    // Not over changes made meanwhile, such as by an agent: restoring would lose them.
-    if (recovery.left.lost.is_empty() && recovery.left.unreadable.is_empty())
-        || !matches!(drafts.unsaved(), Ok(None))
-    {
-        return Ok(());
-    }
-    // Restoring needs the store, with no copy of its own.
-    if recovery.store(false).is_none() || !recovery.timing.is_clear() {
-        return Ok(());
-    }
-    let ctx = contexts.ctx_mut()?.clone();
-    let Some(lost) = recovery.left.lost.first() else {
-        tell_of_unreadable(&ctx, &mut recovery);
-        return Ok(());
-    };
-    let title = format!("Restore unsaved changes to {}?", lost.draft.name);
-    let mut body = format!("distill closed before they were saved, {}.", ago(lost.age));
-    if lost.saved_since {
-        body += " The object has been saved since, so they may be older than what is in its \
-                 file. If you restore them, Save will ask where to put them.";
-    }
-    let ((restore, discard), left) = dialog::show(&ctx, "recovery", &title, &body, |ui, _| {
-        let restore = dialog::main_button(ui, "Restore");
-        (restore, dialog::losing_button(ui, "Discard"))
-    });
-    if restore {
-        let lost = recovery.left.lost.remove(0);
-        let draft = lost.draft.clone();
-        // The rest are offered at the next start, not over this one.
-        recovery.left = LeftBehind::default();
-        if let Some(store) = recovery.store(false) {
-            store.adopt(lost);
-        }
-        recovery.kept = Some(draft.clone());
-        recovery.timing.start(true);
-        drafts.restore(draft);
-    } else if discard {
-        let copy = recovery.left.lost.remove(0).copy;
-        recovery.start(Work::Discard(copy));
-    } else if left {
-        // Kept, and offered again at the next start.
-        recovery.left = LeftBehind::default();
-    }
-    Ok(())
-}
-
-/// Tells of a copy that cannot be read, which may still be of use to someone.
-fn tell_of_unreadable(ctx: &bevy_egui::egui::Context, recovery: &mut Recovery) {
-    let Some(unreadable) = recovery.left.unreadable.first() else {
-        return;
-    };
-    let body = format!(
-        "distill closed before they were saved, and the copy it kept cannot be read: {}.\n\nIt \
-         is in {}",
-        unreadable.error,
-        unreadable.copy.place()
-    );
-    let title = "Could not restore unsaved changes";
-    let ((keep, discard), away) = dialog::show(ctx, "unreadable copy", title, &body, |ui, _| {
-        let keep = dialog::main_button(ui, "Keep");
-        (keep, dialog::losing_button(ui, "Discard"))
-    });
-    if discard {
-        let copy = recovery.left.unreadable.remove(0).copy;
-        recovery.start(Work::Discard(copy));
-    } else if keep || away {
-        // Told of again at the next start.
-        recovery.left.unreadable.remove(0);
-    }
-}
-
-/// How long ago something `age` old was, as it is said.
-fn ago(age: Duration) -> String {
+/// How long ago `then` was, as it is said.
+fn ago(then: SystemTime) -> String {
+    // The clock may have been set back since.
+    let age = SystemTime::now().duration_since(then).unwrap_or_default();
     let minutes = age.as_secs() / 60;
     let (count, unit) = match minutes {
         0 => return "moments ago".into(),
@@ -312,13 +448,13 @@ mod tests {
     #[test]
     fn how_long_ago_is_said_in_one_unit() {
         for (seconds, said) in [
-            (59, "moments ago"),
+            (50, "moments ago"),
             (60, "1 minute ago"),
-            (3599, "59 minutes ago"),
+            (3590, "59 minutes ago"),
             (7200, "2 hours ago"),
             (90_000, "1 day ago"),
         ] {
-            assert_eq!(ago(Duration::from_secs(seconds)), said);
+            assert_eq!(ago(SystemTime::now() - Duration::from_secs(seconds)), said);
         }
     }
 }

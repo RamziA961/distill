@@ -372,7 +372,7 @@ mod tests {
     use distill_bevy::PipelineStep;
 
     use super::*;
-    use crate::object::Drafts;
+    use crate::object::{Drafts, drafts::RestoreDraft};
 
     /// Taken for having none, its copy would be removed.
     #[test]
@@ -382,6 +382,7 @@ mod tests {
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Messages<RestoreDraft>>();
         let unsaved = |world: &mut World| {
             let look = |drafts: Drafts| drafts.unsaved().map(|draft| draft.is_some());
             world.run_system_once(look).unwrap()

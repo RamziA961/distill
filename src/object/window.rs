@@ -13,7 +13,8 @@ use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
-    FileCommand, OpenObject,
+    Draft, DraftRestored, FileCommand, OpenObject,
+    drafts::RestoreDraft,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{
@@ -46,6 +47,8 @@ struct OpenFirst(Option<First>);
 impl Plugin for ObjectWindowPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
+            .add_message::<RestoreDraft>()
+            .add_message::<DraftRestored>()
             .init_resource::<Prompts>()
             .insert_resource(OpenFirst(self.first.clone()))
             .add_systems(Startup, open_first)
@@ -54,6 +57,7 @@ impl Plugin for ObjectWindowPlugin {
                 (
                     ask_to_quit,
                     handle_requests,
+                    restore_draft,
                     finish_dialog,
                     act_on_answer,
                     show_failures,
@@ -100,6 +104,8 @@ enum Next {
     New,
     /// The file picked, with Open or ImportMesh.
     Open(FileCommand, Picked),
+    /// Changes that were not saved, from before.
+    Restore(Box<Draft>),
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +121,7 @@ struct Desk<'w, 's> {
     object: Option<ResMut<'w, OpenObject>>,
     models: Models<'w, 's>,
     exit: MessageWriter<'w, AppExit>,
+    restored: MessageWriter<'w, DraftRestored>,
 }
 
 impl Desk<'_, '_> {
@@ -145,6 +152,11 @@ impl Desk<'_, '_> {
                 // Not before now: the open object may just have been saved there.
                 (self.models.load(command, &path, picked.read(), object))
                     .map_err(|error| failure(command, &path, &error))
+            }
+            Next::Restore(draft) => {
+                self.models.replace(object, *draft, false);
+                self.restored.write(DraftRestored);
+                Ok(())
             }
         };
         if let Err(error) = done {
@@ -232,6 +244,15 @@ fn handle_requests(
             FileCommand::New => desk.go_on(Next::New),
             FileCommand::Quit => desk.go_on(Next::Quit),
         }
+    }
+}
+
+/// Opens a draft asked for, unless the window is waiting on the user for something else.
+fn restore_draft(mut drafts: MessageReader<RestoreDraft>, mut desk: Desk) {
+    if let Some(RestoreDraft(draft)) = drafts.read().last()
+        && matches!(desk.prompts.asking, Asking::Nothing)
+    {
+        desk.go_on(Next::Restore(Box::new(draft.clone())));
     }
 }
 

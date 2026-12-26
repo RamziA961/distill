@@ -136,3 +136,4 @@ none.
 | 2026-12-26 | Steps come ready made (`src/ready_made.rs`): scripts in `assets/steps` whose comments say what they do and what their values start at for the model. One searchable window, with pictures, adds these, the built-in ones and blank scripts, in place of two buttons. |
 | 2026-12-26 | `distill::sdf` has a prism with any number of sides, a wedge and a tube, all true distances. |
 | 2026-12-26 | Nine shapes come as ready-made steps, each a union, subtraction or intersection with the model. A script names a value's choices with `@choices(…)`, shown as a list, and the window for adding a step has categories. |
+| 2026-12-26 | What needs no answer, such as what an export wrote, is a faint, coloured notice at the top left of the 3D view that goes by itself. Unsaved changes left by a crash are told of once that way, not asked about, and stay in a Restore menu for a week. |

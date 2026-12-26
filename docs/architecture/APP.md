@@ -48,13 +48,15 @@ that change far more often.
 While the open object has unsaved changes, a copy of it is kept, written about every two
 seconds if anything changed. It goes once they are saved or discarded. The app holds its
 copy for as long as it runs, so one that nothing holds when the app starts was left by a
-crash, and is offered back, or removed if it was never finished.
+crash. It is told of once, in a notice, and is in the Restore menu for a week; one that was
+never finished is removed. Only what is said of a copy is read at the start, and its mesh
+once it is restored. It is then kept until the app has a copy of its own.
 
 The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
-unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
-nothing of it. A copy is a folder with the mesh in a file of its own, so a change writes the
-rest and not the mesh. If the object's own file is newer than the copy, the offer says so,
-and what is restored is saved as another.
+unsaved changes, and asking to put one back, which first asks about changes it would lose.
+Recovery knows nothing else of objects, and objects nothing of it. A copy is a folder with
+the mesh in a file of its own, so a change writes the rest and not the mesh. If the object's
+own file is newer than the copy, the menu says so, and what is restored is saved as another.
 
 The rules are the same everywhere, in `Store`. Only where the folders are differs, `Place`:
 on disk, in the user's data folder, each held by a locked file; in a browser, in the site's
@@ -148,6 +150,7 @@ gives the same pages, as some clients, and the sub-agents of others, cannot read
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs` |
+| Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |

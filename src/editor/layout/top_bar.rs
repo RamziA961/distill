@@ -13,6 +13,7 @@ use crate::{
     keymap::Action,
     object::History,
     output,
+    recovery::{self, Recovery},
 };
 
 /// Draws the bar's contents.
@@ -21,6 +22,7 @@ pub(super) fn contents(
     editor: &mut Editor,
     model: &Model,
     history: &History,
+    recovery: Option<&mut Recovery>,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
 ) {
@@ -32,6 +34,7 @@ pub(super) fn contents(
         if export.on_hover_text(Action::Export.hint()).clicked() {
             requests.write(Action::Export);
         }
+        recovery::menu(ui, recovery);
         ui.separator();
         history::undo_buttons(ui, history, requests);
         history::menu(ui, history, actions);

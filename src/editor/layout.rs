@@ -24,7 +24,9 @@ use crate::{
     camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     command::{Command, RunCommand},
     keymap::Action,
+    notice,
     object::{History, OpenObject},
+    recovery::Recovery,
 };
 
 mod history;
@@ -143,6 +145,7 @@ pub(super) fn draw_editor(
     mut editor: ResMut<Editor>,
     model: Model,
     mut history: ResMut<History>,
+    mut recovery: Option<ResMut<Recovery>>,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&mut Camera, &OrbitCamera), With<MainCamera>>,
@@ -162,6 +165,7 @@ pub(super) fn draw_editor(
             &mut editor,
             &model,
             &history,
+            recovery.as_deref_mut(),
             &mut requests,
             &mut actions,
         );
@@ -201,6 +205,7 @@ pub(super) fn draw_editor(
     let toolbar = draw_toolbar(&ctx, view, &mut shown, &mut requests);
     let rotation = orbit.rotation();
     draw_view_cube(&ctx, view, toolbar, rotation, &mut turns, &mut requests);
+    notice::place(&ctx, view, toolbar);
     if model.is_empty() {
         draw_empty(&ctx, view);
     }

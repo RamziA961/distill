@@ -28,11 +28,20 @@ impl Draft {
     }
 }
 
+/// Asks to open this in place of the open object, which may first ask about that one's changes.
+#[derive(Message)]
+pub(super) struct RestoreDraft(pub(super) Draft);
+
+/// The draft last asked for was opened: its changes are the open object's.
+#[derive(Message)]
+pub struct DraftRestored;
+
 /// Taking and restoring drafts of the open object.
 #[derive(SystemParam)]
 pub struct Drafts<'w, 's> {
     object: Option<Res<'w, OpenObject>>,
     models: Models<'w, 's>,
+    restore: MessageWriter<'w, RestoreDraft>,
 }
 
 impl Drafts<'_, '_> {
@@ -45,8 +54,9 @@ impl Drafts<'_, '_> {
         }
     }
 
-    /// Opens `draft` in place of the open object, its changes still not saved.
+    /// Opens `draft` in place of the open object, its changes still not saved, unless the user
+    /// would rather keep changes to that one. [`DraftRestored`] says once it is open.
     pub fn restore(&mut self, draft: Draft) {
-        self.models.replace(self.object.as_deref(), draft, false);
+        self.restore.write(RestoreDraft(draft));
     }
 }

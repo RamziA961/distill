@@ -1,5 +1,5 @@
 //! The Export panel, under its button in the top bar: picks a format, asks the system's file
-//! dialog where to write, and notes what was saved. The window keeps drawing meanwhile: the
+//! dialog where to write, and gives notice of what was saved. The window keeps drawing meanwhile: the
 //! GPU is not waited for, and the files are written on another thread.
 
 use std::{
@@ -24,6 +24,7 @@ use crate::{
     editor::Icon,
     files::{self, Picking, starting_in},
     keymap::Action,
+    notice::{Kind, Notice, Notices},
     object::OpenObject,
 };
 
@@ -60,8 +61,6 @@ pub struct ExportPanel {
     folder: Option<PathBuf>,
     /// Why the last export failed, until the next.
     error: Option<CommandError>,
-    /// What the last export wrote, shown for a while.
-    saved: Option<Saved>,
 }
 
 impl Default for ExportPanel {
@@ -72,18 +71,8 @@ impl Default for ExportPanel {
             slices: SliceKind::default(),
             folder: None,
             error: None,
-            saved: None,
         }
     }
-}
-
-/// What an export wrote.
-struct Saved {
-    what: String,
-    /// The folder it is in.
-    folder: PathBuf,
-    /// How much longer to show it, in seconds.
-    left: f32,
 }
 
 enum Stage {
@@ -186,7 +175,6 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
         }
         if panel.stage.is_none() {
             panel.error = None;
-            panel.saved = None;
             panel.stage = Some(Stage::Choosing);
         }
         if slices {
@@ -247,7 +235,11 @@ fn export(world: &mut World) {
     let mut panel = world.resource_mut::<ExportPanel>();
     match result {
         Ok(ControlFlow::Continue(stage)) => panel.stage = Some(stage),
-        Ok(ControlFlow::Break(outcome)) => panel.saved = saved(outcome),
+        Ok(ControlFlow::Break(outcome)) => {
+            if let Some(notice) = saved(&outcome) {
+                world.resource_mut::<Notices>().show(notice);
+            }
+        }
         Err(error) => {
             panel.error = Some(error);
             panel.stage = Some(Stage::Choosing);
@@ -298,16 +290,18 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
     Ok(ControlFlow::Continue(stage))
 }
 
-/// What `outcome` says was written.
-fn saved(outcome: Outcome) -> Option<Saved> {
+/// Notice of what `outcome` says was written.
+fn saved(outcome: &Outcome) -> Option<Notice> {
     let Outcome::Written { dir, files } = outcome else {
         return None;
     };
     let names = files.iter().filter_map(|file| file.file_name()?.to_str());
-    Some(Saved {
-        what: names.collect::<Vec<_>>().join(", "),
-        folder: dir,
-        left: SAVED_SECONDS,
+    Some(Notice {
+        about: "export",
+        kind: Kind::Done,
+        text: format!("Saved {}", names.collect::<Vec<_>>().join(", ")),
+        more: files::place(dir),
+        seconds: SAVED_SECONDS,
     })
 }
 
@@ -315,10 +309,8 @@ fn saved(outcome: Outcome) -> Option<Saved> {
 const WIDTH: f32 = 272.0;
 /// The space between its parts.
 const GAP: f32 = 12.0;
-/// How long what was saved is shown, in seconds.
+/// How long the notice of what was saved is shown, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
-/// The most of that one frame uses up, in seconds: writing holds frames up in a browser.
-const LONGEST_FRAME: f32 = 0.1;
 
 fn button_id() -> egui::Id {
     egui::Id::new("export button")
@@ -348,13 +340,11 @@ fn draw_panel(
     mut panel: ResMut<ExportPanel>,
     object: Option<Res<OpenObject>>,
     statuses: Query<&PipelineStatus>,
-    time: Res<Time<Real>>,
     mut was_open: Local<bool>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let opened = !std::mem::replace(&mut *was_open, panel.stage.is_some());
     if panel.stage.is_none() {
-        draw_saved(&ctx, &mut panel, time.delta_secs());
         return Ok(());
     }
     if opened {
@@ -528,57 +518,9 @@ fn main_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
         .inner
 }
 
-/// Notes what was last saved, where the panel was, for [`SAVED_SECONDS`].
-fn draw_saved(ctx: &egui::Context, panel: &mut ExportPanel, frame_seconds: f32) {
-    let Some(saved) = &mut panel.saved else {
-        return;
-    };
-    saved.left -= frame_seconds.min(LONGEST_FRAME);
-    if saved.left < 0.0 {
-        panel.saved = None;
-        return;
-    }
-    area(ctx, "saved").0.show(ctx, |ui| {
-        frame(ui).show(ui, |ui| {
-            // The panel's width and two lines, however long the names are.
-            ui.set_width(WIDTH);
-            ui.horizontal(|ui| {
-                let done = egui::RichText::new(Icon::Done.glyph()).size(18.0);
-                ui.label(done.color(ui.visuals().hyperlink_color));
-                let what = format!("Saved {}", saved.what);
-                ui.add(egui::Label::new(egui::RichText::new(&what).strong()).truncate())
-                    .on_hover_text(what);
-            });
-            let folder = files::place(&saved.folder);
-            ui.add(egui::Label::new(egui::RichText::new(&folder).color(QUIET)).truncate())
-                .on_hover_text(folder);
-        });
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Else it would come back once the panel closes, as if of an export that failed since.
-    #[test]
-    fn opening_the_panel_drops_the_note_of_the_last_export() {
-        let mut app = App::new();
-        app.add_message::<Action>()
-            .insert_resource(ExportPanel {
-                saved: saved(Outcome::Written {
-                    dir: PathBuf::new(),
-                    files: Vec::new(),
-                }),
-                ..default()
-            })
-            .add_systems(Update, open_panel);
-        app.world_mut().write_message(Action::Export);
-        app.update();
-        let panel = app.world().resource::<ExportPanel>();
-        assert!(panel.stage.is_some());
-        assert!(panel.saved.is_none());
-    }
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("distill-{name}-{}", std::process::id()));
