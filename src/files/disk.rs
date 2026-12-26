@@ -10,15 +10,26 @@ use bevy::tasks::IoTaskPool;
 use distill_core::parallel;
 use rfd::{AsyncFileDialog, FileHandle};
 
-use super::{Opened, Picking};
+use super::Picking;
+
+/// A file picked to be read.
+pub struct Picked {
+    pub path: PathBuf,
+}
+
+impl Picked {
+    /// What it holds now, which may not be what it held when it was picked.
+    pub fn read(self) -> io::Result<Vec<u8>> {
+        std::fs::read(self.path)
+    }
+}
 
 /// Has `dialog` ask for a file to read.
-pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Opened> {
+pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Picked> {
     let picked = dialog.pick_file();
     Picking(IoTaskPool::get().spawn(async move {
         let path = path(picked.await)?;
-        let contents = std::fs::read(&path);
-        Some(Opened { path, contents })
+        Some(Picked { path })
     }))
 }
 

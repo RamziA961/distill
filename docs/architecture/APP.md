@@ -16,6 +16,7 @@ flowchart LR
 ```
 
 - [The open object](#the-open-object)
+- [Recovery](#recovery)
 - [Commands and history](#commands-and-history)
 - [The editor](#the-editor)
 - [Exports and measuring](#exports-and-measuring)
@@ -42,6 +43,19 @@ it. In it are:
 A mesh is much smaller there than as text, and is an entry of its own, apart from the steps
 that change far more often.
 
+## Recovery
+
+While the open object has unsaved changes, a copy of it is kept in the user's data folder,
+written about every two seconds if anything changed. It goes once they are saved or
+discarded. One still there when the app starts, with no app running that holds it, was left
+by a crash, and is offered back, or removed if it was never finished.
+
+The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
+unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
+nothing of it. A copy is a folder with the mesh in a file of its own, so a change writes the
+rest and not the mesh. If the object's own file is newer than the copy, the offer says so,
+and what is restored is saved as another. A browser keeps none yet.
+
 ## Commands and history
 
 Everything done to the object is a `Command`, as data: open, import, save, export, and each
@@ -58,7 +72,8 @@ script are one change.
 
 The top bar, the pipeline and script panels and the toolbar are drawn with `bevy_egui`, used
 by the app only. Their buttons and the keys send commands as messages. The dialogs and the
-unsaved-changes question come before a command is sent.
+unsaved-changes question come before a command is sent. The question comes last, once a file
+is picked, so its answer is about the object as it is; only one of them is open at a time.
 
 One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
 its `Action`s, so nothing works only by keyboard.
@@ -121,6 +136,7 @@ clients, and the sub-agents of others, cannot read resources.
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
+| Recovery | `src/recovery.rs`, with its folders in `src/recovery/disk.rs`; `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |

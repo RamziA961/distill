@@ -467,7 +467,7 @@ mod tests {
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,
             pipeline: pipeline.clone(),
-            saved: steps(),
+            saved: Some(steps()),
             model,
         });
         world
@@ -553,7 +553,7 @@ mod tests {
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,
             pipeline,
-            saved: steps(),
+            saved: Some(steps()),
             model,
         });
         app.update();

@@ -14,6 +14,7 @@ use distill_core::{
 
 use super::{
     OpenObject,
+    drafts::Draft,
     file::{self, ObjectError, Source},
     file_name,
 };
@@ -52,6 +53,35 @@ impl Models<'_, '_> {
     /// Whether `object` has changes not saved.
     pub(super) fn unsaved(&self, object: &OpenObject) -> bool {
         object.unsaved(&self.pipelines, &self.sources)
+    }
+
+    /// `object` as it is, with edits still settling in the editor, if it has changes not
+    /// saved. The edits are left to settle.
+    pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
+        let mut steps = object.steps(&self.pipelines, &self.sources)?;
+        if let Some((typed_in, text)) = self.editor.as_ref().and_then(|editor| editor.typing())
+            && let Some(pipeline) = self.pipelines.get(&object.pipeline)
+        {
+            for (step, file) in pipeline.steps.iter().zip(&mut steps) {
+                if step
+                    .script()
+                    .is_some_and(|script| script.source.id() == typed_in)
+                    && let Some(script) = file.script_mut()
+                {
+                    script.text = text.to_string();
+                }
+            }
+        }
+        let unsaved =
+            object.saved.as_ref() != Some(&steps) || object.box_size() != object.saved_size;
+        Ok(unsaved.then(|| Draft {
+            name: object.name.clone(),
+            path: object.path.clone(),
+            file: ObjectFile {
+                steps,
+                source: object.source.clone(),
+            },
+        }))
     }
 
     /// Puts edits still settling in the editor into `object`, as they are part of what is
@@ -96,14 +126,20 @@ impl Models<'_, '_> {
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
         let bytes = contents?;
-        let (object_path, file) = if command == FileCommand::Open {
+        let (path_saved, file) = if command == FileCommand::Open {
             (Some(path.to_path_buf()), ObjectFile::read(&bytes)?)
         } else {
             let source = file::import(path, bytes)?;
             let steps = Vec::new();
             (None, ObjectFile { steps, source })
         };
-        self.replace(old, object_path, file_name(path), file)
+        let draft = Draft {
+            name: file_name(path),
+            path: path_saved,
+            file,
+        };
+        self.replace(old, draft, true);
+        Ok(())
     }
 
     /// Starts an object with no mesh and no steps, in a work box `size` model units a side
@@ -118,18 +154,18 @@ impl Models<'_, '_> {
             steps: Vec::new(),
             source: SourceFile::Blank(work_box),
         };
-        self.replace(old, None, BLANK_NAME.into(), file)
+        let draft = Draft {
+            name: BLANK_NAME.into(),
+            path: None,
+            file,
+        };
+        self.replace(old, draft, true);
+        Ok(())
     }
 
-    /// Puts the object in `file`, called `name` and saved at `path` if it is, in place of
-    /// `old`.
-    fn replace(
-        &mut self,
-        old: Option<&OpenObject>,
-        path: Option<PathBuf>,
-        name: String,
-        file: ObjectFile,
-    ) -> Result<(), ObjectError> {
+    /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save.
+    pub(super) fn replace(&mut self, old: Option<&OpenObject>, draft: Draft, saved: bool) {
+        let Draft { name, path, file } = draft;
         let source = file::load(&file.source);
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
@@ -147,10 +183,9 @@ impl Models<'_, '_> {
             saved_size: file.source.box_size(),
             source: file.source,
             pipeline,
-            saved: file.steps,
+            saved: saved.then_some(file.steps),
             model,
         });
-        Ok(())
     }
 
     /// Spawns the entity `pipeline` runs on, from `source`. Only its children, the result
@@ -334,8 +369,35 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use distill_bevy::PipelineStep;
 
     use super::*;
+    use crate::object::Drafts;
+
+    /// Taken for having none, its copy would be removed.
+    #[test]
+    fn an_object_that_cannot_be_read_may_have_changes() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<Pipeline>>();
+        world.init_resource::<Assets<ScriptSource>>();
+        let unsaved = |world: &mut World| {
+            let look = |drafts: Drafts| drafts.unsaved().map(|draft| draft.is_some());
+            world.run_system_once(look).unwrap()
+        };
+        assert!(matches!(unsaved(&mut world), Ok(false)));
+        world
+            .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
+            .unwrap();
+        assert!(matches!(unsaved(&mut world), Ok(false)));
+
+        let pipeline = world.resource::<OpenObject>().pipeline.clone();
+        let mut pipelines = world.resource_mut::<Assets<Pipeline>>();
+        let no_script = PipelineStep::new(Handle::default());
+        pipelines.get_mut(&pipeline).unwrap().steps.push(no_script);
+        assert!(unsaved(&mut world).is_err());
+    }
 
     /// A size still being typed is part of what is saved, or asked about.
     #[test]

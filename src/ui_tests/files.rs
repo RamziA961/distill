@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     editor::Icon,
-    files::scripted::{answer_next, suggested},
+    files::scripted::{answer_later, answer_next, suggested},
 };
 
 const COW: &str = "cow.distill — distill";
@@ -75,12 +75,16 @@ fn a_file_that_cannot_be_read_is_told_of() {
 fn unsaved_changes_are_asked_about_before_another_object_opens() {
     let mut app = edited();
     let title = app.title();
+    answer_next(Some(cow()));
     app.press(egui::Key::O, CTRL);
     app.click("Cancel");
     assert_eq!(app.title(), title);
 
-    app.press(egui::Key::O, CTRL);
+    // With no answer given, a dialog would fail the test: the question is all there is.
     answer_next(Some(cow()));
+    app.press(egui::Key::O, CTRL);
+    app.press(egui::Key::S, CTRL);
+    app.press(egui::Key::O, CTRL);
     app.click("Discard");
     assert_eq!(app.title(), COW);
 }
@@ -116,5 +120,81 @@ fn saving_when_asked_saves_then_goes_on() {
     app.click("Save");
     assert!(app.quit);
     assert_ne!(std::fs::read(&file).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What waits on a save goes on only if it worked, or the changes would be lost.
+#[test]
+fn a_save_that_fails_stops_what_waits_on_it() {
+    let dir = folder("cannot-save");
+    let mut app = edited();
+    answer_next(Some(dir.join("mine.distill")));
+    app.press(egui::Key::S, CTRL);
+    add_step(&mut app);
+    std::fs::remove_dir_all(dir).unwrap();
+    app.close_window();
+    app.click("Save");
+    assert!(app.shows("OK"), "it is told of");
+    assert!(!app.quit);
+    app.click("OK");
+    assert_eq!(app.title(), "mine.distill * — distill");
+}
+
+/// The app can be used, and an agent can change the object, while the system's dialog is open.
+#[test]
+fn changes_made_while_picking_a_file_are_asked_about() {
+    let mut app = TestApp::new(Some(First::File(cow())));
+    for answer in ["Cancel", "Discard"] {
+        change_while_picking(&mut app, &cow());
+        assert_eq!(app.title(), "cow.distill * — distill");
+        app.click(answer);
+    }
+    assert_eq!(app.title(), COW);
+    assert!(!app.shows("OK"));
+}
+
+/// What was read as it was picked is older than what was then saved.
+#[test]
+fn the_open_file_picked_again_keeps_what_was_saved_when_asked() {
+    let dir = folder("same-file");
+    let file = dir.join("mine.distill");
+    let mut app = edited();
+    answer_next(Some(file.clone()));
+    app.press(egui::Key::S, CTRL);
+    let second = format!("{} 2. step 2", Icon::Script.glyph());
+    assert!(!app.shows(&second));
+    change_while_picking(&mut app, &file);
+    app.click("Save");
+    assert_eq!(app.title(), "mine.distill — distill");
+    assert!(app.shows(&second));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Adds a step while the dialog that then picks `path` is open, up to the question.
+fn change_while_picking(app: &mut TestApp, path: &Path) {
+    let pick = answer_later(path.to_path_buf());
+    app.press(egui::Key::O, CTRL);
+    add_step(app);
+    pick.send(()).unwrap();
+    let start = std::time::Instant::now();
+    while !app.shows("Discard") {
+        assert!(start.elapsed().as_secs() < 10, "it is never asked");
+        app.frame();
+    }
+    app.settle();
+}
+
+/// An agent, or another program, may write it while the question is open.
+#[test]
+fn a_picked_file_is_opened_as_it_is_when_the_question_is_answered() {
+    let dir = folder("written-since");
+    let file = dir.join("mine.distill");
+    let mut app = edited();
+    answer_next(Some(file.clone()));
+    app.press(egui::Key::S, CTRL);
+    change_while_picking(&mut app, &file);
+    std::fs::copy(cow(), &file).unwrap();
+    app.click("Discard");
+    assert!(app.shows(&format!("{} 1. grow", Icon::Script.glyph())));
     std::fs::remove_dir_all(dir).unwrap();
 }

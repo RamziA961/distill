@@ -9,6 +9,8 @@ use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
+#[cfg(not(target_family = "wasm"))]
+pub use drafts::{Draft, Drafts};
 use file::ObjectError;
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
@@ -16,6 +18,7 @@ pub use history::{Actor, History, Move, move_history, note_changes};
 pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin};
 
+mod drafts;
 mod file;
 mod files;
 mod history;
@@ -41,8 +44,9 @@ pub struct OpenObject {
     name: String,
     source: SourceFile,
     pipeline: Handle<Pipeline>,
-    /// The steps as last opened or saved, to tell whether there is anything to save.
-    saved: Vec<StepFile>,
+    /// The steps as last opened or saved, to tell whether there is anything to save; `None` if
+    /// there is whatever they are, as in an object restored.
+    saved: Option<Vec<StepFile>>,
     /// The work box's size as last opened or saved, if there is no mesh.
     saved_size: Option<f32>,
     model: Entity,
@@ -91,7 +95,7 @@ impl OpenObject {
         self.box_size() != self.saved_size
             || self
                 .steps(pipelines, sources)
-                .map_or(true, |steps| steps != self.saved)
+                .map_or(true, |steps| Some(steps) != self.saved)
     }
 
     fn save(
@@ -106,7 +110,7 @@ impl OpenObject {
         crate::files::replace(&path, &file.write()?)?;
         self.name = file_name(&path);
         self.path = Some(path);
-        self.saved = file.steps;
+        self.saved = Some(file.steps);
         self.saved_size = self.box_size();
         Ok(())
     }

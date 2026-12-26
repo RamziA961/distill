@@ -2,10 +2,7 @@
 //! downloaded, where a path is only a file's name. Dialogs are open beside the app until they
 //! are answered.
 
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use bevy::tasks::{Task, block_on, poll_once};
 use rfd::AsyncFileDialog;
@@ -40,12 +37,6 @@ pub fn starting_in(folder: Option<&Path>) -> AsyncFileDialog {
         Some(folder) => dialog.set_directory(folder),
         None => dialog,
     }
-}
-
-/// A file picked to be read.
-pub struct Opened {
-    pub path: PathBuf,
-    pub contents: io::Result<Vec<u8>>,
 }
 
 /// A dialog that is open, to pick a `T`.

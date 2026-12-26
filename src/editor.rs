@@ -155,6 +155,13 @@ impl Editor {
         }
     }
 
+    /// The script being typed in and its text, if any of it is still settling.
+    pub fn typing(&self) -> Option<(AssetId<ScriptSource>, &str)> {
+        let open = self.open.as_ref()?;
+        open.edited_at?;
+        Some((open.handle.id(), open.text.as_deref()?))
+    }
+
     /// Holds the size being typed or dragged for the work box of `model` until it is set.
     pub fn hold_box_size(&mut self, model: Entity, size: f32) {
         self.box_edit = Some(BoxEdit { model, size });

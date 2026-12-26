@@ -5,6 +5,7 @@ mod export;
 mod files;
 #[cfg(feature = "gpu-tests")]
 mod gpu;
+mod recovery;
 mod steps;
 
 use std::path::{Path, PathBuf};
@@ -80,6 +81,17 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
+/// Rendering with no GPU, which draws nothing.
+fn no_gpu() -> RenderPlugin {
+    RenderPlugin {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+            backends: None,
+            ..default()
+        })),
+        ..default()
+    }
+}
+
 fn add_step(app: &mut TestApp) {
     app.click(&format!("{} + Script", Icon::Script.glyph()));
 }
@@ -95,20 +107,16 @@ fn edited() -> TestApp {
 impl TestApp {
     /// The app opened on `first`, or on nothing.
     fn new(first: Option<First>) -> Self {
-        let no_gpu = RenderCreation::Automatic(Box::new(WgpuSettings {
-            backends: None,
-            ..default()
-        }));
-        Self::rendering(
-            first,
-            RenderPlugin {
-                render_creation: no_gpu,
-                ..default()
-            },
-        )
+        Self::rendering(first, no_gpu())
     }
 
+    /// The same, drawing as `render` has it.
     fn rendering(first: Option<First>, render: RenderPlugin) -> Self {
+        Self::start(Self::build(first, render))
+    }
+
+    /// The app before it starts, for a test to add to.
+    fn build(first: Option<First>, render: RenderPlugin) -> App {
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -126,6 +134,11 @@ impl TestApp {
                 .after(EguiPostUpdateSet::EndPass)
                 .before(EguiPostUpdateSet::ProcessOutput),
         );
+        app
+    }
+
+    /// Starts `app`, and runs it until it has drawn.
+    fn start(mut app: App) -> Self {
         app.finish();
         app.cleanup();
         // On this thread, which `files::scripted` keeps a test's answers for.
