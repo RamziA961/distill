@@ -1,86 +1,98 @@
 # Glossary
 
-The words distill uses with a meaning of their own. Add a term when one starts meaning
-something specific here, and change it when its meaning does.
+These are the words that have a specific meaning in distill. Add a term when it starts to
+mean something specific here, and update its entry when the meaning changes.
 
 ## The object
 
-- **Object**: a mesh, or none, and its pipeline, opened from and saved to one `.distill`
-  file, scripts included. The app has one open at a time.
-- **Source**: what an object starts from, before any step: a mesh, or nothing.
-- **Blank object**: one with no mesh, whose steps add its shapes.
-- **Work box**: the cube about the origin a blank object is worked on in. It stands in for a
-  mesh's bounds, so it sets the voxels' size; shapes can reach past it.
+- **Object**: a pipeline and the mesh it starts from, if there is one. An object is opened
+  from and saved to a single `.distill` file, which includes its scripts. The app has one
+  object open at a time.
+- **Source**: what an object starts from before any step runs, which is either a mesh or
+  nothing.
+- **Blank object**: an object with no mesh. Its steps add the shapes.
+- **Work box**: the cube around the origin in which a blank object is modelled. It takes the
+  place of a mesh's bounds, so it determines the size of the voxels. Shapes can extend past
+  it.
 - **Pipeline**: a model's steps, in order.
-- **Step**: one script with its own values, run over the whole field; it reads what the step
-  before left and writes the next. Steps are counted from 0.
-- **Script**: a WESL file defining `fn sdf(p, d) -> f32`, run at each point `p` with the
-  distance `d` the steps before left there. Its parameters are `override` declarations.
+- **Step**: one script with its own values, run over the whole field. It reads what the
+  previous step wrote and writes the input for the next one. Steps are counted from 0.
+- **Script**: a WESL file that defines `fn sdf(p, d) -> f32`. The function runs at each
+  point `p` and receives `d`, the distance that the previous steps produced there. The
+  script's parameters are its `override` declarations.
 - **Value**: a step's setting for one of its script's parameters.
-- **Ready-made step**: a script that comes with the app, to add as a step, whose values
-  start at ones that suit the model. Not to be confused with a step built in, which has no
+- **Ready-made step**: a script that comes with the app and can be added as a step. Its
+  values start out suited to the model. This is different from a built-in step, which has no
   script.
-- **Library**: the WESL modules scripts import (`distill::sdf`, `space`, `noise`, `pattern`,
-  `script`).
-- **Model**: the shape the pipeline makes of the source; in the app, the open object's
-  entity, holding its mesh, SDF and preview.
-- **Result**: what the last step leaves: what is drawn, exported and measured, unless a
-  step's output is chosen instead to preview or to measure.
+- **Library**: the WESL modules that scripts can import (`distill::sdf`, `space`, `noise`,
+  `pattern` and `script`).
+- **Model**: the shape that the pipeline makes from the source. In the app, it is the open
+  object's entity, which holds the mesh, the SDF and the preview.
+- **Result**: the output of the last step. The result is what gets drawn, exported and
+  measured, unless you choose another step's output to preview or measure.
 
 ## The field
 
-- **SDF**, or **field**: the signed distance field: at each point, the distance to the
-  nearest surface, negative inside the solid; the `d` a script receives. It is sampled on
-  the grid and held on the GPU; `distill_core`'s `Field` is one read back to the CPU, for
-  measuring.
-- **Grid**: the box of cubic voxels an SDF is sampled on (`SdfGrid`), fitted around the mesh
-  and the room its steps need. Everything outside it is unknown.
-- **Voxel**: one cube of the grid, holding the field's value at its centre. Detail finer
+- **SDF**, or **field**: the signed distance field. For each point, it gives the distance to
+  the nearest surface, which is negative inside the solid. This is the `d` that a script
+  receives. The field is sampled on the grid and held on the GPU. `Field` in `distill_core`
+  is a copy read back to the CPU for measuring.
+- **Grid**: the box of cubic voxels on which an SDF is sampled (`SdfGrid`). It is fitted
+  around the mesh and the room its steps need. Nothing is known about the field outside the
+  grid.
+- **Voxel**: one cube of the grid, which holds the field's value at its centre. Detail finer
   than about two voxels is lost.
-- **Resolution**: the side of a cube with as many voxels as the grid has before its room,
-  512 by default. They are spent on the box around the mesh, so a long or flat mesh gets
-  smaller voxels than a round one of the same length.
-- **Model units**: the mesh's own units, in which the grid, scripts, measurements and
-  exports all work. The view scales the model to fit, which changes none of them.
-- **Cell**: a cube of 8³ voxels. A field holds its value at every cell's corners.
-- **Brick**: the voxels of one cell, held finely because the surface is near. What a field
-  holds in bricks is exact; elsewhere it is a cell's corners interpolated.
-- **Band**: how far from its surface a field holds its values in bricks, exact, inside and
-  outside: a few voxels about the surface, and as far again as the step after it reads. Past
-  it, a field holds only its cells' corners.
-- **Brick budget**: the most memory a field's bricks may take, 256 MiB by default. A mesh
-  that would pass it, or whose steps would, is voxelized coarser: it is **coarsened**.
-- **Whole**, **leaked**: a field is whole when it has every brick it needs, and has leaked
-  when its surface comes near cells it gave none.
-- **Steepness**: how much faster a field changes than a distance does, per voxel width.
-  About 1 for a true distance; a script that scales, twists or displaces the field can make
-  it more, and the preview then takes shorter steps.
+- **Resolution**: how many voxels the grid has before room is added, given as the side of a
+  cube with the same number of voxels. The default is 512. The voxels are spread over the
+  box around the mesh, so a long or flat mesh gets smaller voxels than a round one of the
+  same length.
+- **Model units**: the mesh's own units. The grid, scripts, measurements and exports all use
+  them. The view scales the model to fit, but this does not affect any of them.
+- **Cell**: a cube of 8³ voxels. A field holds its value at the corners of every cell.
+- **Brick**: the individual voxels of one cell, held because the surface is near. Values in
+  bricks are exact. Everywhere else, values are interpolated from the corners of the cell.
+- **Band**: how far from its surface, inside and outside, a field holds exact values in
+  bricks. It covers a few voxels around the surface, or more if the next step reads further.
+  Beyond the band, a field holds only the corners of its cells.
+- **Brick budget**: the most memory that a field's bricks may take, 256 MiB by default. If a
+  mesh or its steps would exceed the budget, the mesh is voxelized with larger voxels. It is
+  then called **coarsened**.
+- **Whole**, **leaked**: a field is whole when it has every brick it needs. It has leaked
+  when its surface comes close to cells that were not given a brick.
+- **Steepness**: how much faster a field changes than a true distance does, per voxel width.
+  A true distance has a steepness of about 1. Scripts that scale, twist or displace the
+  field can increase it, and the preview then takes shorter steps.
 
 ## Running the steps
 
-- **Run**: every step computed once, in order, from the voxelized mesh.
-- **Settled**: the pipeline is what was last asked for: every enabled step's script compiled
-  as it stands and the last run done. Look and measure once it is.
-- **Rough look**: the mesh voxelized at cells' corners alone over the largest box the grid
-  may take, the steps run there at corners, and where the result reaches read back from
-  them, to fit the grid before voxelizing the mesh and measure how far each step reads.
-- **Forecast**: the steps run at the corners of the grid they would run on, to count the
-  bricks they would take before the mesh is voxelized, and so how fine it can be.
-- **Fitting**: finding the grid an entity's steps need, by a rough look and a forecast,
-  before the mesh is voxelized on it.
-- **Reads**: how far from its input's surface a step reads, inside and outside, where its
-  result depends on what it reads: measured by the rough look, and raised by any run that
-  finds its step reading further.
-- **Room**: what the grid leaves around the mesh for the result: as far as a rough look
-  finds the result goes, before the mesh is voxelized, then as far as each run finds its
-  solid goes. A side a run finds the result reaching, which the look missed, gets all the
-  room a side may have, once; reached again, it is cut.
+- **Run**: one computation of every step, in order, starting from the voxelized mesh.
+- **Settled**: the pipeline is settled when it matches the latest request. Every enabled
+  step's current script has compiled, and the last run has finished. Wait for this before
+  you look at the model or measure it.
+- **Rough look**: a quick estimate made before the mesh is voxelized. The mesh is voxelized
+  only at the corners of cells, over the largest box the grid may take, and the steps run on
+  those corners. The outcome shows how far the result reaches, which is used to fit the
+  grid, and how far each step reads.
+- **Forecast**: a count of the bricks that the steps would need, made before the mesh is
+  voxelized. The steps run only at the corners of the grid they would use. The count
+  determines how fine the voxels can be.
+- **Fitting**: finding the grid that an entity's steps need, with a rough look and a
+  forecast, before the mesh is voxelized on it.
+- **Reads**: how far from its input's surface, inside and outside, a step uses values that
+  affect its result. The rough look measures this distance, and it is raised if a run finds
+  that the step reads further.
+- **Room**: the space that the grid leaves around the mesh for the result. Before the mesh
+  is voxelized, a rough look determines how much is needed. After that, each run checks how
+  far the solid extends. If a run finds that the result reaches a side the look missed, that
+  side gets the maximum room, once. If the result reaches the side again, it is cut off
+  there.
 
 ## Looking and driving
 
-- **Preview**: the raymarched drawing of the result, or of a chosen step's output.
-- **Section**: a plane through the model, square to an axis or tilted, cutting the preview
-  so its inside shows, such as a shell's wall.
-- **Command**: one thing done to the object, as data (`Command`), carried out by
-  `command::run` whoever sends it.
-- **Control server**: the app's `distill/` methods on localhost (the `remote` feature).
+- **Preview**: the raymarched drawing of the result, or of the output of a chosen step.
+- **Section**: a plane that cuts through the model in the preview to show what is inside,
+  such as the wall of a shell. It can be square to an axis or tilted.
+- **Command**: one change or action on the object, expressed as data (`Command`).
+  `command::run` carries it out, no matter who sends it.
+- **Control server**: the app's `distill/` methods, served on localhost (the `remote`
+  feature).
