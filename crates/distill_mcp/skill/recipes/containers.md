@@ -43,6 +43,26 @@ where the model is cut open.
 - In a script of your own, `distill::lattice` fills any shape, or makes one with no wall, as
   a lamp or a vent might be.
 
+## Open web
+
+**voronoi web** - the ready-made `voronoi_web` keeps round strands along the surface, with
+irregular holes between them and nothing behind. It hollows by itself, so it goes where the
+hollow would.
+
+- **What stays closed**: narrow parts and sharp edges, where there is no room for a hole. So
+  a cut face gets a solid rim, and a leg or an ear stays whole. If too much of the model is
+  closed, make `cell` smaller.
+- **How strong it is**: strands a sixth to a quarter of `cell` wide. Make them four voxels
+  or more.
+- **Loose bits** can be left where narrow parts meet the web. Count the pieces with
+  `measure`, and if there are more than there should be, change `cell` or `thickness` a
+  little.
+- **Before a step that thickens or textures it**, add a built-in `true_distances`. Growing
+  the surface makes strands thicker on both sides, so holes soon close.
+- **A solid part**, such as a base to stand on: add a shape there after the web, or in the
+  script take the smaller of the web and what is to stay solid.
+- **An open top** is cut after the web, and then has no rim. For a rim, add a ring there.
+
 ## Vase, bowl or cup
 
 1. **flat base** - as above. Cut before hollowing, so the base gets a floor.

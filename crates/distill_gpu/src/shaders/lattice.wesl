@@ -5,8 +5,9 @@
 //     return op_intersection(d, rods(p, 0.3, 0.04));
 //
 // `op_intersection` is in `distill::sdf`. A rod or wall needs about four voxels to hold together.
+// `web` is the one that does not repeat: it follows a surface.
 
-import package::pattern::to_hexagon_edge;
+import package::pattern::{cell_middle, to_hexagon_edge};
 
 /// Rods from corner to corner of cubes `cell` wide, crossing at the corners and the middle. They
 /// rise at about 35 degrees, so none lies flat. The space between them is all one.
@@ -85,6 +86,62 @@ fn gyroid(p: vec3<f32>, cell: f32, thickness: f32) -> f32 {
 /// ```
 fn honeycomb(p: vec3<f32>, cell: f32, thickness: f32) -> f32 {
     return cell * to_hexagon_edge(p.xz / cell) - 0.5 * thickness;
+}
+
+/// Round strands `thickness` thick just under a surface, along the edges of irregular cells about
+/// `cell` wide, and nothing behind them: a Voronoi web, as of bone or a dragonfly's wing. `p` is
+/// `d` from the surface, which faces `normal` there. A `rounding` of 0 leaves the holes with
+/// corners, and 1 makes them nearly round.
+///
+/// ```
+/// // Make a web of the whole model.
+/// return web(p, d, surface_normal(p), 0.3, 0.04, 0.5);
+/// ```
+fn web(
+    p: vec3<f32>,
+    d: f32,
+    normal: vec3<f32>,
+    cell: f32,
+    thickness: f32,
+    rounding: f32,
+) -> f32 {
+    // How far it is outside the surface moved in by a strand's radius, where their middles lie.
+    let outside = d + 0.5 * thickness;
+    let to_edge = cell * to_cell_edge((p - outside * normal) / cell, normal, 0.4 * rounding);
+    return length(vec2<f32>(outside, max(to_edge, 0.0))) - 0.5 * thickness;
+}
+
+// How far `p` is from the edge of its cell, along a flat surface that faces `normal`: of the
+// points nearer to one cell's middle than to any other, middles being about 1 apart. Corners
+// are rounded where a second edge is within `rounding` of the nearest.
+fn to_cell_edge(p: vec3<f32>, normal: vec3<f32>, rounding: f32) -> f32 {
+    let first = vec3<i32>(floor(p)) - 1;
+    var middles: array<vec3<f32>, 27>;
+    var own = 0;
+    for (var i = 0; i < 27; i++) {
+        middles[i] = cell_middle(first + vec3<i32>(i % 3, (i / 3) % 3, i / 9)) - p;
+        if dot(middles[i], middles[i]) < dot(middles[own], middles[own]) {
+            own = i;
+        }
+    }
+    var nearest = 1e6;
+    var second = 1e6;
+    for (var i = 0; i < 27; i++) {
+        if i == own {
+            continue;
+        }
+        // To the plane halfway between the two, not straight but along the surface: strands are
+        // as wide where that plane meets it aslant.
+        let across = middles[i] - middles[own];
+        let along = across - normal * dot(across, normal);
+        let half_way = 0.5 * dot(middles[i] + middles[own], across);
+        let edge = half_way / max(length(along), 1e-6);
+        second = min(second, max(nearest, edge));
+        nearest = min(nearest, edge);
+    }
+    // Only where two edges are about as near, so a strand is no wider between its ends.
+    let by_corner = max(rounding - (second - nearest), 0.0);
+    return nearest - 0.25 * by_corner * by_corner / max(rounding, 1e-6);
 }
 
 // How far `p` is along each axis from the nearest corner of cubes `cell` wide.

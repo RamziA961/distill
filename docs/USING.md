@@ -135,7 +135,8 @@ Scripts can import these modules from the `distill` library:
 - `distill::space`: ways to turn, place, mirror, repeat, twist and bend shapes or the model
 - `distill::noise`: noise
 - `distill::pattern`: patterns for texturing a surface
-- `distill::lattice`: rods, a gyroid and a honeycomb, to fill a model with or make one of
+- `distill::lattice`: rods, a gyroid and a honeycomb, to fill a model with or make one of,
+  and a web of strands along a surface
 - `distill::script`: functions for reading and smoothing the field
 
 To find a function, click **Functions** at the top of the script panel. Type what you want,

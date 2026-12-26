@@ -52,18 +52,23 @@ fn cells(p: vec3<f32>) -> f32 {
     var second = FURTHEST;
     for (var i = 0; i < 27; i++) {
         let c = cell + vec3<i32>(i % 3, (i / 3) % 3, i / 9) - 1;
-        let random = vec3<f32>(
-            hash(c),
-            hash(c + vec3<i32>(1031, 0, 0)),
-            hash(c + vec3<i32>(0, 2053, 0)),
-        );
-        let away = distance(p, vec3<f32>(c) + 0.15 + 0.7 * random);
+        let away = distance(p, cell_middle(c));
         second = min(second, max(nearest, away));
         nearest = min(nearest, away);
     }
     // Steepest at the creases, and round on top.
     let from_crease = min(second - nearest, 1.0);
     return from_crease * (2.0 - from_crease);
+}
+
+// Somewhere in the cube of space 1 wide from `cell`, never near its sides.
+fn cell_middle(cell: vec3<i32>) -> vec3<f32> {
+    let random = vec3<f32>(
+        hash(cell),
+        hash(cell + vec3<i32>(1031, 0, 0)),
+        hash(cell + vec3<i32>(0, 2053, 0)),
+    );
+    return vec3<f32>(cell) + 0.15 + 0.7 * random;
 }
 
 /// Six-sided tiles one unit wide, points along y, with grooves `gap` wide between them.

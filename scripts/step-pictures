@@ -100,6 +100,13 @@ draw() {
       open_front 2
       picture lattice 0.5 -0.25
       ;;
+    voronoi_web)
+      egg
+      add '{"ready_made": "voronoi_web"}'
+      set_value 1 cell 0.4
+      set_value 1 thickness 0.09
+      picture voronoi_web 0.5 -0.25
+      ;;
     drain_hole)
       egg
       add '{"ready_made": "hollow"}'
@@ -198,7 +205,7 @@ draw() {
 if [[ $# -gt 0 ]]; then
   names=("$@")
 else
-  names=(ball box cylinder cone capsule torus tube prism wedge hollow lattice drain_hole flat_base cut mirror offset smooth bend twist knurl hexagons scales weave leather wood ripples noise true_distances)
+  names=(ball box cylinder cone capsule torus tube prism wedge hollow lattice voronoi_web drain_hole flat_base cut mirror offset smooth bend twist knurl hexagons scales weave leather wood ripples noise true_distances)
 fi
 for name in "${names[@]}"; do
   draw "$name"

@@ -323,6 +323,58 @@ fn a_lattice_fills_a_ball_within_its_wall() {
     }
 }
 
+/// As much of a ball's surface as strands should take, all as thick as they are to be but where
+/// they meet, and nothing behind them.
+#[test]
+fn a_web_is_strands_along_the_surface() {
+    use std::f32::consts::PI;
+
+    // For cells 1 wide, worked out apart from this from points strewn over a plane.
+    for (rounding, strands) in [(0.0, 0.0524), (0.5, 0.0633), (1.0, 0.0851)] {
+        let values = [("cell", 0.1), ("thickness", 0.018), ("rounding", rounding)];
+        let mut app = with_step("length(p) - 0.5", "voronoi_web", &values);
+        let expected = strands * 0.1 * 4.0 * PI * (0.5_f32 - 0.009).powi(2);
+        let found = volume(&mut app);
+        let off = (found / expected - 1.0).abs();
+        assert!(off < 0.1, "{rounding}: {found}, not {expected}");
+        let [min, max] = bounds(&mut app);
+        assert!(min.iter().all(|side| (side + 0.5).abs() < 0.005), "{min:?}");
+        assert!(max.iter().all(|side| (side - 0.5).abs() < 0.005), "{max:?}");
+        assert!(distances(&mut app, vec![[0.0; 3]])[0] > 0.1);
+    }
+}
+
+/// The middle of a hole is as far from the strands as it looks, so that a step after it can
+/// thicken them and leave it open.
+#[test]
+fn a_webs_holes_are_not_shallow() {
+    let values = [("cell", 0.2), ("thickness", 0.02), ("rounding", 0.0)];
+    let mut app = with_step("length(p) - 0.5", "voronoi_web", &values);
+    volume(&mut app);
+    let round = (0..120).map(|n| {
+        let (sin, cos) = (n as f32 * std::f32::consts::TAU / 120.0).sin_cos();
+        [0.49 * cos, 0.49 * sin, 0.0]
+    });
+    let distances = distances(&mut app, round.collect());
+    let open = distances.iter().filter(|d| **d > 0.03).count();
+    assert!(open > 5, "{open}: {distances:?}");
+}
+
+/// Along a box's edges and all over a rod thinner than a hole.
+#[test]
+fn a_web_is_closed_where_there_is_no_room_for_a_hole() {
+    let along = |place: fn(f32) -> [f32; 3]| (-15..=15).map(|n| place(n as f32 * 0.02)).collect();
+    let values = [("cell", 0.2), ("thickness", 0.03)];
+    let mut app = with_step("box(p, vec3<f32>(0.5))", "voronoi_web", &values);
+    let edge = distances(&mut app, along(|x| [x, 0.49, 0.49]));
+    assert!(edge.iter().all(|d| *d < 0.0), "{edge:?}");
+    let face = distances(&mut app, along(|x| [x, 0.485, 0.0]));
+    assert!(face.iter().any(|d| *d > 0.005), "{face:?}");
+    let mut app = with_step("cylinder(p, 0.06, 0.5)", "voronoi_web", &values);
+    let rod = distances(&mut app, along(|y| [0.045, y, 0.0]));
+    assert!(rod.iter().all(|d| *d < 0.0), "{rod:?}");
+}
+
 /// Rods cross where the lattice is put.
 #[test]
 fn a_lattice_starts_from_where_it_is_put() {
