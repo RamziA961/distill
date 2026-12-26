@@ -162,22 +162,66 @@ fn sample_sdf(p: vec3<f32>) -> f32 {
     return note_read(value * grid.voxel_size, held);
 }
 
-/// The input field averaged over `p` and six points `radius` model units away along the axes:
-/// smooths sharp edges and details finer than about `radius`.
+// Pairs of points `blur` averages. Fewer leave facets along the edges.
+const BLUR_PAIRS: u32 = 16u;
+
+/// The input field averaged over a ball of `radius` model units around `p`: smooths sharp
+/// edges and details finer than about `radius`, and leaves flat faces where they are.
 ///
 /// ```
 /// // Smooth over a couple of voxels.
 /// return blur(p, 2.0 * voxel_size());
 /// ```
 fn blur(p: vec3<f32>, radius: f32) -> f32 {
-    var sum = sample_sdf(p);
-    sum += sample_sdf(p + vec3<f32>(radius, 0.0, 0.0));
-    sum += sample_sdf(p - vec3<f32>(radius, 0.0, 0.0));
-    sum += sample_sdf(p + vec3<f32>(0.0, radius, 0.0));
-    sum += sample_sdf(p - vec3<f32>(0.0, radius, 0.0));
-    sum += sample_sdf(p + vec3<f32>(0.0, 0.0, radius));
-    sum += sample_sdf(p - vec3<f32>(0.0, 0.0, radius));
-    return sum / 7.0;
+    var sum = 0.0;
+    var reads = BlurReads(0.0, 0.0, 0u);
+    for (var i = 0u; i < BLUR_PAIRS; i++) {
+        // Spread evenly over half a ball, by turns of the golden angle.
+        let height = 1.0 - (f32(i) + 0.5) / f32(BLUR_PAIRS);
+        let angle = 2.39996323 * f32(i);
+        let across = sqrt(1.0 - height * height);
+        let direction = vec3<f32>(across * cos(angle), height, across * sin(angle));
+        // Out of step with the direction, for each height to have near points and far ones.
+        let out = radius * pow(fract(0.618034 * f32(i) + 0.5), 1.0 / 3.0);
+        // Either side alike, so a flat face stays where it is.
+        sum += blur_sample(p + out * direction, &reads);
+        sum += blur_sample(p - out * direction, &reads);
+    }
+    let count = f32(2u * BLUR_PAIRS);
+    return sum / count + nudge_of_blur(reads, f32(reads.count) / count);
+}
+
+// The values `blur` read that `note_read` would count: the least, the greatest, and how many.
+struct BlurReads {
+    least: f32,
+    greatest: f32,
+    count: u32,
+}
+
+// The input field at `p`, as `sample_sdf` reads it, but counted in `reads`.
+fn blur_sample(p: vec3<f32>, reads: ptr<function, BlurReads>) -> f32 {
+    var held = true;
+    let at = (p - grid.min) / grid.voxel_size - 0.5;
+    let value = field_held_between(at, &held) * grid.voxel_size;
+    if (!held || count_held_reads) {
+        let first = (*reads).count == 0u;
+        (*reads).least = select(min((*reads).least, value), value, first);
+        (*reads).greatest = select(max((*reads).greatest, value), value, first);
+        (*reads).count += 1u;
+    }
+    return value;
+}
+
+// Notes all that `blur` read as two values, the least and the greatest, and gives how far
+// nudging them moves the average, `share` of which they are. On its own none of so many
+// would move it enough to count, and each noted has the script run twice more.
+fn nudge_of_blur(reads: BlurReads, share: f32) -> f32 {
+    if (reads.count == 0u) {
+        return 0.0;
+    }
+    let least = note_read(reads.least, false) - reads.least;
+    let greatest = note_read(reads.greatest, false) - reads.greatest;
+    return share * (least + greatest);
 }
 
 /// Which way the input's surface nearest `p` faces: a unit vector pointing out of the solid, or

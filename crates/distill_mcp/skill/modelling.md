@@ -71,10 +71,10 @@ count as one.
 ## Ready-made steps
 
 distill://library/steps lists steps for common jobs: shapes to add or cut away (a ball, box,
-cylinder, cone, capsule, torus, tube, prism and wedge), cutting, twisting, hollowing, drain
-holes and flat bases. Add one with `add_step` and its name as `ready_made`, then set its
-values with `set_value`. Sizes and positions start at ones that suit the model as it is
-then, and do not follow it afterwards.
+cylinder, cone, capsule, torus, tube, prism and wedge), cutting, mirroring, offsetting,
+smoothing, bending, twisting, hollowing, drain holes and flat bases. Add one with `add_step`
+and its name as `ready_made`, then set its values with `set_value`. Sizes and positions
+start at ones that suit the model as it is then, and do not follow it afterwards.
 
 - **A shape can add or cut.** Its `operation` is 0 for a union, 1 for a subtraction and 2
   for an intersection, and `blend` rounds the seam. It starts in the middle of the model's

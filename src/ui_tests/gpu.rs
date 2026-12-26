@@ -2,7 +2,7 @@
 
 use super::*;
 use distill_bevy::PipelineStatus;
-use distill_protocol::MeasureParams;
+use distill_protocol::{MeasureParams, NewValue};
 
 use crate::{
     command::{self, Command},
@@ -46,6 +46,9 @@ fn exports_are_written_and_give_notice_for_a_while() {
 /// Adds the ready-made step titled `title` from the window, once the model is measured.
 fn add_ready_made(app: &mut TestApp, title: &str) {
     app.click(ADD_STEP);
+    // It may be further down than the window shows.
+    app.send(egui::Event::Text(title.to_string()));
+    app.settle();
     app.click(title);
     app.run_until(|app| !app.shows(BLANK));
     app.settle();
@@ -104,6 +107,11 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
         ("Flat base", ball - cap),
         ("Cut", ball / 2.0),
         ("Twist", ball),
+        ("Offset", 4.0 / 3.0 * PI * 0.52_f32.powi(3)),
+        // About its own middle: neither changes a ball's volume, or only by a hair.
+        ("Mirror", ball),
+        ("Bend", ball),
+        ("Smooth", ball),
     ] {
         let first = Some(First::Blank { size: 2.0 });
         let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
@@ -115,6 +123,138 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
             "{title}: {volume} is not {expected}"
         );
     }
+}
+
+/// The box around the model, once every step has run.
+fn bounds(app: &mut TestApp) -> [[f32; 3]; 2] {
+    volume(app);
+    let params = MeasureParams {
+        extents: vec![default()],
+        ..default()
+    };
+    let world = app.app.world_mut();
+    let measured = world.run_system_cached_with(crate::measure::measure, params);
+    let bounds = measured
+        .unwrap()
+        .unwrap()
+        .extents
+        .remove(0)
+        .expect("there is a solid");
+    [bounds.min, bounds.max]
+}
+
+/// The app with `shape` as its model, `ready_made` added to it, and `values` set in that.
+fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let add = |script: Option<String>, ready_made: Option<String>| Command::AddStep {
+        name: None,
+        script,
+        built_in: None,
+        ready_made,
+    };
+    let script = format!(
+        "import distill::sdf::box;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {shape}; }}"
+    );
+    command::run(app.app.world_mut(), add(Some(script), None)).unwrap();
+    let ready_made = add(None, Some(ready_made.to_string()));
+    app.run_until(|app| command::run(app.app.world_mut(), ready_made.clone()).is_ok());
+    app.settle();
+    let values = values.iter().map(|&(name, value)| NewValue {
+        step: 1,
+        name: name.to_string(),
+        value,
+    });
+    let set = Command::SetValue {
+        values: values.collect(),
+    };
+    command::run(app.app.world_mut(), set).unwrap();
+    app
+}
+
+/// Checks each side of the box around the model.
+fn assert_bounds(app: &mut TestApp, expected: [[f32; 3]; 2], what: &str) {
+    let found = bounds(app);
+    let sides = found.iter().flatten().zip(expected.iter().flatten());
+    for (found_at, expected_at) in sides {
+        let off = (found_at - expected_at).abs();
+        assert!(off < 0.01, "{what}: {found:?} is not {expected:?}");
+    }
+}
+
+/// A bar 1.6 long and 0.2 thick, bent a quarter turn along each axis.
+#[test]
+fn a_bent_bar_is_an_arc_as_long_as_it_was() {
+    use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+
+    // The corners of its ends, an eighth of a turn from its middle.
+    let radius = 1.6 / FRAC_PI_2;
+    let far = (radius + 0.1) * FRAC_1_SQRT_2;
+    let up = radius - (radius - 0.1) * FRAC_1_SQRT_2;
+    for (along, bar, [min, max]) in [
+        (0.0, "0.8, 0.1, 0.1", [[-far, -0.1, -0.1], [far, up, 0.1]]),
+        (1.0, "0.1, 0.8, 0.1", [[-0.1, -far, -0.1], [0.1, far, up]]),
+        (2.0, "0.1, 0.1, 0.8", [[-0.1, -0.1, -far], [0.1, up, far]]),
+    ] {
+        let shape = format!("box(p, vec3<f32>({bar}))");
+        let mut app = with_step(&shape, "bend", &[("along", along)]);
+        assert_bounds(&mut app, [min, max], bar);
+        let volume = volume(&mut app);
+        assert!((volume - 0.064).abs() < 0.001, "{bar}: {volume}");
+    }
+    let shape = "box(p, vec3<f32>(0.8, 0.1, 0.1))";
+    let mut app = with_step(shape, "bend", &[("turn", -f64::from(FRAC_PI_2))]);
+    let down = [[-far, -up, -0.1], [far, 0.1, 0.1]];
+    assert_bounds(&mut app, down, "the other way");
+    let mut app = with_step(shape, "bend", &[("turn", 0.0)]);
+    assert_bounds(&mut app, [[-0.8, -0.1, -0.1], [0.8, 0.1, 0.1]], "straight");
+}
+
+/// Its faces stay where they are, and its edges lose a little.
+#[test]
+fn smoothing_rounds_edges_and_leaves_faces() {
+    let mut app = with_step("box(p, vec3<f32>(0.5))", "smooth", &[("reach", 0.1)]);
+    assert_bounds(&mut app, [[-0.5; 3], [0.5; 3]], "a cube");
+    let volume = volume(&mut app);
+    assert!((0.97..0.995).contains(&volume), "{volume}");
+}
+
+/// The side the direction points to is kept, and its reflection put in place of the other.
+#[test]
+fn a_mirror_keeps_the_side_it_points_to() {
+    let shape = "box(p - vec3<f32>(0.1, 0.0, 0.0), vec3<f32>(0.5, 0.3, 0.2))";
+    for (direction, reach) in [(1.0, 0.4), (-1.0, 0.6)] {
+        let values = [("x", 0.2), ("direction_x", direction)];
+        let mut app = with_step(shape, "mirror", &values);
+        let expected = [[0.2 - reach, -0.3, -0.2], [0.2 + reach, 0.3, 0.2]];
+        assert_bounds(&mut app, expected, "mirrored");
+    }
+}
+
+/// A half that runs on past the plane, its distances made true again once mirrored, hollows
+/// into one cavity, with no wall across its middle.
+#[test]
+fn a_mirrored_half_hollows_as_a_whole() {
+    let half = "box(p - vec3<f32>(0.25, 0.0, 0.0), vec3<f32>(0.35, 0.4, 0.4))";
+    let mut app = with_step(half, "mirror", &[("x", 0.0)]);
+    let steps = [
+        r#"{"command": "add_step", "built_in": "true_distances"}"#,
+        r#"{"command": "add_step", "ready_made": "hollow"}"#,
+        r#"{"command": "set_value", "values": [{"step": 3, "name": "thickness", "value": 0.1}]}"#,
+    ];
+    for step in steps {
+        let step: Command = serde_json::from_str(step).unwrap();
+        // Refused until the model is measured.
+        app.run_until(|app| command::run(app.app.world_mut(), step.clone()).is_ok());
+        app.settle();
+    }
+    let walls = 1.2 * 0.8 * 0.8 - 1.0 * 0.6 * 0.6;
+    let volume = volume(&mut app);
+    assert!(
+        (volume - walls).abs() < 0.03 * walls,
+        "{volume} is not {walls}"
+    );
 }
 
 /// A ready-made step's values start from the result as it stands, whichever step is previewed

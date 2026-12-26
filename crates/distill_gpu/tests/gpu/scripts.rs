@@ -610,23 +610,51 @@ fn repeat_copies_a_shape_a_limited_number_of_times() {
 }
 
 #[test]
-fn twist_and_bend_turn_each_slice() {
+fn twist_turns_each_slice() {
     check(
-        "import distill::sdf::{box, op_union};
-         import distill::space::{twist, bend};
+        "import distill::sdf::box;
+         import distill::space::twist;
          fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             let twisted = box(twist(p, 1.5), vec3<f32>(0.6, 0.8, 0.2));
-             let bent = box(bend(p - vec3<f32>(0.0, 0.5, 0.0), 0.8), vec3<f32>(0.8, 0.1, 0.1));
-             return op_union(twisted, bent);
+             return box(twist(p, 1.5), vec3<f32>(0.6, 0.8, 0.2));
          }",
         1e-5,
-        |p| {
-            let twisted = cuboid(turned_back(p, Vec3::Y, 1.5 * p.y), Vec3::new(0.6, 0.8, 0.2));
-            let q = p - Vec3::new(0.0, 0.5, 0.0);
-            let bent = cuboid(turned_back(q, Vec3::Z, 0.8 * q.x), Vec3::new(0.8, 0.1, 0.1));
-            twisted.min(bent)
-        },
+        |p| cuboid(turned_back(p, Vec3::Y, 1.5 * p.y), Vec3::new(0.6, 0.8, 0.2)),
     );
+}
+
+/// The x axis becomes a circle about the bend's middle, each point as far along it as it was.
+#[test]
+fn bend_makes_an_arc() {
+    // A slight one is all but straight, and as exact.
+    for rate in [0.8_f32, -0.8, 1e-6, -1e-6, 0.0] {
+        let script = format!(
+            "import distill::space::bend;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return length(bend(p, {rate:?}).yz) - 0.1; }}"
+        );
+        check(&script, 1e-5, |p| {
+            // How far from the circle the x axis becomes, or from the axis itself.
+            let across = match rate {
+                _ if rate.abs() < 1e-3 => p.y,
+                _ => p.truncate().distance(Vec2::new(0.0, 1.0 / rate)) - 1.0 / rate.abs(),
+            };
+            across.hypot(p.z) - 0.1
+        });
+        let script = format!(
+            "import distill::space::bend;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return bend(p, {rate:?}).x; }}"
+        );
+        check(&script, 1e-5, |p| {
+            // The length along that circle to where `p` is nearest it.
+            let middle = Vec2::new(0.0, 1.0 / rate);
+            match rate {
+                _ if rate.abs() < 1e-3 => p.x,
+                _ => {
+                    let (from, to) = (-middle, p.truncate() - middle);
+                    from.perp_dot(to).atan2(from.dot(to)) / rate
+                }
+            }
+        });
+    }
 }
 
 /// A box as wide, tall and deep as `onto` says it lies: across the way it faces, upright,
@@ -724,28 +752,27 @@ fn shell_and_plane_match_their_formulas() {
     );
 }
 
-/// Two voxels away along an axis is another voxel's centre, where the field is read as
-/// stored, so the blur is the mean of seven stored values away from the grid's edge.
+/// The mean distance to a point `r` away, over a ball of radius `R` that does not hold it, is
+/// `r + R * R / (5 * r)`: so much is added to a sphere's field.
 #[test]
-fn blur_averages_the_field_around_a_point() {
+fn blur_averages_the_field_over_a_ball() {
     let grid = grid();
     let values = run(
         &grid,
         &[(
             "import distill::script::{blur, voxel_size};
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 2.0 * voxel_size()); }",
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 4.0 * voxel_size()); }",
             &[],
         )],
     );
     let n = grid.resolution;
-    let step = 2.0 * grid.voxel_size;
-    assert_field(&grid, &values, 1e-5, |voxel, p| {
-        if voxel.min_element() < 2 || (voxel + 2).cmpge(n).any() {
-            return None;
-        }
-        let around = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
-        let sum = sphere(p) + around.iter().map(|a| sphere(p + *a * step)).sum::<f32>();
-        Some(sum / 7.0)
+    let radius = 4.0 * grid.voxel_size;
+    // Interpolating adds a little of its own, and the ball is only sampled.
+    let tolerance = 0.15 * radius / 5.0;
+    assert_field(&grid, &values, tolerance, |voxel, p| {
+        let inside = voxel.min_element() >= 5 && (voxel + 5).cmplt(n).all();
+        let away = p.length();
+        (inside && away > radius).then(|| sphere(p) + radius * radius / (5.0 * away))
     });
 }
 

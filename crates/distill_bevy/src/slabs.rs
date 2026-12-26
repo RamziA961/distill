@@ -73,6 +73,13 @@ const MOST_TIMED_SLAB_GROWTH: f64 = 64.0;
 /// none: a slab of those takes no time, and says nothing of the next.
 const MOST_SLAB_TIME: Duration = Duration::from_millis(100);
 
+/// The fewest items of steps' work a slab's time is shared among to tell how slow each is. A
+/// slab can take 20 ms however little it holds, waiting behind the frame's drawing: shared
+/// among only its own items, that made each look slower the fewer there were, and the slabs
+/// after it smaller still, never to grow again. Items can so be taken for faster than they
+/// are, but a slab of them is still made of submissions of [`SUBMISSION_ITEMS`] at most.
+const LEAST_STEP_ITEMS_TIMED: u32 = 1 << 10;
+
 /// What a slab's time was read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clock {
@@ -109,6 +116,8 @@ pub(crate) struct Slabs {
     next: u32,
     /// Items the next slab holds.
     size: u32,
+    /// The fewest items a slab's time is shared among: see [`LEAST_STEP_ITEMS_TIMED`].
+    least_timed: u32,
     /// The most seconds an item has taken, over the slabs timed on the GPU.
     slowest: f64,
     /// The most slabs in flight until one has been timed, then no limit of its own.
@@ -129,6 +138,7 @@ impl Slabs {
             item_voxels,
             next: 0,
             size: (voxels / item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32,
+            least_timed: 1,
             slowest: 0.0,
             most_untimed: UNTIMED_SLABS_IN_FLIGHT,
             in_flight: VecDeque::new(),
@@ -144,7 +154,8 @@ impl Slabs {
                 Reading::Took(took, clock) => {
                     let mut size = resized(self.size, *bricks, took, clock);
                     if clock == Clock::Gpu {
-                        let each = took.as_secs_f64() / f64::from((*bricks).max(1));
+                        let shared_among = (*bricks).max(self.least_timed);
+                        let each = took.as_secs_f64() / f64::from(shared_among);
                         self.slowest = self.slowest.max(each);
                         size = size.min((MOST_SLAB_TIME.as_secs_f64() / self.slowest) as u32);
                     }
@@ -168,6 +179,7 @@ impl Slabs {
     pub(crate) fn of_steps(items: u32) -> Self {
         Self {
             most_untimed: 1,
+            least_timed: LEAST_STEP_ITEMS_TIMED,
             size: SUBMISSION_ITEMS,
             ..Self::new(items, u64::from(BRICK_VOXELS))
         }
@@ -470,6 +482,27 @@ mod tests {
             let items = next(Duration::from_micros(1));
             assert!(each * items <= MOST_SLAB_TIME, "{items} items");
         }
+    }
+
+    /// Small slabs that waited behind other work do not hold back the ones after them, which
+    /// have next to nothing in them.
+    #[test]
+    fn slabs_grow_again_after_small_ones_that_waited() {
+        let mut slabs = Slabs::of_steps(u32::MAX);
+        let mut next = |took: Duration| {
+            let slab = slabs.next(1).unwrap();
+            slabs.sent(&slab, Box::new(move || Reading::Took(took, Clock::Gpu)));
+            slab.len() as u32
+        };
+        next(Duration::from_millis(200));
+        for _ in 0..20 {
+            next(SLAB_TIME * 2);
+        }
+        for _ in 0..4 {
+            next(Duration::from_micros(24));
+        }
+        let items = next(Duration::from_micros(24));
+        assert!(items >= 4000, "{items} items");
     }
 
     /// The short slab ending the bricks is timed by the bricks it held, not the size asked
