@@ -73,6 +73,8 @@ pub struct ModelTotals {
     pub totals: Option<Totals>,
     /// Whether they are being worked out again, for a field that has changed.
     pub updating: bool,
+    /// Whether they are of the model as it now stands, or as near as can be told.
+    pub current: bool,
     /// While the section is on, the size of the rectangle around the solid it cuts.
     pub section: Option<Vec2>,
 }
@@ -171,4 +173,6 @@ pub(super) fn read_field(
         field.stale = false;
     }
     totals.updating = field.reading.is_some();
+    totals.current =
+        field.failed || (settled && !totals.updating && !field.stale && field.read.is_some());
 }

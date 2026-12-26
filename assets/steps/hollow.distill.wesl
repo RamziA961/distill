@@ -1,0 +1,15 @@
+// Hollows the model, leaving a wall just inside its surface.
+//
+// Add it after steps that cut or join shapes, so the wall follows them, and before a drain
+// hole. After a twist or another step that distorts the model, add True distances first, or
+// the wall comes out uneven.
+
+import distill::sdf::shell;
+
+// How thick the wall is, in model units.
+// Starts at: 2% of size
+override thickness: f32 = 0.05;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    return shell(d, thickness);
+}

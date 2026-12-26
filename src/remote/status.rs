@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::{answer, parse};
 use crate::{
+    editor::ModelTotals,
     object::{History, OpenObject},
     operation,
 };
@@ -40,12 +41,13 @@ pub(super) struct Model {
     coarsened: Option<&'static distill_bevy::Coarsened>,
 }
 
-/// The pipelines and scripts, and what has compiled.
+/// The pipelines and scripts, what has compiled, and what has been measured.
 #[derive(SystemParam)]
 pub(super) struct Sources<'w> {
     pipelines: Res<'w, Assets<Pipeline>>,
     sources: Res<'w, Assets<ScriptSource>>,
     scripts: Res<'w, Scripts>,
+    totals: Res<'w, ModelTotals>,
 }
 
 pub(super) fn status(
@@ -139,6 +141,7 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
     let steps = pipeline.map_or(&[][..], |pipeline| &pipeline.steps);
     PipelineStatus {
         settled: run.is_some_and(RunStatus::is_settled),
+        measured: sources.totals.current,
         steps: steps
             .iter()
             .enumerate()

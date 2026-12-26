@@ -19,7 +19,7 @@ mod view;
 pub use command::{
     Command, CommandKind, CommandSchema, Effect, MeshFormat, Outcome, SliceKind, command_schemas,
 };
-pub use library::{Library, LibraryModule};
+pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{

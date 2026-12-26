@@ -133,3 +133,4 @@ none.
 | 2026-12-25 | Removed `.pipeline.ron` files, which the app never opened: steps are saved only in objects. |
 | 2026-12-25 | On desktop, a copy of unsaved changes is kept while there are any (`src/recovery.rs`), and offered at the next start after a crash. It meets the open object only through `Drafts`. |
 | 2026-12-26 | Unsaved changes are kept in a browser too, in IndexedDB. The rules for copies are shared (`store.rs`), and only where they are kept differs (`Place`). |
+| 2026-12-26 | Steps come ready made (`src/ready_made.rs`): scripts in `assets/steps` whose comments say what they do and what their values start at for the model. One searchable window, with pictures, adds these, the built-in ones and blank scripts, in place of two buttons. |

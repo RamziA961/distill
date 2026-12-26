@@ -1,0 +1,23 @@
+// Cuts the model across with a flat plane, and keeps one side.
+//
+// Add it to split a model too big to print, or to take off a part. Turn the direction round
+// to keep the other side.
+
+import distill::sdf::{op_intersection, plane};
+
+// A point the cut goes through, in model units.
+// Starts at: centre x
+override x: f32 = 0.0;
+// Starts at: centre y
+override y: f32 = 0.0;
+// Starts at: centre z
+override z: f32 = 0.0;
+// Which way the side cut off is: up, +y, unless changed. Mix them for a slanted cut.
+override direction_x: f32 = 0.0;
+override direction_y: f32 = 1.0;
+override direction_z: f32 = 0.0;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    let normal = normalize(vec3<f32>(direction_x, direction_y, direction_z));
+    return op_intersection(d, plane(p - vec3<f32>(x, y, z), normal, 0.0));
+}

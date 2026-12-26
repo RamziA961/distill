@@ -8,6 +8,7 @@ recipe here when the way of doing it changes.
 - [A control-server method](#a-control-server-method)
 - [A command-line command](#a-command-line-command)
 - [A library function for scripts](#a-library-function-for-scripts)
+- [A ready-made step](#a-ready-made-step)
 - [A modelling guide, recipe or eval](#a-modelling-guide-recipe-or-eval)
 
 Whatever you add, update the docs it touches in the same change:
@@ -88,6 +89,20 @@ A job done on an object, with a window or `--headless`: `distill export`, `disti
 3. Test it on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs` against the same formula on
    the CPU.
 4. If it bends distances, add it to that list in `skill/modelling/distances.md`.
+
+## A ready-made step
+
+1. Write its script as `assets/steps/<name>.distill.wesl`. Its opening comment's first
+   paragraph is what it does, and its second when to use it; the window and MCP show both,
+   and search looks in them, so use the words someone would look for. Explain each
+   `override` in a comment above it, which shows when its name is hovered over.
+2. End that comment with a line such as `// Starts at: bottom + 2% of height` for a value
+   that depends on the model. `term_at` in `src/ready_made.rs` has the places and sizes
+   there are.
+3. List it in `READY_MADE`, there.
+4. Draw its picture: say how in `scripts/step-pictures`, then run that with the app open
+   through `mise run run-remote`. Build again to see it.
+5. Test what it does to a ball in `src/ui_tests/gpu.rs`.
 
 ## A modelling guide, recipe or eval
 

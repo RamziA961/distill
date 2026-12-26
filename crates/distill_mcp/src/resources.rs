@@ -3,7 +3,7 @@
 //! resources, and the `guide` tool gives the same ones to agents whose client has no way to
 //! read a resource.
 
-use distill_protocol::{Library, method};
+use distill_protocol::{Library, LibraryStep, method};
 use rmcp::model::{Resource, ResourceContents};
 use serde_json::json;
 
@@ -13,6 +13,8 @@ use crate::{
 };
 
 const PREFIX: &str = "distill://library/";
+/// The page of ready-made steps.
+const STEPS: &str = "distill://library/steps";
 
 fn guides() -> impl Iterator<Item = Resource> {
     guides::all().map(|guide| {
@@ -42,6 +44,10 @@ pub fn list() -> Result<Vec<Resource>, CallError> {
                 .with_description(module.description)
                 .with_mime_type("text/plain")
         }))
+        .chain([Resource::new(STEPS, "steps")
+            .with_title("Ready-made steps")
+            .with_description("The steps that come ready made, to add by name with add_step.")
+            .with_mime_type("text/plain")])
         .collect())
 }
 
@@ -63,12 +69,27 @@ pub fn page(uri: &str) -> Result<String, String> {
         .strip_prefix(PREFIX)
         .ok_or_else(|| format!("There is no page {uri}."))?;
     let library = library().map_err(|error| error.to_string())?;
+    if uri == STEPS {
+        return Ok(steps(&library.steps));
+    }
     library
         .modules
         .into_iter()
         .find(|module| module.name == name)
         .map(|module| module.reference)
         .ok_or_else(|| format!("There is no library module {name}."))
+}
+
+/// The page listing `steps`.
+fn steps(steps: &[LibraryStep]) -> String {
+    let mut page = String::from(
+        "Steps that come ready made. Add one with add_step and its name as `ready_made`; its \
+         values, which `status` then lists, start at sizes and places that suit the model.\n",
+    );
+    for LibraryStep { name, does, when } in steps {
+        page.push_str(&format!("\n{name}: {does} {when}\n"));
+    }
+    page
 }
 
 #[cfg(test)]

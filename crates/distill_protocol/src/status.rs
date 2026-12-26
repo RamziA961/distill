@@ -132,6 +132,9 @@ pub struct PipelineStatus {
     /// stands and every step run. After a change it is false for a frame or more; read
     /// errors and look once it is true.
     pub settled: bool,
+    /// Whether the size of the model shown has been measured since it last changed, a moment
+    /// after it settles. A ready-made step's values start from it.
+    pub measured: bool,
     /// The steps, in the order they run, counted from 0.
     pub steps: Vec<StepStatus>,
     /// The step whose output the preview shows; none for the result.

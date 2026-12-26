@@ -229,11 +229,19 @@ fn status(mut arguments: Value) -> Result<Value, brp::CallError> {
 /// The status once the pipeline has settled, or as it is after [`SETTLE_TIMEOUT`], when
 /// its `settled` is still false. Without an object open, at once.
 fn settled() -> Result<Value, brp::CallError> {
+    status_once(&["settled"])
+}
+
+/// The status once all of `flags` are true of the pipeline, as [`settled`] gives it.
+fn status_once(flags: &[&str]) -> Result<Value, brp::CallError> {
     let start = std::time::Instant::now();
     loop {
         let status = brp::call(method::STATUS, json!({}))?;
         let pipeline = &status["pipeline"];
-        if pipeline.is_null() || pipeline["settled"] == true || start.elapsed() > SETTLE_TIMEOUT {
+        if pipeline.is_null()
+            || flags.iter().all(|flag| pipeline[*flag] == true)
+            || start.elapsed() > SETTLE_TIMEOUT
+        {
             return Ok(status);
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -251,6 +259,10 @@ fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::C
     command.insert("command".into(), kind.name().into());
     if kind.effect() == Effect::Exports {
         settled()?;
+    }
+    // Its values start from the size of what every change before it left.
+    if command.contains_key("ready_made") {
+        status_once(&["settled", "measured"])?;
     }
     let outcome = brp::call(method::COMMAND, Value::Object(command))?;
     if matches!(kind.effect(), Effect::Saves | Effect::Exports) {

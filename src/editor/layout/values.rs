@@ -3,7 +3,7 @@
 
 use bevy_egui::egui;
 use distill_bevy::StepScript;
-use distill_gpu::{Parameter, ParameterType};
+use distill_gpu::{Parameter, ParameterType, shaders::about_parameter};
 
 use crate::{command::Command, editor::icon::Icon};
 
@@ -22,12 +22,14 @@ pub(super) struct Edited {
     pub(super) dragging: bool,
 }
 
-/// Draws the values of step `index`, which runs `script` with `parameters`.
+/// Draws the values of step `index`, which runs `script` with `parameters`, as its `text`
+/// tells of them.
 pub(super) fn values(
     ui: &mut egui::Ui,
     index: usize,
     script: &StepScript,
     parameters: &[Parameter],
+    text: &str,
 ) -> Edited {
     let mut edited = Edited::default();
     let mut set = |name: &str, value| {
@@ -43,7 +45,7 @@ pub(super) fn values(
         let given = given.map(|(_, value)| *value);
         // Fields of their own for each script, so text typed for one is not left for the next.
         ui.push_id((script.source.id(), name), |ui| {
-            row(ui, name, |ui| {
+            row(ui, name, about_parameter(text, name), |ui| {
                 if drop_button(
                     ui,
                     Icon::Reset,
@@ -63,7 +65,7 @@ pub(super) fn values(
     // Left from a parameter since renamed or taken out of the script.
     for (name, _) in &script.values {
         if !parameters.iter().any(|parameter| parameter.name == *name) {
-            row(ui, name, |ui| {
+            row(ui, name, None, |ui| {
                 if drop_button(ui, Icon::Remove, "Remove this value", true) {
                     set(name, None);
                 }
@@ -74,13 +76,17 @@ pub(super) fn values(
     edited
 }
 
-/// A row for the parameter `name`, with `contents` laid out from the right.
-fn row(ui: &mut egui::Ui, name: &str, contents: impl FnOnce(&mut egui::Ui)) {
+/// A row for the parameter `name`, telling `about` it if there is more to say, with `contents`
+/// laid out from the right.
+fn row(ui: &mut egui::Ui, name: &str, about: Option<String>, contents: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             contents(ui);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(name).truncate());
+                let label = ui.add(egui::Label::new(name).truncate());
+                if let Some(about) = about {
+                    label.on_hover_text(about);
+                }
             });
         });
     });
@@ -198,7 +204,7 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 command = command
                     .take()
-                    .or(values(ui, 2, &script, parameters).command);
+                    .or(values(ui, 2, &script, parameters, "").command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.
             output.textures_delta.clear();
