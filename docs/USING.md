@@ -61,11 +61,14 @@ Undo and Redo, in the top bar, take back and put back changes to the steps, thei
 and their values. The clock beside them lists every change since the object was opened,
 marking those an agent made; click one to go back, or forward, to just after it.
 
-**+ Script** adds a step with a script of its own. **+ Built in** lists the steps built into
-the app, which do what a script cannot; the icon before a step says which kind it is. There
-is one built in so far: **True distances** measures the distances around the model again
-from its surface. Add it before a hollow or an offset, after a step that distorts the model,
-such as a twist, a bend, ripples or a smooth join: without it the wall comes out uneven.
+**+ Add step**, or A over the 3D view, opens a window of steps to add, each with a picture
+of what it does. Type a few letters to find one, pick it with the arrows and press Enter, or
+click it. **Blank script** adds one to write yourself.
+
+The steps are ready-made scripts, but for **True distances**, which is built in as no script
+can do it; the icon before a step says which kind it is. A ready-made step's values start at
+sizes and places that suit the model as it is then, and do not follow it afterwards. It is
+your own once added: change its values or its script as you like.
 
 ## Scripts
 
@@ -82,10 +85,10 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ```
 
-Each parameter has a field on the left, below the steps: drag it, or click to type. The
-model follows as you drag, and a whole drag is one change to undo. The arrow beside a value
-goes back to the script's own. A value whose parameter is no longer in the script stops the
-step until you remove it.
+Each parameter has a field on the left, below the steps: drag it, or click to type. Hover
+over its name to read the comment above it in the script. The model follows as you drag, and
+a whole drag is one change to undo. The arrow beside a value goes back to the script's own.
+A value whose parameter is no longer in the script stops the step until you remove it.
 
 Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
 and cut them (`distill::sdf`), ways to turn, place, mirror, repeat, twist and bend shapes or

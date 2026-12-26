@@ -10,6 +10,9 @@ use distill_bevy::{FieldAt, SdfData, SdfPipeline};
 use distill_core::{Aabb, Field, SparseField};
 use distill_protocol::{Bounds, Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 
+pub use reading::{Reading, Totals};
+
+mod reading;
 mod shape;
 
 /// Why a measurement was not made.

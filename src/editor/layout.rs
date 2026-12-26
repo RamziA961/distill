@@ -8,8 +8,8 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError,
-    StepScript, VoxelResolution,
+    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts,
+    SdfPipeline, StepError, StepScript, VoxelResolution,
 };
 use distill_gpu::Parameter;
 
@@ -70,13 +70,14 @@ pub(super) struct Model<'w, 's> {
     resolution: Res<'w, VoxelResolution>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
+    sources: Res<'w, Assets<ScriptSource>>,
     scripts: Res<'w, Scripts>,
     asset_server: Res<'w, AssetServer>,
 }
 
 impl Model<'_, '_> {
     /// The pipeline, once loaded.
-    fn pipeline(&self) -> Option<&Pipeline> {
+    pub(super) fn pipeline(&self) -> Option<&Pipeline> {
         let (target, ..) = self.targets.iter().next()?;
         self.pipelines.get(&target.pipeline)
     }
@@ -104,6 +105,12 @@ impl Model<'_, '_> {
         script.map_or(&[], |script| script.parameters())
     }
 
+    /// `script`'s text, empty until it has loaded.
+    fn text(&self, script: &StepScript) -> &str {
+        let source = self.sources.get(&script.source);
+        source.map_or("", |source| &source.text)
+    }
+
     /// What may be wrong with the model shown, or `None` while it settles, as it is not known.
     fn warnings(&self) -> Option<Vec<Warning>> {
         let Some((_, status, room, coarsened)) = self.targets.iter().next() else {
@@ -127,7 +134,7 @@ impl Model<'_, '_> {
     }
 
     /// Whether there is nothing to show yet: no mesh, and no step that runs.
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.box_size().is_some()
             && self
                 .pipeline()
@@ -176,7 +183,7 @@ pub(super) fn draw_editor(
         .max_size((root.available_width() - VIEW_LEAST).max(0.0))
         .show_collapsible(&mut root, &mut show_pipeline, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                pipeline::steps(ui, &editor, &model, &mut actions);
+                pipeline::steps(ui, &editor, &model, &mut requests, &mut actions);
                 pipeline::selected_step(ui, &editor, &model, &mut actions);
             });
         });

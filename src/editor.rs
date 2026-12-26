@@ -21,6 +21,7 @@ mod highlight;
 mod icon;
 mod layout;
 mod legends;
+mod library;
 mod measure;
 mod notes;
 mod section_gizmo;
@@ -30,9 +31,9 @@ mod warnings;
 
 use frame_rate::FrameRate;
 pub use icon::Icon;
-pub use measure::ModelTotals;
 #[cfg(test)]
-pub use measure::Totals;
+pub use library::BLANK;
+pub use measure::ModelTotals;
 use warnings::Warning;
 
 /// How long the text must rest before an edit is compiled, so errors do not flash up for
@@ -48,6 +49,7 @@ impl Plugin for EditorPlugin {
             section_gizmo::SectionGizmoPlugin,
             measure::MeasurePlugin,
             layout::ScriptWindowPlugin,
+            library::LibraryPlugin,
         ))
         // Input is not taken from the rest of the app while the editor wants it: the
         // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end

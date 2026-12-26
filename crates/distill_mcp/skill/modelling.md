@@ -82,6 +82,9 @@ count as one.
 
 ## Order and sizes
 
+- **Use a ready-made step for a common job**, such as a hollow, a drain hole, a flat base, a
+  cut or a twist: `add_step` with `ready_made`, from the list at distill://library/steps.
+  Its values start at ones that suit the model; change them with `set_value`.
 - **Shapes and cuts first, then hollowing, then distortions and surface detail.** Hollowing
   and offsets need `d` to be a true distance, which noise, twists, bends and smooth joins
   upset. Where the hollow must come after one of those, put a built-in `true_distances` step

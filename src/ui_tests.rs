@@ -27,7 +27,10 @@ use bevy_egui::{
 use egui::accesskit::{Rect, Role};
 use kittest::{AccessKitNode, NodeT, Queryable, State};
 
-use crate::{editor::Icon, object::First};
+use crate::{
+    editor::{BLANK, Icon},
+    object::First,
+};
 
 /// The app running for a test.
 struct TestApp {
@@ -92,8 +95,12 @@ fn no_gpu() -> RenderPlugin {
     }
 }
 
+const ADD_STEP: &str = "+ Add step";
+
+/// Adds a step with a blank script.
 fn add_step(app: &mut TestApp) {
-    app.click(&format!("{} + Script", Icon::Script.glyph()));
+    app.click(ADD_STEP);
+    app.click(BLANK);
 }
 
 /// The app on a new object with a step added, never saved.

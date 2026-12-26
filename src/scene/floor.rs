@@ -194,7 +194,7 @@ mod tests {
     use distill_core::Aabb;
 
     use super::*;
-    use crate::editor::Totals;
+    use crate::measure::Totals;
 
     fn lines(scale: f32, distance: f32) -> Lines {
         let model = GlobalTransform::from(Transform::from_scale(Vec3::splat(scale)));

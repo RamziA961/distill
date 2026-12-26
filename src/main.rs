@@ -28,6 +28,7 @@ mod object;
 mod operation;
 mod output;
 mod pace;
+mod ready_made;
 mod recovery;
 #[cfg(feature = "remote")]
 mod remote;

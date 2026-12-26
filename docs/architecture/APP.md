@@ -79,6 +79,9 @@ by the app only. Their buttons and the keys send commands as messages. The dialo
 unsaved-changes question come before a command is sent. The question comes last, once a file
 is picked, so its answer is about the object as it is; only one of them is open at a time.
 
+Everything that opens over the window and asks something goes through `dialog::modal`. Only
+the one on top has the keys, and the app's own shortcuts wait until none is open.
+
 One table, the keymap, lists the app's actions and their keys. Keys and buttons both send
 its `Action`s, so nothing works only by keyboard.
 
@@ -128,11 +131,11 @@ exports, renders and measuring until then. A command's answer holds what it did 
 went wrong rather than the status, which grows with every step and which an agent would pay
 to read again on every change.
 
-Its resources are the script library, read from the app, and the modelling guides, built
-into the server so a client gets them with the app running or not. One guide is read before
-any modelling and lists the others by when to read them, so an agent spends its context only
-on those its task needs, however many there come to be. A tool gives the same pages, as some
-clients, and the sub-agents of others, cannot read resources.
+Its resources are the script library and the ready-made steps, read from the app, and the
+modelling guides, built into the server so a client gets them with the app running or not.
+One guide is read before any modelling and lists the others by when to read them, so an
+agent spends its context only on those its task needs, however many there come to be. A tool
+gives the same pages, as some clients, and the sub-agents of others, cannot read resources.
 
 ## Code
 
@@ -144,7 +147,7 @@ clients, and the sub-agents of others, cannot read resources.
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
-| Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs` |
+| Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |

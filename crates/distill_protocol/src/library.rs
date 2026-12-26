@@ -7,6 +7,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Library {
     pub modules: Vec<LibraryModule>,
+    /// The steps that come ready made, to add by name.
+    pub steps: Vec<LibraryStep>,
+}
+
+/// A step that comes ready made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LibraryStep {
+    /// What `add_step` takes as `ready_made`.
+    pub name: String,
+    pub does: String,
+    /// When to use it, and what to know of it.
+    pub when: String,
 }
 
 /// A library module, as a script author reads it.

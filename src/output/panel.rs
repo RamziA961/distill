@@ -20,7 +20,7 @@ use strum::IntoEnumIterator;
 use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export};
 use crate::{
     command::{CommandError, Outcome, run_sent},
-    dialog::{FAILED, MARGIN, QUIET, ROUNDING},
+    dialog::{self, FAILED, MARGIN, QUIET, ROUNDING},
     editor::Icon,
     files::{self, Picking, starting_in},
     keymap::Action,
@@ -365,10 +365,13 @@ fn draw_panel(
             }
         });
     }
-    // A key pressed on a button is that button's.
-    let enter = ctx.memory(|memory| memory.focused().is_none())
+    // A key pressed on a button is that button's, and one pressed in a dialog over this the
+    // dialog's.
+    let under = dialog::is_open(&ctx);
+    let enter = !under
+        && ctx.memory(|memory| memory.focused().is_none())
         && ctx.input(|input| input.key_pressed(egui::Key::Enter));
-    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    let escape = !under && ctx.input(|input| input.key_pressed(egui::Key::Escape));
     // A click or Escape while a list is open closes the list.
     let list_open = ctx.any_popup_open();
 

@@ -19,7 +19,7 @@ mod view;
 pub use command::{
     Command, CommandKind, CommandSchema, Effect, MeshFormat, Outcome, SliceKind, command_schemas,
 };
-pub use library::{Library, LibraryModule};
+pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{
@@ -64,6 +64,10 @@ pub const COMMAND_FAILED: i16 = 1;
 /// The error code of a request the app cannot do as things stand, such as a render with no
 /// object open; its message says why.
 pub const REFUSED: i16 = 2;
+
+/// The error code of a command the app cannot carry out until the steps have run, such as one
+/// that starts from the result's size: send it again until it can.
+pub const NOT_READY: i16 = 3;
 
 /// The JSON schema of `T` with every type it uses written out in place, for clients that
 /// take a schema whole.

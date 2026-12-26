@@ -4,7 +4,7 @@ use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS
 use distill_gpu::{
     Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
-use glam::{UVec3, Vec3, Vec3Swizzles};
+use glam::{UVec3, Vec2, Vec3, Vec3Swizzles};
 
 use super::{gpu, record, voxels};
 
@@ -367,6 +367,63 @@ fn the_shapes_match_their_formulas() {
             let h = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
             let rod = (p - a - (b - a) * h).length() - 0.1;
             rounded.min(can).min(rod)
+        },
+    );
+}
+
+/// The distance to the solid that the convex `outline`, its corners counterclockwise, makes
+/// along an axis, `half` either way: worked out from its sides, one by one.
+fn convex(outline: &[Vec2], q: Vec2, along: f32, half: f32) -> f32 {
+    let sides = (0..outline.len()).map(|i| (outline[i], outline[(i + 1) % outline.len()]));
+    let (mut nearest, mut inside) = (f32::INFINITY, true);
+    for (a, b) in sides {
+        let t = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        nearest = nearest.min(q.distance(a + (b - a) * t));
+        inside &= (b - a).perp_dot(q - a) > 0.0;
+    }
+    let flat = Vec2::new(if inside { -nearest } else { nearest }, along.abs() - half);
+    flat.max_element().min(0.0) + flat.max(Vec2::ZERO).length()
+}
+
+#[test]
+fn a_prism_has_its_sides_alike_and_one_facing_forward() {
+    for sides in [3_u8, 4, 5, 6] {
+        let script = format!(
+            "import distill::sdf::prism;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return prism(p, 0.7, 0.4, {sides}.0); }}"
+        );
+        // Corners either side of +z, and on round from +z to +x.
+        let turn = std::f32::consts::TAU / f32::from(sides);
+        let corners: Vec<Vec2> = (0..sides)
+            .map(|i| 0.7 * Vec2::from_angle((f32::from(i) + 0.5) * turn))
+            .collect();
+        check(&script, 1e-5, |p| convex(&corners, p.zx(), p.y, 0.4));
+    }
+}
+
+#[test]
+fn a_wedge_slopes_down_to_the_front() {
+    check(
+        "import distill::sdf::wedge;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return wedge(p, vec3<f32>(0.3, 0.4, 0.7)); }",
+        1e-5,
+        |p| {
+            let corners = [(-0.7, -0.4), (0.7, -0.4), (-0.7, 0.4)].map(Vec2::from);
+            convex(&corners, p.zy(), p.x, 0.3)
+        },
+    );
+}
+
+#[test]
+fn a_tube_is_a_wall_between_two_circles() {
+    check(
+        "import distill::sdf::tube;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 { return tube(p, 0.7, 0.2, 0.5); }",
+        1e-5,
+        |p| {
+            let r = p.xz().length();
+            let flat = Vec2::new((r - 0.7).max(0.5 - r), p.y.abs() - 0.5);
+            flat.max_element().min(0.0) + flat.max(Vec2::ZERO).length()
         },
     );
 }

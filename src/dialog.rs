@@ -16,19 +16,43 @@ pub const FAILED: egui::Color32 = egui::Color32::from_rgb(240, 120, 105);
 const WIDTH: f32 = 340.0;
 const BUTTON: egui::Vec2 = egui::vec2(84.0, 30.0);
 
+/// Shows `contents` in the middle of the window, over everything else, which gets neither
+/// clicks nor keys until it is gone. Everything that asks something of the user this way goes
+/// through here. `contents` is told whether nothing is over it in turn: only then are the
+/// keys its own. Gives what `contents` gives, and whether it was left with Escape or a click
+/// beside it.
+pub fn modal<T>(
+    ctx: &egui::Context,
+    id: &str,
+    margin: i8,
+    contents: impl FnOnce(&mut egui::Ui, bool) -> T,
+) -> (T, bool) {
+    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(margin);
+    let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
+    let layer = modal.area.layer();
+    let on_top = ctx.memory(|memory| memory.top_modal_layer().is_none_or(|top| top == layer));
+    let shown = modal.show(ctx, |ui| contents(ui, on_top));
+    let left = shown.should_close();
+    (shown.inner, left)
+}
+
+/// Whether anything shown with [`modal`] is open in the window `ctx` draws, so that the keys
+/// are not for what is under it.
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.top_modal_layer().is_some())
+}
+
 /// Shows a dialog in the middle of the window until it is answered: `title`, under it `body`
-/// if there is more to say, and `buttons` from the right. Gives what `buttons` gives, and
+/// if there is more to say, and `buttons` from the right, told whether the keys are the dialog's. Gives what `buttons` gives, and
 /// whether the dialog was left with Escape or a click beside it.
 pub fn show<T>(
     ctx: &egui::Context,
     id: &str,
     title: &str,
     body: &str,
-    buttons: impl FnOnce(&mut egui::Ui) -> T,
+    buttons: impl FnOnce(&mut egui::Ui, bool) -> T,
 ) -> (T, bool) {
-    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(MARGIN + 4);
-    let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
-    let shown = modal.show(ctx, |ui| {
+    modal(ctx, id, MARGIN + 4, |ui, on_top| {
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
         ui.horizontal_top(|ui| {
@@ -47,18 +71,19 @@ pub fn show<T>(
         });
         ui.add_space(6.0);
         let row = egui::Layout::right_to_left(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(WIDTH, BUTTON.y), row, buttons)
+        ui.allocate_ui_with_layout(egui::vec2(WIDTH, BUTTON.y), row, |ui| buttons(ui, on_top))
             .inner
-    });
-    let left = shown.should_close();
-    (shown.inner, left)
+    })
 }
 
 /// Shows `error`, written as what failed and then why. Gives whether it was dismissed.
 pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
     let (title, body) = what_and_why(error);
-    let (closed, left) = show(ctx, "error", title, &body, |ui| main_button(ui, "OK"));
-    closed || left || ctx.input(|input| input.key_pressed(egui::Key::Enter))
+    let (closed, left) = show(ctx, "error", title, &body, |ui, on_top| {
+        let enter = on_top && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        main_button(ui, "OK") || enter
+    });
+    closed || left
 }
 
 /// What failed, and why as a sentence of its own.

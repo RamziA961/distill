@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use distill_protocol::NOT_READY;
 use serde_json::{Value, json};
 
 /// Why a call did not give a result.
@@ -21,6 +22,9 @@ pub enum CallError {
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
+    /// The app cannot carry out a command until its steps have run.
+    #[error("{0}")]
+    NotReady(String),
     /// The answer could not be read.
     #[error("The app's answer could not be read: {0}")]
     Broken(String),
@@ -57,7 +61,11 @@ pub fn call(method: &str, params: Value) -> Result<Value, CallError> {
         .map_err(|error| CallError::Broken(error.to_string()))?;
     if let Some(error) = reply.get("error") {
         let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-        return Err(CallError::App(message.to_string()));
+        let code = error.get("code").and_then(Value::as_i64);
+        return Err(match code == Some(NOT_READY.into()) {
+            true => CallError::NotReady(message.to_string()),
+            false => CallError::App(message.to_string()),
+        });
     }
     reply
         .get("result")

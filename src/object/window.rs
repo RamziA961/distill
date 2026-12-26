@@ -367,7 +367,7 @@ fn draw_prompts(
             )
         };
         let ((save, discard, cancel), left) =
-            dialog::show(&ctx, "unsaved changes", &title, body, |ui| {
+            dialog::show(&ctx, "unsaved changes", &title, body, |ui, _| {
                 (
                     can_save && dialog::main_button(ui, "Save"),
                     dialog::losing_button(ui, "Discard"),

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Makes the pictures in `assets/steps` that the window for adding a step shows, each by
+# running its step on a simple shape. Needs the app running with its control server
+# (`mise run run-remote`), and replaces the object open in it.
+#
+#   scripts/step-pictures          # all of them
+#   scripts/step-pictures twist    # one
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+command() { scripts/brp distill/command "$1" >/dev/null; }
+
+# Waits until every step has run.
+settle() {
+  for _ in $(seq 200); do
+    sleep 0.05
+    scripts/brp distill/status |
+      jq --exit-status '.pipeline.settled' >/dev/null && return
+  done
+  echo "The steps did not finish." >&2
+  exit 1
+}
+
+# Adds the step a JSON object describes.
+add() {
+  local step
+  step=$(jq --compact-output '. + {command: "add_step"}' <<<"$1")
+  # Refused until the model is measured.
+  for _ in $(seq 200); do
+    command "$step" 2>/dev/null && return
+    sleep 0.05
+  done
+  command "$step"
+}
+
+set_value() { command "{\"command\": \"set_value\", \"step\": $1, \"name\": \"$2\", \"value\": $3}"; }
+
+shape() {
+  add "$(jq --null-input --arg imports "$1" --arg shape "$2" '{name: "shape", script:
+    "import distill::sdf::{\($imports)};\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return \($shape); }"}')"
+}
+egg() { shape ellipsoid 'ellipsoid(p, vec3<f32>(0.7, 0.9, 0.7))'; }
+block() { shape round_box 'round_box(p, vec3<f32>(0.5, 0.9, 0.5), 0.08)'; }
+
+# Cuts the front away, to show what is inside.
+open_front() {
+  add '{"ready_made": "cut"}'
+  set_value "$1" direction_y 0
+  set_value "$1" direction_z 1
+}
+
+# Writes picture $1, seen from $2 round and $3 up or down.
+picture() {
+  settle
+  local file=$PWD/assets/steps/$1.png
+  rm -f "$file"
+  scripts/brp distill/render "{\"path\": \"$file\", \"yaw\": $2, \"pitch\": $3,
+    \"width\": 352, \"height\": 264}" >/dev/null
+  echo "$1"
+}
+
+draw() {
+  scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
+  command '{"command": "new", "size": 2.4, "discard_unsaved": true}'
+  case $1 in
+    hollow)
+      egg
+      add '{"ready_made": "hollow"}'
+      set_value 1 thickness 0.12
+      open_front 2
+      picture hollow 0.5 -0.25
+      ;;
+    drain_hole)
+      egg
+      add '{"ready_made": "hollow"}'
+      set_value 1 thickness 0.12
+      add '{"ready_made": "drain_hole"}'
+      set_value 2 radius 0.16
+      open_front 3
+      picture drain_hole 0.5 -0.25
+      ;;
+    flat_base)
+      egg
+      add '{"ready_made": "flat_base"}'
+      set_value 1 height -0.6
+      picture flat_base 0.5 0.35
+      ;;
+    cut)
+      block
+      add '{"ready_made": "cut"}'
+      set_value 1 direction_x 0.6
+      picture cut 0.6 -0.4
+      ;;
+    twist)
+      block
+      add '{"ready_made": "twist"}'
+      picture twist 0.5 -0.3
+      ;;
+    true_distances)
+      block
+      add '{"ready_made": "twist"}'
+      add '{"built_in": "true_distances"}'
+      settle
+      scripts/brp distill/view '{"section": {"enabled": true, "axis": "z", "position": 0.5}}' >/dev/null
+      picture true_distances 0.3 -0.2
+      scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
+      ;;
+    *)
+      echo "There is no picture $1." >&2
+      exit 1
+      ;;
+  esac
+}
+
+if [[ $# -gt 0 ]]; then
+  names=("$@")
+else
+  names=(hollow drain_hole flat_base cut twist true_distances)
+fi
+for name in "${names[@]}"; do
+  draw "$name"
+done

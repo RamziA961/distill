@@ -38,7 +38,7 @@ scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "di
 | `distill/view` | Sets how the preview draws the result, and the section through it. |
 | `distill/camera` | Moves the window's camera. |
 | `distill/action` | Takes an action as its key or button would. |
-| `distill/library` | The library modules scripts import, with how to call each function. |
+| `distill/library` | The library modules scripts import, with how to call each function, and the ready-made steps. |
 
 - Commands take every path they need and never open a dialog.
 - Steps are counted from 0.
@@ -68,6 +68,7 @@ Its tools save an agent the waiting: a command answers once the steps have run, 
 outcome and anything that went wrong, and exports, renders and measurements wait for every
 change before them. Renders and screenshots come back as images.
 
-Its resources are the script library, at `distill://library/<module>`, and guides to
-modelling with distill, at `distill://skill/<name>`. The `guide` tool reads the same pages,
-for clients and sub-agents that cannot read a resource.
+Its resources are the script library, at `distill://library/<module>`, the ready-made steps,
+at `distill://library/steps`, and guides to modelling with distill, at
+`distill://skill/<name>`. The `guide` tool reads the same pages, for clients and sub-agents
+that cannot read a resource.

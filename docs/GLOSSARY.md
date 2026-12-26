@@ -17,6 +17,9 @@ something specific here, and change it when its meaning does.
 - **Script**: a WESL file defining `fn sdf(p, d) -> f32`, run at each point `p` with the
   distance `d` the steps before left there. Its parameters are `override` declarations.
 - **Value**: a step's setting for one of its script's parameters.
+- **Ready-made step**: a script that comes with the app, to add as a step, whose values
+  start at ones that suit the model. Not to be confused with a step built in, which has no
+  script.
 - **Library**: the WESL modules scripts import (`distill::sdf`, `space`, `noise`, `pattern`,
   `script`).
 - **Model**: the shape the pipeline makes of the source; in the app, the open object's

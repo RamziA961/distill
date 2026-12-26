@@ -10,6 +10,8 @@
 //! - View keys are single keys. They act only while the pointer is over the 3D view and no
 //!   text field has the keyboard. They are read from Bevy's keys, as egui does not tell the
 //!   numpad from the number row.
+//!
+//! Neither acts while a dialog is open: the keys are its own.
 
 use bevy::{input::keyboard::Key as LogicalKey, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -21,6 +23,7 @@ use bevy_egui::{
 use crate::{
     camera::{MainCamera, pointer::pointer_over_view},
     command::{Command, RunCommand},
+    dialog,
     object::{FileCommand, FileRequest},
 };
 
@@ -45,6 +48,8 @@ pub enum Action {
     ViewFront,
     ViewSide,
     ViewTop,
+    /// Opens the window a step is added from.
+    AddStep,
     /// Shows the source mesh in place of the result, or the result again.
     ShowSource,
     /// Shows or hides the list of controls.
@@ -63,7 +68,7 @@ pub enum Keys {
 }
 
 /// Each action, its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 15] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
@@ -102,6 +107,11 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 15] = {
             Action::ViewTop,
             "Top view",
             Some(Keys::View(KeyCode::Numpad7, "Numpad 7")),
+        ),
+        (
+            Action::AddStep,
+            "Add step",
+            Some(Keys::View(KeyCode::KeyA, "A")),
         ),
         (
             Action::ShowSource,
@@ -195,9 +205,13 @@ impl Plugin for KeymapPlugin {
     }
 }
 
-/// Sends the actions whose app shortcuts were pressed in the app's window this frame.
+/// Sends the actions whose app shortcuts were pressed in the app's window this frame, unless
+/// a dialog is open in it.
 fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> Result {
-    send_shortcuts(contexts.ctx_mut()?, &mut actions);
+    let ctx = contexts.ctx_mut()?;
+    if !dialog::is_open(ctx) {
+        send_shortcuts(ctx, &mut actions);
+    }
     Ok(())
 }
 
@@ -230,7 +244,8 @@ fn view_keys(
     // Only the app's own window counts: a script being edited in a window of its own keeps
     // the keyboard there while this one is used.
     let ctx = contexts.ctx_mut()?;
-    if !window.focused || ctx.egui_wants_keyboard_input() || ctx.any_popup_open() {
+    let taken = ctx.egui_wants_keyboard_input() || ctx.any_popup_open() || dialog::is_open(ctx);
+    if !window.focused || taken {
         return Ok(());
     }
     let modified = keys.get_pressed().any(|key| is_modifier(*key));
@@ -293,7 +308,7 @@ fn draw_help(mut contexts: EguiContexts, mut help: ResMut<HelpOpen>) -> Result {
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?;
-    if ctx.input(|input| input.key_pressed(Key::Escape)) {
+    if !dialog::is_open(ctx) && ctx.input(|input| input.key_pressed(Key::Escape)) {
         help.0 = false;
         return Ok(());
     }

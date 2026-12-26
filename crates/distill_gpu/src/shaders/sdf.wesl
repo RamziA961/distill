@@ -52,6 +52,52 @@ fn cone(p: vec3<f32>, half_height: f32, bottom: f32, top: f32) -> f32 {
     return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
 
+/// A prism around the y axis, reaching `half_height` up and down, its ends flat: `sides`, a
+/// whole number from 3, all alike, with corners `radius` from the axis. One side faces +z.
+/// A nut's hole is `prism(p, radius, half_height, 6.0)`, `1.732 * radius` from side to side.
+fn prism(p: vec3<f32>, radius: f32, half_height: f32, sides: f32) -> f32 {
+    let half_turn = 3.14159265 / max(round(sides), 3.0);
+    // Turned to the side facing +z. On the axis, where there is no angle, any will do.
+    let on_axis = all(p.xz == vec2<f32>(0.0));
+    let angle = select(atan2(p.x, p.z), 0.0, on_axis);
+    let from_middle = angle - 2.0 * half_turn * round(angle / (2.0 * half_turn));
+    // Across the side, from its middle, and out from it.
+    let q = length(p.xz) * vec2<f32>(abs(sin(from_middle)), cos(from_middle));
+    let past = q - radius * vec2<f32>(sin(half_turn), cos(half_turn));
+    let outline = length(vec2<f32>(max(past.x, 0.0), past.y)) * sign(past.y);
+    return flat_ended(outline, p.y, half_height);
+}
+
+/// A wedge, or ramp: the lower half of a `box` of `half_size`, cut from its top edge at the
+/// back, -z, down to its bottom edge at the front, +z.
+fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
+    let h = half_size.zy;
+    let q = p.zy;
+    // The nearest point on each side of the triangle, from the side to `q`.
+    let bottom = q - vec2<f32>(clamp(q.x, -h.x, h.x), -h.y);
+    let back = q - vec2<f32>(-h.x, clamp(q.y, -h.y, h.y));
+    let down = vec2<f32>(h.x, -h.y);
+    let slope = q - down * clamp(dot(q, down) / dot(down, down), -1.0, 1.0);
+    let nearest = sqrt(min(dot(slope, slope), min(dot(bottom, bottom), dot(back, back))));
+    let inside = q.x > -h.x && q.y > -h.y && dot(q, h.yx) < 0.0;
+    return flat_ended(select(nearest, -nearest, inside), p.x, half_size.x);
+}
+
+/// A tube around the y axis, open at both ends: `radius` to its outside, with a wall
+/// `thickness` thick inside that, reaching `half_height` up and down. A ring, a bushing, a
+/// collar: `tube(p, 0.5, 0.1, 0.2)`.
+fn tube(p: vec3<f32>, radius: f32, thickness: f32, half_height: f32) -> f32 {
+    let half_wall = 0.5 * thickness;
+    return flat_ended(abs(length(p.xz) - radius + half_wall) - half_wall, p.y, half_height);
+}
+
+// The solid that a flat shape makes along an axis, its ends flat: `outline` is the distance
+// to the flat shape, and `along` how far along the axis from the solid's middle.
+fn flat_ended(outline: f32, along: f32, half_height: f32) -> f32 {
+    let q = vec2<f32>(outline, abs(along) - half_height);
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
+}
+
 /// An ellipsoid reaching `radii` from its centre along each axis. Not an exact distance:
 /// right on its surface and close near it, less so far away and the more its radii differ.
 fn ellipsoid(p: vec3<f32>, radii: vec3<f32>) -> f32 {

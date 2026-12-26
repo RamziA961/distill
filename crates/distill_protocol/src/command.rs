@@ -99,7 +99,7 @@ pub enum Command {
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
-        /// The step's name. By default "step N", or what a built-in step does.
+        /// The step's name. By default "step N", or what a built-in or ready-made step does.
         #[serde(default)]
         name: Option<String>,
         /// The step's WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
@@ -110,6 +110,11 @@ pub enum Command {
         /// What a built-in step does, in place of a script.
         #[serde(default)]
         built_in: Option<Operation>,
+        /// The name of a step that comes ready made, such as `hollow`, in place of a script.
+        /// distill://library/steps lists them. Its values start at sizes and places that suit
+        /// the model as it is, and it is a script like any other from then on.
+        #[serde(default)]
+        ready_made: Option<String>,
     },
     /// Removes a step.
     RemoveStep {

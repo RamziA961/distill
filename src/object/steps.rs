@@ -5,11 +5,12 @@
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
 
-use super::OpenObject;
+use super::{OpenObject, size::ModelSize};
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
     operation,
+    ready_made::{self, READY_MADE},
 };
 
 /// What a new step's script starts as.
@@ -52,6 +53,7 @@ pub fn edit_steps(
     mut sources: ResMut<Assets<ScriptSource>>,
     mut targets: Query<&mut SdfPipeline>,
     mut editor: Option<ResMut<Editor>>,
+    mut size: ModelSize,
 ) -> Result<Outcome, CommandError> {
     let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
     let mut target = targets
@@ -82,29 +84,34 @@ pub fn edit_steps(
         }
         Command::AddStep {
             name,
-            built_in: Some(operation),
             script,
+            built_in,
+            ready_made,
         } => {
-            if script.is_some() {
-                return Err(CommandError::new(
-                    "A step is either a script or built in: give one of `script` and `built_in`.",
-                ));
-            }
-            let mut step = PipelineStep::built_in(operation::from_client(operation));
-            step.rename(name.unwrap_or_default());
-            StepEdit::Add(step)
-        }
-        Command::AddStep {
-            name,
-            built_in: None,
-            script,
-        } => {
-            let script = script.or_else(|| match object.box_size() {
-                Some(side) if count == 0 => Some(first_shape_script(side)),
-                _ => None,
-            });
-            let script = script.as_deref().unwrap_or(BLANK_SCRIPT);
-            let mut step = new_step(&pipeline.steps, script, &mut sources);
+            let mut step = match (script, built_in, ready_made) {
+                (None, Some(operation), None) => {
+                    PipelineStep::built_in(operation::from_client(operation))
+                }
+                (None, None, Some(name)) => {
+                    let ready_made = ready_made::named(&name).ok_or_else(|| no_such_step(&name))?;
+                    let bounds = size.of(&object, &pipeline.steps)?;
+                    let script = ScriptSource::new(ready_made.script_for(&bounds));
+                    PipelineStep::new(sources.add(script)).named(ready_made.step_name())
+                }
+                (script, None, None) => {
+                    let script = script.or_else(|| match object.box_size() {
+                        Some(side) if count == 0 => Some(first_shape_script(side)),
+                        _ => None,
+                    });
+                    let script = script.as_deref().unwrap_or(BLANK_SCRIPT);
+                    new_step(&pipeline.steps, script, &mut sources)
+                }
+                _ => {
+                    return Err(CommandError::new(
+                        "Give one of `script`, `built_in` and `ready_made`.",
+                    ));
+                }
+            };
             if let Some(name) = name {
                 step.rename(name);
             }
@@ -140,6 +147,15 @@ pub fn edit_steps(
         target.preview = preview;
     }
     Ok(outcome)
+}
+
+/// Why there is no ready-made step `name`, and which there are.
+fn no_such_step(name: &str) -> CommandError {
+    let names: Vec<&str> = READY_MADE.iter().map(|step| step.name).collect();
+    CommandError::new(format!(
+        "No ready-made step is called {name}: there are {}.",
+        names.join(", ")
+    ))
 }
 
 /// `step`, if it is one of a pipeline's `count` steps.

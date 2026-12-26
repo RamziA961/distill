@@ -27,6 +27,8 @@ pub struct About {
     pub does: &'static str,
     /// When to use it, and what to know of it.
     pub when: &'static str,
+    /// What it does to a model, as a PNG.
+    pub picture: &'static [u8],
 }
 
 /// What the editor says of `operation`.
@@ -39,6 +41,7 @@ pub fn about(operation: Operation) -> About {
             when: "Add it before a hollow or an offset, after a step that distorts the model: a \
                    twist, a bend, ripples or a smooth join. Without it the wall comes out \
                    uneven. It takes longer than most scripts and softens sharp edges a little.",
+            picture: include_bytes!("../assets/steps/true_distances.png"),
         },
     }
 }

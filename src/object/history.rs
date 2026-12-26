@@ -62,6 +62,8 @@ pub struct History {
     done: usize,
     /// The steps as last noted, and the pipeline they are of.
     current: Option<(AssetId<Pipeline>, Vec<StepFile>)>,
+    /// How many changes have been noted, undoing, redoing and opening an object included.
+    version: u64,
 }
 
 /// Which way to move through the history.
@@ -78,6 +80,11 @@ impl History {
             .iter()
             .enumerate()
             .map(|(index, entry)| (entry, index < self.done))
+    }
+
+    /// A number that no two states of the steps share, for telling whether they have changed.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// The change undo would take back.
@@ -99,6 +106,7 @@ impl History {
             _ => {
                 self.entries.clear();
                 self.done = 0;
+                self.version += 1;
                 self.current = Some((pipeline, steps));
                 return;
             }
@@ -107,6 +115,7 @@ impl History {
             self.current = Some((pipeline, steps));
             return;
         }
+        self.version += 1;
         let (change, merges) = describe(&before, &steps);
         self.entries.truncate(self.done);
         match self.entries.last_mut() {
@@ -171,6 +180,7 @@ impl History {
                 (index, entry.after.clone())
             }
         };
+        self.version += 1;
         self.entries[index].merges = None;
         if let Some((_, current)) = self.current.as_mut() {
             *current = steps.clone();
@@ -460,6 +470,7 @@ mod tests {
         let pipeline = pipelines.add(crate::object::file::pipeline_of(&steps(), &mut sources));
         world.insert_resource(sources);
         world.insert_resource(pipelines);
+        world.init_resource::<crate::object::size::ResultSize>();
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
             path: None,

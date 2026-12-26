@@ -43,6 +43,13 @@ A `Pipeline` is an asset: steps in order, each reading what the step before wrot
 work no script can do as each point of a script runs on its own. The open object's steps
 hold their scripts in memory, and are saved in its file.
 
+A ready-made step is only a script to add: what its values start at is worked out from the
+model once and written in as their defaults. The size they come from is the result's
+(`src/object/size.rs`), measured when asked for and kept with the change to the steps it
+came after: while there is none for the steps as they stand, the command to add one is
+refused as not ready. So the object holds all it needs, a change to the app's steps never
+changes a saved model, and no step is worked out from the size as it runs.
+
 A step switched off passes its input through. One the GPU refuses does too, and its error is
 on the entity's `PipelineStatus`.
 
@@ -136,6 +143,7 @@ can be read. One that was not kept is computed again first, just as its run did.
 | Script assets | `crates/distill_bevy/src/script.rs`, compiled and checked by `crates/distill_gpu/src/script.rs` |
 | Parameters and their values | `crates/distill_gpu/src/parameters.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
+| Ready-made steps | `src/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |
 | Pipeline assets and status | `crates/distill_bevy/src/pipeline/assets.rs`, `crates/distill_bevy/src/pipeline/status.rs` |
 | What should run | `crates/distill_bevy/src/pipeline/wanted.rs` |
 | Asking for runs and taking them up | `crates/distill_bevy/src/pipeline/run.rs` |

@@ -2,7 +2,9 @@
 //! `distill_gpu`'s own sources, so nothing is written twice.
 
 use distill_gpu::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, reference, summary};
-use distill_protocol::{Library, LibraryModule};
+use distill_protocol::{Library, LibraryModule, LibraryStep};
+
+use crate::ready_made::READY_MADE;
 
 pub fn library() -> Library {
     let modules = SCRIPT_MODULES
@@ -21,7 +23,15 @@ pub fn library() -> Library {
             }
         })
         .collect();
-    Library { modules }
+    let steps = READY_MADE
+        .iter()
+        .map(|step| LibraryStep {
+            name: step.name.to_string(),
+            does: step.does(),
+            when: step.when(),
+        })
+        .collect();
+    Library { modules, steps }
 }
 
 /// The names of the functions a reference declares.

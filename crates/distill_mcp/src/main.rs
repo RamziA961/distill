@@ -49,6 +49,10 @@ Before modelling, read distill://skill/modelling, with the `guide` tool: the coo
 check a model. It lists further guides and recipes with when to read each: read those the \
 task calls for, not all.
 
+For a common job, add a step that comes ready made, with `add_step` and its name as \
+`ready_made`: distill://library/steps lists them, such as `hollow`, `drain_hole` and `flat_base`. \
+Its values start at ones that suit the model's size.
+
 Before writing a script, read the library's pages, the same way: distill://library/script shows a \
 whole script and the rules a field follows; distill://library/sdf holds shapes and ways to \
 combine, hollow and cut them; distill://library/space turns, places, mirrors, repeats, twists and \

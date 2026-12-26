@@ -252,7 +252,7 @@ fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::C
     if kind.effect() == Effect::Exports {
         settled()?;
     }
-    let outcome = brp::call(method::COMMAND, Value::Object(command))?;
+    let outcome = when_ready(&Value::Object(command))?;
     if matches!(kind.effect(), Effect::Saves | Effect::Exports) {
         return Ok(text(outcome));
     }
@@ -260,6 +260,19 @@ fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::C
         .map_err(|error| brp::CallError::Broken(error.to_string()))?;
     let reply = json!(Reply::new(kind.effect(), outcome, status));
     Ok(text(reply))
+}
+
+/// Sends `command`, again while the app is not ready for it, for up to [`SETTLE_TIMEOUT`].
+fn when_ready(command: &Value) -> Result<Value, brp::CallError> {
+    let start = std::time::Instant::now();
+    loop {
+        match brp::call(method::COMMAND, command.clone()) {
+            Err(brp::CallError::NotReady(_)) if start.elapsed() < SETTLE_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answer => return answer,
+        }
+    }
 }
 
 /// `value` as compact JSON text: a model reads it as well without the layout, which
