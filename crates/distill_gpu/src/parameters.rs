@@ -6,7 +6,10 @@
 //! uniform, and one pipeline runs with any values. Steps run as fast either way. Only a
 //! parameter WGSL needs as a constant, such as an array's size, stays an override.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    hash::{Hash, Hasher},
+};
 
 use naga::{ArraySize, Expression, Literal, Module, ScalarKind, TypeInner};
 use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
@@ -33,6 +36,18 @@ impl ParameterType {
             }
             Self::U32 => value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value),
             Self::Bool => value == 0.0 || value == 1.0,
+        }
+    }
+
+    /// `value`, which this type accepts, as it is told and written: an f32 as the shortest
+    /// number that is the same f32.
+    pub(crate) fn told(self, value: f64) -> f64 {
+        match self {
+            Self::F32 => {
+                let shortest = (value as f32).to_string();
+                shortest.parse().expect("it was written as a number")
+            }
+            Self::I32 | Self::U32 | Self::Bool => value,
         }
     }
 
@@ -71,8 +86,11 @@ impl std::fmt::Display for ParameterType {
 pub struct Parameter {
     pub name: String,
     pub ty: ParameterType,
-    /// The value it takes when none is given, if it has one written as a plain number.
+    /// The value it takes when none is given, if it is a number or comes to one without any
+    /// other parameter.
     pub default: Option<f64>,
+    /// How the script works its value out, if it is not written as a number.
+    pub formula: Option<String>,
     /// Whether it has no default, so a value must be given.
     pub required: bool,
     /// What the values 0, 1 and on are called, if it is a choice between them.
@@ -112,6 +130,16 @@ pub struct ScriptValues {
     constants: Vec<(String, f64)>,
     /// The bits of those it loads as it runs, in the order it does.
     loaded: Vec<u32>,
+}
+
+impl Hash for ScriptValues {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for (name, value) in &self.constants {
+            // Added to, as 0 and -0 are equal.
+            (name, (value + 0.0).to_bits()).hash(state);
+        }
+        self.loaded.hash(state);
+    }
 }
 
 impl ScriptValues {
@@ -209,11 +237,13 @@ pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
                 .and_then(|init| match module.global_expressions[init] {
                     Expression::Literal(literal) => literal_value(literal),
                     _ => None,
-                });
+                })
+                .map(|value| ty.told(value));
             Ok(Parameter {
                 name,
                 ty,
                 default,
+                formula: None,
                 required: o.init.is_none(),
                 choices: Vec::new(),
                 about: None,
@@ -330,6 +360,7 @@ mod tests {
                     name: "amount".into(),
                     ty: ParameterType::F32,
                     default: Some(0.25),
+                    formula: None,
                     required: false,
                     choices: Vec::new(),
                     about: None,
@@ -338,6 +369,7 @@ mod tests {
                     name: "count".into(),
                     ty: ParameterType::U32,
                     default: None,
+                    formula: None,
                     required: true,
                     choices: Vec::new(),
                     about: None,
@@ -482,6 +514,40 @@ mod tests {
         assert_ne!(first, amount);
         assert!(first.share_pipelines(&amount));
         assert!(!first.share_pipelines(&values(&[("size", 3.0)])));
+    }
+
+    /// A number changed keeps the programs; what is compiled in, or does not compile, does not.
+    #[test]
+    fn numbers_loaded_change_without_compiling() {
+        let source = "override size: u32 = 1u; override amount: f32 = 0.5;
+             override count: u32; override bare = 1.0;
+             var<workgroup> scratch: array<f32, size>;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * bare * f32(count); }";
+        let script = compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let with = |from: &str, to: &str| script.with_numbers_of(&source.replace(from, to));
+        for (from, to) in [
+            ("0.5", "-0.1"),
+            ("0.5", "2e3"),
+            ("bare = 1.0", "bare = 3.5"),
+        ] {
+            let same = with(from, to).unwrap_or_else(|| panic!("{to}"));
+            assert!(same.shares_programs(&script));
+            let compiled = compile(&source.replace(from, to)).unwrap();
+            assert_eq!(same.parameters(), compiled.parameters());
+            assert_eq!(same.loaded(), compiled.loaded());
+        }
+        for (from, to) in [
+            ("1u", "2u"),
+            ("0.5", "0.5 * 2.0"),
+            ("0.5", "true"),
+            ("0.5", "1e39"),
+            ("bare = 1.0", "bare = 1"),
+            ("count: u32", "count: u32 = 3"),
+            ("d -", "d +"),
+            ("amount:", "amout:"),
+        ] {
+            assert!(with(from, to).is_none(), "{to}");
+        }
     }
 
     /// A parameter written over several lines, or after others on one, or shadowed by a

@@ -7,8 +7,10 @@
 - **Compile error**: the answer gives the line; the usual causes are a missing import, a
   misspelt name, or mixing integers and floats (`let n = 3;` is an `i32`, so `n * p.x`
   fails: write `3.0`).
-- **Step error naming a parameter**: a `set_value` name that is not an `override` in the
-  script (the status lists each step's parameters).
+- **Step error naming a parameter**: its `override` has no value; give it one with
+  `set_value`.
+- **`set_value` is refused**: the name is not an `override` in the script (the status lists
+  each step's parameters), or its value is a formula, which only `set_script` changes.
 - **The result vanished or is everything**: a sign is flipped, usually an `op_difference`
   with its arguments swapped or a plane whose normal points the wrong way.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.

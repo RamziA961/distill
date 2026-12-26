@@ -33,7 +33,7 @@ add() {
   send "$step"
 }
 
-set_value() { send "{\"command\": \"set_value\", \"step\": $1, \"name\": \"$2\", \"value\": $3}"; }
+set_value() { send "{\"command\": \"set_value\", \"values\": [{\"step\": $1, \"name\": \"$2\", \"value\": $3}]}"; }
 
 shape() {
   add "$(jq --null-input --arg imports "$1" --arg shape "$2" '{name: "shape", script:

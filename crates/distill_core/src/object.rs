@@ -85,11 +85,13 @@ pub enum KindFile {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptFile {
-    pub values: BTreeMap<String, f64>,
     pub text: String,
+    /// Values of its parameters kept beside it, over those in its text, by name. Only objects
+    /// saved before 2026-12-26 have them: they are written into the text on opening.
+    pub old_values: BTreeMap<String, f64>,
 }
 
-/// A [`StepFile`] as it is written: with a script and its values, or `built_in`.
+/// A [`StepFile`] as it is written: with a script, or `built_in`.
 #[derive(Serialize, Deserialize)]
 struct FlatStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +100,7 @@ struct FlatStep {
     enabled: bool,
     #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
     built_in: Option<Operation>,
+    /// See [`ScriptFile::old_values`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     values: BTreeMap<String, f64>,
     /// Last, so a step's settings come before its long script.
@@ -135,7 +138,7 @@ impl From<StepFile> for FlatStep {
         }: StepFile,
     ) -> Self {
         let (built_in, values, script) = match kind {
-            KindFile::Script(ScriptFile { values, text }) => (None, values, Some(text)),
+            KindFile::Script(ScriptFile { text, old_values }) => (None, old_values, Some(text)),
             KindFile::BuiltIn(operation) => (Some(operation), BTreeMap::new(), None),
         };
         Self {
@@ -154,7 +157,10 @@ impl TryFrom<FlatStep> for StepFile {
     fn try_from(flat: FlatStep) -> Result<Self, Self::Error> {
         let values = flat.values;
         let kind = match (flat.script, flat.built_in) {
-            (Some(text), None) => KindFile::Script(ScriptFile { values, text }),
+            (Some(text), None) => KindFile::Script(ScriptFile {
+                text,
+                old_values: values,
+            }),
             (None, Some(operation)) if values.is_empty() => KindFile::BuiltIn(operation),
             (None, Some(_)) => return Err("a built-in step has no values"),
             (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`"),
@@ -194,7 +200,7 @@ pub fn step_label(name: Option<&str>, operation: Option<Operation>) -> Option<&s
 }
 
 impl StepFile {
-    /// A step running the script `text` with its parameters' defaults, called `name` if given.
+    /// A step running the script `text`, called `name` if given.
     pub fn of_script(name: Option<&str>, text: &str) -> Self {
         Self {
             name: name.map(str::to_string),
@@ -393,7 +399,7 @@ mod tests {
         values
             .script_mut()
             .unwrap()
-            .values
+            .old_values
             .insert("amount".into(), 0.25);
         let mut off = step(
             None,

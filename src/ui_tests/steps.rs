@@ -151,6 +151,108 @@ fn a_category_shows_its_steps_alone_and_a_search_looks_in_all() {
     assert!(app.shows("Torus") && !app.shows("True distances"));
 }
 
+fn set_value(app: &mut TestApp, name: &str, value: f64) {
+    let values = vec![distill_protocol::NewValue {
+        step: 0,
+        name: name.to_string(),
+        value,
+    }];
+    let set = crate::command::Command::SetValue { values };
+    run(app, set);
+}
+
+fn run(app: &mut TestApp, command: crate::command::Command) {
+    crate::command::run(app.app.world_mut(), command).unwrap();
+    app.settle();
+}
+
+/// What was typed and has not gone in yet is neither lost nor put over the value.
+#[test]
+fn a_value_set_while_typing_keeps_what_was_typed() {
+    let mut app = edited();
+    let before = app.script();
+    app.type_in_script(&format!("// {TYPED}\n"));
+    set_value(&mut app, "radius", 0.75);
+    let script = app.script();
+    assert!(script.contains("radius: f32 = 0.75;"), "{script}");
+    assert!(script.contains(TYPED), "{script}");
+    // Not by the key, which is the text field's while it is typed in.
+    run(&mut app, crate::command::Command::Undo);
+    let script = app.script();
+    assert!(
+        script.contains(TYPED) && !script.contains("0.75"),
+        "{script}"
+    );
+    run(&mut app, crate::command::Command::Undo);
+    assert_eq!(app.script(), before);
+}
+
+/// Each is taken from the script as it is, not as it last compiled.
+#[test]
+fn a_value_set_while_the_script_does_not_compile_is_kept() {
+    let mut app = edited();
+    app.type_in_script(&format!("{TYPED}\n"));
+    set_value(&mut app, "radius", 0.75);
+    let script = app.script();
+    assert!(script.contains("radius: f32 = 0.75;"), "{script}");
+    assert!(script.contains(TYPED), "{script}");
+    assert!(number_field(&app, 0.75).is_some());
+}
+
+/// Where the number field that shows `value` is.
+fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
+    let drawn = app.drawn();
+    let mut fields = drawn.query_all_by_role(Role::SpinButton);
+    let field = fields.find(|field| field.0.numeric_value() == Some(value))?;
+    let place = field.0.bounding_box()?;
+    Some(egui::pos2(
+        ((place.x0 + place.x1) / 2.0) as f32,
+        ((place.y0 + place.y1) / 2.0) as f32,
+    ))
+}
+
+/// However few frames it takes, before what it passed has compiled.
+#[test]
+fn a_value_dragged_back_is_what_it_was() {
+    let mut app = edited();
+    let script = "override count: u32 = 3u;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - f32(count); }";
+    let set = crate::command::Command::SetScript {
+        step: 0,
+        script: script.to_string(),
+    };
+    run(&mut app, set);
+    let at = number_field(&app, 3.0).expect("it shows the count");
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: NONE,
+    };
+    let away = at + egui::vec2(20.0, 0.0);
+    app.send(egui::Event::PointerMoved(at));
+    app.send(button(at, true));
+    for to in [away, at] {
+        app.send(egui::Event::PointerMoved(to));
+    }
+    app.send(button(at, false));
+    // The editor shows what the script was a frame ago.
+    assert_eq!(app.script(), script.replace("3u", "5u"));
+    app.settle();
+    assert_eq!(app.script(), script);
+}
+
+/// The cow was saved when values were kept beside the script, which says 0.05.
+#[test]
+fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
+    let mut app = TestApp::new(Some(First::File(cow())));
+    app.settle();
+    let script = app.script();
+    assert!(script.contains("amount: f32 = 0.03;"), "{script}");
+    app.close_window();
+    assert!(app.quit, "it was opened with changes to save");
+}
+
 /// Choices a script names are picked by name, and the step's value is set.
 #[test]
 fn a_choice_is_picked_from_a_list() {

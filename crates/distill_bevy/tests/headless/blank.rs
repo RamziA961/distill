@@ -12,8 +12,8 @@ use distill_core::{SparseField, WorkBox, object::Operation};
 use distill_gpu::ReadbackError;
 
 use super::{
-    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, update,
-    update_until,
+    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, step_with,
+    update, update_until,
 };
 
 /// Adds a sphere of radius `r` about `(x, 0, 0)`.
@@ -332,9 +332,8 @@ fn reading_nothing_asks_for_no_more_of_it() {
 #[test]
 fn a_shape_past_the_box_is_whole() {
     let mut app = headless_app();
-    let script = add_script(&mut app, SPHERE);
-    let at = |x: f64| PipelineStep::new(script.clone()).with_values([("x", x)]);
-    let entity = blank(&mut app, vec![at(0.0)]);
+    let step = step_with(&mut app, SPHERE, &[("x", 0.0)]);
+    let entity = blank(&mut app, vec![step]);
     let voxel = app.world().get::<SdfData>(entity).unwrap().grid.voxel_size;
 
     let pipeline = app
@@ -343,7 +342,8 @@ fn a_shape_past_the_box_is_whole() {
         .unwrap()
         .pipeline
         .clone();
-    edit_pipeline(&mut app, &pipeline, |p| p.steps.push(at(1.2)));
+    let step = step_with(&mut app, SPHERE, &[("x", 1.2)]);
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.push(step));
     app.update();
     settle(&mut app, entity);
     let grid = app.world().get::<SdfData>(entity).unwrap().grid;

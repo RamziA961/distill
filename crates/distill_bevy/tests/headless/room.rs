@@ -7,8 +7,8 @@ use distill_bevy::{
 };
 
 use super::{
-    OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_offset, piped_sphere,
-    read_back, settle, settle_counting_grids, spawn_mesh, spawn_sphere, update_until,
+    OFFSET, add_pipeline, add_script, headless_app, is_offset, piped_sphere, read_back, set_values,
+    settle, settle_counting_grids, spawn_mesh, spawn_sphere, step_with, update_until,
 };
 
 fn room(world: &World, entity: Entity) -> &GridRoom {
@@ -32,11 +32,8 @@ fn face_minimums(world: &World, entity: Entity, values: &[f32]) -> [f32; 6] {
 #[test]
 fn a_step_that_grows_the_model_gets_that_much_room() {
     let mut app = headless_app();
-    let script = add_script(&mut app, OFFSET);
-    let pipeline = add_pipeline(
-        &mut app,
-        vec![PipelineStep::new(script).with_values([("amount", 1.0)])],
-    );
+    let step = step_with(&mut app, OFFSET, &[("amount", 1.0)]);
+    let pipeline = add_pipeline(&mut app, vec![step]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     settle(&mut app, sphere, "the pipeline to settle");
     // A sphere 2 across grown by 1 on every side: room in steps of an eighth of it.
@@ -50,9 +47,7 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
 
     // Reaching less, the room shrinks to what it needs, the voxels stay as they were, and
     // the result is still the offset sphere.
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.0)];
-    });
+    set_values(&mut app, &pipeline, 0, &[("amount", 0.0)]);
     update_until(&mut app, "the room to shrink", |world| {
         room(world, sphere).applied() == Some(Sides::ZERO)
     });
@@ -69,11 +64,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
 #[test]
 fn a_mesh_voxelized_again_keeps_its_bricks() {
     let mut app = headless_app();
-    let script = add_script(&mut app, OFFSET);
-    let pipeline = add_pipeline(
-        &mut app,
-        vec![PipelineStep::new(script).with_values([("amount", 0.0)])],
-    );
+    let step = step_with(&mut app, OFFSET, &[("amount", 0.0)]);
+    let pipeline = add_pipeline(&mut app, vec![step]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     settle(&mut app, sphere, "the pipeline to settle");
     let voxelized = |app: &App| {
@@ -85,9 +77,7 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
     let mut held = first.count();
     let (mut regrown, mut deepened) = (0, 0);
     for amount in [0.3, 0.6, 0.0] {
-        edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-        });
+        set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
         let grids = settle_counting_grids(&mut app, sphere, "the pipeline to settle again");
         assert!(is_offset(app.world(), sphere, amount as f32));
         let (now, now_band, bricks) = voxelized(&app);
@@ -255,14 +245,10 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     for frame in 0..40 {
         // Up and down by more than the band a room shrinks within.
         let amount = [0.0, 0.6, 1.2, 0.3][frame % 4];
-        edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-        });
+        set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
         super::update(&mut app);
     }
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.0)];
-    });
+    set_values(&mut app, &pipeline, 0, &[("amount", 0.0)]);
     settle(&mut app, sphere, "the pipeline to settle");
     let world = app.world();
     assert!(is_offset(world, sphere, 0.0), "the result is not its input");

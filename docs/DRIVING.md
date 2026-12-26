@@ -21,7 +21,7 @@ so the feature is never on by default.
 
 ```sh
 scripts/brp distill/status
-scripts/brp distill/command '{"command": "set_value", "step": 0, "name": "amount", "value": 0.1}'
+scripts/brp distill/command '{"command": "set_value", "values": [{"step": 0, "name": "amount", "value": 0.1}]}'
 scripts/brp distill/render '{"subject": "both"}'
 scripts/brp distill/render '{"region": {"min": [null, 0.5, null]}, "yaw": 0, "pitch": 0}'
 scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'

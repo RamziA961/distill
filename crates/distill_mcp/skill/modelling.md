@@ -52,7 +52,9 @@ end the pages to read when the task calls for them.
    position, a size, a strength) is an `override` with a sensible default, and a comment
    saying what it is, in what units and where it came from
    (`// just above the lowest point: bounds.min.y + 0.004`). Tune with `set_value` rather
-   than rewriting the script, so the user can see and change the same knob.
+   than rewriting the script, so the user can see and change the same knob. It takes several
+   values at once, across steps: set together those that must agree, so the model is never
+   half changed.
 5. **Check the result** after each step that changes shape, not only at the end. See
    *Looking* below.
 6. **Report** what each step does and which parameters tune it.

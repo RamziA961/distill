@@ -32,7 +32,8 @@ impl ScriptSource {
 pub struct CompiledScript {
     /// The last version that compiled.
     script: Option<Arc<Script>>,
-    /// Counts the versions that compiled, so a step knows when to run again.
+    /// Counts the versions that compiled, but for those that differ from the one before only
+    /// in numbers loaded as it runs.
     revision: u64,
     /// Why the latest version did not compile, if it did not.
     error: Option<ScriptError>,
@@ -124,6 +125,12 @@ pub(super) fn compile_scripts(
                 }
                 let compiled = scripts.0.entry(id).or_default();
                 compiled.text.clone_from(&source.text);
+                let same = compiled.script.as_ref();
+                if let Some(script) = same.and_then(|last| last.with_numbers_of(&source.text)) {
+                    compiled.script = Some(Arc::new(script));
+                    compiled.error = None;
+                    continue;
+                }
                 match Script::compile(&source.text) {
                     Ok(script) => {
                         info!("Compiled script {name}.");

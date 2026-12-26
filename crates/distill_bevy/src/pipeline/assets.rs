@@ -1,5 +1,5 @@
-//! Pipelines as Bevy assets: their steps, scripts with their values and built-in ones. They
-//! are made in memory; [`distill_core::object`] is how they are saved.
+//! Pipelines as Bevy assets: their steps, which run scripts or built-in operations. They are
+//! made in memory; [`distill_core::object`] is how they are saved.
 
 use bevy::prelude::*;
 use distill_core::object::{Operation, step_label};
@@ -26,29 +26,18 @@ pub struct PipelineStep {
 /// What a step runs.
 #[derive(Clone, Debug)]
 pub enum StepKind {
-    Script(StepScript),
+    /// A script, whose text holds the values of its parameters.
+    Script(Handle<ScriptSource>),
     BuiltIn(Operation),
 }
 
-/// A script and the values a step runs it with. The same script may run in several steps
-/// with different values.
-#[derive(Clone, Debug)]
-pub struct StepScript {
-    pub source: Handle<ScriptSource>,
-    /// Values for the script's parameters, by name. Parameters left out take their defaults.
-    pub values: Vec<(String, f64)>,
-}
-
 impl PipelineStep {
-    /// A step running `script` with its parameters' defaults.
+    /// A step running `script`.
     pub fn new(script: Handle<ScriptSource>) -> Self {
         Self {
             name: None,
             enabled: true,
-            kind: StepKind::Script(StepScript {
-                source: script,
-                values: Vec::new(),
-            }),
+            kind: StepKind::Script(script),
         }
     }
 
@@ -62,16 +51,8 @@ impl PipelineStep {
     }
 
     /// Its script, if it runs one.
-    pub fn script(&self) -> Option<&StepScript> {
+    pub fn script(&self) -> Option<&Handle<ScriptSource>> {
         match &self.kind {
-            StepKind::Script(script) => Some(script),
-            StepKind::BuiltIn(_) => None,
-        }
-    }
-
-    /// Its script to change, if it runs one.
-    pub fn script_mut(&mut self) -> Option<&mut StepScript> {
-        match &mut self.kind {
             StepKind::Script(script) => Some(script),
             StepKind::BuiltIn(_) => None,
         }
@@ -97,17 +78,6 @@ impl PipelineStep {
 
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
-        self
-    }
-
-    /// This step with `values` for its script's parameters.
-    pub fn with_values<'a>(mut self, values: impl IntoIterator<Item = (&'a str, f64)>) -> Self {
-        if let Some(script) = self.script_mut() {
-            script.values = values
-                .into_iter()
-                .map(|(name, value)| (name.to_string(), value))
-                .collect();
-        }
         self
     }
 }

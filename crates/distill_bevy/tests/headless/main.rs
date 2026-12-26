@@ -244,6 +244,41 @@ fn add_script(app: &mut App, text: &str) -> Handle<ScriptSource> {
         .add(ScriptSource::new(text))
 }
 
+/// A step running a script of its own: `text`, with `values` written into it.
+fn step_with(app: &mut App, text: &str, values: &[(&str, f64)]) -> PipelineStep {
+    PipelineStep::new(add_script(app, &with_values(text, values)))
+}
+
+fn with_values(text: &str, values: &[(&str, f64)]) -> String {
+    values.iter().fold(text.to_string(), |text, (name, value)| {
+        distill_gpu::set_value(&text, name, *value).unwrap()
+    })
+}
+
+/// Writes `values` into the script of step `step` of `pipeline`, as the editor does.
+fn set_values(app: &mut App, pipeline: &Handle<Pipeline>, step: usize, values: &[(&str, f64)]) {
+    edit_script(app, pipeline, step, |text| with_values(text, values));
+}
+
+/// Takes the value of `amount`, 0.25, out of step `step`'s script, so the step cannot run.
+fn take_amount_out(app: &mut App, pipeline: &Handle<Pipeline>, step: usize) {
+    edit_script(app, pipeline, step, |text| text.replace(" = 0.25", ""));
+}
+
+fn edit_script(
+    app: &mut App,
+    pipeline: &Handle<Pipeline>,
+    step: usize,
+    edit: impl FnOnce(&str) -> String,
+) {
+    let world = app.world_mut();
+    let pipeline = world.resource::<Assets<Pipeline>>().get(pipeline).unwrap();
+    let script = pipeline.steps[step].script().unwrap().clone();
+    let mut sources = world.resource_mut::<Assets<ScriptSource>>();
+    let mut source = sources.get_mut(&script).unwrap();
+    source.text = edit(&source.text);
+}
+
 fn add_pipeline(app: &mut App, steps: Vec<PipelineStep>) -> Handle<Pipeline> {
     app.world_mut()
         .resource_mut::<Assets<Pipeline>>()
