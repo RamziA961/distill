@@ -62,8 +62,9 @@ pub struct RenderParams {
     #[serde(default)]
     pub subject: Subject,
     /// Frame only what of the subject lies in this box, in model units, to look at it
-    /// closely: `{"min": [null, 0.5, null]}` is everything above y = 0.5. What is in front of
-    /// it still hides it. By default everything.
+    /// closely: `{"min": [null, 0.5, null]}` is everything above y = 0.5. The rest of
+    /// the subject still shows around it, and what is in front still hides it. By default
+    /// everything.
     #[serde(default)]
     pub region: Option<Region>,
     /// The turn around the vertical axis, in radians. By default the app's camera's.

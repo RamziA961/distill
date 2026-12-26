@@ -393,7 +393,7 @@ mod tests {
         ];
         let both = call("guide", json!({ "pages": pages }));
         assert_eq!(texts(&both).len(), 2);
-        assert!(texts(&both)[1].contains("Suitcase"));
+        assert!(texts(&both)[1].contains("A body with parts fixed to it"));
     }
 
     #[test]

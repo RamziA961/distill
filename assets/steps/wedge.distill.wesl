@@ -29,12 +29,12 @@ override z: f32 = 0.0;
 override direction_x: f32 = 0.0;
 override direction_y: f32 = 1.0;
 override direction_z: f32 = 0.0;
-// How far it is turned about that, in degrees.
+// How far it is turned about that, in radians: 1.57 is a quarter turn.
 override turn: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     let direction = vec3<f32>(direction_x, direction_y, direction_z);
-    let q = upright(p, vec3<f32>(x, y, z), direction, radians(turn));
+    let q = upright(p, vec3<f32>(x, y, z), direction, turn);
     let shape = wedge(q, 0.5 * vec3<f32>(width, height, depth));
     return combine(d, shape, operation, blend);
 }

@@ -10,14 +10,16 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   much too large makes every detail coarser; one too small still holds shapes past it, but
   takes more memory.
 - **Build large to small**: the body, then what is joined to it, then trim and small detail.
-  Each step is `op_union(d, shape)`, or `op_smooth_union` where the parts should look grown
-  together.
+  Each step is a ready-made shape, or a script that returns `op_union(d, shape)`. Use the
+  shape's `blend`, or `op_smooth_union`, where the parts should look grown together.
 - **Steps do not share values.** A part placed by the body's width has a copy of that width
   of its own, and stays where it was when the body's is changed. So:
   - Follow the incoming shape where you can, as such a part needs no copy: a belt, band or
     seam is the skin of `d` between two planes,
     `max(d - thickness, abs(p.y - height) - half)`. Do it while `d` is still only the body,
-    before anything it should not wrap is added.
+    before anything it should not wrap is added. For a patch rather than a full band, bound
+    the skin along the direction the surface faces there: bounded along another axis, it
+    stretches where the surface turns away.
   - Keep a shape and what must move with it, such as a buckle on its belt, in one step.
   - Give the copies left the same name in every step, with a comment saying whose they are.
     To resize the body, set every copy, then check that each part still touches it.

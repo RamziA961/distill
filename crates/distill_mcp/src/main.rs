@@ -61,7 +61,7 @@ scales or leather do. Each says how to call \
 it. Import and reuse them rather than writing your own.
 
 Build the pipeline from small steps, one job each, named for it (\"flat base\", \"hollow\", \
-\"coin slot\"), rather than one script doing everything: each can then be previewed, \
+\"drain hole\"), rather than one script doing everything: each can then be previewed, \
 switched off, moved and tuned on its own. Each step reads the field the step before left, \
 so their order is the order things happen in.
 
