@@ -27,6 +27,12 @@ impl Timing {
         }
     }
 
+    /// Looks for changes this often from now on.
+    #[cfg(test)]
+    pub fn set_every(&mut self, every: Duration) {
+        self.every = every;
+    }
+
     /// Whether to look now, if there is something `unsaved`, or if there is not.
     pub fn is_due(&self, unsaved: bool) -> bool {
         (self.looked).is_none_or(|looked| looked.elapsed() >= self.wait(unsaved))

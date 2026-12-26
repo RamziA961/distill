@@ -1,26 +1,19 @@
 //! Changes not saved, after the app ends without closing.
 
-use std::time::{Duration, Instant};
-
 use super::*;
 use crate::{
     files::scripted::answer_next,
-    recovery::{Place, RecoveryPlugin},
+    recovery::{Place, RecoveryPlugin, is_at_rest, look_every},
 };
 
 const TYPED: &str = "typed_by_the_test";
 
 /// The app on `first`, keeping its copies in `folder`.
 fn recovering(folder: &Path, first: Option<First>) -> TestApp {
-    recovering_every(Duration::ZERO, folder, first)
-}
-
-/// The same, looking for changes this often.
-fn recovering_every(every: Duration, folder: &Path, first: Option<First>) -> TestApp {
     let mut app = TestApp::build(first, no_gpu());
     app.add_plugins(RecoveryPlugin {
         place: Place::in_folder(folder.to_path_buf()),
-        every,
+        every: Duration::ZERO,
         offers: true,
     });
     let mut app = TestApp::start(app);
@@ -28,12 +21,15 @@ fn recovering_every(every: Duration, folder: &Path, first: Option<First>) -> Tes
     app
 }
 
-/// Runs the app until any copy is found, written or removed: off its frames, so for a while.
+/// Runs the app until any copy is found, written or removed, which is done off its frames.
 fn rest(app: &mut TestApp) {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(100) {
-        app.frame();
-    }
+    app.settle();
+    rest_once(app, |_| true);
+}
+
+/// Runs the app until `done`, which a save may take a while to be, and then as [`rest`] does.
+fn rest_once(app: &mut TestApp, done: impl Fn(&TestApp) -> bool) {
+    app.run_until(|app| is_at_rest(app.app.world_mut()) && done(app));
     app.settle();
 }
 
@@ -77,7 +73,7 @@ fn a_copy_goes_once_its_object_is_saved() {
     assert_eq!(copies(&copies_in), 1);
     answer_next(Some(dir.join("mine.distill")));
     app.press(egui::Key::S, CTRL);
-    rest(&mut app);
+    rest_once(&mut app, |_| copies(&copies_in) == 0);
     assert_eq!(copies(&copies_in), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -143,20 +139,13 @@ fn a_copy_that_cannot_be_read_is_told_of_until_discarded() {
 fn a_copy_goes_at_once_and_not_at_the_next_look() {
     let dir = folder("copy-at-once");
     let copies_in = dir.join("copies");
-    let every = Duration::from_secs(2);
-    let mut app = recovering_every(every, &copies_in, Some(First::Blank { size: 2.0 }));
+    let mut app = recovering(&copies_in, Some(First::Blank { size: 2.0 }));
     add_step(&mut app);
-    let start = Instant::now();
-    while copies(&copies_in) == 0 {
-        assert!(start.elapsed() < every * 5, "there is never a copy");
-        app.frame();
-    }
     rest(&mut app);
+    assert_eq!(copies(&copies_in), 1);
+    look_every(app.app.world_mut(), Duration::from_secs(3600));
     answer_next(Some(dir.join("mine.distill")));
-    let saved = Instant::now();
     app.press(egui::Key::S, CTRL);
-    rest(&mut app);
-    assert_eq!(copies(&copies_in), 0);
-    assert!(saved.elapsed() < every, "too slow to tell");
+    rest_once(&mut app, |_| copies(&copies_in) == 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
