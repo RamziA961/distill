@@ -30,8 +30,21 @@ fn rotate(p: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
     return p * c - cross(axis, p) * s + axis * dot(axis, p) * (1.0 - c);
 }
 
+/// Which way `direction` points, as a vector 1 long. One of no length points nowhere, and is
+/// taken as up, +y.
+///
+/// ```
+/// // Cut off what is above a slanted plane through the middle.
+/// let normal = unit(vec3<f32>(0.5, 1.0, 0.0));
+/// return op_intersection(d, plane(p, normal, 0.0));
+/// ```
+fn unit(direction: vec3<f32>) -> vec3<f32> {
+    let nowhere = all(direction == vec3<f32>(0.0));
+    return normalize(select(direction, vec3<f32>(0.0, 1.0, 0.0), nowhere));
+}
+
 /// The point a shape or a flat pattern is evaluated at to show placed at `center`, facing along
-/// `normal`, of any length but 0: x and y lie across it, as seen from in front, and z is how
+/// `normal`, of any length: x and y lie across it, as seen from in front, and z is how
 /// far in front of it `p` is. Its y points as near to +y as it can, or to -z when it faces
 /// straight up or down, then `turn` radians counterclockwise from there. A flat pattern lies
 /// across it at this point's `xy`.
@@ -42,7 +55,7 @@ fn rotate(p: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
 /// return op_difference(d, box(q, vec3<f32>(0.3, 0.05, 0.1)));
 /// ```
 fn onto(p: vec3<f32>, center: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f32> {
-    let front = normalize(normal);
+    let front = unit(normal);
     let level = abs(front.y) > 0.999;
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), level);
     let right = normalize(cross(up, front));
@@ -58,7 +71,7 @@ fn onto(p: vec3<f32>, center: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f
 }
 
 /// The point a shape around the y axis, such as `cylinder`, is evaluated at to show placed at
-/// `center`, its y axis pointing along `direction`, of any length but 0, and turned `turn`
+/// `center`, its y axis pointing along `direction`, of any length, and turned `turn`
 /// radians about it, counterclockwise with it pointing at you. Pointing straight up with no
 /// turn, it is only moved.
 ///
