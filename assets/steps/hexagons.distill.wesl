@@ -8,7 +8,7 @@ import distill::script::surface_normal;
 
 // How it is laid on: from all sides, which suits any model, or wrapped round an upright line,
 // which suits what goes round one, as a handle or a vase does.
-@choices(All_sides, Wrapped)
+@choices(AllSides, Wrapped)
 override laid: u32 = 0u;
 // How wide a tile is, in model units. Ten voxels or more keep it sharp.
 @starts_at(0.08 * size)

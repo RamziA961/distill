@@ -7,6 +7,6 @@
     "table.skipFormat": true
   },
   "includes": ["**/*.md"],
-  "excludes": ["target", "crates/distill_mcp/skill/evals"],
+  "excludes": ["target"],
   "plugins": ["https://plugins.dprint.dev/markdown-0.31.1.wasm"]
 }
