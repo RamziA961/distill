@@ -81,7 +81,7 @@ const OTHERS: [Guide; 10] = [
         "recipes/containers",
         "Recipes: containers",
         "A box or other closed hollow with an opening; a lattice inside, to make a model light but \
-         stiff; a vase, bowl or cup.",
+         stiff; an open web of its surface; a vase, bowl or cup.",
     ),
     guide!(
         "recipes/reshaping",

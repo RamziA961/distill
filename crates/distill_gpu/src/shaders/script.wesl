@@ -235,7 +235,19 @@ fn nudge_of_blur(reads: BlurReads, share: f32) -> f32 {
 /// return d - 0.05 * up;
 /// ```
 fn surface_normal(p: vec3<f32>) -> vec3<f32> {
-    let x = vec3<f32>(grid.voxel_size, 0.0, 0.0);
+    return surface_normal_over(p, grid.voxel_size);
+}
+
+/// As `surface_normal`, over `reach` either side of `p` rather than a voxel: details smaller than
+/// that, such as a mesh's flat faces, hardly turn it.
+///
+/// ```
+/// // Raise what faces up on the whole, whatever its details face.
+/// let up = max(surface_normal_over(p, 0.1).y, 0.0);
+/// return d - 0.05 * up;
+/// ```
+fn surface_normal_over(p: vec3<f32>, reach: f32) -> vec3<f32> {
+    let x = vec3<f32>(reach, 0.0, 0.0);
     let slope = vec3<f32>(
         sample_sdf(p + x) - sample_sdf(p - x),
         sample_sdf(p + x.yxz) - sample_sdf(p - x.yxz),
