@@ -140,3 +140,4 @@ none.
 | 2026-12-26 | A value lives only in its script: the panel, undo and `set_value`, which now sets several at once, change the number in its text (`distill_gpu::written`). A script that differs only in such numbers keeps its pipelines without compiling. |
 | 2026-12-26 | The library's functions are parsed from its modules (`shaders/reference.rs`), each with examples in its `///` docs that the tests compile. The script editor lists them beside the script (`src/editor/layout/functions.rs`), and the reference for agents is made from the same list. |
 | 2026-12-26 | Four more ready-made steps: Mirror, Offset, Smooth and Bend. The library's `blur` averages a ball rather than seven points, and its `bend` makes a true arc. |
+| 2026-12-26 | Eight ready-made steps that texture a surface, in a category of their own. Starting values can be worked out from the model's `width`. |

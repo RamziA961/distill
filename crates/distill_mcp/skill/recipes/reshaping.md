@@ -45,16 +45,26 @@ distances, so put it before steps that bend the field.
 
 ## Rough or organic surface
 
-**roughen** - `d - amount * fbm(p * frequency, octaves)`. `amount` a small fraction of the
-model's size, `frequency` bumps per model unit. It bends the field, so it goes last: after
-hollowing, cutting and every boolean.
+**roughen** - the ready-made `noise`, or `d - depth * fbm(p / size, octaves)` in a script.
+Keep `depth` a small fraction of the model's size. It bends the field, so it goes last:
+after hollowing, cutting and every boolean.
 
 ## Textured surface
 
-**texture** - `d - depth * pattern`, with a pattern from `distill::pattern`: `cells` or
-`wood` at `p / size` on any shape; `knurl`, `hexagons`, `weave` or `scales` through `around`
-on what goes round a vertical axis, such as a handle or a vase, or blended from three sides
-with `facing` on anything else, or on one side with `onto` from `distill::space`. Make
-`size` ten voxels or more, or it blurs away, and `depth` a tenth to a quarter of `size`. To
-keep it to one part, multiply the depth by a mask that is 1 there and falls to 0, such as
-`smoothstep(0.0, fade, p.y - from)`. It bends the field, so it goes last too.
+**texture** - the ready-made surfaces: `leather`, `wood` and `ripples` suit any shape as
+they are. `knurl`, `hexagons`, `scales` and `weave` are flat patterns: `laid` 0 lays them on
+from all sides, blended where the surface turns, and 1 wraps them round an upright line,
+which runs on without a seam and leaves the ends plain. Wrapped, set `radius` to where the
+surface is, or the pattern comes out stretched; on a shape that tapers, to about its middle.
+
+- Make `size` ten voxels or more, or it blurs away, and `depth` a tenth to a quarter of it.
+- It raises the surface by up to `depth`, so a part that must fit another needs that taken
+  off, or the pattern kept off it. A negative `depth` presses it in instead.
+- After a hollow it is on the inside of the wall as well: raised, it makes the wall thicker,
+  and pressed in it takes up to its depth off both sides, so keep that well under half the
+  wall.
+- **On one part only**, edit the script: multiply the depth by a mask that is 1 there and
+  falls to 0, such as `smoothstep(0.0, fade, p.y - from)`.
+- **On one side only**, in a script of your own, lay a pattern from `distill::pattern` on
+  with `onto` from `distill::space`.
+- It bends the field, so it goes last too.

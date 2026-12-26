@@ -25,6 +25,8 @@ pub struct Places {
     pub top: f64,
     pub centre: [f64; 3],
     pub height: f64,
+    /// The longer of its sides across, along x or z.
+    pub width: f64,
     /// Its longest side.
     pub size: f64,
 }
@@ -39,6 +41,7 @@ impl Places {
             "centre_y" => self.centre[1],
             "centre_z" => self.centre[2],
             "height" => self.height,
+            "width" => self.width,
             "size" => self.size,
             _ => return None,
         })
@@ -247,7 +250,7 @@ fn starts_at(
     };
     value.ok_or_else(|| {
         let message = "`@starts_at` takes a sum of numbers and `bottom`, `top`, `centre_x`, \
-                       `centre_y`, `centre_z`, `height` and `size`, as in \
+                       `centre_y`, `centre_z`, `height`, `width` and `size`, as in \
                        `@starts_at(bottom + 0.02 * height)`";
         wrong(source, at, message.to_string())
     })
@@ -381,6 +384,7 @@ mod tests {
             top: 2.763,
             centre: [1.2, -0.437, 0.0],
             height: 6.4,
+            width: 10.4,
             size: 10.4,
         };
         let bunny = Places {
@@ -388,12 +392,14 @@ mod tests {
             top: 0.187,
             centre: [-0.017, 0.11, -0.0015],
             height: 0.154,
+            width: 0.156,
             size: 0.156,
         };
         for (start, on_cow, on_bunny) in [
             ("0.02 * size", "0.21", "0.0031"),
             ("bottom", "-3.64", "0.033"),
             ("centre_z", "0.0", "-0.0015"),
+            ("0.5 * width", "5.2", "0.078"),
             ("bottom + 0.02 * height", "-3.51", "0.0361"),
             ("-(top - 1)", "-1.76", "0.813"),
         ] {

@@ -1,0 +1,42 @@
+// Covers the model in six-sided tiles with grooves between, as a honeycomb.
+//
+// Use it as armour, a turtle's shell or a modern pattern. Add it last, after cuts and Hollow,
+// as it distorts the distances.
+
+import distill::pattern::{around, facing, hexagons};
+import distill::script::surface_normal;
+
+// How it is laid on: from all sides, which suits any model, or wrapped round an upright line,
+// which suits what goes round one, as a handle or a vase does.
+@choices(All_sides, Wrapped)
+override laid: u32 = 0u;
+// How wide a tile is, in model units. Ten voxels or more keep it sharp.
+@starts_at(0.08 * size)
+override size: f32 = 0.16;
+// How far it stands out, in model units: pressed in, if negative, which thins the wall of a
+// hollow model from both sides.
+@starts_at(0.012 * size)
+override depth: f32 = 0.024;
+// How wide the grooves are, as a part of a tile.
+override gap: f32 = 0.25;
+// Wrapped, the line it goes round, and how far the surface is from that.
+@starts_at(centre_x)
+override centre_x: f32 = 0.0;
+@starts_at(centre_z)
+override centre_z: f32 = 0.0;
+@starts_at(0.5 * width)
+override radius: f32 = 1.0;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    let sides = facing(surface_normal(p));
+    if laid == 1u {
+        // Not on the ends, where it would run in to the line.
+        let q = around(p - vec3<f32>(centre_x, 0.0, centre_z), 6.2832 * radius / size, radius);
+        return d - depth * (1.0 - sides.y) * hexagons(q, gap);
+    }
+    let q = p / size;
+    let across_x = sides.x * hexagons(q.zy, gap);
+    let across_y = sides.y * hexagons(q.xz, gap);
+    let across_z = sides.z * hexagons(q.xy, gap);
+    return d - depth * (across_x + across_y + across_z);
+}

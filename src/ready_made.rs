@@ -16,6 +16,8 @@ pub enum Category {
     Shapes,
     /// Changes the model's own shape.
     Change,
+    /// Textures the model's surface.
+    Surface,
     /// Gets the model ready to print.
     Print,
     /// Mends the model or its field as a whole.
@@ -45,7 +47,7 @@ macro_rules! ready_made {
 }
 
 /// The steps, by category, and those used most first.
-pub const READY_MADE: [ReadyMade; 18] = [
+pub const READY_MADE: [ReadyMade; 26] = [
     ready_made!(Shapes, "ball"),
     ready_made!(Shapes, "box"),
     ready_made!(Shapes, "cylinder"),
@@ -61,6 +63,14 @@ pub const READY_MADE: [ReadyMade; 18] = [
     ready_made!(Change, "smooth"),
     ready_made!(Change, "bend"),
     ready_made!(Change, "twist"),
+    ready_made!(Surface, "knurl"),
+    ready_made!(Surface, "hexagons"),
+    ready_made!(Surface, "scales"),
+    ready_made!(Surface, "weave"),
+    ready_made!(Surface, "leather"),
+    ready_made!(Surface, "wood"),
+    ready_made!(Surface, "ripples"),
+    ready_made!(Surface, "noise"),
     ready_made!(Print, "hollow"),
     ready_made!(Print, "drain_hole"),
     ready_made!(Print, "flat_base"),
@@ -101,6 +111,7 @@ impl ReadyMade {
             },
             centre,
             height: bounds.extent().y.into(),
+            width: bounds.extent().x.max(bounds.extent().z).into(),
             size: bounds.extent().max_element().into(),
         };
         start_at(self.script, &places).expect("the steps that come with the app are right")
