@@ -219,7 +219,7 @@ fn closest_along_line(
     let d = axis.dot(between);
     let e = ray_direction.dot(between);
     let denominator = c - b * b;
-    (denominator > 1e-6 * c).then(|| (b * e - c * d) / denominator)
+    (denominator > 1e-6 * c).then_some((b * e - c * d) / denominator)
 }
 
 #[cfg(test)]
