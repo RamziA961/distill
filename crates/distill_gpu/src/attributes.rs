@@ -4,6 +4,9 @@
 //! - `@choices(Union, Subtraction)` names what the values 0, 1 and on of a whole number stand for.
 //! - `@starts_at(bottom + 0.02 * height)` says what the value starts at when the script is
 //!   added as a step, worked out from the model then by [`start_at`].
+//! - `@min(0.0)`, `@max(0.5 * size)` and `@nudge(0.05)` guide whoever sets the value: the least
+//!   and the most it is set to, and what it changes by as it is dragged. The script itself may
+//!   hold any value. One that depends on the model says nothing until the script is added.
 //!
 //! WGSL knows neither, so they are blanked out before a script is compiled, everything else
 //! staying where it was. Any other that WGSL does not know is refused.
@@ -13,10 +16,13 @@ use wesl::syntax::{
     GlobalDeclaration, LiteralExpression, TranslationUnit, UnaryOperator,
 };
 
-use crate::{Parameter, ParameterType, ScriptError, SourceLocation};
+use crate::{Limits, Parameter, ParameterType, ScriptError, SourceLocation};
 
 const CHOICES: &str = "choices";
 const STARTS_AT: &str = "starts_at";
+const MIN: &str = "min";
+const MAX: &str = "max";
+const NUDGE: &str = "nudge";
 
 /// How far a model reaches, in model units: what a `@starts_at` is worked out from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,9 +53,24 @@ impl Places {
         })
     }
 
-    /// `value` rounded to about a thousandth of the size.
-    fn rounded(&self, value: f64) -> f64 {
-        let decimals = (3.0 - self.size.log10().floor()).clamp(0.0, 12.0) as usize;
+    /// The size a script calls `name`: no place, so what is worked out from it is a length.
+    fn length_named(&self, name: &str) -> Option<f64> {
+        match name {
+            "height" | "width" | "size" => self.named(name),
+            _ => None,
+        }
+    }
+
+    /// `value` rounded to about a thousandth of the size. A length keeps two digits however
+    /// small it is beside that, so one across a thin model never comes to 0.
+    fn rounded(&self, value: f64, is_length: bool) -> f64 {
+        let of_size = 3.0 - self.size.log10().floor();
+        let of_value = 1.0 - value.abs().log10().floor();
+        let decimals = match is_length {
+            true => of_size.max(of_value),
+            false => of_size,
+        };
+        let decimals = decimals.clamp(0.0, 12.0) as usize;
         let rounded: f64 = format!("{value:.decimals$}")
             .parse()
             .expect("it was written as a number");
@@ -64,6 +85,7 @@ pub(crate) struct Said {
     pub(crate) name: String,
     pub(crate) about: Option<String>,
     pub(crate) choices: Vec<String>,
+    pub(crate) limits: Limits,
 }
 
 impl Said {
@@ -79,6 +101,7 @@ impl Said {
             name: declaration.ident.to_string(),
             about: comment_above(source, start),
             choices: Vec::new(),
+            limits: Limits::default(),
         };
         for attribute in &declaration.attributes {
             let Attribute::Custom(custom) = attribute.node() else {
@@ -90,12 +113,25 @@ impl Said {
                 CHOICES => said.choices = choices(source, at, arguments)?,
                 STARTS_AT => {
                     // Worked out from any model, to tell that it can be.
-                    starts_at(source, at, arguments, &Places::default())?;
+                    formula(source, at, STARTS_AT, arguments, &Places::default())?;
+                }
+                name @ (MIN | MAX | NUDGE) => {
+                    formula(source, at, name, arguments, &Places::default())?;
+                    let value = number(arguments);
+                    match name {
+                        MIN => said.limits.min = value,
+                        MAX => said.limits.max = value,
+                        _ => said.limits.nudge = value,
+                    }
+                    said.limits
+                        .check()
+                        .map_err(|message| wrong(source, at, message.to_string()))?;
                 }
                 // The compiler would refuse it too, but without saying where it is.
                 name => {
                     let message = format!(
-                        "a parameter has no `@{name}`; it may have `@{CHOICES}` or `@{STARTS_AT}`"
+                        "a parameter has no `@{name}`; it may have `@{CHOICES}`, `@{STARTS_AT}`, \
+                         `@{MIN}`, `@{MAX}` or `@{NUDGE}`"
                     );
                     return Err(wrong(source, at, message));
                 }
@@ -137,12 +173,18 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
         name,
         about,
         choices,
+        limits,
     } in said
     {
         let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) else {
             continue;
         };
         parameter.about = about;
+        if !limits.suit(parameter.ty) {
+            let ty = parameter.ty;
+            return Err(ScriptError::LimitsOf { name, ty });
+        }
+        parameter.limits = limits;
         if choices.is_empty() {
             continue;
         }
@@ -161,34 +203,46 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
 }
 
 /// `source`, a script that compiles, for a model that reaches as far as `places`: each
-/// parameter with a `@starts_at` has what that comes to as its default, in its place.
+/// parameter with a `@starts_at` has what that comes to as its default, in its place, and its
+/// limits are the numbers they come to.
 pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
     let Ok(unit) = source.parse::<TranslationUnit>() else {
         return Ok(source.to_string());
     };
-    let mut started = source.to_string();
-    let overrides: Vec<_> = overrides(&unit).collect();
-    // From the last, so the places of those before stay as they are.
-    for (_, declaration) in overrides.into_iter().rev() {
+    let mut edits = Vec::new();
+    for (_, declaration) in overrides(&unit) {
         for attribute in &declaration.attributes {
-            let (Attribute::Custom(custom), Some(default)) =
-                (attribute.node(), &declaration.initializer)
-            else {
+            let Attribute::Custom(custom) = attribute.node() else {
                 continue;
             };
-            if custom.name != STARTS_AT {
-                continue;
-            }
             let place = attribute.span().range();
             let arguments = custom.arguments.as_deref().unwrap_or_default();
-            let value = starts_at(source, place.start, arguments, places)?;
-            let value = format!("{:?}", places.rounded(value));
-            started.replace_range(default.span().range(), &value);
-            // With the rest of its line.
-            let after = &source[place.end..];
-            let space = after.len() - after.trim_start().len();
-            started.replace_range(place.start..place.end + space, "");
+            let come_to = |name| {
+                let value = formula(source, place.start, name, arguments, places)?;
+                let length = |name: &str| places.length_named(name);
+                let is_length = come_to_number(arguments, &length).is_some();
+                Ok::<_, ScriptError>(format!("{:?}", places.rounded(value, is_length)))
+            };
+            match (custom.name.as_str(), &declaration.initializer) {
+                (STARTS_AT, Some(default)) => {
+                    edits.push((default.span().range(), come_to(STARTS_AT)?));
+                    // With the rest of its line.
+                    let after = &source[place.end..];
+                    let space = after.len() - after.trim_start().len();
+                    edits.push((place.start..place.end + space, String::new()));
+                }
+                (name @ (MIN | MAX | NUDGE), _) if number(arguments).is_none() => {
+                    edits.push((place.clone(), format!("@{name}({})", come_to(name)?)));
+                }
+                _ => {}
+            }
         }
+    }
+    // From the last, so the places of those before stay as they are.
+    edits.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
+    let mut started = source.to_string();
+    for (place, text) in edits {
+        started.replace_range(place, &text);
     }
     Ok(started)
 }
@@ -237,36 +291,51 @@ fn choices(
     })
 }
 
-/// What `@starts_at` at `at` comes to for a model that reaches as far as `places`.
-fn starts_at(
+/// What the attribute `name` at `at` comes to for a model that reaches as far as `places`.
+fn formula(
     source: &str,
     at: usize,
+    name: &str,
     arguments: &[ExpressionNode],
     places: &Places,
 ) -> Result<f64, ScriptError> {
-    let value = match arguments {
-        [value] => worked_out(value, places),
-        _ => None,
-    };
-    value.ok_or_else(|| {
-        let message = "`@starts_at` takes a sum of numbers and `bottom`, `top`, `centre_x`, \
-                       `centre_y`, `centre_z`, `height`, `width` and `size`, as in \
-                       `@starts_at(bottom + 0.02 * height)`";
-        wrong(source, at, message.to_string())
+    come_to_number(arguments, &|name| places.named(name)).ok_or_else(|| {
+        let message = format!(
+            "`@{name}` takes a sum of numbers and `bottom`, `top`, `centre_x`, `centre_y`, \
+             `centre_z`, `height`, `width` and `size`, as in `@{name}(bottom + 0.02 * height)`"
+        );
+        wrong(source, at, message)
     })
 }
 
-fn worked_out(expression: &ExpressionNode, places: &Places) -> Option<f64> {
+/// What an attribute's `arguments` come to, if that is the same for any model.
+fn number(arguments: &[ExpressionNode]) -> Option<f64> {
+    come_to_number(arguments, &|_| None)
+}
+
+/// What an attribute's one argument comes to, with what `named` gives for each word in it.
+fn come_to_number(
+    arguments: &[ExpressionNode],
+    named: &dyn Fn(&str) -> Option<f64>,
+) -> Option<f64> {
+    match arguments {
+        [value] => worked_out(value, named),
+        _ => None,
+    }
+}
+
+/// What `expression` comes to, with what `named` gives for each word in it.
+fn worked_out(expression: &ExpressionNode, named: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
     Some(match expression.node() {
         Expression::Literal(LiteralExpression::AbstractInt(value)) => *value as f64,
         Expression::Literal(LiteralExpression::AbstractFloat(value)) => *value,
-        Expression::Parenthesized(inner) => worked_out(&inner.expression, places)?,
+        Expression::Parenthesized(inner) => worked_out(&inner.expression, named)?,
         Expression::Unary(unary) if unary.operator == UnaryOperator::Negation => {
-            -worked_out(&unary.operand, places)?
+            -worked_out(&unary.operand, named)?
         }
         Expression::Binary(binary) => {
-            let left = worked_out(&binary.left, places)?;
-            let right = worked_out(&binary.right, places)?;
+            let left = worked_out(&binary.left, named)?;
+            let right = worked_out(&binary.right, named)?;
             match binary.operator {
                 BinaryOperator::Addition => left + right,
                 BinaryOperator::Subtraction => left - right,
@@ -274,7 +343,7 @@ fn worked_out(expression: &ExpressionNode, places: &Places) -> Option<f64> {
                 _ => return None,
             }
         }
-        _ => places.named(&word(expression)?)?,
+        _ => named(&word(expression)?)?,
     })
 }
 
@@ -375,6 +444,80 @@ mod tests {
         let error = compile(script).unwrap_err();
         let place = error.location().unwrap();
         assert_eq!((place.line, place.column), (1, 35), "{error}");
+    }
+
+    /// What depends on the model says nothing until the script is added to one.
+    #[test]
+    fn limits_are_told_once_they_are_numbers() {
+        let script = "// How.\n@min(0.0) @max(0.5 * size)\n@nudge(0.05)\n@starts_at(0.1 * size)\n\
+                      override a: f32 = 1.0;";
+        let limits = compile(script).unwrap().parameters()[0].limits;
+        let known = Limits {
+            min: Some(0.0),
+            max: None,
+            nudge: Some(0.05),
+        };
+        assert_eq!(limits, known);
+        let places = Places {
+            size: 10.4,
+            ..Places::default()
+        };
+        let started = start_at(&format!("{script}{SDF}"), &places).unwrap();
+        let expected = "// How.\n@min(0.0) @max(5.2)\n@nudge(0.05)\noverride a: f32 = 1.04;";
+        assert_eq!(started, format!("{expected}{SDF}"));
+        let limits = Script::compile(&started).unwrap().parameters()[0].limits;
+        assert_eq!(limits.max, Some(5.2));
+    }
+
+    #[test]
+    fn limits_that_cannot_be_are_refused() {
+        for (script, message) in [
+            (
+                "@min(2.0) @max(1.0) override a: f32 = 1.0;",
+                "more than `@max`",
+            ),
+            ("@nudge(0.0) override a: f32 = 1.0;", "more than 0"),
+            ("@max() override a: f32 = 1.0;", "`@max` takes"),
+            ("@min(0.0) override a: bool = true;", "is bool"),
+            ("@min(1.4) override a: u32 = 3u;", "is u32"),
+            ("@max(-1) override a: u32 = 3u;", "is u32"),
+            ("@nudge(0.5) override a: i32 = 3;", "is i32"),
+        ] {
+            let error = compile(script).unwrap_err().to_string();
+            assert!(error.contains(message), "{script}: {error}");
+        }
+    }
+
+    /// Rounded by the longest side alone, it would come to 0.
+    #[test]
+    fn a_length_across_a_thin_model_is_never_rounded_to_nothing() {
+        let script = format!(
+            "@starts_at(0.5 * height) @min(0.01 * height) @nudge(0.001 * height)\n\
+             override a: f32 = 1.0;{SDF}"
+        );
+        let places = Places {
+            height: 0.4,
+            size: 2000.0,
+            ..Places::default()
+        };
+        let started = start_at(&script, &places).unwrap();
+        let started = Script::compile(&started).unwrap();
+        let parameter = &started.parameters()[0];
+        assert_eq!(parameter.default, Some(0.2));
+        assert_eq!(parameter.limits.min, Some(0.004));
+        assert_eq!(parameter.limits.nudge, Some(0.0004));
+    }
+
+    /// A script is its writer's, to do with as they like.
+    #[test]
+    fn a_script_may_hold_a_value_past_its_limits() {
+        let script = format!("@min(0.0) @max(1.0) override a: f32 = 5.0;{SDF}");
+        let compiled = Script::compile(&script).unwrap();
+        assert_eq!(compiled.parameters()[0].default, Some(5.0));
+        let error = crate::set_value(&script, "a", 2.0).unwrap_err().to_string();
+        assert!(error.contains("from 0 to 1"), "{error}");
+        let set = crate::set_value(&script, "a", 1.0).unwrap();
+        assert!(set.contains("a: f32 = 1.0;"), "{set}");
     }
 
     #[test]

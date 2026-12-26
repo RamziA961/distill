@@ -71,7 +71,7 @@ fn cylinder(p: vec3<f32>, radius: f32, half_height: f32) -> f32 {
 fn capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, radius: f32) -> f32 {
     let pa = p - a;
     let ba = b - a;
-    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-20), 0.0, 1.0);
     return length(pa - ba * h) - radius;
 }
 
@@ -88,7 +88,7 @@ fn cone(p: vec3<f32>, half_height: f32, bottom: f32, top: f32) -> f32 {
     let k1 = vec2<f32>(top, half_height);
     let k2 = vec2<f32>(top - bottom, 2.0 * half_height);
     let ca = vec2<f32>(q.x - min(q.x, select(top, bottom, q.y < 0.0)), abs(q.y) - half_height);
-    let cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / dot(k2, k2), 0.0, 1.0);
+    let cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / max(dot(k2, k2), 1e-20), 0.0, 1.0);
     let s = select(1.0, -1.0, cb.x < 0.0 && ca.y < 0.0);
     return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
@@ -128,7 +128,7 @@ fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
     let bottom = q - vec2<f32>(clamp(q.x, -h.x, h.x), -h.y);
     let back = q - vec2<f32>(-h.x, clamp(q.y, -h.y, h.y));
     let down = vec2<f32>(h.x, -h.y);
-    let slope = q - down * clamp(dot(q, down) / dot(down, down), -1.0, 1.0);
+    let slope = q - down * clamp(dot(q, down) / max(dot(down, down), 1e-20), -1.0, 1.0);
     let nearest = sqrt(min(dot(slope, slope), min(dot(bottom, bottom), dot(back, back))));
     let inside = q.x > -h.x && q.y > -h.y && dot(q, h.yx) < 0.0;
     return flat_ended(select(nearest, -nearest, inside), p.x, half_size.x);

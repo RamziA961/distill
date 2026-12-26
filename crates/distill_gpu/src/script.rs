@@ -57,6 +57,21 @@ pub enum ScriptError {
         choices: String,
         value: f64,
     },
+    #[error(
+        "parameter `{name}` is set {limits}, which {value} is not; to go past that, write it in \
+         the script"
+    )]
+    PastLimits {
+        name: String,
+        /// "from 0 to 1".
+        limits: String,
+        value: f64,
+    },
+    #[error(
+        "parameter `{name}` is {ty}; `@min`, `@max` and `@nudge` are for numbers, and are to be \
+         ones it can hold"
+    )]
+    LimitsOf { name: String, ty: ParameterType },
     #[error("parameter `{name}` is {ty}; `@choices` are for u32 and i32")]
     ChoicesOf { name: String, ty: ParameterType },
     /// One of distill's own attributes is not written as it should be.

@@ -7,12 +7,14 @@ import distill::noise::fbm;
 
 // How far apart the largest bumps are, in model units.
 @starts_at(0.15 * size)
+@min(0.01 * size)
 override size: f32 = 0.3;
 // How far it stands out, in model units: pressed in, if negative, which thins the wall of a
 // hollow model from both sides.
 @starts_at(0.02 * size)
 override depth: f32 = 0.04;
 // How fine it gets: 1 has only the largest bumps, and each one more adds some half the size.
+@min(1) @max(8)
 override detail: u32 = 4u;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

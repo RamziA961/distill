@@ -15,14 +15,19 @@ override y: f32 = -1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way the hole goes in from there: up, +y, unless changed.
+@nudge(0.05)
 override direction_x: f32 = 0.0;
+@nudge(0.05)
 override direction_y: f32 = 1.0;
+@nudge(0.05)
 override direction_z: f32 = 0.0;
 // How wide the hole is from its middle, in model units.
 @starts_at(0.03 * size)
+@min(0.0)
 override radius: f32 = 0.1;
 // How far in the hole goes, in model units: through the wall, and not out of the other side.
 @starts_at(0.5 * height)
+@min(0.0)
 override depth: f32 = 1.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

@@ -14,12 +14,15 @@ import distill::sdf::{op_intersection, op_union, shell};
 override fill: u32 = 0u;
 // How thick the outer wall is, in model units.
 @starts_at(0.02 * size)
+@min(0.0)
 override wall: f32 = 0.05;
 // How often the fill repeats, in model units.
 @starts_at(0.15 * size)
+@min(0.01 * size)
 override cell: f32 = 0.3;
 // How thick its rods or walls are, in model units. Four voxels or more hold together.
 @starts_at(0.015 * size)
+@min(0.0)
 override thickness: f32 = 0.03;
 // Which way a honeycomb's tubes run. Upright, along Y, they print best.
 @choices(X, Y, Z)

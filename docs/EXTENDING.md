@@ -117,7 +117,12 @@ existing ones are `distill export` and `distill measure`.
    `@starts_at(bottom + 0.02 * height)` before it. `Places` in
    `crates/distill_gpu/src/attributes.rs` lists the positions and sizes you can use. If an
    `override` is a choice, put an attribute such as `@choices(Union, Subtraction)` before
-   it, which names the values 0, 1 and so on.
+   it, which names the values 0, 1 and so on. If some values cannot work, such as a length
+   below 0, put `@min(0.0)` or `@max(0.5 * size)` before it. Keep these for what cannot
+   work: agents are refused a value past them. Work a limit out from the same measure as the
+   value's start: beside `@starts_at(height)`, `@min(0.01 * height)` and not `size`, which
+   on a flat model may be more than the start. Give an angle `@nudge(0.087266)`, which is 5
+   degrees. Say the unit in the comment.
 3. Add the step to `READY_MADE` in `src/ready_made.rs`, in its category.
 4. Create the step's picture. Describe how to draw it in `scripts/step-pictures`, then run
    that script while the app is running through `mise run run-remote`. Build the app again

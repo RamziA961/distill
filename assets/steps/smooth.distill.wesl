@@ -8,6 +8,7 @@ import distill::script::blur;
 
 // How far around each point it averages, in model units: further is smoother.
 @starts_at(0.02 * size)
+@min(0.0)
 override reach: f32 = 0.05;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

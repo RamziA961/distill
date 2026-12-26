@@ -8,6 +8,7 @@ import distill::pattern::cells;
 
 // How wide a pebble is, in model units. Ten voxels or more keep it sharp.
 @starts_at(0.08 * size)
+@min(0.01 * size)
 override size: f32 = 0.16;
 // How far it stands out, in model units: pressed in, if negative, which thins the wall of a
 // hollow model from both sides.

@@ -171,7 +171,7 @@ way as in its run.
 | Script assets | `crates/distill_bevy/src/script.rs`, compiled and checked by `crates/distill_gpu/src/script.rs` |
 | Parameters and how their values reach the GPU | `crates/distill_gpu/src/parameters.rs` |
 | Reading and changing the numbers in a script's text | `crates/distill_gpu/src/written.rs` |
-| `@choices`, `@starts_at` and the comments on parameters | `crates/distill_gpu/src/attributes.rs` |
+| `@choices`, `@starts_at`, `@min`, `@max`, `@nudge` and the comments on parameters | `crates/distill_gpu/src/attributes.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
 | Ready-made steps | `src/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |
 | Pipeline assets and status | `crates/distill_bevy/src/pipeline/assets.rs`, `crates/distill_bevy/src/pipeline/status.rs` |

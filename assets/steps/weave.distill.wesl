@@ -12,17 +12,19 @@ import distill::script::surface_normal;
 override laid: u32 = 0u;
 // How wide two strands are, in model units. Ten voxels or more keep it sharp.
 @starts_at(0.08 * size)
+@min(0.01 * size)
 override size: f32 = 0.16;
 // How far it stands out, in model units: pressed in, if negative, which thins the wall of a
 // hollow model from both sides.
 @starts_at(0.012 * size)
 override depth: f32 = 0.024;
-// Wrapped, the line it goes round, and how far the surface is from that.
+// Wrapped, the line it goes round, and how far the surface is from that, in model units.
 @starts_at(centre_x)
 override centre_x: f32 = 0.0;
 @starts_at(centre_z)
 override centre_z: f32 = 0.0;
 @starts_at(0.5 * width)
+@min(0.01 * width)
 override radius: f32 = 1.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

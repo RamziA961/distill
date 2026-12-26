@@ -152,7 +152,8 @@ pub enum Command {
     /// Sets parameters of steps, one or several at once: writes each number into its `override`
     /// declaration in the step's script, and changes nothing else there. One change to undo.
     /// If any is refused, none is set. A parameter the script works out, such as `a * 2.0`, is
-    /// refused: change it with set_script.
+    /// refused, as is a value past the `min` or `max` it has in the status: change those with
+    /// set_script.
     SetValue { values: Vec<NewValue> },
     /// Shows a step's output in the preview instead of the result.
     Preview {

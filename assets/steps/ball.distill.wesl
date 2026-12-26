@@ -9,9 +9,11 @@ import distill::sdf::{combine, sphere};
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
 // How far the seam is rounded over, in model units: 0 leaves it sharp.
+@min(0.0)
 override blend: f32 = 0.0;
 // How far it reaches from its middle, in model units.
 @starts_at(0.2 * size)
+@min(0.0)
 override radius: f32 = 0.3;
 // Where its middle is, in model units.
 @starts_at(centre_x)

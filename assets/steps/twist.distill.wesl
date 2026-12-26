@@ -8,14 +8,16 @@ import distill::space::twist;
 
 // How far the top is turned, in radians: 1.57 is a quarter turn. Counterclockwise from
 // above, or clockwise if negative.
+@nudge(0.087266)
 override turn: f32 = 1.5708;
 // Where the twist starts on y, in model units.
 @starts_at(bottom)
 override bottom: f32 = -1.0;
 // How far above that it has turned all the way, in model units. It goes on turning past it.
 @starts_at(height)
+@min(0.01 * height)
 override height: f32 = 2.0;
-// The line it twists about.
+// The line it twists about, in model units.
 @starts_at(centre_x)
 override centre_x: f32 = 0.0;
 @starts_at(centre_z)

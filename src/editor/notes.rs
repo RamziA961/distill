@@ -109,6 +109,8 @@ fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
         ScriptError::MissingParameter(name)
         | ScriptError::InvalidValue { name, .. }
         | ScriptError::NotAChoice { name, .. }
+        | ScriptError::PastLimits { name, .. }
+        | ScriptError::LimitsOf { name, .. }
         | ScriptError::ChoicesOf { name, .. }
         | ScriptError::ParameterId(name)
         | ScriptError::UnsupportedParameter { name, .. } => {
