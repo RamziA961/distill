@@ -8,9 +8,10 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts,
+    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfData,
     SdfPipeline, StepError, VoxelResolution,
 };
+use distill_core::WorkBox;
 use distill_gpu::Parameter;
 
 use super::{
@@ -63,6 +64,7 @@ type Target = (
     Option<&'static PipelineStatus>,
     Option<&'static GridRoom>,
     Option<&'static Coarsened>,
+    Option<&'static SdfData>,
 );
 
 /// The open object's pipeline and its scripts.
@@ -89,6 +91,14 @@ impl Model<'_, '_> {
         self.object.as_ref()?.box_size()
     }
 
+    /// The longest side of the grid the model is on.
+    fn longest(&self) -> f32 {
+        let sdf = self.targets.iter().next().and_then(|target| target.4);
+        sdf.map_or(WorkBox::default().side(), |sdf| {
+            sdf.grid.extent().max_element()
+        })
+    }
+
     /// The selected step, and where it is in the pipeline.
     fn selected(&self, editor: &Editor) -> Option<(usize, &PipelineStep)> {
         let step = self.pipeline()?.steps.get(editor.selected)?;
@@ -111,7 +121,7 @@ impl Model<'_, '_> {
 
     /// What may be wrong with the model shown, or `None` while it settles, as it is not known.
     fn warnings(&self) -> Option<Vec<Warning>> {
-        let Some((_, status, room, coarsened)) = self.targets.iter().next() else {
+        let Some((_, status, room, coarsened, _)) = self.targets.iter().next() else {
             return Some(Vec::new());
         };
         let status = status.filter(|status| status.is_settled())?;

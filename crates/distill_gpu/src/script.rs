@@ -92,6 +92,8 @@ pub struct Script {
     /// With the entry points that run it.
     pub(crate) shader: Arc<Compiled>,
     form: Form,
+    /// See [`Self::wording`].
+    wording: u64,
     parameters: Vec<Parameter>,
     /// Which of the parameters are read from a uniform as it runs, in the order it holds
     /// them. The rest are built into its pipelines.
@@ -136,6 +138,7 @@ impl Script {
         Ok(Self {
             shader: Arc::new(shader),
             form: Form::of(written, &loaded).0,
+            wording: written::wording(written),
             parameters,
             loaded,
             reads_input,
@@ -158,6 +161,12 @@ impl Script {
             }
         }
         Some(script)
+    }
+
+    /// A number scripts share if they differ only in the numbers their parameters have, those
+    /// built into the programs that run them included.
+    pub fn wording(&self) -> u64 {
+        self.wording
     }
 
     /// Whether the programs that run it run `other` too, but for values built into them.

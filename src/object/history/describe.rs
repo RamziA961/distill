@@ -21,8 +21,8 @@ pub(super) fn describe(before: &[StepFile], after: &[StepFile]) -> Described {
     added(before, after)
         .or_else(|| removed(before, after))
         .or_else(|| changed(before, after))
-        .or_else(|| values_set(before, after))
         .or_else(|| moved(before, after))
+        .or_else(|| values_set(before, after))
         .unwrap_or_else(|| ("Changed the steps".into(), None))
 }
 
@@ -220,6 +220,10 @@ mod tests {
         set[0] = with(0.25, 0.5).remove(0);
         assert_eq!(change(&before, &set), "Set 2 values on grow");
         assert_eq!(change(&before, &with(0.25, 2.0)), "Set a on 2 steps");
+        // One of two alike but for their values.
+        let ball = |a: f64| step("ball", &format!("override a: f32 = {a:?};"));
+        let moved = change(&[ball(1.0), ball(2.0)], &[ball(2.0), ball(1.0)]);
+        assert_eq!(moved, "Moved ball to place 2");
         assert_eq!(change(&before, &with(0.25, 0.5)), "Set 4 values");
     }
 }

@@ -25,12 +25,14 @@ pub(super) struct Edited {
 }
 
 /// Draws the values of step `index`, whose script has `parameters` as its text is now: read
-/// from what last compiled, a value dragged back would be taken for one that never left.
+/// from what last compiled, a value dragged back would be taken for one that never left. The
+/// model is `longest` along its longest side.
 pub(super) fn values(
     ui: &mut egui::Ui,
     index: usize,
     script: AssetId<ScriptSource>,
     parameters: &[Parameter],
+    longest: f32,
 ) -> Edited {
     let mut edited = Edited::default();
     for parameter in parameters {
@@ -42,7 +44,7 @@ pub(super) fn values(
                     formula(ui, text);
                     return;
                 }
-                let (value, dragged) = field(ui, parameter);
+                let (value, dragged) = field(ui, parameter, longest);
                 if let Some(value) = value {
                     let name = name.clone();
                     edited.command = Some(Command::SetValue {
@@ -85,8 +87,9 @@ fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce
 }
 
 /// A field for `parameter`, or a list of its choices if it has any: the value it was changed
-/// to, and whether it is being dragged.
-fn field(ui: &mut egui::Ui, parameter: &Parameter) -> (Option<f64>, bool) {
+/// to by the user, and whether it is being dragged. One the script has and the parameter
+/// does not take is shown as it is: that is the script's to mend.
+fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>, bool) {
     let shown = parameter.default;
     let hint = match shown {
         Some(_) => "Drag, or click to type",
@@ -104,12 +107,11 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter) -> (Option<f64>, bool) {
     // down and never get there.
     let size_id = ui.id().with("size");
     let dragged_from = ui.data(|data| data.get_temp::<f64>(size_id));
-    let size = dragged_from.unwrap_or_else(|| match shown {
-        Some(value) if value != 0.0 => value.abs(),
-        _ => 1.0,
-    });
+    let size = dragged_from.unwrap_or_else(|| drag_size(shown.unwrap_or(0.0), longest));
     let mut value = shown.unwrap_or(0.0);
-    let field = egui::DragValue::new(&mut value).update_while_editing(false);
+    let field = egui::DragValue::new(&mut value)
+        .update_while_editing(false)
+        .clamp_existing_to_range(false);
     let field = match parameter.ty {
         ParameterType::F32 => field
             .speed(size * DRAG_RATE)
@@ -143,6 +145,15 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter) -> (Option<f64>, bool) {
         (response.changed() && Some(value) != shown).then_some(value),
         response.dragged(),
     )
+}
+
+/// How large to take `value` as for a drag to change it by a part of that. One that is
+/// nothing, or next to it beside a model `longest` along its longest side, says nothing of how
+/// large it is to be: a tenth of the model, or 1 where that is less, as not all are lengths.
+fn drag_size(value: f64, longest: f32) -> f64 {
+    let usual = (f64::from(longest) / 10.0).min(1.0);
+    let value = value.abs();
+    if value < usual / 100.0 { usual } else { value }
 }
 
 /// A list of the choices `parameter` has, the place of one in it being the value: the one
@@ -221,7 +232,7 @@ mod tests {
             let mut command = None;
             let mut output = ctx.run_ui(input, |ui| {
                 let parameters = std::slice::from_ref(&parameter);
-                let edited = values(ui, 2, AssetId::default(), parameters);
+                let edited = values(ui, 2, AssetId::default(), parameters, 2.0);
                 command = command.take().or(edited.command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.
@@ -273,6 +284,29 @@ mod tests {
     fn a_click_alone_changes_nothing() {
         let amount = parameter("amount", ParameterType::F32, None);
         assert!(drag(amount, FIELD, FIELD).is_empty());
+    }
+
+    #[test]
+    fn a_value_the_script_has_wrong_is_left_to_it() {
+        for (ty, value) in [
+            (ParameterType::U32, -1.0),
+            (ParameterType::U32, 0.5),
+            (ParameterType::I32, 3e9),
+            (ParameterType::F32, 1e39),
+            (ParameterType::Bool, 2.0),
+        ] {
+            let away = FIELD + egui::vec2(0.0, 100.0);
+            let given = drag(parameter("amount", ty, Some(value)), away, away);
+            assert!(given.is_empty(), "{value} became {given:?}");
+        }
+    }
+
+    #[test]
+    fn a_drag_from_nought_suits_the_models_size() {
+        assert_eq!(drag_size(0.0, 0.15), drag_size(1e-7, 0.15));
+        assert!((0.01..0.05).contains(&drag_size(0.0, 0.15)));
+        assert_eq!(drag_size(0.0, 200.0), 1.0);
+        assert_eq!(drag_size(-0.03, 10.0), 0.03);
     }
 
     #[test]

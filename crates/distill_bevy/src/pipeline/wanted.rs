@@ -24,6 +24,8 @@ pub(super) enum StepKey {
     Script {
         script: AssetId<ScriptSource>,
         revision: u64,
+        /// Shared by versions that differ in values alone: see [`distill_gpu::Script::wording`].
+        wording: u64,
         /// Those it loads as it runs: others change its revision.
         values: ScriptValues,
     },
@@ -47,8 +49,8 @@ pub(super) fn scripts_fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey
         match key {
             StepKey::Pass => {}
             StepKey::Script {
-                script, revision, ..
-            } => (script, revision).hash(&mut hasher),
+                script, wording, ..
+            } => (script, wording).hash(&mut hasher),
             StepKey::BuiltIn(operation) => operation.hash(&mut hasher),
         }
     }
@@ -219,6 +221,7 @@ impl PipelineAssets<'_> {
         let key = StepKey::Script {
             script: id,
             revision,
+            wording: script.wording(),
             values: values.clone(),
         };
         let program = StepProgram::Script(programs.get(script, values));
@@ -244,5 +247,35 @@ impl PipelineAssets<'_> {
                     .is_some_and(|compiled| compiled.text() == source.text),
                 None => !self.asset_server.load_state(script).is_loading(),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use distill_gpu::Script;
+
+    use super::*;
+
+    #[test]
+    fn a_value_compiled_in_leaves_the_scripts_as_they_were() {
+        let script = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }";
+        let values = Script::compile(script).unwrap().values(&[]).unwrap();
+        let key = |revision, wording| {
+            [StepKey::Script {
+                script: AssetId::default(),
+                revision,
+                wording,
+                values: values.clone(),
+            }]
+        };
+        assert_ne!(fingerprint(&key(1, 7)), fingerprint(&key(2, 7)));
+        assert_eq!(
+            scripts_fingerprint(&key(1, 7)),
+            scripts_fingerprint(&key(2, 7))
+        );
+        assert_ne!(
+            scripts_fingerprint(&key(1, 7)),
+            scripts_fingerprint(&key(2, 8))
+        );
     }
 }

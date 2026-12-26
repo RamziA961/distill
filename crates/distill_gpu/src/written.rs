@@ -6,7 +6,11 @@
 //! has its values. Only the compiler says whether a script is right: nothing here takes one
 //! for so but where it reads the same to the compiler as one that compiled.
 
-use std::ops::Range;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+};
 
 use wesl::syntax::{Expression, ExpressionNode, LiteralExpression, TranslationUnit, UnaryOperator};
 use wgsl_parse::lexer::{Lexer, Token};
@@ -98,7 +102,7 @@ impl NumberType {
 /// A parameter's declaration in a script.
 struct Declared {
     said: Said,
-    /// Its type, unless that goes by another name or is that of a formula.
+    /// Its type, if the script says: not where it is left to a formula, or imported.
     ty: Option<ParameterType>,
     value: Value,
     /// Where its name and type end.
@@ -118,7 +122,15 @@ impl Declared {
         let required = self.value == Value::Missing;
         let (default, formula) = match self.value {
             Value::Missing => (None, None),
-            Value::Number(number) => (Some(ty.told(number.value)), None),
+            Value::Number(number) => {
+                let value = number.value;
+                let told = if ty.accepts(value) {
+                    ty.told(value)
+                } else {
+                    value
+                };
+                (Some(told), None)
+            }
             Value::Formula(formula) => (None, Some(formula)),
         };
         Parameter {
@@ -144,12 +156,54 @@ struct Place {
 
 /// The parameters `source` declares, in order, but for any that cannot be read.
 fn declared(source: &str) -> Vec<Declared> {
-    let places = places(source).into_iter();
-    places.filter_map(|place| read(source, &place)).collect()
+    let tokens = tokens(source);
+    let aliases = Aliases::of(&tokens);
+    let places = places(&tokens).into_iter();
+    places
+        .filter_map(|place| read(source, &place, &aliases))
+        .collect()
 }
 
+/// The names a script gives types with `alias`, each with what it stands for.
+struct Aliases(HashMap<String, String>);
+
+impl Aliases {
+    fn of(tokens: &[Spanned]) -> Self {
+        let aliases = tokens.windows(5).filter_map(|tokens| match tokens {
+            [
+                (_, Token::KwAlias, _),
+                (_, Token::Ident(name), _),
+                (_, Token::SymEqual, _),
+                (_, Token::Ident(ty), _),
+                (_, Token::SymSemicolon, _),
+            ] => Some((name.clone(), ty.clone())),
+            _ => None,
+        });
+        Self(aliases.collect())
+    }
+
+    /// The type `name` means, if it is one a parameter can have.
+    fn meant_by(&self, name: &str) -> Option<ParameterType> {
+        let mut name = name;
+        // As many steps as there are names, or they go round.
+        for _ in 0..=self.0.len() {
+            match name {
+                "f32" => return Some(ParameterType::F32),
+                "i32" => return Some(ParameterType::I32),
+                "u32" => return Some(ParameterType::U32),
+                "bool" => return Some(ParameterType::Bool),
+                _ => name = self.0.get(name)?,
+            }
+        }
+        None
+    }
+}
+
+/// A token, and where it starts and ends.
+type Spanned = (usize, Token, usize);
+
 /// The tokens of `source` and where each starts and ends, passing over what is none.
-fn tokens(source: &str) -> Vec<(usize, Token, usize)> {
+fn tokens(source: &str) -> Vec<Spanned> {
     let mut tokens = Vec::new();
     let mut from = 0;
     while from < source.len() {
@@ -169,13 +223,13 @@ fn tokens(source: &str) -> Vec<(usize, Token, usize)> {
     tokens
 }
 
-/// Where `source` declares parameters.
-fn places(source: &str) -> Vec<Place> {
+/// Where `tokens` declare parameters.
+fn places(tokens: &[Spanned]) -> Vec<Place> {
     let mut places = Vec::new();
     let mut attributes = None;
     let mut open: Option<Place> = None;
     let mut in_head = false;
-    for (start, token, end) in tokens(source) {
+    for &(start, ref token, end) in tokens {
         match token {
             Token::KwOverride => {
                 open = Some(Place {
@@ -189,7 +243,7 @@ fn places(source: &str) -> Vec<Place> {
             Token::SymAttr => attributes = attributes.or(Some(start)),
             Token::SymSemicolon | Token::SymBraceLeft | Token::SymBraceRight | Token::KwFn => {
                 if let Some(place) = open.take()
-                    && token == Token::SymSemicolon
+                    && *token == Token::SymSemicolon
                 {
                     places.push(Place { end, ..place });
                 }
@@ -206,7 +260,7 @@ fn places(source: &str) -> Vec<Place> {
 }
 
 /// The declaration at `place` in `source`, read without the rest of the script.
-fn read(source: &str, place: &Place) -> Option<Declared> {
+fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
     let unit: TranslationUnit = source[place.start..place.end].parse().ok()?;
     let (_, declaration) = attributes::overrides(&unit).next()?;
     let mut said = Said::of(source, place.start, place.start, declaration);
@@ -223,13 +277,7 @@ fn read(source: &str, place: &Place) -> Option<Declared> {
         }
     };
     let ty = match (&declaration.ty, &value) {
-        (Some(ty), _) => match ty.to_string().as_str() {
-            "f32" => Some(ParameterType::F32),
-            "i32" => Some(ParameterType::I32),
-            "u32" => Some(ParameterType::U32),
-            "bool" => Some(ParameterType::Bool),
-            _ => None,
-        },
+        (Some(ty), _) => aliases.meant_by(&ty.to_string()),
         (None, Value::Number(number)) => Some(number.ty.alone()),
         (None, _) => None,
     };
@@ -353,6 +401,13 @@ pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
         .collect()
 }
 
+/// A number that changes with anything in `source` but its parameters' numbers.
+pub(crate) fn wording(source: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    without_numbers(source).0.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// `source` with each parameter that has a number, or no value, ending after its type, and
 /// those numbers, in order.
 fn without_numbers(source: &str) -> (String, Vec<(String, Option<f64>)>) {
@@ -474,15 +529,23 @@ mod tests {
     /// As one being edited is.
     #[test]
     fn a_script_that_does_not_parse_still_has_its_values() {
-        let source = "override b: f32 = ;\n// How.\n@choices(One, Two)\noverride a: u32 = 0u;
+        let source = "alias Real = Length; alias Length = f32; alias Round = Round;
+            override x: Real = 0.5; override y: Round = 1.0;
+            override b: f32 = ;\n// How.\n@choices(One, Two)\noverride a: u32 = 0u;
             override c: f32 = 1.0\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d + $; }
             override e: f32 = a * 2.0;";
         assert!(Script::compile(source).is_err());
         let parameters = read_parameters(source, None);
-        let [a, e] = &parameters[..] else {
+        let [x, a, e] = &parameters[..] else {
             panic!("{parameters:?}");
         };
         assert_eq!((a.name.as_str(), a.default), ("a", Some(0.0)));
+        assert_eq!((x.name.as_str(), x.ty), ("x", ParameterType::F32));
+        assert!(
+            set_value(source, "x", 0.25)
+                .unwrap()
+                .contains("x: Real = 0.25;")
+        );
         assert_eq!(a.about.as_deref(), Some("How."));
         assert_eq!(a.choices, ["One", "Two"]);
         assert_eq!(e.formula.as_deref(), Some("a * 2.0"));
@@ -502,6 +565,19 @@ mod tests {
         );
         let script = Script::compile(&source).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read_parameters(&source, Some(&script)), script.parameters());
+    }
+
+    /// Those that others are worked out from too, though it is then compiled again.
+    #[test]
+    fn a_scripts_wording_is_the_same_whatever_its_values() {
+        let source = format!("override a: f32 = 1.0; override b: f32 = a * 0.8;{SDF}");
+        let compile = |source: &str| Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let script = compile(&source);
+        let valued = source.replace("1.0", "2.0");
+        assert!(script.with_numbers_of(&valued).is_none());
+        assert_eq!(compile(&valued).wording(), script.wording());
+        let reworded = source.replace("0.8", "0.9");
+        assert_ne!(compile(&reworded).wording(), script.wording());
     }
 
     #[test]
