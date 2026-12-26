@@ -44,7 +44,8 @@ pub fn paste_in(ctx: &egui::Context, field: egui::Id) {
     ctx.data_mut(|data| data.insert_temp(asked_id(), Some(field)));
 }
 
-/// Has `field` take `event` when it is next drawn, as if its key was pressed there.
+/// Has `field` take `event` when it is next drawn, as if its key was pressed there, if it is
+/// still the one typed in.
 pub fn send_to(ctx: &egui::Context, field: egui::Id, event: egui::Event) {
     ctx.data_mut(|data| data.insert_temp(event_id(field), Some(event)));
     ctx.request_repaint();
