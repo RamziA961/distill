@@ -35,7 +35,6 @@ pub enum Icon {
     MoveDown,
     Remove,
     /// Put back what it was.
-    Reset,
     /// Something went wrong.
     Failed,
     Undo,
@@ -82,7 +81,6 @@ impl Icon {
             Self::MoveUp => regular::ARROW_UP,
             Self::MoveDown => regular::ARROW_DOWN,
             Self::Remove => regular::TRASH,
-            Self::Reset => regular::ARROW_COUNTER_CLOCKWISE,
             Self::Failed => regular::WARNING,
             Self::Undo => regular::ARROW_U_UP_LEFT,
             Self::Redo => regular::ARROW_U_UP_RIGHT,

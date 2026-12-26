@@ -202,9 +202,11 @@ fn a_shape_is_a_union_subtraction_or_intersection() {
     add_ready_made(&mut app, "Box");
     let mut with = |operation: f64| {
         let set = Command::SetValue {
-            step: 1,
-            name: "operation".to_string(),
-            value: Some(operation),
+            values: vec![distill_protocol::NewValue {
+                step: 1,
+                name: "operation".to_string(),
+                value: operation,
+            }],
         };
         command::run(app.app.world_mut(), set).unwrap();
         volume(&mut app)

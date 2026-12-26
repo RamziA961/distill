@@ -191,7 +191,7 @@ impl Editor {
 /// What `step` is listed as: what it goes by, or else its script's file name.
 fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
     let file = || {
-        let path = asset_server.get_path(step.script()?.source.id())?;
+        let path = asset_server.get_path(step.script()?.id())?;
         script_name(path.path()).map(str::to_string)
     };
     (step.label().map(str::to_string))
@@ -266,10 +266,7 @@ fn follow_target(
     if editor.selected != selected {
         editor.selected = selected;
     }
-    let script = steps
-        .get(selected)
-        .and_then(PipelineStep::script)
-        .map(|script| &script.source);
+    let script = steps.get(selected).and_then(PipelineStep::script);
     if editor.open.as_ref().map(|open| open.handle.id()) != script.map(Handle::id) {
         // Edits that have not settled yet go in now, so switching steps loses none.
         editor.flush(&mut sources);

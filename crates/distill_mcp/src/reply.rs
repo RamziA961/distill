@@ -141,7 +141,7 @@ mod tests {
                 "compile_error": null,
                 "step_error": null,
                 "parameters": [{
-                    "name": "width", "type": "f32", "default": 1.0, "required": false, "value": null,
+                    "name": "width", "type": "f32", "value": 1.0,
                 }],
             })
         };

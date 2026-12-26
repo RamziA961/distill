@@ -33,7 +33,7 @@ fn set(steps: &mut [StepFile], name: &str, value: f64) {
         .filter_map(StepFile::script_mut)
         .filter(|script| script.text.contains(&declared));
     let script = scripts.next().expect("a step has the parameter");
-    script.values.insert(name.into(), value);
+    script.text = distill_gpu::set_value(&script.text, name, value).unwrap();
     assert!(scripts.next().is_none(), "two steps have {name}");
 }
 

@@ -1,8 +1,8 @@
 //! What changed between two lists of steps, in a few words for the history.
 
-use std::collections::{BTreeMap, BTreeSet};
+use distill_gpu::changed_values;
 
-use super::{ScriptFile, StepFile};
+use super::StepFile;
 
 /// What a run of changes taken as one is to: a step's name, a value or its script. The
 /// name field renames the step as each letter is typed.
@@ -21,6 +21,7 @@ pub(super) fn describe(before: &[StepFile], after: &[StepFile]) -> Described {
     added(before, after)
         .or_else(|| removed(before, after))
         .or_else(|| changed(before, after))
+        .or_else(|| values_set(before, after))
         .or_else(|| moved(before, after))
         .unwrap_or_else(|| ("Changed the steps".into(), None))
 }
@@ -72,37 +73,55 @@ fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
                 kind: new.kind.clone(),
                 ..old_but()
             })
-            && let Some(described) = script_changed(index, &step, old_script, new_script)
         {
-            described
+            script_changed(index, &step, &old_script.text, &new_script.text)
         } else {
             (format!("Changed {step}"), None)
         },
     )
 }
 
-/// A change from `old` to `new` of the script of `step`, at `index`: its text, or one value.
-fn script_changed(
-    index: usize,
-    step: &str,
-    old: &ScriptFile,
-    new: &ScriptFile,
-) -> Option<Described> {
-    if old.values == new.values {
-        let edited = format!("Edited {step}'s script");
-        return Some((edited, Some(Merge::Script(index))));
+/// A change from `old` to `new` of the script of `step`, at `index`: one value, or its text.
+fn script_changed(index: usize, step: &str, old: &str, new: &str) -> Described {
+    match changed_values(old, new).as_deref() {
+        Some([(name, value)]) => (
+            format!("Set {name} on {step} to {value}"),
+            Some(Merge::Value(index, name.clone())),
+        ),
+        Some(values @ [_, ..]) => (format!("Set {} values on {step}", values.len()), None),
+        Some([]) | None => (
+            format!("Edited {step}'s script"),
+            Some(Merge::Script(index)),
+        ),
     }
-    let [key] = changed_keys(&old.values, &new.values)[..] else {
-        return None;
-    };
-    if old.text != new.text {
+}
+
+/// Values set on several steps at once.
+fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
+    if before.len() != after.len() {
         return None;
     }
-    let set = match new.values.get(key) {
-        Some(value) => format!("Set {key} on {step} to {value}"),
-        None => format!("Reset {key} on {step}"),
+    let mut names = Vec::new();
+    let mut steps = 0;
+    for (old, new) in before.iter().zip(after).filter(|(old, new)| old != new) {
+        let (old_text, new_text) = (&old.script()?.text, &new.script()?.text);
+        let same = StepFile {
+            kind: new.kind.clone(),
+            ..old.clone()
+        };
+        if same != *new {
+            return None;
+        }
+        steps += 1;
+        names.extend(changed_values(old_text, new_text)?.into_iter().map(|v| v.0));
+    }
+    let set = match &names[..] {
+        [first, rest @ ..] if rest.iter().all(|name| name == first) => {
+            format!("Set {first} on {steps} steps")
+        }
+        _ => format!("Set {} values", names.len()),
     };
-    Some((set, Some(Merge::Value(index, key.clone()))))
+    Some((set, None))
 }
 
 /// A step moved, the ones between shifting along.
@@ -135,19 +154,6 @@ fn without(steps: &[StepFile], index: usize) -> (Vec<StepFile>, StepFile) {
     let mut steps = steps.to_vec();
     let step = steps.remove(index);
     (steps, step)
-}
-
-/// The keys whose values differ between `old` and `new`, in either.
-fn changed_keys<'a>(
-    old: &'a BTreeMap<String, f64>,
-    new: &'a BTreeMap<String, f64>,
-) -> Vec<&'a String> {
-    let keys: BTreeSet<&String> = old
-        .keys()
-        .chain(new.keys())
-        .filter(|key| old.get(*key) != new.get(*key))
-        .collect();
-    keys.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -199,13 +205,21 @@ mod tests {
         edited[0].script_mut().unwrap().text = "a2".into();
         assert_eq!(change(&before, &edited), "Edited grow's script");
 
-        let mut set = before.clone();
-        set[0]
-            .script_mut()
-            .unwrap()
-            .values
-            .insert("amount".into(), 0.25);
-        assert_eq!(change(&before, &set), "Set amount on grow to 0.25");
-        assert_eq!(change(&set, &before), "Reset amount on grow");
+        let with = |a: f64, b: f64| {
+            let script = format!("override a: f32 = {a:?}; override b: f32 = {b:?};");
+            vec![
+                step("grow", &script),
+                step("ripple", &script),
+                step("hollow", "c"),
+            ]
+        };
+        let before = with(1.0, 2.0);
+        let mut set = with(1.0, 2.0);
+        set[0] = with(0.25, 2.0).remove(0);
+        assert_eq!(change(&before, &set), "Set a on grow to 0.25");
+        set[0] = with(0.25, 0.5).remove(0);
+        assert_eq!(change(&before, &set), "Set 2 values on grow");
+        assert_eq!(change(&before, &with(0.25, 2.0)), "Set a on 2 steps");
+        assert_eq!(change(&before, &with(0.25, 0.5)), "Set 4 values");
     }
 }

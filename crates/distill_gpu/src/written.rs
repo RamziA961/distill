@@ -1,0 +1,541 @@
+//! A script's text as the place its parameters' values are kept: reading them, writing others
+//! in their place, and telling whether two scripts differ in nothing else.
+//!
+//! Everything that shows or changes a value goes by this reading. Each declaration is read on
+//! its own, so a script being edited, whose other code does not compile or even parse, still
+//! has its values. Only the compiler says whether a script is right: nothing here takes one
+//! for so but where it reads the same to the compiler as one that compiled.
+
+use std::ops::Range;
+
+use wesl::syntax::{Expression, ExpressionNode, LiteralExpression, TranslationUnit, UnaryOperator};
+use wgsl_parse::lexer::{Lexer, Token};
+
+use crate::{
+    Parameter, ParameterType, Script, ScriptError,
+    attributes::{self, Said},
+};
+
+/// Why a value could not be written into a script.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum SetValueError {
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+    #[error("parameter `{name}` is worked out as `{formula}`, so change it in the script")]
+    Formula { name: String, formula: String },
+}
+
+/// The value of a parameter, as its declaration gives it.
+#[derive(Clone, Debug, PartialEq)]
+enum Value {
+    /// None: the step needs one.
+    Missing,
+    Number(Number),
+    /// Anything but a number, as it is written.
+    Formula(String),
+}
+
+/// A number, or `true` or `false`, and the type it is written as, if that is told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Number {
+    value: f64,
+    ty: NumberType,
+}
+
+/// The kinds of number WGSL tells apart, by how they are written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NumberType {
+    Whole,
+    Float,
+    Exactly(ParameterType),
+}
+
+impl Number {
+    fn of(expression: &ExpressionNode) -> Option<Self> {
+        use NumberType::{Exactly, Float, Whole};
+        let (value, ty) = match expression.node() {
+            Expression::Literal(literal) => match *literal {
+                LiteralExpression::Bool(value) => {
+                    (f64::from(u8::from(value)), Exactly(ParameterType::Bool))
+                }
+                LiteralExpression::AbstractInt(value) => (value as f64, Whole),
+                LiteralExpression::AbstractFloat(value) => (value, Float),
+                LiteralExpression::I32(value) => (value.into(), Exactly(ParameterType::I32)),
+                LiteralExpression::U32(value) => (value.into(), Exactly(ParameterType::U32)),
+                LiteralExpression::F32(value) => {
+                    let ty = ParameterType::F32;
+                    (ty.told(value.into()), Exactly(ty))
+                }
+                _ => return None,
+            },
+            Expression::Unary(unary) if unary.operator == UnaryOperator::Negation => {
+                let Expression::Literal(_) = unary.operand.node() else {
+                    return None;
+                };
+                let Self { value, ty } = Self::of(&unary.operand)?;
+                if ty == Exactly(ParameterType::Bool) || ty == Exactly(ParameterType::U32) {
+                    return None;
+                }
+                (-value, ty)
+            }
+            _ => return None,
+        };
+        Some(Self { value, ty })
+    }
+}
+
+impl NumberType {
+    /// The type of a parameter whose declaration leaves it to its number.
+    fn alone(self) -> ParameterType {
+        match self {
+            Self::Whole => ParameterType::I32,
+            Self::Float => ParameterType::F32,
+            Self::Exactly(ty) => ty,
+        }
+    }
+}
+
+/// A parameter's declaration in a script.
+struct Declared {
+    said: Said,
+    /// Its type, unless that goes by another name or is that of a formula.
+    ty: Option<ParameterType>,
+    value: Value,
+    /// Where its name and type end.
+    head_end: usize,
+    /// Where its value is, or would be.
+    value_at: Range<usize>,
+}
+
+impl Declared {
+    /// The parameter, if it is one of type `ty`.
+    fn parameter(self, ty: ParameterType) -> Parameter {
+        let Said {
+            name,
+            about,
+            choices,
+        } = self.said;
+        let required = self.value == Value::Missing;
+        let (default, formula) = match self.value {
+            Value::Missing => (None, None),
+            Value::Number(number) => (Some(ty.told(number.value)), None),
+            Value::Formula(formula) => (None, Some(formula)),
+        };
+        Parameter {
+            name,
+            ty,
+            default,
+            formula,
+            required,
+            choices,
+            about,
+        }
+    }
+}
+
+/// Where a declaration is in a script.
+struct Place {
+    /// Its attributes included.
+    start: usize,
+    /// Its semicolon included.
+    end: usize,
+    head_end: usize,
+}
+
+/// The parameters `source` declares, in order, but for any that cannot be read.
+fn declared(source: &str) -> Vec<Declared> {
+    let places = places(source).into_iter();
+    places.filter_map(|place| read(source, &place)).collect()
+}
+
+/// The tokens of `source` and where each starts and ends, passing over what is none.
+fn tokens(source: &str) -> Vec<(usize, Token, usize)> {
+    let mut tokens = Vec::new();
+    let mut from = 0;
+    while from < source.len() {
+        let mut stopped = None;
+        for token in Lexer::new(&source[from..]) {
+            match token {
+                Ok((start, token, end)) => tokens.push((from + start, token, from + end)),
+                Err((_, _, end)) => stopped = Some(from + end),
+            }
+        }
+        // The lexer ends at what it does not know.
+        from = match stopped {
+            Some(end) if end > from => end,
+            _ => break,
+        };
+    }
+    tokens
+}
+
+/// Where `source` declares parameters.
+fn places(source: &str) -> Vec<Place> {
+    let mut places = Vec::new();
+    let mut attributes = None;
+    let mut open: Option<Place> = None;
+    let mut in_head = false;
+    for (start, token, end) in tokens(source) {
+        match token {
+            Token::KwOverride => {
+                open = Some(Place {
+                    start: attributes.take().unwrap_or(start),
+                    end,
+                    head_end: end,
+                });
+                in_head = true;
+                continue;
+            }
+            Token::SymAttr => attributes = attributes.or(Some(start)),
+            Token::SymSemicolon | Token::SymBraceLeft | Token::SymBraceRight | Token::KwFn => {
+                if let Some(place) = open.take()
+                    && token == Token::SymSemicolon
+                {
+                    places.push(Place { end, ..place });
+                }
+                attributes = None;
+            }
+            Token::SymEqual => in_head = false,
+            _ => {}
+        }
+        if in_head && let Some(place) = &mut open {
+            place.head_end = end;
+        }
+    }
+    places
+}
+
+/// The declaration at `place` in `source`, read without the rest of the script.
+fn read(source: &str, place: &Place) -> Option<Declared> {
+    let unit: TranslationUnit = source[place.start..place.end].parse().ok()?;
+    let (_, declaration) = attributes::overrides(&unit).next()?;
+    let mut said = Said::of(source, place.start, place.start, declaration);
+    let (value, value_at) = match &declaration.initializer {
+        None => (Value::Missing, place.head_end..place.head_end),
+        Some(value) => {
+            let Range { start, end } = value.span().range();
+            let at = place.start + start..place.start + end;
+            let value = match Number::of(value) {
+                Some(number) => Value::Number(number),
+                None => Value::Formula(source[at.clone()].trim().to_string()),
+            };
+            (value, at)
+        }
+    };
+    let ty = match (&declaration.ty, &value) {
+        (Some(ty), _) => match ty.to_string().as_str() {
+            "f32" => Some(ParameterType::F32),
+            "i32" => Some(ParameterType::I32),
+            "u32" => Some(ParameterType::U32),
+            "bool" => Some(ParameterType::Bool),
+            _ => None,
+        },
+        (None, Value::Number(number)) => Some(number.ty.alone()),
+        (None, _) => None,
+    };
+    if said.is_err() {
+        // The compiler tells what is wrong with its attributes.
+        said = Ok(Said {
+            name: declaration.ident.to_string(),
+            about: None,
+            choices: Vec::new(),
+        });
+    }
+    Some(Declared {
+        said: said.ok()?,
+        ty,
+        value,
+        head_end: place.head_end,
+        value_at,
+    })
+}
+
+/// The parameters the script `source` declares, whether or not it compiles. Where its text
+/// does not tell the type of one, that is as in `compiled`, its last version that did, or the
+/// parameter is left out.
+pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter> {
+    let known = |name: &str| {
+        let mut parameters = compiled?.parameters().iter();
+        Some(parameters.find(|parameter| parameter.name == name)?.ty)
+    };
+    let parameters = declared(source).into_iter().filter_map(|declared| {
+        let ty = declared.ty.or_else(|| known(&declared.said.name))?;
+        Some(declared.parameter(ty))
+    });
+    parameters.collect()
+}
+
+/// `source` with `value` as the value of its parameter `name`, all else in it as it was. One
+/// that is worked out is left to the script.
+pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValueError> {
+    let declared = find(source, name)?;
+    if let Value::Formula(formula) = declared.value {
+        return Err(SetValueError::Formula {
+            name: name.to_string(),
+            formula,
+        });
+    }
+    Ok(write(source, declared, value)?)
+}
+
+/// As [`set_value`], over a formula too.
+pub fn replace_value(source: &str, name: &str, value: f64) -> Result<String, ScriptError> {
+    write(source, find(source, name)?, value)
+}
+
+fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
+    let mut parameters = declared(source).into_iter();
+    parameters
+        .find(|declared| declared.said.name == name)
+        .ok_or_else(|| ScriptError::UnknownParameter(name.to_string()))
+}
+
+fn write(source: &str, declared: Declared, value: f64) -> Result<String, ScriptError> {
+    let ty = match declared.ty {
+        Some(ty) => ty,
+        // Only the compiler can tell.
+        None => {
+            let script = Script::compile(source)?;
+            let name = &declared.said.name;
+            let mut parameters = script.parameters().iter();
+            let parameter = parameters.find(|parameter| parameter.name == *name);
+            parameter
+                .ok_or_else(|| ScriptError::UnknownParameter(name.clone()))?
+                .ty
+        }
+    };
+    let equals = match declared.value {
+        Value::Missing => " = ",
+        Value::Number(_) | Value::Formula(_) => "",
+    };
+    let place = declared.value_at.clone();
+    declared.parameter(ty).check(value)?;
+    let mut written = source.to_string();
+    written.replace_range(place, &format!("{equals}{}", literal(ty, value)));
+    Ok(written)
+}
+
+/// `value`, which `ty` accepts, as WGSL writes it for a parameter of that type.
+fn literal(ty: ParameterType, value: f64) -> String {
+    match ty {
+        // As short as reads back as the same f32. Never -0.
+        ParameterType::F32 => format!("{:?}", value as f32 + 0.0),
+        ParameterType::I32 => format!("{}", value as i32),
+        // So one whose type is not written stays a u32.
+        ParameterType::U32 => format!("{}u", value as u32),
+        ParameterType::Bool => (value != 0.0).to_string(),
+    }
+}
+
+/// The formula of each parameter of `source` that has one.
+pub(crate) fn formulas(source: &str) -> impl Iterator<Item = (String, String)> {
+    let parameters = declared(source).into_iter();
+    parameters.filter_map(|declared| match declared.value {
+        Value::Formula(formula) => Some((declared.said.name, formula)),
+        Value::Missing | Value::Number(_) => None,
+    })
+}
+
+/// The parameters whose numbers differ between the scripts `old` and `new`, with those `new`
+/// gives, if the scripts differ in nothing else.
+pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
+    let (old, before) = without_numbers(old);
+    let (new, after) = without_numbers(new);
+    if old != new {
+        return None;
+    }
+    let changed = before
+        .into_iter()
+        .zip(after)
+        .filter(|(old, new)| old != new);
+    changed
+        .map(|(_, (name, value))| Some((name, value?)))
+        .collect()
+}
+
+/// `source` with each parameter that has a number, or no value, ending after its type, and
+/// those numbers, in order.
+fn without_numbers(source: &str) -> (String, Vec<(String, Option<f64>)>) {
+    let mut rest = source.to_string();
+    let mut numbers = Vec::new();
+    // From the last, so the places of those before stay as they are.
+    for declared in declared(source).into_iter().rev() {
+        let number = match declared.value {
+            Value::Number(number) => Some(number.value),
+            Value::Missing => None,
+            Value::Formula(_) => continue,
+        };
+        rest.replace_range(declared.head_end..declared.value_at.end, "");
+        numbers.push((declared.said.name, number));
+    }
+    numbers.reverse();
+    (rest, numbers)
+}
+
+/// A script as the compiler tells it from others: its text, with only what kind of number each
+/// parameter it loads as it runs is given. Scripts of one form compile alike, whatever those
+/// numbers are, if the parameters take them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Form(String);
+
+impl Form {
+    /// That of `source`, which loads `loaded`, and the numbers it gives those.
+    pub(crate) fn of(source: &str, loaded: &[Parameter]) -> (Self, Vec<(String, f64)>) {
+        let mut form = source.to_string();
+        let mut numbers = Vec::new();
+        for declared in declared(source).into_iter().rev() {
+            let name = declared.said.name;
+            if let Value::Number(Number { value, ty }) = declared.value
+                && loaded.iter().any(|parameter| parameter.name == name)
+            {
+                form.replace_range(declared.value_at, &format!("{ty:?}"));
+                numbers.push((name, value));
+            }
+        }
+        (Self(form), numbers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SDF: &str = "\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }\n";
+
+    fn set(parameters: &str, name: &str, value: f64) -> Result<String, SetValueError> {
+        let set = set_value(&format!("{parameters}{SDF}"), name, value)?;
+        Script::compile(&set).unwrap_or_else(|e| panic!("{set}: {e}"));
+        Ok(set.strip_suffix(SDF).expect("the rest is as it was").into())
+    }
+
+    #[test]
+    fn only_the_number_changes() {
+        for (before, value, after) in [
+            ("override a: f32 = 0.5;", 0.25, "override a: f32 = 0.25;"),
+            ("override a: f32 = -0.5;", 3.0, "override a: f32 = 3.0;"),
+            ("override a: f32 = 1;", -2.5, "override a: f32 = -2.5;"),
+            (
+                "override a: f32 = 1.0;",
+                0.1f32.into(),
+                "override a: f32 = 0.1;",
+            ),
+            ("override a: f32 = 1.0;", 1e-7, "override a: f32 = 1e-7;"),
+            ("override a: f32 = 1.0;", -0.0, "override a: f32 = 0.0;"),
+            ("override a: i32 = 4;", -7.0, "override a: i32 = -7;"),
+            ("override a: u32 = 1u;", 2.0, "override a: u32 = 2u;"),
+            ("override a = 1u;", 2.0, "override a = 2u;"),
+            ("override a = 1.0;", 2.0, "override a = 2.0;"),
+            ("override a: bool = true;", 0.0, "override a: bool = false;"),
+            ("override a: f32;", 2.0, "override a: f32 = 2.0;"),
+            ("override a = 1;", 2.0, "override a = 2;"),
+            (
+                "override a: f32 = /* mm; = */ 0.5 /* 2 */;",
+                0.25,
+                "override a: f32 = /* mm; = */ 0.25 /* 2 */;",
+            ),
+            (
+                "override a: f32 = // How.\n 0.5;",
+                0.25,
+                "override a: f32 = // How.\n 0.25;",
+            ),
+            (
+                "override a: f32 // How.\n;",
+                0.25,
+                "override a: f32 = 0.25 // How.\n;",
+            ),
+            (
+                "alias Real = f32; override a: Real = 1.0;",
+                2.0,
+                "alias Real = f32; override a: Real = 2.0;",
+            ),
+            (
+                "// How é.\n@choices(One, Two) override a: u32 = 0; // a = 0\noverride b: f32 = 1.0;",
+                1.0,
+                "// How é.\n@choices(One, Two) override a: u32 = 1u; // a = 0\noverride b: f32 = 1.0;",
+            ),
+        ] {
+            assert_eq!(set(before, "a", value).as_deref(), Ok(after));
+        }
+    }
+
+    #[test]
+    fn a_value_the_parameter_does_not_take_is_refused() {
+        let refused = |parameters: &str, name: &str, value| {
+            set(parameters, name, value).unwrap_err().to_string()
+        };
+        assert!(refused("override a: u32 = 1;", "a", 1.5).contains("u32"));
+        assert!(refused("override a: f32 = 1.0;", "b", 1.0).contains("named `b`"));
+        let choices = "@choices(One, Two) override a: u32 = 0;";
+        assert!(refused(choices, "a", 2.0).contains("0 (One) or 1 (Two)"));
+        assert!(refused("override a = 1;", "a", 1.5).contains("i32"));
+        assert!(set("override a: f32 = ;", "a", 1.0).is_err());
+    }
+
+    /// As one being edited is.
+    #[test]
+    fn a_script_that_does_not_parse_still_has_its_values() {
+        let source = "override b: f32 = ;\n// How.\n@choices(One, Two)\noverride a: u32 = 0u;
+            override c: f32 = 1.0\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d + $; }
+            override e: f32 = a * 2.0;";
+        assert!(Script::compile(source).is_err());
+        let parameters = read_parameters(source, None);
+        let [a, e] = &parameters[..] else {
+            panic!("{parameters:?}");
+        };
+        assert_eq!((a.name.as_str(), a.default), ("a", Some(0.0)));
+        assert_eq!(a.about.as_deref(), Some("How."));
+        assert_eq!(a.choices, ["One", "Two"]);
+        assert_eq!(e.formula.as_deref(), Some("a * 2.0"));
+        assert_eq!(
+            set_value(source, "a", 1.0).unwrap(),
+            source.replace("0u", "1u")
+        );
+    }
+
+    /// The text is read as the compiler reads it.
+    #[test]
+    fn parameters_read_are_those_compiled() {
+        let source = format!(
+            "alias Real = f32; // How.\noverride a: Real = 0.1; override b = 2; override c = 3u;
+            override e: bool = true; override f: f32; override g = -0.5;
+            // A choice.\n@choices(One, Two) override h: i32 = 1; override i: f32 = f * 2.0;{SDF}"
+        );
+        let script = Script::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read_parameters(&source, Some(&script)), script.parameters());
+    }
+
+    #[test]
+    fn a_formula_is_only_changed_when_that_is_asked() {
+        let source = format!("override a: f32 = 1.0; override b: f32 = a * 2.0;{SDF}");
+        let error = set_value(&source, "b", 3.0).unwrap_err();
+        assert!(error.to_string().contains("`a * 2.0`"), "{error}");
+        assert_eq!(
+            replace_value(&source, "b", 3.0).unwrap(),
+            source.replace("a * 2.0", "3.0")
+        );
+    }
+
+    #[test]
+    fn scripts_that_differ_in_numbers_alone_are_told() {
+        let script = |a: &str, b: &str| format!("override a: f32{a};\noverride b: f32 = {b};{SDF}");
+        let first = script(" = 1.0", "2.0");
+        let changed = |new: &str| changed_values(&first, new);
+        assert_eq!(changed(&first), Some(vec![]));
+        assert_eq!(
+            changed(&script(" = 1.5", "2.0")),
+            Some(vec![("a".into(), 1.5)])
+        );
+        assert_eq!(changed(&script(" = 1.0", "a")), None);
+        assert_eq!(changed(&first.replace("return d", "return -d")), None);
+        assert_eq!(changed("override"), None);
+        let broken = |a: &str| script(a, "2.0").replace("return d", "return +");
+        assert_eq!(
+            changed_values(&broken(" = 1.0"), &broken(" = 3.0")),
+            Some(vec![("a".into(), 3.0)])
+        );
+        assert_eq!(
+            changed_values(&script("", "2.0"), &first),
+            Some(vec![("a".into(), 1.0)])
+        );
+    }
+}

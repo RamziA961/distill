@@ -63,9 +63,7 @@ impl Models<'_, '_> {
             && let Some(pipeline) = self.pipelines.get(&object.pipeline)
         {
             for (step, file) in pipeline.steps.iter().zip(&mut steps) {
-                if step
-                    .script()
-                    .is_some_and(|script| script.source.id() == typed_in)
+                if step.script().is_some_and(|script| script.id() == typed_in)
                     && let Some(script) = file.script_mut()
                 {
                     script.text = text.to_string();
@@ -165,7 +163,12 @@ impl Models<'_, '_> {
 
     /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save.
     pub(super) fn replace(&mut self, old: Option<&OpenObject>, draft: Draft, saved: bool) {
-        let Draft { name, path, file } = draft;
+        let Draft {
+            name,
+            path,
+            mut file,
+        } = draft;
+        file::write_old_values(&mut file.steps);
         let source = file::load(&file.source);
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();

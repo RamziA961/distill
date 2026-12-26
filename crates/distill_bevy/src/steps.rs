@@ -36,9 +36,9 @@ impl Pipelines {
         }
     }
 
-    /// Whether they run `script`, this very compile of it, with `values`.
-    fn run(&self, script: &Arc<Script>, values: &ScriptValues) -> bool {
-        Arc::ptr_eq(&self.script, script) && self.values.share_pipelines(values)
+    /// Whether they run `script`, which they do whatever numbers it loads, with `values`.
+    fn run(&self, script: &Script, values: &ScriptValues) -> bool {
+        self.script.shares_programs(script) && self.values.share_pipelines(values)
     }
 }
 
@@ -353,10 +353,11 @@ pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
 mod tests {
     use super::*;
 
+    const SOURCE: &str = "override amount: f32 = 0.5;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
+
     fn script() -> Arc<Script> {
-        let source = "override amount: f32 = 0.5;
-            fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";
-        Arc::new(Script::compile(source).unwrap_or_else(|e| panic!("{e}")))
+        Arc::new(Script::compile(SOURCE).unwrap_or_else(|e| panic!("{e}")))
     }
 
     /// The program running `script` with `value` for its `amount`.
@@ -383,6 +384,10 @@ mod tests {
         let moved = amount(&programs, &script, 0.2);
         assert!(Arc::ptr_eq(&moved.pipelines, &pipelines));
         assert_ne!(moved.values, value);
+        let text = SOURCE.replace("0.5", "0.7");
+        let rewritten = Arc::new(script.with_numbers_of(&text).unwrap());
+        let rewritten = programs.get(&rewritten, rewritten.values(&[]).unwrap());
+        assert!(Arc::ptr_eq(&rewritten.pipelines, &pipelines));
         let again = amount(&programs, &self::script(), 0.1);
         assert!(!Arc::ptr_eq(&again.pipelines, &pipelines));
     }

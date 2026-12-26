@@ -5,8 +5,8 @@ use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline};
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_offset,
-    piped_sphere, update, update_until,
+    OFFSET, add_pipeline, add_script, assert_offset, headless_app, is_offset, piped_sphere,
+    set_values, step_with, take_amount_out, update, update_until,
 };
 
 /// A sphere running `step` as its pipeline's only step.
@@ -35,30 +35,25 @@ fn a_script_runs_on_the_voxelized_mesh() {
 #[test]
 fn values_set_parameters_and_changing_them_reruns() {
     let mut app = headless_app();
-    let script = add_script(&mut app, OFFSET);
-    let step = PipelineStep::new(script).with_values([("amount", 0.5)]);
+    let step = step_with(&mut app, OFFSET, &[("amount", 0.5)]);
     let (piped, pipeline) = one_step(&mut app, step);
     assert_offset(app.world(), piped, 0.5);
 
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.1)];
-    });
+    set_values(&mut app, &pipeline, 0, &[("amount", 0.1)]);
     update_until(&mut app, "the new value to apply", |world| {
         is_offset(world, piped, 0.1)
     });
 }
 
-/// Values the script cannot take are reported, and the step passes its input through.
+/// A parameter left without a value is reported, and the step passes its input through.
 #[test]
-fn bad_values_pass_the_input_through() {
+fn a_missing_value_passes_the_input_through() {
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
 
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
-    });
-    update_until(&mut app, "the bad value to be reported", |world| {
+    take_amount_out(&mut app, &pipeline, 0);
+    update_until(&mut app, "the missing value to be reported", |world| {
         step_error(world, piped) && is_offset(world, piped, 0.0)
     });
 }

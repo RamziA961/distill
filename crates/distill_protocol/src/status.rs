@@ -176,13 +176,8 @@ pub struct StepStatus {
     /// and measurements there are approximate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaked: bool,
-    /// The parameters of the last version of its script that compiled, with the values
-    /// the step gives them.
+    /// The parameters its script declares, whether or not it compiles.
     pub parameters: Vec<Parameter>,
-    /// Values the step gives names that are not parameters of its script. The step cannot
-    /// run with them; its step error says so.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unknown_values: Vec<(String, f64)>,
     /// Its script, when asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
@@ -195,12 +190,15 @@ pub struct Parameter {
     /// Its WGSL type: `f32`, `i32`, `u32` or `bool` (0 or 1).
     #[serde(rename = "type")]
     pub ty: String,
-    /// The value it takes when the step gives none, if written as a plain number.
-    pub default: Option<f64>,
-    /// Whether it has no default, so the step must give a value.
-    pub required: bool,
-    /// The value the step gives it, if any.
+    /// Its value, unless there is none or it is worked out from other parameters.
     pub value: Option<f64>,
+    /// How the script works its value out, such as `a * 2.0`, if it is not written as a
+    /// number: change it in the script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+    /// Whether it has no value, so the step cannot run until it is given one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
     /// What the values 0, 1 and on are called, if it is a choice between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,

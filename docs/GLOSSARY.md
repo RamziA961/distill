@@ -15,12 +15,13 @@ mean something specific here, and update its entry when the meaning changes.
   place of a mesh's bounds, so it determines the size of the voxels. Shapes can extend past
   it.
 - **Pipeline**: a model's steps, in order.
-- **Step**: one script with its own values, run over the whole field. It reads what the
-  previous step wrote and writes the input for the next one. Steps are counted from 0.
+- **Step**: one script, run over the whole field. It reads what the previous step wrote and
+  writes the input for the next one. Steps are counted from 0.
 - **Script**: a WESL file that defines `fn sdf(p, d) -> f32`. The function runs at each
   point `p` and receives `d`, the distance that the previous steps produced there. The
   script's parameters are its `override` declarations.
-- **Value**: a step's setting for one of its script's parameters.
+- **Value**: the number that a script gives one of its parameters. It is written in the
+  script and nowhere else.
 - **Ready-made step**: a script that comes with the app and can be added as a step. Its
   values start out suited to the model. This is different from a built-in step, which has no
   script.

@@ -56,35 +56,35 @@ impl Places {
 }
 
 /// What a script says of one of its parameters.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Said {
-    name: String,
-    about: Option<String>,
-    choices: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) about: Option<String>,
+    pub(crate) choices: Vec<String>,
 }
 
-/// `source` without distill's own attributes, and what it says of its parameters. One that
-/// does not parse is given back as it is, for the compiler to say why.
-pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
-    let Ok(unit) = source.parse::<TranslationUnit>() else {
-        return Ok((source.to_string(), Vec::new()));
-    };
-    let mut plain = source.to_string();
-    let mut said = Vec::new();
-    for (start, declaration) in overrides(&unit) {
-        let mut parameter = Said {
+impl Said {
+    /// What `declaration`, parsed from `parsed_from` on in `source` and starting at `start`,
+    /// says.
+    pub(crate) fn of(
+        source: &str,
+        start: usize,
+        parsed_from: usize,
+        declaration: &Declaration,
+    ) -> Result<Self, ScriptError> {
+        let mut said = Self {
             name: declaration.ident.to_string(),
             about: comment_above(source, start),
-            ..Said::default()
+            choices: Vec::new(),
         };
         for attribute in &declaration.attributes {
             let Attribute::Custom(custom) = attribute.node() else {
                 continue;
             };
             let arguments = custom.arguments.as_deref().unwrap_or_default();
-            let at = attribute.span().start;
+            let at = parsed_from + attribute.span().start;
             match custom.name.as_str() {
-                CHOICES => parameter.choices = choices(source, at, arguments)?,
+                CHOICES => said.choices = choices(source, at, arguments)?,
                 STARTS_AT => {
                     // Worked out from any model, to tell that it can be.
                     starts_at(source, at, arguments, &Places::default())?;
@@ -97,6 +97,25 @@ pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
                     return Err(wrong(source, at, message));
                 }
             }
+        }
+        Ok(said)
+    }
+}
+
+/// `source` without distill's own attributes, and what it says of its parameters. One that
+/// does not parse is given back as it is, for the compiler to say why.
+pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
+    let Ok(unit) = source.parse::<TranslationUnit>() else {
+        return Ok((source.to_string(), Vec::new()));
+    };
+    let mut plain = source.to_string();
+    let mut said = Vec::new();
+    for (start, declaration) in overrides(&unit) {
+        said.push(Said::of(source, start, 0, declaration)?);
+        for attribute in &declaration.attributes {
+            if !matches!(attribute.node(), Attribute::Custom(_)) {
+                continue;
+            }
             let place = attribute.span().range();
             let blank = source[place.clone()].chars().map(|c| match c {
                 '\n' => "\n".to_string(),
@@ -105,7 +124,6 @@ pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
             let blank: String = blank.collect();
             plain.replace_range(place, &blank);
         }
-        said.push(parameter);
     }
     Ok((plain, said))
 }
@@ -173,7 +191,7 @@ pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
 }
 
 /// The parameters `unit` declares, each with where its declaration starts.
-fn overrides(unit: &TranslationUnit) -> impl Iterator<Item = (usize, &Declaration)> {
+pub(crate) fn overrides(unit: &TranslationUnit) -> impl Iterator<Item = (usize, &Declaration)> {
     unit.global_declarations
         .iter()
         .filter_map(|node| match node.node() {

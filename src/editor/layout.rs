@@ -8,8 +8,8 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError,
-    StepScript, VoxelResolution,
+    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts,
+    SdfPipeline, StepError, VoxelResolution,
 };
 use distill_gpu::Parameter;
 
@@ -72,6 +72,7 @@ pub(super) struct Model<'w, 's> {
     resolution: Res<'w, VoxelResolution>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
+    sources: Res<'w, Assets<ScriptSource>>,
     scripts: Res<'w, Scripts>,
     asset_server: Res<'w, AssetServer>,
 }
@@ -99,11 +100,13 @@ impl Model<'_, '_> {
         self.targets.iter().next()?.1?.step_error(step)
     }
 
-    /// The parameters `script` declares, as it last compiled.
-    fn parameters(&self, script: &StepScript) -> &[Parameter] {
-        let compiled = self.scripts.get(&script.source);
-        let script = compiled.and_then(|compiled| compiled.script());
-        script.map_or(&[], |script| script.parameters())
+    /// The parameters `script` declares, as its text has them now.
+    fn parameters(&self, script: &Handle<ScriptSource>) -> Vec<Parameter> {
+        let compiled = self.scripts.get(script);
+        let compiled = compiled.and_then(|compiled| compiled.script());
+        self.sources.get(script).map_or_else(Vec::new, |source| {
+            distill_gpu::read_parameters(&source.text, compiled)
+        })
     }
 
     /// What may be wrong with the model shown, or `None` while it settles, as it is not known.

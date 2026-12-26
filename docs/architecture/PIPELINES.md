@@ -5,7 +5,7 @@ part of the [architecture](../ARCHITECTURE.md).
 
 ```mermaid
 flowchart LR
-    object["Open object"] --> pipeline["Pipeline<br/>steps and values"]
+    object["Open object"] --> pipeline["Pipeline<br/>steps and scripts"]
     object --> sources["Scripts<br/>one per step"]
     sources --> compile["Compile<br/>keeps the last that worked"]
     compile --> run["Run<br/>every step from the mesh"]
@@ -42,13 +42,18 @@ may use.
 ## Pipelines
 
 A `Pipeline` is an asset that holds steps in order. Each step reads what the previous one
-wrote. The step's `StepKind` says what it runs: either a script with its own values, or a
-built-in `Operation`. Operations do work that scripts cannot, because a script handles each
-point on its own. The scripts of the open object's steps are held in memory and saved in the
-object's file.
+wrote. The step's `StepKind` says what it runs: either a script or a built-in `Operation`.
+Operations do work that scripts cannot, because a script handles each point on its own. The
+scripts of the open object's steps are held in memory and saved in the object's file.
+
+A value is kept in one place: its script's text. The panel, the `set_value` command, the
+history and the status all read and change that text through `written.rs`, which reads each
+declaration on its own. A script that does not compile, or is half typed, therefore still
+has its values. Older objects kept values beside their scripts. When one is opened, its
+values are written into the scripts.
 
 A ready-made step is only a script to add. Its starting values are worked out from the model
-once, and written into the script as its defaults. They are based on the size of the result
+once, and written into the script. They are based on the size of the result
 (`src/object/size.rs`), which is measured on request and stored with the change to the steps
 that it belongs to. If the current steps have not been measured yet, the command to add a
 ready-made step is refused as not ready. Because of this design, an object contains
@@ -82,9 +87,10 @@ order of the steps, the previewed step or the voxelized mesh.
   rough looks and reading back share them. A change rebuilds only the scripts that it
   affects.
 - **Values are not compiled into the pipeline.** The script reads them from a uniform while
-  it runs, so dragging a value does not rebuild anything. The exception is a parameter that
-  WGSL needs as a constant, such as the size of an array, which needs separate pipelines for
-  each value.
+  it runs. If a script changes only in such numbers, it keeps its pipelines and is not even
+  compiled again, so a drag can rewrite the script on every frame. The exceptions are
+  parameters that WGSL needs as constants, such as the size of an array, and those that
+  other parameters are worked out from.
 - **A run waits for its scripts.** On the desktop, the app knows immediately whether the GPU
   accepts a script, but in a browser it finds out some time later. Runs and rough looks
   start once this is known.
@@ -161,7 +167,8 @@ way as in its run.
 | Part | Where |
 | --- | --- |
 | Script assets | `crates/distill_bevy/src/script.rs`, compiled and checked by `crates/distill_gpu/src/script.rs` |
-| Parameters and their values | `crates/distill_gpu/src/parameters.rs` |
+| Parameters and how their values reach the GPU | `crates/distill_gpu/src/parameters.rs` |
+| Reading and changing the numbers in a script's text | `crates/distill_gpu/src/written.rs` |
 | `@choices`, `@starts_at` and the comments on parameters | `crates/distill_gpu/src/attributes.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
 | Ready-made steps | `src/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |

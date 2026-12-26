@@ -12,12 +12,15 @@
 //! `distill::sdf`, `distill::noise` and `distill::pattern` for shapes, noise and patterns. Its parameters
 //! are WGSL `override` declarations, set by name for each step: see `parameters`.
 
+use std::sync::Arc;
+
 use naga::{Expression, Module, ScalarKind, TypeInner};
 
 use crate::{
     attributes,
     parameters::{self, Parameter, ParameterType, ScriptValues},
     shaders::{self, Compiled, ShaderError},
+    written::{self, Form},
 };
 
 /// The function every script defines.
@@ -87,7 +90,8 @@ impl ScriptError {
 #[derive(Clone, Debug)]
 pub struct Script {
     /// With the entry points that run it.
-    pub(crate) shader: Compiled,
+    pub(crate) shader: Arc<Compiled>,
+    form: Form,
     parameters: Vec<Parameter>,
     /// Which of the parameters are read from a uniform as it runs, in the order it holds
     /// them. The rest are built into its pipelines.
@@ -107,6 +111,7 @@ impl Script {
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
         // Compile the script alone first, so a missing or misshapen `sdf` is reported as
         // such rather than as an error in the host's entry point.
+        let written = source;
         let (source, said) = attributes::take(source)?;
         let alone = shaders::compile_source(&source)?.module;
         check_entry(&alone)?;
@@ -115,6 +120,11 @@ impl Script {
         // The library modules declare none, so every override is the script's own.
         let mut parameters = parameters::declared(&alone)?;
         attributes::describe(&mut parameters, said)?;
+        for (name, formula) in written::formulas(written) {
+            if let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) {
+                parameter.formula = Some(formula);
+            }
+        }
         let constants = parameters::needed_to_build(&alone);
         let loaded: Vec<_> = parameters
             .iter()
@@ -124,17 +134,46 @@ impl Script {
         let source = parameters::loading(&source, &loaded);
         let shader = shaders::compile_source(&format!("{source}\n{HOST_ENTRY}"))?;
         Ok(Self {
-            shader,
+            shader: Arc::new(shader),
+            form: Form::of(written, &loaded).0,
             parameters,
             loaded,
             reads_input,
         })
     }
 
+    /// `source` compiled, if it differs from this script only in numbers it loads as it runs:
+    /// the same programs then run it, and compiling it is left out. `None` if it differs
+    /// otherwise, or gives a parameter a number it does not take.
+    pub fn with_numbers_of(&self, source: &str) -> Option<Self> {
+        let (form, numbers) = Form::of(source, &self.loaded);
+        if form != self.form {
+            return None;
+        }
+        let mut script = self.clone();
+        for parameter in script.parameters.iter_mut().chain(&mut script.loaded) {
+            if let Some(&(_, number)) = numbers.iter().find(|(name, _)| *name == parameter.name) {
+                parameter.check(number).ok()?;
+                parameter.default = Some(parameter.ty.told(number));
+            }
+        }
+        Some(script)
+    }
+
+    /// Whether the programs that run it run `other` too, but for values built into them.
+    pub fn shares_programs(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shader, &other.shader)
+    }
+
     /// Whether its `sdf` reads its input, `d` or the field through `sample_sdf`: a script
     /// that makes a shape of its own asks nothing of the field before it.
     pub fn reads_input(&self) -> bool {
         self.reads_input
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loaded(&self) -> &[Parameter] {
+        &self.loaded
     }
 
     pub fn parameters(&self) -> &[Parameter] {

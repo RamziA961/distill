@@ -137,3 +137,4 @@ none.
 | 2026-12-26 | `distill::sdf` has a prism with any number of sides, a wedge and a tube, all true distances. |
 | 2026-12-26 | Nine shapes come as ready-made steps, each a union, subtraction or intersection with the model. A script names a value's choices with `@choices(…)`, shown as a list, and the window for adding a step has categories. |
 | 2026-12-26 | What needs no answer, such as what an export wrote, is a faint, coloured notice at the top left of the 3D view that goes by itself. Unsaved changes left by a crash are told of once that way, not asked about, and the last ten stay in a Restore menu. |
+| 2026-12-26 | A value lives only in its script: the panel, undo and `set_value`, which now sets several at once, change the number in its text (`distill_gpu::written`). A script that differs only in such numbers keeps its pipelines without compiling. |

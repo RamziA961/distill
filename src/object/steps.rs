@@ -2,8 +2,11 @@
 //! list of steps keep the step open in the editor and the previewed step on the same steps
 //! as they move.
 
+use std::collections::BTreeMap;
+
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepScript};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
+use distill_protocol::NewValue;
 
 use super::{OpenObject, size::ModelSize};
 use crate::{
@@ -75,11 +78,13 @@ pub fn edit_steps(
         }
         Command::SetScript { step, script } => {
             let mut source = sources
-                .get_mut(&script_of(&pipeline.steps, index(step)?)?.source)
-                .ok_or_else(|| {
-                    CommandError::new(format!("Step {step}'s script has not loaded."))
-                })?;
+                .get_mut(script_of(&pipeline.steps, index(step)?)?)
+                .ok_or_else(|| not_loaded(step))?;
             source.text = script;
+            return Ok(Outcome::Done);
+        }
+        Command::SetValue { values } => {
+            set_values(&values, &pipeline.steps, &mut sources)?;
             return Ok(Outcome::Done);
         }
         Command::AddStep {
@@ -121,10 +126,6 @@ pub fn edit_steps(
         Command::MoveStep { step, to } => StepEdit::Move(index(step)?, index(to)?),
         Command::SetEnabled { step, enabled } => StepEdit::SetEnabled(index(step)?, enabled),
         Command::RenameStep { step, name } => StepEdit::Rename(index(step)?, name),
-        Command::SetValue { step, name, value } => {
-            script_of(&pipeline.steps, index(step)?)?;
-            StepEdit::SetValue(step, name, value)
-        }
         _ => return Err(CommandError::new("Not a step command.")),
     };
     let outcome = match edit {
@@ -147,6 +148,45 @@ pub fn edit_steps(
         target.preview = preview;
     }
     Ok(outcome)
+}
+
+/// Writes `values` into the scripts of `steps`, or none of them if one is refused.
+fn set_values(
+    values: &[NewValue],
+    steps: &[PipelineStep],
+    sources: &mut Assets<ScriptSource>,
+) -> Result<(), CommandError> {
+    let mut texts = BTreeMap::new();
+    for NewValue { step, name, value } in values {
+        let script = script_of(steps, existing(*step, steps.len())?)?;
+        let text = match texts.get(&script.id()) {
+            Some(text) => text,
+            None => match sources.get(script) {
+                Some(source) => &source.text,
+                None => return Err(not_loaded(*step)),
+            },
+        };
+        let text = distill_gpu::set_value(text, name, *value).map_err(|error| {
+            let none = match values.len() {
+                1 => "",
+                _ => " None of the values was set.",
+            };
+            CommandError::new(format!("Step {step}: {error}.{none}"))
+        })?;
+        texts.insert(script.id(), text);
+    }
+    for (script, text) in texts {
+        if let Some(mut source) = sources.get_mut(script)
+            && source.text != text
+        {
+            source.text = text;
+        }
+    }
+    Ok(())
+}
+
+fn not_loaded(step: usize) -> CommandError {
+    CommandError::new(format!("Step {step}'s script has not loaded."))
 }
 
 /// Why there is no ready-made step `name`, and which there are.
@@ -174,7 +214,7 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
 }
 
 /// The script of step `step` of `steps`, refused if it runs none.
-fn script_of(steps: &[PipelineStep], step: usize) -> Result<&StepScript, CommandError> {
+fn script_of(steps: &[PipelineStep], step: usize) -> Result<&Handle<ScriptSource>, CommandError> {
     steps[step].script().ok_or_else(|| {
         CommandError::new(format!(
             "Step {step} is built in: it has no script or values."
@@ -208,8 +248,6 @@ enum StepEdit {
     SetEnabled(usize, bool),
     /// Names a step, or clears its name when the name is blank.
     Rename(usize, String),
-    /// Sets a parameter of a step's script, or puts it back to its default.
-    SetValue(usize, String, Option<f64>),
 }
 
 /// The steps, which is open in the editor and which is previewed, if any.
@@ -274,12 +312,6 @@ impl StepList<'_> {
                     step.rename(name);
                 }
             }
-            StepEdit::SetValue(index, name, value) => {
-                if let Some(script) = self.steps.get_mut(index).and_then(PipelineStep::script_mut) {
-                    script.values.retain(|(key, _)| *key != name);
-                    script.values.extend(value.map(|value| (name, value)));
-                }
-            }
         }
     }
 }
@@ -300,7 +332,7 @@ mod tests {
     fn ids(steps: &[PipelineStep]) -> Vec<AssetId<ScriptSource>> {
         steps
             .iter()
-            .map(|step| step.script().unwrap().source.id())
+            .map(|step| step.script().unwrap().id())
             .collect()
     }
 
@@ -392,11 +424,54 @@ mod tests {
     }
 
     #[test]
+    fn several_values_are_set_together_or_not_at_all() {
+        let mut sources = Assets::<ScriptSource>::default();
+        let text = "override a: f32 = 1.0; override b: f32 = a * 2.0; override c: u32 = 1u;";
+        let steps = [0, 1].map(|_| new_step(&[], text, &mut sources));
+        let mut set = |values: &[(usize, &str, f64)]| {
+            let values: Vec<_> = values
+                .iter()
+                .map(|&(step, name, value)| NewValue {
+                    step,
+                    name: name.into(),
+                    value,
+                })
+                .collect();
+            let result = set_values(&values, &steps, &mut sources);
+            let texts = steps.each_ref().map(|step| {
+                let source = sources.get(step.script().unwrap());
+                source.unwrap().text.clone()
+            });
+            (result, texts)
+        };
+        for (refused, says) in [
+            ((1, "b", 1.0), "`a * 2.0`"),
+            ((1, "c", 0.5), "u32"),
+            ((1, "d", 0.5), "named `d`"),
+            ((2, "a", 0.5), "no step 2"),
+        ] {
+            let (result, texts) = set(&[(0, "a", 3.0), refused]);
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+            assert_eq!(texts, [text, text]);
+        }
+        let (result, texts) = set(&[(0, "a", 3.0), (0, "c", 2.0), (1, "c", 4.0)]);
+        result.unwrap();
+        assert_eq!(
+            texts,
+            [
+                text.replace("1.0", "3.0").replace("1u", "2u"),
+                text.replace("1u", "4u")
+            ]
+        );
+    }
+
+    #[test]
     fn new_steps_are_blank_and_numbered() {
         let mut sources = Assets::<ScriptSource>::default();
         let first = new_step(&[], BLANK_SCRIPT, &mut sources);
         let second = new_step(std::slice::from_ref(&first), BLANK_SCRIPT, &mut sources);
-        let script = &first.script().unwrap().source;
+        let script = first.script().unwrap();
         assert_eq!(sources.get(script).unwrap().text, BLANK_SCRIPT);
         assert_eq!(first.name.as_deref(), Some("step 1"));
         assert_eq!(second.name.as_deref(), Some("step 2"));

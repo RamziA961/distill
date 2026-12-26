@@ -196,7 +196,7 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
         .steps
         .iter()
         .filter_map(PipelineStep::script)
-        .map(|script| Some(script.source.clone()))
+        .map(|script| Some(script.clone()))
         .collect();
     let text_of = |handle: &Handle<ScriptSource>, sources: &Assets<ScriptSource>| {
         sources.get(handle).map(|source| source.text.clone())
@@ -345,7 +345,11 @@ mod tests {
     }
 
     fn steps() -> Vec<StepFile> {
-        vec![step("grow", "a"), step("ripple", "b"), step("hollow", "c")]
+        vec![
+            step("grow", "override amount: f32 = 0.0;"),
+            step("ripple", "b"),
+            step("hollow", "c"),
+        ]
     }
 
     #[test]
@@ -394,11 +398,8 @@ mod tests {
         history.note(id, first.clone(), Actor::You, 0.0);
         let with = |value: f64| {
             let mut steps = first.clone();
-            steps[0]
-                .script_mut()
-                .unwrap()
-                .values
-                .insert("amount".into(), value);
+            let script = &mut steps[0].script_mut().unwrap().text;
+            *script = distill_gpu::set_value(script, "amount", value).unwrap();
             steps
         };
         history.note(id, with(0.1), Actor::You, 1.0);
@@ -426,11 +427,8 @@ mod tests {
         history.note(id, first.clone(), Actor::You, 0.0);
         let with = |value: f64| {
             let mut steps = first.clone();
-            steps[0]
-                .script_mut()
-                .unwrap()
-                .values
-                .insert("amount".into(), value);
+            let script = &mut steps[0].script_mut().unwrap().text;
+            *script = distill_gpu::set_value(script, "amount", value).unwrap();
             steps
         };
         history.note(id, with(0.1), Actor::You, 1.0);
@@ -498,7 +496,6 @@ mod tests {
             .steps[1]
             .script()
             .unwrap()
-            .source
             .clone();
         world
             .resource_mut::<Assets<ScriptSource>>()
@@ -506,9 +503,11 @@ mod tests {
             .unwrap()
             .text = "b2".into();
         let command = crate::command::Command::SetValue {
-            step: 0,
-            name: "amount".into(),
-            value: Some(0.5),
+            values: vec![distill_protocol::NewValue {
+                step: 0,
+                name: "amount".into(),
+                value: 0.5,
+            }],
         };
         crate::command::run_by(&mut world, command, Actor::Agent).unwrap();
 
@@ -555,7 +554,7 @@ mod tests {
             let mut sources = world.resource_mut::<Assets<ScriptSource>>();
             crate::object::file::pipeline_of(&steps(), &mut sources)
         };
-        let script = pipeline.steps[0].script().unwrap().source.clone();
+        let script = pipeline.steps[0].script().unwrap().clone();
         let pipeline = world.resource_mut::<Assets<Pipeline>>().add(pipeline);
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
@@ -607,7 +606,7 @@ mod tests {
         let mut pipeline = crate::object::file::pipeline_of(&steps(), &mut sources);
         let sources_of = |pipeline: &Pipeline| -> Vec<_> {
             let scripts = pipeline.steps.iter().filter_map(PipelineStep::script);
-            scripts.map(|script| script.source.clone()).collect()
+            scripts.cloned().collect()
         };
         let handles = sources_of(&pipeline);
         let mut target = steps();

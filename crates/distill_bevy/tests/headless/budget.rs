@@ -8,8 +8,8 @@ use distill_bevy::{
 
 use super::{
     OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_computed, is_offset,
-    piped_sphere, read_back, settle, settle_counting_grids, spawn_sphere, status, update,
-    update_until,
+    piped_sphere, read_back, set_values, settle, settle_counting_grids, spawn_sphere, status,
+    step_with, update, update_until,
 };
 
 /// The resolution follows the bricks the steps need: a step needing more than the budget
@@ -81,9 +81,7 @@ fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let mut settled = |slabs: f64| {
-        edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("slabs".into(), slabs)];
-        });
+        set_values(&mut app, &pipeline, 0, &[("slabs", slabs)]);
         update_until(&mut app, "the pipeline to settle", |world| {
             status(world, piped).is_settled()
         });
@@ -194,8 +192,7 @@ fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
     let app_with = |budget: u32| {
         let mut app = headless_app();
         app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
-        let script = add_script(&mut app, OFFSET);
-        let step = PipelineStep::new(script).with_values([("amount", 0.8)]);
+        let step = step_with(&mut app, OFFSET, &[("amount", 0.8)]);
         let pipeline = add_pipeline(&mut app, vec![step]);
         let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
         (app, pipeline, piped)
@@ -236,8 +233,7 @@ fn a_larger_budget_restores_the_resolution_at_once() {
     let mut app = headless_app();
     app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
     let slabs = add_script(&mut app, SLABS);
-    let same = add_script(&mut app, OFFSET);
-    let same = PipelineStep::new(same).with_values([("amount", 0.0)]);
+    let same = step_with(&mut app, OFFSET, &[("amount", 0.0)]);
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(slabs), same]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let switch = |app: &mut App, on: bool| {
@@ -308,9 +304,7 @@ fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
         "the run took no more than {counted}"
     );
     for x in [0.001, 0.002, 0.003] {
-        edit_pipeline(&mut app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("x".into(), x)];
-        });
+        set_values(&mut app, &pipeline, 0, &[("x", x)]);
         let grids = settle_counting_grids(&mut app, piped, "the value to be set");
         assert_eq!(grids.len(), 1, "at {x}: {grids:?}");
     }
@@ -333,8 +327,7 @@ const TUNNELS: &str = "
 fn tunnelled(budget: u32, width: f64) -> (App, Handle<Pipeline>, Entity) {
     let mut app = headless_app();
     app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
-    let script = add_script(&mut app, TUNNELS);
-    let step = PipelineStep::new(script).with_values([("width", width)]);
+    let step = step_with(&mut app, TUNNELS, &[("width", width)]);
     let pipeline = add_pipeline(&mut app, vec![step]);
     let piped = spawn_sphere(&mut app, Vec3::ZERO, 1.0);
     app.world_mut()
@@ -360,9 +353,7 @@ fn detail_taken_away_gives_the_resolution_back() {
     let (mut app, pipeline, piped) = tunnelled(plain + plain / 50, 0.03);
     settle(&mut app, piped, "the tunnels to run");
     assert!(app.world().get::<Coarsened>(piped).is_some());
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("width".into(), 0.0)];
-    });
+    set_values(&mut app, &pipeline, 0, &[("width", 0.0)]);
     settle(&mut app, piped, "the tunnels to be taken away");
     assert_eq!(app.world().get::<Coarsened>(piped), None);
 }
@@ -378,8 +369,7 @@ fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
     let app_with = |budget: u32| {
         let mut app = headless_app();
         app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
-        let script = add_script(&mut app, TUNNELS);
-        let step = PipelineStep::new(script).with_values(values(0));
+        let step = step_with(&mut app, TUNNELS, &values(0));
         let pipeline = add_pipeline(&mut app, vec![step]);
         let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
         (app, pipeline, piped)
@@ -391,11 +381,7 @@ fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
     let (mut app, pipeline, piped) = app_with(counted + counted / 50);
     let grids: Vec<usize> = (1..=4)
         .map(|change| {
-            edit_pipeline(&mut app, &pipeline, |p| {
-                p.steps[0].script_mut().unwrap().values = values(change)
-                    .map(|(name, value)| (name.into(), value))
-                    .into();
-            });
+            set_values(&mut app, &pipeline, 0, &values(change));
             settle_counting_grids(&mut app, piped, "the width to be set").len()
         })
         .collect();
@@ -452,8 +438,7 @@ fn steps_after_finer_ones_are_as_fine_as_alone() {
     let app_with = |first: Option<&str>, budget: u32| {
         let mut app = headless_app();
         app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
-        let offset = add_script(&mut app, OFFSET);
-        let step = PipelineStep::new(offset).with_values([("amount", 0.8)]);
+        let step = step_with(&mut app, OFFSET, &[("amount", 0.8)]);
         let before = first.map(|first| PipelineStep::new(add_script(&mut app, first)));
         let steps = vec![before.unwrap_or_else(|| step.clone())];
         let pipeline = add_pipeline(&mut app, steps);

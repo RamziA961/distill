@@ -12,9 +12,11 @@ use bevy::{
     ecs::system::{RegisteredSystemError, SystemInput},
     prelude::*,
 };
+use distill_bevy::ScriptSource;
 pub use distill_protocol::{Command, Outcome};
 
 use crate::{
+    editor::Editor,
     object::{self, Actor, Move},
     output::{self, ExportKind, ExportRequest, SlicesAs},
 };
@@ -76,10 +78,27 @@ pub fn run(world: &mut World, command: Command) -> Result<Outcome, CommandError>
 /// A change already made, such as an edit that settled in the script editor this frame, is
 /// noted first as the user's, so it is not taken for the command's.
 pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome, CommandError> {
+    // What is being typed goes in first, or it would be put over a script changed under it.
+    if matches!(
+        command,
+        Command::SetValue { .. } | Command::SetScript { .. }
+    ) {
+        settle_typing(world);
+    }
     note(world, Actor::You);
     let outcome = carry_out(world, command);
     note(world, by);
     outcome
+}
+
+fn settle_typing(world: &mut World) {
+    if world.contains_resource::<Editor>() {
+        world.resource_scope(|world, mut editor: Mut<Editor>| {
+            if let Some(mut sources) = world.get_resource_mut::<Assets<ScriptSource>>() {
+                editor.flush(&mut sources);
+            }
+        });
+    }
 }
 
 fn note(world: &mut World, by: Actor) {

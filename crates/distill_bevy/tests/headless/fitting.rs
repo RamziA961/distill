@@ -7,8 +7,8 @@ use distill_bevy::{
 };
 
 use super::{
-    OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_offset, piped_sphere,
-    settle_counting_grids, spawn_mesh, update, update_until,
+    OFFSET, add_pipeline, add_script, headless_app, is_offset, piped_sphere, set_values,
+    settle_counting_grids, spawn_mesh, step_with, update, update_until,
 };
 
 /// Values put back and forth that one grid holds do not voxelize the mesh again, though
@@ -16,14 +16,11 @@ use super::{
 #[test]
 fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
     let mut app = headless_app();
-    let script = add_script(&mut app, OFFSET);
-    let step = PipelineStep::new(script).with_values([("amount", 0.2)]);
+    let step = step_with(&mut app, OFFSET, &[("amount", 0.2)]);
     let pipeline = add_pipeline(&mut app, vec![step]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let set = |app: &mut App, amount: f64| {
-        edit_pipeline(app, &pipeline, |p| {
-            p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-        });
+        set_values(app, &pipeline, 0, &[("amount", amount)]);
         settle_counting_grids(app, piped, "the value to be set")
     };
     let small = app.world().get::<SdfData>(piped).unwrap().grid;
@@ -42,16 +39,13 @@ fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
 fn a_value_dragged_is_shown_as_it_goes() {
     for frames_each in [1, 4] {
         let mut app = headless_app();
-        let script = add_script(&mut app, OFFSET);
-        let step = PipelineStep::new(script).with_values([("amount", 0.0)]);
+        let step = step_with(&mut app, OFFSET, &[("amount", 0.0)]);
         let pipeline = add_pipeline(&mut app, vec![step]);
         let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
         let (mut last, mut unshown, mut longest) = (None, 0, 0);
         for change in 0..30 {
             let amount = 0.04 * f64::from(change);
-            edit_pipeline(&mut app, &pipeline, |p| {
-                p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-            });
+            set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
             for _ in 0..frames_each {
                 update(&mut app);
             }
@@ -94,16 +88,13 @@ fn a_mesh_with_no_size_is_given_up() {
 fn a_grid_follows_a_value_dragged_past_it() {
     for frames_each in [1, 3, 5] {
         let mut app = headless_app();
-        let script = add_script(&mut app, OFFSET);
-        let step = PipelineStep::new(script).with_values([("amount", 0.0)]);
+        let step = step_with(&mut app, OFFSET, &[("amount", 0.0)]);
         let pipeline = add_pipeline(&mut app, vec![step]);
         let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
         let mut grids = Vec::new();
         for change in 0..120 / frames_each {
             let amount = 1.2 * f64::from(change * frames_each) / 120.0;
-            edit_pipeline(&mut app, &pipeline, |p| {
-                p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-            });
+            set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
             for _ in 0..frames_each {
                 update(&mut app);
             }

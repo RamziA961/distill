@@ -9,15 +9,15 @@ use bevy::{
     },
 };
 use distill_bevy::{
-    FieldAt, Pipeline, PipelineStatus, PipelineStep, ScriptSource, SdfData, SdfPipeline,
-    SparseFields, StepError, VoxelResolution,
+    FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData, SdfPipeline, SparseFields, StepError,
+    VoxelResolution,
 };
 use distill_gpu::ScriptError;
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, headless_app, is_offset,
-    offset_by, piped_sphere, read_back, read_back_at, status, try_read_back_at, update,
-    update_until,
+    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, edit_script, headless_app,
+    is_offset, offset_by, piped_sphere, read_back, read_back_at, set_values, status, step_with,
+    take_amount_out, try_read_back_at, update, update_until,
 };
 
 /// Slabs across x, an eighth of a unit apart: surface in every cell of a grid about the
@@ -27,14 +27,8 @@ const SLABS: &str =
 
 /// A sphere running two offset steps, by `first` then by `second`.
 fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Handle<Pipeline>) {
-    let script = add_script(app, OFFSET);
-    let pipeline = add_pipeline(
-        app,
-        vec![
-            PipelineStep::new(script.clone()).with_values([("amount", first)]),
-            PipelineStep::new(script).with_values([("amount", second)]),
-        ],
-    );
+    let steps = [first, second].map(|amount| step_with(app, OFFSET, &[("amount", amount)]));
+    let pipeline = add_pipeline(app, steps.into());
     let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
     (piped, pipeline)
 }
@@ -46,7 +40,6 @@ fn each_step_reads_what_the_one_before_wrote() {
     assert_offset(app.world(), piped, 0.75);
 }
 
-/// The same script runs in both steps; each keeps its own values.
 #[test]
 fn changing_a_step_reruns_the_pipeline() {
     let mut app = headless_app();
@@ -54,15 +47,11 @@ fn changing_a_step_reruns_the_pipeline() {
 
     // Values that reach about as far, so the grid keeps its room and is not voxelized
     // again.
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].script_mut().unwrap().values = vec![("amount".into(), 0.4)];
-    });
+    set_values(&mut app, &pipeline, 1, &[("amount", 0.4)]);
     update_until(&mut app, "the second step's change to run", |world| {
         is_offset(world, piped, 0.65)
     });
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), 0.15)];
-    });
+    set_values(&mut app, &pipeline, 0, &[("amount", 0.15)]);
     update_until(&mut app, "the first step's change to run", |world| {
         is_offset(world, piped, 0.55)
     });
@@ -90,9 +79,7 @@ fn steps_after_one_that_cannot_run_still_run() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
-    });
+    take_amount_out(&mut app, &pipeline, 0);
     update_until(&mut app, "the first step to pass its input", |world| {
         is_offset(world, piped, 0.5)
     });
@@ -107,10 +94,8 @@ fn steps_after_one_that_cannot_run_still_run() {
 fn a_steps_error_follows_it_when_nothing_runs_again() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amout".into(), 0.1)];
-        p.steps[1].enabled = false;
-    });
+    take_amount_out(&mut app, &pipeline, 0);
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
     let errors = |world: &World| [0, 1].map(|step| status(world, piped).step_error(step).is_some());
     update_until(&mut app, "the first step to fail", |world| {
         errors(world) == [true, false]
@@ -131,21 +116,15 @@ fn a_steps_error_follows_it_when_nothing_runs_again() {
 #[test]
 fn a_step_the_gpu_refuses_passes_its_input_through() {
     let mut app = headless_app();
-    let sized = add_script(
+    let sized = step_with(
         &mut app,
         "override size: u32;
          var<workgroup> scratch: array<f32, size>;
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.1 + 0.0 * scratch[0]; }",
+        &[("size", 0.0)],
     );
-    let offset = add_script(&mut app, OFFSET);
-    let step = |size: f64| PipelineStep::new(sized.clone()).with_values([("size", size)]);
-    let pipeline = add_pipeline(
-        &mut app,
-        vec![
-            step(0.0),
-            PipelineStep::new(offset).with_values([("amount", 0.15)]),
-        ],
-    );
+    let offset = step_with(&mut app, OFFSET, &[("amount", 0.15)]);
+    let pipeline = add_pipeline(&mut app, vec![sized, offset]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     let settle = |app: &mut App| {
         update_until(app, "the pipeline to settle", |world| {
@@ -160,7 +139,7 @@ fn a_step_the_gpu_refuses_passes_its_input_through() {
     );
     assert_offset(app.world(), piped, 0.15);
 
-    edit_pipeline(&mut app, &pipeline, |p| p.steps[0] = step(4.0));
+    set_values(&mut app, &pipeline, 0, &[("size", 4.0)]);
     settle(&mut app);
     assert!(status(app.world(), piped).step_error(0).is_none());
     assert_offset(app.world(), piped, 0.25);
@@ -170,14 +149,11 @@ fn a_step_the_gpu_refuses_passes_its_input_through() {
 fn adding_and_removing_steps_reruns_the_pipeline() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
-    let script = add_script(&mut app, OFFSET);
+    let added = step_with(&mut app, OFFSET, &[("amount", -0.125)]);
 
     // A step that shrinks, so the grid keeps its room and is not voxelized again, which
     // would rerun every step.
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps
-            .push(PipelineStep::new(script).with_values([("amount", -0.125)]));
-    });
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.push(added));
     update_until(&mut app, "the added step to run", |world| {
         is_offset(world, piped, 0.625)
     });
@@ -289,9 +265,7 @@ fn the_pipeline_settles_once_a_change_has_run() {
         is_settled(world, piped)
     });
 
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].script_mut().unwrap().values = vec![("amount".into(), 0.1)];
-    });
+    set_values(&mut app, &pipeline, 1, &[("amount", 0.1)]);
     update(&mut app);
     assert!(
         !is_settled(app.world_mut(), piped),
@@ -313,21 +287,9 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
         is_settled(world, piped)
     });
 
-    let script = app
-        .world()
-        .resource::<Assets<Pipeline>>()
-        .get(&pipeline)
-        .unwrap()
-        .steps[0]
-        .script()
-        .unwrap()
-        .source
-        .clone();
-    app.world_mut()
-        .resource_mut::<Assets<ScriptSource>>()
-        .get_mut(&script)
-        .unwrap()
-        .text = OFFSET.replace("d - amount", "d - 2.0 * amount");
+    edit_script(&mut app, &pipeline, 0, |text| {
+        text.replace("d - amount", "d - 2.0 * amount")
+    });
     update(&mut app);
     assert!(
         !is_settled(app.world_mut(), piped),
@@ -336,8 +298,8 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     update_until(&mut app, "the edit to settle", |world| {
         is_settled(world, piped)
     });
-    // Both steps run the edited script: twice 0.25, then twice 0.5.
-    assert_offset(app.world(), piped, 1.5);
+    // Twice 0.25, then 0.5.
+    assert_offset(app.world(), piped, 1.0);
 }
 
 /// How many fields the render world holds: the voxelized mesh and the steps' outputs.
@@ -353,9 +315,8 @@ fn fields(app: &mut App) -> usize {
 #[test]
 fn a_long_pipeline_keeps_few_fields() {
     let mut app = headless_app();
-    let script = add_script(&mut app, OFFSET);
     let steps = (0..8)
-        .map(|_| PipelineStep::new(script.clone()).with_values([("amount", 0.0625)]))
+        .map(|_| step_with(&mut app, OFFSET, &[("amount", 0.0625)]))
         .collect();
     let pipeline = add_pipeline(&mut app, steps);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline));
@@ -381,18 +342,15 @@ fn a_long_pipeline_keeps_few_fields() {
 /// A value dragged on a step, changed every frame, so each run is asked for before the
 /// last is heard of, ends with the last value's result.
 fn drag_a_value(app: &mut App) {
-    let script = add_script(app, OFFSET);
     let steps = (0..3)
-        .map(|_| PipelineStep::new(script.clone()).with_values([("amount", 0.125)]))
+        .map(|_| step_with(app, OFFSET, &[("amount", 0.125)]))
         .collect();
     let pipeline = add_pipeline(app, steps);
     let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
     for frame in 0..12 {
         // Shrinking, so the grid keeps its room.
         let amount = 0.125 - 0.005 * f64::from(frame);
-        edit_pipeline(app, &pipeline, |p| {
-            p.steps[2].script_mut().unwrap().values = vec![("amount".into(), amount)];
-        });
+        set_values(app, &pipeline, 2, &[("amount", amount)]);
         update(app);
     }
     update_until(app, "the dragged value to settle", |world| {
@@ -498,35 +456,33 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
     );
-    let tunnel = add_script(
+    let tunnel = step_with(
         &mut app,
         "override x: f32; override z: f32; override width: f32;
          fn sdf(p: vec3<f32>, d: f32) -> f32 {
              return select(d, -d, length(p.xz - vec2<f32>(x, z)) < width);
          }",
+        &[("x", 0.0), ("z", 0.0), ("width", 0.0)],
     );
     let mut off = PipelineStep::new(off);
     off.enabled = false;
-    let pipeline = add_pipeline(
-        &mut app,
-        vec![
-            off,
-            PipelineStep::new(tunnel).with_values([("x", 0.0), ("z", 0.0), ("width", 0.0)]),
-        ],
-    );
+    let pipeline = add_pipeline(&mut app, vec![off, tunnel]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     // On the middle voxel of a cell across, so no corner is in the tunnel.
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let first = grid.voxel_center(UVec3::ZERO);
     let middle = (-first / grid.voxel_size).round().as_uvec3() / 8 * 8 + 4;
     let axis = grid.voxel_center(middle);
-    edit_pipeline(&mut app, &pipeline, |p| {
-        p.steps[1].script_mut().unwrap().values = vec![
-            ("x".into(), f64::from(axis.x)),
-            ("z".into(), f64::from(axis.z)),
-            ("width".into(), f64::from(1.5 * grid.voxel_size)),
-        ];
-    });
+    set_values(
+        &mut app,
+        &pipeline,
+        1,
+        &[
+            ("x", f64::from(axis.x)),
+            ("z", f64::from(axis.z)),
+            ("width", f64::from(1.5 * grid.voxel_size)),
+        ],
+    );
     update_until(&mut app, "the tunnel's run to be counted", |world| {
         status(world, piped).is_settled() && status(world, piped).leaked(1)
     });
@@ -571,7 +527,7 @@ fn a_resized_grid_leaves_no_field_behind() {
 /// `edit_first`'s to change.
 fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {
     let steps = (0..steps)
-        .map(|_| PipelineStep::new(add_script(app, OFFSET)).with_values([("amount", 0.0)]))
+        .map(|_| step_with(app, OFFSET, &[("amount", 0.0)]))
         .collect();
     let pipeline = add_pipeline(app, steps);
     let sphere = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
@@ -579,9 +535,7 @@ fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {
 }
 
 fn edit_first(app: &mut App, pipeline: &Handle<Pipeline>, amount: f64) {
-    edit_pipeline(app, pipeline, |p| {
-        p.steps[0].script_mut().unwrap().values = vec![("amount".into(), amount)];
-    });
+    set_values(app, pipeline, 0, &[("amount", amount)]);
 }
 
 fn settled(world: &World, entity: Entity) -> bool {

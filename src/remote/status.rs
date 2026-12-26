@@ -158,8 +158,8 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
 
 /// `step` and its script, whatever its last run found.
 fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> StepStatus {
-    let run = match &step.kind {
-        StepKind::Script(run) => run,
+    let source = match &step.kind {
+        StepKind::Script(source) => source,
         StepKind::BuiltIn(operation) => {
             return StepStatus {
                 name: step.name.clone(),
@@ -169,14 +169,10 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
             };
         }
     };
-    let compiled = sources.scripts.get(&run.source);
+    let compiled = sources.scripts.get(source);
     let script = compiled.and_then(|compiled| compiled.script());
-    let declared = script.map_or(&[][..], |script| script.parameters());
-    let value = |name: &str| {
-        let given = run.values.iter().find(|(given, _)| given == name);
-        given.map(|(_, value)| *value)
-    };
-    let is_unknown = |name: &str| script.is_some() && !declared.iter().any(|p| p.name == name);
+    let text = sources.sources.get(source).map(|source| &source.text);
+    let declared = text.map_or_else(Vec::new, |text| distill_gpu::read_parameters(text, script));
     StepStatus {
         name: step.name.clone(),
         enabled: step.enabled,
@@ -194,20 +190,14 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
             .map(|parameter| Parameter {
                 name: parameter.name.clone(),
                 ty: parameter.ty.to_string(),
-                default: parameter.default,
+                value: parameter.default,
+                formula: parameter.formula.clone(),
                 required: parameter.required,
-                value: value(&parameter.name),
                 choices: parameter.choices.clone(),
             })
             .collect(),
-        unknown_values: run
-            .values
-            .iter()
-            .filter(|(name, _)| is_unknown(name))
-            .cloned()
-            .collect(),
         script: with_script
-            .then(|| sources.sources.get(&run.source))
+            .then(|| sources.sources.get(source))
             .flatten()
             .map(|source| source.text.clone()),
     }

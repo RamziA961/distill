@@ -109,9 +109,13 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 
 Each parameter has a field on the left, below the steps. Drag the field, or click it to type
 a value. Hover over the parameter's name to read the comment above it in the script. The
-model updates while you drag, and the whole drag counts as one change for undo. The arrow
-next to a value resets it to the script's default. If you remove a parameter from the script
-but the step still has a value for it, the step does not run until you remove the value.
+model updates while you drag, and the whole drag counts as one change for undo. Changing a
+field changes the number in the script, and changing the number in the script changes the
+field.
+
+A parameter can also be worked out from others, such as
+`override inner: f32 = outer * 0.8;`. Its field is grey and shows the formula, which you can
+only change in the script.
 
 To show a `u32` or `i32` parameter as a list, put `@choices(Union, Subtraction)` before it.
 The names stand for 0, 1 and so on.

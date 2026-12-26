@@ -8,8 +8,9 @@ use std::{
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_core::object::Operation;
+use distill_gpu::ScriptValues;
 
-use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, StepScript, status::StepError};
+use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, status::StepError};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
@@ -23,8 +24,8 @@ pub(super) enum StepKey {
     Script {
         script: AssetId<ScriptSource>,
         revision: u64,
-        /// Values by bit pattern, so a NaN compares equal to itself and does not rerun.
-        values: Vec<(String, u64)>,
+        /// Those it loads as it runs: others change its revision.
+        values: ScriptValues,
     },
     BuiltIn(Operation),
 }
@@ -187,15 +188,15 @@ impl PipelineAssets<'_> {
         }
     }
 
-    /// What a step running the script `step` names should compute now, or `None` while that
+    /// What a step running the script `source` should compute now, or `None` while that
     /// is still loading.
     fn wanted_script(
         &self,
-        step: &StepScript,
+        source: &Handle<ScriptSource>,
         programs: &StepPrograms,
     ) -> Option<(StepKey, StepPlan)> {
         let pass = |error| Some((StepKey::Pass, StepPlan::Pass(Some(error))));
-        let id = step.source.id();
+        let id = source.id();
         let compiled = self.scripts.get(id);
         let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
             return match compiled {
@@ -211,19 +212,14 @@ impl PipelineAssets<'_> {
                 None => pass(StepError::ScriptNotLoaded),
             };
         };
-        let values: Vec<_> = step.values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        let values = match script.values(&values) {
+        let values = match script.values(&[]) {
             Ok(values) => values,
             Err(error) => return pass(error.into()),
         };
         let key = StepKey::Script {
             script: id,
             revision,
-            values: step
-                .values
-                .iter()
-                .map(|(name, value)| (name.clone(), value.to_bits()))
-                .collect(),
+            values: values.clone(),
         };
         let program = StepProgram::Script(programs.get(script, values));
         Some((key, StepPlan::Run(Arc::new(program))))
@@ -241,12 +237,12 @@ impl PipelineAssets<'_> {
             .iter()
             .filter(|step| step.enabled)
             .filter_map(PipelineStep::script)
-            .all(|script| match self.sources.get(&script.source) {
+            .all(|script| match self.sources.get(script) {
                 Some(source) => self
                     .scripts
-                    .get(&script.source)
+                    .get(script)
                     .is_some_and(|compiled| compiled.text() == source.text),
-                None => !self.asset_server.load_state(&script.source).is_loading(),
+                None => !self.asset_server.load_state(script).is_loading(),
             })
     }
 }

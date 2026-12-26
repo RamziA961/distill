@@ -149,16 +149,11 @@ pub enum Command {
         /// The WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`.
         script: String,
     },
-    /// Sets one of a step's parameters: an `override` declaration in its script.
-    SetValue {
-        /// The step, counted from 0.
-        step: usize,
-        /// The parameter's name.
-        name: String,
-        /// Its value. Left out, the parameter goes back to its default.
-        #[serde(default)]
-        value: Option<f64>,
-    },
+    /// Sets parameters of steps, one or several at once: writes each number into its `override`
+    /// declaration in the step's script, and changes nothing else there. One change to undo.
+    /// If any is refused, none is set. A parameter the script works out, such as `a * 2.0`, is
+    /// refused: change it with set_script.
+    SetValue { values: Vec<NewValue> },
     /// Shows a step's output in the preview instead of the result.
     Preview {
         /// The step, counted from 0. Left out, the preview shows the result.
@@ -172,6 +167,18 @@ pub enum Command {
     /// Puts back the last change undone. Any other change since clears what can be redone.
     /// Answers with the change put back.
     Redo,
+}
+
+/// A value to set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewValue {
+    /// The step, counted from 0.
+    pub step: usize,
+    /// The parameter's name.
+    pub name: String,
+    /// Its value: 0 or 1 for a `bool`.
+    pub value: f64,
 }
 
 /// What a command bears on, and so what a client should look at once it is done.
@@ -399,6 +406,16 @@ mod tests {
             Command::Preview { step: None }
         );
         assert_eq!(read(r#"{"command": "undo"}"#), Command::Undo);
+        assert_eq!(
+            read(r#"{"command": "set_value", "values": [{"step": 1, "name": "a", "value": 2}]}"#),
+            Command::SetValue {
+                values: vec![NewValue {
+                    step: 1,
+                    name: "a".into(),
+                    value: 2.0
+                }]
+            }
+        );
     }
 
     #[test]

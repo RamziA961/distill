@@ -11,7 +11,7 @@ use bevy::{
     mesh::{Mesh, PrimitiveTopology},
     prelude::*,
 };
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind, StepScript};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind};
 use distill_core::{
     ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
     object::{KindFile, ObjectFileError, ScriptFile, SourceFile, StepFile},
@@ -76,6 +76,25 @@ pub fn load(source: &SourceFile) -> Source {
     }
 }
 
+/// Writes the values objects once kept beside their scripts into them, over whatever they
+/// give, so the steps do as they did. One the script has no parameter for goes.
+pub fn write_old_values(steps: &mut [StepFile]) {
+    for step in steps {
+        let name = step.label().unwrap_or("a step").to_string();
+        let Some(script) = step.script_mut() else {
+            continue;
+        };
+        for (parameter, value) in std::mem::take(&mut script.old_values) {
+            match distill_gpu::replace_value(&script.text, &parameter, value) {
+                Ok(text) => script.text = text,
+                Err(error) => {
+                    warn!("The value {value} of {parameter} in {name} was dropped: {error}");
+                }
+            }
+        }
+    }
+}
+
 /// The step `file` describes, whose script, if it runs one, `source` gives the asset of.
 pub fn step_of(
     file: &StepFile,
@@ -85,10 +104,7 @@ pub fn step_of(
         name: file.name.clone(),
         enabled: file.enabled,
         kind: match &file.kind {
-            KindFile::Script(script) => StepKind::Script(StepScript {
-                source: source(script),
-                values: script.values.clone().into_iter().collect(),
-            }),
+            KindFile::Script(script) => StepKind::Script(source(script)),
             KindFile::BuiltIn(operation) => StepKind::BuiltIn(*operation),
         },
     }
@@ -142,10 +158,10 @@ pub fn steps_of(
         .map(|step| {
             let kind = match &step.kind {
                 StepKind::Script(script) => {
-                    let source = sources.get(&script.source);
+                    let source = sources.get(script);
                     KindFile::Script(ScriptFile {
-                        values: script.values.iter().cloned().collect(),
                         text: source.ok_or(ObjectError::ScriptNotLoaded)?.text.clone(),
+                        ..default()
                     })
                 }
                 StepKind::BuiltIn(operation) => KindFile::BuiltIn(*operation),
@@ -282,14 +298,35 @@ mod tests {
     fn a_pipeline_round_trips_through_its_steps() {
         let mut sources = Assets::<ScriptSource>::default();
         let mut grow = step(Some("grow"), "a");
-        grow.script_mut()
-            .unwrap()
-            .values
-            .insert("amount".into(), 0.5);
         grow.enabled = false;
         let steps = vec![grow, true_distances(), step(None, "b")];
         let pipeline = pipeline_of(&steps, &mut sources);
         assert_eq!(steps_of(&pipeline, &sources).unwrap(), steps);
+    }
+
+    /// Values were once kept beside a script, over its own, formulas too.
+    #[test]
+    fn values_kept_beside_a_script_are_written_into_it() {
+        let sdf = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - b; }";
+        let script = |a: &str, b: &str| {
+            format!("override a: f32 = {a}; // How.\noverride b: f32 = {b};\n{sdf}")
+        };
+        let mut old = step(Some("grow"), &script("0.5", "a * 2.0"));
+        old.script_mut().unwrap().old_values = [("a", 0.25), ("b", 3.0), ("gone", 1.0)]
+            .map(|(n, v)| (n.into(), v))
+            .into();
+        let mut steps = vec![old, true_distances()];
+        write_old_values(&mut steps);
+        let now = step(Some("grow"), &script("0.25", "3.0"));
+        assert_eq!(steps, [now, true_distances()]);
+
+        // Saved half-way through an edit.
+        let broken = |a: &str| script(a, "1.0").replace("d - b", "d - ;");
+        let mut old = step(None, &broken("0.5"));
+        old.script_mut().unwrap().old_values = [("a".to_string(), 0.25)].into();
+        let mut steps = vec![old];
+        write_old_values(&mut steps);
+        assert_eq!(steps, [step(None, &broken("0.25"))]);
     }
 
     /// Example and benchmark objects must keep opening as the format and the scripts'
@@ -319,7 +356,7 @@ mod tests {
     fn every_step_gets_a_script_of_its_own() {
         let mut sources = Assets::<ScriptSource>::default();
         let pipeline = pipeline_of(&[step(None, "same"), step(None, "same")], &mut sources);
-        let script = |step: usize| &pipeline.steps[step].script().unwrap().source;
+        let script = |step: usize| pipeline.steps[step].script().unwrap();
         assert_ne!(script(0), script(1));
     }
 }
