@@ -129,26 +129,46 @@ const ALL_READS: u32 = 0xffffffffu;
 const LOOK_WINDOW_CELLS: f32 = 2.0;
 
 /// The width of one voxel, in model units.
+///
+/// ```
+/// // Grow the model by two voxels.
+/// return d - 2.0 * voxel_size();
+/// ```
 fn voxel_size() -> f32 {
     return grid.voxel_size;
 }
 
-/// The centre of voxel `id`, in model units. Same as `SdfGrid::voxel_center`.
+/// The centre of voxel `id`, in model units.
+///
+/// ```
+/// // Ripples counted from the bottom of the grid.
+/// let height = p.y - voxel_center(vec3<u32>(0u)).y;
+/// return d - 0.02 * sin(20.0 * height);
+/// ```
 fn voxel_center(id: vec3<u32>) -> vec3<f32> {
     return grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
 }
 
-/// The input field at `p`, in model units, interpolated between voxel centres. Outside the
-/// grid it holds the value of the nearest edge.
+/// The input field at `p`, in model units, interpolated between voxel centres. Outside the grid
+/// it holds the value of the nearest edge.
+///
+/// ```
+/// // The model and a copy of it moved along x by 0.5.
+/// return op_union(d, sample_sdf(p - vec3<f32>(0.5, 0.0, 0.0)));
+/// ```
 fn sample_sdf(p: vec3<f32>) -> f32 {
     var held = true;
     let value = field_held_between((p - grid.min) / grid.voxel_size - 0.5, &held);
     return note_read(value * grid.voxel_size, held);
 }
 
-/// The input field averaged over `p` and six points `radius` model units away along the
-/// axes: smooths sharp edges and details finer than about `radius`. Over a couple of
-/// voxels: `return blur(p, 2.0 * voxel_size());`
+/// The input field averaged over `p` and six points `radius` model units away along the axes:
+/// smooths sharp edges and details finer than about `radius`.
+///
+/// ```
+/// // Smooth over a couple of voxels.
+/// return blur(p, 2.0 * voxel_size());
+/// ```
 fn blur(p: vec3<f32>, radius: f32) -> f32 {
     var sum = sample_sdf(p);
     sum += sample_sdf(p + vec3<f32>(radius, 0.0, 0.0));
@@ -160,8 +180,14 @@ fn blur(p: vec3<f32>, radius: f32) -> f32 {
     return sum / 7.0;
 }
 
-/// Which way the input's surface nearest `p` faces: a unit vector pointing out of the solid,
-/// or zero where the field is flat.
+/// Which way the input's surface nearest `p` faces: a unit vector pointing out of the solid, or
+/// zero where the field is flat.
+///
+/// ```
+/// // Raise only what faces up, as snow would lie.
+/// let up = max(surface_normal(p).y, 0.0);
+/// return d - 0.05 * up;
+/// ```
 fn surface_normal(p: vec3<f32>) -> vec3<f32> {
     let x = vec3<f32>(grid.voxel_size, 0.0, 0.0);
     let slope = vec3<f32>(

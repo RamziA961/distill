@@ -1,7 +1,7 @@
 //! The library modules scripts import, as a script author reads them: served from
 //! `distill_gpu`'s own sources, so nothing is written twice.
 
-use distill_gpu::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, reference, summary};
+use distill_gpu::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, functions, reference, summary};
 use distill_protocol::{Library, LibraryModule, LibraryStep};
 
 use crate::ready_made::READY_MADE;
@@ -11,14 +11,19 @@ pub fn library() -> Library {
         .iter()
         .filter_map(|name| LIBRARY.iter().find(|module| module.name == *name))
         .map(|module| {
-            let reference = reference(module.source);
+            let functions = functions().iter();
+            let names: Vec<&str> = functions
+                .filter(|function| function.module == module.name)
+                .map(|function| function.name.as_str())
+                .collect();
             LibraryModule {
                 name: module.name.to_string(),
                 description: summary(module.source).unwrap_or_default(),
                 reference: format!(
-                    "// Import what you use: import {PACKAGE}::{}::{{{}}};\n//\n{reference}",
+                    "// Import what you use: import {PACKAGE}::{}::{{{}}};\n//\n{}",
                     module.name,
-                    functions(&reference).join(", "),
+                    names.join(", "),
+                    reference(module),
                 ),
             }
         })
@@ -32,14 +37,6 @@ pub fn library() -> Library {
         })
         .collect();
     Library { modules, steps }
-}
-
-/// The names of the functions a reference declares.
-fn functions(reference: &str) -> Vec<&str> {
-    reference
-        .lines()
-        .filter_map(|line| line.strip_prefix("fn ")?.split('(').next())
-        .collect()
 }
 
 #[cfg(test)]

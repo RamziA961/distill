@@ -1,6 +1,12 @@
 // Smooth pseudo-random noise, the same on every GPU for the same input.
 
 /// A pseudo-random value in [0, 1) for each integer lattice point.
+///
+/// ```
+/// // Blocks 0.2 wide, each raised by its own amount, up to 0.05.
+/// let block = vec3<i32>(floor(p / 0.2));
+/// return d - 0.05 * hash(block);
+/// ```
 fn hash(cell: vec3<i32>) -> f32 {
     var h = (bitcast<u32>(cell.x) * 0x8da6b343u)
         ^ (bitcast<u32>(cell.y) * 0xd8163841u)
@@ -12,6 +18,11 @@ fn hash(cell: vec3<i32>) -> f32 {
 }
 
 /// Value noise in [-1, 1], smooth between lattice points one unit apart.
+///
+/// ```
+/// // Soft dents and bumps about 0.25 apart.
+/// return d - 0.03 * value_noise(p * 4.0);
+/// ```
 fn value_noise(p: vec3<f32>) -> f32 {
     let cell = vec3<i32>(floor(p));
     let f = fract(p);
@@ -31,13 +42,17 @@ fn value_noise(p: vec3<f32>) -> f32 {
     return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
 }
 
-/// The most octaves `fbm` sums.
+// The most octaves `fbm` sums.
 const MAX_OCTAVES: u32 = 8u;
 
-/// Value noise summed over `octaves` octaves (at most 8), each twice the frequency and half
-/// the amplitude of the last, scaled back to [-1, 1]. To roughen a surface by up to 0.05
-/// model units, with bumps about half a unit apart: `return d - 0.05 * fbm(p * 2.0, 4u);`.
-/// Like any displacement, it makes the field steeper than a true distance.
+/// Value noise summed over `octaves` octaves (at most 8), each twice the frequency and half the
+/// amplitude of the last, scaled back to [-1, 1]. Like any displacement, it makes the field
+/// steeper than a true distance.
+///
+/// ```
+/// // Roughen the surface by up to 0.05, with bumps about half a unit apart.
+/// return d - 0.05 * fbm(p * 2.0, 4u);
+/// ```
 fn fbm(p: vec3<f32>, octaves: u32) -> f32 {
     var total = 0.0;
     var weight = 0.0;

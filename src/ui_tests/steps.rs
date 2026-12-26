@@ -199,6 +199,67 @@ fn a_value_set_while_the_script_does_not_compile_is_kept() {
     assert!(number_field(&app, 0.75).is_some());
 }
 
+/// As a person who knows what they want, but not what it is called.
+#[test]
+fn a_function_is_found_by_what_it_is_for() {
+    let mut app = edited();
+    app.click(&format!("{} Functions", Icon::Functions.glyph()));
+    app.settle();
+    assert!(app.shows("sphere") && app.shows("repeat"));
+    let search = {
+        let drawn = app.drawn();
+        let fields = drawn.query_all_by_role(Role::TextInput);
+        let place = fields.last().and_then(|field| field.0.bounding_box());
+        place.expect("the search is on the screen")
+    };
+    app.click_in(search);
+    app.send(egui::Event::Text("holes row".to_string()));
+    app.settle();
+    assert!(app.shows("repeat") && !app.shows("sphere"));
+    assert!(app.shows("Copy call"), "the only one found is open");
+}
+
+/// The pane goes with the script when it moves.
+#[test]
+fn the_functions_are_beside_a_script_in_its_own_window() {
+    #[derive(Resource, Default)]
+    struct Written(String);
+
+    fn keep_written(
+        mut written: ResMut<Written>,
+        outputs: Query<&EguiFullOutput, Without<PrimaryEguiContext>>,
+    ) {
+        for output in outputs.iter().filter_map(|output| output.as_ref()) {
+            written.0.clear();
+            for shape in &output.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    written.0 += text.galley.text();
+                    written.0 += "\n";
+                }
+            }
+        }
+    }
+
+    let mut app = TestApp::build(Some(First::Blank { size: 2.0 }), no_gpu());
+    app.init_resource::<Written>().add_systems(
+        PostUpdate,
+        keep_written
+            .after(EguiPostUpdateSet::EndPass)
+            .before(EguiPostUpdateSet::ProcessOutput),
+    );
+    let mut app = TestApp::start(app);
+    add_step(&mut app);
+    app.click(&format!("{} Functions", Icon::Functions.glyph()));
+    app.settle();
+    app.click(Icon::PopOut.glyph());
+    // The panel slides shut.
+    app.run_until(|app| !app.shows("sphere"));
+    let written = &app.app.world().resource::<Written>().0;
+    let lines: Vec<&str> = written.lines().collect();
+    assert!(lines.contains(&"sphere"), "{written}");
+    assert!(written.contains("fn sdf"), "{written}");
+}
+
 /// Where the number field that shows `value` is.
 fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
     let drawn = app.drawn();

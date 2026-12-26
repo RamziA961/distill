@@ -93,9 +93,12 @@ existing ones are `distill export` and `distill measure`.
 1. Write the function in the module where it belongs, in `crates/distill_gpu/src/shaders/`:
    `sdf` for shapes and booleans, `space` for moving points, `noise` for noise, `pattern`
    for texturing, or `script` for reading the field. Document it with `///`: what it does,
-   its parameters and their units, how to call it from a step, and whether its output is
-   still a true distance. Only items documented with `///` appear in the reference for
-   script authors, so use plain `//` for helpers.
+   its parameters and their units, and whether its output is still a true distance. Then
+   give at least one example between two lines of three backticks. An example is the body of
+   a script's `sdf`, and can use any library function without importing it. Documented
+   functions appear in the app and in the reference for script authors, so use plain `//`
+   for helpers. The tests fail if a description or an example is missing, or if an example
+   does not compile.
 2. If you add a new module, add it to `SCRIPT_MODULES` (`shaders/reference.rs`) and to the
    list of files in `shaders.rs`. Start the module with a comment that says what it is for.
 3. Test the function on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs`, against the same

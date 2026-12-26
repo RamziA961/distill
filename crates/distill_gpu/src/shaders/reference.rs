@@ -1,7 +1,21 @@
-//! What a script author reads about a module: its opening comment and its documented items.
+//! What a script author reads about the library: what each module is for, and the functions
+//! they may use, as the modules' own sources declare and document them.
+
+use std::sync::LazyLock;
+
+use wesl::syntax::{GlobalDeclaration, TranslationUnit};
+use wgsl_parse::lexer::{Lexer, Token};
+
+use super::{LIBRARY, PACKAGE, ShaderFile};
 
 /// The library modules a script may import, as `distill::<name>`.
 pub const SCRIPT_MODULES: [&str; 5] = ["sdf", "space", "noise", "pattern", "script"];
+
+/// Starts each line of a function's docs, which only one scripts may use has.
+const DOCS: &str = "///";
+
+/// The line before an example in a function's docs, and after it.
+const FENCE: &str = "```";
 
 /// The first paragraph of `source`'s opening comment, as one line: what the module or
 /// script is for. `None` when it opens with none.
@@ -20,54 +34,187 @@ pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     paragraphs.into_iter()
 }
 
-/// `source` as a script author needs it: its opening comment, then each item documented
-/// with `///`, its docs above its signature, without bodies. Items without `///` docs, such
-/// as the host's bindings and helpers, are left out: `///` marks what a script may use.
-pub fn reference(source: &str) -> String {
-    let mut out: Vec<String> = opening_comment(source)
-        .into_iter()
-        .map(|line| {
-            if line.is_empty() {
-                "//".into()
-            } else {
-                format!("// {line}")
-            }
-        })
-        .collect();
-    let mut docs: Vec<&str> = Vec::new();
-    let mut lines = source.lines();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("///") {
-            docs.push(trimmed);
+/// A function scripts may use, as the library declares and documents it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    /// The module it is in: one of [`SCRIPT_MODULES`].
+    pub module: &'static str,
+    pub name: String,
+    /// What it does.
+    pub about: String,
+    pub inputs: Vec<Input>,
+    /// The type it gives.
+    pub output: String,
+    /// Ways to use it, each the body of a script's `sdf`.
+    pub examples: Vec<String>,
+}
+
+/// What a function takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub name: String,
+    pub ty: String,
+}
+
+impl Function {
+    /// How it is declared: `sphere(p: vec3<f32>, r: f32) -> f32`.
+    pub fn signature(&self) -> String {
+        let inputs = self.inputs.iter();
+        let inputs: Vec<_> = inputs
+            .map(|input| format!("{}: {}", input.name, input.ty))
+            .collect();
+        format!("{}({}) -> {}", self.name, inputs.join(", "), self.output)
+    }
+
+    /// Its full path: `distill::sdf::sphere`.
+    pub fn path(&self) -> String {
+        format!("{PACKAGE}::{}::{}", self.module, self.name)
+    }
+
+    /// A call of it by its full path, which needs no import and so cannot clash with what a
+    /// script imports or declares, given what its inputs are called.
+    pub fn call(&self) -> String {
+        let inputs: Vec<_> = self.inputs.iter().map(|input| &*input.name).collect();
+        format!("{}({})", self.path(), inputs.join(", "))
+    }
+}
+
+/// Every function scripts may use, by module in the order of [`SCRIPT_MODULES`]: those
+/// documented with `///`.
+pub fn functions() -> &'static [Function] {
+    static FUNCTIONS: LazyLock<Vec<Function>> = LazyLock::new(|| {
+        let modules = SCRIPT_MODULES.iter().flat_map(|module| {
+            let file = LIBRARY.iter().find(|file| file.name == *module);
+            let source = file.expect("it is in the library").source;
+            // The tests read each.
+            read(module, source).unwrap_or_else(|wrong| panic!("distill::{module}: {wrong}"))
+        });
+        modules.collect()
+    });
+    &FUNCTIONS
+}
+
+/// The functions `source`, the module `module`, documents, or what is wrong with how it does.
+/// `///` is only for those: each says what the function does, then has one or more examples
+/// between lines of [`FENCE`].
+fn read(module: &'static str, source: &str) -> Result<Vec<Function>, String> {
+    let unit: TranslationUnit = source.parse().map_err(|error| format!("{error}"))?;
+    let mut functions = Vec::new();
+    let mut documenting = 0;
+    for declaration in &unit.global_declarations {
+        let GlobalDeclaration::Function(function) = declaration.node() else {
+            continue;
+        };
+        let attributes = function.attributes.iter().map(|a| a.span().start);
+        let start = attributes.fold(declaration.span().start, usize::min);
+        let mut docs: Vec<&str> = (source[..start].lines().rev())
+            .map_while(|line| line.trim().strip_prefix(DOCS))
+            .map(|line| line.strip_prefix(' ').unwrap_or(line).trim_end())
+            .collect();
+        if docs.is_empty() {
             continue;
         }
-        let is_item = ["fn ", "const ", "struct "]
-            .iter()
-            .any(|start| trimmed.starts_with(start));
-        if is_item && !docs.is_empty() {
-            let mut signature = trimmed.to_string();
-            // A signature may run over several lines, up to its body or the item's end.
-            while !signature.contains('{') && !signature.ends_with(';') {
-                match lines.next() {
-                    Some(next) => {
-                        signature.push(' ');
-                        signature.push_str(next.trim());
-                    }
-                    None => break,
-                }
-            }
-            let signature = match signature.split_once('{') {
-                Some((head, _)) => format!("{};", head.trim_end()),
-                None => signature,
-            };
-            out.push(String::new());
-            out.extend(docs.iter().map(|doc| doc.to_string()));
-            out.push(signature);
-        }
-        docs.clear();
+        documenting += docs.len();
+        docs.reverse();
+        let name = function.ident.to_string();
+        let (about, examples) = parts(&docs).map_err(|wrong| format!("`{name}` {wrong}"))?;
+        let inputs = function.parameters.iter().map(|input| Input {
+            name: input.ident.to_string(),
+            ty: input.ty.to_string(),
+        });
+        functions.push(Function {
+            module,
+            inputs: inputs.collect(),
+            output: (function.return_type.as_ref()).map_or_else(String::new, |ty| ty.to_string()),
+            name,
+            about,
+            examples,
+        });
     }
-    out.join("\n") + "\n"
+    let documented = |line: &&str| line.trim().starts_with(DOCS);
+    match source.lines().filter(documented).count() {
+        lines if lines == documenting => Ok(functions),
+        _ => Err(format!("`{DOCS}` is on something other than a function")),
+    }
+}
+
+/// What a function's `docs` say it does, and their examples.
+fn parts(docs: &[&str]) -> Result<(String, Vec<String>), &'static str> {
+    let mut about = Vec::new();
+    let mut examples = Vec::new();
+    // What is between fences is by turns text and an example, and ends as it starts, in text.
+    let parts: Vec<_> = docs.split(|line| *line == FENCE).collect();
+    if parts.len().is_multiple_of(2) {
+        return Err("has an example that does not end");
+    }
+    for (index, part) in parts.into_iter().enumerate() {
+        match index % 2 {
+            0 => about.extend(part.iter().copied().filter(|line| !line.is_empty())),
+            _ => examples.push(part.join("\n")),
+        }
+    }
+    match (about.is_empty(), examples.is_empty()) {
+        (true, _) => Err("does not say what it does"),
+        (_, true) => Err("has no example"),
+        _ => Ok((about.join(" "), examples)),
+    }
+}
+
+/// The whole script whose `sdf` does `example`, with what it uses of the library imported.
+pub fn example_script(example: &str) -> String {
+    let mut script = String::new();
+    for module in SCRIPT_MODULES {
+        let used: Vec<&str> = functions()
+            .iter()
+            .filter(|function| function.module == module && calls(example, &function.name))
+            .map(|function| function.name.as_str())
+            .collect();
+        match used[..] {
+            [] => {}
+            [one] => script += &format!("import {PACKAGE}::{module}::{one};\n"),
+            _ => script += &format!("import {PACKAGE}::{module}::{{{}}};\n", used.join(", ")),
+        }
+    }
+    script += "\nfn sdf(p: vec3<f32>, d: f32) -> f32 {\n";
+    for line in example.lines() {
+        script += &format!("    {line}\n");
+    }
+    script + "}\n"
+}
+
+/// Whether `code` calls the function `name`.
+fn calls(code: &str, name: &str) -> bool {
+    let tokens: Vec<Token> = Lexer::new(code)
+        .map_while(Result::ok)
+        .map(|(_, token, _)| token)
+        .collect();
+    tokens.windows(2).any(|pair| {
+        matches!(&pair[0], Token::Ident(called) if called == name) && pair[1] == Token::SymParenLeft
+    })
+}
+
+/// `file` as a script author needs it: its opening comment, then each function it documents,
+/// its docs above how it is declared. Its examples are whole scripts, as they use other
+/// modules too.
+pub fn reference(file: &ShaderFile) -> String {
+    let mut out = String::new();
+    for line in opening_comment(file.source) {
+        out += format!("// {line}").trim_end();
+        out += "\n";
+    }
+    for function in functions().iter().filter(|f| f.module == file.name) {
+        out += &format!("\n{DOCS} {}\n", function.about);
+        for example in &function.examples {
+            out += &format!("{DOCS}\n{DOCS} {FENCE}\n");
+            for line in example_script(example).lines() {
+                out += format!("{DOCS} {line}").trim_end();
+                out += "\n";
+            }
+            out += &format!("{DOCS} {FENCE}\n");
+        }
+        out += &format!("fn {};\n", function.signature());
+    }
+    out
 }
 
 /// The lines of the `//` comment `source` opens with, without their markers; blank comment
@@ -88,12 +235,10 @@ fn opening_comment(source: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    const MODULE: &str = "// Shapes.\n// Second line.\n//\n// More.\n\n\
-        import package::x::Y;\n\n\
-        @group(0) @binding(0)\nvar input: texture_3d<f32>;\n\n\
-        /// A sphere.\nfn sphere(p: vec3<f32>, r: f32) -> f32 {\n    return length(p) - r;\n}\n\n\
-        // The host's.\nfn hidden() {}\n\n\
-        /// The most.\nconst MOST: u32 = 8u;\n";
+    const MODULE: &str = "// Shapes.\n// Second line.\n//\n// More.\n\nconst MOST: u32 = 8u;\n\n\
+        /// A ball,\n/// round.\n///\n/// ```\n/// // A ball.\n/// return ball(p, 0.5);\n/// ```\n\
+        fn ball(\n    p: vec3<f32>,\n    r: f32,\n) -> f32 { return length(p) - r; }\n\n\
+        // The host's.\nfn hidden() {}\n";
 
     #[test]
     fn the_summary_is_the_opening_paragraph() {
@@ -103,19 +248,66 @@ mod tests {
     }
 
     #[test]
-    fn the_reference_holds_documented_items_without_bodies() {
-        assert_eq!(
-            reference(MODULE),
-            "// Shapes.\n// Second line.\n//\n// More.\n\n\
-             /// A sphere.\nfn sphere(p: vec3<f32>, r: f32) -> f32;\n\n\
-             /// The most.\nconst MOST: u32 = 8u;\n"
-        );
+    fn a_documented_function_is_read_and_a_helper_is_not() {
+        let [ball] = &read("sdf", MODULE).unwrap()[..] else {
+            panic!("one is documented");
+        };
+        assert_eq!(ball.about, "A ball, round.");
+        assert_eq!(ball.examples, ["// A ball.\nreturn ball(p, 0.5);"]);
+        assert_eq!(ball.signature(), "ball(p: vec3<f32>, r: f32) -> f32");
+        assert_eq!(ball.call(), "distill::sdf::ball(p, r)");
     }
 
     #[test]
-    fn a_signature_over_several_lines_is_joined() {
-        let source = "/// Joined.\nfn f(\n    a: f32,\n    b: f32,\n) -> f32 {\n    return a;\n}\n";
-        assert!(reference(source).contains("fn f( a: f32, b: f32, ) -> f32;"));
+    fn docs_that_leave_something_out_are_refused() {
+        let wrong = |from: &str, to: &str| {
+            assert!(MODULE.contains(from), "{from}");
+            read("sdf", &MODULE.replace(from, to)).unwrap_err()
+        };
+        let example = "/// ```\n/// // A ball.\n/// return ball(p, 0.5);\n/// ```\n";
+        assert_eq!(wrong(example, ""), "`ball` has no example");
+        assert_eq!(
+            wrong("/// A ball,\n/// round.\n", ""),
+            "`ball` does not say what it does"
+        );
+        assert_eq!(
+            wrong("0.5);\n/// ```\n", "0.5);\n"),
+            "`ball` has an example that does not end"
+        );
+        // Its docs would be lost without a word.
+        for (from, to) in [("fn ball", "\nfn ball"), ("const", "/// Most.\nconst")] {
+            assert!(wrong(from, to).contains("other than a function"));
+        }
+    }
+
+    /// What the app shows and copies is what is compiled here.
+    #[test]
+    fn every_example_compiles_and_calls_its_function() {
+        for function in functions() {
+            for example in &function.examples {
+                let script = example_script(example);
+                crate::Script::compile(&script).unwrap_or_else(|e| panic!("{e}\n{script}"));
+                assert!(calls(example, &function.name), "{}", function.name);
+            }
+        }
+    }
+
+    /// With its inputs declared, as a script author is left to do.
+    #[test]
+    fn every_call_compiles() {
+        for function in functions() {
+            let inputs = function.inputs.iter();
+            let inputs: String = inputs
+                .map(|input| format!("var<private> {}: {};\n", input.name, input.ty))
+                .collect();
+            // In a function of its own, as `sdf` has inputs of its own.
+            let call = function.call();
+            let script = format!(
+                "{inputs}fn call() {{ let given = {call}; }}\n\
+                 fn sdf(at: vec3<f32>, given: f32) -> f32 {{ call(); return given; }}"
+            );
+            crate::Script::compile(&script).unwrap_or_else(|e| panic!("{e}\n{script}"));
+        }
     }
 
     /// The whole script the `script` module shows must compile, or it teaches wrong.
@@ -138,29 +330,43 @@ mod tests {
         crate::Script::compile(&script).unwrap_or_else(|e| panic!("{e}\n{script}"));
     }
 
+    /// As an agent takes them from it.
     #[test]
-    fn every_script_module_is_in_the_library_and_documented() {
+    fn the_examples_in_the_reference_are_scripts_that_compile() {
+        let mut examples = 0;
+        for module in SCRIPT_MODULES {
+            let file = LIBRARY.iter().find(|file| file.name == module).unwrap();
+            let reference = reference(file);
+            let docs: Vec<&str> = (reference.lines())
+                .filter_map(|line| line.strip_prefix(DOCS))
+                .map(|line| line.strip_prefix(' ').unwrap_or(line))
+                .collect();
+            for example in docs.split(|line| *line == FENCE).skip(1).step_by(2) {
+                let script = example.join("\n");
+                crate::Script::compile(&script).unwrap_or_else(|e| panic!("{e}\n{script}"));
+                examples += 1;
+            }
+        }
+        let all = functions().iter().map(|function| function.examples.len());
+        assert_eq!(examples, all.sum::<usize>());
+    }
+
+    #[test]
+    fn every_module_is_documented() {
         for name in SCRIPT_MODULES {
-            let module = crate::shaders::LIBRARY
-                .iter()
-                .find(|module| module.name == name)
-                .unwrap_or_else(|| panic!("{name} is not in the library"));
+            let file = LIBRARY.iter().find(|file| file.name == name).unwrap();
             assert!(
-                summary(module.source).is_some(),
-                "{name} has no opening comment"
+                summary(file.source).is_some(),
+                "{name} does not say what it is for"
             );
             assert!(
-                reference(module.source).contains("\nfn "),
-                "{name} documents no function"
+                functions().iter().any(|function| function.module == name),
+                "{name}"
             );
         }
-        let script = crate::shaders::LIBRARY
-            .iter()
-            .find(|m| m.name == "script")
-            .unwrap();
-        let reference = reference(script.source);
-        assert!(reference.contains("fn sample_sdf(") && reference.contains("fn blur("));
+        let script = LIBRARY.iter().find(|file| file.name == "script").unwrap();
+        let reference = reference(script);
+        assert!(reference.contains("\nfn blur(p: vec3<f32>, radius: f32) -> f32;\n"));
         assert!(!reference.contains("@group") && !reference.contains("write_output"));
-        assert!(!reference.contains("in_grid"));
     }
 }

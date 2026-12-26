@@ -36,8 +36,10 @@ diagonal.
 
 Scripts import the shared WESL modules of the `distill` package: `script`, `sdf`, `space`,
 `noise` and `pattern`. The reference for script authors is generated from the source of
-these modules. It includes every item documented with `///`, so `///` marks what a script
-may use.
+these modules, by `shaders/reference.rs`. It parses each module, and lists the functions
+documented with `///`, so `///` marks what a script may use. The app's list of functions and
+the reference served to agents both come from it. Each function has examples in its
+documentation, and the tests compile them as the app shows them.
 
 ## Pipelines
 
