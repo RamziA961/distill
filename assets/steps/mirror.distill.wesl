@@ -5,7 +5,7 @@
 // a seam is left there; before a Hollow, add True distances after it.
 
 import distill::script::sample_sdf;
-import distill::space::mirror;
+import distill::space::{mirror, unit};
 
 // A point on the plane, in model units.
 @starts_at(centre_x)
@@ -23,6 +23,6 @@ override direction_y: f32 = 0.0;
 override direction_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
-    let normal = normalize(vec3<f32>(direction_x, direction_y, direction_z));
+    let normal = unit(vec3<f32>(direction_x, direction_y, direction_z));
     return sample_sdf(mirror(p, normal, dot(vec3<f32>(x, y, z), normal)));
 }

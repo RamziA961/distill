@@ -4,6 +4,7 @@
 // to keep the other side.
 
 import distill::sdf::{op_intersection, plane};
+import distill::space::unit;
 
 // A point the cut goes through, in model units.
 @starts_at(centre_x)
@@ -21,6 +22,6 @@ override direction_y: f32 = 1.0;
 override direction_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
-    let normal = normalize(vec3<f32>(direction_x, direction_y, direction_z));
+    let normal = unit(vec3<f32>(direction_x, direction_y, direction_z));
     return op_intersection(d, plane(p - vec3<f32>(x, y, z), normal, 0.0));
 }

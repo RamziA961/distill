@@ -428,6 +428,34 @@ fn a_tube_is_a_wall_between_two_circles() {
     );
 }
 
+/// As when a direction's parts are dragged down to 0, one after another. The parts are
+/// parameters, so nothing is worked out as the script compiles.
+#[test]
+fn a_direction_of_no_length_is_up() {
+    let grid = grid();
+    let shown = |place: &str, y: f64| {
+        let script = format!(
+            "import distill::sdf::{{box, plane}};
+             import distill::space::{{onto, unit, upright}};
+             override y: f32 = 0.0;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 let direction = vec3<f32>(0.0, y, 0.0);
+                 return {place};
+             }}"
+        );
+        run(&grid, &[(&script, &[("y", y)])])
+    };
+    for place in [
+        "plane(p, unit(direction), 0.1)",
+        "box(onto(p, vec3<f32>(0.1), direction, 0.4), vec3<f32>(0.3, 0.2, 0.5))",
+        "box(upright(p, vec3<f32>(0.1), direction, 0.4), vec3<f32>(0.3, 0.2, 0.5))",
+    ] {
+        let nowhere = shown(place, 0.0);
+        assert!(nowhere.iter().all(|value| value.is_finite()), "{place}");
+        assert_eq!(nowhere, shown(place, 1.0), "{place}");
+    }
+}
+
 /// As when its sizes are dragged down to 0: it goes, and leaves the rest of the field.
 #[test]
 fn shapes_of_no_size_are_still_shapes() {
