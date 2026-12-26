@@ -1,10 +1,12 @@
 # Architecture
 
-distill turns a mesh, or nothing at all, into a signed distance field (SDF), runs user
-shader scripts over it in sequence, and turns the result into a mesh.
+distill turns a mesh into a signed distance field (SDF), runs the user's shader scripts over
+it in sequence, and turns the result back into a mesh. It can also start without a mesh,
+from an empty field.
 
-This page is the overview: the rules the code keeps, its crates, and how a mesh becomes a
-model. Each area has a page of its own, with why it is built as it is and where its code is:
+This page is the overview. It covers the rules the code follows, the crates, and how a mesh
+becomes a model. Each area also has its own page, which explains why it is built the way it
+is and where to find its code:
 
 | Area | Covers |
 | --- | --- |
@@ -13,42 +15,43 @@ model. Each area has a page of its own, with why it is built as it is and where 
 | [Preview](architecture/PREVIEW.md) | Drawing the field, cutting it and measuring it in the 3D view. |
 | [App](architecture/APP.md) | The open object, commands, the editor, exports, the command line, the control server and the MCP server. |
 
-These pages say what the code does today and why, not how each part works inside: that is in
-each module's opening `//!` comment. Update them in the change that alters what they say,
-and add a row to [CHANGELOG.md](CHANGELOG.md). [GLOSSARY.md](GLOSSARY.md) says what the
-terms mean.
+These pages describe what the code does today and why. They do not explain how each part
+works inside; the `//!` comment at the top of each module does that. When a change makes one
+of these pages out of date, update the page in the same change and add a row to
+[CHANGELOG.md](CHANGELOG.md). [GLOSSARY.md](GLOSSARY.md) defines the terms.
 
 ## Rules
 
-What the code keeps true. Each is a reason something is done the way it is; change one only
-on purpose, and say so in the change log.
+The code always follows these rules, and many design choices depend on them. Only change one
+deliberately, and record it in the change log.
 
-- **Every change to the object goes through `command::run`**, as a `Command`, whoever sends
-  it. So the editor, the keys, the control server and the MCP server can all do the same
-  things, and a new capability is one new command.
-- **Clients hold no logic.** The editor only asks for paths and about unsaved changes before
-  sending a command; the MCP server only turns tools into control-server calls. A gap found
-  through a client is filled in the app.
-- **Facts are served, never copied.** What the app can be asked and answers are
-  `distill_protocol`'s types, which the app and its clients both compile; the library's
-  reference is made from its source. Nothing restates them by hand.
-- **The SDF stays on the GPU.** It is voxelized, run through the steps and drawn there, and
-  is read back to the CPU only to export or measure.
-- **A change reruns every step from the voxelized mesh**, which is voxelized again only when
-  its grid, or how much of the field it holds, has to change. Only the result is kept, and
-  the previewed step's output; the rest are computed again when read.
-- **Sizes are in model units**, the mesh's own, everywhere but the view, which scales the
-  model to fit.
-- **Steps are counted from 0** in every command, method and answer (their default names,
-  "step 1" and on, are for people).
-- **Scripts share library functions, not copies.** What steps have in common is a documented
-  function in the library that each imports.
-- **`distill_protocol` and `distill_mcp` use no Bevy**, and the MCP server reaches the app
-  only over HTTP, so a Bevy upgrade touches only `distill` and `distill_bevy`.
-- **The editor never waits for the GPU**, which a browser does not allow and which stops
-  frames; only the command line and the control server may. Work shared between threads goes
-  through `distill_core`'s `parallel`, as a browser has none.
-- **`distill_core` uses no GPU**, so it is tested on the CPU in CI.
+- **Every change to the object goes through `command::run`** as a `Command`, no matter who
+  sends it. This way the editor, the keys, the control server and the MCP server can all do
+  the same things, and adding a capability means adding one command.
+- **Clients hold no logic.** Before it sends a command, the editor only asks for paths and
+  what to do about unsaved changes. The MCP server only turns tools into control-server
+  calls. If a client reveals that something is missing, add it to the app.
+- **Facts are served, never copied.** The types in `distill_protocol` define what the app
+  can be asked and what it answers, and both the app and its clients compile them. The
+  library's reference is generated from its source. Nothing repeats these facts by hand.
+- **The SDF stays on the GPU.** Voxelizing, running the steps and drawing all happen there.
+  The field is read back to the CPU only for exporting and measuring.
+- **A change reruns every step from the voxelized mesh.** The mesh itself is voxelized again
+  only when its grid has to change, or when more or less of the field has to be held. Only
+  the result and the previewed step's output are kept. Any other step's output is computed
+  again when it is read.
+- **Sizes are in model units**, which are the mesh's own units. The one exception is the
+  view, which scales the model to fit.
+- **Steps are counted from 0** in every command, method and answer. Their default names
+  ("step 1", "step 2" and so on) are meant for people, so they start from 1.
+- **Scripts share library functions, not copies.** Code that several steps need belongs in a
+  documented library function that each of them imports.
+- **`distill_protocol` and `distill_mcp` do not use Bevy**, and the MCP server reaches the
+  app only over HTTP. A Bevy upgrade therefore affects only `distill` and `distill_bevy`.
+- **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
+  window. Only the command line and the control server may wait. Work that is shared between
+  threads goes through `parallel` in `distill_core`, because browsers have no threads.
+- **`distill_core` does not use the GPU**, so CI can test it on the CPU.
 
 ## People and agents
 
@@ -66,9 +69,9 @@ flowchart LR
     model --> out[".distill object<br/>OBJ, STL, PNG slices"]
 ```
 
-A person works in the app's editor; an agent works through an MCP client, whose MCP server
-calls the app's control server. Both change the same open object: a mesh, turned into an SDF
-on the GPU, and the pipeline of steps run over it.
+People work in the app's editor. Agents work through an MCP client, whose MCP server calls
+the app's control server. Both change the same open object, which consists of a mesh and a
+pipeline of steps. The GPU turns the mesh into an SDF and runs the steps over it.
 
 ## Crates
 
@@ -89,11 +92,11 @@ flowchart TD
 | Crate | Holds |
 | --- | --- |
 | `distill`, in `src/` | The app: the window, camera and scene, the open object, the editor, exports, the command line and the control server. |
-| `crates/distill_bevy` | One Bevy plugin per stage of turning a mesh into a model. `DistillPlugins` adds them all. |
-| `crates/distill_gpu` | GPU passes against wgpu, with no Bevy: the voxelizer, the script runner, sparse fields, checks of a field and reading one back; and the shared WESL modules. |
-| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and questions about a field. |
-| `crates/distill_protocol` | What the running app can be asked and what it answers, each type with a JSON schema. |
-| `crates/distill_mcp` | The MCP server, which turns the control server into tools. No state. |
+| `crates/distill_bevy` | One Bevy plugin for each stage of turning a mesh into a model. `DistillPlugins` adds them all. |
+| `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
+| `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
+| `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
+| `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools. It holds no state. |
 
 ## From mesh to model
 
@@ -107,29 +110,30 @@ flowchart LR
     sdf --> readback["Exports, measuring<br/>read back to the CPU"]
 ```
 
-Each stage is a plugin in `distill_bevy` that gives the model's entity a component, which
-the next one waits for:
+Each stage is a plugin in `distill_bevy`. It adds a component to the model's entity, and the
+next stage waits for that component:
 
-| Plugin | Gives the entity | Page |
+| Plugin | Adds to the entity | Page |
 | --- | --- | --- |
-| `BvhPlugin` | `FieldSource`, unless it has no mesh and was given one | [Voxelizing](architecture/VOXELIZING.md) |
+| `BvhPlugin` | `FieldSource`, unless the object has no mesh and was already given one | [Voxelizing](architecture/VOXELIZING.md) |
 | `VoxelizationPlugin` | `VoxelizedSdf` | [Voxelizing](architecture/VOXELIZING.md) |
-| `ScriptPlugin`, `PipelinePlugin` | `SdfData`, which everything after reads | [Pipelines](architecture/PIPELINES.md) |
-| `PreviewPlugin` | A child that draws it | [Preview](architecture/PREVIEW.md) |
+| `ScriptPlugin`, `PipelinePlugin` | `SdfData`, which every later stage reads | [Pipelines](architecture/PIPELINES.md) |
+| `PreviewPlugin` | A child entity that draws the model | [Preview](architecture/PREVIEW.md) |
 
 ### Heavy work on the GPU
 
-Voxelizing, pipeline runs and rough looks happen in Bevy's render world, as `RenderJob`s:
-the main world puts a request on an entity, the render world records it, and what came of it
-comes back to the main world.
+Voxelizing, pipeline runs and rough looks happen in Bevy's render world as `RenderJob`s. The
+main world puts a request on an entity, the render world records the work, and the outcome
+is sent back to the main world.
 
-While work is queued on the GPU the whole desktop waits for it, other programs too. So a job
-is split into slabs of about 10 ms, spread over frames, with at most two on the GPU at once.
+While work is queued on the GPU, the whole desktop has to wait for it, including other
+programs. Each job is therefore split into slabs of about 10 ms, which are spread over
+several frames. At most two slabs are on the GPU at once.
 
-A slab's size is guessed from how long the last took, and a guess can be far off: steps
-range from light to very heavy, and only the GPU knows how many bricks they fill. So steps'
-work is also cut into submissions of a fixed amount, whatever the guess. A wrong one then
-holds the desktop up for a moment, where one long submission would have the driver stop the
-app.
+The size of a slab is estimated from how long the previous one took. The estimate can be far
+off, because steps range from light to very heavy and only the GPU knows how many bricks
+they fill. For this reason, the work of steps is also cut into submissions of a fixed size,
+whatever the estimate says. A bad estimate then only holds up the desktop for a moment,
+whereas a single long submission could make the driver stop the app.
 
 Code: `crates/distill_bevy/src/render_jobs.rs` and `crates/distill_bevy/src/slabs.rs`.

@@ -1,7 +1,7 @@
 # Pipelines and scripts
 
-How a pipeline's steps turn a voxelized mesh into a model, part of the
-[architecture](../ARCHITECTURE.md).
+This page explains how the steps of a pipeline turn a voxelized mesh into a model. It is
+part of the [architecture](../ARCHITECTURE.md).
 
 ```mermaid
 flowchart LR
@@ -25,116 +25,136 @@ flowchart LR
 
 ## Scripts
 
-Scripts are Bevy assets, `.distill.wesl` files loaded as text, as Bevy's shader loader
-claims plain `.wesl`. They compile whenever they load or change. The last version that
-compiled keeps running past a broken edit, whose error is kept in the `Scripts` resource.
+Scripts are Bevy assets. They use the extension `.distill.wesl` and are loaded as text,
+because Bevy's shader loader already handles plain `.wesl` files. A script is compiled
+whenever it is loaded or changed. If an edit breaks it, the last version that compiled keeps
+running, and the error is kept in the `Scripts` resource.
 
-What a script returns is kept a number the grid can hold: NaN gives way to its input, and
-any value stays within the grid's diagonal.
+A script's return value is always turned into a number that the grid can hold. NaN is
+replaced by the script's input, and every value is limited to the length of the grid's
+diagonal.
 
-Scripts import the shared WESL modules of package `distill`: `script`, `sdf`, `space`,
-`noise` and `pattern`. The reference a script author reads is made from their source, from
-each item documented with `///`, so `///` marks what a script may use.
+Scripts import the shared WESL modules of the `distill` package: `script`, `sdf`, `space`,
+`noise` and `pattern`. The reference for script authors is generated from the source of
+these modules. It includes every item documented with `///`, so `///` marks what a script
+may use.
 
 ## Pipelines
 
-A `Pipeline` is an asset: steps in order, each reading what the step before wrote. A step's
-`StepKind` says what it runs: a script with its own values, or an `Operation` built in, for
-work no script can do as each point of a script runs on its own. The open object's steps
-hold their scripts in memory, and are saved in its file.
+A `Pipeline` is an asset that holds steps in order. Each step reads what the previous one
+wrote. The step's `StepKind` says what it runs: either a script with its own values, or a
+built-in `Operation`. Operations do work that scripts cannot, because a script handles each
+point on its own. The scripts of the open object's steps are held in memory and saved in the
+object's file.
 
-A ready-made step is only a script to add: what its values start at is worked out from the
-model once and written in as their defaults. The size they come from is the result's
-(`src/object/size.rs`), measured when asked for and kept with the change to the steps it
-came after: while there is none for the steps as they stand, the command to add one is
-refused as not ready. So the object holds all it needs, a change to the app's steps never
-changes a saved model, and no step is worked out from the size as it runs.
+A ready-made step is only a script to add. Its starting values are worked out from the model
+once, and written into the script as its defaults. They are based on the size of the result
+(`src/object/size.rs`), which is measured on request and stored with the change to the steps
+that it belongs to. If the current steps have not been measured yet, the command to add a
+ready-made step is refused as not ready. Because of this design, an object contains
+everything it needs, a change to the app's ready-made steps never changes a saved model, and
+no step depends on the model's size while it runs.
 
-A step switched off passes its input through. One the GPU refuses does too, and its error is
-on the entity's `PipelineStatus`.
+A step that is switched off passes its input through unchanged. So does a step that the GPU
+rejects, and its error is put in the entity's `PipelineStatus`.
 
 ## Runs
 
-A run starts when what the steps should compute changes: a script, a value, their order, the
-previewed step or the voxelized mesh.
+A run starts when something changes what the steps should compute: a script, a value, the
+order of the steps, the previewed step or the voxelized mesh.
 
-- **Every run computes every step from the voxelized mesh.** A step takes about a
-  millisecond at 512³ where voxelizing takes hundreds, and a run that reads nothing another
-  left cannot be thrown off by one dropped or still on its way.
-- **Memory does not grow with the steps.** They write the result and one scratch field in
-  turn, and the previewed step, when it is not the last, a field of its own. A settled
-  pipeline holds the voxelized mesh, the result and the previewed output.
-- **What is shown is never half done.** A run is spread over frames, so it writes only
-  fields nothing shows, which replace the shown ones once it is done. One that ran out of
-  room for bricks lacks parts of the model: it is never shown, and runs again with more.
-- **Runs go one at a time.** A change made during one runs after it, so a value dragged
-  shows as it goes.
-- **GPU pipelines are built once for a script.** Building them takes from milliseconds to
-  seconds, so a step keeps them while its script stays the same, and runs, rough looks and
-  reading back share them. A change builds only the scripts it changed.
-- **A value is not built in.** The script reads it from a uniform as it runs, so dragging
-  one builds nothing. Only a parameter WGSL needs as a constant, such as an array's size,
-  has pipelines for each value.
-- **A run waits for its scripts.** Whether the GPU takes a script is known at once on a
-  desktop, but only some time after in a browser, so runs and rough looks start once it is.
+- **Every run computes every step from the voxelized mesh.** At 512³, a step takes about a
+  millisecond, while voxelizing takes hundreds. A run also does not read anything that
+  another run left behind, so it cannot be affected by a run that was dropped or has not
+  finished.
+- **Memory use does not grow with the number of steps.** The steps take turns writing to the
+  result and to one scratch field. The previewed step gets its own field if it is not the
+  last step. A settled pipeline holds the voxelized mesh, the result and the previewed
+  output.
+- **Unfinished work is never shown.** A run is spread over several frames, so it writes only
+  to fields that are not being shown. These replace the shown fields when the run is done. A
+  run that ran out of room for bricks is missing parts of the model, so it is never shown,
+  and it runs again with more room.
+- **Only one run happens at a time.** A change made during a run is handled by the next one,
+  so the model updates while you drag a value.
+- **GPU pipelines are built once per script.** Building them takes from milliseconds to
+  seconds. A step therefore keeps its pipelines while its script stays the same, and runs,
+  rough looks and reading back share them. A change rebuilds only the scripts that it
+  affects.
+- **Values are not compiled into the pipeline.** The script reads them from a uniform while
+  it runs, so dragging a value does not rebuild anything. The exception is a parameter that
+  WGSL needs as a constant, such as the size of an array, which needs separate pipelines for
+  each value.
+- **A run waits for its scripts.** On the desktop, the app knows immediately whether the GPU
+  accepts a script, but in a browser it finds out some time later. Runs and rough looks
+  start once this is known.
 
-The main world names each field by a `FieldHandle`, and the render world, which holds them
-in `SparseFields`, forgets a field once every handle to it is dropped.
+The main world refers to each field with a `FieldHandle`. The render world holds the fields
+in `SparseFields`, and drops a field when all of its handles are gone.
 
 ## Distances made true again
 
-A step that twists, bends, stretches or displaces a shape leaves its surface right and the
-distances about it wrong, so a hollow or an offset after it comes out uneven. The built-in
-`TrueDistances` operation measures them again from the surface. It is a step the user adds,
-not done after each one: it takes several times as long as a script, softens sharp edges a
-little, and only steps that rely on distances need it. It reads its input at the surface
-alone, so the field before it holds no more than that.
+A step that twists, bends, stretches or displaces a shape puts the surface in the right
+place, but the distances around it are wrong. A hollow or an offset after such a step comes
+out uneven. The built-in `TrueDistances` operation fixes this by measuring the distances
+again from the surface. It reads its input only at the surface, so the field before it does
+not need to hold more than that.
 
-It cannot see past the grid. The grid makes room for all of the shape it measures, but of
-one with no end, such as a tilted ground plane, distances by the grid's edge can be too
-large.
+The user adds this operation as a step, and it does not run automatically after every step.
+It takes several times as long as a script, it softens sharp edges slightly, and only steps
+that rely on distances need it.
+
+It cannot see past the grid. The grid makes room for the whole shape that is measured, but
+this is not possible for an endless shape, such as a tilted ground plane. In that case,
+distances near the edge of the grid can be too large.
 
 ## A step's bricks
 
-A step runs its script at every cell's corners first, then in the bricks of the cells near
-its own output's surface. So its bricks follow the surface it makes, not every step's before
-it. Two things keep detail the corners cannot see:
+A step first runs its script at the corners of every cell, and then in the bricks of the
+cells near the surface of its own output. Its bricks therefore follow the surface that it
+makes, and not the surfaces of all the steps before it. Two mechanisms preserve detail that
+the corners cannot show:
 
-- a brick of the input that holds such detail, such as noise, is kept;
-- a check of the bricks' faces gives bricks to cells the surface leaked into, a few rounds
-  at most.
+- If a brick of the input contains such detail, for example noise, it is kept.
+- A check of the faces of the bricks finds cells that the surface leaked into, and gives
+  them bricks. This is repeated for a few rounds at most.
 
-A run guesses how many bricks its steps need. One that runs out is run again with room for
+A run estimates how many bricks its steps need. If it runs out, it runs again with room for
 more, within the [brick budget](VOXELIZING.md#staying-within-memory).
 
 ## Exact values where steps read
 
-A step may read its input anywhere, but values are exact only in bricks. So each field holds
-bricks as far from its surface as the step after it reads: its `Band`, and the voxelized
-mesh's `MeshBand`.
+A step may read its input anywhere, but values are exact only in bricks. Each field
+therefore holds bricks as far from its surface as the next step reads. This distance is the
+field's `Band`, or `MeshBand` for the voxelized mesh.
 
-How far each step reads is measured, never declared. A value counts as read only if nudging
-it, by as much as interpolating it can be off, moves the step's result. The rough look
-measures it first; a run that finds a step reading further raises it and is run again. For
-the same steps it only grows, so runs settle.
+How far a step reads is always measured, never declared. To test whether a step reads a
+value, the value is nudged by as much as interpolation could be off. It counts as read only
+if the step's result changes. The rough look makes the first measurement. If a run finds
+that a step reads further, the distance is raised and the run is repeated. For the same
+steps the distance only ever grows, so the runs eventually settle.
 
 ## What a run reports
 
-- **Whether each field is whole**, with every brick it needs, and whether it leaked past
-  them. One that leaked is drawn and read voxel by voxel, and the status names its step. One
-  that is not whole is never read back, so exports and measuring report it instead.
-- **How steep each field it kept is.** Scripts can make a field change faster than a
-  distance does, and the preview shortens its steps by it. Only voxels at the surface are
-  measured, as interpolated values can overstate it and would slow the whole march.
-- **Whether the pipeline has settled**: every enabled step's script compiled as it stands,
-  the last run done, and nothing it found asking for another run, more room or other voxels.
-  Exports, measuring, the control server's clients and the command line wait for it.
+- **Whether each field is whole**, meaning that it has every brick it needs, and whether it
+  leaked past its bricks. A leaked field is drawn and read voxel by voxel, and the status
+  names its step. A field that is not whole is never read back, and exports and measurements
+  report the problem instead.
+- **How steep each kept field is.** Scripts can make a field change faster than a true
+  distance does, and the preview shortens its steps to match. Steepness is measured only in
+  voxels at the surface, because interpolated values can overstate it, which would slow down
+  the whole march.
+- **Whether the pipeline has settled.** This means that every enabled step's current script
+  has compiled, that the last run has finished, and that nothing it found calls for another
+  run, more room or different voxels. Exports, measurements, the control server's clients
+  and the command line all wait for this.
 
 ## Reading a field back
 
-Exports and measuring copy a field back to the CPU as a `SparseField`. The editor never
-waits for the GPU to do it; the command line and the control server do. Any step's output
-can be read. One that was not kept is computed again first, just as its run did.
+Exports and measurements copy a field back to the CPU as a `SparseField`. The editor never
+waits for the GPU while this happens, but the command line and the control server do. The
+output of any step can be read. If it was not kept, it is first computed again, in the same
+way as in its run.
 
 ## Code
 

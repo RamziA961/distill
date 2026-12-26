@@ -1,8 +1,9 @@
 # Preview
 
-How the 3D view draws, cuts and measures a field, part of the
-[architecture](../ARCHITECTURE.md). It shows `SdfData`'s previewed field, the result or a
-chosen step's output, by raymarching it straight from the GPU. Nothing is meshed to draw it.
+This page explains how the 3D view draws, cuts and measures a field. It is part of the
+[architecture](../ARCHITECTURE.md). The view shows the previewed field in `SdfData`, which
+is either the result or the output of a chosen step. It raymarches the field directly on the
+GPU, without making a mesh first.
 
 - [Drawing](#drawing)
 - [Views and the section](#views-and-the-section)
@@ -12,57 +13,62 @@ chosen step's output, by raymarching it straight from the GPU. Nothing is meshed
 
 ## Drawing
 
-The preview draws on a cuboid over the grid, a child of the model's entity, so it moves with
-the model and goes with it. The raymarcher draws the cuboid's far faces, so the camera can
-go inside, and extends Bevy's `StandardMaterial`, so the model is lit and hides things as a
-mesh does.
+The preview is drawn on a cuboid that covers the grid. The cuboid is a child of the model's
+entity, so it moves with the model and is removed with it. The raymarcher draws the far
+faces of the cuboid, so the camera can go inside it. It extends Bevy's `StandardMaterial`,
+so the model is lit like a mesh and hides what is behind it.
 
-- **Marching**: each step is as long as the field says is safe, divided by the field's
-  steepness. A ray crosses a cell without a brick in one go, as no surface comes within one.
-- **Normals** are the gradient of the field smoothed over neighbouring voxels, so the
-  surface shades without showing them.
-- **The lights** are the app's, a studio of three that shine from directions, not points, so
-  a model of any size is lit the same. The main one is well to the side, as light from
-  straight ahead hides a groove. They stay where they are, brightest on the front, or follow
-  the camera if the user has them. A render brings the same three on its own camera unless
-  asked for the scene's, as an agent judges by single pictures from any side.
-- **The floor and the background** are the app's, and only the window's: a render draws its
-  subject alone, as lines around it would tell an agent nothing. The floor follows the size
-  worked out for the key, so it moves once a change has settled.
-- **The source mesh** takes the result's place in the window when asked for, as one after
-  the other shows a small change that side by side does not. A render still draws the two
-  beside each other, from a copy of the mesh only it sees, as an agent gets one picture.
+- **Marching**: each step along a ray is as long as the field says is safe, divided by the
+  field's steepness. A ray crosses a cell without a brick in one step, because there is no
+  surface in such a cell.
+- **Normals** are the gradient of the field, smoothed over neighbouring voxels so that the
+  individual voxels are not visible in the shading.
+- **The lights** belong to the app. They are a studio setup of three lights that shine from
+  directions instead of points, so models of any size are lit the same. The main light is
+  well to the side, because light from straight ahead hides grooves. The lights either stay
+  in place, brightest on the front of the model, or follow the camera if the user turns that
+  on. A render puts the same three lights on its own camera unless the scene's lights are
+  requested, because an agent judges the model from single pictures taken from any side.
+- **The floor and the background** also belong to the app, and appear only in the window. A
+  render draws only its subject, because lines around it would tell an agent nothing. The
+  floor uses the size that is computed for the key, so it moves once a change has settled.
+- **The source mesh** replaces the result in the window when the user asks for it. Switching
+  between the two reveals small changes that are hard to see side by side. A render does
+  draw the two side by side, because an agent gets a single picture. It uses a copy of the
+  mesh that only the render can see.
 - **The same code reads fields everywhere.** The raymarcher and the GPU passes share
-  `sparse.wesl`. It takes its bindings from `distill::sparse_field`, which the app replaces
-  with one binding the field in a material's group.
+  `sparse.wesl`. It gets its bindings from `distill::sparse_field`, and the app replaces
+  that module with one that binds the field in a material's group.
 
 ## Views and the section
 
-What the preview shows is set by resources, one setting for every preview, which the toolbar
-and the control server both change:
+Resources control what the preview shows. Each setting applies to every preview, and both
+the toolbar and the control server can change it:
 
-- `PreviewView` picks the view: shaded, thin walls, step count or sign. Each is one function
-  in `views.wesl`.
-- `ThinWalls` holds the thickness the thin-wall view marks.
-- `SectionView` is a plane facing any way that cuts one side of the model away. The
-  raymarcher marches only the part of each ray it keeps, and a `SectionPlane` draws the
-  field on the cut. The editor's handles on it slide and tilt it.
+- `PreviewView` selects the view: shaded, thin walls, step count or sign. Each view is one
+  function in `views.wesl`.
+- `ThinWalls` holds the thickness below which the thin-wall view marks a wall.
+- `SectionView` is a plane, facing in any direction, that cuts away one side of the model.
+  The raymarcher marches only the part of each ray on the side that is kept, and a
+  `SectionPlane` draws the field on the cut. The editor's handles on the plane slide and
+  tilt it.
 
 ## Measuring in the view
 
-The ruler, the thickness gauge, and the size and volume in the key work on the CPU, on a
-copy of the previewed field. It is read back without waiting whenever the field changes and
-the pipeline settles, and kept only while a tool or the section is on. Another thread works
-out the size and volume.
+The ruler, the thickness gauge, and the size and volume in the key are computed on the CPU,
+from a copy of the previewed field. The copy is read back without waiting for the GPU
+whenever the field has changed and the pipeline settles. It is kept only while a tool or the
+section is on. The size and volume are computed on another thread.
 
 ## Drawing only when needed
 
-The window is drawn at the display's refresh while a pipeline has not settled, the window
-gets events or an image is captured, and for half a second after. Otherwise it is drawn ten
-times a second, so an open model does not keep the GPU busy.
+The window is drawn at the display's refresh rate while a pipeline has not settled, while
+the window receives events, while an image is being captured, and for half a second after
+that. The rest of the time it is drawn ten times a second, so that an open model does not
+keep the GPU busy.
 
-GPU memory is taken in small blocks, as a block is given back only once all in it is freed,
-and a resize replaces fields of hundreds of MB.
+GPU memory is allocated in small blocks. A block is released only when everything in it has
+been freed, and a resize replaces fields of hundreds of MB.
 
 ## Code
 

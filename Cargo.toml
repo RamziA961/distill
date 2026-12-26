@@ -15,25 +15,22 @@ members = [
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
+# Keep on the version Bevy uses, so that they share types.
 glam = "0.33"
-# A fast hash for maps keyed by small values, such as a mesh's edges; the version Bevy
-# pulls in.
 rustc-hash = "2.1"
 thiserror = "2"
-# The versions Bevy uses.
+# Keep ron and zip on the versions Bevy uses.
 ron = "0.12"
 zip = { version = "9.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
-# An enum's variants, listed and named from the enum itself.
 strum = { version = "0.28", features = ["derive"] }
-# Keep naga, wesl and wgpu on the versions Bevy uses, so their types are Bevy's.
+# Keep naga, wesl and wgpu on the versions Bevy uses, so that they share its types.
 naga = "30"
 wesl = { version = "0.6", features = ["naga-ext"] }
-# The lexer wesl parses with; the editor colours scripts with it.
+# Keep on the version wesl uses.
 wgsl-parse = "0.6"
-# "std" makes wgpu's error scopes per thread. Without it there is one stack for every
-# thread, and Bevy compiling pipelines on its task threads pops scopes out of order with
-# ours, which wgpu treats as a panic.
+# "std" gives each thread its own stack of error scopes. Without it, Bevy's pipeline
+# compilation on other threads pops scopes out of order with ours, and wgpu panics.
 wgpu = { version = "30", default-features = false, features = ["naga-ir", "std", "wgsl"] }
 
 [dependencies]
@@ -44,40 +41,34 @@ distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
 distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
-# The editor's icons, for the egui bevy_egui uses.
+# Keep on a version made for bevy_egui's egui.
 egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
-# Native file dialogs for opening and saving objects: the desktop portal on Linux.
 rfd = "0.18.0"
 serde = { workspace = true }
 strum = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
-# The time of day, which std has none of in a browser.
+# std's clock does not work in a browser.
 web-time = { version = "1.1", features = ["serde"] }
 wgsl-parse = { workspace = true }
-# Slices in one file.
 zip = { workspace = true }
 
-# The user's data folder, for copies of unsaved changes.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "7.0"
 
-# In a browser: WebGPU, which Bevy leaves out unless asked.
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }
-# Tells when a page lets go of its copy of unsaved changes.
 async-channel = "2.5"
-# Downloads, and copies of unsaved changes.
 js-sys = "0.3"
-# With the file picked, as rfd never answers for one that cannot be read.
+# Gives access to the picked file itself, because rfd never answers if it cannot be read.
 rfd = { version = "0.18.0", features = ["file-handle-inner"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "IdbDatabase", "IdbFactory", "IdbKeyRange", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "DomException", "Url", "Window"] }
 
-# Finds what the editor draws by its name, in tests; the version made for egui's.
 [dev-dependencies]
+# Keep on a version made for bevy_egui's egui.
 kittest = "0.4"
 
 [[test]]
@@ -86,48 +77,41 @@ required-features = ["gpu-tests"]
 
 [profile.dev]
 opt-level = 1
-# Line numbers for backtraces, without the variables and types a debugger reads, which
-# make compiling and linking take much more memory.
+# Enough for backtraces. Full debug info makes compiling and linking use much more memory.
 debug = "line-tables-only"
 
-# Dependencies are not stepped through, so they carry no debug information.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
 
-# Loops over every voxel of a field, such as the model's size and volume, take seconds at
-# opt-level 1.
+# Its loops over every voxel take seconds at opt-level 1.
 [profile.dev.package.distill_core]
 opt-level = 3
 
-# Release, with line numbers for a profiler to name the code it samples.
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
 
-# For the web page: small to download. Names, about half of it, are dropped by wasm-opt.
-[profile.web]
+# Do not call this "web". Cargo would put build scripts and proc macros in target/web, which
+# Trunk empties, so every build would recompile all dependencies.
+[profile.web-release]
 inherits = "release"
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# What reads, voxelizes and writes meshes on the CPU, for as long as the page is held up.
-[profile.web.package.distill_core]
+# Its CPU work on meshes blocks the page, so speed matters more than size.
+[profile.web-release.package.distill_core]
 opt-level = 3
 
 [features]
-# Wireframes, of the grid's box and the source mesh, and asset hot reload.
-distill-dev = [
-    # Reloads assets, scripts included, when their files change.
-    "bevy/file_watcher",
-]
-# A control server for driving the app from outside, such as from a coding agent: Bevy's
-# remote protocol (JSON-RPC over HTTP on localhost:15702) with distill's own methods. It
-# lets anything on this machine change the app, so it is never on by default.
+# Wireframes and asset hot reload.
+distill-dev = ["bevy/file_watcher"]
+# The control server on localhost:15702. It lets any program on this machine change the app,
+# so it is never on by default.
 remote = ["bevy/bevy_remote", "bevy/png"]
-# Tracing spans for profiling (e.g. with Tracy). Adds runtime overhead, so opt-in.
+# Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]
-# Builds the tests that need a GPU (`mise run test-gpu`). CI has none, so it leaves them out.
+# Builds the tests that need a GPU, which CI does not have.
 gpu-tests = []
 default = ["distill-dev"]

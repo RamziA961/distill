@@ -1,7 +1,7 @@
 # Using distill
 
-How to work with models in distill's window. [CLI.md](CLI.md) covers working without one,
-and [GLOSSARY.md](GLOSSARY.md) the words used here.
+This page explains how to work with models in distill's window. To work without a window,
+see [CLI.md](CLI.md). [GLOSSARY.md](GLOSSARY.md) defines the terms used here.
 
 - [Objects](#objects)
 - [The pipeline](#the-pipeline)
@@ -13,19 +13,22 @@ and [GLOSSARY.md](GLOSSARY.md) the words used here.
 
 ## Objects
 
-The app works on one object at a time: a mesh and the pipeline run on it, saved together in
-a `.distill` file with the source of every script, so it opens anywhere. Started with no
-file, the app opens empty. From the **File** menu, open an object, import an OBJ, STL or
-glTF mesh, such as those in `assets/models`, or start a new object. The
-[command line](CLI.md) can do each as it starts the app.
+The app works on one object at a time. An object is a mesh and the pipeline that runs on it.
+Both are saved in one `.distill` file, along with the source of every script, so the file
+opens on any computer. If you start the app without a file, it opens empty. From the
+**File** menu you can open an object, start a new one, or import an OBJ, STL or glTF mesh,
+such as those in `assets/models`. You can also do any of these from the
+[command line](CLI.md) when you start the app.
 
-A glTF (`.glb` or `.gltf`) can hold a whole scene: its meshes come in as one, placed as in
-the scene the file opens on. One with a skeleton comes in posed as the file has it.
-Animation, materials and hidden nodes are left out. One compressed with Draco or Meshopt, or
-with GPU instances, is refused: export it without. Its other files must be in its folder.
+A glTF file (`.glb` or `.gltf`) can hold a whole scene. distill imports the scene that the
+file opens on, and joins its meshes into one, each in its place. A mesh with a skeleton is
+imported in the pose stored in the file. Animations, materials and hidden nodes are left
+out. distill cannot import files that use Draco or Meshopt compression or GPU instances, so
+export the file without them. If a glTF refers to other files, keep them in the same folder.
 
-A new object has no mesh: its steps add the shapes. Its first step starts as a ball, and the
-same script adds one to whatever other steps have made:
+A new object has no mesh, and its steps add the shapes. It starts with one step that adds a
+ball. You can use the same script in a later step to add a ball to what the other steps have
+made:
 
 ```wgsl
 import distill::sdf::{op_union, sphere};
@@ -37,52 +40,64 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ```
 
-Put another shape from the [library](../crates/distill_gpu/src/shaders/sdf.wesl) in the
-ball's place to add that instead. The object is worked on in a box about the origin, 2 units
-a side unless you change **Work box** in the top bar. The box sets how fine the detail is,
-so make it about the model's size; shapes can still reach past it.
+To add a different shape, replace the ball with another one from the
+[library](../crates/distill_gpu/src/shaders/sdf.wesl). You model inside a box around the
+origin, which is 2 units on each side unless you change **Work box** in the top bar. The
+size of the box determines how fine the detail is, so make it about as large as the model.
+Shapes can still extend past it.
 
-The window's title marks unsaved changes with `*`, and the app asks before losing them.
-Should it crash, or be stopped from its terminal, they are under **Restore**, at the top of
-the window, when it next starts, but for the last few seconds'. A notice says so once and
-goes by itself; the last ten stay there until you restore or discard them. Restored changes
-are still not saved: the object's own file is as you left it until you save. If you have
-saved the object since, it says so, and asks where to save what it restores. If it cannot
-read a copy, it says why and where the copy is. The list of changes to undo is not kept. In
-a browser the same goes for a tab that crashes, reloads or is closed with changes not saved.
+A `*` in the window's title means that you have unsaved changes. The app asks before you
+lose them.
+
+### Restoring changes after a crash
+
+If the app crashes or is stopped from its terminal, you can get your unsaved changes back,
+except for those from the last few seconds. The next time the app starts, a notice tells you
+about them once and then disappears. The changes stay in the **Restore** menu at the top of
+the window until you restore or discard them. The menu keeps the ten most recent copies.
+
+Restored changes are still unsaved, so the object's own file does not change until you save.
+If the file was saved after the copy was made, the app tells you, and asks where to save the
+restored version. If the app cannot read a copy, it tells you why and where the copy is. The
+undo history is not restored.
+
+In a browser, the same applies if a tab crashes, reloads or is closed while you have unsaved
+changes.
 
 ## The pipeline
 
-A pipeline is a list of steps run in order, each reading what the one before left. In the
-panel on the left you add and switch off steps, preview the model as any step leaves it (the
-eye), and select one to rename, move or remove it. Every change shows as soon as the steps
-have run again.
+A pipeline is a list of steps that run in order. Each step reads what the previous one
+produced. In the panel on the left you can add steps, switch them off, and click the eye to
+preview the model as it is after any step. Select a step to rename, move or remove it. A
+change shows as soon as the steps have run again.
 
-Undo and Redo, in the top bar, take back and put back changes to the steps, their scripts
-and their values. The clock beside them lists every change since the object was opened,
-marking those an agent made; click one to go back, or forward, to just after it.
+Undo and Redo in the top bar apply to changes to the steps, their scripts and their values.
+The clock next to them lists every change since the object was opened, and marks the changes
+made by an agent. Click a change to go back or forward to the moment just after it.
 
-**+ Add step**, or A over the 3D view, opens a window of steps to add, each with a picture
-of what it does. Type a few letters to find one, pick it with the arrows and press Enter, or
-click it; the categories down the side show one kind at a time. **Blank script** adds one to
-write yourself.
+To add a step, click **+ Add step**, or press A with the cursor over the 3D view. This opens
+a window with a picture of what each step does. Type a few letters to search, choose a step
+with the arrow keys and press Enter, or click it. The categories on the side show one kind
+of step at a time. Choose **Blank script** to write a step yourself.
 
-A shape, such as a ball or a cylinder, has an **operation**: Union adds it to the model,
-Subtraction cuts it away, and Intersection keeps only what is inside it. A peg and the hole
-for it are the same step. It starts at the top of the model, where it shows; set `x`, `y`
-and `z` to move it.
+Shapes such as balls and cylinders have an **operation**. Union adds the shape to the model,
+Subtraction cuts it away, and Intersection keeps only the part of the model inside the
+shape. You can therefore use the same step for a peg and for the hole it fits into. A new
+shape starts at the top of the model, where you can see it. Set `x`, `y` and `z` to move it.
 
-The steps are ready-made scripts, but for **True distances**, which is built in as no script
-can do it; the icon before a step says which kind it is. A ready-made step's values start at
-sizes and places that suit the model as it is then, and do not follow it afterwards. It is
-your own once added: change its values or its script as you like.
+All of these steps are ready-made scripts except **True distances**, which is built in
+because a script cannot do what it does. The icon next to each step shows which kind it is.
+A ready-made step starts with sizes and positions that suit the model at that moment, and
+they do not adjust if the model changes later. Once you have added a step, you can change
+its values and its script as you like.
 
 ## Scripts
 
-Select a step to edit its script in the panel along the bottom; a built-in one has none, and
-the panel on the left says what it does. A script is a WESL function that returns the new
-distance at a point `p`, given the distance `d` the steps before left there, negative inside
-the solid. Its `override` declarations are its parameters:
+Select a step to edit its script in the panel at the bottom. A built-in step has no script,
+so the panel on the left describes what it does instead. A script is a WESL function that
+runs at each point `p`. It receives `d`, the distance that the previous steps produced at
+that point, and returns the new distance. Distances are negative inside the solid. The
+script's parameters are its `override` declarations:
 
 ```wgsl
 override amount: f32 = 0.05;
@@ -92,107 +107,121 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 }
 ```
 
-Each parameter has a field on the left, below the steps: drag it, or click to type. Hover
-over its name to read the comment above it in the script. `@choices(Union, Subtraction)`
-before a `u32` or `i32` one makes its field a list, whose names stand for 0, 1 and on. The
-model follows as you drag, and a whole drag is one change to undo. The arrow beside a value
-goes back to the script's own. A value whose parameter is no longer in the script stops the
-step until you remove it.
+Each parameter has a field on the left, below the steps. Drag the field, or click it to type
+a value. Hover over the parameter's name to read the comment above it in the script. The
+model updates while you drag, and the whole drag counts as one change for undo. The arrow
+next to a value resets it to the script's default. If you remove a parameter from the script
+but the step still has a value for it, the step does not run until you remove the value.
 
-Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
-and cut them (`distill::sdf`), ways to turn, place, mirror, repeat, twist and bend shapes or
-the model (`distill::space`), noise (`distill::noise`), patterns to texture a surface with
-(`distill::pattern`), and reading and smoothing the field (`distill::script`). The examples
-in `assets/scripts` show what they can do.
+To show a `u32` or `i32` parameter as a list, put `@choices(Union, Subtraction)` before it.
+The names stand for 0, 1 and so on.
 
-A script that does not compile shows its error beside the line it is on, and its last
-version that did keeps running. A parameter that needs a value is marked the same way, and
-so is a step whose surface may have holes. The first is also beside the step's name: click
-it to go to its line.
+Scripts can import these modules from the `distill` library:
 
-Drag the edge of either panel to resize it, or past its smallest size to hide it. The
-buttons at the right of the top bar show and hide them too. The button in the script panel's
-corner moves the script to a window of its own, such as on another screen; close that
-window, or press its button, to put the script back.
+- `distill::sdf`: shapes, and ways to combine, hollow and cut them
+- `distill::space`: ways to turn, place, mirror, repeat, twist and bend shapes or the model
+- `distill::noise`: noise
+- `distill::pattern`: patterns for texturing a surface
+- `distill::script`: functions for reading and smoothing the field
+
+The examples in `assets/scripts` show what they can do.
+
+If a script does not compile, the error is shown next to the line that caused it, and the
+last version that compiled keeps running. The script panel also marks parameters that need a
+value, and steps whose surface may have holes. The first problem is shown next to the step's
+name too. Click it to go to its line.
+
+To resize either panel, drag its edge. To hide it, drag the edge past the panel's smallest
+size. The buttons at the right of the top bar also show and hide the panels. The button in
+the corner of the script panel moves the script to its own window, for example to put it on
+another screen. To put it back, close that window or press its button.
 
 ## Looking inside and measuring
 
-The toolbar at the top of the 3D view holds the tools for inspecting the result:
+The toolbar at the top of the 3D view has the tools for inspecting the result:
 
-- **Source mesh** (M): shows the mesh the object was made from in the result's place, and
-  the result again, to see what the steps changed. The tools for the result wait meanwhile.
+- **Source mesh** (M): switches between the result and the mesh the object was made from, so
+  you can see what the steps changed. The tools for the result are not available while the
+  source mesh is shown.
 - **View mode**, one of:
-  - Shaded: the surface.
-  - Thin walls: marks walls thinner than the thickness set beside it, such as a printer's
-    thinnest wall, red where thinnest.
-  - Step count: colours each ray by how many times it sampled the field, to see where
-    drawing is costly.
-  - Sign: an x-ray shading each ray by how much of it is inside the solid, so cavities,
-    walls and stray specks show without a section. Red marks where the inside reaches the
-    grid's edge, a sign error from a mesh with holes.
-- **Section**: cuts the model with a plane to show inside it, such as a hollow's wall. The
-  buttons set it square to X, Y or Z, flip which side is cut away and move it, and the
-  colours beside them say what they mark. In the 3D view, drag its arrow to move it and its
-  rings to tilt it. A rectangle on the plane marks the solid it cuts, and the corner of the
-  3D view gives its size.
-- **Ruler**: click two points on the surface for the distance between them and its X, Y and
-  Z parts. Hovering shows the coordinates of the point under the cursor; drag an end to move
-  it. Hold Shift to keep the line along X, Y or Z.
-- **Thickness**: hover the surface to see the wall there and the gaps either side of it,
-  along the surface's normal; click to keep it, read again as the model changes. On a
-  section's cut face it measures across the wall the cut shows.
-- **Light from the camera**: has the lights follow the camera, so whatever you look at is
-  well lit. Otherwise they stay where they are, brightest on the model's front.
-- **Floor**: shows or hides the grid under the model's lowest point. Its lines are in model
-  units, spread out by tens as you zoom out; hover the button for how far apart they are.
-  The red line is where Z is 0 and the blue one where X is 0. From below, the floor is not
-  drawn, so you can see what the model stands on.
+  - Shaded: shows the surface.
+  - Thin walls: marks walls that are thinner than the thickness set next to it, such as the
+    thinnest wall your printer can make. The thinnest parts are red.
+  - Step count: colours each ray by how many times it sampled the field, which shows where
+    drawing is slow.
+  - Sign: an x-ray view that shades each ray by how much of it is inside the solid. It shows
+    cavities, walls and stray specks without a section. Red marks places where the inside
+    reaches the edge of the grid, which is an error caused by a mesh with holes.
+- **Section**: cuts the model with a plane to show what is inside, such as the wall of a
+  hollow model. The buttons align the plane with X, Y or Z, move it, and flip which side is
+  cut away. The colours next to them explain what is marked. In the 3D view, drag the arrow
+  to move the plane and the rings to tilt it. A rectangle on the plane marks the solid that
+  it cuts, and the corner of the 3D view shows the size of that solid.
+- **Ruler**: click two points on the surface to measure the distance between them, and its
+  X, Y and Z parts. When you hover, it shows the coordinates of the point under the cursor.
+  Drag an end to move it. Hold Shift to keep the line along X, Y or Z.
+- **Thickness**: hover over the surface to see the thickness of the wall there and the size
+  of the gaps on either side, measured along the surface's normal. Click to keep a
+  measurement, which then updates as the model changes. On the cut face of a section, it
+  measures across the wall that the cut shows.
+- **Light from the camera**: makes the lights follow the camera, so that whatever you look
+  at is well lit. Otherwise the lights stay in place and are brightest on the front of the
+  model.
+- **Floor**: shows or hides the grid under the model's lowest point. The spacing of its
+  lines is in model units, and grows in powers of ten as you zoom out. Hover over the button
+  to see the current spacing. The red line is where Z is 0, and the blue line is where X
+  is 0. The floor is not drawn when you look from below, so that you can see the underside
+  of the model.
 
-The cube in the top right corner shows which way you are looking. Click a side, an edge or a
-corner to look from there, drag it to turn the model, or click an arrow to turn it an eighth
-of the way round. The lines along it are the model's X, Y and Z. The camera button under it
-has the front, side and top views, and frames the model.
+The cube in the top right corner shows which way you are looking. Click a side, edge or
+corner of the cube to look from there. Drag the cube to turn the model, or click an arrow to
+turn it by an eighth of a full turn. The lines along the cube are the model's X, Y and Z
+axes. The camera button below the cube offers the front, side and top views, and can frame
+the model.
 
-The bottom left corner of the 3D view shows the model's size and volume, the size of the
-solid the section cuts, and the colours of the view mode. Hover any of them for what it
-means.
+The bottom left corner of the 3D view shows the size and volume of the model, the size of
+the solid that the section cuts, and the colours of the view mode. Hover over any of them
+for an explanation.
 
-Warnings show there too, over the size, when the model is cut off at a side, has less detail
-than set to fit in memory, or may have holes or missing parts. Hover one for what to do.
+Warnings appear above the size. They tell you when the model is cut off at a side, when it
+has less detail than you set because it has to fit in memory, and when it may have holes or
+missing parts. Hover over a warning to see what you can do about it.
 
 ## Exporting
 
-Export (Ctrl + E, or the button in the top bar) opens a panel to pick a format in:
+Press Ctrl + E, or click Export in the top bar, to open a panel where you choose a format:
 
-- **STL** for 3D printing, or **OBJ** for modelling. The export button then asks for the
-  file to write.
-- **PNG slices** (Ctrl + Shift + E opens the panel on them): an image for each layer of
-  voxels, showing the inside and outside, the signed or absolute distance, or one image of
-  the surface seen from above. The export button then asks for the file to write: a zip of
-  the images, such as `cow_occ.zip`, or a PNG if there is only one.
+- **STL** for 3D printing, or **OBJ** for modelling. The export button then asks where to
+  save the file.
+- **PNG slices**: one image for each layer of voxels, showing the inside and outside, the
+  signed distance or the absolute distance. You can also export a single image of the
+  surface seen from above. The export button then asks where to save a zip of the images,
+  such as `cow_occ.zip`, or a PNG if there is only one image. Press Ctrl + Shift + E to open
+  the panel with this format selected.
 
-It keeps the format and the folder until the app closes, and waits for the steps to finish
-before it writes. A note says what was saved and where.
+The panel remembers the format and the folder until you close the app. An export waits for
+the steps to finish before it writes the file, and a note then tells you what was saved and
+where.
 
-In a browser, exporting and saving download the file instead, to wherever the browser keeps
-downloads. A page cannot tell whether a download was cancelled, so an object counts as saved
-once its download starts. Until then, the browser asks before it closes the tab. A `.gltf`
-that needs other files beside it cannot be imported there: use a `.glb`.
+In a browser, exporting and saving download the file to the browser's usual download
+location. A web page cannot tell whether you cancelled a download, so an object counts as
+saved as soon as its download starts. Until then, the browser asks before it closes the tab.
+In a browser you cannot import a `.gltf` that needs other files, so use a `.glb` instead.
 
 ## Size and detail
 
-Sizes are in model units, the mesh's own if there is one.
+Sizes are in model units, which are the mesh's own units if there is a mesh.
 
-The model is held on a grid of voxels, as many as a cube of 512 a side has, spent on the box
-around the mesh. Details thinner than about two voxels are lost. Steps that grow or move the
-model get room around it by themselves.
+The model is held on a grid of voxels. By default the grid has as many voxels as a cube with
+512 on each side, spread over the box around the mesh. Details thinner than about two voxels
+are lost. If steps grow or move the model, the grid makes room for it automatically.
 
-A spinner turns in the bottom right corner while a change is worked out. Until it goes, the
-view may still show the model as it was before.
+A spinner in the bottom right corner shows that a change is being computed. Until it
+disappears, the view may still show the previous version of the model.
 
-The voxels are coarser for a model whose surface would take more memory than its budget, 256
-MiB, or whose result reaches far past the mesh. A result with no end on some side, such as a
-ground plane, is cut at the grid's edge.
+The voxels are larger if the model's surface would need more memory than its budget of 256
+MiB, or if the result extends far past the mesh. A result that is endless on some side, such
+as a ground plane, is cut off at the edge of the grid.
 
 ## Controls
 
@@ -212,6 +241,7 @@ ground plane, is cut at the grid's edge.
 | M | Show the source mesh in place of the result, or the result again |
 | ? | Show or hide the list of controls |
 
-Ctrl is ⌘ on a Mac. The mouse moves the camera only over the 3D view, and single keys (F, M,
-the numpad, ?) work only there and while no text field has the keyboard; click outside the
-panel to give them back. Ctrl + Z in the script editor undoes typing there instead.
+On a Mac, use ⌘ instead of Ctrl. The mouse moves the camera only when it is over the 3D
+view. The single keys (F, M, the numpad and ?) also work only there, and only while no text
+field is active. To leave a text field, click outside the panel. In the script editor,
+Ctrl + Z undoes your typing instead.
