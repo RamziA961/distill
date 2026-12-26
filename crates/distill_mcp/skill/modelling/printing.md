@@ -31,6 +31,7 @@ chose and which value changes it, as the first print often shows that it needs t
 ## Hollow prints
 
 Resin and powder are left inside a closed hollow, so it needs holes; filament needs none.
+`measure` with `shape: true` gives a `space_count` of 0 once every space has a way out.
 
 - **Make at least two**: one to empty it and one to let air in. They go after the hollow,
   through the wall and into every space inside.

@@ -55,7 +55,11 @@ before a `true_distances`: see *Textured surface*.
 they are. `knurl`, `hexagons`, `scales` and `weave` are flat patterns: `laid` 0 lays them on
 from all sides, blended where the surface turns, and 1 wraps them round an upright line,
 which runs on without a seam and leaves the ends plain. Wrapped, set `radius` to where the
-surface is, or the pattern comes out stretched; on a shape that tapers, to about its middle.
+surface is, or the pattern comes out stretched. 2 is for a shape that narrows to a point, as
+an egg or a bud does: it is wrapped too, but gets smaller towards the top and the bottom.
+There `radius` is the widest part's, and `centre_y` and `half_height` say how far up and
+down the shape goes. Unlike the others it covers flat ends as well, so cut a flat base after
+it.
 
 - Make `size` ten voxels or more, or it blurs away, and `depth` a tenth to a quarter of it.
 - It raises the surface by up to `depth`, so a part that must fit another needs that taken

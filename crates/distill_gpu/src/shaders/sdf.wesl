@@ -111,7 +111,7 @@ fn prism(p: vec3<f32>, radius: f32, half_height: f32, sides: f32) -> f32 {
     let q = length(p.xz) * vec2<f32>(abs(sin(from_middle)), cos(from_middle));
     let past = q - radius * vec2<f32>(sin(half_turn), cos(half_turn));
     let outline = length(vec2<f32>(max(past.x, 0.0), past.y)) * sign(past.y);
-    return flat_ended(outline, p.y, half_height);
+    return raised(outline, p.y, half_height);
 }
 
 /// A wedge, or ramp: the lower half of a `box` of `half_size`, cut from its top edge at the
@@ -131,7 +131,7 @@ fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
     let slope = q - down * clamp(dot(q, down) / max(dot(down, down), 1e-20), -1.0, 1.0);
     let nearest = sqrt(min(dot(slope, slope), min(dot(bottom, bottom), dot(back, back))));
     let inside = q.x > -h.x && q.y > -h.y && dot(q, h.yx) < 0.0;
-    return flat_ended(select(nearest, -nearest, inside), p.x, half_size.x);
+    return raised(select(nearest, -nearest, inside), p.x, half_size.x);
 }
 
 /// A tube around the y axis, open at both ends: `radius` to its outside, with a wall
@@ -144,14 +144,59 @@ fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
 /// ```
 fn tube(p: vec3<f32>, radius: f32, thickness: f32, half_height: f32) -> f32 {
     let half_wall = 0.5 * thickness;
-    return flat_ended(abs(length(p.xz) - radius + half_wall) - half_wall, p.y, half_height);
+    return raised(abs(length(p.xz) - radius + half_wall) - half_wall, p.y, half_height);
 }
 
-// The solid that a flat shape makes along an axis, its ends flat: `outline` is the distance
-// to the flat shape, and `along` how far along the axis from the solid's middle.
-fn flat_ended(outline: f32, along: f32, half_height: f32) -> f32 {
+/// A flat shape given a thickness, with flat ends: `outline` is the distance to the flat shape,
+/// negative inside it, and `along` how far `p` is from the middle, along the way it is raised.
+/// For the outline, use `polygon`, or join and cut flat shapes as you would solid ones: a disc
+/// is `length(p.xz) - radius`.
+///
+/// ```
+/// // A washer lying on the model.
+/// let outline = op_difference(length(p.xz) - 0.4, length(p.xz) - 0.2);
+/// return op_union(d, raised(outline, p.y - 0.75, 0.1));
+/// ```
+fn raised(outline: f32, along: f32, half_height: f32) -> f32 {
     let q = vec2<f32>(outline, abs(along) - half_height);
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
+}
+
+/// The distance to a flat shape with straight sides, negative inside: the first `count` of
+/// `corners`, 3 to 16 of them, in order round it either way, joined up. Its sides may turn in,
+/// as a star's do, but not cross. Subtract a radius to round its corners, and give it to
+/// `raised` for a solid.
+///
+/// ```
+/// // An arrowhead on the model, pointing along +x.
+/// var corners: array<vec2<f32>, 16>;
+/// corners[0] = vec2<f32>(0.5, 0.0);
+/// corners[1] = vec2<f32>(-0.4, 0.3);
+/// corners[2] = vec2<f32>(-0.2, 0.0);
+/// corners[3] = vec2<f32>(-0.4, -0.3);
+/// return op_union(d, raised(polygon(p.xz, corners, 4u), p.y - 0.75, 0.1));
+/// ```
+fn polygon(q: vec2<f32>, corners: array<vec2<f32>, 16>, count: u32) -> f32 {
+    // What is given to a function can only be read at places known beforehand.
+    var corner = corners;
+    let sides = clamp(count, 1u, 16u);
+    var nearest = 1e30;
+    var inside = false;
+    var start = corner[sides - 1u];
+    for (var i = 0u; i < sides; i++) {
+        let to = corner[i];
+        let side = to - start;
+        let away = q - start;
+        let part = clamp(dot(away, side) / max(dot(side, side), 1e-20), 0.0, 1.0);
+        let off = away - part * side;
+        nearest = min(nearest, dot(off, off));
+        // Inside, a line out along x crosses an odd number of sides.
+        if (start.y > q.y) != (to.y > q.y) && away.x < side.x * away.y / side.y {
+            inside = !inside;
+        }
+        start = to;
+    }
+    return select(1.0, -1.0, inside) * sqrt(nearest);
 }
 
 /// An ellipsoid reaching `radii` from its centre along each axis. Not an exact distance: right

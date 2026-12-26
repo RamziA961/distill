@@ -27,8 +27,8 @@ pub struct MeasureParams {
     /// hollow saves.
     #[serde(default)]
     pub volume: bool,
-    /// What the solid is like as a whole: whether it is in one piece, what it rests on, and
-    /// its size at heights from bottom to top. Far cheaper than looking, and surer of what
+    /// What the solid is like as a whole: whether it is in one piece, whether spaces are
+    /// closed up in it, what it rests on, and its size at heights from bottom to top. Far cheaper than looking, and surer of what
     /// touches.
     #[serde(default)]
     pub shape: bool,

@@ -160,3 +160,69 @@ fn a_surface_faces_away_from_the_solid() {
         on_the_field.then(|| p.length() - 1.1)
     });
 }
+
+/// On eggs taller than wide, wider than tall and round, a small square of the surface is a
+/// square of the pattern, smaller the nearer the axis.
+#[test]
+fn a_pattern_on_an_egg_keeps_its_proportions() {
+    const COUNT: f32 = 12.0;
+    let grid = grid();
+    for (radius, half_height) in [(0.5, 0.9), (0.9, 0.5), (0.8, 0.8)] {
+        // `around_egg`'s place up the pattern, which is the same all the way round.
+        let source = format!(
+            "import distill::pattern::around_egg;
+             import distill::script::voxel_size;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 return 0.1 * voxel_size() * around_egg(p, {COUNT:?}, {radius:?}, {half_height:?}).y;
+             }}"
+        );
+        let values = run(&grid, &[(&source, &[])]);
+        let up = |v: UVec3| values[grid.linear_index(v)] / (0.1 * grid.voxel_size);
+        let mut checked = 0;
+        for v in voxels(&grid) {
+            let p = grid.voxel_center(v);
+            let r = Vec2::new(p.x, p.z).length();
+            let on = Vec2::new(r / radius, p.y / half_height).length() - 1.0;
+            let edge = v.cmplt(UVec3::ONE).any() || (v + 1).cmpge(grid.resolution).any();
+            if edge || on.abs() > 0.03 || r < 0.35 * radius {
+                continue;
+            }
+            let slope = Vec3::from_array(
+                [UVec3::X, UVec3::Y, UVec3::Z]
+                    .map(|axis| (up(v + axis) - up(v - axis)) / (2.0 * grid.voxel_size)),
+            );
+            let across = COUNT / (std::f32::consts::TAU * r);
+            // Along the surface only.
+            let egg = Vec3::new(radius, half_height, radius);
+            let ratio = slope.reject_from(p / (egg * egg)).length() / across;
+            assert!(
+                (ratio - 1.0).abs() < 0.08,
+                "{radius} by {half_height}: {ratio} at {p}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 100, "{checked}");
+    }
+}
+
+/// Its axis on a column of voxels, where the way round is not told and the pattern has no size.
+#[test]
+fn a_pattern_on_an_egg_is_a_number_along_its_axis() {
+    let grid = grid();
+    let axis = grid.voxel_center(grid.resolution / 2);
+    let source = format!(
+        "import distill::pattern::{{around_egg, knurl}};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+             let q = p - vec3<f32>({:?}, 0.0, {:?});
+             let narrower = min(length(q.xz) / 0.6, 1.0);
+             return d - 0.04 * narrower * knurl(around_egg(q, 20.0, 0.6, 0.8));
+         }}",
+        axis.x, axis.z
+    );
+    let values = run(&grid, &[(&source, &[])]);
+    // The ball itself there, its tips included.
+    assert_field(&grid, &values, 1e-3, |v, p| {
+        let on_axis = v.x == grid.resolution.x / 2 && v.z == grid.resolution.z / 2;
+        on_axis.then_some(p.length() - 1.0)
+    });
+}

@@ -347,6 +347,172 @@ fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
     glam::Quat::from_axis_angle(axis, -angle) * p
 }
 
+/// An L, its corner turning in: a square with a quarter cut away.
+#[test]
+fn a_polygon_is_the_distance_to_its_sides() {
+    for backwards in [false, true] {
+        let corners = [
+            (-0.6, -0.6),
+            (0.6, -0.6),
+            (0.6, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.6),
+            (-0.6, 0.6),
+        ];
+        let set: String = (corners.iter().enumerate())
+            .map(|(i, (x, y))| {
+                let i = if backwards { 5 - i } else { i };
+                format!("corners[{i}] = vec2<f32>({x:?}, {y:?});")
+            })
+            .collect();
+        let script = format!(
+            "import distill::sdf::{{polygon, raised}};
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 var corners: array<vec2<f32>, 16>;
+                 {set}
+                 return raised(polygon(p.xy, corners, 6u), p.z, 0.3);
+             }}"
+        );
+        check(&script, 1e-5, |p| {
+            let slab = |center: Vec3, half: Vec3| cuboid(p - center, half);
+            let low = slab(Vec3::new(0.0, -0.3, 0.0), Vec3::new(0.6, 0.3, 0.3));
+            let left = slab(Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.6, 0.3));
+            if low.min(left) > 0.0 {
+                return low.min(left);
+            }
+            // Inside, to the nearest side, end or the corner that turns in.
+            let to_corner = Vec2::new(p.x.min(0.0), p.y.min(0.0)).length();
+            let sides = [
+                p.x + 0.6,
+                p.y + 0.6,
+                0.6 - p.x,
+                0.6 - p.y,
+                0.3 - p.z.abs(),
+                to_corner,
+            ];
+            -sides.into_iter().fold(f32::MAX, f32::min)
+        });
+    }
+}
+
+/// Five balls on a ring, two either side of the one on the +x side.
+#[test]
+fn copies_go_round_from_the_x_axis() {
+    check(
+        "import distill::sdf::sphere;
+         import distill::space::repeat_around;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             return sphere(repeat_around(p, 0.6, 2.0) - vec3<f32>(0.8, 0.1, 0.0), 0.15);
+         }",
+        1e-5,
+        |p| {
+            let balls = (-2..=2).map(|copy| {
+                let (sin, cos) = (0.6 * copy as f32).sin_cos();
+                (p - Vec3::new(0.8 * cos, 0.1, -0.8 * sin)).length() - 0.15
+            });
+            // On the far side of the axis from them, the nearest is told by its angle.
+            balls.fold(f32::MAX, f32::min)
+        },
+    );
+}
+
+/// The curve through points found by going along it in small steps.
+#[test]
+fn what_is_laid_along_a_curve_keeps_its_length() {
+    let (a, b, c) = (
+        Vec3::new(-0.7, -0.4, 0.1),
+        Vec3::new(0.0, 0.8, -0.2),
+        Vec3::new(0.6, -0.3, 0.3),
+    );
+    let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
+    const STEPS: usize = 4000;
+    let points: Vec<Vec3> = (0..=STEPS).map(|i| at(i as f32 / STEPS as f32)).collect();
+    let mut along = vec![0.0_f64];
+    for pair in points.windows(2) {
+        along.push(along.last().unwrap() + f64::from(pair[0].distance(pair[1])));
+    }
+    let total = along[STEPS];
+    // Three balls: in the middle, and halfway from there to each end.
+    let balls: Vec<Vec3> = [0.25, 0.5, 0.75]
+        .map(|part| points[along.partition_point(|l| *l < part * total)])
+        .to_vec();
+    let vector = |v: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", v.x, v.y, v.z);
+    let curve = format!("{}, {}, {}", vector(a), vector(b), vector(c));
+    let script = format!(
+        "import distill::sdf::{{op_union, sphere}};
+         import distill::space::{{along_curve, curve_length, repeat}};
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+             let q = along_curve(p, {curve});
+             let spacing = vec3<f32>(0.25 * curve_length({curve}), 1.0, 1.0);
+             let tube = length(q.yz) - 0.05;
+             return op_union(tube, sphere(repeat(q, spacing, vec3<f32>(1.0, 0.0, 0.0)), 0.12));
+         }}"
+    );
+    let grid = grid();
+    let values = run(&grid, &[(&script, &[])]);
+    assert_field(&grid, &values, 0.01, |_, p| {
+        let ball = |center: &Vec3| p.distance(*center) - 0.12;
+        let near = balls.iter().map(ball).fold(f32::MAX, f32::min);
+        let tube = points
+            .iter()
+            .step_by(20)
+            .map(|q| p.distance(*q))
+            .fold(f32::MAX, f32::min);
+        // On the surface of a ball, which bends with the curve, and away from the ends, past
+        // which the tube goes on.
+        let past = p.distance(a).min(p.distance(c)) < 0.4;
+        (!past && near.min(tube - 0.05).abs() < 0.03).then_some(near.min(tube - 0.05))
+    });
+}
+
+/// Pulled towards one of its ends, a curve is straight and stops there: what is laid along it
+/// keeps its end square, and goes on the same way.
+#[test]
+fn a_curve_may_be_pulled_towards_an_end() {
+    // Far from the origin, where rounding tells most, and moved back to the grid.
+    let a = Vec3::new(1.1, 0.7, 0.3);
+    let along = Vec3::new(0.7, 0.3, 0.1);
+    let c = a + along;
+    let vector = |v: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", v.x, v.y, v.z);
+    for b in [a, c] {
+        // As long as to reach 0.2 past each end, and round, as which way is up is not told.
+        let script = format!(
+            "import distill::sdf::raised;
+             import distill::space::along_curve;
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                 let q = along_curve(p + {}, {}, {}, {});
+                 return raised(length(q.yz) - 0.2, q.x, {:?});
+             }}",
+            vector(a.midpoint(c)),
+            vector(a),
+            vector(b),
+            vector(c),
+            0.5 * along.length() + 0.2,
+        );
+        check(&script, 2e-3, |p| {
+            let x = p.dot(along.normalize());
+            let side = p.reject_from(along).length() - 0.2;
+            let end = x.abs() - 0.5 * along.length() - 0.2;
+            side.max(end).min(0.0) + Vec2::new(side, end).max(Vec2::ZERO).length()
+        });
+    }
+}
+
+#[test]
+fn a_curve_may_be_straight() {
+    check(
+        "import distill::sdf::box;
+         import distill::space::along_curve;
+         fn sdf(p: vec3<f32>, d: f32) -> f32 {
+             let a = vec3<f32>(-0.6, 0.0, 0.0);
+             let q = along_curve(p, a, vec3<f32>(0.0), -a);
+             return box(q, vec3<f32>(0.8, 0.2, 0.2));
+         }",
+        1e-4,
+        |p| cuboid(p, Vec3::new(0.8, 0.2, 0.2)),
+    );
+}
+
 #[test]
 fn the_shapes_match_their_formulas() {
     check(

@@ -144,3 +144,4 @@ none.
 | 2026-12-26 | A ready-made lattice: an outer wall with rods, a gyroid or a honeycomb inside, from a new library module, `distill::lattice`. The advice on printing is a modelling guide of its own. |
 | 2026-12-26 | A script guides its values with `@min`, `@max` and `@nudge`, which the panel's fields and `set_value` keep to. The script itself may hold any value. |
 | 2026-12-26 | A ready-made Voronoi web: round strands along the surface with irregular holes between, closed where a part is too narrow for one. It is made with `web`, new in `distill::lattice`. |
+| 2026-12-26 | `measure` tells of the spaces closed up in a solid, found as its pieces are. The library can raise a flat outline, lay shapes along a curve and wrap a pattern on an egg, which four of the ready-made surfaces use. |

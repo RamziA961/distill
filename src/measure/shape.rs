@@ -16,16 +16,21 @@ pub(super) fn shape(field: &Field) -> Shape {
             section.max.to_array().map(place),
         )
     };
-    let (min, max) = corners(&shape.base);
-    Shape {
-        piece_count: shape.pieces.len(),
-        pieces: (shape.pieces.iter().take(PIECES_TOLD))
+    let told = |pieces: &[distill_core::Piece]| {
+        (pieces.iter().take(PIECES_TOLD))
             .map(|piece| Piece {
                 min: piece.bounds.min.to_array().map(place),
                 max: piece.bounds.max.to_array().map(place),
                 volume: four_figures(piece.volume),
             })
-            .collect(),
+            .collect()
+    };
+    let (min, max) = corners(&shape.base);
+    Shape {
+        piece_count: shape.pieces.len(),
+        pieces: told(&shape.pieces),
+        space_count: shape.spaces.len(),
+        spaces: told(&shape.spaces),
         center_of_mass: Some(shape.center_of_mass.to_array().map(place)),
         base: Some(Base { min, max }),
         levels: (shape.levels.iter())
