@@ -1,7 +1,7 @@
 // Covers the model in strands woven over and under each other, as a basket or cloth.
 //
-// Use it for a basket, a cushion or fabric. Add it last, after cuts and Hollow, as it distorts
-// the distances.
+// Use it for a basket, a cushion or fabric. Add it after cuts. Before Hollow or Lattice, add
+// True distances between them for an even wall; after them, it is on the inside too.
 
 import distill::pattern::{around, facing, weave};
 import distill::script::surface_normal;

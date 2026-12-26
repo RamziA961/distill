@@ -1,7 +1,8 @@
 // Covers the model in six-sided tiles with grooves between, as a honeycomb.
 //
-// Use it as armour, a turtle's shell or a modern pattern. Add it last, after cuts and Hollow,
-// as it distorts the distances.
+// Use it as armour, a turtle's shell or a modern pattern. Add it after cuts. Before Hollow or
+// Lattice, add True distances between them for an even wall; after them, it is on the inside
+// too.
 
 import distill::pattern::{around, facing, hexagons};
 import distill::script::surface_normal;

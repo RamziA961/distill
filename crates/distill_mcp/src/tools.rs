@@ -73,7 +73,7 @@ pub fn list() -> Vec<Tool> {
                 around the solid within each region (open sides left out, so a slab or a \
                 half), every place each ray crosses the surface, nearest first (a height \
                 map, where to sit a part, the thickness of each wall it passes), the distance to the surface at \
-                points (negative inside, so how deep), the solid's volume (`volume: true`; resin used, what a \
+                points (negative inside, so how deep), the solid's volume (`volume: true`; material used, what a \
                 hollow saves), and its shape as a whole (`shape: true`; how many pieces it is \
                 in, what it rests on, its size from bottom to top). `step` measures the model as \
                 that step leaves it rather than the result. Ask many at once.",

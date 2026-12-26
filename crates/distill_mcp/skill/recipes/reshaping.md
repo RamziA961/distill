@@ -46,8 +46,8 @@ distances, so put it before steps that bend the field.
 ## Rough or organic surface
 
 **roughen** - the ready-made `noise`, or `d - depth * fbm(p / size, octaves)` in a script.
-Keep `depth` a small fraction of the model's size. It bends the field, so it goes last:
-after hollowing, cutting and every boolean.
+Keep `depth` a small fraction of the model's size. It bends the field, so it goes last, or
+before a `true_distances`: see *Textured surface*.
 
 ## Textured surface
 
@@ -60,11 +60,15 @@ surface is, or the pattern comes out stretched; on a shape that tapers, to about
 - Make `size` ten voxels or more, or it blurs away, and `depth` a tenth to a quarter of it.
 - It raises the surface by up to `depth`, so a part that must fit another needs that taken
   off, or the pattern kept off it. A negative `depth` presses it in instead.
-- After a hollow it is on the inside of the wall as well: raised, it makes the wall thicker,
-  and pressed in it takes up to its depth off both sides, so keep that well under half the
-  wall.
+- **With a hollow**, put it first, then a built-in `true_distances`, then the hollow or
+  lattice: the wall is even, follows the pattern and takes no more material than it must.
+- **After a hollow or a lattice** it is on every surface inside as well: raised, it thickens
+  the wall and the rods, and pressed in it takes up to its depth off both sides. To keep it
+  to the outside, edit the script to multiply the depth by a mask that is 0 inside, such as
+  one by the distance from the middle, or from the shape the outside was made of.
 - **On one part only**, edit the script: multiply the depth by a mask that is 1 there and
   falls to 0, such as `smoothstep(0.0, fade, p.y - from)`.
 - **On one side only**, in a script of your own, lay a pattern from `distill::pattern` on
   with `onto` from `distill::space`.
-- It bends the field, so it goes last too.
+- It bends the field, so a step that needs true distances goes before it, or after a
+  `true_distances`.

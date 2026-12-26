@@ -20,6 +20,29 @@ For anything that must stand, be hollow, and have a way in.
 Check with sections on two axes through the slot: the wall should be even and the slot
 should open into the cavity.
 
+## Light but stiff inside
+
+**lattice** - the ready-made step leaves an outer wall and fills the rest, so it goes where
+the hollow would, not after one. Use it where a plain hollow is too weak, or for its looks
+where the model is cut open.
+
+- **Which `fill`**: Rods are diagonal and light. A Grid is lighter still, but leans over
+  when pushed aslant. An Octet is the strongest, and the heaviest of the three. A Gyroid is
+  one curved wall, and a Honeycomb is tubes, very stiff along them. If it is to be printed,
+  the printer decides: see distill://skill/modelling/printing.
+- **Where it falls**: rods cross at `x`, `y`, `z`, which start in the middle of the model,
+  and every `cell` from there; those of Rods and an Octet cross halfway between too. Choose
+  `cell` to go a whole number of times into the inside, for rods to meet the walls rather
+  than run just beside them.
+- **How much it weighs**: rods twice as thick take four times the material, and a `cell`
+  twice as wide takes a quarter. For a Gyroid or a Honeycomb it is twice, and half. Measure
+  the volume before and after, and compare a fill or two.
+- Make `thickness` four voxels or more. A section shows whether it holds together.
+- A step after it that moves the surface moves the lattice too: see *Textured surface* in
+  distill://skill/recipes/reshaping.
+- In a script of your own, `distill::lattice` fills any shape, or makes one with no wall, as
+  a lamp or a vent might be.
+
 ## Vase, bowl or cup
 
 1. **flat base** - as above. Cut before hollowing, so the base gets a floor.

@@ -141,3 +141,4 @@ none.
 | 2026-12-26 | The library's functions are parsed from its modules (`shaders/reference.rs`), each with examples in its `///` docs that the tests compile. The script editor lists them beside the script (`src/editor/layout/functions.rs`), and the reference for agents is made from the same list. |
 | 2026-12-26 | Four more ready-made steps: Mirror, Offset, Smooth and Bend. The library's `blur` averages a ball rather than seven points, and its `bend` makes a true arc. |
 | 2026-12-26 | Eight ready-made steps that texture a surface, in a category of their own. Starting values can be worked out from the model's `width`. |
+| 2026-12-26 | A ready-made lattice: an outer wall with rods, a gyroid or a honeycomb inside, from a new library module, `distill::lattice`. The advice on printing is a modelling guide of its own. |

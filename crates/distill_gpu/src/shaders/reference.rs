@@ -9,7 +9,7 @@ use wgsl_parse::lexer::{Lexer, Token};
 use super::{LIBRARY, PACKAGE, ShaderFile};
 
 /// The library modules a script may import, as `distill::<name>`.
-pub const SCRIPT_MODULES: [&str; 5] = ["sdf", "space", "noise", "pattern", "script"];
+pub const SCRIPT_MODULES: [&str; 6] = ["sdf", "space", "noise", "pattern", "lattice", "script"];
 
 /// Starts each line of a function's docs, which only one scripts may use has.
 const DOCS: &str = "///";

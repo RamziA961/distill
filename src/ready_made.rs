@@ -47,7 +47,7 @@ macro_rules! ready_made {
 }
 
 /// The steps, by category, and those used most first.
-pub const READY_MADE: [ReadyMade; 26] = [
+pub const READY_MADE: [ReadyMade; 27] = [
     ready_made!(Shapes, "ball"),
     ready_made!(Shapes, "box"),
     ready_made!(Shapes, "cylinder"),
@@ -72,6 +72,7 @@ pub const READY_MADE: [ReadyMade; 26] = [
     ready_made!(Surface, "ripples"),
     ready_made!(Surface, "noise"),
     ready_made!(Print, "hollow"),
+    ready_made!(Print, "lattice"),
     ready_made!(Print, "drain_hole"),
     ready_made!(Print, "flat_base"),
 ];

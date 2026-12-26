@@ -1,7 +1,8 @@
-// Drills a round hole, to let resin out of a hollow print.
+// Drills a round hole, to let resin or powder out of a hollow print.
 //
 // Add it after Hollow. It starts under the middle of the model and goes up to its centre;
-// move it to where the model is lowest when printed.
+// move it to where the model is lowest when printed. The printer's bed closes off a hole in a flat
+// base, so add a second one, low in a side.
 
 import distill::sdf::{cylinder, op_difference};
 import distill::space::onto;

@@ -72,6 +72,18 @@ fn volume(app: &mut TestApp) -> f32 {
     measured.unwrap().unwrap().volume.unwrap()
 }
 
+/// The distance to the surface at each of `points`, once every step has run.
+fn distances(app: &mut TestApp, points: Vec<[f32; 3]>) -> Vec<f32> {
+    volume(app);
+    let params = MeasureParams {
+        points,
+        ..default()
+    };
+    let world = app.app.world_mut();
+    let measured = world.run_system_cached_with(crate::measure::measure, params);
+    measured.unwrap().unwrap().distances
+}
+
 /// Each ready-made step on a ball, with the values it starts with, against the volume worked
 /// out by hand.
 #[test]
@@ -274,16 +286,92 @@ fn noise_makes_no_holes_in_a_wall() {
         [0.6, 0.8, 0.0],
         [0.0, -0.6, 0.8],
     ];
-    let params = MeasureParams {
-        points: across
+    let distances = distances(
+        &mut app,
+        across
             .map(|way| way.map(|along: f32| 0.49 * along))
             .to_vec(),
-        ..default()
-    };
-    let world = app.app.world_mut();
-    let measured = world.run_system_cached_with(crate::measure::measure, params);
-    let distances = measured.unwrap().unwrap().distances;
+    );
     assert!(distances.iter().all(|d| *d < -0.008), "{distances:?}");
+}
+
+/// Its wall, and as much of its fill as there should be in the ball within that.
+#[test]
+fn a_lattice_fills_a_ball_within_its_wall() {
+    use std::f32::consts::PI;
+
+    let ball = |radius: f32| 4.0 / 3.0 * PI * radius.powi(3);
+    let (wall, across) = (0.02_f32, 0.015_f32 / 0.15);
+    // For each cube 1 wide: how long its rods are, less a little where they cross and would be
+    // counted more than once; or the area of its walls.
+    let rods = |long: f32, once: f32| once * long * PI * (across / 2.0).powi(2);
+    for (fill, part) in [
+        (0.0, rods(4.0 * 3.0_f32.sqrt(), 0.91)),
+        (1.0, rods(3.0, 0.95)),
+        (2.0, rods(12.0 * 2.0_f32.sqrt(), 0.85)),
+        (3.0, 3.0915 * across),
+        (4.0, 1.0 - (1.0 - across).powi(2)),
+    ] {
+        let mut app = with_step("length(p) - 0.5", "lattice", &[("fill", fill)]);
+        let filled = volume(&mut app) - (ball(0.5) - ball(0.5 - wall));
+        let expected = part * ball(0.5 - wall);
+        let off = (filled / expected - 1.0).abs();
+        assert!(off < 0.05, "{fill}: {filled} is not {expected}");
+        let [min, max] = bounds(&mut app);
+        assert!(min.iter().all(|side| (side + 0.5).abs() < 0.005), "{min:?}");
+        assert!(max.iter().all(|side| (side - 0.5).abs() < 0.005), "{max:?}");
+    }
+}
+
+/// Rods cross where the lattice is put.
+#[test]
+fn a_lattice_starts_from_where_it_is_put() {
+    let values = [("x", 0.05), ("y", -0.03), ("z", 0.02)];
+    let mut app = with_step("length(p) - 0.5", "lattice", &values);
+    let [crossing, middle] = [[0.05, -0.03, 0.02], [0.0; 3]];
+    let distances = distances(&mut app, vec![crossing, middle]);
+    assert!(
+        distances[0] < -0.005 && distances[1] > 0.005,
+        "{distances:?}"
+    );
+}
+
+/// Up, scales are as they are down, the other way up.
+#[test]
+fn the_tips_of_scales_point_the_way_they_are_turned() {
+    let at = |tips: f64, y: f32| {
+        let values = [("laid", 1.0), ("depth", 0.03), ("tips", tips)];
+        let mut app = with_step("cylinder(p, 0.4, 0.45)", "scales", &values);
+        distances(&mut app, vec![[0.4, y, 0.0]])[0]
+    };
+    let (down, up) = (at(0.0, 0.03), at(1.0, -0.03));
+    assert!((down - up).abs() < 0.002, "{down} is not {up}");
+    let other = at(1.0, 0.03);
+    assert!((down - other).abs() > 0.004, "{down} is {other}");
+}
+
+/// Upright, the tubes of a honeycomb run on from top to bottom.
+#[test]
+fn a_honeycombs_tubes_run_the_way_they_are_turned() {
+    for (along, open) in [(0.0, 0), (1.0, 1), (2.0, 2)] {
+        let values = [("fill", 4.0), ("along", along)];
+        let mut app = with_step("box(p, vec3<f32>(0.5))", "lattice", &values);
+        volume(&mut app);
+        // From the middle of the tube in the middle, half its length each way.
+        let points: Vec<_> = (0..3)
+            .map(|axis| std::array::from_fn(|i| if i == axis { 0.225 } else { 0.0 }))
+            .collect();
+        let distances = distances(&mut app, points);
+        assert!(
+            (distances[open] - 0.0675).abs() < 0.003,
+            "{along}: {distances:?}"
+        );
+        let others = (0..3).filter(|axis| *axis != open);
+        assert!(
+            others.clone().any(|axis| distances[axis] < 0.0),
+            "{along}: {distances:?}"
+        );
+    }
 }
 
 /// Wrapped round a cylinder, a pattern is on its side and leaves its ends flat.
@@ -297,13 +385,10 @@ fn a_wrapped_pattern_leaves_the_ends_plain() {
     let [min, max] = bounds(&mut app);
     let lifted = (max[1] - 0.6).max(-0.6 - min[1]);
     assert!(lifted < 0.6 * 0.03, "{lifted}");
-    let params = MeasureParams {
-        points: vec![[0.0, 0.6, 0.0], [0.2, 0.6, 0.1], [-0.1, -0.6, 0.25]],
-        ..default()
-    };
-    let world = app.app.world_mut();
-    let measured = world.run_system_cached_with(crate::measure::measure, params);
-    let distances = measured.unwrap().unwrap().distances;
+    let distances = distances(
+        &mut app,
+        vec![[0.0, 0.6, 0.0], [0.2, 0.6, 0.1], [-0.1, -0.6, 0.25]],
+    );
     assert!(distances.iter().all(|d| d.abs() < 0.003), "{distances:?}");
     let plain = PI * 0.4 * 0.4 * 1.2;
     let raised = (volume(&mut app) - plain) / (0.03 * 2.0 * PI * 0.4 * 1.2);

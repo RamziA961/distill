@@ -10,7 +10,7 @@ to within about one, so smaller differences say nothing.
   after each step that adds or moves a part, before rendering:
   - `piece_count` above 1 means a part floats, or that specks are left over; the pieces'
     boxes say which and where. One piece says that parts touch, not that a joint is strong:
-    measure how thick it is.
+    measure how thick it is. `base` and `center_of_mass` are the largest piece's alone.
   - `base` is the rectangle around what it rests on. To stand, a model needs
     `center_of_mass` well inside it, the more so the higher it is; a small one is a round or
     narrow underside, which a flat base cut mends.
