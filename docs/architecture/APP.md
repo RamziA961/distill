@@ -48,9 +48,10 @@ that change far more often.
 While the open object has unsaved changes, a copy of it is kept, written about every two
 seconds if anything changed. It goes once they are saved or discarded. The app holds its
 copy for as long as it runs, so one that nothing holds when the app starts was left by a
-crash. It is told of once, in a notice, and is in the Restore menu for a week; one that was
-never finished is removed. Only what is said of a copy is read at the start, and its mesh
-once it is restored. It is then kept until the app has a copy of its own.
+crash. It is told of once, in a notice, and is in the Restore menu while it is among the ten
+newest; one that was never finished is removed. Only what is said of a copy is read at the
+start, and its mesh once it is restored. It is then kept until the app has a copy of its
+own.
 
 The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
 unsaved changes, and asking to put one back, which first asks about changes it would lose.

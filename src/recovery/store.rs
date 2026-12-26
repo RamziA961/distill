@@ -20,8 +20,8 @@ const MESH: &str = "mesh.glb";
 /// There, and empty, once the user has been told of a copy left behind.
 const TOLD: &str = "told";
 
-/// How long a copy left behind is kept.
-const KEPT_FOR: Duration = Duration::from_hours(7 * 24);
+/// How many copies left behind are kept: the newest.
+pub const MOST_KEPT: usize = 10;
 
 /// Where the app keeps its copy.
 pub struct Store {
@@ -113,7 +113,7 @@ impl Store {
     }
 
     /// What apps left behind, the newest first. Copies they had not finished, with nothing to
-    /// restore, are removed, and so are those from long ago.
+    /// restore, are removed, and so are those past [`MOST_KEPT`] that the user knows of.
     pub async fn left_behind(&self) -> io::Result<Vec<Lost>> {
         let mut left = Vec::new();
         for name in self.place.names().await? {
@@ -123,6 +123,14 @@ impl Store {
             }
         }
         left.sort_by_key(|lost| std::cmp::Reverse(lost.taken));
+        let past = left.split_off(left.len().min(MOST_KEPT));
+        for lost in past {
+            if !lost.told {
+                left.push(lost);
+            } else if let Err(error) = lost.copy.remove().await {
+                warn!("Could not remove an old copy: {error}");
+            }
+        }
         Ok(left)
     }
 
@@ -144,10 +152,6 @@ impl Store {
             Some(text) => text.taken,
             None => made(name).unwrap_or_else(SystemTime::now),
         };
-        // The clock may have been set back since.
-        if SystemTime::now().duration_since(taken).unwrap_or_default() > KEPT_FOR {
-            return copy.remove().await.map(|()| None);
-        }
         Ok(Some(Lost {
             saved_since: text.as_ref().is_some_and(DraftText::is_saved_since),
             name: text.map(|text| text.name),
@@ -369,23 +373,30 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Whether or not it can be read, so none is there for ever.
+    /// However old they are, and never one the user has not been told of.
     #[test]
-    fn a_copy_goes_after_a_while() {
-        let root = root("old");
-        let ago = |ago: Duration| SystemTime::now() - ago;
-        let day = Duration::from_hours(24);
-        for (days, left) in [(6, 1), (8, 0)] {
-            block_on(store_in(&root).keep(&draft(mesh(1), "a"), ago(days * day))).unwrap();
-            let made = ago(days * day).duration_since(UNIX_EPOCH).unwrap();
-            let unreadable = root.join(made.as_nanos().to_string());
-            std::fs::create_dir_all(&unreadable).unwrap();
-            std::fs::write(unreadable.join(DRAFT), "{").unwrap();
-            assert_eq!(left_in(&root).len(), 2 * left, "{days} days");
-            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2 * left);
-            std::fs::remove_dir_all(&root).unwrap();
-            std::fs::create_dir_all(&root).unwrap();
+    fn only_the_newest_copies_are_kept() {
+        let root = root("most");
+        let count = || std::fs::read_dir(&root).unwrap().count();
+        let hours_ago = |hours: u64| SystemTime::now() - Duration::from_hours(hours);
+        for i in 0..=MOST_KEPT {
+            let draft = draft(mesh(1), &i.to_string());
+            let taken = hours_ago(10_000 + i as u64);
+            block_on(store_in(&root).keep(&draft, taken)).unwrap();
         }
+        let left = left_in(&root);
+        assert_eq!((left.len(), count()), (MOST_KEPT + 1, MOST_KEPT + 1));
+        for lost in &left {
+            block_on(lost.copy.tell()).unwrap();
+        }
+        drop(left);
+
+        let left = left_in(&root);
+        assert_eq!((left.len(), count()), (MOST_KEPT, MOST_KEPT));
+        assert!(
+            left.iter()
+                .all(|lost| lost.taken > hours_ago(10_000 + MOST_KEPT as u64))
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

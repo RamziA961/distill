@@ -1,6 +1,6 @@
 //! Keeping the open object's unsaved changes safe from a crash: a copy of them is kept while
 //! there are any. One left behind is told of once, when the app next starts, and is in the
-//! Restore [`menu`] from then on, for a week.
+//! Restore [`menu`] from then on, among the last few.
 //!
 //! What there is to lose comes from [`Drafts`], and is put back through it; nothing else of
 //! objects is known here, nor is this known to them. The copies are the [`Store`]'s.
@@ -23,7 +23,7 @@ use crate::{
     object::{Draft, DraftAnswered, Drafts},
 };
 pub use place::Place;
-use store::{CopyFolder, Lost, Store};
+use store::{CopyFolder, Lost, MOST_KEPT, Store};
 use timing::Timing;
 
 // Each has the same functions.
@@ -324,7 +324,7 @@ fn notice_of(new: &[&Lost]) -> Notice {
         about: NOTICE,
         kind: Kind::Reminder,
         text: format!("Unsaved changes to {whose} are under {MENU}"),
-        more: "At the top of the window, for a week".to_string(),
+        more: "At the top of the window".to_string(),
         seconds: NOTICE_SECONDS,
     }
 }
@@ -370,7 +370,7 @@ pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
         if recovery.lost.len() > 1 && ui.button("Discard all").clicked() {
             discard = recovery.lost.iter().map(|lost| lost.copy.clone()).collect();
         }
-        ui.weak("Unsaved changes are kept for a week");
+        ui.weak(format!("The last {MOST_KEPT} are kept"));
     });
     if let Some(copy) = restore {
         recovery.restore(&copy);
