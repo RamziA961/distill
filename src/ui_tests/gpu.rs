@@ -154,7 +154,7 @@ fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
         ready_made,
     };
     let script = format!(
-        "import distill::sdf::box;
+        "import distill::sdf::{{box, cylinder}};
          fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {shape}; }}"
     );
     command::run(app.app.world_mut(), add(Some(script), None)).unwrap();
@@ -230,6 +230,84 @@ fn a_mirror_keeps_the_side_it_points_to() {
         let expected = [[0.2 - reach, -0.3, -0.2], [0.2 + reach, 0.3, 0.2]];
         assert_bounds(&mut app, expected, "mirrored");
     }
+}
+
+/// How far a pattern raises the surface of a ball on average, as a part of its depth, with the
+/// values it starts with.
+#[test]
+fn surfaces_are_raised_by_their_pattern() {
+    use std::f32::consts::PI;
+
+    let ball = 4.0 / 3.0 * PI * 0.5_f32.powi(3);
+    let area = PI;
+    // The middle of a four-sided point's heights and of a wave's; between the rest's extremes.
+    for (step, mean, within) in [
+        ("knurl", 1.0 / 3.0, 0.05),
+        ("ripples", 0.5, 0.05),
+        ("hexagons", 0.6, 0.35),
+        ("scales", 0.5, 0.4),
+        ("weave", 0.5, 0.4),
+        ("leather", 0.5, 0.4),
+        ("wood", 0.5, 0.2),
+        ("noise", 0.5, 0.2),
+    ] {
+        let mut app = with_step("length(p) - 0.5", step, &[]);
+        let depth = if step == "noise" { 0.02 } else { 0.012 };
+        let raised = (volume(&mut app) - ball) / (depth * area);
+        assert!((raised - mean).abs() < within, "{step}: {raised}");
+        let [min, _] = bounds(&mut app);
+        let moved = min.iter().any(|side| (side + 0.5).abs() > 0.1 * depth);
+        assert!(moved, "{step}: {min:?}");
+    }
+}
+
+/// A hollow model's wall gets no thinner anywhere, though its inside is textured too.
+#[test]
+fn noise_makes_no_holes_in_a_wall() {
+    let shell = "max(length(p) - 0.5, 0.48 - length(p))";
+    let mut app = with_step(shell, "noise", &[("depth", 0.04)]);
+    volume(&mut app);
+    let across = [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.6, 0.8, 0.0],
+        [0.0, -0.6, 0.8],
+    ];
+    let params = MeasureParams {
+        points: across
+            .map(|way| way.map(|along: f32| 0.49 * along))
+            .to_vec(),
+        ..default()
+    };
+    let world = app.app.world_mut();
+    let measured = world.run_system_cached_with(crate::measure::measure, params);
+    let distances = measured.unwrap().unwrap().distances;
+    assert!(distances.iter().all(|d| *d < -0.008), "{distances:?}");
+}
+
+/// Wrapped round a cylinder, a pattern is on its side and leaves its ends flat.
+#[test]
+fn a_wrapped_pattern_leaves_the_ends_plain() {
+    use std::f32::consts::PI;
+
+    let cylinder = "cylinder(p, 0.4, 0.6)";
+    let mut app = with_step(cylinder, "knurl", &[("laid", 1.0), ("depth", 0.03)]);
+    // It fades out over the rim, which it lifts by part of its depth.
+    let [min, max] = bounds(&mut app);
+    let lifted = (max[1] - 0.6).max(-0.6 - min[1]);
+    assert!(lifted < 0.6 * 0.03, "{lifted}");
+    let params = MeasureParams {
+        points: vec![[0.0, 0.6, 0.0], [0.2, 0.6, 0.1], [-0.1, -0.6, 0.25]],
+        ..default()
+    };
+    let world = app.app.world_mut();
+    let measured = world.run_system_cached_with(crate::measure::measure, params);
+    let distances = measured.unwrap().unwrap().distances;
+    assert!(distances.iter().all(|d| d.abs() < 0.003), "{distances:?}");
+    let plain = PI * 0.4 * 0.4 * 1.2;
+    let raised = (volume(&mut app) - plain) / (0.03 * 2.0 * PI * 0.4 * 1.2);
+    assert!((raised - 1.0 / 3.0).abs() < 0.06, "{raised}");
 }
 
 /// A half that runs on past the plane, its distances made true again once mirrored, hollows

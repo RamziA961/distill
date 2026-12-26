@@ -42,6 +42,13 @@ shape() {
 egg() { shape ellipsoid 'ellipsoid(p, vec3<f32>(0.7, 0.9, 0.7))'; }
 block() { shape round_box 'round_box(p, vec3<f32>(0.5, 0.9, 0.5), 0.08)'; }
 
+# Adds surface step $1, its pattern $2 wide and $3 deep: large, to show in a small picture.
+surface() {
+  add "{\"ready_made\": \"$1\"}"
+  set_value 1 size "$2"
+  set_value 1 depth "$3"
+}
+
 # Cuts the front away, to show what is inside.
 open_front() {
   add '{"ready_made": "cut"}'
@@ -137,6 +144,32 @@ draw() {
       set_value 1 turn 2.6
       picture bend 0.4 -0.3
       ;;
+    knurl | hexagons | scales | weave)
+      shape cylinder 'cylinder(p, 0.6, 0.85)'
+      surface "$1" 0.3 0.06
+      set_value 1 laid 1
+      picture "$1" 0.4 -0.3
+      ;;
+    leather)
+      egg
+      surface leather 0.3 0.06
+      picture leather 0.4 -0.3
+      ;;
+    wood)
+      block
+      surface wood 0.11 0.025
+      picture wood 0.5 -0.5
+      ;;
+    ripples)
+      egg
+      surface ripples 0.25 0.08
+      picture ripples 0.4 -0.3
+      ;;
+    noise)
+      egg
+      surface noise 0.5 0.12
+      picture noise 0.4 -0.3
+      ;;
     true_distances)
       block
       add '{"ready_made": "twist"}'
@@ -156,7 +189,7 @@ draw() {
 if [[ $# -gt 0 ]]; then
   names=("$@")
 else
-  names=(ball box cylinder cone capsule torus tube prism wedge hollow drain_hole flat_base cut mirror offset smooth bend twist true_distances)
+  names=(ball box cylinder cone capsule torus tube prism wedge hollow drain_hole flat_base cut mirror offset smooth bend twist knurl hexagons scales weave leather wood ripples noise true_distances)
 fi
 for name in "${names[@]}"; do
   draw "$name"

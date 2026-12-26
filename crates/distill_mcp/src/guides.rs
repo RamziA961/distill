@@ -79,7 +79,8 @@ const OTHERS: [Guide; 9] = [
     guide!(
         "recipes/reshaping",
         "Recipes: reshaping a model",
-        "Making a model symmetric, twisting or bending it, or roughening its surface.",
+        "Making a model symmetric, twisting, bending, smoothing, thickening or thinning it, or \
+         roughening or texturing its surface.",
     ),
     guide!(
         "recipes/attachments",
