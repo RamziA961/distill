@@ -15,6 +15,7 @@
 use naga::{Expression, Module, ScalarKind, TypeInner};
 
 use crate::{
+    attributes,
     parameters::{self, Parameter, ParameterType, ScriptValues},
     shaders::{self, Compiled, ShaderError},
 };
@@ -46,6 +47,21 @@ pub enum ScriptError {
         ty: ParameterType,
         value: f64,
     },
+    #[error("parameter `{name}` takes {choices}, which {value} is not")]
+    NotAChoice {
+        name: String,
+        /// Those there are, as "0 (add) or 1 (cut)".
+        choices: String,
+        value: f64,
+    },
+    #[error("parameter `{name}` is {ty}; `@choices` are for u32 and i32")]
+    ChoicesOf { name: String, ty: ParameterType },
+    /// One of distill's own attributes is not written as it should be.
+    #[error("{}{message}", .location.map(|at| format!("{at}: ")).unwrap_or_default())]
+    Attribute {
+        message: String,
+        location: Option<crate::SourceLocation>,
+    },
     #[error("parameter `{0}` has an `@id`; scripts set parameters by name, so leave the `@id` out")]
     ParameterId(String),
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
@@ -61,6 +77,7 @@ impl ScriptError {
     pub fn location(&self) -> Option<crate::SourceLocation> {
         match self {
             Self::Shader(error) => error.location,
+            Self::Attribute { location, .. } => *location,
             _ => None,
         }
     }
@@ -90,19 +107,21 @@ impl Script {
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
         // Compile the script alone first, so a missing or misshapen `sdf` is reported as
         // such rather than as an error in the host's entry point.
-        let alone = shaders::compile_source(source)?.module;
+        let (source, said) = attributes::take(source)?;
+        let alone = shaders::compile_source(&source)?.module;
         check_entry(&alone)?;
         let reads_input = reads_input(&alone);
 
         // The library modules declare none, so every override is the script's own.
-        let parameters = parameters::declared(&alone)?;
+        let mut parameters = parameters::declared(&alone)?;
+        attributes::describe(&mut parameters, said)?;
         let constants = parameters::needed_to_build(&alone);
         let loaded: Vec<_> = parameters
             .iter()
             .filter(|parameter| !constants.contains(parameter.name.as_str()))
             .cloned()
             .collect();
-        let source = parameters::loading(source, &loaded);
+        let source = parameters::loading(&source, &loaded);
         let shader = shaders::compile_source(&format!("{source}\n{HOST_ENTRY}"))?;
         Ok(Self {
             shader,

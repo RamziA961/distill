@@ -50,7 +50,7 @@ check a model. It lists further guides and recipes with when to read each: read 
 task calls for, not all.
 
 For a common job, add a step that comes ready made, with `add_step` and its name as \
-`ready_made`: distill://library/steps lists them, such as `hollow`, `drain_hole` and `flat_base`. \
+`ready_made`: distill://library/steps lists them, such as `hollow`, `drain_hole`, and shapes to add or cut away. \
 Its values start at ones that suit the model's size.
 
 Before writing a script, read the library's pages, the same way: distill://library/script shows a \

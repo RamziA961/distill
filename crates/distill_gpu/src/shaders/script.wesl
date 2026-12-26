@@ -15,7 +15,8 @@
 // on the order points run in.
 //
 // A whole script: its parameters are `override` declarations with defaults, each set per
-// step, and it imports from the library what it uses.
+// step, and it imports from the library what it uses. `@choices(Union, Subtraction)` before a
+// `u32` one names what its values 0, 1 and on do, and it takes no others.
 //
 //     import distill::sdf::{plane, op_difference};
 //

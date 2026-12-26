@@ -8,8 +8,8 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts,
-    SdfPipeline, StepError, StepScript, VoxelResolution,
+    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, Scripts, SdfPipeline, StepError,
+    StepScript, VoxelResolution,
 };
 use distill_gpu::Parameter;
 
@@ -70,7 +70,6 @@ pub(super) struct Model<'w, 's> {
     resolution: Res<'w, VoxelResolution>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
-    sources: Res<'w, Assets<ScriptSource>>,
     scripts: Res<'w, Scripts>,
     asset_server: Res<'w, AssetServer>,
 }
@@ -103,12 +102,6 @@ impl Model<'_, '_> {
         let compiled = self.scripts.get(&script.source);
         let script = compiled.and_then(|compiled| compiled.script());
         script.map_or(&[], |script| script.parameters())
-    }
-
-    /// `script`'s text, empty until it has loaded.
-    fn text(&self, script: &StepScript) -> &str {
-        let source = self.sources.get(&script.source);
-        source.map_or("", |source| &source.text)
     }
 
     /// What may be wrong with the model shown, or `None` while it settles, as it is not known.

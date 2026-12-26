@@ -197,6 +197,7 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
                 default: parameter.default,
                 required: parameter.required,
                 value: value(&parameter.name),
+                choices: parameter.choices.clone(),
             })
             .collect(),
         unknown_values: run

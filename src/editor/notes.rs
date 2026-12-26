@@ -90,6 +90,7 @@ impl Problems {
                 message: match error {
                     // Without its line and column, which its place says.
                     ScriptError::Shader(error) => error.message.clone(),
+                    ScriptError::Attribute { message, .. } => message.clone(),
                     error => error.to_string(),
                 },
                 span,
@@ -103,9 +104,12 @@ impl Problems {
 fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
     match error {
         ScriptError::Shader(error) => at(text, error.location?),
+        ScriptError::Attribute { location, .. } => at(text, (*location)?),
         ScriptError::MissingEntry(_) => declaration(text, &Token::KwFn, ENTRY_FUNCTION),
         ScriptError::MissingParameter(name)
         | ScriptError::InvalidValue { name, .. }
+        | ScriptError::NotAChoice { name, .. }
+        | ScriptError::ChoicesOf { name, .. }
         | ScriptError::ParameterId(name)
         | ScriptError::UnsupportedParameter { name, .. } => {
             declaration(text, &Token::KwOverride, name)

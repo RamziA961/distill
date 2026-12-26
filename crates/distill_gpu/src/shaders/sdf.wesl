@@ -124,6 +124,18 @@ fn shell(d: f32, thickness: f32) -> f32 {
     return max(d, -d - thickness);
 }
 
+/// The model `d` and a `shape` put together as `operation` says: 0 is their union, 1 the
+/// subtraction of the shape and 2 their intersection, for a step to offer as a choice. The seam is
+/// rounded over about `blend` model units, or sharp at 0.
+fn combine(d: f32, shape: f32, operation: u32, blend: f32) -> f32 {
+    // The union is the one worked out: the others are it, turned inside out.
+    let a = select(-d, d, operation == 0u);
+    let b = select(shape, -shape, operation == 2u);
+    let sharp = op_union(a, b);
+    let joined = select(sharp, op_smooth_union(a, b, max(blend, 1e-20)), blend > 0.0);
+    return select(-joined, joined, operation == 0u);
+}
+
 /// Inside either.
 fn op_union(a: f32, b: f32) -> f32 {
     return min(a, b);

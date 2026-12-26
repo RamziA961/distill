@@ -63,7 +63,13 @@ marking those an agent made; click one to go back, or forward, to just after it.
 
 **+ Add step**, or A over the 3D view, opens a window of steps to add, each with a picture
 of what it does. Type a few letters to find one, pick it with the arrows and press Enter, or
-click it. **Blank script** adds one to write yourself.
+click it; the categories down the side show one kind at a time. **Blank script** adds one to
+write yourself.
+
+A shape, such as a ball or a cylinder, has an **operation**: Union adds it to the model,
+Subtraction cuts it away, and Intersection keeps only what is inside it. A peg and the hole
+for it are the same step. It starts at the top of the model, where it shows; set `x`, `y`
+and `z` to move it.
 
 The steps are ready-made scripts, but for **True distances**, which is built in as no script
 can do it; the icon before a step says which kind it is. A ready-made step's values start at
@@ -86,9 +92,11 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 ```
 
 Each parameter has a field on the left, below the steps: drag it, or click to type. Hover
-over its name to read the comment above it in the script. The model follows as you drag, and
-a whole drag is one change to undo. The arrow beside a value goes back to the script's own.
-A value whose parameter is no longer in the script stops the step until you remove it.
+over its name to read the comment above it in the script. `@choices(Union, Subtraction)`
+before a `u32` or `i32` one makes its field a list, whose names stand for 0, 1 and on. The
+model follows as you drag, and a whole drag is one change to undo. The arrow beside a value
+goes back to the script's own. A value whose parameter is no longer in the script stops the
+step until you remove it.
 
 Scripts import what they need from the `distill` library: shapes and ways to combine, hollow
 and cut them (`distill::sdf`), ways to turn, place, mirror, repeat, twist and bend shapes or

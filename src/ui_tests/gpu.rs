@@ -1,7 +1,5 @@
 //! What needs the steps to run, and so a GPU.
 
-use std::time::{Duration, Instant};
-
 use super::*;
 use distill_bevy::PipelineStatus;
 use distill_protocol::MeasureParams;
@@ -15,20 +13,7 @@ const SAVED: &str = "Saved ball.stl";
 
 /// Runs the app until it shows `label`.
 fn wait_for(app: &mut TestApp, label: &str) {
-    run_until(app, |app| app.shows(label));
-}
-
-/// Runs the app until `done`.
-fn run_until(app: &mut TestApp, done: impl Fn(&mut TestApp) -> bool) {
-    let started = Instant::now();
-    while !done(app) {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "{:#?}",
-            app.drawn()
-        );
-        app.frame();
-    }
+    app.run_until(|app| app.shows(label));
 }
 
 #[test]
@@ -65,7 +50,7 @@ fn exports_are_written_and_their_note_goes_once_the_panel_opens_again() {
 fn add_ready_made(app: &mut TestApp, title: &str) {
     app.click(ADD_STEP);
     app.click(title);
-    run_until(app, |app| !app.shows(BLANK));
+    app.run_until(|app| !app.shows(BLANK));
     app.settle();
 }
 
@@ -73,7 +58,7 @@ fn add_ready_made(app: &mut TestApp, title: &str) {
 fn volume(app: &mut TestApp) -> f32 {
     // A change takes a frame to be seen.
     app.settle();
-    run_until(app, |app| {
+    app.run_until(|app| {
         let world = app.app.world_mut();
         let mut statuses = world.query::<&PipelineStatus>();
         statuses.iter(world).all(PipelineStatus::is_settled)
@@ -159,7 +144,7 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
     // Even at once, it is not taken for the size it was.
     let hollow = add(None, Some("hollow"));
     assert!(run(&mut app, hollow.clone()).unwrap_err().is_not_ready());
-    run_until(&mut app, |app| run(app, hollow.clone()).is_ok());
+    app.run_until(|app| run(app, hollow.clone()).is_ok());
     app.settle();
     assert!(
         app.script().contains("thickness: f32 = 0.08;"),
@@ -172,11 +157,68 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
     run(&mut app, Command::Undo).unwrap();
     run(&mut app, Command::Undo).unwrap();
     assert!(run(&mut app, hollow.clone()).unwrap_err().is_not_ready());
-    run_until(&mut app, |app| run(app, hollow.clone()).is_ok());
+    app.run_until(|app| run(app, hollow.clone()).is_ok());
     app.settle();
     assert!(
         app.script().contains("thickness: f32 = 0.02;"),
         "{}",
         app.script()
     );
+}
+
+/// Each shape on its own, at the size it starts with in a box 2 across, against its volume
+/// worked out by hand.
+#[test]
+fn shapes_start_at_the_volumes_their_values_say() {
+    use std::f32::consts::PI;
+
+    let ball = |r: f32| 4.0 / 3.0 * PI * r.powi(3);
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    for (title, expected) in [
+        ("Ball", ball(0.4)),
+        ("Box", 0.6 * 0.6 * 0.6),
+        ("Cylinder", PI * 0.3 * 0.3 * 0.8),
+        ("Cone", PI * 0.4 * 0.4 * 0.8 / 3.0),
+        ("Capsule", PI * 0.2 * 0.2 * 0.6 + ball(0.2)),
+        ("Torus", 2.0 * PI * PI * 0.4 * 0.1 * 0.1),
+        ("Tube", PI * (0.4 * 0.4 - 0.3 * 0.3) * 0.6),
+        ("Prism", 3.0 * 0.4 * 0.4 * (PI / 3.0).sin() * 0.6),
+        ("Wedge", 0.6 * 0.4 * 0.8 / 2.0),
+    ] {
+        add_ready_made(&mut app, title);
+        let volume = volume(&mut app);
+        let off = (volume - expected).abs() / expected;
+        assert!(off < 0.01, "{title}: {volume} is not {expected}");
+        app.press(egui::Key::Z, CTRL);
+    }
+}
+
+/// The volumes of its union, subtraction and intersection add up, whatever it is put together with.
+#[test]
+fn a_shape_is_a_union_subtraction_or_intersection() {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_step(&mut app);
+    let ball = volume(&mut app);
+    // On top of the ball, 0.3 across.
+    add_ready_made(&mut app, "Box");
+    let mut with = |operation: f64| {
+        let set = Command::SetValue {
+            step: 1,
+            name: "operation".to_string(),
+            value: Some(operation),
+        };
+        command::run(app.app.world_mut(), set).unwrap();
+        volume(&mut app)
+    };
+    let (union, subtraction, intersection) = (with(0.0), with(1.0), with(2.0));
+    let shape = 0.3_f32.powi(3);
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01 * shape;
+    assert!(
+        intersection > 0.2 * shape && intersection < 0.8 * shape,
+        "{intersection}"
+    );
+    assert!(near(union, ball + shape - intersection), "{union}");
+    assert!(near(subtraction, ball - intersection), "{subtraction}");
 }

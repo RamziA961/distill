@@ -130,6 +130,15 @@ impl Recovery {
         self.store.as_mut()
     }
 
+    /// Whether the copy is of what is `unsaved`, or there is none and nothing to lose.
+    fn is_up_to_date(&self, unsaved: Option<&Draft>) -> bool {
+        match (unsaved, &self.kept) {
+            (Some(unsaved), Some(kept)) => unsaved.is(kept),
+            (None, None) => self.timing.is_clear(),
+            _ => false,
+        }
+    }
+
     fn take_in(&mut self, done: Done) {
         match done {
             Done::Found(Ok(left)) => self.left = left,
@@ -177,15 +186,26 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
         return;
     }
     recovery.timing.look();
-    let same = match (&unsaved, &recovery.kept) {
-        (Some(unsaved), Some(kept)) => unsaved.is(kept),
-        (None, None) => recovery.timing.is_clear(),
-        _ => false,
-    };
-    if !same {
+    if !recovery.is_up_to_date(unsaved.as_ref()) {
         recovery.timing.start(unsaved.is_some());
         recovery.start(Work::Keep(unsaved, taken));
     }
+}
+
+/// Looks for changes this often from now on, for tests to put the next look off.
+#[cfg(test)]
+pub fn look_every(world: &mut World, every: Duration) {
+    world.resource_mut::<Recovery>().timing.set_every(every);
+}
+
+/// Whether there is nothing to do until something changes, for tests to wait for.
+#[cfg(test)]
+pub fn is_at_rest(world: &mut World) -> bool {
+    let at_rest = |recovery: Res<Recovery>, drafts: Drafts| {
+        let unsaved = drafts.unsaved();
+        recovery.work.is_none() && unsaved.is_ok_and(|it| recovery.is_up_to_date(it.as_ref()))
+    };
+    world.run_system_cached(at_rest).unwrap()
 }
 
 /// Leaves no copy when the app is closed as it should be, which asks about unsaved changes

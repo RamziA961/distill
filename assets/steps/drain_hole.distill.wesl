@@ -7,21 +7,21 @@ import distill::sdf::{cylinder, op_difference};
 import distill::space::onto;
 
 // Where the hole starts, on the model's surface or outside it, in model units.
-// Starts at: centre x
+@starts_at(centre_x)
 override x: f32 = 0.0;
-// Starts at: bottom
+@starts_at(bottom)
 override y: f32 = -1.0;
-// Starts at: centre z
+@starts_at(centre_z)
 override z: f32 = 0.0;
 // Which way the hole goes in from there: up, +y, unless changed.
 override direction_x: f32 = 0.0;
 override direction_y: f32 = 1.0;
 override direction_z: f32 = 0.0;
 // How wide the hole is from its middle, in model units.
-// Starts at: 3% of size
+@starts_at(0.03 * size)
 override radius: f32 = 0.1;
 // How far in the hole goes, in model units: through the wall, and not out of the other side.
-// Starts at: 50% of height
+@starts_at(0.5 * height)
 override depth: f32 = 1.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

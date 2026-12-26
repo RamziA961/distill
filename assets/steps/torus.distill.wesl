@@ -1,0 +1,37 @@
+// Adds a ring, round like a doughnut, to the model (union), cuts it away (subtraction),
+// or keeps only what is inside it (intersection).
+//
+// Use it for a loop to hang the model from, a handle or a round groove.
+
+import distill::sdf::{combine, torus};
+import distill::space::upright;
+
+// What it does with the model.
+@choices(Union, Subtraction, Intersection)
+override operation: u32 = 0u;
+// How far the seam is rounded over, in model units: 0 leaves it sharp.
+override blend: f32 = 0.0;
+// How far the middle of the ring's thickness is from its centre, in model units.
+@starts_at(0.2 * size)
+override radius: f32 = 0.3;
+// How thick the ring is, in model units.
+@starts_at(0.1 * size)
+override thickness: f32 = 0.15;
+// Where its middle is, in model units.
+@starts_at(centre_x)
+override x: f32 = 0.0;
+@starts_at(top)
+override y: f32 = 1.0;
+@starts_at(centre_z)
+override z: f32 = 0.0;
+// Which way its top points: up, +y, unless changed.
+override direction_x: f32 = 0.0;
+override direction_y: f32 = 1.0;
+override direction_z: f32 = 0.0;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    let direction = vec3<f32>(direction_x, direction_y, direction_z);
+    let q = upright(p, vec3<f32>(x, y, z), direction, 0.0);
+    let shape = torus(q, vec2<f32>(radius, 0.5 * thickness));
+    return combine(d, shape, operation, blend);
+}

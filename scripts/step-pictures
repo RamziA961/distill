@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-command() { scripts/brp distill/command "$1" >/dev/null; }
+send() { scripts/brp distill/command "$1" >/dev/null; }
 
 # Waits until every step has run.
 settle() {
@@ -27,13 +27,13 @@ add() {
   step=$(jq --compact-output '. + {command: "add_step"}' <<<"$1")
   # Refused until the model is measured.
   for _ in $(seq 200); do
-    command "$step" 2>/dev/null && return
+    send "$step" 2>/dev/null && return
     sleep 0.05
   done
-  command "$step"
+  send "$step"
 }
 
-set_value() { command "{\"command\": \"set_value\", \"step\": $1, \"name\": \"$2\", \"value\": $3}"; }
+set_value() { send "{\"command\": \"set_value\", \"step\": $1, \"name\": \"$2\", \"value\": $3}"; }
 
 shape() {
   add "$(jq --null-input --arg imports "$1" --arg shape "$2" '{name: "shape", script:
@@ -53,16 +53,30 @@ open_front() {
 picture() {
   settle
   local file=$PWD/assets/steps/$1.png
-  rm -f "$file"
-  scripts/brp distill/render "{\"path\": \"$file\", \"yaw\": $2, \"pitch\": $3,
+  local drawn
+  drawn=$(mktemp --directory)/$1.png
+  scripts/brp distill/render "{\"path\": \"$drawn\", \"yaw\": $2, \"pitch\": $3,
     \"width\": 352, \"height\": 264}" >/dev/null
-  echo "$1"
+  # The same picture is never drawn quite alike twice: keep the one there is if they look it.
+  if [[ -f $file ]] && command -v magick >/dev/null &&
+    { magick compare -metric RMSE "$file" "$drawn" null: 2>&1 || true; } |
+    awk -F '[()]' '{exit !($2 != "" && $2 < 0.002)}'; then
+    echo "$1: as it was"
+  else
+    cp "$drawn" "$file"
+    echo "$1: drawn"
+  fi
+  rm -r "$(dirname "$drawn")"
 }
 
 draw() {
   scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
-  command '{"command": "new", "size": 2.4, "discard_unsaved": true}'
+  send '{"command": "new", "size": 2.4, "discard_unsaved": true}'
   case $1 in
+    ball | box | cylinder | cone | capsule | torus | tube | prism | wedge)
+      add "{\"ready_made\": \"$1\"}"
+      picture "$1" 0.6 -0.45
+      ;;
     hollow)
       egg
       add '{"ready_made": "hollow"}'
@@ -115,7 +129,7 @@ draw() {
 if [[ $# -gt 0 ]]; then
   names=("$@")
 else
-  names=(hollow drain_hole flat_base cut twist true_distances)
+  names=(ball box cylinder cone capsule torus tube prism wedge hollow drain_hole flat_base cut twist true_distances)
 fi
 for name in "${names[@]}"; do
   draw "$name"

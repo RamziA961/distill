@@ -10,15 +10,15 @@ import distill::space::twist;
 // negative.
 override turn: f32 = 90.0;
 // Where the twist starts on y, in model units.
-// Starts at: bottom
+@starts_at(bottom)
 override bottom: f32 = -1.0;
 // How far above that it has turned all the way, in model units. It goes on turning past it.
-// Starts at: 100% of height
+@starts_at(height)
 override height: f32 = 2.0;
 // The line it twists about.
-// Starts at: centre x
+@starts_at(centre_x)
 override centre_x: f32 = 0.0;
-// Starts at: centre z
+@starts_at(centre_z)
 override centre_z: f32 = 0.0;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {

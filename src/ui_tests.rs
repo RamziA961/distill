@@ -8,7 +8,10 @@ mod gpu;
 mod recovery;
 mod steps;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use bevy::{
     ecs::schedule::SingleThreadedExecutor,
@@ -176,6 +179,20 @@ impl TestApp {
     /// Runs frames enough for what was done to show.
     fn settle(&mut self) {
         for _ in 0..4 {
+            self.frame();
+        }
+    }
+
+    /// Runs the app until `done`, for what is worked out off its frames. The time allowed is
+    /// only for a test that would never end: a busy machine may be slow.
+    fn run_until(&mut self, done: impl Fn(&mut Self) -> bool) {
+        let started = Instant::now();
+        while !done(self) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{:#?}",
+                self.drawn()
+            );
             self.frame();
         }
     }

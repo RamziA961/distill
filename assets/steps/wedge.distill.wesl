@@ -1,0 +1,40 @@
+// Adds a wedge, or ramp, to the model (union), cuts it away (subtraction), or keeps only
+// what is inside it (intersection).
+//
+// Use it for a ramp, a support or a slanted cut.
+
+import distill::sdf::{combine, wedge};
+import distill::space::upright;
+
+// What it does with the model.
+@choices(Union, Subtraction, Intersection)
+override operation: u32 = 0u;
+// How far the seam is rounded over, in model units: 0 leaves it sharp.
+override blend: f32 = 0.0;
+// How long it is along x, y and z before it is turned, in model units.
+@starts_at(0.3 * size)
+override width: f32 = 0.5;
+@starts_at(0.2 * size)
+override height: f32 = 0.3;
+@starts_at(0.4 * size)
+override depth: f32 = 0.6;
+// Where its middle is, in model units.
+@starts_at(centre_x)
+override x: f32 = 0.0;
+@starts_at(top)
+override y: f32 = 1.0;
+@starts_at(centre_z)
+override z: f32 = 0.0;
+// Which way its top points: up, +y, unless changed.
+override direction_x: f32 = 0.0;
+override direction_y: f32 = 1.0;
+override direction_z: f32 = 0.0;
+// How far it is turned about that, in degrees.
+override turn: f32 = 0.0;
+
+fn sdf(p: vec3<f32>, d: f32) -> f32 {
+    let direction = vec3<f32>(direction_x, direction_y, direction_z);
+    let q = upright(p, vec3<f32>(x, y, z), direction, radians(turn));
+    let shape = wedge(q, 0.5 * vec3<f32>(width, height, depth));
+    return combine(d, shape, operation, blend);
+}
