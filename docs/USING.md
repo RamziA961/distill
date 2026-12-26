@@ -47,7 +47,8 @@ Should it crash, it offers them back when it next starts, but for the last few s
 Restored changes are still not saved: the object's own file is as you left it until you
 save. If you have saved the object since, it says so, and asks where to save what it
 restores. A copy it cannot read it tells you of, with where it is. The list of changes to
-undo is not kept. In a browser nothing is kept yet, so save often there.
+undo is not kept. In a browser the same goes for a tab that crashes, reloads or is closed
+with changes not saved.
 
 ## The pipeline
 

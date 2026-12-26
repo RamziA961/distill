@@ -2735,6 +2735,7 @@ checksum = "e90a5dd66beeca277ae954f8055b02a712792b6b6b43f2bc2f92b0b7d8291614"
 name = "distill"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "bevy",
  "bevy_egui",
  "clap",
@@ -2755,6 +2756,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "wgsl-parse",
  "zip",
 ]
@@ -6841,6 +6843,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
+ "serde",
  "wasm-bindgen",
 ]
 

@@ -3,16 +3,24 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::{files::scripted::answer_next, recovery::RecoveryPlugin};
+use crate::{
+    files::scripted::answer_next,
+    recovery::{Place, RecoveryPlugin},
+};
 
 const TYPED: &str = "typed_by_the_test";
 
 /// The app on `first`, keeping its copies in `folder`.
 fn recovering(folder: &Path, first: Option<First>) -> TestApp {
+    recovering_every(Duration::ZERO, folder, first)
+}
+
+/// The same, looking for changes this often.
+fn recovering_every(every: Duration, folder: &Path, first: Option<First>) -> TestApp {
     let mut app = TestApp::build(first, no_gpu());
     app.add_plugins(RecoveryPlugin {
-        folder: folder.to_path_buf(),
-        every: Duration::ZERO,
+        place: Place::in_folder(folder.to_path_buf()),
+        every,
         offers: true,
     });
     let mut app = TestApp::start(app);
@@ -93,6 +101,7 @@ fn a_copy_goes_when_its_changes_are_discarded() {
     drop(app);
     let mut app = recovering(&dir, None);
     app.click("Discard");
+    rest(&mut app);
     assert_eq!(copies(&dir), 0);
     assert!(!app.shows("Restore"));
     std::fs::remove_dir_all(dir).unwrap();
@@ -122,8 +131,32 @@ fn a_copy_that_cannot_be_read_is_told_of_until_discarded() {
         let mut app = recovering(&dir, None);
         assert!(app.shows("Could not restore unsaved changes"));
         app.click(answer);
+        rest(&mut app);
         assert!(!app.shows("Could not restore unsaved changes"));
         assert_eq!(copies(&dir), left);
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Or a page closed just after saving would offer back what was saved.
+#[test]
+fn a_copy_goes_at_once_and_not_at_the_next_look() {
+    let dir = folder("copy-at-once");
+    let copies_in = dir.join("copies");
+    let every = Duration::from_secs(2);
+    let mut app = recovering_every(every, &copies_in, Some(First::Blank { size: 2.0 }));
+    add_step(&mut app);
+    let start = Instant::now();
+    while copies(&copies_in) == 0 {
+        assert!(start.elapsed() < every * 5, "there is never a copy");
+        app.frame();
+    }
+    rest(&mut app);
+    answer_next(Some(dir.join("mine.distill")));
+    let saved = Instant::now();
+    app.press(egui::Key::S, CTRL);
+    rest(&mut app);
+    assert_eq!(copies(&copies_in), 0);
+    assert!(saved.elapsed() < every, "too slow to tell");
     std::fs::remove_dir_all(dir).unwrap();
 }

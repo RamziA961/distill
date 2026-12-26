@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
-#[cfg(not(target_family = "wasm"))]
 pub use drafts::{Draft, Drafts};
 use file::ObjectError;
 pub(crate) use files::is_object_file;

@@ -132,3 +132,4 @@ none.
 | 2026-12-25 | Object files are `.distill` zips, holding the steps as `object.ron` and the mesh as `mesh.glb`, in place of one RON text file with the mesh as OBJ. The format moved to `distill_core::object`. `.distill.ron` files no longer open. |
 | 2026-12-25 | Removed `.pipeline.ron` files, which the app never opened: steps are saved only in objects. |
 | 2026-12-25 | On desktop, a copy of unsaved changes is kept while there are any (`src/recovery.rs`), and offered at the next start after a crash. It meets the open object only through `Drafts`. |
+| 2026-12-26 | Unsaved changes are kept in a browser too, in IndexedDB. The rules for copies are shared (`store.rs`), and only where they are kept differs (`Place`). |
