@@ -40,7 +40,6 @@ override direction_y: f32 = 1.0;
 @nudge(0.05)
 override direction_z: f32 = 0.0;
 // How far it is turned about that, in radians: 1.57 is a quarter turn.
-// It is dragged by 5 degrees.
 @nudge(0.087266)
 override turn: f32 = 0.0;
 

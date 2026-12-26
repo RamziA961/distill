@@ -8,7 +8,6 @@ import distill::space::twist;
 
 // How far the top is turned, in radians: 1.57 is a quarter turn. Counterclockwise from
 // above, or clockwise if negative.
-// It is dragged by 5 degrees.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
 // Where the twist starts on y, in model units.

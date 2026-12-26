@@ -12,7 +12,6 @@ import distill::space::bend;
 override along: u32 = 0u;
 // How far one end is turned from the other, in radians: 1.57 is a quarter turn, and 6.28 a
 // ring. Negative bends it the other way.
-// It is dragged by 5 degrees.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
 // How long the part is that takes that turn, in model units. It goes on bending past it.
