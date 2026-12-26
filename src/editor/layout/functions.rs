@@ -7,11 +7,37 @@ use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
 use crate::editor::{highlight, search::found, text_field::text_field};
 
 /// Its starting and least widths, in logical pixels.
-const WIDTH: f32 = 340.0;
+const WIDTH: f32 = 460.0;
 const LEAST_WIDTH: f32 = 220.0;
 
 /// The most of the script's width it takes.
 const MOST_OF_SCRIPT: f32 = 0.7;
+
+/// Space round what is in it, and round what is in a card or a piece of code.
+const MARGIN: i8 = 12;
+const CARD_MARGIN: i8 = 10;
+const CODE_MARGIN: i8 = 8;
+
+/// Space between one thing and the next, and above a module's heading.
+const GAP: f32 = 8.0;
+const HEADING_GAP: f32 = 16.0;
+
+/// How tall a function's row is, and the space at its ends and between its name and what it
+/// does.
+const ROW_HEIGHT: f32 = 24.0;
+const ROW_MARGIN: f32 = 8.0;
+const COLUMN_GAP: f32 = 16.0;
+
+/// How wide the names' column is. What a longer one does starts after it.
+const NAMES_WIDTH: f32 = 110.0;
+
+/// How strongly what a function does is written, beside its name.
+const ABOUT_STRENGTH: f32 = 0.85;
+
+/// How strongly the accent colours what is behind the function pointed at or open.
+const TINT: f32 = 0.08;
+
+const ROUNDING: f32 = 6.0;
 
 const COPY_CALL: &str = "Copy call";
 const COPY_EXAMPLE: &str = "Copy example";
@@ -30,6 +56,7 @@ pub(super) fn pane(ui: &mut egui::Ui, shown: &mut Functions) {
         .resizable(true)
         .default_size(WIDTH)
         .size_range(LEAST_WIDTH..=(MOST_OF_SCRIPT * ui.available_width()).max(LEAST_WIDTH))
+        .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(MARGIN))
         .show(ui, |ui| contents(ui, shown));
 }
 
@@ -37,6 +64,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
     // Its own id rather than one from its place, as the script's is, for the same reason.
     let search = egui::TextEdit::singleline(&mut shown.search)
         .hint_text("Search functions, such as round or hole")
+        .margin(egui::Margin::symmetric(8, 5))
         .desired_width(f32::INFINITY);
     let searched = text_field(ui, search_id(), search).response.changed();
     let searching = !shown.search.trim().is_empty();
@@ -53,6 +81,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
             _ => None,
         };
     }
+    ui.add_space(GAP);
     let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
     scroll.show(ui, |ui| {
         if found.is_empty() {
@@ -62,24 +91,113 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
         for (index, function) in found {
             // Found, they are in order of how well they fit.
             if !searching && function.module != module {
+                if !module.is_empty() {
+                    ui.add_space(HEADING_GAP);
+                }
                 module = function.module;
-                ui.weak(format!("{PACKAGE}::{module}"));
+                heading(ui, module);
             }
             let open = shown.open == Some(index);
-            ui.horizontal(|ui| {
-                if ui.selectable_label(open, &function.name).clicked() {
-                    shown.open = (!open).then_some(index);
-                }
-                if !open {
-                    let about = egui::RichText::new(&function.about).weak();
-                    ui.add(egui::Label::new(about).truncate());
-                }
-            });
+            if row(ui, function, open).clicked() {
+                shown.open = (!open).then_some(index);
+            }
             if open {
-                ui.indent(index, |ui| details(ui, function));
+                card(ui, |ui| details(ui, function));
+                ui.add_space(GAP);
             }
         }
     });
+}
+
+/// The colour of what stands out: the headings, and the function pointed at or open.
+fn accent(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().hyperlink_color
+}
+
+fn tint(ui: &egui::Ui) -> egui::Color32 {
+    accent(ui).gamma_multiply(TINT)
+}
+
+/// Where scripts import the functions below it from.
+fn heading(ui: &mut egui::Ui, module: &str) {
+    let text = egui::RichText::new(format!("{PACKAGE}::{module}"));
+    ui.label(text.color(accent(ui)).strong());
+    ui.add_space(0.5 * GAP);
+}
+
+/// The name of `function`, and what it does beside it unless it is `open`, with that below. The
+/// whole row is there to click.
+fn row(ui: &mut egui::Ui, function: &Function, open: bool) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        let kind = egui::WidgetType::SelectableLabel;
+        egui::WidgetInfo::selected(kind, true, open, &function.name)
+    });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    let lit = open || response.hovered() || response.has_focus();
+    let color = match lit {
+        true => accent(ui),
+        false => visuals.strong_text_color(),
+    };
+    // Open, it is the heading of its card.
+    if lit && !open {
+        ui.painter().rect_filled(rect, ROUNDING, tint(ui));
+    }
+    let inner = rect.shrink2(egui::vec2(ROW_MARGIN, 0.0));
+    let name = write(ui, inner, &function.name, color);
+    if !open {
+        let from = inner.min.x + name.max(NAMES_WIDTH) + COLUMN_GAP;
+        let color = visuals.text_color().gamma_multiply(ABOUT_STRENGTH);
+        let about = function.about.replace('`', "");
+        write(ui, inner.with_min_x(from), &about, color);
+    }
+    response
+}
+
+/// Writes `text` on one line at the left of `rect`, cut short at its right. How wide it is.
+fn write(ui: &egui::Ui, rect: egui::Rect, text: &str, color: egui::Color32) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.0));
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size();
+    let at = egui::pos2(rect.min.x, rect.center().y - 0.5 * size.y);
+    ui.painter().galley(at, galley, color);
+    size.x
+}
+
+/// Writes `text`, with what is between backticks in it as code.
+fn prose(ui: &mut egui::Ui, text: &str) {
+    let style = ui.style();
+    let words = egui::TextStyle::Body.resolve(style);
+    let code = egui::TextStyle::Monospace.resolve(style);
+    let (color, stands_out) = (ui.visuals().text_color(), accent(ui));
+    let mut job = egui::text::LayoutJob::default();
+    for (index, part) in text.split('`').enumerate() {
+        let format = match index % 2 {
+            0 => egui::TextFormat::simple(words.clone(), color),
+            _ => egui::TextFormat::simple(code.clone(), stands_out),
+        };
+        job.append(part, 0.0, format);
+    }
+    ui.label(job);
+}
+
+/// `contents` on a panel of their own.
+fn card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(tint(ui))
+        .corner_radius(ROUNDING)
+        .inner_margin(CARD_MARGIN)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = GAP;
+            contents(ui);
+        });
 }
 
 fn search_id() -> egui::Id {
@@ -88,15 +206,16 @@ fn search_id() -> egui::Id {
 
 /// What `function` does and how to use it.
 fn details(ui: &mut egui::Ui, function: &Function) {
+    prose(ui, &function.about);
     code(ui, &function.signature());
-    ui.label(&function.about);
     let call = function.call();
     let hint = format!("Copy {call}, to paste in the script. It needs no import.");
     if ui.button(COPY_CALL).on_hover_text(hint).clicked() {
         ui.ctx().copy_text(call);
     }
     for example in &function.examples {
-        ui.add_space(4.0);
+        ui.add_space(GAP);
+        ui.colored_label(accent(ui), "Example");
         code(ui, example);
         let hint = "Copy it as a whole script, with what it imports";
         if ui.button(COPY_EXAMPLE).on_hover_text(hint).clicked() {
@@ -109,8 +228,10 @@ fn details(ui: &mut egui::Ui, function: &Function) {
 fn code(ui: &mut egui::Ui, text: &str) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
-        .inner_margin(4.0)
+        .corner_radius(ROUNDING)
+        .inner_margin(CODE_MARGIN)
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             let mut job = highlight::layout(ui, text, &[]);
             job.wrap.max_width = ui.available_width();
             ui.label(job);

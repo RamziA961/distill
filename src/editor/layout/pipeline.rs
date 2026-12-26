@@ -22,6 +22,7 @@ pub(super) fn steps(
     actions: &mut Actions,
 ) {
     let Some((target, status, ..)) = model.targets.iter().next() else {
+        ui.weak("Nothing is open. A model's steps are listed here.");
         return;
     };
     let Some(pipeline) = model.pipeline() else {

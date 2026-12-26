@@ -41,8 +41,12 @@ mod values;
 pub(super) use functions::Functions;
 pub(super) use script_window::ScriptWindowPlugin;
 
-/// The pipeline panel's starting width, in logical pixels.
-const PIPELINE_WIDTH: f32 = 230.0;
+/// The pipeline panel's starting and least widths, in logical pixels.
+const PIPELINE_WIDTH: f32 = 320.0;
+const PIPELINE_LEAST: f32 = 200.0;
+
+/// Space round what is in the pipeline panel, in logical pixels.
+const PIPELINE_MARGIN: i8 = 10;
 
 /// The script panel's starting height, in logical pixels.
 const SCRIPT_HEIGHT: f32 = 240.0;
@@ -192,9 +196,13 @@ pub(super) fn draw_editor(
     egui::Panel::left("pipeline")
         .resizable(true)
         .default_size(PIPELINE_WIDTH)
+        .min_size(PIPELINE_LEAST)
         .max_size((root.available_width() - VIEW_LEAST).max(0.0))
+        .frame(egui::Frame::side_top_panel(root.style()).inner_margin(PIPELINE_MARGIN))
         .show_collapsible(&mut root, &mut show_pipeline, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            // As wide as it was left, however little there is in it.
+            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            scroll.show(ui, |ui| {
                 pipeline::steps(ui, &editor, &model, &mut requests, &mut actions);
                 pipeline::selected_step(ui, &editor, &model, &mut actions);
             });
