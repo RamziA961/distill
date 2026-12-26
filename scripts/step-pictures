@@ -56,24 +56,56 @@ open_front() {
   set_value "$1" direction_z 1
 }
 
-# Writes picture $1, seen from $2 round and $3 up or down.
-picture() {
+# Draws what is shown into file $1, seen from $2 round and $3 up or down, framed on what lies in
+# the box $4, or on all of it.
+render() {
   settle
+  scripts/brp distill/render "{\"path\": \"$1\", \"yaw\": $2, \"pitch\": $3,
+    \"width\": 352, \"height\": 264, \"region\": ${4:-null}}" >/dev/null
+}
+
+# Makes drawing $2 picture $1.
+keep() {
   local file=$PWD/assets/steps/$1.png
-  local drawn
-  drawn=$(mktemp --directory)/$1.png
-  scripts/brp distill/render "{\"path\": \"$drawn\", \"yaw\": $2, \"pitch\": $3,
-    \"width\": 352, \"height\": 264}" >/dev/null
   # The same picture is never drawn quite alike twice: keep the one there is if they look it.
   if [[ -f $file ]] && command -v magick >/dev/null &&
-    { magick compare -metric RMSE "$file" "$drawn" null: 2>&1 || true; } |
+    { magick compare -metric RMSE "$file" "$2" null: 2>&1 || true; } |
     awk -F '[()]' '{exit !($2 != "" && $2 < 0.002)}'; then
     echo "$1: as it was"
   else
-    cp "$drawn" "$file"
+    cp "$2" "$file"
     echo "$1: drawn"
   fi
-  rm -r "$(dirname "$drawn")"
+}
+
+# Writes picture $1, seen from $2 round and $3 up or down.
+picture() {
+  local folder
+  folder=$(mktemp --directory)
+  render "$folder/drawn.png" "$2" "$3"
+  keep "$1" "$folder/drawn.png"
+  rm -r "$folder"
+}
+
+# Writes picture $1 as `picture` does, with what step $4 takes away in orange, framed on
+# the box $5. Both drawings are framed alike if what is left fills the box and reaches as far
+# as what is taken away. Needs ImageMagick.
+picture_of_removed() {
+  local folder
+  folder=$(mktemp --directory)
+  send "{\"command\": \"set_enabled\", \"step\": $4, \"enabled\": false}"
+  render "$folder/before.png" "$2" "$3" "$5"
+  send "{\"command\": \"set_enabled\", \"step\": $4, \"enabled\": true}"
+  render "$folder/after.png" "$2" "$3" "$5"
+  magick "$folder/before.png" "$folder/after.png" -compose difference -composite \
+    -colorspace gray -threshold 4% "$folder/removed.png"
+  # As the section shows what is outside, where it is brightest.
+  magick "$folder/before.png" -colorspace gray -level 0,68% -colorspace sRGB \
+    +level-colors 'black,#d0964f' "$folder/orange.png"
+  magick "$folder/after.png" "$folder/orange.png" "$folder/removed.png" \
+    -compose over -composite "$folder/drawn.png"
+  keep "$1" "$folder/drawn.png"
+  rm -r "$folder"
 }
 
 draw() {
@@ -196,11 +228,32 @@ draw() {
       scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
       ;;
     remove_crumbs)
-      send "{\"command\": \"import\", \"path\": \"$PWD/assets/models/bunny.obj\", \"discard_unsaved\": true}"
-      settle
-      add '{"ready_made": "voronoi_web"}'
+      # An egg with bits of a few sizes strewn about it. The two balls, out of the picture, are
+      # too large to be taken away: the camera stands clear of everything there is, and so in
+      # the same place without the bits.
+      send '{"command": "new", "size": 3.4, "discard_unsaved": true}'
+      add "$(jq --null-input '{name: "egg and bits", script: "import distill::sdf::{ellipsoid, sphere};
+      fn sdf(p: vec3<f32>, d: f32) -> f32 {
+          var bits = array<vec4<f32>, 16>(
+              vec4<f32>(-0.75, 0.45, 0.1, 0.07), vec4<f32>(-0.95, 0.15, 0.0, 0.04),
+              vec4<f32>(-0.7, -0.1, 0.2, 0.055), vec4<f32>(-0.9, -0.4, 0.1, 0.08),
+              vec4<f32>(-0.65, -0.6, 0.0, 0.035), vec4<f32>(0.7, 0.55, 0.0, 0.045),
+              vec4<f32>(0.9, 0.3, 0.1, 0.075), vec4<f32>(0.7, 0.05, -0.1, 0.035),
+              vec4<f32>(0.95, -0.15, 0.0, 0.055), vec4<f32>(0.75, -0.5, 0.1, 0.065),
+              vec4<f32>(-0.2, 0.2, 0.7, 0.06), vec4<f32>(0.15, -0.25, 0.75, 0.04),
+              vec4<f32>(0.1, 0.35, 0.65, 0.03), vec4<f32>(-0.4, 0.8, 0.0, 0.05),
+              vec4<f32>(0.35, 0.78, 0.0, 0.035), vec4<f32>(-1.05, 0.55, 0.0, 0.03),
+          );
+          let balls = min(sphere(p - vec3<f32>(1.2, 1.45, -0.9), 0.2), sphere(p + vec3<f32>(1.2, 1.45, -0.9), 0.2));
+          var all = min(ellipsoid(p, vec3<f32>(0.5, 0.65, 0.5)), balls);
+          for (var i = 0u; i < 16u; i++) {
+              all = min(all, sphere(p - bits[i].xyz, bits[i].w));
+          }
+          return all;
+      }"}')"
       add '{"built_in": "remove_crumbs"}'
-      picture remove_crumbs 0.5 -0.25
+      picture_of_removed remove_crumbs 0.5 -0.25 1 \
+        '{"min": [-0.45, -0.6, -0.45], "max": [0.45, 0.6, 0.45]}'
       ;;
     *)
       echo "There is no picture $1." >&2
