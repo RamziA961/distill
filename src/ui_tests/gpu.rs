@@ -22,7 +22,7 @@ fn exports_are_written_and_give_notice_for_a_while() {
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
     add_step(&mut app);
-    app.click("Export…");
+    app.click("Export");
     answer_next(Some(dir.join("ball.stl")));
     app.click("Export STL…");
     wait_for(&mut app, SAVED);
@@ -32,7 +32,7 @@ fn exports_are_written_and_give_notice_for_a_while() {
 
     app.run_until(|app| !app.shows(SAVED));
 
-    app.click("Export…");
+    app.click("Export");
     app.click("PNG slices");
     answer_next(Some(dir.join("ball.zip")));
     app.click("Export slices…");

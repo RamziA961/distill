@@ -362,9 +362,6 @@ fn draw_panel(
         && ctx.memory(|memory| memory.focused().is_none())
         && ctx.input(|input| input.key_pressed(egui::Key::Enter));
     let escape = !under && ctx.input(|input| input.key_pressed(egui::Key::Escape));
-    // A click or Escape while a list is open closes the list.
-    let list_open = ctx.any_popup_open();
-
     let panel = &mut *panel;
     let doing = match &panel.stage {
         Some(Stage::Picking { .. }) => Some("Choose where to save…"),
@@ -404,6 +401,8 @@ fn draw_panel(
             .inner
     });
     let export = shown.inner || (ready && enter);
+    // A click or Escape while a list is open closes the list. Known only once it is drawn.
+    let list_open = ctx.any_popup_open();
     // The button in the top bar closes the panel by itself.
     let on_button = (ctx.pointer_interact_pos()).is_some_and(|pointer| button.contains(pointer));
     let outside = shown.response.clicked_elsewhere() && !on_button;
