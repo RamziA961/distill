@@ -1,5 +1,5 @@
 //! The open object's changes not saved, for whatever keeps them safe. It needs to know nothing
-//! else of objects, and objects know nothing of it. A browser has nothing that does yet.
+//! else of objects, and objects know nothing of it.
 
 use std::path::PathBuf;
 
@@ -18,7 +18,6 @@ pub struct Draft {
     pub file: ObjectFile,
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 impl Draft {
     /// Whether it is as `other` is, at no more cost for a large mesh.
     pub fn is(&self, other: &Self) -> bool {
@@ -31,13 +30,11 @@ impl Draft {
 
 /// Taking and restoring drafts of the open object.
 #[derive(SystemParam)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub struct Drafts<'w, 's> {
     object: Option<Res<'w, OpenObject>>,
     models: Models<'w, 's>,
 }
 
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 impl Drafts<'_, '_> {
     /// The open object as it is, with what is still being typed, if it has changes not saved.
     /// Fails if it cannot be read yet, when it may have.

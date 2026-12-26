@@ -50,7 +50,7 @@ async fn read(file: &Blob) -> io::Result<Vec<u8>> {
 }
 
 /// What went wrong, in the browser's words.
-fn refused(error: &JsValue) -> io::Error {
+pub fn refused(error: &JsValue) -> io::Error {
     let message = match error.dyn_ref::<js_sys::Error>() {
         Some(error) => String::from(error.message()),
         None => error.as_string().unwrap_or_default(),

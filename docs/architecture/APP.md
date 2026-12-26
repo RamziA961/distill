@@ -45,16 +45,20 @@ that change far more often.
 
 ## Recovery
 
-While the open object has unsaved changes, a copy of it is kept in the user's data folder,
-written about every two seconds if anything changed. It goes once they are saved or
-discarded. One still there when the app starts, with no app running that holds it, was left
-by a crash, and is offered back, or removed if it was never finished.
+While the open object has unsaved changes, a copy of it is kept, written about every two
+seconds if anything changed. It goes once they are saved or discarded. The app holds its
+copy for as long as it runs, so one that nothing holds when the app starts was left by a
+crash, and is offered back, or removed if it was never finished.
 
 The object and recovery meet in one place, `Drafts`: the open object as it is, if it has
 unsaved changes, and putting one back. Recovery knows nothing else of objects, and objects
 nothing of it. A copy is a folder with the mesh in a file of its own, so a change writes the
 rest and not the mesh. If the object's own file is newer than the copy, the offer says so,
-and what is restored is saved as another. A browser keeps none yet.
+and what is restored is saved as another.
+
+The rules are the same everywhere, in `Store`. Only where the folders are differs, `Place`:
+on disk, in the user's data folder, each held by a locked file; in a browser, in the site's
+IndexedDB, each held by a Web Lock, which the browser lets go of when the page ends.
 
 ## Commands and history
 
@@ -136,7 +140,7 @@ clients, and the sub-agents of others, cannot read resources.
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
-| Recovery | `src/recovery.rs`, with its folders in `src/recovery/disk.rs`; `Drafts` in `src/object/drafts.rs` |
+| Recovery | `src/recovery.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
