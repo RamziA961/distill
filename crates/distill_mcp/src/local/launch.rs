@@ -10,7 +10,7 @@ use std::{
 
 use distill_protocol::connection::{WindowId, Windows, runtime_folder};
 
-use crate::app::CallError;
+use super::client::CallError;
 
 /// How long a window may take to open. Many clients give up on a tool after a minute, and it is
 /// better if they hear why.

@@ -27,14 +27,13 @@ use rmcp::{
 };
 use serde_json::Value;
 
-use crate::app::{App, Session};
+use crate::local::{App, Session};
 
-mod app;
 mod base64;
 #[cfg(test)]
 mod evals;
 mod guides;
-mod launch;
+mod local;
 mod reply;
 mod resources;
 mod tools;
@@ -110,8 +109,14 @@ pub async fn serve(library: Library) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let session = Session::new(library, windows, program);
-    let server = match Distill(Arc::new(session)).serve(stdio()).await {
+    let session = Session::new(windows, program);
+    let server = match (Distill {
+        library: library.into(),
+        session: session.into(),
+    })
+    .serve(stdio())
+    .await
+    {
         Ok(server) => server,
         Err(error) => {
             eprintln!("The MCP server could not start: {error}");
@@ -149,7 +154,10 @@ pub fn call(method: &str, params: &str) -> ExitCode {
 }
 
 /// The server, with what it knows of its agent.
-struct Distill(Arc<Session>);
+struct Distill {
+    library: Arc<Library>,
+    session: Arc<Session>,
+}
 
 impl ServerHandler for Distill {
     fn get_info(&self) -> ServerConfig {
@@ -175,10 +183,10 @@ impl ServerHandler for Distill {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let session = self.0.clone();
+        let (library, session) = (self.library.clone(), self.session.clone());
         let name = request.name.into_owned();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        tokio::task::spawn_blocking(move || tools::call(&session, &name, arguments))
+        tokio::task::spawn_blocking(move || tools::call(&library, &session, &name, arguments))
             .await
             .map(Into::into)
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))
@@ -189,7 +197,7 @@ impl ServerHandler for Distill {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let resources = resources::list(&self.0.library);
+        let resources = resources::list(&self.library);
         Ok(ListResourcesResult::with_all_items(resources))
     }
 
@@ -198,7 +206,7 @@ impl ServerHandler for Distill {
         request: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        match resources::read(&self.0.library, &request.uri) {
+        match resources::read(&self.library, &request.uri) {
             Ok(contents) => Ok(ReadResourceResult::new(vec![contents]).into()),
             Err(message) => Err(ErrorData::resource_not_found(message, None)),
         }
