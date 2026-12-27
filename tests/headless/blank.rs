@@ -14,7 +14,11 @@ use crate::{distill, folder, measure};
 fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
     let file = folder(name).join("blank.distill");
     let source = SourceFile::Blank(WorkBox::default());
-    let object = ObjectFile { steps, source };
+    let object = ObjectFile {
+        steps,
+        source,
+        model_unit: None,
+    };
     std::fs::write(&file, object.write().unwrap()).unwrap();
     file
 }

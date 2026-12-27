@@ -19,7 +19,10 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::Sim
 
 mod format;
 
-use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError, mesh::MOST_TRIANGLES};
+use crate::{
+    ModelUnit, ModelUnitError, ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
+    mesh::MOST_TRIANGLES,
+};
 
 /// The file extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill";
@@ -40,6 +43,8 @@ const _: () = assert!(MOST_TRIANGLES as u64 * 48 < MOST_BYTES);
 pub struct ObjectFile {
     pub steps: Vec<StepFile>,
     pub source: SourceFile,
+    /// How long a model unit is, if the user has set the model's size.
+    pub model_unit: Option<ModelUnit>,
 }
 
 /// What the pipeline's steps start from.
@@ -271,6 +276,8 @@ pub enum ObjectFileError {
     Mesh(#[from] ReadMeshError),
     #[error(transparent)]
     WorkBox(#[from] WorkBoxError),
+    #[error(transparent)]
+    ModelUnit(#[from] ModelUnitError),
 }
 
 impl ObjectFile {
@@ -343,6 +350,7 @@ impl SourceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LengthUnit;
 
     const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 
@@ -354,6 +362,7 @@ mod tests {
         ObjectFile {
             steps,
             source: triangle(),
+            model_unit: None,
         }
     }
 
@@ -397,6 +406,7 @@ mod tests {
         let blank = ObjectFile {
             steps: vec![step(None, "s"), true_distances()],
             source: SourceFile::Blank(WorkBox::new(3.5).unwrap()),
+            model_unit: Some(ModelUnit::new(1.0, LengthUnit::Inches).unwrap()),
         };
         assert_eq!(ObjectFile::read(&blank.write().unwrap()).unwrap(), blank);
     }
@@ -431,6 +441,7 @@ mod tests {
         let text = (object(vec![step(None, "s")])).text();
         assert!(!text.contains("name"), "{text}");
         assert!(!text.contains("values"), "{text}");
+        assert!(!text.contains("model_unit"), "{text}");
         let file = of_text("(format: 1, source: Blank(size: 2.0), steps: [(script: \"s\")])");
         assert!(ObjectFile::read(&file).unwrap().steps[0].enabled);
     }

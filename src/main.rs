@@ -25,6 +25,7 @@ mod headless;
 mod job;
 mod keymap;
 mod launch;
+mod lengths;
 mod lighting;
 mod measure;
 mod notice;

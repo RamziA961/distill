@@ -11,7 +11,7 @@ use bevy::{
     tasks::block_on,
 };
 use distill_bevy::{FieldAt, PendingSparseRead, ReadbackError, SdfData};
-use distill_core::{Field, SparseField};
+use distill_core::{Field, ModelUnit, SparseField};
 use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
@@ -90,6 +90,9 @@ pub enum SlicesAs {
 struct Exporting {
     request: ExportRequest,
     object: Option<String>,
+    /// How much larger exported meshes are than the model, so that they are in millimetres. It
+    /// is 1 if the model has no size, as they are then in model units.
+    scale: f32,
     copies: Vec<(Entity, PendingSparseRead)>,
     /// Why other SDFs are left out.
     problems: Vec<String>,
@@ -119,6 +122,9 @@ fn copy_fields(
     }
     Exporting {
         request,
+        scale: (object.as_ref())
+            .and_then(|object| object.model_unit())
+            .map_or(1.0, ModelUnit::millimetres),
         object: object.map(|object| object.export_name().to_string()),
         copies,
         problems,
@@ -181,6 +187,7 @@ impl Exporting {
         let Self {
             request: ExportRequest { dir, name, kind },
             object,
+            scale,
             copies,
             problems,
         } = self;
@@ -190,7 +197,7 @@ impl Exporting {
         let fields = fields.into_iter().zip(names);
         match kind {
             ExportKind::Mesh(format) => {
-                export::write_meshes(&output_dir(dir, "export")?, writer, format, fields)
+                export::write_meshes(&output_dir(dir, "export")?, writer, format, scale, fields)
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;

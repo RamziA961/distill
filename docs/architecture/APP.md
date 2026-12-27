@@ -211,6 +211,7 @@ read resources.
 | Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
 | Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
+| Size in reality | the dialog and the size in the top bar in `src/editor/size.rs`, how lengths are written in `src/lengths.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Writing files, and what agents can replace | `src/files/writer.rs` |
 | The folders that distill uses, on each system | `crates/distill_local/src/folders.rs` |

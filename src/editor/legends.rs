@@ -10,10 +10,13 @@ use distill_bevy::{
 };
 
 use super::{
-    measure::{ModelTotals, decimals, number},
+    measure::ModelTotals,
     toolbar::{MARGIN, Shown},
 };
-use crate::warnings::{self, Warning};
+use crate::{
+    lengths::Lengths,
+    warnings::{self, Warning},
+};
 
 /// How long the spinner takes to fade in and out, in seconds. This is long enough for the
 /// spinner to be barely visible during a change that only takes a few frames.
@@ -47,11 +50,11 @@ pub(super) fn draw_legends(
                 PreviewView::Sign => sign_legend(ui),
                 PreviewView::ThinWalls => {
                     if let Some(threshold) = shown.thin.threshold {
-                        thin_walls_legend(ui, threshold);
+                        thin_walls_legend(ui, threshold, shown.lengths());
                     }
                 }
             }
-            totals_legend(ui, &shown.totals);
+            totals_legend(ui, &shown.totals, shown.lengths());
         });
 }
 
@@ -103,18 +106,13 @@ fn spinner(ui: &mut egui::Ui) {
     ui.ctx().request_repaint();
 }
 
-/// Shows the model's size and volume, in model units, and the size of the solid where the
-/// section cuts it. All numbers of a size have as many decimals as give the largest one four
-/// significant figures. The numbers are dimmed while they are being computed again.
-fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
+/// Shows the model's size and volume, in the unit of `lengths`, and the size of the solid where
+/// the section cuts it. The numbers are dimmed while they are being computed again.
+fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals, lengths: Lengths) {
     let Some(found) = totals.totals else {
         return;
     };
-    let across = |sides: &[f32]| {
-        let places = decimals(sides.iter().copied().fold(0.0, f32::max));
-        let sides = sides.iter().map(|side| format!("{side:.places$}"));
-        sides.collect::<Vec<_>>().join(" × ")
-    };
+    let unit = lengths.unit();
     let mut line = |text: String, hint: &str| {
         let text = egui::RichText::new(text);
         let text = if totals.updating { text.weak() } else { text };
@@ -122,16 +120,20 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
         ui.add(label.selectable(false)).on_hover_text(hint);
     };
     if let Some(section) = totals.section {
-        let hint = "The size of the solid the section cuts, in model units";
-        line(format!("section {}", across(&section.to_array())), hint);
+        let hint = format!("The size of the solid the section cuts, in {unit}");
+        line(
+            format!("section {}", lengths.sides(&section.to_array())),
+            &hint,
+        );
     }
     let size = match found.bounds {
-        Some(bounds) => across(&bounds.extent().to_array()),
+        Some(bounds) => lengths.sides(&bounds.extent().to_array()),
         None => "no solid".to_string(),
     };
+    let volume = lengths.volume(found.volume);
     line(
-        format!("{size}  ·  volume {}", number(found.volume)),
-        "The model's size along X, Y and Z, and its volume, in model units",
+        format!("{size}  ·  volume {volume}"),
+        &format!("The model's size along X, Y and Z, and its volume, in {unit}"),
     );
 }
 
@@ -182,10 +184,12 @@ fn sign_legend(ui: &mut egui::Ui) {
 }
 
 /// The colour scale for thin walls, from red for the thinnest to yellow near the threshold.
-fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
+fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32, lengths: Lengths) {
     let hint = "Walls thinner than this are marked, red where thinnest";
     ui.horizontal(|ui| {
-        scale(ui, "0", number(threshold), hint, |h| [1.0, 0.85 * h, 0.0]);
+        scale(ui, "0", lengths.text(threshold), hint, |h| {
+            [1.0, 0.85 * h, 0.0]
+        });
     });
 }
 

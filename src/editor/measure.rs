@@ -16,7 +16,10 @@ mod view;
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use bevy_egui::EguiPrimaryContextPass;
 
-use crate::source_view::result_is_shown;
+use crate::{
+    lengths::{Lengths, number},
+    source_view::result_is_shown,
+};
 pub use field::ModelTotals;
 use view::{Frame, Labels, Surface, View};
 
@@ -101,36 +104,5 @@ impl Click {
             self.0 = None;
         }
         clicked
-    }
-}
-
-/// `value` with four significant figures, without an exponent.
-pub(super) fn number(value: f32) -> String {
-    if value == 0.0 || !value.is_finite() {
-        return format!("{value}");
-    }
-    let decimals = decimals(value);
-    format!("{value:.decimals$}")
-}
-
-/// The number of decimals that gives `value` four significant figures, from none to six.
-pub(super) fn decimals(value: f32) -> usize {
-    if value == 0.0 || !value.is_finite() {
-        return 0;
-    }
-    (3 - value.abs().log10().floor() as i32).clamp(0, 6) as usize
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_keep_four_significant_figures() {
-        assert_eq!(number(12.3456), "12.35");
-        assert_eq!(number(0.123456), "0.1235");
-        assert_eq!(number(-3.0), "-3.000");
-        assert_eq!(number(1234.5), "1234");
-        assert_eq!(number(0.0), "0");
     }
 }

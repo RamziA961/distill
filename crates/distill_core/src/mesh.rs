@@ -139,6 +139,14 @@ impl TriangleMesh {
             .sum()
     }
 
+    /// The mesh, made `factor` times as large about the origin.
+    pub fn scaled(mut self, factor: f32) -> Self {
+        for position in &mut self.positions {
+            *position *= factor;
+        }
+        self
+    }
+
     /// Writes the mesh as Wavefront OBJ, with positions and faces only.
     pub fn write_obj(&self, mut out: impl Write) -> io::Result<()> {
         for p in &self.positions {

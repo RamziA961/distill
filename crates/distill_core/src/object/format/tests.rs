@@ -51,6 +51,7 @@ fn a_saved_object_with_a_mesh_and_each_kind_of_step_opens() {
                 crumbs,
             ],
             source: SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(mesh).unwrap())),
+            model_unit: Some(ModelUnit::new(40.0, LengthUnit::Millimetres).unwrap()),
         },
     );
 }
@@ -62,6 +63,7 @@ fn a_saved_object_without_a_mesh_opens() {
         &ObjectFile {
             steps: Vec::new(),
             source: SourceFile::Blank(WorkBox::new(3.5).unwrap()),
+            model_unit: None,
         },
     );
 }

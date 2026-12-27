@@ -46,8 +46,8 @@ pub struct ObjectStatus {
 }
 
 /// The size of the model and its grid. Sizes are in model units, which are the units of the mesh
-/// itself. Scripts work in these units, and meshes are exported in them. The view scales the
-/// model to fit, but that does not change any of these values.
+/// itself. Scripts work in these units. Meshes are exported in them too, unless `set_size` has
+/// given it a size. The view scales the model to fit, but that does not change any of these values.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelStatus {
     /// The bounds of the source mesh, or of the work box for an object with no mesh.

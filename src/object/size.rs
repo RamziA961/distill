@@ -11,11 +11,16 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::{FieldAt, PipelineStatus, PipelineStep, SdfData};
-use distill_core::Aabb;
+use distill_bevy::{FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData};
+use distill_core::{Aabb, ModelUnit};
+use distill_protocol::Side;
 
 use super::{History, OpenObject};
-use crate::{command::CommandError, measure::Reading};
+use crate::{
+    command::{CommandError, Outcome},
+    lengths,
+    measure::Reading,
+};
 
 /// The model that a step added now would start from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,40 +53,61 @@ pub struct ModelSize<'w> {
 }
 
 impl ModelSize<'_> {
-    /// The extent of the result of `object`, whose steps are `steps`. If it is not known yet,
-    /// this fails as not ready, and starts a measurement. Ask again in each frame until it
-    /// succeeds.
+    /// The extent of the result of `object`, whose steps are `steps`, or its work box while the
+    /// result is empty. This fails as not ready in the same way as [`Self::solid`].
     pub fn of(
         &mut self,
         object: &OpenObject,
         steps: &[PipelineStep],
     ) -> Result<Extent, CommandError> {
-        let work_box = object.box_size().map(|side| {
-            let half = Vec3::splat(side / 2.0);
-            Extent {
-                bounds: Aabb::new(-half, half),
-                is_empty: true,
-            }
-        });
-        if let Some(work_box) = work_box
-            && steps.iter().all(|step| !step.enabled)
-        {
-            return Ok(work_box);
+        if let Some(bounds) = self.solid(object, steps)? {
+            return Ok(Extent {
+                bounds,
+                is_empty: false,
+            });
+        }
+        let side = object.box_size().ok_or_else(|| {
+            CommandError::new("The steps leave nothing of the model to add that to.")
+        })?;
+        let half = Vec3::splat(side / 2.0);
+        Ok(Extent {
+            bounds: Aabb::new(-half, half),
+            is_empty: true,
+        })
+    }
+
+    /// The sides of the box around the result of `object`, whose steps are `steps`, in model
+    /// units. This fails if the result is empty, and as not ready in the same way as
+    /// [`Self::solid`].
+    pub fn sides(
+        &mut self,
+        object: &OpenObject,
+        steps: &[PipelineStep],
+    ) -> Result<Vec3, CommandError> {
+        let bounds = self.solid(object, steps)?.ok_or_else(|| {
+            CommandError::new(
+                "The model is empty, so it has no size. Add a step that makes a shape.",
+            )
+        })?;
+        Ok(bounds.extent())
+    }
+
+    /// The box around the result of `object`, whose steps are `steps`, or `None` if there is no
+    /// solid. If it is not known yet, this fails as not ready, and starts a measurement. Ask
+    /// again in each frame until it succeeds.
+    fn solid(
+        &mut self,
+        object: &OpenObject,
+        steps: &[PipelineStep],
+    ) -> Result<Option<Aabb>, CommandError> {
+        if object.box_size().is_some() && steps.iter().all(|step| !step.enabled) {
+            return Ok(None);
         }
         let version = (object.model, self.history.version());
         match &self.result.measured {
-            Some((of, size)) if *of == version => match size {
-                Ok(Some(bounds)) => Ok(Extent {
-                    bounds: *bounds,
-                    is_empty: false,
-                }),
-                Ok(None) => work_box.ok_or_else(|| {
-                    CommandError::new("The steps leave nothing of the model to add that to.")
-                }),
-                Err(error) => Err(CommandError::new(format!(
-                    "The model could not be measured: {error}"
-                ))),
-            },
+            Some((of, solid)) if *of == version => solid.clone().map_err(|error| {
+                CommandError::new(format!("The model could not be measured: {error}"))
+            }),
             _ => {
                 self.result.asked = true;
                 Err(CommandError::not_ready(
@@ -90,6 +116,41 @@ impl ModelSize<'_> {
             }
         }
     }
+}
+
+/// How long this `side` of a box with these `sides` is.
+pub fn along(sides: Vec3, side: Side) -> f32 {
+    match side {
+        Side::Longest => sides.max_element(),
+        Side::X => sides.x,
+        Side::Y => sides.y,
+        Side::Z => sides.z,
+    }
+}
+
+/// Sets how long a model unit is, so that this `side` of the result is `size` of `unit` long.
+/// Without `size`, the model has none. This fails as not ready until the result has been
+/// measured.
+pub fn set_size(
+    In((size, unit, side)): In<(Option<f32>, distill_protocol::LengthUnit, Side)>,
+    object: Option<ResMut<OpenObject>>,
+    pipelines: Res<Assets<Pipeline>>,
+    mut model: ModelSize,
+) -> Result<Outcome, CommandError> {
+    let mut object = object.ok_or_else(|| CommandError::new("No object is open."))?;
+    let mut unit_for = |size: f32| {
+        let pipeline = object
+            .pipeline(&pipelines)
+            .ok_or_else(|| CommandError::not_ready("The pipeline has not loaded yet."))?;
+        let sides = model.sides(&object, &pipeline.steps)?;
+        ModelUnit::new(size / along(sides, side), lengths::from_client(unit))
+            .map_err(|error| CommandError::new(format!("Cannot use this size: {error}")))
+    };
+    let model_unit = size.map(&mut unit_for).transpose()?;
+    if object.model_unit != model_unit {
+        object.model_unit = model_unit;
+    }
+    Ok(Outcome::Done)
 }
 
 /// Measures the result if something asked for its size, once the steps have run. This runs at
@@ -120,11 +181,13 @@ pub(super) fn measure_result(
         return;
     };
     let is_now = |of: Option<Version>| of == Some(version);
-    let found = is_now(size.measured.as_ref().map(|(of, _)| *of))
-        || is_now(size.reading.as_ref().map(|(of, _)| *of));
+    let found = is_now(size.measured.as_ref().map(|(of, _)| *of));
+    // There is only one read at a time, even if each frame changes something, as while a value
+    // is dragged. The newest result is read once the last read has ended.
+    let is_reading = size.reading.is_some();
     // The pipeline only notices a change in the frame after it was made. Until then, it still
     // says that it has settled.
-    if !asked || found || !is_now(before) {
+    if !asked || found || is_reading || !is_now(before) {
         return;
     }
     if let Ok((sdf, status)) = models.get(version.0)

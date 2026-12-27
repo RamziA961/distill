@@ -14,7 +14,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use distill_bevy::PipelineStatus;
+use distill_bevy::{Pipeline, PipelineStatus};
 use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
@@ -25,8 +25,9 @@ use crate::{
     editor::Icon,
     files::{self, Picking, starting_in},
     keymap::Action,
+    lengths::Lengths,
     notice::{Kind, Notice, Notices},
-    object::OpenObject,
+    object::{ModelSize, OpenObject},
     theme::{self, PRIMARY, ROUNDING, Tone, padding, space},
     warnings::{self, ModelWarnings, Warning},
 };
@@ -368,11 +369,15 @@ fn frame(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::window(ui.style()).inner_margin(padding::PANEL)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_panel(
     mut contexts: EguiContexts,
     mut panel: ResMut<ExportPanel>,
     object: Option<Res<OpenObject>>,
     warnings: ModelWarnings,
+    pipelines: Res<Assets<Pipeline>>,
+    mut model_size: ModelSize,
+    mut requests: MessageWriter<Action>,
     statuses: Query<&PipelineStatus>,
     mut was_open: Local<bool>,
 ) -> Result {
@@ -406,6 +411,12 @@ fn draw_panel(
         _ => None,
     };
     let ready = doing.is_none() && object.is_some();
+    // Only meshes have a size, so nothing is measured for slices.
+    let is_mesh = matches!(panel.format, Format::Mesh(_));
+    let sides = object.as_ref().filter(|_| is_mesh).and_then(|object| {
+        let pipeline = object.pipeline(&pipelines)?;
+        model_size.sides(object, &pipeline.steps).ok()
+    });
     let (area, button) = area(&ctx, "export");
     let shown = area.show(&ctx, |ui| {
         frame(ui)
@@ -419,6 +430,12 @@ fn draw_panel(
                     }
                     let about = about(panel.format, panel.slices);
                     theme::quiet(ui, about);
+                    if let Some(sides) = sides {
+                        let lengths = Lengths::of(object.as_deref());
+                        if size(ui, sides, lengths) {
+                            requests.write(Action::Size);
+                        }
+                    }
                 });
                 // They do not stop an export, as the model may be meant to be so.
                 if let Some(warnings) = warnings.now() {
@@ -455,6 +472,22 @@ fn draw_panel(
         panel.stage = None;
     }
     Ok(())
+}
+
+/// Shows how large a mesh whose `sides` are in model units will be, and a link to change that.
+/// Returns whether the link was clicked.
+fn size(ui: &mut egui::Ui, sides: Vec3, lengths: Lengths) -> bool {
+    let sides = lengths.sides(&sides.to_array());
+    let (text, change) = match lengths.has_unit() {
+        true => (sides, "Change"),
+        false => (format!("{sides} model units"), "Set size"),
+    };
+    ui.horizontal(|ui| {
+        ui.label(text)
+            .on_hover_text("The size of the exported mesh along X, Y and Z");
+        ui.link(change).clicked()
+    })
+    .inner
 }
 
 /// What a file of `format` is for or, for images, what the `slices` show.

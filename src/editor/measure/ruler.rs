@@ -8,7 +8,9 @@
 
 use bevy::prelude::*;
 
-use super::{Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Tool, View, number};
+use super::{
+    Click, Frame, HOVER_COLOR, Labels, Lengths, Measure, MeasureGizmos, Tool, View, number,
+};
 use crate::camera::pointer::ViewPointerTaken;
 
 /// How close the cursor must be to an end to grab it, in logical pixels.
@@ -157,7 +159,11 @@ impl Ruler {
         }
         if let [first, second] = self.ends[..] {
             gizmos.line(frame.world(first), frame.world(second), LINE_COLOR);
-            frame.label(labels, (first + second) / 2.0, apart(first, second));
+            frame.label(
+                labels,
+                (first + second) / 2.0,
+                apart(first, second, frame.lengths),
+            );
         }
         if let Some(point) = pointed.point {
             // If the line is locked to an axis, the point is not on the surface. A thin line
@@ -172,7 +178,7 @@ impl Ruler {
                 let text = match pointed.anchor {
                     Some(anchor) => {
                         gizmos.line(frame.world(anchor), frame.world(point), HOVER_COLOR);
-                        apart(anchor, point)
+                        apart(anchor, point, frame.lengths)
                     }
                     None => coordinates(point),
                 };
@@ -186,11 +192,13 @@ impl Ruler {
 }
 
 /// The distance from `from` to `to`, straight and along each axis.
-fn apart(from: Vec3, to: Vec3) -> String {
+fn apart(from: Vec3, to: Vec3, lengths: Lengths) -> String {
     let apart = to - from;
-    format!("{}\n{}", number(apart.length()), coordinates(apart))
+    let along = coordinates(apart.map(|along| lengths.shown(along)));
+    format!("{}\n{along}", lengths.text(apart.length()))
 }
 
+/// The numbers of `of`. For a place, these are in model units, as steps use them.
 fn coordinates(of: Vec3) -> String {
     format!("x {}  y {}  z {}", number(of.x), number(of.y), number(of.z))
 }

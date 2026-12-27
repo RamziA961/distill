@@ -24,10 +24,19 @@ pub struct Draft {
 impl Draft {
     /// Whether the two drafts are the same. This is no slower for a large mesh.
     pub fn is(&self, other: &Self) -> bool {
-        self.name == other.name
-            && self.path == other.path
-            && self.file.steps == other.file.steps
-            && self.file.source.is(&other.file.source)
+        // Everything is named here, so that this does not compile if an object gets another part
+        // that is not compared. A change to that part would be missing from the recovery copy.
+        let Self { name, path, file } = self;
+        let ObjectFile {
+            steps,
+            source,
+            model_unit,
+        } = file;
+        *name == other.name
+            && *path == other.path
+            && *steps == other.file.steps
+            && *model_unit == other.file.model_unit
+            && source.is(&other.file.source)
     }
 }
 

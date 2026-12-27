@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// The width of a dialog without its margins, in logical pixels.
-const WIDTH: f32 = 340.0;
+pub const WIDTH: f32 = 340.0;
 
 /// Shows `contents` in the middle of the window, above everything else, which gets no clicks or
 /// keys until it is closed. Everything that asks the user something in this way uses this
@@ -66,12 +66,15 @@ pub fn show<T>(
             });
         });
         ui.add_space(space::MEDIUM);
-        let row = egui::Layout::right_to_left(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(WIDTH, theme::BUTTON_HEIGHT), row, |ui| {
-            buttons(ui, on_top)
-        })
-        .inner
+        button_row(ui, |ui| buttons(ui, on_top))
     })
+}
+
+/// Places the `buttons` at the bottom of a dialog in a row, from the right.
+pub fn button_row<T>(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    let row = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(WIDTH, theme::BUTTON_HEIGHT), row, buttons)
+        .inner
 }
 
 /// Shows `error`, whose text says what failed and then why. Returns whether it was closed.

@@ -27,6 +27,7 @@ mod measure;
 mod notes;
 mod search;
 mod section_gizmo;
+mod size;
 mod text_field;
 mod toolbar;
 mod view_cube;
@@ -52,6 +53,7 @@ impl Plugin for EditorPlugin {
             measure::MeasurePlugin,
             layout::ScriptWindowPlugin,
             library::LibraryPlugin,
+            size::SizePlugin,
         ))
         // Input is not taken away from the rest of the app when the editor wants it. The camera
         // and the app's keys check `EguiWantsInput` themselves. If the input were taken away, a

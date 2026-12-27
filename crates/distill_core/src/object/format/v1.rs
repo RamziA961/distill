@@ -9,6 +9,14 @@ use serde::{Deserialize, Serialize};
 pub struct Object {
     pub format: u32,
     pub source: Source,
+    /// How long one model unit is, if the user has set the model's size.
+    #[serde(
+        default,
+        serialize_with = "distill_format::bare::serialize",
+        deserialize_with = "distill_format::bare::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model_unit: Option<ModelUnit>,
     /// The steps come last, as scripts are long.
     pub steps: Vec<Step>,
 }
@@ -21,6 +29,22 @@ pub enum Source {
     Mesh(String),
     /// Nothing, in a work box whose sides have this length.
     Blank { size: f32 },
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ModelUnit {
+    pub length: f32,
+    pub unit: LengthUnit,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum LengthUnit {
+    Millimetres,
+    Centimetres,
+    Metres,
+    Inches,
 }
 
 /// A step, with either `script` or `built_in` set.

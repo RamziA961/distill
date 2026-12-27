@@ -14,7 +14,7 @@ use super::{
     BuiltIn, KindFile, MESH, ObjectFile, ObjectFileError, Operation, ScriptFile, SourceFile,
     StepFile,
 };
-use crate::{TriangleMesh, WorkBox};
+use crate::{LengthUnit, ModelUnit, ModelUnitError, TriangleMesh, WorkBox};
 
 #[cfg(test)]
 mod tests;
@@ -50,7 +50,12 @@ pub fn read(
     text: &str,
     file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
 ) -> Result<ObjectFile, ObjectFileError> {
-    let Newest { source, steps, .. } = distill_format::read(&Ron(text))?;
+    let Newest {
+        source,
+        model_unit,
+        steps,
+        ..
+    } = distill_format::read(&Ron(text))?;
     let steps = steps.into_iter().zip(1..).map(|(step, number)| {
         StepFile::try_from(step).map_err(|why| ObjectFileError::Step(number, why))
     });
@@ -63,7 +68,12 @@ pub fn read(
         }
         v1::Source::Blank { size } => SourceFile::Blank(WorkBox::new(size)?),
     };
-    Ok(ObjectFile { steps, source })
+    let model_unit = model_unit.map(ModelUnit::try_from).transpose()?;
+    Ok(ObjectFile {
+        steps,
+        source,
+        model_unit,
+    })
 }
 
 /// The whole object as text, except its mesh, which the text only names.
@@ -76,11 +86,40 @@ pub fn write(object: &ObjectFile) -> String {
                 size: work_box.side(),
             },
         },
+        model_unit: object.model_unit.map(v1::ModelUnit::from),
         steps: object.steps.iter().map(v1::Step::from).collect(),
     };
     let config = ron::ser::PrettyConfig::new().escape_strings(false);
     // This is plain data, which RON can always write.
     ron::ser::to_string_pretty(&text, config).expect("objects serialize")
+}
+
+impl From<ModelUnit> for v1::ModelUnit {
+    fn from(model_unit: ModelUnit) -> Self {
+        Self {
+            length: model_unit.length(),
+            unit: match model_unit.unit() {
+                LengthUnit::Millimetres => v1::LengthUnit::Millimetres,
+                LengthUnit::Centimetres => v1::LengthUnit::Centimetres,
+                LengthUnit::Metres => v1::LengthUnit::Metres,
+                LengthUnit::Inches => v1::LengthUnit::Inches,
+            },
+        }
+    }
+}
+
+impl TryFrom<v1::ModelUnit> for ModelUnit {
+    type Error = ModelUnitError;
+
+    fn try_from(v1::ModelUnit { length, unit }: v1::ModelUnit) -> Result<Self, ModelUnitError> {
+        let unit = match unit {
+            v1::LengthUnit::Millimetres => LengthUnit::Millimetres,
+            v1::LengthUnit::Centimetres => LengthUnit::Centimetres,
+            v1::LengthUnit::Metres => LengthUnit::Metres,
+            v1::LengthUnit::Inches => LengthUnit::Inches,
+        };
+        Self::new(length, unit)
+    }
 }
 
 impl From<&StepFile> for v1::Step {
