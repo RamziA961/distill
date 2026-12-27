@@ -250,9 +250,22 @@ fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<Folder, CommandError> 
 }
 
 /// A new folder for the output of one export, such as `temp/snapshot-003`. It has the first
-/// number that `kind` has not used yet. `temp/` is in the folder in which the app runs.
+/// number that `kind` has not used yet. `temp/` is in the folder in which the app runs. If the app
+/// cannot write there, such as when it was started from a menu, a folder in the user's cache is
+/// used. The path is absolute, as who asked for it may run in another folder.
 pub(crate) fn new_output_dir(kind: &str) -> std::io::Result<PathBuf> {
-    new_numbered_dir(Path::new("temp"), kind)
+    std::path::absolute("temp")
+        .and_then(|temp| new_numbered_dir(&temp, kind))
+        .or_else(|error| new_numbered_dir(&spare_dir().ok_or(error)?, kind))
+}
+
+/// Where output goes if there is nowhere else. It is the user's own, unlike the system's folder
+/// for temporary files, which all users share.
+fn spare_dir() -> Option<PathBuf> {
+    #[cfg(not(target_family = "wasm"))]
+    return Some(dirs::cache_dir()?.join("distill/output"));
+    #[cfg(target_family = "wasm")]
+    None
 }
 
 fn new_numbered_dir(parent: &Path, kind: &str) -> std::io::Result<PathBuf> {

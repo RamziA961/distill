@@ -50,7 +50,24 @@ fn main() -> AppExit {
         Some(LaunchCommand::Job(job)) => window(None, Some(job)),
         Some(LaunchCommand::New { size }) => window(Some(First::Blank { size }), None),
         Some(LaunchCommand::Open { file }) => window(Some(First::File(file)), None),
+        #[cfg(not(target_family = "wasm"))]
+        Some(LaunchCommand::Mcp) => exit(distill_mcp::serve(remote::library())),
+        #[cfg(not(target_family = "wasm"))]
+        Some(LaunchCommand::Call {
+            window,
+            method,
+            params,
+        }) => exit(distill_mcp::call(window, &method, &params)),
         None => window(None, None),
+    }
+}
+
+/// What the app exits with after a command that is not run by Bevy.
+#[cfg(not(target_family = "wasm"))]
+fn exit(code: std::process::ExitCode) -> AppExit {
+    match code == std::process::ExitCode::SUCCESS {
+        true => AppExit::Success,
+        false => AppExit::error(),
     }
 }
 

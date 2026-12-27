@@ -1,8 +1,8 @@
 # Command line
 
-Each command tells distill what to do, and opens the window by default. The two commands
-that do a job and report the result, `export` and `measure`, can also run without a window
-if you add `--headless`. This is useful for scripts, batch work and tests.
+Most commands tell distill what to do and open the window. The two that do a job and report
+the result, `export` and `measure`, can also run without a window if you add `--headless`.
+This is useful for scripts, batch work and tests.
 
 ```sh
 distill                        # open the window with nothing loaded
@@ -10,7 +10,11 @@ distill new                    # start an object with no mesh
 distill open FILE              # open an object or a mesh
 distill export FILE DIR …      # open it and write the result as a mesh, and slices if asked for
 distill measure FILE …         # open it and measure the result
+distill mcp                    # let an agent use the app, as an MCP server
+distill call METHOD [PARAMS]   # call an open window from a script
 ```
+
+[Driving distill from outside](DRIVING.md) explains `mcp` and `call`.
 
 `distill --help` lists the commands, `distill <command> --help` lists a command's options,
 and `distill --version` prints the version. In a checkout, `mise run run-release` runs an

@@ -7,7 +7,7 @@
 #
 # For distill/screenshot and distill/render, it waits up to 10 seconds for the PNG.
 #
-# If several windows are open, set DISTILL_WINDOW to the number of one of them.
+# If several windows are open, choose one with `--window <number>` before the method.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -16,10 +16,12 @@ if [[ $# -lt 1 ]]; then
 fi
 
 manifest=$(dirname "$0")/../Cargo.toml
-result=$(cargo run --quiet --manifest-path "$manifest" --package distill_mcp -- call "$@")
+result=$(cargo run --quiet --manifest-path "$manifest" -- call "$@")
 echo "$result"
 
-if [[ $1 == distill/screenshot || $1 == distill/render ]]; then
+method=$1
+[[ $1 == --window ]] && method=${3:-}
+if [[ $method == distill/screenshot || $method == distill/render ]]; then
   path=$(jq --raw-output '.path' <<<"$result")
   for _ in $(seq 100); do
     [[ -f $path ]] && exit 0

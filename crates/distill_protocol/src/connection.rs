@@ -14,23 +14,35 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     str::FromStr,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
 
-use interprocess::local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*};
+use interprocess::{
+    ConnectWaitMode,
+    local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A window of the app. It is the id of the window's process.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WindowId(u32);
 
 impl WindowId {
     /// The window of this process.
     pub fn own() -> Self {
         Self(std::process::id())
+    }
+}
+
+impl From<u32> for WindowId {
+    fn from(process: u32) -> Self {
+        Self(process)
     }
 }
 
@@ -54,6 +66,10 @@ pub struct Request {
     pub method: String,
     #[serde(default)]
     pub params: Option<Value>,
+    /// Where relative paths in `params` start, which is the folder that the client runs in.
+    /// Without it, the app refuses them (see [`crate::Paths`]).
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
 }
 
 /// What the app answers.
@@ -98,14 +114,14 @@ impl Windows {
         // that is about to, the file only gets its name once the window listens.
         let unready = self.0.join(format!("{id}.new"));
         remove(&unready)?;
+        if cfg!(windows) {
+            // A named pipe is not a file, so make one for clients to find, which says its name.
+            fs::write(&unready, new_pipe())?;
+        }
         let listener = ListenerOptions::new()
-            .name(name(&unready, id)?)
+            .name(name(&unready)?)
             .reclaim_name(false)
             .create_sync()?;
-        if cfg!(windows) {
-            // A named pipe is not a file, so make one for clients to find.
-            fs::write(&unready, "")?;
-        }
         fs::rename(&unready, &file)?;
         Ok(Listening { listener, file })
     }
@@ -135,9 +151,10 @@ impl Windows {
         Ok(open)
     }
 
-    /// Connects to the window `id`.
+    /// Connects to the window `id`. Fails if the window does not accept this within
+    /// [`CONNECT_PATIENCE`], such as when its process is frozen.
     pub fn connect(&self, id: WindowId) -> io::Result<Connection> {
-        let stream = Stream::connect(name(&self.file(id), id)?)?;
+        let stream = connect(&self.file(id))?;
         Ok(Connection(BufReader::new(stream)))
     }
 
@@ -146,19 +163,47 @@ impl Windows {
     }
 }
 
+/// How long a window may take to accept a client. It has a thread that does nothing else.
+const CONNECT_PATIENCE: Duration = Duration::from_secs(1);
+
+#[cfg(not(windows))]
+fn connect(file: &Path) -> io::Result<Stream> {
+    interprocess::local_socket::ConnectOptions::new()
+        .name(name(file)?)
+        .wait_mode(ConnectWaitMode::Timeout(CONNECT_PATIENCE))
+        .connect_sync()
+}
+
+/// Does the same with a named pipe, for which `ConnectOptions` ignores the time limit.
+#[cfg(windows)]
+fn connect(file: &Path) -> io::Result<Stream> {
+    use std::os::windows::io::OwnedHandle;
+
+    use interprocess::os::windows::named_pipe::{DuplexPipeStream, local_socket, pipe_mode::Bytes};
+
+    let pipe = DuplexPipeStream::<Bytes>::connect_by_path_with_wait_mode(
+        fs::read_to_string(file)?.as_str(),
+        ConnectWaitMode::Timeout(CONNECT_PATIENCE),
+    )?;
+    let handle = OwnedHandle::try_from(pipe).map_err(|_| io::ErrorKind::Other)?;
+    let stream = local_socket::Stream::try_from(handle).map_err(|_| io::ErrorKind::Other)?;
+    Ok(stream.into())
+}
+
 /// The folder that Linux keeps for what the user's programs need while they run. `XDG_RUNTIME_DIR`
 /// names it, but is not used. MCP clients often start servers without it, and those have to look
 /// in the same folder as the app.
 #[cfg(target_os = "linux")]
-fn runtime_folder() -> Option<PathBuf> {
+pub fn runtime_folder() -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let user = fs::metadata("/proc/self").ok()?.uid();
     let folder = PathBuf::from(format!("/run/user/{user}"));
     folder.is_dir().then_some(folder)
 }
 
+/// Other systems have no such folder.
 #[cfg(not(target_os = "linux"))]
-fn runtime_folder() -> Option<PathBuf> {
+pub fn runtime_folder() -> Option<PathBuf> {
     None
 }
 
@@ -170,11 +215,19 @@ fn is_gone(error: &io::Error) -> bool {
     )
 }
 
-/// The name of the socket of window `id`, whose file is `file`.
-fn name(file: &Path, id: WindowId) -> io::Result<Name<'static>> {
+/// A name for a pipe that no other has. All pipes on the computer share one list of names.
+fn new_pipe() -> String {
+    static MADE: AtomicU32 = AtomicU32::new(0);
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
+    format!(r"\\.\pipe\distill-{}-{number}", std::process::id())
+}
+
+/// The name of the socket that `file` stands for. On Windows, the file contains it. On other
+/// systems, the file is the socket.
+fn name(file: &Path) -> io::Result<Name<'static>> {
     use interprocess::local_socket::{GenericFilePath, ToFsName};
     let name = match cfg!(windows) {
-        true => OsString::from(format!(r"\\.\pipe\distill-{id}")),
+        true => OsString::from(fs::read_to_string(file)?),
         false => file.as_os_str().to_owned(),
     };
     name.to_fs_name::<GenericFilePath>()
@@ -299,6 +352,7 @@ mod tests {
         let request = Request {
             method: "test".into(),
             params: Some(params),
+            folder: None,
         };
         let window = windows.connect(WindowId(id)).unwrap();
         window.call(request, Duration::from_secs(10)).unwrap()
@@ -311,6 +365,7 @@ mod tests {
         let request = Request {
             method: "test".into(),
             params: None,
+            folder: None,
         };
         let window = windows.connect(WindowId(5)).unwrap();
         let error = window.call(request, Duration::from_millis(50)).unwrap_err();
@@ -375,5 +430,30 @@ mod tests {
         let _window = open(&windows, 4);
         let mode = fs::metadata(&windows.0).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_window_is_only_found_in_its_own_folder() {
+        let [one, two] = ["folder-one", "folder-two"].map(windows);
+        let _first = open(&one, 8);
+        assert_eq!(two.open().unwrap(), []);
+        let second = open(&two, 8);
+        assert_eq!(ask(&two, 8, json!(1)), Answer::Result(json!([8, 1])));
+        drop(second);
+        assert_eq!(one.open().unwrap(), [WindowId(8)]);
+    }
+
+    /// Such as one whose process is frozen. It is still open, and must not hold up a client that
+    /// looks for windows.
+    #[test]
+    fn a_window_that_accepts_nobody_does_not_hold_up_clients() {
+        let windows = windows("frozen");
+        let _frozen = windows.listen(WindowId(9)).unwrap();
+        let _open = open(&windows, 10);
+        let start = std::time::Instant::now();
+        for _ in 0..3 {
+            assert_eq!(windows.open().unwrap(), [WindowId(9), WindowId(10)]);
+        }
+        assert!(start.elapsed() < 6 * CONNECT_PATIENCE);
     }
 }

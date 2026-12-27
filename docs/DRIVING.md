@@ -15,8 +15,9 @@ run on the same computer can connect to it and change the app, but web pages, ot
 computers and other users cannot. To run the app without it, set `DISTILL_NO_AGENTS=1`. The
 website and `--headless` jobs never have one.
 
-`scripts/call` calls a method and prints its result. If several windows are open, set
-`DISTILL_WINDOW` to the number of one of them. The error without it lists the numbers.
+`distill call` calls a method and prints its result. In a checkout, `scripts/call` builds
+and runs it. If several windows are open, choose one with `--window`. The error without it
+lists the numbers.
 
 ```sh
 scripts/call distill/status
@@ -39,12 +40,15 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 | `distill/action` | Performs an action, as its key or button would. |
 | `distill/library` | Returns the library modules that scripts can import, with how to call each function, and the ready-made steps. |
 
-- Commands take every path they need as a parameter, and never open a dialog.
+- Commands take every path they need as a parameter, and never open a dialog. Relative paths
+  start at the `folder` that comes with the request, which `distill call` sets to the one
+  you run it in. Without a `folder`, they are refused.
 - Steps are counted from 0.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
-- PNGs are written to a new folder in `temp/` unless you give a path. They appear a moment
-  after the answer that names them.
+- PNGs are written to a new folder in `temp/`, where the app runs, unless you give a path.
+  If the app cannot write there, the folder is in `distill/output/` in your cache folder,
+  such as `~/.cache`. They appear a moment after the answer that names them.
 
 The parameters and answers of every method, and every command, are defined in
 `crates/distill_protocol/src/` with their JSON schemas. The sockets and the form of the
@@ -52,18 +56,27 @@ messages are in `connection.rs` there.
 
 ## MCP server
 
-`crates/distill_mcp` is an MCP server that runs over stdio. It gives an MCP client, such as
-Claude Code, tools that call the control server. There is one tool for each command, and one
-for each way to look at the model, measure it or change how it is shown. A window of the app
-has to be open. If there are several, `DISTILL_WINDOW` in the server's environment says
-which one to use.
+`distill mcp` is an MCP server that runs over stdio. It gives an agent, in any MCP client,
+tools that call the control server. There is one tool for each command, and one for each way
+to look at the model, measure it or change how it is shown.
 
-`.mcp.json` registers the server for Claude Code in this folder. For other clients, have
-them run this command from the folder:
+`.mcp.json` registers the server for agents that work in this folder. For other clients,
+have them run the program with `mcp`:
 
-```sh
-cargo run --quiet --package distill_mcp
+```json
+{ "mcpServers": { "distill": { "command": "/path/to/distill", "args": ["mcp"] } } }
 ```
+
+The client starts the server, and distill does not have to be open:
+
+- **If no window is open,** the tools that start an object (`new`, `open` and `import`) open
+  one. It stays open when the agent leaves.
+- **If one is open,** the tools use it, with the object that is open in it.
+- **If several are open,** the agent chooses one with the `windows` tool, which lists them
+  with their objects. It can also open another.
+
+An agent keeps the window it has used, even if others open. If that window closes, the tools
+say so and do not change to another. Relative paths start at the folder the server runs in.
 
 The tools do the waiting for the agent. A command answers once the steps have run, and
 reports its outcome and anything that went wrong. Exports, renders and measurements wait

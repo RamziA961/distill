@@ -2686,6 +2686,7 @@ dependencies = [
  "distill_bevy",
  "distill_core",
  "distill_gpu",
+ "distill_mcp",
  "distill_protocol",
  "egui-phosphor",
  "image",

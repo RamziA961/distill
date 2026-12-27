@@ -126,7 +126,7 @@ impl Models<'_, '_> {
     ) -> Result<(), ObjectError> {
         let bytes = contents?;
         let (path_saved, file) = if command == FileCommand::Open {
-            (Some(path.to_path_buf()), ObjectFile::read(&bytes)?)
+            (Some(absolute(path)), ObjectFile::read(&bytes)?)
         } else {
             let source = file::import(path, bytes)?;
             let steps = Vec::new();
@@ -258,6 +258,12 @@ fn place(min: Vec3, max: Vec3) -> Transform {
     Transform::from_translation(-middle).with_scale(Vec3::splat(scale))
 }
 
+/// `path` from the root, so that it means the same to a client that runs in another folder. It
+/// stays as it is in a browser, which has no folders.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Whether `path` has the name of an object file, as opposed to a mesh.
 pub(crate) fn is_object_file(path: &Path) -> bool {
     path.extension()
@@ -361,6 +367,7 @@ pub(super) fn save(
             object.name
         ))
     })?;
+    path = absolute(&path);
     if !is_object_file(&path) {
         path.as_mut_os_string().push(format!(".{OBJECT_EXTENSION}"));
     }

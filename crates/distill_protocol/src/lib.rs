@@ -14,6 +14,7 @@ mod command;
 pub mod connection;
 mod library;
 mod measure;
+mod paths;
 mod shape;
 mod status;
 mod view;
@@ -24,6 +25,7 @@ pub use command::{
 };
 pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
+pub use paths::Paths;
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Operation, Parameter,
