@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Bounds, Shape};
+use crate::{Bounds, LengthUnit, Shape};
 
 /// What to measure. All values are in model units. Several things can be asked at once, and the
 /// answers to each list are in the same order as the list.
@@ -73,9 +73,22 @@ pub struct Measurement {
     /// The description of the solid as a whole, if asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<Shape>,
+    /// The solid's size in reality, if `set_size` has given the model one. This is the size of
+    /// an exported mesh. Everything else here is in model units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Size>,
     /// The size of a voxel on the grid that was measured. Places on the surface are accurate to
     /// about one voxel.
     pub voxel_size: f32,
+}
+
+/// How large a solid is in reality.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Size {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub unit: LengthUnit,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

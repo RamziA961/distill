@@ -71,14 +71,14 @@ impl Models<'_, '_> {
                 }
             }
         }
-        let unsaved =
-            object.saved.as_ref() != Some(&steps) || object.box_size() != object.saved_size;
+        let unsaved = object.differs_from_saved(&steps);
         Ok(unsaved.then(|| Draft {
             name: object.name.clone(),
             path: object.path.clone(),
             file: ObjectFile {
                 steps,
                 source: object.source.clone(),
+                model_unit: object.model_unit,
             },
         }))
     }
@@ -132,7 +132,15 @@ impl Models<'_, '_> {
         } else {
             let source = file::import(path, bytes)?;
             let steps = Vec::new();
-            (None, None, ObjectFile { steps, source })
+            (
+                None,
+                None,
+                ObjectFile {
+                    steps,
+                    source,
+                    model_unit: None,
+                },
+            )
         };
         let draft = Draft {
             name: file_name(path),
@@ -154,6 +162,7 @@ impl Models<'_, '_> {
         let file = ObjectFile {
             steps: Vec::new(),
             source: SourceFile::Blank(work_box),
+            model_unit: None,
         };
         let draft = Draft {
             name: BLANK_NAME.into(),
@@ -194,10 +203,14 @@ impl Models<'_, '_> {
             path,
             mark,
             name,
-            saved_size: file.source.box_size(),
+            saved: saved.then(|| super::Saved {
+                steps: file.steps,
+                box_size: file.source.box_size(),
+                model_unit: file.model_unit,
+            }),
+            model_unit: file.model_unit,
             source: file.source,
             pipeline,
-            saved: saved.then_some(file.steps),
             model,
         });
     }

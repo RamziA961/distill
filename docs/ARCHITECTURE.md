@@ -42,8 +42,9 @@ deliberately, and record it in the change log.
   only when its grid has to change, or when more or less of the field has to be held. Only
   the result and the previewed step's output are kept. Any other step's output is computed
   again when it is read.
-- **Sizes are in model units**, which are the mesh's own units. The one exception is the
-  view, which scales the model to fit.
+- **Sizes are in model units**, which are the mesh's own units. The view scales the model to
+  fit. An object can also say how long one unit is in reality. Only exported meshes and the
+  sizes that the window shows use it.
 - **Steps are counted from 0** in every command, method and answer. Their default names
   ("step 1", "step 2" and so on) are meant for people, so they start from 1.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a

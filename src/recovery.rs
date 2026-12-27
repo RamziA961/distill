@@ -484,6 +484,7 @@ mod tests {
                 file: ObjectFile {
                     steps: Vec::new(),
                     source: SourceFile::Blank(WorkBox::default()),
+                    model_unit: None,
                 },
             };
             block_on(Store::new(place.clone()).keep(&draft, SystemTime::now())).unwrap();

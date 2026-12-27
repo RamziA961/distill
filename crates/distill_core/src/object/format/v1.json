@@ -1,5 +1,30 @@
 {
   "$defs": {
+    "LengthUnit": {
+      "enum": [
+        "Centimetres",
+        "Inches",
+        "Metres",
+        "Millimetres"
+      ],
+      "type": "string"
+    },
+    "ModelUnit": {
+      "properties": {
+        "length": {
+          "format": "float",
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "#/$defs/LengthUnit"
+        }
+      },
+      "required": [
+        "length",
+        "unit"
+      ],
+      "type": "object"
+    },
     "Operation": {
       "enum": [
         "RemoveCrumbs",
@@ -88,6 +113,16 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "model_unit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelUnit"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "source": {
       "$ref": "#/$defs/Source"

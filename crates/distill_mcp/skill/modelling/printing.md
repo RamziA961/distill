@@ -16,6 +16,11 @@ material. Where they say nothing, choose, and say what you assumed, rather than 
 
 ## Sizes
 
+**Set the size** with `set_size` when the user says how large the print is to be, such as 80
+mm tall, or the export comes out at the wrong size. Do it once the shape is there, as it is
+worked out from the result, and again after a step that makes the model larger. `measure`
+then gives this `size`. Steps stay in model units.
+
 How thin a wall can be, how wide a hole must be and how much room parts need between them
 depend on the printer and the material. Take them from the user where they give them.
 Otherwise choose, keep each as a parameter, and say what you chose. A wall also needs about

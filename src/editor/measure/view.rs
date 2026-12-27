@@ -6,9 +6,10 @@ use bevy_egui::{EguiContexts, egui};
 use distill_bevy::{RaymarchRenderTarget, SectionView};
 use distill_core::Field;
 
-use super::{MeasureGizmos, field::ModelField};
+use super::{Lengths, MeasureGizmos, field::ModelField};
 use crate::{
     camera::pointer::{CameraView, ViewPointer},
+    object::OpenObject,
     theme::{self, space},
 };
 
@@ -21,6 +22,7 @@ pub(super) struct View<'w, 's> {
     pub(super) field: Res<'w, ModelField>,
     targets: Query<'w, 's, (&'static RaymarchRenderTarget, &'static GlobalTransform)>,
     section: Res<'w, SectionView>,
+    object: Option<Res<'w, OpenObject>>,
     pointer: ViewPointer<'w, 's>,
 }
 
@@ -37,6 +39,7 @@ impl View<'_, '_> {
         Some(Frame {
             model: copy.model,
             field,
+            lengths: Lengths::of(self.object.as_deref()),
             world_from_grid: *world_from_grid,
             view: self.pointer.view(),
             cursor: self.pointer.cursor(),
@@ -50,6 +53,7 @@ impl View<'_, '_> {
 pub(super) struct Frame<'a> {
     pub(super) model: Entity,
     pub(super) field: Field<'a>,
+    pub(super) lengths: Lengths,
     world_from_grid: GlobalTransform,
     view: CameraView<'a>,
     pub(super) cursor: Option<Vec2>,

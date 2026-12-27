@@ -10,10 +10,13 @@ use super::{
     icon::Icon,
     legends::section_swatches,
     measure::{Measure, ModelTotals, Tool},
+    size::SizeLabel,
 };
 use crate::{
     keymap::Action,
+    lengths::{self, Lengths},
     lighting::CameraLight,
+    object::OpenObject,
     scene::{FloorSpacing, ShowFloor},
     source_view::ShowSource,
     theme::space,
@@ -61,6 +64,14 @@ pub(super) struct Shown<'w> {
     pub(super) floor: ResMut<'w, ShowFloor>,
     pub(super) floor_spacing: Res<'w, FloorSpacing>,
     pub(super) totals: Res<'w, ModelTotals>,
+    object: Option<Res<'w, OpenObject>>,
+    pub(super) size: Res<'w, SizeLabel>,
+}
+
+impl Shown<'_> {
+    pub(super) fn lengths(&self) -> Lengths {
+        Lengths::of(self.object.as_deref())
+    }
 }
 
 /// Draws the toolbar at the top of `view`, the part of the window that the 3D view covers, and
@@ -72,6 +83,7 @@ pub(super) fn draw_toolbar(
     shown: &mut Shown,
     requests: &mut MessageWriter<Action>,
 ) -> egui::Rect {
+    let lengths = shown.lengths();
     let mut chosen = *shown.preview;
     let mut threshold = shown.thin.threshold;
     let mut cut = *shown.section;
@@ -104,7 +116,7 @@ pub(super) fn draw_toolbar(
                         if chosen == PreviewView::ThinWalls
                             && let Some(threshold) = threshold.as_mut()
                         {
-                            thin_wall_threshold(ui, threshold);
+                            thin_wall_threshold(ui, threshold, lengths);
                         }
                         ui.separator();
                         ui.toggle_value(&mut cut.enabled, Icon::Section.large())
@@ -193,17 +205,19 @@ fn power_of_ten(value: f32) -> String {
     format!("{value:.decimals$}")
 }
 
-/// The field for the threshold of the thin-wall view, in model units. Dragging changes it by a
-/// hundredth of itself per pixel, because models come in any units.
-fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
-    let speed = *threshold * 0.01;
-    ui.add(
-        egui::DragValue::new(threshold)
-            .speed(speed)
-            .range(1e-6..=f32::MAX)
-            .max_decimals(4),
-    )
-    .on_hover_text("Mark walls thinner than this, in model units");
+/// The field for the threshold of the thin-wall view, which is in model units, shown as `lengths`
+/// are.
+fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32, lengths: Lengths) {
+    let shown = lengths::rounded(f64::from(lengths.shown(*threshold)), 6);
+    let range = f64::from(lengths.shown(1e-6))..=f64::from(f32::MAX);
+    let (field, typed) = lengths::field(ui, shown, range, &lengths.suffix());
+    field.on_hover_text(format!(
+        "Mark walls thinner than this, in {}",
+        lengths.unit()
+    ));
+    if let Some(typed) = typed {
+        *threshold = lengths.in_model_units(typed as f32);
+    }
 }
 
 /// The controls for the section's axis, for the side that is cut away, and for its position in

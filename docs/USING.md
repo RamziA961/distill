@@ -262,6 +262,20 @@ window at once:
 
 Sizes are in model units, which are the mesh's own units if there is a mesh.
 
+To choose how large the model is in reality, click **Size** in the top bar and type one of
+its sides, in millimetres, centimetres, metres or inches. The others follow. The object
+keeps this size, and the top bar shows it:
+
+- Exported STL and OBJ meshes have it. They are always in millimetres. The Export panel
+  shows the size as well.
+- The model's size, the ruler, the wall gauge and the thin walls view use the unit that you
+  chose.
+- Steps and their values stay in model units, so the whole model scales, walls included. If
+  a step makes the model larger afterwards, its size grows too.
+
+Without such a size, a mesh is exported in model units. PNG slices have one pixel for each
+voxel, whatever the size is.
+
 The model is held on a grid of voxels. By default the grid has as many voxels as a cube with
 512 on each side, spread over the box around the mesh. Details thinner than about two voxels
 are lost. If steps grow or move the model, the grid makes room for it automatically.

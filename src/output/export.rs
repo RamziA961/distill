@@ -12,12 +12,13 @@ use crate::{
     files::Writer,
 };
 
-/// Turns each of `fields` into a mesh, and writes it into `folder` under its name, in the given
-/// `format`. The mesh is in the local space of the source mesh.
+/// Turns each of `fields` into a mesh that is `scale` times as large, and writes it into `folder`
+/// under its name, in the given `format`.
 pub(super) fn write_meshes(
     folder: &Path,
     writer: &mut Writer,
     format: MeshFormat,
+    scale: f32,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
     let fields: Vec<(ReadBack, String)> = fields.collect();
@@ -26,7 +27,7 @@ pub(super) fn write_meshes(
     let mut files = Vec::new();
     let mut problems = Vec::new();
     for ((entity, read), name) in fields {
-        let mesh = surface_nets(&Field::sparse(&read));
+        let mesh = surface_nets(&Field::sparse(&read)).scaled(scale);
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));
             continue;

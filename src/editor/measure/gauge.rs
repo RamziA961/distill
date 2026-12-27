@@ -9,9 +9,7 @@
 use bevy::prelude::*;
 use distill_core::Field;
 
-use super::{
-    Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Surface, Tool, View, number,
-};
+use super::{Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Surface, Tool, View};
 use crate::camera::pointer::ViewPointerTaken;
 
 const WALL_COLOR: Color = Color::srgb(1.0, 0.55, 0.1);
@@ -107,7 +105,7 @@ fn draw(
         gizmos.line(frame.world(a), frame.world(b), color);
         frame.mark(gizmos, a, color);
         frame.mark(gizmos, b, color);
-        lines.push(format!("{name} {}", number(a.distance(b))));
+        lines.push(format!("{name} {}", frame.lengths.text(a.distance(b))));
     }
     if lines.is_empty() {
         // The gauge is kept at a place that the model has moved away from.

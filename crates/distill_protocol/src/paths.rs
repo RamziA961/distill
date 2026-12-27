@@ -59,6 +59,11 @@ impl Paths for Command {
                 discard_unsaved: _,
             }
             | Self::SetBoxSize { size: _ }
+            | Self::SetSize {
+                size: _,
+                unit: _,
+                side: _,
+            }
             | Self::AddStep {
                 name: _,
                 script: _,

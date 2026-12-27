@@ -487,9 +487,13 @@ mod tests {
             mark: None,
             name: "test".into(),
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
-            saved_size: None,
+            model_unit: None,
             pipeline: pipeline.clone(),
-            saved: Some(steps()),
+            saved: Some(crate::object::Saved {
+                steps: steps(),
+                box_size: None,
+                model_unit: None,
+            }),
             model,
         });
         world
@@ -575,9 +579,13 @@ mod tests {
             mark: None,
             name: "test".into(),
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
-            saved_size: None,
+            model_unit: None,
             pipeline,
-            saved: Some(steps()),
+            saved: Some(crate::object::Saved {
+                steps: steps(),
+                box_size: None,
+                model_unit: None,
+            }),
             model,
         });
         app.update();

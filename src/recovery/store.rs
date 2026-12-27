@@ -257,7 +257,7 @@ mod tests {
     use std::{fs::File, path::Path, sync::Arc};
 
     use bevy::tasks::block_on;
-    use distill_core::{TriangleMesh, WorkBox, object::StepFile};
+    use distill_core::{LengthUnit, ModelUnit, TriangleMesh, WorkBox, object::StepFile};
 
     use super::*;
 
@@ -297,6 +297,7 @@ mod tests {
             file: ObjectFile {
                 steps: vec![StepFile::of_script(None, script)],
                 source,
+                model_unit: Some(ModelUnit::new(40.0, LengthUnit::Millimetres).unwrap()),
             },
         }
     }
@@ -304,6 +305,16 @@ mod tests {
     /// The parts of `draft`, for comparing.
     fn parts(draft: &Draft) -> (&str, Option<&Path>, &ObjectFile) {
         (&draft.name, draft.path.as_deref(), &draft.file)
+    }
+
+    /// Otherwise, a size that was set last would not be in the copy.
+    #[test]
+    fn a_draft_with_another_size_is_another_draft() {
+        let kept = draft(mesh(1), "a");
+        assert!(kept.is(&kept.clone()));
+        let mut resized = kept.clone();
+        resized.file.model_unit = None;
+        assert!(!resized.is(&kept));
     }
 
     #[test]

@@ -47,8 +47,12 @@ mean something specific here, and update its entry when the meaning changes.
   cube with the same number of voxels. The default is 512. The voxels are spread over the
   box around the mesh, so a long or flat mesh gets smaller voxels than a round one of the
   same length.
-- **Model units**: the mesh's own units. The grid, scripts, measurements and exports all use
-  them. The view scales the model to fit, but this does not affect any of them.
+- **Model units**: the mesh's own units. The grid, scripts and measurements all use them,
+  and so do exports of a model that has no size. The view scales the model to fit, but this
+  does not affect any of them.
+- **Size**: how large the model is in reality, if it was set. The object keeps it as the
+  length of one model unit, in the unit that the user chose. It is the same in every
+  direction.
 - **Cell**: a cube of 8³ voxels. A field holds its value at the corners of every cell.
 - **Brick**: the individual voxels of one cell, held because the surface is near. Values in
   bricks are exact. Everywhere else, values are interpolated from the corners of the cell.

@@ -45,6 +45,102 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The size of the mesh in the STL file at `path`.
+fn stl_size(path: &std::path::Path) -> Vec3 {
+    let mesh = distill_core::TriangleMesh::read_stl(&std::fs::read(path).unwrap()).unwrap();
+    let bounds = mesh
+        .positions
+        .iter()
+        .copied()
+        .fold(distill_core::Aabb::EMPTY, distill_core::Aabb::grow);
+    bounds.extent()
+}
+
+/// The size, given in centimetres here, changes what is exported and what the window shows, but
+/// not the model.
+#[tag(export)]
+#[test]
+fn a_model_with_a_size_is_exported_in_millimetres() {
+    let dir = folder("export-size");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_step(&mut app);
+    let before = volume(&mut app);
+    let export = |app: &mut TestApp, name: &str| {
+        let export = Command::ExportMesh {
+            dir: Some(dir.clone()),
+            name: Some(name.into()),
+            format: None,
+            overwrite: false,
+        };
+        command::run(app.app.world_mut(), export).unwrap();
+        stl_size(&dir.join(format!("{name}.stl")))
+    };
+    let units = export(&mut app, "units");
+
+    let resize = |size, side| Command::SetSize {
+        size,
+        unit: Some(distill_protocol::LengthUnit::Centimetres),
+        side,
+    };
+    let tall = resize(Some(8.0), Some(distill_protocol::Side::Y));
+    app.run_until(|app| command::run(app.app.world_mut(), tall.clone()).is_ok());
+    let millimetres = export(&mut app, "millimetres");
+    assert!((millimetres.y - 80.0).abs() < 0.5, "{millimetres}");
+    let grown = millimetres / units;
+    assert!(grown.abs_diff_eq(Vec3::splat(grown.y), 1e-2), "{grown}");
+    assert_eq!(volume(&mut app), before, "the model stays in model units");
+    let measured = app.app.world_mut();
+    let measured =
+        measured.run_system_cached_with(crate::measure::measure, MeasureParams::default());
+    let size = measured.unwrap().unwrap().size.unwrap();
+    let size = 10.0 * Vec3::new(size.x, size.y, size.z);
+    assert!(size.abs_diff_eq(millimetres, 0.5), "{size} {millimetres}");
+
+    let in_top_bar = |app: &mut TestApp| {
+        let drawn = app.drawn();
+        drawn.query_all_by_label_contains(" cm").count() > 0
+    };
+    app.run_until(in_top_bar);
+
+    app.click("Export");
+    app.run_until(|app| app.shows("Change"));
+    app.click("Change");
+    app.run_until(|app| app.shows("Remove size"));
+    // The numbers that are typed have to survive being stored and shown again in each frame.
+    app.press(egui::Key::Tab, egui::Modifiers::NONE);
+    for typed in ["1", "2", ".", "3", "7"] {
+        app.send(egui::Event::Text(typed.into()));
+        app.frame();
+    }
+    app.press(egui::Key::Enter, egui::Modifiers::NONE);
+    app.run_until(|app| !app.shows("Remove size"));
+    app.settle();
+    let typed = export(&mut app, "typed");
+    assert!((typed.x - 123.7).abs() < 0.01, "{typed}");
+
+    app.run_until(|app| app.shows("Change"));
+    app.click("Change");
+    app.run_until(|app| app.shows("Remove size"));
+    // Enter on the list of units opens the list, and does not set the size.
+    for _ in 0..4 {
+        app.press(egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    app.press(egui::Key::Enter, egui::Modifiers::NONE);
+    app.run_until(|app| app.shows("inches"));
+    assert!(app.shows("Remove size"));
+    app.press(egui::Key::Escape, egui::Modifiers::NONE);
+    app.settle();
+    app.click("Remove size");
+    app.settle();
+    assert!(app.shows("Size") && !in_top_bar(&mut app));
+    assert_eq!(export(&mut app, "units-again"), units);
+
+    let wrong = resize(Some(0.0), None);
+    assert!(command::run(app.app.world_mut(), wrong).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A ground plane has no end, so it is cut off at the sides of the grid.
 #[tag(export)]
 #[test]

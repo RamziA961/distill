@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{Pipeline, ScriptSource};
-use distill_core::object::{ObjectFile, SourceFile, StepFile};
+use distill_core::{
+    ModelUnit,
+    object::{ObjectFile, SourceFile, StepFile},
+};
 
 pub use drafts::{Draft, DraftAnswered, Drafts};
 use file::ObjectError;
@@ -16,7 +19,7 @@ use crate::files::{Mark, Writer};
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
-pub use size::{Extent, ModelSize};
+pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin};
 
@@ -54,14 +57,20 @@ pub struct OpenObject {
     /// The name that the window's title shows, which is the object's file name.
     name: String,
     source: SourceFile,
+    model_unit: Option<ModelUnit>,
     pipeline: Handle<Pipeline>,
-    /// The steps as they were last opened or saved, to tell whether there is anything to save.
-    /// If this is `None`, there is always something to save, as for an object that has been
-    /// restored.
-    saved: Option<Vec<StepFile>>,
-    /// The size of the work box as it was last opened or saved, if there is no mesh.
-    saved_size: Option<f32>,
+    /// What was last opened or saved, to tell whether there is anything to save. If this is
+    /// `None`, there always is, as for an object that has been restored.
+    saved: Option<Saved>,
     model: Entity,
+}
+
+/// What the user can change about an object, as it was last opened or saved.
+struct Saved {
+    steps: Vec<StepFile>,
+    /// The size of the work box, if there is no mesh.
+    box_size: Option<f32>,
+    model_unit: Option<ModelUnit>,
 }
 
 impl OpenObject {
@@ -104,11 +113,28 @@ impl OpenObject {
         self.source.box_size()
     }
 
+    /// The object's pipeline, once it has loaded.
+    pub fn pipeline<'a>(&self, pipelines: &'a Assets<Pipeline>) -> Option<&'a Pipeline> {
+        pipelines.get(&self.pipeline)
+    }
+
+    /// How long a model unit is, if the user has set the model's size.
+    pub fn model_unit(&self) -> Option<ModelUnit> {
+        self.model_unit
+    }
+
+    /// Whether the object, whose steps are now `steps`, differs from what was last saved.
+    fn differs_from_saved(&self, steps: &[StepFile]) -> bool {
+        self.saved.as_ref().is_none_or(|saved| {
+            saved.steps != steps
+                || saved.box_size != self.box_size()
+                || saved.model_unit != self.model_unit
+        })
+    }
+
     pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
-        self.box_size() != self.saved_size
-            || self
-                .steps(pipelines, sources)
-                .map_or(true, |steps| Some(steps) != self.saved)
+        self.steps(pipelines, sources)
+            .map_or(true, |steps| self.differs_from_saved(&steps))
     }
 
     fn save(
@@ -120,14 +146,21 @@ impl OpenObject {
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
         let source = self.source.clone();
-        let file = ObjectFile { steps, source };
+        let file = ObjectFile {
+            steps,
+            source,
+            model_unit: self.model_unit,
+        };
         let contents = file.write()?;
         let mark = writer.write(&path, |out| out.write_all(&contents))?;
         self.name = file_name(&path);
         self.path = Some(path);
         self.mark = Some(mark);
-        self.saved = Some(file.steps);
-        self.saved_size = self.box_size();
+        self.saved = Some(Saved {
+            steps: file.steps,
+            box_size: self.box_size(),
+            model_unit: self.model_unit,
+        });
         Ok(())
     }
 }

@@ -16,13 +16,15 @@ use crate::{
     recovery::{self, Recovery},
 };
 
-/// Draws the content of the bar.
+/// Draws the content of the bar. The `size` of the model is shown if it has one.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn contents(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     model: &Model,
     history: &History,
     recovery: Option<&mut Recovery>,
+    size: Option<&str>,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
 ) {
@@ -41,6 +43,14 @@ pub(super) fn contents(
         if let (Some(size), Some(object)) = (model.box_size(), &model.object) {
             ui.separator();
             work_box(ui, editor, object.model(), size, actions);
+        }
+        if open {
+            ui.separator();
+            let button = ui.button(size.unwrap_or(Action::Size.name()));
+            let hint = "The size of the model along X, Y and Z. Click to change it.";
+            if button.on_hover_text(hint).clicked() {
+                requests.write(Action::Size);
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut show_script = editor.script != ScriptPlace::Hidden;

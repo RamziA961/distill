@@ -73,6 +73,21 @@ pub enum Command {
         /// The box's side, in model units.
         size: f32,
     },
+    /// Sets how large the model is in reality, which is the size of exported meshes. The
+    /// model keeps its shape, so walls and details grow with it. Steps, their values and
+    /// measurements stay in model units. This cannot be undone with `undo`.
+    SetSize {
+        /// How long the side of the result is, in `unit`. Without it, the model has no size of
+        /// its own any more, and is exported in model units.
+        #[serde(default)]
+        size: Option<f32>,
+        /// The unit of `size`, in which distill also shows lengths. By default, millimetres.
+        #[serde(default)]
+        unit: Option<LengthUnit>,
+        /// The side of the result that `size` is for. By default, the longest.
+        #[serde(default)]
+        side: Option<Side>,
+    },
     /// Makes a mesh of the result and writes it to a file. Answers with the file.
     ExportMesh {
         /// The folder to write into, which is created if it does not exist. By default, a new
@@ -204,6 +219,32 @@ pub struct NewValue {
     pub value: f64,
 }
 
+/// A unit that a model's size is given in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum LengthUnit {
+    #[default]
+    #[serde(rename = "mm")]
+    Millimetres,
+    #[serde(rename = "cm")]
+    Centimetres,
+    #[serde(rename = "m")]
+    Metres,
+    #[serde(rename = "in")]
+    Inches,
+}
+
+/// A side of the box around a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// Whichever is the longest.
+    #[default]
+    Longest,
+    X,
+    Y,
+    Z,
+}
+
 /// What a command affects, which tells a client what to look at once it is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -211,7 +252,7 @@ pub enum Effect {
     Saves,
     /// Writes the result, so every change made before it should have run first.
     Exports,
-    /// Changes a step, or what is previewed. Every step keeps its index.
+    /// Changes a step, what is previewed, or the size. Every step keeps its index.
     KeepsSteps,
     /// Can change which steps there are, their order and everything in them.
     ReordersSteps,
@@ -236,7 +277,8 @@ impl CommandKind {
             | Self::RenameStep
             | Self::SetScript
             | Self::SetValue
-            | Self::Preview => Effect::KeepsSteps,
+            | Self::Preview
+            | Self::SetSize => Effect::KeepsSteps,
             Self::RemoveStep | Self::MoveStep | Self::Undo | Self::Redo => Effect::ReordersSteps,
             Self::SetBoxSize => Effect::ResizesGrid,
             Self::New | Self::Open | Self::Import => Effect::ReplacesObject,

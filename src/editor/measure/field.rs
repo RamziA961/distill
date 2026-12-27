@@ -42,6 +42,9 @@ pub(super) struct FieldCopy {
 pub struct ModelTotals {
     /// `None` until they have been computed for the first time, and while no model is open.
     pub totals: Option<Totals>,
+    /// The model and the step that they are of. This may differ from what is previewed for a
+    /// frame after another step is chosen.
+    pub of: Option<(Entity, FieldAt)>,
     /// Whether they are being computed again because the field has changed.
     pub updating: bool,
     /// While the section is on, the size of the rectangle around the solid where it is cut.
@@ -112,6 +115,7 @@ pub(super) fn read_field(
     }
     if let Some(found) = field.advance(model, keep, &device) {
         totals.totals = Some(found);
+        totals.of = field.read;
     }
 
     let settled = status.is_none_or(PipelineStatus::is_settled);

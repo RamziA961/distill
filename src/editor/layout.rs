@@ -170,6 +170,7 @@ pub(super) fn draw_editor(
             &model,
             &history,
             recovery.as_deref_mut(),
+            shown.size.text(),
             &mut requests,
             &mut actions,
         );

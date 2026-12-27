@@ -139,6 +139,10 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
         Command::SetBoxSize { size } => {
             ran(world.run_system_cached_with(object::set_box_size, size))
         }
+        Command::SetSize { size, unit, side } => ran(world.run_system_cached_with(
+            object::set_size,
+            (size, unit.unwrap_or_default(), side.unwrap_or_default()),
+        )),
         Command::ExportMesh {
             dir,
             name,

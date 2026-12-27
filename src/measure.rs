@@ -7,10 +7,12 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_bevy::{FieldAt, SdfData, SdfPipeline};
-use distill_core::{Aabb, Field, SparseField};
-use distill_protocol::{Bounds, Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region};
+use distill_core::{Aabb, Field, ModelUnit, SparseField};
+use distill_protocol::{Bounds, Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region, Size};
 
 pub use reading::{Reading, Totals};
+
+use crate::{lengths, object::OpenObject};
 
 mod reading;
 mod shape;
@@ -35,6 +37,7 @@ pub enum MeasureError {
 pub fn measure(
     In(params): In<MeasureParams>,
     models: Query<&SdfData, With<SdfPipeline>>,
+    object: Option<Res<OpenObject>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Measurement, MeasureError> {
@@ -59,7 +62,9 @@ pub fn measure(
         }
     };
     let read = read_field(sdf, at, &device, &queue)?;
-    Ok(answer_with(&Field::sparse(&read), &params))
+    let field = Field::sparse(&read);
+    let model_unit = object.and_then(|object| object.model_unit());
+    Ok(answer_with(&field, &params, model_unit))
 }
 
 /// The field `at` of `sdf`, copied to the CPU.
@@ -74,7 +79,11 @@ pub(crate) fn read_field(
         .map_err(|error| MeasureError::Failed(error.to_string()))
 }
 
-fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
+fn answer_with(
+    field: &Field,
+    params: &MeasureParams,
+    model_unit: Option<ModelUnit>,
+) -> Measurement {
     Measurement {
         extents: params
             .extents
@@ -107,6 +116,13 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
             .collect(),
         volume: params.volume.then(|| field.volume()),
         shape: params.shape.then(|| shape::shape(field)),
+        size: model_unit
+            .zip(field.extent(&field.grid.bounds()))
+            .map(|(model_unit, bounds)| {
+                let Vec3 { x, y, z } = bounds.extent() * model_unit.length();
+                let unit = lengths::for_client(model_unit.unit());
+                Size { x, y, z, unit }
+            }),
         voxel_size: field.grid.voxel_size,
     }
 }
@@ -152,7 +168,7 @@ mod tests {
             }],
             ..default()
         };
-        let hits = &answer_with(&field, &asked).rays[0];
+        let hits = &answer_with(&field, &asked, None).rays[0];
         assert_eq!(hits.len(), 2);
         for hit in hits {
             // On a sphere at the origin, the outward direction is the one away from the centre.
@@ -173,7 +189,7 @@ mod tests {
             volume: true,
             ..default()
         };
-        let answer = answer_with(&field, &asked);
+        let answer = answer_with(&field, &asked, None);
         assert_eq!(answer.shape.unwrap().piece_count, 0);
         assert_eq!(answer.volume, Some(0.0));
     }
@@ -187,7 +203,7 @@ mod tests {
             ..default()
         };
         let spaces = |values: &[f32]| {
-            let shape = answer_with(&Field::new(grid, values).unwrap(), &asked).shape;
+            let shape = answer_with(&Field::new(grid, values).unwrap(), &asked, None).shape;
             let shape = shape.unwrap();
             (shape.space_count, shape.spaces.len())
         };
@@ -199,12 +215,15 @@ mod tests {
     fn the_volume_is_given_only_when_asked_for() {
         let (grid, values) = sphere();
         let field = Field::new(grid, &values).unwrap();
-        assert_eq!(answer_with(&field, &MeasureParams::default()).volume, None);
+        assert_eq!(
+            answer_with(&field, &MeasureParams::default(), None).volume,
+            None
+        );
         let asked = MeasureParams {
             volume: true,
             ..default()
         };
-        let volume = answer_with(&field, &asked).volume.unwrap();
+        let volume = answer_with(&field, &asked, None).volume.unwrap();
         let exact = 4.0 / 3.0 * std::f32::consts::PI;
         assert!((volume - exact).abs() < exact * 0.01, "{volume}");
     }

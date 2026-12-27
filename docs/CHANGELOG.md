@@ -157,3 +157,4 @@ none.
 | 2026-12-27 | The status names the faces of the grid past which a part may be missing. Answers to agents give this, and other things that may be wrong with the model, as short warnings that name the guide to read. |
 | 2026-12-27 | The window's look is in `src/theme.rs`: colours by meaning, text sizes, spacing, and the parts that panels and dialogs are built from. A test fails if a colour or text size is written anywhere else. |
 | 2026-12-27 | How objects and settings are written is in `format` modules, with one for each format. The types that the app works with are no longer the file format. |
+| 2026-12-27 | A model can have a size in reality. The object keeps it as the length of one model unit and the unit that the user chose. Exported meshes and the sizes that the window shows use it, and everything else stays in model units. |
