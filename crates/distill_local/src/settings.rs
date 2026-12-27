@@ -3,30 +3,25 @@
 
 use std::{fs, io, path::PathBuf};
 
-use distill_format::{Contents, Format};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use format::Stored;
 
 use crate::folders;
+
+mod format;
 
 /// What agents are told while they are turned off.
 pub const AGENTS_OFF: &str = "The user has turned off agents in distill's settings. Only the user \
                               can turn them on again, with the gear in distill's top bar.";
 
-/// All settings, in a group for each topic. A new setting only needs a default. For any other
-/// change, `docs/architecture/FILE_FORMATS.md` says how to keep reading the files that users
-/// have.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// All settings, in a group for each topic. `format` alone knows how they are written, now and in
+/// earlier versions of distill.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub agents: Agents,
 }
 
-distill_format::first_format!(Settings);
-
 /// What agents, and scripts that call the app, can do.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Agents {
     /// Whether they can use the app at all.
     pub enabled: bool,
@@ -41,20 +36,6 @@ impl Default for Agents {
             enabled: true,
             max_windows: 4,
         }
-    }
-}
-
-/// The name of the number of the file's format in it.
-const FORMAT: &str = "format";
-
-/// What is stored in the file.
-struct Json<'a>(&'a Value);
-
-impl Contents for Json<'_> {
-    type Error = io::Error;
-
-    fn parse<T: DeserializeOwned>(&self) -> io::Result<T> {
-        Ok(T::deserialize(self.0)?)
     }
 }
 
@@ -75,27 +56,15 @@ impl SettingsFile {
 
     /// The settings, which are the defaults until they are first written.
     pub fn read(&self) -> io::Result<Settings> {
-        Ok(self.stored()?.0)
+        self.stored()?.settings()
     }
 
-    /// The settings, and all that is stored in the file, in the current format.
-    fn stored(&self) -> io::Result<(Settings, Value)> {
-        let stored: Map<String, Value> = match fs::read(&self.0) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Map::new(),
-            text => serde_json::from_slice(&text?)?,
-        };
-        let stored = Value::Object(stored);
-        // Someone who writes the file by hand may leave out the number.
-        let number = match stored.get(FORMAT) {
-            Some(number) => u32::deserialize(number)?,
-            None => 1,
-        };
-        let settings: Settings = distill_format::read(number, &Json(&stored))?;
-        let stored = match number == Settings::NUMBER {
-            true => stored,
-            false => serde_json::to_value(&settings)?,
-        };
-        Ok((settings, stored))
+    /// All that is stored in the file.
+    fn stored(&self) -> io::Result<Stored> {
+        match fs::read(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Stored::default()),
+            text => Stored::read(&text?),
+        }
     }
 
     /// Saves what differs between `before` and `after`, and returns the settings as they are
@@ -109,24 +78,22 @@ impl SettingsFile {
         // Two windows that save at once take turns, so that neither undoes what the other saves.
         let lock = fs::File::create(self.0.with_extension("lock"))?;
         lock.lock()?;
-        let (before, after) = (serde_json::to_value(before)?, serde_json::to_value(after)?);
-        let mut changed = match self.stored() {
-            Ok((_, mut stored)) => {
-                copy_changes(&before, &after, &mut stored);
+        let stored = match self.stored() {
+            Ok(mut stored) => {
+                stored.change(before, after);
                 stored
             }
-            Err(error) if is_damaged(&error) => after,
+            Err(error) if is_damaged(&error) => Stored::from(after),
             Err(error) => return Err(error),
         };
-        changed[FORMAT] = Settings::NUMBER.into();
         // If the file is a link, such as to a folder with all of the user's settings, the file
         // that it leads to is replaced, and not the link.
         let file = fs::canonicalize(&self.0).unwrap_or_else(|_| self.0.clone());
         // Written next to it first, so that nobody reads half a file.
         let part = file.with_extension("part");
-        fs::write(&part, serde_json::to_vec_pretty(&changed)?)?;
+        fs::write(&part, stored.text()?)?;
         fs::rename(part, &file)?;
-        Ok(serde_json::from_value(changed)?)
+        stored.settings()
     }
 }
 
@@ -136,28 +103,10 @@ fn is_damaged(error: &io::Error) -> bool {
     matches!(error.kind(), InvalidData | UnexpectedEof)
 }
 
-/// Sets what differs between `before` and `after` in `stored`, also inside of groups.
-fn copy_changes(before: &Value, after: &Value, stored: &mut Value) {
-    if before == after {
-        return;
-    }
-    let (Value::Object(old), Value::Object(new)) = (before, after) else {
-        *stored = after.clone();
-        return;
-    };
-    if !stored.is_object() {
-        *stored = json!({});
-    }
-    for (name, value) in new {
-        let old = old.get(name).unwrap_or(&Value::Null);
-        if old != value {
-            copy_changes(old, value, &mut stored[name]);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     /// A file in an empty folder of its own.
@@ -246,6 +195,7 @@ mod tests {
             "{",
             "[]",
             r#"{"agents": true}"#,
+            r#"{"agents": {"enabled": null}}"#,
             r#"{"format": "new"}"#,
             r#"{"format": 0}"#,
         ] {

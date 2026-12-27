@@ -1,0 +1,58 @@
+//! Format 1 of `object.ron`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub struct Object {
+    pub format: u32,
+    pub source: Source,
+    /// The steps come last, as scripts are long.
+    pub steps: Vec<Step>,
+}
+
+/// What the steps start from.
+#[derive(Serialize, Deserialize)]
+pub enum Source {
+    /// The name of the `.glb` file in the zip that holds the mesh.
+    Mesh(String),
+    /// Nothing, in a work box whose sides have this length.
+    Blank { size: f32 },
+}
+
+/// A step, with either `script` or `built_in` set.
+#[derive(Serialize, Deserialize)]
+pub struct Step {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    #[serde(
+        default,
+        with = "distill_format::bare",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub built_in: Option<Operation>,
+    /// The values of a built-in step's settings. For a script, these are values of its
+    /// parameters, which only objects saved before 2026-12-26 have.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, f64>,
+    /// The script comes last, so that a step's settings can be read before it.
+    #[serde(
+        default,
+        with = "distill_format::bare",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub script: Option<String>,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Operation {
+    TrueDistances,
+    RemoveCrumbs,
+}

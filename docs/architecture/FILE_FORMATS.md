@@ -36,38 +36,44 @@ misread or could not read.
 **Until the alpha, the number stays at 1**, even with a breaking change, because nobody
 depends on saved objects yet.
 
+## Where formats are
+
+Each kind of file has a `format` module. Only the code in it knows that files have versions.
+The rest of distill works with its own types, such as `ObjectFile`, which can be renamed and
+changed freely.
+
+- `format.rs` lists the formats, and converts between the newest one and distill's own
+  types. Values are checked there, after an old file has been brought up to date.
+- `format/v1.rs` and those after it each describe one format, as plain data without checks.
+  They describe files that exist, so **a format must not change once files have it**. The
+  only exception is an addition to the newest that is not a breaking change.
+
 ## Making a breaking change
 
-In this example, the format goes from 1 to 2 and the contents of `object.ron` are the type
-`ObjectText`.
+In this example, the format of objects goes from 1 to 2, because steps get `hidden` instead
+of `enabled`.
 
-1. Copy the type as it is now to `ObjectText1`, with a copy of **every** type inside it,
-   even of those that do not change now. Otherwise, a later change to one of them would also
-   change how old files are read. The copies hold what is written in the file and check
-   nothing: for a step, copy `FlatStep`, not `StepFile`, which checks its values against the
-   limits of today. They describe files that exist, so they must never change again.
-2. Make the copy the first format, and the changed type the one after it:
+1. Add `format/v2.rs` with the types that change, and those that contain them. Here, these
+   are `Step` and `Object`. Use the types of `v1` for everything else.
+2. Write the conversion in it, `impl From<v1::Object> for Object`. It cannot fail, so decide
+   there what becomes of values that no longer fit, such as one past a new limit.
+3. Add the format to the list in `format.rs`, and convert between it and distill's own types
+   there instead of `v1`:
 
    ```rust
-   distill_format::first_format!(ObjectText1);
-
-   impl Format for ObjectText {
-       const NUMBER: u32 = 2;
-       type Previous = ObjectText1;
+   distill_format::formats! {
+       type Newest;
+       1 => v1::Object,
+       2 => v2::Object,
    }
    ```
 
-3. Write the conversion, `impl From<ObjectText1> for ObjectText`. It cannot fail, so decide
-   there what becomes of values that no longer fit, such as one past a new limit.
 4. Add an object that was saved in the old format to the tests, and check that it opens as
    it should. Keep the file as distill wrote it, and never save it again.
 
-The next change does the same with `ObjectText2`, whose previous format is `ObjectText1`.
-The conversion that is already there then ends at `ObjectText2`, and is otherwise left as it
-is. The code does not compile if a format is left out.
-
-The conversions are between Rust types, not edits of the text, so that the compiler checks
-them and they work for a file in any language.
+The code does not compile if a number is left out of the list, or if a format has no
+conversion from the one before. The conversions are between Rust types, not edits of the
+text, so that the compiler checks them and they work for a file in any language.
 
 ## What the number does not cover
 
@@ -81,5 +87,5 @@ then, treat such a change as one that can break saved objects.
 | Subject | Code |
 | --- | --- |
 | Choosing the format and converting | `crates/distill_format/src/lib.rs` |
-| Object files | `crates/distill_core/src/object.rs` |
-| Settings | `crates/distill_local/src/settings.rs` |
+| Object files | `crates/distill_core/src/object/format.rs` |
+| Settings | `crates/distill_local/src/settings/format.rs` |

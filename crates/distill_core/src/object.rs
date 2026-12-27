@@ -3,6 +3,9 @@
 //! file opens anywhere and needs nothing else. Other programs can unpack it and read its
 //! contents. Strings in the text are written without escapes, so that scripts can be read line
 //! by line.
+//!
+//! The types here are how the app sees an object. They can change freely, as `format` alone knows
+//! how objects are written, now and in earlier versions of distill.
 
 use std::{
     collections::BTreeMap,
@@ -11,9 +14,10 @@ use std::{
     sync::Arc,
 };
 
-use distill_format::{Contents, Format, UnknownFormat};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use distill_format::UnknownFormat;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
+
+mod format;
 
 use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError, mesh::MOST_TRIANGLES};
 
@@ -48,42 +52,8 @@ pub enum SourceFile {
     Blank(WorkBox),
 }
 
-/// The contents of an [`ObjectFile`]'s `object.ron`. `distill_format` says how to change this so
-/// that older files can still be opened.
-#[derive(Serialize, Deserialize)]
-struct ObjectText {
-    format: u32,
-    source: SourceText,
-    /// The steps come last, as scripts are long.
-    steps: Vec<StepFile>,
-}
-
-distill_format::first_format!(ObjectText);
-
-/// The text of an `object.ron`.
-struct Ron<'a>(&'a str);
-
-impl Contents for Ron<'_> {
-    type Error = ObjectFileError;
-
-    fn parse<T: DeserializeOwned>(&self) -> Result<T, ObjectFileError> {
-        Ok(ron::from_str(self.0)?)
-    }
-}
-
-/// A [`SourceFile`], as it is written in `object.ron`.
-#[derive(Serialize, Deserialize)]
-enum SourceText {
-    /// The name of the `.glb` file in the zip that holds the mesh.
-    Mesh(String),
-    Blank {
-        size: f32,
-    },
-}
-
 /// A step of the pipeline.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(try_from = "FlatStep", into = "FlatStep")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StepFile {
     pub name: Option<String>,
     pub enabled: bool,
@@ -106,104 +76,9 @@ pub struct ScriptFile {
     pub old_values: BTreeMap<String, f64>,
 }
 
-/// A [`StepFile`] as it is written, with either `script` or `built_in` set.
-#[derive(Serialize, Deserialize)]
-struct FlatStep {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(default = "enabled")]
-    enabled: bool,
-    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
-    built_in: Option<Operation>,
-    /// The values of a built-in step's settings, or a script's [`ScriptFile::old_values`].
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    values: BTreeMap<String, f64>,
-    /// The script comes last, so that a step's settings can be read before it.
-    #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
-    script: Option<String>,
-}
-
-/// Writes an optional field as its value alone, without RON's `Some`. It must have a value.
-mod bare {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub(super) fn serialize<T: Serialize, S: Serializer>(
-        value: &Option<T>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        value
-            .as_ref()
-            .expect("left out when none")
-            .serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<T>, D::Error> {
-        T::deserialize(deserializer).map(Some)
-    }
-}
-
-impl From<StepFile> for FlatStep {
-    fn from(
-        StepFile {
-            name,
-            enabled,
-            kind,
-        }: StepFile,
-    ) -> Self {
-        let (built_in, values, script) = match kind {
-            KindFile::Script(ScriptFile { text, old_values }) => (None, old_values, Some(text)),
-            KindFile::BuiltIn(built_in) => {
-                let values = built_in
-                    .values()
-                    .map(|(s, value)| (s.name.to_string(), value));
-                (Some(built_in.operation), values.collect(), None)
-            }
-        };
-        Self {
-            name,
-            enabled,
-            built_in,
-            values,
-            script,
-        }
-    }
-}
-
-impl TryFrom<FlatStep> for StepFile {
-    type Error = String;
-
-    fn try_from(flat: FlatStep) -> Result<Self, Self::Error> {
-        let values = flat.values;
-        let kind = match (flat.script, flat.built_in) {
-            (Some(text), None) => KindFile::Script(ScriptFile {
-                text,
-                old_values: values,
-            }),
-            (None, Some(operation)) => {
-                // A setting that is missing, as it is in files older than the setting, keeps its
-                // starting value.
-                let mut built_in = BuiltIn::new(operation);
-                for (name, value) in values {
-                    built_in.set(&name, value).map_err(|e| e.to_string())?;
-                }
-                KindFile::BuiltIn(built_in)
-            }
-            (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`".into()),
-            (None, None) => return Err("a step has neither `script` nor `built_in`".into()),
-        };
-        Ok(Self {
-            name: flat.name,
-            enabled: flat.enabled,
-            kind,
-        })
-    }
-}
-
 /// What a built-in step does. These are operations that a script cannot do, as a script works on
 /// each point separately.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Operation {
     /// Measures every distance again from the surface that the steps before left, without moving
     /// that surface. See `TrueDistances` in `distill_gpu`.
@@ -375,10 +250,6 @@ impl StepFile {
     }
 }
 
-fn enabled() -> bool {
-    true
-}
-
 /// The reasons an object file could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectFileError {
@@ -392,6 +263,8 @@ pub enum ObjectFileError {
     Ron(#[from] ron::error::SpannedError),
     #[error(transparent)]
     Format(#[from] UnknownFormat),
+    #[error("step {0} of the object cannot be used: {1}")]
+    Step(usize, String),
     #[error("the object's {0} is too large")]
     TooLarge(String),
     #[error("the mesh cannot be read: {0}")]
@@ -426,38 +299,12 @@ impl ObjectFile {
         text: &str,
         file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
     ) -> Result<Self, ObjectFileError> {
-        #[derive(Deserialize)]
-        struct Number {
-            format: u32,
-        }
-        let Number { format } = ron::from_str(text)?;
-        let ObjectText { source, steps, .. } = distill_format::read(format, &Ron(text))?;
-        let source = match source {
-            SourceText::Mesh(name) => {
-                let alone = |_: &str| Err(io::Error::other("a mesh in an object is one file"));
-                let mesh = TriangleMesh::read_gltf(&file(&name)?, alone)?;
-                SourceFile::Mesh(Arc::new(mesh))
-            }
-            SourceText::Blank { size } => SourceFile::Blank(WorkBox::new(size)?),
-        };
-        Ok(Self { steps, source })
+        format::read(text, file)
     }
 
     /// The whole object as text, except its mesh, which the text only names.
     pub fn text(&self) -> String {
-        let text = ObjectText {
-            format: ObjectText::NUMBER,
-            source: match &self.source {
-                SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
-                SourceFile::Blank(work_box) => SourceText::Blank {
-                    size: work_box.side(),
-                },
-            },
-            steps: self.steps.clone(),
-        };
-        let config = ron::ser::PrettyConfig::new().escape_strings(false);
-        // This is plain data, which RON can always write.
-        ron::ser::to_string_pretty(&text, config).expect("objects serialize")
+        format::write(self)
     }
 }
 
@@ -617,25 +464,37 @@ mod tests {
         }
     }
 
+    /// Reads an object whose only step is written as `step`.
+    fn read_step(step: &str) -> Result<StepFile, ObjectFileError> {
+        let text = format!("(format: 1, source: Blank(size: 2.0), steps: [{step}])");
+        ObjectFile::read(&of_text(&text)).map(|mut object| object.steps.remove(0))
+    }
+
     #[test]
     fn a_built_in_step_keeps_its_values() {
-        let read = |text: &str| ron::from_str::<StepFile>(text);
         let percent = |step: &StepFile| match &step.kind {
             KindFile::BuiltIn(built_in) => built_in.value(PERCENT),
             KindFile::Script(_) => None,
         };
-        let step = read("(built_in: RemoveCrumbs, values: {\"percent\": 5.0})").unwrap();
+        let step = read_step("(built_in: RemoveCrumbs, values: {\"percent\": 5.0})").unwrap();
         assert_eq!(percent(&step), Some(5.0));
-        assert_eq!(read(&ron::to_string(&step).unwrap()).unwrap(), step);
-        let before_it_had_one = read("(built_in: RemoveCrumbs)").unwrap();
+        let written = object(vec![step]);
+        assert_eq!(
+            ObjectFile::read(&written.write().unwrap()).unwrap(),
+            written
+        );
+        let before_it_had_one = read_step("(built_in: RemoveCrumbs)").unwrap();
         assert_eq!(percent(&before_it_had_one), Some(1.0));
         for wrong in [
             "{\"percent\": 101.0}",
             "{\"percent\": NaN}",
             "{\"amount\": 1.0}",
         ] {
-            let step = read(&format!("(built_in: RemoveCrumbs, values: {wrong})"));
-            assert!(step.is_err(), "{wrong}: {step:?}");
+            let step = read_step(&format!("(built_in: RemoveCrumbs, values: {wrong})"));
+            assert!(
+                matches!(step, Err(ObjectFileError::Step(1, _))),
+                "{wrong}: {step:?}"
+            );
         }
     }
 
@@ -646,8 +505,11 @@ mod tests {
             "(built_in: TrueDistances, script: \"s\")",
             "(built_in: TrueDistances, values: {\"amount\": 1.0})",
         ] {
-            let read = ron::from_str::<StepFile>(step);
-            assert!(read.is_err(), "{step}: {read:?}");
+            let read = read_step(step);
+            assert!(
+                matches!(read, Err(ObjectFileError::Step(1, _))),
+                "{step}: {read:?}"
+            );
         }
     }
 

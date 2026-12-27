@@ -31,27 +31,73 @@ impl Format for NoFormat {
     type Previous = Self;
 }
 
-/// Makes `$first` the first format of a file.
+/// Lists the formats of one kind of file, from the first to the newest, which gets the name after
+/// `type`:
+///
+/// ```ignore
+/// distill_format::formats! {
+///     type Newest;
+///     1 => v1::Object,
+///     2 => v2::Object,
+/// }
+/// ```
+///
+/// Each needs a conversion from the one before it, as a `From`. A list that leaves out a number
+/// does not compile.
 #[macro_export]
-macro_rules! first_format {
-    ($first:ty) => {
-        impl $crate::Format for $first {
-            const NUMBER: u32 = 1;
-            type Previous = $crate::NoFormat;
+macro_rules! formats {
+    (@after $previous:ty, $newest:ident;) => {
+        type $newest = $previous;
+    };
+    (@after $previous:ty, $newest:ident; $number:literal => $format:ty, $($rest:tt)*) => {
+        impl $crate::Format for $format {
+            const NUMBER: u32 = $number;
+            type Previous = $previous;
         }
 
+        $crate::formats!(@after $format, $newest; $($rest)*);
+    };
+    (type $newest:ident; $number:literal => $first:ty, $($rest:tt)*) => {
         impl From<$crate::NoFormat> for $first {
             fn from(none: $crate::NoFormat) -> Self {
                 match none {}
             }
         }
+
+        $crate::formats!(@after $crate::NoFormat, $newest; $number => $first, $($rest)*);
     };
+}
+
+/// Reads and writes an optional field as its value alone, without anything that says that it is
+/// optional. Use it with `#[serde(default, with = "distill_format::bare")]`, and with
+/// `skip_serializing_if`, as there is nothing to write without a value.
+pub mod bare {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &Option<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .expect("left out when none")
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<T>, D::Error> {
+        T::deserialize(deserializer).map(Some)
+    }
 }
 
 /// A file whose contents can be read as different types. How depends on the language that it is
 /// written in, such as JSON.
 pub trait Contents {
     type Error: From<UnknownFormat>;
+
+    /// The number of the format that the file says it has.
+    fn number(&self) -> Result<u32, Self::Error>;
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, Self::Error>;
 }
@@ -78,11 +124,12 @@ impl From<UnknownFormat> for io::Error {
     }
 }
 
-/// Reads `contents`, which are in the format `number`, and brings them up to date.
+/// Reads `contents`, whichever format they have, and brings them up to date.
 ///
-/// The caller reads the number from the file first. A newer file is therefore refused because of
-/// its number, and not because of something in it that this version does not know.
-pub fn read<T: Format, C: Contents>(number: u32, contents: &C) -> Result<T, C::Error> {
+/// The number is read before anything else. A newer file is therefore refused because of its
+/// number, and not because of something in it that this version does not know.
+pub fn read<T: Format, C: Contents>(contents: &C) -> Result<T, C::Error> {
+    let number = contents.number()?;
     if number > T::NUMBER {
         let newest = T::NUMBER;
         return Err(UnknownFormat::Newer {
@@ -116,7 +163,6 @@ mod tests {
     struct Box1 {
         side: f32,
     }
-    first_format!(Box1);
 
     /// The side was renamed.
     #[derive(Deserialize)]
@@ -128,11 +174,6 @@ mod tests {
         fn from(old: Box1) -> Self {
             Self { width: old.side }
         }
-    }
-
-    impl Format for Box2 {
-        const NUMBER: u32 = 2;
-        type Previous = Box1;
     }
 
     /// The width is now in millimetres instead of centimetres.
@@ -149,12 +190,15 @@ mod tests {
         }
     }
 
-    impl Format for Box3 {
-        const NUMBER: u32 = 3;
-        type Previous = Box2;
+    formats! {
+        type Newest;
+        1 => Box1,
+        2 => Box2,
+        3 => Box3,
     }
 
-    struct Json(&'static str);
+    /// A number, and the rest of a file with that number.
+    struct Json(u32, &'static str);
 
     #[derive(Debug, PartialEq)]
     enum Error {
@@ -171,8 +215,12 @@ mod tests {
     impl Contents for Json {
         type Error = Error;
 
+        fn number(&self) -> Result<u32, Error> {
+            Ok(self.0)
+        }
+
         fn parse<T: DeserializeOwned>(&self) -> Result<T, Error> {
-            serde_json::from_str(self.0).map_err(|_| Error::Json)
+            serde_json::from_str(self.1).map_err(|_| Error::Json)
         }
     }
 
@@ -183,13 +231,13 @@ mod tests {
             (2, r#"{"width": 2}"#, 20.0),
             (3, r#"{"width": 2}"#, 2.0),
         ] {
-            assert_eq!(read(number, &Json(text)), Ok(Box3 { width }), "{number}");
+            assert_eq!(read(&Json(number, text)), Ok(Box3 { width }), "{number}");
         }
     }
 
     #[test]
     fn unknown_formats_are_refused_before_the_contents_are_read() {
-        let refused = |number| read::<Box3, _>(number, &Json("not JSON")).unwrap_err();
+        let refused = |number| read::<Newest, _>(&Json(number, "not JSON")).unwrap_err();
         let newer = UnknownFormat::Newer {
             found: 4,
             newest: 3,
