@@ -155,3 +155,4 @@ none.
 | 2026-12-27 | Agents and scripts no longer replace files that they did not write, unless the command has `overwrite`. One `Writer` decides this for saving and exporting. |
 | 2026-12-27 | `distill_local` has what the app and its clients share on one computer: the folders for distill's files, now all in one module, the settings and the connection. `distill_protocol` is only what they say to each other. |
 | 2026-12-27 | The status names the faces of the grid past which a part may be missing. Answers to agents give this, and other things that may be wrong with the model, as short warnings that name the guide to read. |
+| 2026-12-27 | The window's look is in `src/theme.rs`: colours by meaning, text sizes, spacing, and the parts that panels and dialogs are built from. A test fails if a colour or text size is written anywhere else. |

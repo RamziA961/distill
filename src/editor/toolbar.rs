@@ -16,10 +16,11 @@ use crate::{
     lighting::CameraLight,
     scene::{FloorSpacing, ShowFloor},
     source_view::ShowSource,
+    theme::space,
 };
 
 /// The space between the edge of the 3D view and the toolbar or the key, in logical pixels.
-pub(super) const MARGIN: f32 = 8.0;
+pub(super) const MARGIN: f32 = space::MEDIUM;
 
 /// The view modes, each with its icon for the dropdown, and its name, which is shown as a
 /// tooltip.

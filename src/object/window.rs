@@ -24,6 +24,8 @@ use crate::{
     output::ExportPanel,
 };
 
+use crate::theme;
+
 /// What the window adds: opening a first object or mesh, the file dialogs, the questions about
 /// unsaved changes, the window's title, and closing the window.
 pub struct ObjectWindowPlugin {
@@ -466,9 +468,9 @@ fn draw_prompts(
         let ((save, discard, cancel), left) =
             dialog::show(&ctx, "unsaved changes", &title, body, |ui, _| {
                 (
-                    can_save && dialog::main_button(ui, "Save"),
-                    dialog::losing_button(ui, "Discard"),
-                    dialog::button(ui, "Cancel"),
+                    can_save && theme::main_button(ui, "Save"),
+                    theme::losing_button(ui, "Discard"),
+                    theme::button(ui, "Cancel"),
                 )
             });
         if save {

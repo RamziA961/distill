@@ -25,6 +25,7 @@ use crate::{
     command::{Command, RunCommand},
     dialog,
     object::{FileCommand, FileRequest},
+    theme::space,
 };
 
 /// Something that the user asks the app to do, with a key or a button.
@@ -343,7 +344,7 @@ fn draw_help(mut contexts: EguiContexts, mut help: ResMut<HelpOpen>) -> Result {
                         ui.end_row();
                     }
                 });
-            ui.add_space(4.0);
+            ui.add_space(space::SMALL);
             ui.weak("Single keys work over the 3D view, while no text field has the keyboard.");
         });
     if !open {

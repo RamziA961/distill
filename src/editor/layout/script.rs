@@ -12,6 +12,8 @@ use crate::editor::{
     text_field::text_field,
 };
 
+use crate::theme;
+
 /// The space between the end of a line and the note next to it, in logical pixels.
 const NOTE_GAP: f32 = 24.0;
 
@@ -59,7 +61,7 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
         return;
     }
     for message in &problems.elsewhere {
-        ui.colored_label(ui.visuals().error_fg_color, message);
+        ui.colored_label(theme::ERROR, message);
     }
     let Some(open) = editor.open.as_mut() else {
         return;
@@ -97,7 +99,7 @@ fn problems(open: &OpenScript, index: usize, editor: &Editor, model: &Model) -> 
 /// if its place in the script is not. Returns whether it was clicked, to go to that place.
 fn first_note(ui: &mut egui::Ui, note: &Note) -> bool {
     let text = format!("{} {}", Icon::Failed.glyph(), first_line(&note.message));
-    let text = egui::RichText::new(text).color(note.severity.color(ui.visuals()));
+    let text = egui::RichText::new(text).color(note.severity.color());
     ui.add(egui::Button::new(text).frame(false).truncate())
         .on_hover_text("Go to it in the script")
         .clicked()
@@ -236,7 +238,7 @@ fn draw_numbers(
         if starts {
             let severity = noted.iter().find(|(noted, _)| *noted == line);
             let color = severity.map_or(ui.visuals().weak_text_color(), |(_, severity)| {
-                severity.color(ui.visuals())
+                severity.color()
             });
             let place = output.galley_pos + row.pos.to_vec2() - egui::vec2(NUMBERS_GAP, 0.0);
             painter.text(place, egui::Align2::RIGHT_TOP, line, font.clone(), color);
@@ -268,7 +270,7 @@ fn draw_note(
     let end = at(note.line(text).end);
     let room = visible.right() - end.right() - 2.0 * NOTE_GAP;
     if beside && room >= NOTE_LEAST {
-        let color = note.severity.color(ui.visuals());
+        let color = note.severity.color();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let message = first_line(&note.message).to_string();
         let mut job = egui::text::LayoutJob::simple_singleline(message, font, color);

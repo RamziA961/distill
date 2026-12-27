@@ -64,7 +64,7 @@ impl Plugin for EditorPlugin {
         .add_systems(Startup, spawn_ui_camera)
         .insert_resource(Editor::default())
         .add_systems(Update, (follow_target, apply_settled_edit).chain())
-        .add_systems(Update, (icon::add_icon_font, frame_rate::count_frames))
+        .add_systems(Update, (icon::style_windows, frame_rate::count_frames))
         .add_systems(EguiPrimaryContextPass, layout::draw_editor);
     }
 }

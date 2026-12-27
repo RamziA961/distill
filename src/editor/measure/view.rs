@@ -7,7 +7,10 @@ use distill_bevy::{RaymarchRenderTarget, SectionView};
 use distill_core::Field;
 
 use super::{MeasureGizmos, field::ModelField};
-use crate::camera::pointer::{CameraView, ViewPointer};
+use crate::{
+    camera::pointer::{CameraView, ViewPointer},
+    theme::{self, space},
+};
 
 /// The radius of the marks the tools draw at points, in logical pixels.
 const MARK_PIXELS: f32 = 5.0;
@@ -193,12 +196,12 @@ pub(super) fn draw_labels(mut contexts: EguiContexts, labels: Res<Labels>) -> Re
         let at = egui::pos2(at.x, at.y) + egui::vec2(12.0, -12.0);
         let galley = painter.layout_no_wrap(
             text.clone(),
-            egui::FontId::proportional(14.0),
-            egui::Color32::WHITE,
+            egui::TextStyle::Body.resolve(&ctx.global_style()),
+            theme::OVER_VIEW,
         );
-        let rect = egui::Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(180));
-        painter.galley(at, galley, egui::Color32::WHITE);
+        let rect = egui::Rect::from_min_size(at, galley.size()).expand(space::SMALL);
+        painter.rect_filled(rect, theme::ROUNDING, theme::BEHIND_TEXT);
+        painter.galley(at, galley, theme::OVER_VIEW);
     }
     Ok(())
 }

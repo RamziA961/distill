@@ -9,7 +9,10 @@ use distill_bevy::{
     Coarsened, FACE_NAMES, GridRoom, Pipeline, PipelineStatus, SdfPipeline, VoxelResolution,
 };
 
-use crate::{dialog::ROUNDING, editor::Icon};
+use crate::{
+    editor::Icon,
+    theme::{self, Tone},
+};
 
 /// The components of the model's entity that say what may be wrong with it.
 type Checked = (
@@ -161,35 +164,21 @@ fn faces(faces: [bool; 6]) -> Vec<&'static str> {
 pub fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
     for warning in warnings {
         let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
-        let text = egui::RichText::new(text).color(ui.visuals().warn_fg_color);
+        let text = egui::RichText::new(text).color(theme::WARNING);
         ui.add(egui::Label::new(text).selectable(false))
             .on_hover_text(warning.hint());
     }
 }
 
-/// Lists `warnings` in a box of their own, for a panel. Only the icons are in the colour of a
-/// warning, so that the box does not look like an error. Pointing at one explains it.
+/// Lists `warnings` in a box of their own, for a panel. Pointing at one explains it.
 pub fn boxed(ui: &mut egui::Ui, warnings: &[Warning]) {
     if warnings.is_empty() {
         return;
     }
-    let color = ui.visuals().warn_fg_color;
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.08))
-        .corner_radius(ROUNDING)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-            for warning in warnings {
-                let row = ui.horizontal_top(|ui| {
-                    let icon = egui::RichText::new(Icon::Failed.glyph()).color(color);
-                    ui.add(egui::Label::new(icon).selectable(false));
-                    ui.add(egui::Label::new(warning.text()).selectable(false).wrap());
-                });
-                row.response.on_hover_text(warning.hint());
-            }
-        });
+    let texts: Vec<_> = warnings.iter().map(Warning::text).collect();
+    let messages = texts.iter().zip(warnings);
+    let messages = messages.map(|(text, warning)| (text.as_str(), warning.hint()));
+    theme::messages(ui, Tone::Warning, messages);
 }
 
 #[cfg(test)]

@@ -6,7 +6,12 @@ use std::path::Path;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::{dialog, keymap::Action, settings::Stored};
+use crate::{
+    dialog,
+    keymap::Action,
+    settings::Stored,
+    theme::{self, Tone, space},
+};
 
 /// The width of the page without its margins, in logical pixels.
 const WIDTH: f32 = 480.0;
@@ -86,7 +91,7 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>) -> Result {
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
-    let (closed, left) = dialog::modal(ctx, "connect an agent", dialog::MARGIN + 4, |ui, _| {
+    let (closed, left) = dialog::modal(ctx, "connect an agent", |ui, _| {
         contents(ui, &page, &mut copied)
     });
     page.shown = (!closed && !left).then_some(copied);
@@ -96,9 +101,9 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>) -> Result {
 /// Draws the page, and returns whether it was closed.
 fn contents(ui: &mut egui::Ui, page: &Page, copied: &mut Option<Copied>) -> bool {
     ui.set_width(WIDTH);
-    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-    ui.label(egui::RichText::new("Connect an agent").size(15.0).strong());
-    dialog::quiet(
+    theme::spaced(ui);
+    theme::title(ui, "Connect an agent");
+    theme::quiet(
         ui,
         "An agent can model in distill and look at the result, in this window or in one that it \
          opens. This works with any agent on this computer that can use MCP servers, and has to \
@@ -106,34 +111,29 @@ fn contents(ui: &mut egui::Ui, page: &Page, copied: &mut Option<Copied>) -> bool
     );
     if page.turned_off {
         let text = "Agents are turned off in the settings, so none can use distill now.";
-        ui.colored_label(dialog::FAILED, text);
+        theme::message(ui, Tone::Warning, text);
     }
-    ui.add_space(6.0);
+    ui.add_space(space::MEDIUM);
     ui.strong("Ask your agent to set it up");
     to_copy(ui, &page.setup.request, Copied::Request, copied);
-    ui.add_space(6.0);
+    ui.add_space(space::MEDIUM);
     ui.strong("Or add it to the agent's settings yourself");
     to_copy(ui, &page.setup.settings, Copied::Settings, copied);
-    dialog::quiet(
+    theme::quiet(
         ui,
         "Some agents write their settings in another form, but all need this command and \
          argument. Restart the agent afterwards.",
     );
     let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.with_layout(row, |ui| dialog::main_button(ui, "Done"))
+    ui.with_layout(row, |ui| theme::main_button(ui, "Done"))
         .inner
 }
 
 /// Shows `text`, which is `what`, with a button that copies it and then says so.
 fn to_copy(ui: &mut egui::Ui, text: &str, what: Copied, copied: &mut Option<Copied>) {
-    egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .corner_radius(dialog::ROUNDING)
-        .inner_margin(10)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
-        });
+    theme::code_box(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
+    });
     let (label, name) = match (what, *copied == Some(what)) {
         (_, true) => ("Copied", "Copied"),
         (Copied::Request, false) => ("Copy", "Copy the request"),

@@ -27,6 +27,7 @@ use crate::{
     notice,
     object::{History, OpenObject},
     recovery::Recovery,
+    theme::space,
     warnings::ModelWarnings,
 };
 
@@ -46,7 +47,7 @@ const PIPELINE_WIDTH: f32 = 320.0;
 const PIPELINE_LEAST: f32 = 200.0;
 
 /// The space around the content of the pipeline panel, in logical pixels.
-const PIPELINE_MARGIN: i8 = 10;
+const PIPELINE_MARGIN: f32 = space::LARGE;
 
 /// The initial height of the script panel, in logical pixels.
 const SCRIPT_HEIGHT: f32 = 240.0;

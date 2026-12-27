@@ -5,7 +5,11 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_local::settings::{Agents, Settings, SettingsFile};
 
-use crate::{dialog, keymap::Action};
+use crate::{
+    dialog,
+    keymap::Action,
+    theme::{self, Tone, space},
+};
 
 /// The size of the tabs and the settings next to them, in logical pixels. It is the same for
 /// every tab, so that the page does not move when another is chosen.
@@ -136,9 +140,7 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, file: Res<Stored>) -
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
-    let (closed, left) = dialog::modal(ctx, "settings", dialog::MARGIN + 4, |ui, _| {
-        contents(ui, edit)
-    });
+    let (closed, left) = dialog::modal(ctx, "settings", |ui, _| contents(ui, edit));
     if closed || left {
         if edit.finish(&file.0) {
             page.0 = None;
@@ -153,9 +155,9 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, file: Res<Stored>) -
 /// Draws the page, with its tabs on the left, and returns whether it was closed.
 fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
     ui.set_width(SIZE.x);
-    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-    ui.label(egui::RichText::new("Settings").size(15.0).strong());
-    ui.add_space(6.0);
+    theme::spaced(ui);
+    theme::title(ui, "Settings");
+    ui.add_space(space::MEDIUM);
     let top_down = egui::Layout::top_down(egui::Align::Min);
     ui.allocate_ui_with_layout(SIZE, egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.set_min_height(SIZE.y);
@@ -163,11 +165,7 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         ui.allocate_ui_with_layout(tabs, top_down.with_cross_justify(true), |ui| {
             ui.set_width(TABS_WIDTH);
             for tab in Tab::ALL {
-                // The empty space after the name keeps it on the left of the wide button.
-                let button = egui::Button::selectable(edit.tab == tab, tab.name())
-                    .right_text("")
-                    .min_size(egui::vec2(0.0, 28.0));
-                if ui.add(button).clicked() {
+                if theme::tab(ui, edit.tab == tab, tab.name()) {
                     edit.tab = tab;
                 }
             }
@@ -178,22 +176,21 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         });
     });
     if let Some(error) = &edit.error {
-        let error = egui::RichText::new(error).color(dialog::FAILED);
-        ui.add(egui::Label::new(error).wrap());
+        theme::message(ui, Tone::Error, error);
     }
     let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.with_layout(row, |ui| dialog::main_button(ui, "Done"))
+    ui.with_layout(row, |ui| theme::main_button(ui, "Done"))
         .inner
 }
 
 /// The settings about agents.
 fn agents(ui: &mut egui::Ui, settings: &mut Agents) {
     ui.checkbox(&mut settings.enabled, "Let agents use distill");
-    dialog::quiet(
+    theme::quiet(
         ui,
         "While this is off, no agent or script can use a window or open one.",
     );
-    ui.add_space(6.0);
+    ui.add_space(space::MEDIUM);
     ui.add_enabled_ui(settings.enabled, |ui| {
         ui.horizontal(|ui| {
             // A limit that was written into the file by hand stays, even if it is higher.
@@ -205,7 +202,7 @@ fn agents(ui: &mut egui::Ui, settings: &mut Agents) {
             )
             .labelled_by(label.id);
         });
-        dialog::quiet(
+        theme::quiet(
             ui,
             "Agents cannot open another window once this many are open. Yours count too, but you \
              can always open more.",

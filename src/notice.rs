@@ -5,13 +5,15 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::{dialog::ROUNDING, editor::Icon};
+use crate::{
+    editor::Icon,
+    theme::{ROUNDING, Tone, WARNING, space},
+};
 
 /// The largest width of a notice, in logical pixels. Longer text is cut off.
 const WIDEST: f32 = 360.0;
-const PADDING: i8 = 10;
 /// The space around all of the notices.
-const MARGIN: f32 = 8.0;
+const MARGIN: f32 = space::MEDIUM;
 /// How strongly a notice's background is tinted with its colour.
 const TINT: f32 = 0.25;
 /// How opaque a notice is until the pointer is over it.
@@ -21,7 +23,7 @@ const FADE: f32 = 0.6;
 /// The most time that a single frame can take off a notice, in seconds. In a browser, writing
 /// files delays frames.
 const LONGEST_FRAME: f32 = 0.1;
-const GAP: f32 = 6.0;
+const GAP: f32 = space::SMALL;
 
 pub struct NoticePlugin;
 
@@ -60,9 +62,9 @@ pub enum Kind {
 impl Kind {
     fn look(self) -> (Icon, egui::Color32) {
         match self {
-            Self::Done => (Icon::Done, egui::Color32::from_rgb(110, 200, 130)),
-            Self::Warning => (Icon::Failed, egui::Color32::from_rgb(240, 160, 60)),
-            Self::Reminder => (Icon::History, egui::Color32::from_rgb(240, 180, 80)),
+            Self::Done => (Tone::Done.icon(), Tone::Done.color()),
+            Self::Warning => (Tone::Warning.icon(), Tone::Warning.color()),
+            Self::Reminder => (Icon::History, WARNING),
         }
     }
 }
@@ -131,9 +133,9 @@ fn draw_one(ui: &mut egui::Ui, id: egui::Id, notice: &Notice) -> bool {
         .fill(fill)
         .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.5)))
         .corner_radius(ROUNDING)
-        .inner_margin(egui::Margin::symmetric(PADDING, 6))
+        .inner_margin(space::MEDIUM)
         .show(ui, |ui| {
-            ui.set_max_width(WIDEST - 2.0 * f32::from(PADDING));
+            ui.set_max_width(WIDEST - 2.0 * space::MEDIUM);
             ui.horizontal(|ui| {
                 ui.colored_label(color, icon.glyph());
                 let text =
