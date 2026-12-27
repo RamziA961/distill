@@ -223,6 +223,9 @@ Press Ctrl + E, or click Export in the top bar, to open a panel where you choose
   such as `cow_occ.zip`, or a PNG if there is only one image. Press Ctrl + Shift + E to open
   the panel with this format selected.
 
+If something may be wrong with the model, such as a part that is missing, the panel shows
+the same warnings as the 3D view. You can still export it.
+
 The panel remembers the format and the folder until you close the app. An export waits for
 the steps to finish before it writes the file, and a note then tells you what was saved and
 where.

@@ -35,7 +35,10 @@ pub(super) fn draw_legends(
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(view.left_bottom() + egui::vec2(2.0 * MARGIN, -MARGIN))
         .show(ctx, |ui| {
-            warnings::list(ui, warnings);
+            ui.scope(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                warnings::list(ui, warnings);
+            });
             match *shown.preview {
                 // The mesh has its own colour.
                 _ if shown.source.on => {}

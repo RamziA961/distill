@@ -1,6 +1,6 @@
 //! What may be wrong with the model that is shown, even though every step ran: parts that are
 //! cut off, lost detail, or holes. This is shown in the corner of the 3D view, above the model's
-//! size.
+//! size, and in the Export panel.
 
 use bevy_egui::egui;
 use distill_bevy::{Coarsened, FACE_NAMES, GridRoom, PipelineStatus, VoxelResolution};
@@ -12,7 +12,7 @@ use super::icon::Icon;
 pub(super) enum Warning {
     /// The model continues past these sides of the grid, and is cut off there.
     CutOff(Vec<&'static str>),
-    /// Parts of the model may be completely outside these sides of the grid, and be lost.
+    /// Parts of the model may be completely outside these sides of the grid, and be missing.
     MayGoOn(Vec<&'static str>),
     /// The voxels are coarser than set, so that the bricks fit in memory.
     Coarser { used: u32, set: u32 },
@@ -70,8 +70,9 @@ impl Warning {
                  size in a step."
             }
             Self::MayGoOn(_) => {
-                "The field heads for a surface just outside the space worked on, so a part there \
-                 may be lost. Bring that part closer to the rest."
+                "Something seems to lie just outside the space that distill works in, so it is \
+                 not in the picture or in exports. Check that everything you added is there, and \
+                 move what is missing closer to the model."
             }
             Self::Coarser { .. } => {
                 "The model takes more memory than it may at the detail set, so it is worked out \
@@ -98,8 +99,7 @@ pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
     for warning in warnings {
         let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
         let text = egui::RichText::new(text).color(ui.visuals().warn_fg_color);
-        let label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
-        ui.add(label.selectable(false))
+        ui.add(egui::Label::new(text).selectable(false))
             .on_hover_text(warning.hint());
     }
 }

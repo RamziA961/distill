@@ -165,6 +165,11 @@ impl Editor {
         }
     }
 
+    /// Lists what may be wrong with the model, as in the corner of the 3D view.
+    pub fn list_warnings(&self, ui: &mut bevy_egui::egui::Ui) {
+        warnings::list(ui, &self.warnings);
+    }
+
     /// The script that is being typed in and its text, if any of it is still settling.
     pub fn typing(&self) -> Option<(AssetId<ScriptSource>, &str)> {
         let open = self.open.as_ref()?;

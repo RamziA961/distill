@@ -22,7 +22,7 @@ use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_expo
 use crate::{
     command::{CommandError, Outcome, run_sent},
     dialog::{self, FAILED, MARGIN, QUIET, ROUNDING},
-    editor::Icon,
+    editor::{Editor, Icon},
     files::{self, Picking, starting_in},
     keymap::Action,
     notice::{Kind, Notice, Notices},
@@ -343,6 +343,7 @@ fn draw_panel(
     mut contexts: EguiContexts,
     mut panel: ResMut<ExportPanel>,
     object: Option<Res<OpenObject>>,
+    editor: Res<Editor>,
     statuses: Query<&PipelineStatus>,
     mut was_open: Local<bool>,
 ) -> Result {
@@ -390,6 +391,8 @@ fn draw_panel(
                     let about = about(panel.format, panel.slices);
                     ui.label(egui::RichText::new(about).color(QUIET));
                 });
+                // They do not stop an export, as the model may be meant to be so.
+                editor.list_warnings(ui);
                 if let Some(error) = &panel.error {
                     ui.colored_label(FAILED, error.to_string());
                 }
