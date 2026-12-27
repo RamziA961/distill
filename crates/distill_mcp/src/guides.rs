@@ -75,7 +75,7 @@ const OTHERS: [Guide; 10] = [
     guide!(
         "modelling/troubleshooting",
         "When something looks wrong",
-        "An error, a `leaked` step, or a result that vanished, has holes, is uneven or is cut \
+        "An error or a warning in an answer, or a result that vanished, has holes, is uneven or is cut \
          off: the usual causes.",
     ),
     guide!(

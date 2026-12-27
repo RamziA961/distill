@@ -111,7 +111,8 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelReso
             low: room.low.to_array(),
             high: room.high.to_array(),
         },
-        cut: model.room.map_or(Vec::new(), cut_sides),
+        cut: names(model.room.map_or([false; 6], GridRoom::cut)),
+        parts_may_be_missing_past: names(model.room.map_or([false; 6], GridRoom::heads_past)),
         coarsened: model
             .coarsened
             .filter(|coarsened| coarsened.resolution < set)
@@ -124,12 +125,12 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelReso
     }
 }
 
-/// The names of the sides on which the result is cut off.
-fn cut_sides(room: &GridRoom) -> Vec<String> {
+/// The names of the grid's `faces` that are set.
+fn names(faces: [bool; 6]) -> Vec<String> {
     FACE_NAMES
         .iter()
-        .zip(room.cut())
-        .filter(|(_, cut)| *cut)
+        .zip(faces)
+        .filter(|(_, set)| *set)
         .map(|(name, _)| name.to_string())
         .collect()
 }

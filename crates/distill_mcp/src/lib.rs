@@ -92,7 +92,7 @@ Work in a loop: read `status`, change the object with a command tool (`add_step`
 `set_script`, `set_value`, `open` and the rest), and look with `render`; turn a section on \
 with `view` to see inside, such as a shell's wall. A command that changes the object \
 answers once its change has run, briefly: its outcome, `settled`, `steepness`, and whatever \
-is wrong, such as a failing step or a face the result is cut off at, which are left out when \
+is wrong, such as a failing step, or `warnings` that name the guide to read, which are left out when \
 all is well. `status` gives everything, each step's parameters included. Exports wait for \
 every change before them. Steps are counted from 0. `undo` takes back the last change to \
 the steps, `redo` puts it back.

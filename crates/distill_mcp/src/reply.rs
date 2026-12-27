@@ -1,7 +1,7 @@
 //! The answer to a command that changes the object. It says what the command did and what needs
 //! attention, instead of giving the whole status, which grows with every step.
 
-use distill_protocol::{Coarsened, CompileError, Effect, ModelStatus, Status, StepStatus};
+use distill_protocol::{CompileError, Effect, Grid, ModelStatus, Status, StepStatus};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,14 +41,16 @@ struct Trouble {
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing_steps: Vec<FailingStep>,
-    /// The faces of the grid where the result is cut off.
+    /// What may be wrong with the model although every step ran. Each is a sentence that names
+    /// the guide to read, as a bare value would not say what it means.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    cut: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    coarsened: Option<Coarsened>,
+    warnings: Vec<String>,
 }
 
-/// A step that does not compile, does not run or is not exact.
+/// The guide that says what each warning means, and what to do about it.
+const TROUBLESHOOTING: &str = "distill://skill/modelling/troubleshooting";
+
+/// A step that does not compile or does not run.
 #[derive(Debug, Serialize)]
 struct FailingStep {
     step: usize,
@@ -58,8 +60,6 @@ struct FailingStep {
     compile_error: Option<CompileError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_error: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    leaked: bool,
 }
 
 impl Reply {
@@ -103,22 +103,51 @@ impl Trouble {
                 .enumerate()
                 .filter_map(|(index, step)| FailingStep::new(index, step))
                 .collect(),
-            cut: grid.map(|grid| grid.cut.clone()).unwrap_or_default(),
-            coarsened: grid.and_then(|grid| grid.coarsened.clone()),
+            warnings: warnings(grid, steps),
         }
     }
+}
+
+/// What may be wrong with the model on `grid` after `steps`, in sentences.
+fn warnings(grid: Option<&Grid>, steps: &[StepStatus]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if let Some(grid) = grid {
+        if !grid.cut.is_empty() {
+            warnings.push(format!("The model is cut off at {}.", grid.cut.join(", ")));
+        }
+        if !grid.parts_may_be_missing_past.is_empty() {
+            let faces = grid.parts_may_be_missing_past.join(", ");
+            warnings.push(format!("A part of the model may be missing past {faces}."));
+        }
+        if let Some(coarsened) = &grid.coarsened {
+            warnings.push(format!(
+                "The model has less detail than set: {} voxels along its longest side, not {}.",
+                coarsened.resolution_used, coarsened.resolution_set
+            ));
+        }
+    }
+    for (index, step) in steps.iter().enumerate().filter(|(_, step)| step.leaked) {
+        let name = step.name.as_ref();
+        let name = name.map_or(String::new(), |name| format!(" ({name})"));
+        warnings.push(format!(
+            "The surface may have holes after step {index}{name}."
+        ));
+    }
+    for warning in &mut warnings {
+        *warning += &format!(" See {TROUBLESHOOTING}.");
+    }
+    warnings
 }
 
 impl FailingStep {
     /// What is wrong with `step`, if anything is.
     fn new(index: usize, step: &StepStatus) -> Option<Self> {
-        let failing = step.compile_error.is_some() || step.step_error.is_some() || step.leaked;
+        let failing = step.compile_error.is_some() || step.step_error.is_some();
         failing.then(|| Self {
             step: index,
             name: step.name.clone(),
             compile_error: step.compile_error.clone(),
             step_error: step.step_error.clone(),
-            leaked: step.leaked,
         })
     }
 }
@@ -189,17 +218,29 @@ mod tests {
             status["pipeline"]["steps"][1]["compile_error"] =
                 json!({ "message": "no such name", "line": 3 });
             status["model"]["grid"]["cut"] = json!(["+y"]);
+            status["model"]["grid"]["parts_may_be_missing_past"] = json!(["-x", "+z"]);
+            status["model"]["grid"]["coarsened"] = json!({
+                "resolution_set": 512, "resolution_used": 256, "bricks": 2, "most_bricks": 1,
+            });
         });
         let reply = reply(Effect::KeepsSteps, Value::Null, status);
         assert_eq!(
             reply["failing_steps"],
             json!([
-                { "step": 0, "name": "body", "leaked": true },
                 { "step": 1, "name": "hollow",
                   "compile_error": { "message": "no such name", "line": 3 } },
             ])
         );
-        assert_eq!(reply["cut"], json!(["+y"]));
+        let warnings = [
+            "The model is cut off at +y.",
+            "A part of the model may be missing past -x, +z.",
+            "The model has less detail than set: 256 voxels along its longest side, not 512.",
+            "The surface may have holes after step 0 (body).",
+        ];
+        let warnings = warnings.map(|warning| format!("{warning} See {TROUBLESHOOTING}."));
+        assert_eq!(reply["warnings"], json!(warnings));
+        let guide = TROUBLESHOOTING.strip_prefix(crate::guides::PREFIX);
+        assert!(guide.and_then(crate::guides::read).is_some());
     }
 
     #[test]
