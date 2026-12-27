@@ -32,7 +32,7 @@ mod output;
 mod pace;
 mod ready_made;
 mod recovery;
-#[cfg(feature = "remote")]
+#[cfg(not(target_family = "wasm"))]
 mod remote;
 mod scene;
 mod source_view;
@@ -89,12 +89,14 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     if !no_vsync() {
         app.add_plugins(pace::PacePlugin);
     }
-    #[cfg(feature = "remote")]
-    app.add_plugins((
-        // The status includes how long frames take.
-        bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
-        remote::DistillRemotePlugin,
-    ));
+    #[cfg(not(target_family = "wasm"))]
+    if std::env::var_os("DISTILL_NO_AGENTS").is_none() {
+        app.add_plugins((
+            // The status includes how long frames take.
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+            remote::DistillRemotePlugin,
+        ));
+    }
 
     app.run()
 }

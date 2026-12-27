@@ -15,14 +15,18 @@ members = [
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
 bytemuck = { version = "1.24.0", features = ["derive"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "7.0"
 # Keep on the version Bevy uses, so that they share types.
 glam = "0.33"
 rustc-hash = "2.1"
+test-tag = "0.1"
 thiserror = "2"
 # Keep ron and zip on the versions Bevy uses.
 ron = "0.12"
 zip = { version = "9.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 strum = { version = "0.28", features = ["derive"] }
 # Keep naga, wesl and wgpu on the versions Bevy uses, so that they share its types.
 naga = "30"
@@ -34,9 +38,10 @@ wgsl-parse = "0.6"
 wgpu = { version = "30", default-features = false, features = ["naga-ir", "std", "wgsl"] }
 
 [dependencies]
+async-channel = "2.5"
 bevy = { workspace = true }
 bevy_egui = { version = "0.43", default-features = false, features = ["render", "default_fonts", "manage_clipboard"] }
-clap = { version = "4", features = ["derive"] }
+clap = { workspace = true }
 distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
@@ -47,7 +52,7 @@ image = { version = "0.25.8", default-features = false, features = ["png"] }
 rfd = "0.18.0"
 serde = { workspace = true }
 strum = { workspace = true }
-serde_json = "1"
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 # std's clock does not work in a browser.
 web-time = { version = "1.1", features = ["serde"] }
@@ -55,11 +60,13 @@ wgsl-parse = { workspace = true }
 zip = { workspace = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-dirs = "7.0"
+bevy = { workspace = true, features = ["png"] }
+# Its default features are for HTTP, which any web page could reach. See `src/remote/socket.rs`.
+bevy_remote = { version = "0.20.1", default-features = false }
+dirs = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }
-async-channel = "2.5"
 js-sys = "0.3"
 # Gives access to the picked file itself, because rfd never answers if it cannot be read.
 rfd = { version = "0.18.0", features = ["file-handle-inner"] }
@@ -70,7 +77,7 @@ web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Clipboard",
 [dev-dependencies]
 # Keep on a version made for bevy_egui's egui.
 kittest = "0.4"
-test-tag = "0.1"
+test-tag = { workspace = true }
 
 [[test]]
 name = "headless"
@@ -108,9 +115,6 @@ opt-level = 3
 [features]
 # Wireframes and asset hot reload.
 distill-dev = ["bevy/file_watcher"]
-# The control server on localhost:15702. It lets any program on this machine change the app,
-# so it is never on by default.
-remote = ["bevy/bevy_remote", "bevy/png"]
 # Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]
 # Builds the tests that need a GPU, which run as set out in docs/DEVELOPING.md.

@@ -19,7 +19,7 @@ wgpu = { workspace = true }
 
 [dev-dependencies]
 futures-lite = "2"
-test-tag = "0.1"
+test-tag = { workspace = true }
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12"] }
 
 [features]

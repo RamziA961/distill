@@ -25,7 +25,7 @@ const WINDOW: usize = 0;
 #[derive(Component, Clone, Copy, Debug)]
 pub struct SourceView {
     /// The length of its longest side, in model units.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub longest: f32,
 }
 

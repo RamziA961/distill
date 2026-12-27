@@ -48,7 +48,8 @@ deliberately, and record it in the change log.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a
   documented library function that each of them imports.
 - **`distill_protocol` and `distill_mcp` do not use Bevy**, and the MCP server reaches the
-  app only over HTTP. A Bevy upgrade therefore affects only `distill` and `distill_bevy`.
+  app only over its local socket. A Bevy upgrade therefore affects only `distill` and
+  `distill_bevy`.
 - **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
   window. Only the command line and the control server may wait. Work that is shared between
   threads goes through `parallel` in `distill_core`, because browsers have no threads.
@@ -60,7 +61,7 @@ deliberately, and record it in the change log.
 flowchart LR
     person["Person"] --> editor["Editor"]
     agent["Agent<br/>in an MCP client"] --> mcp["distill_mcp"]
-    mcp -->|"HTTP"| server["Control server"]
+    mcp -->|"local socket"| server["Control server"]
     subgraph app["distill"]
         editor --> model["Mesh → SDF → steps → model"]
         server --> model
@@ -87,7 +88,7 @@ flowchart TD
     app --> core
     app --> protocol["distill_protocol<br/>methods and commands"]
     mcp["distill_mcp<br/>MCP server"] --> protocol
-    mcp -.->|"HTTP"| app
+    mcp -.->|"local socket"| app
 ```
 
 | Crate | Holds |

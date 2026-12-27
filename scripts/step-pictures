@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Makes the pictures in `assets/steps` that the window for adding a step shows. Each
-# picture is made by running its step on a simple shape. The app must be running with its
-# control server (`mise run run-remote`), and the object that is open in it is replaced.
+# picture is made by running its step on a simple shape. One distill window must be open
+# (`mise run run`), and the object in it is replaced.
 #
 #   scripts/step-pictures          # all of them
 #   scripts/step-pictures twist    # one
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-send() { scripts/brp distill/command "$1" >/dev/null; }
+send() { scripts/call distill/command "$1" >/dev/null; }
 
 # Waits until every step has run.
 settle() {
   for _ in $(seq 200); do
     sleep 0.05
-    scripts/brp distill/status |
+    scripts/call distill/status |
       jq --exit-status '.pipeline.settled' >/dev/null && return
   done
   echo "The steps did not finish." >&2
@@ -61,7 +61,7 @@ open_front() {
 # or everything if there is none.
 render() {
   settle
-  scripts/brp distill/render "{\"path\": \"$1\", \"yaw\": $2, \"pitch\": $3,
+  scripts/call distill/render "{\"path\": \"$1\", \"yaw\": $2, \"pitch\": $3,
     \"width\": 352, \"height\": 264, \"region\": ${4:-null}}" >/dev/null
 }
 
@@ -112,7 +112,7 @@ picture_of_removed() {
 }
 
 draw() {
-  scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
+  scripts/call distill/view '{"section": {"enabled": false}}' >/dev/null
   send '{"command": "new", "size": 2.4, "discard_unsaved": true}'
   case $1 in
     ball | box | cylinder | cone | capsule | torus | tube | prism | wedge)
@@ -226,9 +226,9 @@ draw() {
       add '{"ready_made": "twist"}'
       add '{"built_in": "true_distances"}'
       settle
-      scripts/brp distill/view '{"section": {"enabled": true, "axis": "z", "position": 0.5}}' >/dev/null
+      scripts/call distill/view '{"section": {"enabled": true, "axis": "z", "position": 0.5}}' >/dev/null
       picture true_distances 0.3 -0.2
-      scripts/brp distill/view '{"section": {"enabled": false}}' >/dev/null
+      scripts/call distill/view '{"section": {"enabled": false}}' >/dev/null
       ;;
     remove_crumbs)
       # An egg with crumbs around it. The two balls are outside the picture and too large to be

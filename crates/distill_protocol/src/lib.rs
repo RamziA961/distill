@@ -10,6 +10,8 @@ use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::Value;
 
 mod command;
+#[cfg(not(target_family = "wasm"))]
+pub mod connection;
 mod library;
 mod measure;
 mod shape;

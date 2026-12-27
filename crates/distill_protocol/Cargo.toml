@@ -9,9 +9,13 @@ description = "What can be asked of the running distill app and what it answers,
 clap = ["dep:clap"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"], optional = true }
+clap = { workspace = true, optional = true }
 schemars = "1.2"
-serde_json = "1"
+serde_json = { workspace = true }
 serde = { workspace = true }
 strum = { workspace = true }
 
+# For the connection, which a browser cannot have.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+dirs = { workspace = true }
+interprocess = "2.4"

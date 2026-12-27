@@ -8,7 +8,7 @@ use rmcp::model::{Resource, ResourceContents};
 use serde_json::json;
 
 use crate::{
-    brp::{self, CallError},
+    app::{App, CallError},
     guides,
 };
 
@@ -26,18 +26,17 @@ fn guides() -> impl Iterator<Item = Resource> {
 }
 
 fn library() -> Result<Library, CallError> {
-    let library = brp::call(method::LIBRARY, json!({}))?;
+    let library = App::find()?.call(method::LIBRARY, json!({}))?;
     serde_json::from_value(library).map_err(|error| CallError::Broken(error.to_string()))
 }
 
-/// The guides and the library's modules. While the app is not running, the modules are left out,
-/// as they come from the app.
-pub fn list() -> Result<Vec<Resource>, CallError> {
-    let library = match library() {
-        Err(CallError::NotRunning { .. }) => return Ok(guides().collect()),
-        other => other?,
+/// The guides and the library's modules. The modules come from the app. If it cannot give them,
+/// such as because no window is open, only the guides are listed.
+pub fn list() -> Vec<Resource> {
+    let Ok(library) = library() else {
+        return guides().collect();
     };
-    Ok(guides()
+    guides()
         .chain(library.modules.into_iter().map(|module| {
             Resource::new(format!("{PREFIX}{}", module.name), module.name.clone())
                 .with_title(format!("distill::{}", module.name))
@@ -48,7 +47,7 @@ pub fn list() -> Result<Vec<Resource>, CallError> {
             .with_title("Ready-made steps")
             .with_description("The steps that come ready made, to add by name with add_step.")
             .with_mime_type("text/plain")])
-        .collect())
+        .collect()
 }
 
 /// The page at `uri` as a resource, or the reason it cannot be read.

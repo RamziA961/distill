@@ -1,9 +1,7 @@
 //! `distill/measure`: measures the field of the model, using `crate::measure`.
 
-use bevy::{
-    prelude::*,
-    remote::{BrpError, BrpResult},
-};
+use bevy::prelude::*;
+use bevy_remote::{BrpError, BrpResult};
 use distill_protocol::MeasureParams;
 use serde_json::Value;
 

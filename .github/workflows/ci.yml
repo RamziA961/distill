@@ -58,8 +58,8 @@ jobs:
           # mistake, it then finds no adapter, and not a software OpenGL driver.
           WGPU_BACKEND: vulkan
 
-  # The quick GPU tests, on Mesa's software Vulkan driver. They are not part of the required
-  # check below, because the driver has crashed in the past. The other GPU tests are in gpu.yml.
+  # The quick GPU tests, on Mesa's software Vulkan driver. The other GPU tests
+  # are in gpu.yml.
   test-gpu:
     name: Quick GPU tests
     runs-on: ubuntu-26.04
@@ -75,11 +75,24 @@ jobs:
           cargo nextest run --package distill_gpu --all-features --test gpu --profile ci
           --test-threads 2 -E 'not test(/::slow::/)'
 
+  connection-windows:
+    name: Connection on Windows
+    uses: ./.github/workflows/connection.yml
+    with:
+      runner: windows-latest
+
+  # Not part of the required check below, because GitHub is sometimes short of macOS machines.
+  connection-macos:
+    name: Connection on macOS
+    uses: ./.github/workflows/connection.yml
+    with:
+      runner: macos-latest
+
   # This is the only check that the main branch requires, so the jobs above can change without
-  # changing the repository's rules. It only passes if every job above has passed.
+  # changing the repository's rules. It only passes if every job in `needs` has passed.
   ci:
     name: CI passed
-    needs: [lint, lint-release, lint-web, test]
+    needs: [lint, lint-release, lint-web, test, test-gpu, connection-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:

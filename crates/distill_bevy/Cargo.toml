@@ -14,7 +14,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 naga = { workspace = true }
-test-tag = "0.1"
+test-tag = { workspace = true }
 
 [features]
 # Builds the tests that need a GPU (`mise run test-gpu`). docs/DEVELOPING.md says when CI runs them.
