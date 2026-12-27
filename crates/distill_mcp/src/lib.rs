@@ -14,11 +14,11 @@
 
 use std::{process::ExitCode, sync::Arc};
 
-use distill_protocol::{
-    Library,
+use distill_local::{
     connection::{WindowId, Windows},
     settings::SettingsFile,
 };
+use distill_protocol::Library;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{

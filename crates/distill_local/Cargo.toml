@@ -1,0 +1,13 @@
+[package]
+name = "distill_local"
+version = "0.1.0"
+edition = "2024"
+description = "What distill's app and its clients share because they run on the same computer"
+
+[dependencies]
+dirs = { workspace = true }
+distill_format = { path = "../distill_format" }
+distill_protocol = { path = "../distill_protocol" }
+interprocess = "2.4"
+serde = { workspace = true }
+serde_json = { workspace = true }

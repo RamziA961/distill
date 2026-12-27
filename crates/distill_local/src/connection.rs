@@ -22,12 +22,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use distill_protocol::{Answer, Request};
 use interprocess::{
     ConnectWaitMode,
     local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::folders;
 
 /// A window of the app. It is the id of the window's process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -60,34 +62,6 @@ impl FromStr for WindowId {
     }
 }
 
-/// A call to one of the app's methods (see [`crate::method`]).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Request {
-    pub method: String,
-    #[serde(default)]
-    pub params: Option<Value>,
-    /// Where relative paths in `params` start, which is the folder that the client runs in.
-    /// Without it, the app refuses them (see [`crate::Paths`]).
-    #[serde(default)]
-    pub folder: Option<PathBuf>,
-}
-
-/// What the app answers.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Answer {
-    Result(Value),
-    Error(Refusal),
-}
-
-/// Why the app did not do what it was asked.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Refusal {
-    /// One of the crate's error codes, such as [`crate::NOT_READY`], or one of JSON-RPC's.
-    pub code: i16,
-    pub message: String,
-}
-
 /// The folder in which all windows note themselves.
 #[derive(Clone, Debug)]
 pub struct Windows(PathBuf);
@@ -95,8 +69,7 @@ pub struct Windows(PathBuf);
 impl Windows {
     /// The user's folder for this, if the platform has one.
     pub fn users() -> Option<Self> {
-        let folder = runtime_folder().or_else(dirs::data_local_dir)?;
-        Some(Self(folder.join("distill/windows")))
+        folders::windows().map(Self)
     }
 
     /// Uses `folder`, which is created when a window first listens.
@@ -209,23 +182,6 @@ fn connect(file: &Path) -> io::Result<Stream> {
     let handle = OwnedHandle::try_from(pipe).map_err(|_| io::ErrorKind::Other)?;
     let stream = local_socket::Stream::try_from(handle).map_err(|_| io::ErrorKind::Other)?;
     Ok(stream.into())
-}
-
-/// The folder that Linux keeps for what the user's programs need while they run. `XDG_RUNTIME_DIR`
-/// names it, but is not used. MCP clients often start servers without it, and those have to look
-/// in the same folder as the app.
-#[cfg(target_os = "linux")]
-pub fn runtime_folder() -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let user = fs::metadata("/proc/self").ok()?.uid();
-    let folder = PathBuf::from(format!("/run/user/{user}"));
-    folder.is_dir().then_some(folder)
-}
-
-/// Other systems have no such folder.
-#[cfg(not(target_os = "linux"))]
-pub fn runtime_folder() -> Option<PathBuf> {
-    None
 }
 
 /// Whether `error` says that no window listens any more.
@@ -343,7 +299,7 @@ impl Connection {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 

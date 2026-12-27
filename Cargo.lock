@@ -2682,10 +2682,10 @@ dependencies = [
  "bevy_egui",
  "bevy_remote",
  "clap",
- "dirs",
  "distill_bevy",
  "distill_core",
  "distill_gpu",
+ "distill_local",
  "distill_mcp",
  "distill_protocol",
  "egui-phosphor",
@@ -2762,9 +2762,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "distill_local"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "distill_format",
+ "distill_protocol",
+ "interprocess",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "distill_mcp"
 version = "0.1.0"
 dependencies = [
+ "distill_local",
  "distill_protocol",
  "rmcp",
  "serde",
@@ -2778,9 +2791,6 @@ name = "distill_protocol"
 version = "0.1.0"
 dependencies = [
  "clap",
- "dirs",
- "distill_format",
- "interprocess",
  "schemars",
  "serde",
  "serde_json",

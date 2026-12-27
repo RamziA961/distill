@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use distill_protocol::settings::{Agents, Settings, SettingsFile};
+use distill_local::settings::{Agents, Settings, SettingsFile};
 
 use crate::{dialog, keymap::Action};
 

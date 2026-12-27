@@ -7,6 +7,8 @@ use distill_format::{Contents, Format};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
+use crate::folders;
+
 /// What agents are told while they are turned off.
 pub const AGENTS_OFF: &str = "The user has turned off agents in distill's settings. Only the user \
                               can turn them on again, with the gear in distill's top bar.";
@@ -63,7 +65,7 @@ pub struct SettingsFile(PathBuf);
 impl SettingsFile {
     /// The user's settings, if the platform has a folder for them.
     pub fn users() -> Option<Self> {
-        Some(Self(config_folder()?.join("distill/settings.json")))
+        Some(Self(folders::settings()?.join("settings.json")))
     }
 
     /// Uses the file at `path`, which does not have to exist.
@@ -151,15 +153,6 @@ fn copy_changes(before: &Value, after: &Value, stored: &mut Value) {
         if old != value {
             copy_changes(old, value, &mut stored[name]);
         }
-    }
-}
-
-/// On Linux, `XDG_CONFIG_HOME` can name another folder, but is not used. MCP clients often start
-/// servers without it, and those would then miss that the user has turned agents off.
-fn config_folder() -> Option<PathBuf> {
-    match cfg!(target_os = "linux") {
-        true => Some(dirs::home_dir()?.join(".config")),
-        false => dirs::config_dir(),
     }
 }
 

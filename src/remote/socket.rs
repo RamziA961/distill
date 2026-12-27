@@ -2,14 +2,14 @@
 //! the answers back. Bevy's own way to do this is HTTP, which any web page that is open on this
 //! computer could reach.
 
-use std::thread;
-
 use bevy::prelude::*;
 use bevy_remote::{BrpMessage, BrpSender, error_codes};
-use distill_protocol::{
-    connection::{Answer, Connection, Listed, Listening, Refusal, Request, WindowId, Windows},
-    settings::{AGENTS_OFF, SettingsFile},
+use distill_local::{
+    connection::{Listed, WindowId, Windows},
+    server::serve,
+    settings::SettingsFile,
 };
+use distill_protocol::{Answer, Refusal, Request};
 
 /// The start of the names of the methods that clients can call. Bevy's own methods can change
 /// anything in the app and do not start with this.
@@ -41,67 +41,16 @@ impl Plugin for SocketPlugin {
             {
                 Ok(window) => {
                     commands.insert_resource(InList(window.listed()));
-                    listen(window, &sender, settings.clone());
+                    let sender = (**sender).clone();
+                    serve(window, settings.clone(), move |request| {
+                        answer(request, &sender)
+                    });
                 }
                 // The app works without it.
                 Err(error) => warn!("Agents cannot connect: {error}"),
             },
         );
     }
-}
-
-/// Serves clients on threads of their own, as reading from a socket waits.
-fn listen(window: Listening, sender: &BrpSender, settings: Option<SettingsFile>) {
-    let sender = (**sender).clone();
-    thread::spawn(move || {
-        loop {
-            match window.accept() {
-                Ok(client) => {
-                    let (sender, settings) = (sender.clone(), settings.clone());
-                    thread::spawn(move || serve(client, &sender, settings.as_ref()));
-                }
-                Err(error) => {
-                    warn!("A client could not connect: {error}");
-                    // Do not keep a core busy if this goes on.
-                    thread::sleep(std::time::Duration::from_millis(100));
-                }
-            }
-        }
-    });
-}
-
-/// Answers the requests of `client` until it leaves.
-fn serve(
-    mut client: Connection,
-    sender: &async_channel::Sender<BrpMessage>,
-    settings: Option<&SettingsFile>,
-) {
-    loop {
-        let answer = match client.receive::<Request>() {
-            Ok(Some(_)) if turned_off(settings) => {
-                refusal(distill_protocol::REFUSED, AGENTS_OFF.into())
-            }
-            Ok(Some(request)) => answer(request, sender),
-            Ok(None) => return,
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                refusal(error_codes::INVALID_REQUEST, error.to_string())
-            }
-            Err(_) => return,
-        };
-        if client.send(&answer).is_err() {
-            return;
-        }
-    }
-}
-
-/// Whether the user has turned off agents. This is read for each request, so that it applies at
-/// once. If the settings cannot be read, agents are off, because they may have been turned off.
-fn turned_off(settings: Option<&SettingsFile>) -> bool {
-    settings.is_some_and(|settings| {
-        !settings
-            .read()
-            .is_ok_and(|settings| settings.agents.enabled)
-    })
 }
 
 /// Has the app carry out `request`, which it does in its next frame.
@@ -143,10 +92,11 @@ fn refusal(code: i16, message: String) -> Answer {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{thread, time::Duration};
 
     use bevy_remote::RemotePlugin;
-    use distill_protocol::{method, settings::Settings};
+    use distill_local::settings::{AGENTS_OFF, Settings};
+    use distill_protocol::method;
     use serde_json::json;
 
     use super::*;

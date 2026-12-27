@@ -9,10 +9,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use distill_protocol::{
-    connection::{Request, WindowId, Windows, runtime_folder},
-    method,
+use distill_local::{
+    connection::{WindowId, Windows},
+    folders,
 };
+use distill_protocol::{Request, method};
 
 use super::client::CallError;
 
@@ -123,7 +124,7 @@ fn spawn_detached(command: impl Fn() -> io::Result<Command>) -> io::Result<Child
 /// open. systemd knows them too.
 fn missing_desktop() -> Vec<(String, String)> {
     let is_set = |name: &str| env::var_os(name).is_some_and(|value| !value.is_empty());
-    let Some(folder) = runtime_folder() else {
+    let Some(folder) = folders::runtime() else {
         return Vec::new();
     };
     if is_set("DISPLAY") || is_set("WAYLAND_DISPLAY") {
@@ -164,7 +165,7 @@ impl Log {
             std::process::id(),
             now.map_or(0, |now| now.as_nanos())
         );
-        let path = env::temp_dir().join(name);
+        let path = folders::temporary(name);
         fs::File::create_new(&path)?;
         Ok(Self(path))
     }

@@ -48,7 +48,7 @@ pub enum LaunchCommand {
     Call {
         /// The number of the window to call, if several are open. The error without it lists them.
         #[arg(long, value_name = "NUMBER")]
-        window: Option<distill_protocol::connection::WindowId>,
+        window: Option<distill_local::connection::WindowId>,
         /// The method, such as `distill/status`.
         method: String,
         /// Its parameters, as JSON.

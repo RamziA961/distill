@@ -5,6 +5,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+use distill_local::folders;
 use distill_protocol::{
     CameraParams, CommandKind, Effect, Library, MeasureParams, RenderParams, StatusParams,
     ViewParams, command_schemas, method, schema,
@@ -355,7 +356,7 @@ fn image_of(
     method: &str,
     mut params: Map<String, Value>,
 ) -> Result<CallToolResult, CallError> {
-    let path = std::env::temp_dir().join(format!(
+    let path = folders::temporary(format!(
         "distill-mcp-{}-{}.png",
         std::process::id(),
         std::time::SystemTime::now()

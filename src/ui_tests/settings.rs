@@ -1,6 +1,6 @@
 //! Tests the page for the settings.
 
-use distill_protocol::settings::{Settings, SettingsFile};
+use distill_local::settings::{Settings, SettingsFile};
 
 use super::*;
 use crate::{editor::Icon, settings::SettingsPlugin};

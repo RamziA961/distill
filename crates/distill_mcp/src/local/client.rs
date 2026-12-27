@@ -2,11 +2,11 @@
 
 use std::{env, io, path::PathBuf, time::Duration};
 
-use distill_protocol::{
-    NOT_READY,
-    connection::{Answer, Request, WindowId, Windows},
+use distill_local::{
+    connection::{WindowId, Windows},
     settings::AGENTS_OFF,
 };
+use distill_protocol::{Answer, NOT_READY, Request};
 use serde_json::Value;
 
 /// How long to wait for an answer. An export reads the field back from the GPU and writes files

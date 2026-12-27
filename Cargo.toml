@@ -9,6 +9,7 @@ members = [
     "crates/distill_core",
     "crates/distill_format",
     "crates/distill_gpu",
+    "crates/distill_local",
     "crates/distill_mcp",
     "crates/distill_protocol",
 ]
@@ -64,7 +65,7 @@ zip = { workspace = true }
 bevy = { workspace = true, features = ["png"] }
 # Its default features are for HTTP, which any web page could reach. See `src/remote/socket.rs`.
 bevy_remote = { version = "0.20.1", default-features = false }
-dirs = { workspace = true }
+distill_local = { path = "crates/distill_local" }
 distill_mcp = { path = "crates/distill_mcp" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]

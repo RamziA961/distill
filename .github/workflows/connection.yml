@@ -31,7 +31,8 @@ jobs:
       - id: compare
         run: |
           changed=$(git diff --name-only HEAD^1 -- \
-            crates/distill_protocol/src/connection.rs crates/distill_protocol/src/settings.rs \
+            crates/distill_local crates/distill_format \
+            crates/distill_protocol/src/message.rs crates/distill_protocol/src/paths.rs \
             crates/distill_protocol/Cargo.toml \
             crates/distill_mcp/src/local crates/distill_mcp/Cargo.toml \
             Cargo.toml Cargo.lock mise.toml .github/workflows/connection.yml)
@@ -53,4 +54,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --package distill_protocol --package distill_mcp
+      - run: cargo test --package distill_local --package distill_protocol --package distill_mcp

@@ -82,4 +82,4 @@ then, treat such a change as one that can break saved objects.
 | --- | --- |
 | Choosing the format and converting | `crates/distill_format/src/lib.rs` |
 | Object files | `crates/distill_core/src/object.rs` |
-| Settings | `crates/distill_protocol/src/settings.rs` |
+| Settings | `crates/distill_local/src/settings.rs` |

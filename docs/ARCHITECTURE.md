@@ -48,9 +48,9 @@ deliberately, and record it in the change log.
   ("step 1", "step 2" and so on) are meant for people, so they start from 1.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a
   documented library function that each of them imports.
-- **`distill_protocol` and `distill_mcp` do not use Bevy**, and the MCP server reaches the
-  app only over its local socket, although both are in one program. A Bevy upgrade therefore
-  affects only `distill` and `distill_bevy`.
+- **`distill_protocol`, `distill_local` and `distill_mcp` do not use Bevy**, and the MCP
+  server reaches the app only over its local socket, although both are in one program. A
+  Bevy upgrade therefore affects only `distill` and `distill_bevy`.
 - **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
   window. Only the command line and the control server may wait. Work that is shared between
   threads goes through `parallel` in `distill_core`, because browsers have no threads.
@@ -78,7 +78,7 @@ pipeline of steps. The GPU turns the mesh into an SDF and runs the steps over it
 
 ## Crates
 
-The code is a Cargo workspace of seven crates, on Bevy 0.20:
+The code is a Cargo workspace of eight crates, on Bevy 0.20:
 
 ```mermaid
 flowchart TD
@@ -91,7 +91,10 @@ flowchart TD
     app -->|"distill mcp"| mcp["distill_mcp<br/>MCP server"]
     mcp --> protocol
     core --> format["distill_format<br/>versions of saved files"]
-    protocol --> format
+    app --> local["distill_local<br/>folders, settings, finding windows"]
+    mcp --> local
+    local --> protocol
+    local --> format
     mcp -.->|"local socket"| app
 ```
 
@@ -102,7 +105,8 @@ flowchart TD
 | `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
 | `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
-| `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. Also how clients find the windows and connect to them, and the user's settings, which both sides read. |
+| `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
+| `crates/distill_local` | What the app and its clients share because they run on the same computer: the folders that distill uses, the user's settings, and finding windows and connecting to them. What differs between Linux, macOS and Windows is here if both sides need it. The website does not use it. |
 | `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |
 
 ## From mesh to model

@@ -153,3 +153,4 @@ none.
 | 2026-12-27 | A page in the app explains how to connect an agent, with the request or the settings to copy for any MCP client (`connect.rs`). |
 | 2026-12-27 | The user's settings are kept in `settings.json`, which all windows and MCP servers read. The first two turn off agents and limit how many windows they can open. |
 | 2026-12-27 | Agents and scripts no longer replace files that they did not write, unless the command has `overwrite`. One `Writer` decides this for saving and exporting. |
+| 2026-12-27 | `distill_local` has what the app and its clients share on one computer: the folders for distill's files, now all in one module, the settings and the connection. `distill_protocol` is only what they say to each other. |
