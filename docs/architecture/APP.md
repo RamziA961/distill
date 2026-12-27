@@ -143,7 +143,8 @@ The user can turn off agents in the settings. A window then still answers, but o
 so. If it could not be found instead, an agent would take it for closed and try to open
 another. The settings are in one small file, which every window and every MCP server reads
 again each time it matters, so a change applies to all of them without a message between
-them.
+them. Saving only replaces what the user changed, because another window or a newer version
+of distill may have written the rest.
 
 A client can run in another folder than the window, so the same relative path could mean two
 different files. Each request therefore says which folder its client runs in, and the app

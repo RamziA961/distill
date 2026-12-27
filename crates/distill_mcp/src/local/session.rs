@@ -11,7 +11,7 @@ use std::{
 use distill_protocol::{
     connection::{WindowId, Windows},
     method,
-    settings::{Settings, SettingsFile},
+    settings::{Agents, SettingsFile},
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -157,11 +157,11 @@ impl Session {
         }
     }
 
-    /// The settings, unless the user has turned off agents in them.
-    fn allowed(&self) -> Result<Settings, CallError> {
-        let settings = self.settings.read().map_err(CallError::Settings)?;
-        match settings.agents {
-            true => Ok(settings),
+    /// What the settings let agents do, unless the user has turned them off.
+    fn allowed(&self) -> Result<Agents, CallError> {
+        let agents = self.settings.read().map_err(CallError::Settings)?.agents;
+        match agents.enabled {
+            true => Ok(agents),
             false => Err(CallError::TurnedOff),
         }
     }
@@ -208,7 +208,10 @@ impl Session {
 mod tests {
     use std::env;
 
-    use distill_protocol::connection::{Answer, Request};
+    use distill_protocol::{
+        connection::{Answer, Request},
+        settings::Settings,
+    };
 
     use super::*;
 
@@ -288,11 +291,9 @@ mod tests {
             choose: None,
             new: true,
         };
-        let mut settings = Settings {
-            agents: true,
-            max_windows: 2,
-        };
-        session.settings.write(&settings).unwrap();
+        let mut two = Settings::default();
+        two.agents.max_windows = 2;
+        session.settings.change(&Settings::default(), &two).unwrap();
         open(&session.windows, 1, "cow");
         // It may open one, but there is no program here to do so.
         assert!(matches!(session.windows(new()), Err(CallError::Launch(_))));
@@ -309,8 +310,9 @@ mod tests {
         };
         assert!(matches!(broken.app(false), Err(CallError::Settings(_))));
 
-        settings.agents = false;
-        session.settings.write(&settings).unwrap();
+        let mut off = two.clone();
+        off.agents.enabled = false;
+        session.settings.change(&two, &off).unwrap();
         assert!(matches!(session.app(false), Err(CallError::TurnedOff)));
         assert!(matches!(
             session.windows(WindowsParams::default()),
@@ -321,11 +323,9 @@ mod tests {
     #[test]
     fn a_window_that_another_agent_is_opening_counts() {
         let session = session("at-once");
-        let one = Settings {
-            agents: true,
-            max_windows: 1,
-        };
-        session.settings.write(&one).unwrap();
+        let mut one = Settings::default();
+        one.agents.max_windows = 1;
+        session.settings.change(&Settings::default(), &one).unwrap();
         // Another agent starts to open a window, which is not there yet.
         let opening = session.windows.lock_opening(Instant::now()).unwrap();
         assert!(session.windows.lock_opening(Instant::now()).is_err());

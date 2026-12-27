@@ -97,7 +97,11 @@ fn serve(
 /// Whether the user has turned off agents. This is read for each request, so that it applies at
 /// once. If the settings cannot be read, agents are off, because they may have been turned off.
 fn turned_off(settings: Option<&SettingsFile>) -> bool {
-    settings.is_some_and(|settings| !settings.read().is_ok_and(|settings| settings.agents))
+    settings.is_some_and(|settings| {
+        !settings
+            .read()
+            .is_ok_and(|settings| settings.agents.enabled)
+    })
 }
 
 /// Has the app carry out `request`, which it does in its next frame.
@@ -153,7 +157,6 @@ mod tests {
         let windows = Windows::in_folder(folder);
         let settings = std::env::temp_dir().join(format!("distill-off-{}", std::process::id()));
         let settings = SettingsFile::at(settings);
-        settings.write(&Settings::default()).unwrap();
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -197,12 +200,9 @@ mod tests {
             assert_eq!(error.code, error_codes::METHOD_NOT_FOUND);
         }
 
-        settings
-            .write(&Settings {
-                agents: false,
-                ..default()
-            })
-            .unwrap();
+        let mut off = Settings::default();
+        off.agents.enabled = false;
+        settings.change(&Settings::default(), &off).unwrap();
         let request = Request {
             method: method::STATUS.into(),
             params: None,

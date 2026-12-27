@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use distill_protocol::settings::{Settings, SettingsFile};
+use distill_protocol::settings::{Agents, Settings, SettingsFile};
 
 use crate::{dialog, keymap::Action};
 
@@ -36,7 +36,7 @@ impl Stored {
     /// Whether agents can use the app. They cannot if the settings cannot be read, because the
     /// user may have turned them off.
     pub fn agents(&self) -> bool {
-        self.0.read().is_ok_and(|settings| settings.agents)
+        self.0.read().is_ok_and(|settings| settings.agents.enabled)
     }
 }
 
@@ -64,7 +64,7 @@ struct Edit {
     tab: Tab,
     settings: Settings,
     /// The settings as they are in the file.
-    written: Settings,
+    saved: Settings,
     /// Why the settings could not be read or written.
     error: Option<String>,
 }
@@ -75,10 +75,8 @@ impl Edit {
             Ok(settings) => (settings, None),
             // What the app does while it cannot read them.
             Err(error) => {
-                let settings = Settings {
-                    agents: false,
-                    ..default()
-                };
+                let mut settings = Settings::default();
+                settings.agents.enabled = false;
                 (
                     settings,
                     Some(format!("The settings could not be read: {error}")),
@@ -87,21 +85,27 @@ impl Edit {
         };
         Self {
             tab: Tab::Agents,
-            written: settings.clone(),
+            saved: settings.clone(),
             settings,
             error,
         }
     }
 
-    /// Writes the settings if they have changed.
-    fn write(&mut self, file: &SettingsFile) {
-        if self.settings == self.written {
+    /// Saves what the user has changed.
+    fn save(&mut self, file: &SettingsFile) {
+        if self.settings == self.saved {
             return;
         }
-        self.error = (file.write(&self.settings).err())
-            .map(|error| format!("The settings could not be saved: {error}"));
+        match file.change(&self.saved, &self.settings) {
+            // Another window may have changed other settings.
+            Ok(settings) => {
+                self.settings = settings;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("The settings could not be saved: {error}")),
+        }
         // If this failed, it is only tried again after another change, and not in every frame.
-        self.written = self.settings.clone();
+        self.saved = self.settings.clone();
     }
 }
 
@@ -122,7 +126,7 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, file: Res<Stored>) -
     let close = closed || left;
     // A number that is being dragged is written once the drag ends.
     if close || !ctx.egui_is_using_pointer() {
-        edit.write(&file.0);
+        edit.save(&file.0);
     }
     if close {
         page.0 = None;
@@ -154,7 +158,7 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         });
         ui.separator();
         ui.allocate_ui_with_layout(ui.available_size(), top_down, |ui| match edit.tab {
-            Tab::Agents => agents(ui, &mut edit.settings),
+            Tab::Agents => agents(ui, &mut edit.settings.agents),
         });
     });
     if let Some(error) = &edit.error {
@@ -167,14 +171,14 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
 }
 
 /// The settings about agents.
-fn agents(ui: &mut egui::Ui, settings: &mut Settings) {
-    ui.checkbox(&mut settings.agents, "Let agents use distill");
+fn agents(ui: &mut egui::Ui, settings: &mut Agents) {
+    ui.checkbox(&mut settings.enabled, "Let agents use distill");
     dialog::quiet(
         ui,
         "While this is off, no agent or script can use a window or open one.",
     );
     ui.add_space(6.0);
-    ui.add_enabled_ui(settings.agents, |ui| {
+    ui.add_enabled_ui(settings.enabled, |ui| {
         ui.horizontal(|ui| {
             let label = ui.label("Most windows open at once");
             ui.add(egui::DragValue::new(&mut settings.max_windows).range(WINDOWS))

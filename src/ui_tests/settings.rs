@@ -1,9 +1,8 @@
 //! Tests the page for the settings.
 
-use bevy_egui::egui;
 use distill_protocol::settings::{Settings, SettingsFile};
 
-use super::{TestApp, folder, no_gpu};
+use super::*;
 use crate::{editor::Icon, settings::SettingsPlugin};
 
 const AGENTS: &str = "Let agents use distill";
@@ -23,10 +22,8 @@ fn opened(name: &str) -> (TestApp, SettingsFile) {
 fn turning_off_agents_is_saved_at_once_and_shown_where_they_are_connected() {
     let (mut app, file) = opened("settings-off");
     app.click(AGENTS);
-    let expected = Settings {
-        agents: false,
-        ..Default::default()
-    };
+    let mut expected = Settings::default();
+    expected.agents.enabled = false;
     assert_eq!(file.read().unwrap(), expected);
     app.click("Done");
     assert!(!app.shows(AGENTS));
@@ -35,15 +32,19 @@ fn turning_off_agents_is_saved_at_once_and_shown_where_they_are_connected() {
 }
 
 #[test]
-fn settings_are_not_written_unless_they_change() {
-    let (mut app, file) = opened("settings-same");
-    // Another window changes them while the page is open here.
-    let elsewhere = Settings {
-        agents: true,
-        max_windows: 9,
-    };
-    file.write(&elsewhere).unwrap();
+fn a_change_in_another_window_is_kept_and_shown() {
+    let (mut app, file) = opened("settings-elsewhere");
+    let mut expected = Settings::default();
+    expected.agents.max_windows = 9;
+    file.change(&Settings::default(), &expected).unwrap();
+    app.click(AGENTS);
+    expected.agents.enabled = false;
+    assert_eq!(file.read().unwrap(), expected);
+    app.settle();
+    let drawn = app.drawn();
+    let field = drawn.query_all_by_role(Role::SpinButton).next().unwrap();
+    assert_eq!(field.0.numeric_value(), Some(9.0));
     app.press(egui::Key::Escape, egui::Modifiers::NONE);
     assert!(!app.shows(AGENTS));
-    assert_eq!(file.read().unwrap(), elsewhere);
+    assert_eq!(file.read().unwrap(), expected);
 }
