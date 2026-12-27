@@ -108,7 +108,7 @@ pub type Marks = HashMap<PathBuf, Mark>;
 /// Writes files for the user or for an agent.
 pub struct Writer {
     /// The existing files that may be replaced, as long as they are as they were. If this is
-    /// `None`, any may be.
+    /// `None`, any may be. The paths are as [`same_for_all`] gives them.
     known: Option<Marks>,
     /// Files that did not exist. They are empty until they are written, and those that still are
     /// at the end are removed again.
@@ -143,7 +143,13 @@ impl Writer {
     /// Writes for `by`. An agent can replace the files in `known`, or any if it is to
     /// `overwrite` them.
     pub fn of(by: Actor, overwrite: bool, known: Marks) -> Self {
-        Self::new((by == Actor::Agent && !overwrite).then_some(known))
+        let known = || {
+            let marks = known.into_iter();
+            marks
+                .map(|(path, mark)| (same_for_all(&path), mark))
+                .collect()
+        };
+        Self::new((by == Actor::Agent && !overwrite).then(known))
     }
 
     fn new(known: Option<Marks>) -> Self {
@@ -165,7 +171,7 @@ impl Writer {
             match File::create_new(&path) {
                 Ok(_) => self.claimed.push(path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    match known.get(&path) {
+                    match known.get(&same_for_all(&path)) {
                         Some(mark) if mark.is_on(&path) => {}
                         Some(_) => return Err(ClaimError::Changed(path)),
                         None => return Err(ClaimError::Taken(path)),
@@ -178,16 +184,36 @@ impl Writer {
     }
 
     /// Writes the output of `write` to `path`, which must have been claimed. Several files can
-    /// be written at the same time.
+    /// be written at the same time. Fails if someone else has written the file since then.
     pub fn write(
         &self,
         path: &Path,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Mark> {
-        let mark = write_whole(path, write)?.written_to(path);
+        let mark = write_whole(path, write, || self.check(path))?.written_to(path);
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         written.insert(path.to_path_buf(), mark);
         Ok(mark)
+    }
+
+    /// Checks that `path` is still as it was when it was claimed. Making the contents can take
+    /// long enough for someone else to write there.
+    fn check(&self, path: &Path) -> io::Result<()> {
+        let Some(known) = &self.known else {
+            return Ok(());
+        };
+        let unchanged = match fs::metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+            Ok(file) if self.claimed.iter().any(|claimed| claimed == path) => file.len() == 0,
+            Ok(_) => (known.get(&same_for_all(path))).is_some_and(|mark| mark.is_on(path)),
+        };
+        match unchanged {
+            true => Ok(()),
+            false => Err(io::Error::other(
+                "something else has just written this file, which was not replaced",
+            )),
+        }
     }
 
     /// The files that were written.
@@ -195,6 +221,12 @@ impl Writer {
         let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         written.clone()
     }
+}
+
+/// `path` in the form that is the same however it was written, such as with `..`, through a link
+/// or, on some systems, in other letters. A file that does not exist keeps its path.
+fn same_for_all(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 impl Drop for Writer {
@@ -276,6 +308,21 @@ mod tests {
         // It is not as it was in `known`.
         let refused = agent().claim([own.clone()]);
         assert!(matches!(refused, Err(ClaimError::Changed(path)) if path == own));
+
+        // The same file by another path.
+        let known = Marks::from([(own.clone(), Mark::of_file(&own).unwrap())]);
+        let name = folder.file_name().unwrap();
+        let roundabout = folder.join("..").join(name).join("own");
+        let mut writer = Writer::of(Actor::Agent, false, known);
+        writer.claim([roundabout.clone(), new.clone()]).unwrap();
+        // Others write to both files after they were claimed.
+        for path in [&roundabout, &new] {
+            fs::write(path, "in the meantime").unwrap();
+            assert!(writer.write(path, |out| out.write_all(b"mine")).is_err());
+            assert_eq!(fs::read(path).unwrap(), b"in the meantime");
+        }
+        drop(writer);
+        assert!(new.exists(), "it is not ours to remove");
 
         for mut writer in [
             Writer::of_user(),

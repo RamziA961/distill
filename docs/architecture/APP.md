@@ -151,9 +151,9 @@ An agent does not replace files that it did not write, unless its command says t
 export again to files that agents exported from the same window, and only while nobody else
 has changed them. The window remembers a hash of what it read or wrote for this. The user
 can replace any file, as the file dialogs ask first. `Writer` decides all of this, and every
-save and export goes through it. It claims the names of new files before anything is
-written, so that a file that appears in the meantime is not replaced and nothing is left
-half done.
+save and export goes through it. It claims the names of all new files before it writes the
+first, so that an export does not stop halfway because of a name. Just before it puts a file
+in its place, it checks again that nobody else has written there.
 
 A client can run in another folder than the window, so the same relative path could mean two
 different files. Each request therefore says which folder its client runs in, and the app

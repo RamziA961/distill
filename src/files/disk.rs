@@ -53,15 +53,17 @@ pub fn is_written_since(path: &Path, then: SystemTime) -> bool {
 /// Writes `contents` to `path`, which is a file of the app itself, in the same way as
 /// [`write_whole`].
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_whole(path, |file| file.write_all(contents)).map(|_| ())
+    write_whole(path, |file| file.write_all(contents), || Ok(())).map(|_| ())
 }
 
 /// Writes the output of `write` to `path`. It first goes into a file next to it, which is then
 /// moved to `path`. If writing fails, the file that was there before is still intact.
+/// Just before that, `check` can still stop it.
 /// The user's files are written with a [`super::Writer`] instead, which calls this.
 pub(super) fn write_whole(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<Mark> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
@@ -72,6 +74,7 @@ pub(super) fn write_whole(
         let (file, mark) = file.finish();
         // The time of the last write is only final once the file is closed.
         drop(file);
+        check()?;
         std::fs::rename(&partial, path)?;
         Ok(mark)
     };
@@ -106,10 +109,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("distill-whole-{}", std::process::id()));
         create_folder(&dir).unwrap();
         replace(&dir.join("a"), b"before").unwrap();
-        let failed = write_whole(&dir.join("a"), |out| {
-            out.write_all(b"half")?;
-            Err(io::Error::other("no more room"))
-        });
+        let failed = write_whole(
+            &dir.join("a"),
+            |out| {
+                out.write_all(b"half")?;
+                Err(io::Error::other("no more room"))
+            },
+            || Ok(()),
+        );
         assert!(failed.is_err());
         assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"before");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

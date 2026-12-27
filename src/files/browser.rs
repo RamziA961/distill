@@ -75,9 +75,11 @@ pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
 pub(super) fn write_whole(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<Mark> {
     let mut contents = Vec::new();
     write(&mut contents)?;
+    check()?;
     let name = path.file_name().unwrap_or(path.as_os_str());
     download(&name.to_string_lossy(), &contents)?;
     Ok(Mark::of(&contents))

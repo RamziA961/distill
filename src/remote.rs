@@ -167,6 +167,12 @@ impl Paths for ActionParams {
 
 fn action(In(params): In<Option<Value>>, mut actions: MessageWriter<Action>) -> BrpResult {
     let ActionParams { action } = parse(params)?;
+    // It would count as the user's, who can replace any file.
+    if matches!(action, Action::Save) {
+        return Err(refused(
+            "The action Save is only for the user. Use the command `save` instead.",
+        ));
+    }
     actions.write(action);
     Ok(Value::Null)
 }

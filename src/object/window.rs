@@ -20,7 +20,7 @@ use super::{
 use crate::{
     command::{CommandFailed, run_sent},
     dialog,
-    files::{self, Mark, Picked, Picking, is_written_since, starting_in},
+    files::{self, Picked, Picking, is_written_since, starting_in},
     output::ExportPanel,
 };
 
@@ -190,8 +190,9 @@ impl Desk<'_, '_> {
                 // Only check this now, because the draft's file may just have been saved. If the
                 // draft were saved there later, it would overwrite newer work.
                 draft.path = draft.path.filter(|path| !is_written_since(path, taken));
-                let mark = draft.path.as_deref().and_then(Mark::of_file);
-                self.models.replace(object, draft, mark, false);
+                // It is not known what the file contained when the draft's object was opened, so
+                // an agent cannot replace it until the user has saved.
+                self.models.replace(object, draft, None, false);
                 self.prompts.restoring = Restoring::Opened;
                 Ok(())
             }
