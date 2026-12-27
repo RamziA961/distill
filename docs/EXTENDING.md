@@ -33,6 +33,8 @@ a file, or exporting.
    on the variant and its fields become the MCP tool's description and schema, so write them
    for a caller who has no other context: what the command does, what each field means, and
    the defaults. If the command has something to report back, add an `Outcome` variant too.
+   Say which of the command's fields are paths in `paths.rs`, next to it. The code does not
+   compile until you do. Give paths in an `Outcome` the same serde attributes as the others.
 2. Carry out the command in `command::run` (`src/command.rs`), which passes each kind of
    command to its own system. Step edits are in `src/object/steps.rs`, file commands in
    `src/object/files.rs`, and exports in `src/output.rs`. Answer with an `Outcome`, or with
@@ -42,9 +44,9 @@ a file, or exporting.
    command.
 4. Declare what the command affects in `CommandKind::effect`. The code does not compile
    until you do. The MCP server offers the command as a tool automatically, and uses this
-   information to decide whether to wait before running it and what to include in the answer
-   besides any errors (`crates/distill_mcp/src/reply.rs`). Check that the tool's description
-   reads well.
+   information to decide whether to open a window for it, whether to wait before running it
+   and what to include in the answer besides any errors (`crates/distill_mcp/src/reply.rs`).
+   Check that the tool's description reads well.
 5. Test that the command can be read from JSON (in the tests of `command.rs`) and that it
    does what it says.
 
@@ -64,7 +66,7 @@ measuring or reading the status.
    request cannot be done in the current state. List the method in the comment at the top of
    `src/remote.rs` and in [DRIVING.md](DRIVING.md).
 3. In the MCP server, in `crates/distill_mcp/src/tools.rs`, add a `Tool` to `list` and its
-   call to `call`. Write the tool's description for a model, take its schema from the
+   call to `call_in`. Write the tool's description for a model, take its schema from the
    protocol type, and mark it as read-only if it changes nothing. A method that reads the
    model has to wait for `settled` first, so that it sees every change made before it.
 4. Add the tool to the `allowed_tools` of every eval. A test fails until you do.

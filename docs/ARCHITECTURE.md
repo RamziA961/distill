@@ -98,7 +98,7 @@ flowchart TD
 | `crates/distill_bevy` | One Bevy plugin for each stage of turning a mesh into a model. `DistillPlugins` adds them all. |
 | `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
-| `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
+| `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. Also how clients find the windows and connect to them. |
 | `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |
 
 ## From mesh to model

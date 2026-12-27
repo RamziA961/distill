@@ -138,6 +138,11 @@ Bevy's remote protocol runs the methods, but only distill's own can be called. B
 change anything in the app. The parameters and answers are the types in `distill_protocol`.
 [DRIVING.md](../DRIVING.md) lists the methods.
 
+A client can run in another folder than the window, so the same relative path could mean two
+different files. Each request therefore says which folder its client runs in, and the app
+makes the paths in it absolute before it does anything. Every type of parameters lists its
+paths, and does not compile if it leaves out a field.
+
 The status reports where a field is not exact: it names each step that leaked past its
 bricks, and says if the grid was coarsened to fit the brick budget.
 
@@ -152,6 +157,10 @@ The MCP server is in the same program as the app, and runs in a process of its o
 agent. It only remembers which window its agent uses, and opens one if there is none. The
 window is a separate process that outlives the server. Many MCP clients start servers
 without the variables that name the display, so on Linux the server asks systemd for them.
+
+What only works on the agent's own computer is kept apart from the tools, in the module
+`local`: finding, choosing and opening windows, and calling them. A server that runs
+elsewhere would need the same tools, but another way to reach the app.
 
 The server has no other logic of its own. Each tool is a call to the control server, and its
 schema comes from `distill_protocol`, so the tools always match what the app accepts. The
@@ -184,5 +193,5 @@ read resources.
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
-| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_protocol/src/connection.rs` |
-| MCP server | tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |
+| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_protocol/src/connection.rs`, and the paths they send in `paths.rs` next to it |
+| MCP server | windows in `crates/distill_mcp/src/local/`, tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |
