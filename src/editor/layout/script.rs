@@ -61,7 +61,7 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
         return;
     }
     for message in &problems.elsewhere {
-        ui.colored_label(theme::ERROR, message);
+        ui.colored_label(theme::ERROR.color, message);
     }
     let Some(open) = editor.open.as_mut() else {
         return;

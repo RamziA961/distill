@@ -164,7 +164,7 @@ fn faces(faces: [bool; 6]) -> Vec<&'static str> {
 pub fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
     for warning in warnings {
         let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
-        let text = egui::RichText::new(text).color(theme::WARNING);
+        let text = egui::RichText::new(text).color(theme::WARNING.color);
         ui.add(egui::Label::new(text).selectable(false))
             .on_hover_text(warning.hint());
     }

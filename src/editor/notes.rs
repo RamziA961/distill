@@ -22,8 +22,8 @@ pub(super) enum Severity {
 impl Severity {
     pub(super) fn color(self) -> egui::Color32 {
         match self {
-            Self::Error => theme::ERROR,
-            Self::Warning => theme::WARNING,
+            Self::Error => theme::ERROR.color,
+            Self::Warning => theme::WARNING.color,
         }
     }
 }

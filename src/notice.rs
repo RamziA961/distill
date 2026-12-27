@@ -7,7 +7,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::{
     editor::Icon,
-    theme::{ROUNDING, Tone, WARNING, space},
+    theme::{ROUNDING, Tone, WARNING, padding, space, surface, text},
 };
 
 /// The largest width of a notice, in logical pixels. Longer text is cut off.
@@ -62,9 +62,9 @@ pub enum Kind {
 impl Kind {
     fn look(self) -> (Icon, egui::Color32) {
         match self {
-            Self::Done => (Tone::Done.icon(), Tone::Done.color()),
-            Self::Warning => (Tone::Warning.icon(), Tone::Warning.color()),
-            Self::Reminder => (Icon::History, WARNING),
+            Self::Done => (Tone::Done.icon(), Tone::Done.role().color),
+            Self::Warning => (Tone::Warning.icon(), Tone::Warning.role().color),
+            Self::Reminder => (Icon::History, WARNING.color),
         }
     }
 }
@@ -128,18 +128,17 @@ fn draw_one(ui: &mut egui::Ui, id: egui::Id, notice: &Notice) -> bool {
     let left = (notice.seconds / FADE).clamp(0.0, 1.0);
     ui.multiply_opacity(egui::lerp(FAINT..=1.0, solid) * left);
     let (icon, color) = notice.kind.look();
-    let fill = ui.visuals().window_fill.lerp_to_gamma(color, TINT);
+    let fill = surface::PANEL.lerp_to_gamma(color, TINT);
     let shown = egui::Frame::new()
         .fill(fill)
         .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.5)))
         .corner_radius(ROUNDING)
-        .inner_margin(space::MEDIUM)
+        .inner_margin(padding::BOX)
         .show(ui, |ui| {
-            ui.set_max_width(WIDEST - 2.0 * space::MEDIUM);
+            ui.set_max_width(WIDEST - 2.0 * padding::BOX);
             ui.horizontal(|ui| {
                 ui.colored_label(color, icon.glyph());
-                let text =
-                    egui::RichText::new(&notice.text).color(ui.visuals().strong_text_color());
+                let text = egui::RichText::new(&notice.text).color(text::STRONG);
                 ui.add(egui::Label::new(text).selectable(false).truncate());
             });
         });

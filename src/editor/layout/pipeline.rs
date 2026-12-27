@@ -106,7 +106,7 @@ pub(super) fn selected_step(
         });
     });
     if let Some(error) = model.step_error(index) {
-        ui.colored_label(theme::ERROR, error.to_string());
+        ui.colored_label(theme::ERROR.color, error.to_string());
     }
     let parameters = match &step.kind {
         StepKind::Script(script) => model.parameters(script),
@@ -192,15 +192,14 @@ fn step_text(
     let failed = status.is_some_and(|status| status.step_error(index).is_some());
     match (step.enabled, failed) {
         (false, _) => egui::RichText::new(label).weak(),
-        (true, true) => {
-            egui::RichText::new(format!("{label} {}", Icon::Failed.glyph())).color(theme::ERROR)
-        }
+        (true, true) => egui::RichText::new(format!("{label} {}", Icon::Failed.glyph()))
+            .color(theme::ERROR.color),
         (true, false) => egui::RichText::new(label),
     }
 }
 
 fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
     if let Some(error) = status.and_then(PipelineStatus::error) {
-        ui.colored_label(theme::ERROR, error.to_string());
+        ui.colored_label(theme::ERROR.color, error.to_string());
     }
 }

@@ -197,11 +197,11 @@ pub(super) fn draw_labels(mut contexts: EguiContexts, labels: Res<Labels>) -> Re
         let galley = painter.layout_no_wrap(
             text.clone(),
             egui::TextStyle::Body.resolve(&ctx.global_style()),
-            theme::OVER_VIEW,
+            theme::text::STRONG,
         );
         let rect = egui::Rect::from_min_size(at, galley.size()).expand(space::SMALL);
-        painter.rect_filled(rect, theme::ROUNDING, theme::BEHIND_TEXT);
-        painter.galley(at, galley, theme::OVER_VIEW);
+        painter.rect_filled(rect, theme::ROUNDING, theme::surface::LABEL);
+        painter.galley(at, galley, theme::text::STRONG);
     }
     Ok(())
 }

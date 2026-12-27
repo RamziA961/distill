@@ -3,7 +3,8 @@
 use bevy_egui::egui;
 
 use super::{
-    BUTTON_HEIGHT, DONE, ERROR, QUIET, ROUNDING, ROW_HEIGHT, TINT, TITLE_SIZE, WARNING, space,
+    BUTTON_HEIGHT, ERROR, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SUCCESS, TITLE_SIZE, WARNING,
+    padding, space, surface, text,
 };
 use crate::editor::Icon;
 
@@ -22,11 +23,11 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub fn color(self) -> egui::Color32 {
+    pub fn role(self) -> Role {
         match self {
             Self::Error => ERROR,
             Self::Warning => WARNING,
-            Self::Done => DONE,
+            Self::Done => SUCCESS,
         }
     }
 
@@ -51,7 +52,8 @@ pub fn title(ui: &mut egui::Ui, text: &str) {
 
 /// An explanation.
 pub fn quiet(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(egui::RichText::new(text).color(QUIET)).wrap());
+    let text = egui::RichText::new(text).color(text::QUIET);
+    ui.add(egui::Label::new(text).wrap());
 }
 
 /// Says `text` in a box, which is as wide as `ui`.
@@ -67,10 +69,10 @@ pub fn messages<'a>(
     tone: Tone,
     messages: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) {
-    boxed(ui, tone.color().gamma_multiply(TINT), space::MEDIUM, |ui| {
+    boxed(ui, tone.role().tint(), padding::BOX, |ui| {
         for (text, more) in messages {
             let row = ui.horizontal_top(|ui| {
-                let icon = egui::RichText::new(tone.icon().glyph()).color(tone.color());
+                let icon = egui::RichText::new(tone.icon().glyph()).color(tone.role().color);
                 ui.add(egui::Label::new(icon).selectable(false));
                 ui.add(egui::Label::new(text).selectable(false).wrap());
             });
@@ -81,15 +83,14 @@ pub fn messages<'a>(
     });
 }
 
-/// Shows `contents` on a background of its own, which is tinted with `color`.
-pub fn card(ui: &mut egui::Ui, color: egui::Color32, contents: impl FnOnce(&mut egui::Ui)) {
-    boxed(ui, color.gamma_multiply(TINT), space::LARGE, contents);
+/// Shows `contents` on a background of its own, which has the tint of `role`.
+pub fn card(ui: &mut egui::Ui, role: Role, contents: impl FnOnce(&mut egui::Ui)) {
+    boxed(ui, role.tint(), padding::CARD, contents);
 }
 
 /// Shows `contents`, which is code to read or to copy, on a dark background.
 pub fn code_box(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let fill = ui.visuals().extreme_bg_color;
-    boxed(ui, fill, space::MEDIUM, contents);
+    boxed(ui, surface::SUNKEN, padding::BOX, contents);
 }
 
 fn boxed(
@@ -128,14 +129,13 @@ pub fn tab(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
 /// The button that the user most likely wants, with a filled background. Returns whether it was
 /// clicked.
 pub fn main_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let button = filled(ui, text);
-    add_button(ui, button)
+    add_button(ui, filled(text, PRIMARY))
 }
 
 /// The main button of a panel, which is as wide as the panel. Returns whether it was clicked.
 pub fn wide_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
-    let button = filled(ui, text).corner_radius(ROUNDING).min_size(size);
+    let button = filled(text, PRIMARY).corner_radius(ROUNDING).min_size(size);
     // This keeps the text in the middle.
     ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
         .inner
@@ -148,13 +148,13 @@ pub fn button(ui: &mut egui::Ui, text: &str) -> bool {
 
 /// A button for a choice that loses something. Returns whether it was clicked.
 pub fn losing_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let text = egui::RichText::new(text).color(ERROR);
+    let text = egui::RichText::new(text).color(ERROR.color);
     add_button(ui, egui::Button::new(text))
 }
 
-fn filled(ui: &egui::Ui, text: &str) -> egui::Button<'static> {
-    let look = ui.visuals().selection;
-    egui::Button::new(egui::RichText::new(text).color(look.stroke.color)).fill(look.bg_fill)
+/// A button with the colours of `role`.
+fn filled(text: &str, role: Role) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text).color(role.on_fill)).fill(role.fill)
 }
 
 fn add_button(ui: &mut egui::Ui, button: egui::Button) -> bool {

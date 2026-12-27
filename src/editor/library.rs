@@ -21,7 +21,7 @@ use crate::{
     ready_made::{Category, READY_MADE, ReadyMade, in_words},
 };
 
-use crate::theme::{self, space};
+use crate::theme::{self, PRIMARY, padding, space};
 
 /// The button that adds a step with a blank script.
 pub const BLANK: &str = "Blank script";
@@ -211,7 +211,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     theme::title(ui, "Add a step");
     let search = egui::TextEdit::singleline(&mut open.search)
         .hint_text("Search")
-        .margin(egui::vec2(8.0, 6.0))
+        .margin(padding::FIELD)
         .desired_width(f32::INFINITY);
     let search = text_field(ui, egui::Id::new("step search"), search).response;
     // Do this after drawing the field, so that the key that opened the window is not typed into
@@ -340,7 +340,7 @@ fn draw_card(ui: &mut egui::Ui, card: &Card, picked: bool) -> egui::Response {
     });
     let visuals = ui.visuals();
     let (fill, text) = match picked {
-        true => (visuals.selection.bg_fill, visuals.selection.stroke.color),
+        true => (PRIMARY.fill, PRIMARY.on_fill),
         false => (visuals.faint_bg_color, visuals.text_color()),
     };
     let painter = ui.painter();

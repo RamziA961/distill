@@ -5,7 +5,7 @@ use bevy_egui::egui;
 
 use crate::{
     editor::Icon,
-    theme::{self, space},
+    theme::{self, padding, space},
 };
 
 /// The width of a dialog without its margins, in logical pixels.
@@ -23,7 +23,7 @@ pub fn modal<T>(
     id: &str,
     contents: impl FnOnce(&mut egui::Ui, bool) -> T,
 ) -> (T, bool) {
-    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(space::HUGE);
+    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(padding::DIALOG);
     let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
     let layer = modal.area.layer();
     let on_top = ctx.memory(|memory| memory.top_modal_layer().is_none_or(|top| top == layer));
@@ -56,10 +56,9 @@ pub fn show<T>(
             ui.label(
                 egui::RichText::new(Icon::Failed.glyph())
                     .size(theme::ICON_SIZE)
-                    .color(theme::ERROR),
+                    .color(theme::ERROR.color),
             );
             ui.vertical(|ui| {
-                ui.add_space(1.0);
                 theme::title(ui, title);
                 if !body.is_empty() {
                     theme::quiet(ui, body);

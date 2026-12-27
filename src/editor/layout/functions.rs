@@ -6,7 +6,7 @@ use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
 
 use crate::{
     editor::{highlight, search::found, text_field::text_field},
-    theme::{self, ACCENT, ROUNDING, TINT, space},
+    theme::{self, INFO, ROUNDING, padding, space},
 };
 
 /// The list's initial and smallest width, in logical pixels.
@@ -48,7 +48,7 @@ pub(super) fn pane(ui: &mut egui::Ui, shown: &mut Functions) {
         .resizable(true)
         .default_size(WIDTH)
         .size_range(LEAST_WIDTH..=(MOST_OF_SCRIPT * ui.available_width()).max(LEAST_WIDTH))
-        .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(space::LARGE))
+        .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(padding::PANEL))
         .show(ui, |ui| contents(ui, shown));
 }
 
@@ -57,7 +57,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
     // script's text box.
     let search = egui::TextEdit::singleline(&mut shown.search)
         .hint_text("Search functions, such as round or hole")
-        .margin(egui::Margin::symmetric(8, 5))
+        .margin(padding::FIELD)
         .desired_width(f32::INFINITY);
     let searched = text_field(ui, search_id(), search).response.changed();
     let searching = !shown.search.trim().is_empty();
@@ -95,7 +95,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
                 shown.open = (!open).then_some(index);
             }
             if open {
-                theme::card(ui, ACCENT, |ui| details(ui, function));
+                theme::card(ui, INFO, |ui| details(ui, function));
                 ui.add_space(GAP);
             }
         }
@@ -105,8 +105,8 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
 /// The heading for a module, which shows where scripts import the functions below it from.
 fn heading(ui: &mut egui::Ui, module: &str) {
     let text = egui::RichText::new(format!("{PACKAGE}::{module}"));
-    ui.label(text.color(ACCENT).strong());
-    ui.add_space(0.5 * GAP);
+    ui.label(text.color(INFO.color).strong());
+    ui.add_space(space::SMALL);
 }
 
 /// A row with the name of `function` and, next to it, what it does. If it is `open`, the
@@ -124,13 +124,12 @@ fn row(ui: &mut egui::Ui, function: &Function, open: bool) -> egui::Response {
     let visuals = ui.visuals();
     let lit = open || response.hovered() || response.has_focus();
     let color = match lit {
-        true => ACCENT,
+        true => INFO.color,
         false => visuals.strong_text_color(),
     };
     // When it is open, the row is the heading of its card.
     if lit && !open {
-        ui.painter()
-            .rect_filled(rect, ROUNDING, ACCENT.gamma_multiply(TINT));
+        ui.painter().rect_filled(rect, ROUNDING, INFO.tint());
     }
     let inner = rect.shrink2(egui::vec2(ROW_MARGIN, 0.0));
     let name = write(ui, inner, &function.name, color);
@@ -161,7 +160,7 @@ fn prose(ui: &mut egui::Ui, text: &str) {
     let style = ui.style();
     let words = egui::TextStyle::Body.resolve(style);
     let code = egui::TextStyle::Monospace.resolve(style);
-    let (color, stands_out) = (ui.visuals().text_color(), ACCENT);
+    let (color, stands_out) = (ui.visuals().text_color(), INFO.color);
     let mut job = egui::text::LayoutJob::default();
     for (index, part) in text.split('`').enumerate() {
         let format = match index % 2 {
@@ -188,7 +187,7 @@ fn details(ui: &mut egui::Ui, function: &Function) {
     }
     for example in &function.examples {
         ui.add_space(GAP);
-        ui.colored_label(ACCENT, "Example");
+        ui.colored_label(INFO.color, "Example");
         code(ui, example);
         let hint = "Copy it as a whole script, with what it imports";
         if ui.button(COPY_EXAMPLE).on_hover_text(hint).clicked() {

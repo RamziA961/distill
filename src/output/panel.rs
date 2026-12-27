@@ -27,7 +27,7 @@ use crate::{
     keymap::Action,
     notice::{Kind, Notice, Notices},
     object::OpenObject,
-    theme::{self, ROUNDING, Tone, space},
+    theme::{self, PRIMARY, ROUNDING, Tone, padding, space},
     warnings::{self, ModelWarnings, Warning},
 };
 
@@ -365,7 +365,7 @@ fn area(ctx: &egui::Context, name: &str) -> (egui::Area, egui::Rect) {
 }
 
 fn frame(ui: &egui::Ui) -> egui::Frame {
-    egui::Frame::window(ui.style()).inner_margin(space::LARGE)
+    egui::Frame::window(ui.style()).inner_margin(padding::PANEL)
 }
 
 fn draw_panel(
@@ -499,15 +499,10 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
                 *picked = format;
             }
             let look = ui.style().interact(&card);
-            let accent = ui.visuals().selection;
             // Only draw an outline, because the filled button is the one below.
             let (fill, stroke, color) = if *picked == format {
-                let outline = egui::Stroke::new(1.5, accent.stroke.color);
-                (
-                    accent.bg_fill.gamma_multiply(0.45),
-                    outline,
-                    accent.stroke.color,
-                )
+                let outline = egui::Stroke::new(1.5, PRIMARY.on_fill);
+                (PRIMARY.fill.gamma_multiply(0.45), outline, PRIMARY.on_fill)
             } else {
                 (look.weak_bg_fill, look.bg_stroke, look.text_color())
             };
