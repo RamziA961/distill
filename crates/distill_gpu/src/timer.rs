@@ -1,4 +1,5 @@
-//! How long a compute pass took on the GPU, from timestamps it writes at its start and end.
+//! Measures how long a compute pass takes on the GPU, using timestamps that are written at its
+//! start and end.
 
 use std::{
     sync::{Arc, OnceLock},
@@ -10,27 +11,31 @@ use crate::{
     wgpu_helpers::{buffer, readback_buffer},
 };
 
-/// Bytes the two timestamps take.
+/// The number of bytes that the two timestamps take.
 const SIZE: wgpu::BufferAddress = 2 * wgpu::QUERY_SIZE as wgpu::BufferAddress;
 
-/// Times one compute pass on the GPU, or several. Record the pass with [`Self::writes`], or
-/// the passes between [`Self::begin`] and [`Self::end`], then [`Self::resolve`] into the
-/// same encoder; once that is submitted, [`Self::start_reading`], and [`Self::took`] answers
-/// once the GPU has run it.
+/// Times one or more compute passes on the GPU. To use it:
+///
+/// 1. Record a single pass with [`Self::writes`], or record several passes between
+///    [`Self::begin`] and [`Self::end`].
+/// 2. Call [`Self::resolve`] with the same encoder, and submit it.
+/// 3. Call [`Self::start_reading`].
+/// 4. Call [`Self::took`] until it gives the time, which it does once the GPU has run the
+///    passes.
 pub struct PassTimer {
     queries: wgpu::QuerySet,
     resolved: wgpu::Buffer,
     read: wgpu::Buffer,
-    /// Nanoseconds a timestamp tick lasts.
+    /// The length of one timestamp tick, in nanoseconds.
     period: f32,
-    /// Set once `read` is mapped, or failed to be.
+    /// Set once `read` is mapped, or once mapping it has failed.
     mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
-    /// The time, once read.
+    /// The measured time, once it has been read.
     took: OnceLock<Duration>,
 }
 
 impl PassTimer {
-    /// A timer, or `None` where `device` cannot write timestamps.
+    /// Creates a timer. Returns `None` if `device` cannot write timestamps.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return None;
@@ -54,7 +59,7 @@ impl PassTimer {
         })
     }
 
-    /// The timestamps for the pass to time to write.
+    /// The timestamp writes to give to the pass that is timed.
     pub fn writes(&self) -> wgpu::ComputePassTimestampWrites<'_> {
         wgpu::ComputePassTimestampWrites {
             query_set: &self.queries,
@@ -63,18 +68,19 @@ impl PassTimer {
         }
     }
 
-    /// Records the time the passes after this in `encoder` begin, once those before are done.
+    /// Records the start time. This is when the passes before it in `encoder` are done, and
+    /// those after it begin.
     pub fn begin(&self, encoder: &mut wgpu::CommandEncoder) {
         self.stamp(encoder, 0);
     }
 
-    /// Records the time the passes since [`Self::begin`] are done.
+    /// Records the end time, when the passes since [`Self::begin`] are done.
     pub fn end(&self, encoder: &mut wgpu::CommandEncoder) {
         self.stamp(encoder, 1);
     }
 
-    /// An empty pass writing timestamp `index`: writing one outside a pass takes a feature
-    /// of its own.
+    /// Records an empty pass that writes timestamp `index`. Writing a timestamp outside a pass
+    /// would need another GPU feature.
     fn stamp(&self, encoder: &mut wgpu::CommandEncoder, index: u32) {
         encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("distill timestamp"),
@@ -86,13 +92,15 @@ impl PassTimer {
         });
     }
 
-    /// Records copying the timestamps where they can be read, after the pass.
+    /// Records a copy of the timestamps to a buffer that can be read. Call this after the timed
+    /// passes.
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.resolve_query_set(&self.queries, 0..2, &self.resolved, 0);
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.read, 0, SIZE);
     }
 
-    /// Asks for the timestamps, once what [`Self::resolve`] recorded has been submitted.
+    /// Starts reading the timestamps. Call this once the encoder given to [`Self::resolve`] is
+    /// submitted.
     pub fn start_reading(&self) {
         let mapped = self.mapped.clone();
         self.read
@@ -100,8 +108,8 @@ impl PassTimer {
             .map_async(wgpu::MapMode::Read, move |result| _ = mapped.set(result));
     }
 
-    /// How long the pass took: `None` until the GPU has run it, then the time, or an error
-    /// if the timestamps could not be read.
+    /// How long the passes took. This is `None` until the GPU has run them, and an error if the
+    /// timestamps could not be read.
     pub fn took(&self) -> Option<Result<Duration, ReadbackError>> {
         if let Some(&took) = self.took.get() {
             return Some(Ok(took));

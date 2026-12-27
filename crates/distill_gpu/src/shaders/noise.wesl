@@ -1,6 +1,6 @@
-// Smooth pseudo-random noise, the same on every GPU for the same input.
+// Smooth pseudo-random noise. The same input gives the same noise on every GPU.
 
-/// A pseudo-random value in [0, 1) for each integer lattice point.
+/// A pseudo-random value in [0, 1) for each point with whole-number coordinates.
 ///
 /// ```
 /// // Blocks 0.2 wide, each raised by its own amount, up to 0.05.
@@ -17,7 +17,8 @@ fn hash(cell: vec3<i32>) -> f32 {
     return f32(h >> 8u) / 16777216.0;
 }
 
-/// Value noise in [-1, 1], smooth between lattice points one unit apart.
+/// Value noise in [-1, 1]. It has a random value at each point with whole-number coordinates,
+/// and changes smoothly in between.
 ///
 /// ```
 /// // Soft dents and bumps about 0.25 apart.
@@ -42,12 +43,12 @@ fn value_noise(p: vec3<f32>) -> f32 {
     return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
 }
 
-// The most octaves `fbm` sums.
+// The most octaves that `fbm` adds up.
 const MAX_OCTAVES: u32 = 8u;
 
-/// Value noise summed over `octaves` octaves (at most 8), each twice the frequency and half the
-/// amplitude of the last, scaled back to [-1, 1]. Like any displacement, it makes the field
-/// steeper than a true distance.
+/// Value noise at several scales added together. Each of the `octaves` (at most 8) has twice the
+/// frequency and half the height of the one before. The sum is scaled back to [-1, 1]. Moving a
+/// surface by this makes the field steeper than a true distance, as any displacement does.
 ///
 /// ```
 /// // Roughen the surface by up to 0.05, with bumps about half a unit apart.

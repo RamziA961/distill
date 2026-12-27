@@ -1,12 +1,12 @@
-// Smooths the model: softens sharp edges, and takes away bumps and scratches finer than its
+// Smooths the model. It softens sharp edges, and removes bumps and scratches finer than its
 // reach.
 //
-// Use it on a rough scan, or where parts were joined. Thin parts get thinner, so keep the
-// reach well under their thickness.
+// Use it on a rough scan, or where parts were joined. Thin parts get thinner, so keep the reach
+// well under their thickness.
 
 import distill::script::blur;
 
-// How far around each point it averages, in model units: further is smoother.
+// How far around each point to average, in model units. A longer reach gives a smoother model.
 @starts_at(0.02 * size)
 @min(0.0)
 override reach: f32 = 0.05;

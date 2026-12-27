@@ -1,5 +1,5 @@
-//! Measuring a field's distances again from its own surface, for the steps after one that
-//! bent, stretched or displaced it. See `true_distances.wesl`.
+//! Measures a field's distances again, from its own surface. This is for steps that follow one
+//! that bent, stretched or displaced the field. See `true_distances.wesl`.
 
 use distill_core::SdfGrid;
 
@@ -20,19 +20,20 @@ use crate::{
 /// `CORNERS_SIZE` there.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// How many times a light script's work at a brick measuring again is, as timed on a large
-/// and a small GPU: 8 and 15.
+/// The work of measuring a brick again, as a multiple of what a light script does. It was timed
+/// as 8 on a large GPU and 15 on a small one.
 const BRICK_ITEMS: u32 = 16;
 
-/// The work of finding a brick's points of the surface, as a multiple of a light script's.
+/// The work of finding a brick's points of the surface, as a multiple of what a light script
+/// does.
 const FIND_ITEMS: u32 = 2;
 
 /// The label of the buffers and bind groups that hold points.
 const POINTS: &str = "distill surface points";
 
-/// Makes a field a true distance to its own surface, as a step: the surface stays where it
-/// is, and the values about it become how far away it is. It reads its input near the
-/// surface alone, whatever its output holds.
+/// A step that turns a field into the true distance to its own surface. The surface stays where
+/// it is, and the values around it become their distance from it. The step only reads its input
+/// near the surface, however wide its output's band is.
 pub struct TrueDistances {
     seed: wgpu::ComputePipeline,
     find: wgpu::ComputePipeline,
@@ -41,16 +42,17 @@ pub struct TrueDistances {
     corners: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
     rough: wgpu::ComputePipeline,
-    /// What reads the input.
+    /// The layout of the group with the input.
     read_layout: wgpu::BindGroupLayout,
-    /// What the passes finding and spreading points bind.
+    /// The layout of the group for the passes that find and spread points.
     prepare_layout: wgpu::BindGroupLayout,
-    /// The points each corner knows of, which the passes writing the output read.
+    /// The layout of the group with the point that each corner knows, which the passes that
+    /// write the output read.
     known_layout: wgpu::BindGroupLayout,
 }
 
 impl TrueDistances {
-    /// Builds it to run on `runner`.
+    /// Builds the step to run on `runner`.
     pub fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
         const LABEL: &str = "distill true distances";
         let shader = shader(device, LABEL, shaders::compile(shaders::TRUE_DISTANCES)?);
@@ -89,8 +91,8 @@ impl TrueDistances {
         })
     }
 
-    /// The work writing `input`'s distances, measured again, into `output`, two fields on
-    /// the same grid, as [`StepRunner::work`] is for a script.
+    /// Plans the work that measures `input`'s distances again and writes them into `output`, as
+    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid.
     pub fn work(
         &self,
         device: &wgpu::Device,
@@ -113,7 +115,8 @@ impl TrueDistances {
         let writer = Writer {
             corners: &self.corners,
             values: None,
-            // What it reads is not checked: it reads its input at the surface alone.
+            // How far this step reads need not be checked, because it only reads its input at
+            // the surface.
             nudge: 0.0,
             prepare,
             own: Some(known),
@@ -125,9 +128,9 @@ impl TrueDistances {
         runner.write(device, writer, bricks, input, output)
     }
 
-    /// The work writing `input`'s distances, measured again roughly, into `output`, two
-    /// fields held at their cells' corners alone, as [`StepRunner::corners_work`] is for a
-    /// script: so a rough look sees the steps after reach as far as they will.
+    /// Plans a rough version of [`Self::work`], as [`StepRunner::corners_work`] does for a
+    /// script. `input` and `output` hold only the corners of their cells. With this, a rough
+    /// look shows how far the steps that come after will reach.
     pub fn corners_work(
         &self,
         device: &wgpu::Device,
@@ -147,9 +150,9 @@ impl TrueDistances {
         runner.write_corners(device, writer, input, output)
     }
 
-    /// What finds the points of `field`'s surface, by the passes of `first`, each going
-    /// over so much, then spreads them from corner to corner; and the group holding the
-    /// points each corner knows of in the end.
+    /// Finds the points of `field`'s surface with the passes in `first`, each with what it runs
+    /// over, and then spreads them from corner to corner. Returns the passes, and the bind group
+    /// with the point that each corner knows in the end.
     fn prepare(
         &self,
         device: &wgpu::Device,
@@ -180,8 +183,8 @@ impl TrueDistances {
         (dispatches, known)
     }
 
-    /// Plans the passes that give each corner a nearby point of the surface, from those already
-    /// found in the bricks. `over` says what each pass goes over.
+    /// Plans the passes that give each corner a nearby point of the surface, starting from the
+    /// points already found in the bricks. `over` returns what each pass runs over.
     pub(crate) fn spread_found(
         &self,
         device: &wgpu::Device,
@@ -193,8 +196,8 @@ impl TrueDistances {
         self.spread(device, field, first, points, over)
     }
 
-    /// Plans the passes of `first`, which give corners their first points, and then the rounds that
-    /// pass points on from corner to corner. `over` says what each round goes over.
+    /// Plans the passes in `first`, which give corners their first points, and then the rounds
+    /// that spread points from corner to corner. `over` returns what each round runs over.
     fn spread(
         &self,
         device: &wgpu::Device,
@@ -237,40 +240,40 @@ impl TrueDistances {
     }
 }
 
-/// All the corners of `grid`'s cells, as what a pass goes over.
+/// A pass over all the corners of `grid`'s cells.
 pub(crate) fn over_corners(grid: &SdfGrid) -> Over {
     Over::grid(WORKGROUP_SIZE, sparse::cells(grid) + 1)
 }
 
-/// The buffers that points of the surface are found and spread in.
+/// The buffers used to find and spread points of the surface.
 pub(crate) struct Points<'a> {
-    /// For each brick, the points nearest the corners of its cell.
+    /// For each brick, the points nearest to the corners of its cell.
     pub(crate) found: &'a wgpu::Buffer,
-    /// The point each corner knows. The first points go into the first buffer. Each round of
-    /// spreading then reads one buffer and writes the other.
+    /// The point that each corner knows. The first points go into the first buffer. Each round
+    /// of spreading then reads one buffer and writes the other.
     pub(crate) each: [&'a wgpu::Buffer; 2],
 }
 
 impl<'a> Points<'a> {
-    /// The buffer of [`Self::each`] that the last round writes.
+    /// The buffer of [`Self::each`] that the last round writes to.
     pub(crate) fn last(&self, field: &SparseSdf) -> &'a wgpu::Buffer {
         self.each[reaches(field.grid()).count() % 2]
     }
 }
 
-/// What a pass finding or spreading points goes by, each what it needs. Mirrors `Pass` in
-/// `true_distances.wesl`, but for its padding.
+/// The settings for a pass that finds or spreads points. Each kind of pass uses only some of
+/// them. This mirrors `Pass` in `true_distances.wesl`, without its padding.
 #[derive(Clone, Copy, Default)]
 struct Pass {
     /// How many corners away `spread` looks.
     reach: u32,
-    /// The first brick `find` goes over.
+    /// The first brick that `find` runs over.
     first_brick: u32,
 }
 
-/// How many corners away each round of spreading looks on `grid`: one, then halving from
-/// half the grid's length down to one, and one again, which mends most of what jumping so
-/// far misses.
+/// How many corners away each round of spreading looks on `grid`. The first round looks one
+/// corner away. The next rounds start at half the grid's length, and halve that until it is one
+/// again. A last round at one corrects most of the errors that such long jumps leave.
 fn reaches(grid: &SdfGrid) -> impl Iterator<Item = u32> {
     let longest = (sparse::cells(grid) + 1).max_element().next_power_of_two();
     let halving = std::iter::successors(Some(longest / 2), |reach| Some(reach / 2))

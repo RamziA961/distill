@@ -1,22 +1,26 @@
-// Ways to move space: each takes the point `p` and gives the point to evaluate a field at,
-// so the field shows turned, placed, mirrored, repeated, twisted, bent or laid along a curve.
+// Ways to transform space. Each function takes the point `p`, and returns the point at which to
+// evaluate a field instead. The field then appears turned, placed, mirrored, repeated, twisted,
+// bent or laid along a curve.
 //
-// On a shape, evaluate the shape at the moved point: `box(rotate(p, axis, 0.5), size)`. On
-// the model itself, read the input field there with `distill::script::sample_sdf`:
+// To transform a shape, evaluate it at the returned point: `box(rotate(p, axis, 0.5), size)`. To
+// transform the model itself, read the input field at that point with
+// `distill::script::sample_sdf`:
 //
 //     return sample_sdf(twist(p, 2.0));
 //
-// Turning, placing and mirroring keep a true distance, but for a solid cut off at the mirror's
-// plane or just past it, whose distances are to that cut. Twisting and bending stretch the field,
-// more as their rate and the model's size grow, so steps after them that rely on true
-// distances, such as `shell`, come out uneven; put those first. Read past the grid's
-// edge, the input field holds the edge's value. The grid leaves room for a model turned
-// or moved past its mesh's bounds, as a rough look at the result finds it.
+// Turning, placing and mirroring keep the field a true distance. The exception is a solid that
+// ends at the mirror's plane or just past it, whose distances are then to that end. Twisting and
+// bending stretch the field, more so with a higher rate and a larger model. Later steps that
+// rely on true distances, such as `shell`, then give uneven results, so put those first.
+//
+// Outside the grid, the input field has the value at the grid's edge. If a model is turned or
+// moved past its mesh's bounds, the grid makes room for it, because a rough look at the result
+// shows how far it reaches.
 
-/// The point a shape is evaluated at to show turned by `angle` radians about `axis`, a unit
-/// vector through the origin, right-handed: counterclockwise with the axis pointing at you. A
-/// quarter turn, 1.5708, takes what points along +y to +z about x, +z to +x about y, and +x to
-/// +y about z. Turn about a centre `c` with `rotate(p - c, axis, angle)`.
+/// Turns a shape by `angle` radians around `axis`, a unit vector through the origin. The turn is
+/// counterclockwise when the axis points at you. A quarter turn, 1.5708, moves +y to +z when
+/// turning around x, +z to +x around y, and +x to +y around z. To turn around a centre `c`, use
+/// `rotate(p - c, axis, angle)`.
 ///
 /// ```
 /// // A cone turned from pointing up, along +y, to point along +z.
@@ -24,14 +28,14 @@
 /// return op_union(d, cone(q, 0.5, 0.2, 0.0));
 /// ```
 fn rotate(p: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
-    // Turning the point back by `angle` shows the field turned forward.
+    // Turning the point back by `angle` makes the field appear turned forward.
     let c = cos(angle);
     let s = sin(angle);
     return p * c - cross(axis, p) * s + axis * dot(axis, p) * (1.0 - c);
 }
 
-/// Which way `direction` points, as a vector 1 long. One of no length points nowhere, and is
-/// taken as up, +y.
+/// The direction of `direction`, as a vector of length 1. A vector of length zero has no
+/// direction, and is taken to mean up, +y.
 ///
 /// ```
 /// // Cut off what is above a slanted plane through the middle.
@@ -43,11 +47,11 @@ fn unit(direction: vec3<f32>) -> vec3<f32> {
     return normalize(select(direction, vec3<f32>(0.0, 1.0, 0.0), nowhere));
 }
 
-/// The point a shape or a flat pattern is evaluated at to show placed at `center`, facing along
-/// `normal`, of any length: x and y lie across it, as seen from in front, and z is how
-/// far in front of it `p` is. Its y points as near to +y as it can, or to -z when it faces
-/// straight up or down, then `turn` radians counterclockwise from there. A flat pattern lies
-/// across it at this point's `xy`.
+/// Places a shape or a flat pattern at `center`, facing along `normal`, which can have any
+/// length. In the returned point, x and y lie across the face, as seen from in front, and z is
+/// how far in front of it `p` is. y points as close to +y as possible, or to -z if the face
+/// points straight up or down. It is then turned counterclockwise by `turn` radians. For a flat
+/// pattern, use the returned point's `xy`.
 ///
 /// ```
 /// // A slot 0.1 deep in the side that faces +x, 0.5 from the middle.
@@ -70,10 +74,10 @@ fn onto(p: vec3<f32>, center: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f
     );
 }
 
-/// The point a shape around the y axis, such as `cylinder`, is evaluated at to show placed at
-/// `center`, its y axis pointing along `direction`, of any length, and turned `turn`
-/// radians about it, counterclockwise with it pointing at you. Pointing straight up with no
-/// turn, it is only moved.
+/// Places a shape that stands along the y axis, such as `cylinder`, at `center`, with its y axis
+/// pointing along `direction`, which can have any length. The shape is also turned by `turn`
+/// radians around that direction, counterclockwise when it points at you. If it points straight
+/// up and is not turned, the shape is only moved.
 ///
 /// ```
 /// // A cone in the side, its tip pointing along +x.
@@ -86,9 +90,9 @@ fn upright(p: vec3<f32>, center: vec3<f32>, direction: vec3<f32>, turn: f32) -> 
     return vec3<f32>(q.x, q.z, -q.y);
 }
 
-/// The point a field is evaluated at to show its side in front of a plane, where `dot(p,
-/// normal) > offset`, mirrored onto the side behind. A half made to be mirrored should run on
-/// past the plane, or a seam is left there.
+/// Mirrors a field in a plane. The side in front of the plane, where `dot(p, normal) > offset`,
+/// is copied onto the side behind it. If only half of something was made, let it continue a
+/// little past the plane, or a seam is left there.
 ///
 /// ```
 /// // Make the model symmetric across x = 0, copying its +x half.
@@ -99,10 +103,10 @@ fn mirror(p: vec3<f32>, normal: vec3<f32>, offset: f32) -> vec3<f32> {
     return p - 2.0 * min(behind, 0.0) * normal;
 }
 
-/// The point a shape centred on the origin is evaluated at to show copies of it every `spacing`
-/// along each axis, `count` copies either side of the first: a row of holes, a grid of studs. A
-/// count of 0 on an axis leaves no copies along it. The distance is exact only while each copy
-/// fits within its `spacing`.
+/// Repeats a shape that is centred on the origin, for a row of holes or a grid of studs. There
+/// is a copy every `spacing` along each axis, with `count` copies on each side of the first.
+/// With a count of 0, there are no copies along that axis. The distance is only exact if each
+/// copy fits within its `spacing`.
 ///
 /// ```
 /// // Nine holes in a row along x, 0.2 apart.
@@ -113,10 +117,10 @@ fn repeat(p: vec3<f32>, spacing: vec3<f32>, count: vec3<f32>) -> vec3<f32> {
     return p - spacing * clamp(round(p / spacing), -count, count);
 }
 
-/// The point a shape is evaluated at to show copies of it round the y axis, one every `spacing`
-/// radians, with `count` copies either side of the first: bolt holes, petals, the spokes of a
-/// wheel. Put the shape where the first copy goes, on the +x side; the others are turned with
-/// it. For a full ring of n, use a spacing of `6.28318 / n` and a count of n.
+/// Repeats a shape round the y axis, for bolt holes, petals or the spokes of a wheel. There is a
+/// copy every `spacing` radians, with `count` copies on each side of the first. Place the shape
+/// where the first copy goes, on the +x side. The other copies are turned to match. For a full
+/// ring of n copies, use a spacing of `6.28318 / n` and a count of n.
 ///
 /// ```
 /// // Seven holes through a half ring, 0.35 from the middle.
@@ -128,11 +132,14 @@ fn repeat_around(p: vec3<f32>, spacing: f32, count: f32) -> vec3<f32> {
     return rotate(p, vec3<f32>(0.0, 1.0, 0.0), copy * spacing);
 }
 
-/// The point a shape made along the x axis is evaluated at to show it along a curve from `a` to
-/// `c`, pulled towards `b` on the way: a handle, a rail, a tail. x is how far along the curve,
-/// from its middle, so it goes half of `curve_length(a, b, c)` either way, and straight on past
-/// the ends; y points to the inside of the bend and z square to it. Give it to `repeat` to space
-/// things evenly along the curve. What is further to the inside than the bend is tight is lost.
+/// Lays a shape that was made along the x axis along a curve, for a handle, a rail or a tail.
+/// The curve goes from `a` to `c`, and is pulled towards `b` on the way.
+///
+/// In the returned point, x is the distance along the curve from its middle, so the curve
+/// reaches half of `curve_length(a, b, c)` in each direction. It continues straight past its
+/// ends. y points to the inside of the bend, and z is perpendicular to it. To space things
+/// evenly along the curve, pass the point to `repeat`. Anything that reaches further inwards
+/// than the radius of the bend is lost.
 ///
 /// ```
 /// // A row of beads along an arch over the model.
@@ -147,8 +154,8 @@ fn along_curve(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f
     // The curve is `a + t * (2 * out + t * bend)`, for `t` from 0 to 1.
     let out = b - a;
     let bend = a - 2.0 * b + c;
-    // The nearest of some points along it, then where between that one's neighbours the curve
-    // goes square to the way to `p`.
+    // Find the nearest of several points along the curve. Then find the place between that
+    // point's neighbours where the curve is perpendicular to the direction to `p`.
     const STEPS = 16;
     var t = 0.0;
     var nearest = 1e30;
@@ -172,26 +179,28 @@ fn along_curve(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f
         }
     }
     let off = p - (a + t * (2.0 * out + t * bend));
-    // Which way it goes, or from end to end where it stops, as at an end that `b` is at.
+    // The direction of the curve here. If the curve stands still, as at an end where `b` is, use
+    // the direction from end to end.
     var way = out + t * bend;
     if dot(way, way) <= 1e-8 * (dot(out, out) + dot(bend, bend)) {
         way = c - a;
     }
     let forward = normalize(way);
-    // Square to the plane the curve is in, or any way square to it if it is straight.
+    // Perpendicular to the plane that the curve lies in. If the curve is straight, any direction
+    // perpendicular to it will do.
     var up = cross(out, bend);
     if dot(up, up) <= 1e-10 * dot(out, out) * dot(out, out) {
         let level = abs(forward.z) > 0.9;
         up = cross(forward, select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), level));
     }
     up = normalize(up);
-    // `off` has some of `forward` only past the ends.
+    // `off` only has a part along `forward` past the ends of the curve.
     let along = length_to(out, bend, t) - 0.5 * length_to(out, bend, 1.0) + dot(off, forward);
     return vec3<f32>(along, dot(off, cross(up, forward)), dot(off, up));
 }
 
-/// How long the curve of `along_curve` is, from `a` to `c`: divide it by how many things to
-/// space along it.
+/// The length of the curve that `along_curve` uses, from `a` to `c`. To space things evenly
+/// along the curve, divide this by the number of things.
 ///
 /// ```
 /// // A tube along a curve, as far as it goes.
@@ -205,9 +214,9 @@ fn curve_length(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
     return length_to(b - a, a - 2.0 * b + c, 1.0);
 }
 
-// How long the curve `t * (2 * out + t * bend)` is up to `t`, as the sum of its speed at places
-// along it, weighed as Gauss and Legendre do. The exact sum loses its figures where a curve is
-// nearly straight.
+// The length of the curve `t * (2 * out + t * bend)` up to `t`. It is the weighted sum of the
+// curve's speed at several places along it (Gauss-Legendre quadrature). The exact formula loses
+// its precision if the curve is nearly straight.
 fn length_to(out: vec3<f32>, bend: vec3<f32>, t: f32) -> f32 {
     const PARTS = 4;
     let half = 0.5 * t / f32(PARTS);
@@ -221,8 +230,8 @@ fn length_to(out: vec3<f32>, bend: vec3<f32>, t: f32) -> f32 {
     return 2.0 * half * sum;
 }
 
-/// The point a field is evaluated at to show it twisted about the y axis: each slice across y
-/// turned by `rate * y` radians, right-handed.
+/// Twists a field around the y axis. Each horizontal slice is turned by `rate * y` radians,
+/// counterclockwise seen from above.
 ///
 /// ```
 /// // Twist the model.
@@ -232,10 +241,10 @@ fn twist(p: vec3<f32>, rate: f32) -> vec3<f32> {
     return rotate(p, vec3<f32>(0.0, 1.0, 0.0), rate * p.y);
 }
 
-/// The point a field is evaluated at to show it bent in the xy plane, into an arc about the z
-/// axis: what lies along the x axis keeps its length and turns by `rate` radians for each model
-/// unit of it, its ends curling up, towards +y, or down for a negative rate. The arc's radius is
-/// `1 / rate`: what is further than that from the x axis on the inside of the bend is lost.
+/// Bends a field in the xy plane, into an arc around the z axis. Anything on the x axis keeps
+/// its length, and turns by `rate` radians for each model unit along it. The ends curl up,
+/// towards +y, or down if the rate is negative. The arc has a radius of `1 / rate`. Anything
+/// further than that from the x axis, on the inside of the bend, is lost.
 ///
 /// ```
 /// // Bend the model, its ends curling up.
@@ -245,10 +254,11 @@ fn bend(p: vec3<f32>, rate: f32) -> vec3<f32> {
     if rate == 0.0 {
         return p;
     }
-    // How far `p` is from the arc's middle, as parts of its radius, `1 / rate`.
+    // The vector from `p` to the middle of the arc, as a multiple of the arc's radius, `1 /
+    // rate`.
     let away = vec2<f32>(rate * p.x, 1.0 - rate * p.y);
-    // The radius less that distance, written so as not to take one large number from another
-    // where the bend is slight.
+    // The radius minus that distance. It is written so that it does not subtract two large
+    // numbers when the bend is slight.
     let up = (2.0 * p.y - rate * dot(p.xy, p.xy)) / (1.0 + length(away));
     return vec3<f32>(atan2(away.x, away.y) / rate, up, p.z);
 }

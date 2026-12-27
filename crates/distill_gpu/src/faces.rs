@@ -1,5 +1,6 @@
-//! Whether a field reaches its grid's edge: the lowest value on each face of the grid, the
-//! lowest it heads for a voxel past each, and the box around the voxels inside it.
+//! Checks whether a field reaches the edge of its grid. For each face of the grid, it finds the
+//! lowest value on it, and the lowest value that the field would have one voxel past it. It also
+//! finds the box around the voxels inside the solid.
 
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
@@ -15,45 +16,45 @@ use crate::{
 const FACE_WORKGROUP_SIZE: u32 = 8;
 /// Must match `@workgroup_size` of `solid` in `faces.wesl`.
 const SOLID_WORKGROUP_SIZE: u32 = 4;
-/// `Found` in `faces.wesl`: six face keys, six keys a voxel past them, then three lowest
-/// and three highest indices.
+/// The size of `Found` in `faces.wesl`. It holds six face keys, six keys for one voxel past the
+/// faces, then the three lowest and the three highest indices.
 const FOUND_WORDS: usize = 18;
 
-/// The lowest value of a field on each face of its grid, in the order -x, +x, -y, +y, -z,
-/// +z. A value under zero means the solid reaches that face, and is cut off there.
+/// The lowest value of a field on each face of its grid, in the order -x, +x, -y, +y, -z, +z. A
+/// value below zero means that the solid reaches that face and is cut off there.
 pub type FaceMinimums = [f32; 6];
 
-/// Where a field reaches its grid's edge, as a [`FaceCheck`] finds it.
+/// How a field meets the edge of its grid. A [`FaceCheck`] finds this.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceReport {
     /// The lowest value on each face.
     pub lowest: FaceMinimums,
-    /// The lowest value a voxel past each face, carried on in a straight line from the
-    /// value on the face and the value a voxel inside it: infinite on a grid one voxel
-    /// thick.
+    /// The lowest value one voxel past each face. It is estimated by continuing in a straight
+    /// line from the voxel inside the face through the one on it. On a grid one voxel thick, it
+    /// is infinite.
     pub past: FaceMinimums,
-    /// The voxels inside the solid, from the lowest index along each axis to one past the
-    /// highest, or `None` if there are none. Found from each value's sign alone, so it is
-    /// what the result is however steep its field, and wherever the field away from the
-    /// surface comes from.
+    /// The range of voxels inside the solid, from the lowest index along each axis to one past
+    /// the highest, or `None` if there are none. Only the sign of each value is used, so this is
+    /// right however steep the field is, and wherever its values away from the surface come
+    /// from.
     pub solid: Option<(UVec3, UVec3)>,
 }
 
 impl FaceReport {
-    /// Whether the solid reaches face `face`, in [`FaceMinimums`] order, and is cut off
-    /// there: some voxel on it is inside.
+    /// Whether any voxel on face `face` is inside the solid, so that the solid reaches that face
+    /// and is cut off there. Faces are in the order of [`FaceMinimums`].
     pub fn touches(&self, face: usize) -> bool {
         self.lowest[face] < 0.0
     }
 
-    /// Whether the field heads below zero within a voxel past face `face`, though it does
-    /// not reach it: a surface, most likely, just outside the grid.
+    /// Whether the field falls below zero within one voxel past face `face`, without reaching
+    /// the face itself. This usually means that there is a surface just outside the grid.
     pub fn heads_past(&self, face: usize) -> bool {
         !self.touches(face) && self.past[face] < 0.0
     }
 
-    /// The box the voxels inside fill on `grid`, the grid it was found on, in model units:
-    /// from the low side of the lowest to the high side of the highest.
+    /// The box that the voxels inside the solid fill, in model units, from the low side of the
+    /// lowest voxel to the high side of the highest. `grid` must be the grid that was checked.
     pub fn solid_bounds(&self, grid: &SdfGrid) -> Option<Aabb> {
         self.solid.map(|(min, max)| {
             Aabb::new(
@@ -64,8 +65,8 @@ impl FaceReport {
     }
 }
 
-/// Finds the lowest value of a sparse field on each face of its grid, the lowest it heads
-/// for a voxel past each, and the box of its voxels inside.
+/// Finds what a [`FaceReport`] holds: the lowest values on and just past each face of a sparse
+/// field's grid, and the range of voxels inside the solid.
 pub struct FaceCheck(FieldPass);
 
 impl FaceCheck {
@@ -80,9 +81,8 @@ impl FaceCheck {
         .map(Self)
     }
 
-    /// Records passes that find the lowest value of `field` on each face of its grid, and
-    /// the box of its voxels inside. Once the encoder is submitted, [`FaceProbe::start`]
-    /// reads the result back.
+    /// Records the passes that check `field`. Once the encoder is submitted, call
+    /// [`FaceProbe::start`] to read the result back.
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -102,8 +102,8 @@ impl FaceCheck {
     }
 }
 
-/// A [`FaceCheck`] on its way back from the GPU. Call [`Self::start`] once the encoder it
-/// was recorded into is submitted, then [`Self::poll`] until it gives the result.
+/// The result of a [`FaceCheck`] while it is read back from the GPU. Call [`Self::start`] once
+/// the encoder is submitted, then [`Self::poll`] until it gives the result.
 #[derive(Clone, Debug)]
 pub struct FaceProbe(WordProbe);
 
@@ -113,18 +113,18 @@ impl FaceProbe {
         self.0.start();
     }
 
-    /// The result once it is back, without waiting for it.
+    /// The result if it has arrived. This does not wait.
     pub fn poll(&self, device: &wgpu::Device) -> Option<Result<FaceReport, ReadbackError>> {
         Some(self.0.poll(device)?.map(|words| report(&words)))
     }
 
-    /// Waits for the result. For tests and tools that block.
+    /// Waits for the result. This is for tests and for tools that can block.
     pub fn wait(&self, device: &wgpu::Device) -> Result<FaceReport, ReadbackError> {
         self.0.wait(device).map(|words| report(&words))
     }
 }
 
-/// What `Found` in `faces.wesl` holds, as words.
+/// Reads the words of `Found` in `faces.wesl`.
 fn report(words: &[u32]) -> FaceReport {
     let solid_max = UVec3::from_slice(&words[15..18]);
     FaceReport {
@@ -134,8 +134,8 @@ fn report(words: &[u32]) -> FaceReport {
     }
 }
 
-/// The float whose `order_key` in `faces.wesl` is `key`. A face with no voxels, whose key
-/// is all ones, gives infinity.
+/// The float that `order_key` in `faces.wesl` turns into `key`. A face with no voxels has a key
+/// with all bits set, and gives infinity.
 pub(crate) fn from_key(key: u32) -> f32 {
     if key == u32::MAX {
         return f32::INFINITY;
@@ -152,7 +152,7 @@ pub(crate) fn from_key(key: u32) -> f32 {
 mod tests {
     use super::*;
 
-    /// `order_key` in `faces.wesl`.
+    /// Mirrors `order_key` in `faces.wesl`.
     fn order_key(value: f32) -> u32 {
         let bits = value.to_bits();
         if bits & 0x8000_0000 != 0 {
@@ -171,11 +171,12 @@ mod tests {
         for value in values {
             assert_eq!(from_key(order_key(value)), value);
         }
-        // A face nothing was written to: cleared to zero, complemented.
+        // This is the key of a face that nothing was written to: cleared to zero, then inverted.
         assert_eq!(from_key(!0), f32::INFINITY);
     }
 
-    /// The field's bindings, its grid among them, are `sparse_field`'s, checked with it.
+    /// The field's bindings, including its grid, belong to `sparse_field`, and are checked with
+    /// it.
     #[test]
     fn kernel_validates() {
         shaders::compile(shaders::FACES).unwrap_or_else(|e| panic!("{e}"));

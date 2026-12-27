@@ -1,14 +1,14 @@
-// Samples the signed distance to a triangle mesh into a sparse field: see `sparse.wesl`.
-// Distances come from a BVH closest-point query; the sign from the generalized winding
-// number, which stays right where the mesh has holes.
+// Samples the signed distance to a triangle mesh into a sparse field: see `sparse.wesl`. The
+// distance comes from finding the closest point with a BVH. The sign comes from the generalized
+// winding number, which is still right where the mesh has holes.
 //
-// `sample_coarse` samples the field at every cell's corners; `choose` gives a brick to
-// each cell the surface may come within the band of; `sample_bricks` samples every voxel
-// of the bricks, but for those a field of the mesh voxelized before holds already, which
-// `copy_bricks` copies. Mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` either
-// side; here the band can be deeper, as far as a pipeline's first step reads.
+// `sample_coarse` samples the field at every corner of the cells. `choose` gives a brick to each
+// cell where the surface may come within the band. `sample_bricks` then samples every voxel of
+// the bricks, except bricks that an earlier field of the same mesh already holds, which
+// `copy_bricks` copies. This mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` on
+// both sides. The band here can be wider, as far as a pipeline's first step reads.
 //
-// Each pass binds only what it uses, as a stage may have at most 8 storage buffers.
+// Each pass binds only what it uses, because a stage can have at most 8 storage buffers.
 
 import package::common_types::{BvhNode, Dipole, SdfGrid, Triangle, sdf_to_texel};
 import package::distance_fns::{closest_point_on_triangle, distance_to_aabb};
@@ -23,31 +23,33 @@ var<storage, read> triangles: array<Triangle>;
 @group(0) @binding(1)
 var<storage, read> bvh_nodes: array<BvhNode>;
 
-// One per BVH node, at the node's index.
+// One dipole for each BVH node, at the node's index.
 @group(0) @binding(2)
 var<storage, read> dipoles: array<Dipole>;
 
-// A piece of the mesh's boundary: a sphere holding some of its edges, and their length,
-// in model units. Mirrors `distill_core::GpuBoundary`.
+// A piece of the mesh's boundary: a sphere that contains some of its edges, and the length of
+// those edges, in model units. Mirrors `distill_core::GpuBoundary`.
 struct Boundary {
     center: vec3<f32>,
     radius: f32,
     length: f32,
 }
 
-// The mesh's boundary in pieces: Bvh::boundary. One of no length for a closed mesh.
+// The pieces of the mesh's boundary, from Bvh::boundary. A closed mesh has a single piece of
+// length zero.
 @group(0) @binding(3)
 var<storage, read> boundary: array<Boundary>;
 
 @group(1) @binding(0)
 var<uniform> grid: SdfGrid;
 
-// The field at the cells' corners, in voxels, cells + 1 along each axis, x fastest.
+// The field at the corners of the cells, in voxels. There are cells + 1 corners along each axis,
+// with x changing fastest.
 @group(1) @binding(1)
 var<storage, read_write> coarse: array<f32>;
 
-// Whether each corner proves the field's sign cannot change over the window of any cell
-// it is a corner of: 1 if so, else 0. See `one_sided`.
+// For each corner, 1 if it proves that the field's sign cannot change over the window of any
+// cell that it belongs to, or else 0. See `one_sided`.
 @group(1) @binding(2)
 var<storage, read_write> sided: array<u32>;
 
@@ -55,24 +57,24 @@ var<storage, read_write> sided: array<u32>;
 @group(1) @binding(3)
 var<uniform> band: Band;
 
-// Each cell's brick, or EMPTY.
+// The brick of each cell, or EMPTY.
 @group(2) @binding(0)
 var<storage, read_write> table: array<u32>;
 
-// Each brick's cell.
+// The cell of each brick.
 @group(2) @binding(1)
 var<storage, read_write> brick_cells: array<u32>;
 
-// How many bricks `choose` gave out.
+// The number of bricks that `choose` gave out.
 @group(2) @binding(2)
 var<storage, read_write> brick_count: atomic<u32>;
 
-// The slots of the bricks to sample, from the front, and of those a field held before,
-// from the back.
+// The slots of the bricks, in two groups. Those to sample are stored from the front, and those
+// that an earlier field already holds are stored from the back.
 @group(2) @binding(3)
 var<storage, read_write> order: array<u32>;
 
-// How many slots `order` holds from each end.
+// How many slots `order` has from each end.
 struct Sorted {
     fresh: atomic<u32>,
     held: atomic<u32>,
@@ -81,9 +83,9 @@ struct Sorted {
 @group(2) @binding(4)
 var<storage, read_write> sorted: Sorted;
 
-// The part of the work a dispatch does, so that heavy work can be spread over frames: the
-// layers of coarse points `sample_coarse` samples, or which of its end of `order`
-// `sample_bricks` or `copy_bricks` goes over.
+// The part of the work that a dispatch does, so that heavy work can be spread over frames. For
+// `sample_coarse`, it is a range of layers of the coarse grid. For `sample_bricks` and
+// `copy_bricks`, it is a range of their end of `order`.
 struct Part {
     first: u32,
     end: u32,
@@ -92,18 +94,18 @@ struct Part {
 @group(3) @binding(0)
 var<uniform> part: Part;
 
-// The pool: SIDE³ texels a brick.
+// The pool, in which each brick takes SIDE³ texels.
 @if(whole_floats) @group(3) @binding(1)
 var pool: texture_storage_3d<r32float, write>;
 @else @group(3) @binding(1)
 var pool: texture_storage_3d<r16float, write>;
 
-// A field of the same mesh voxelized before, on a grid with the same voxels where both
-// reach, whose bricks need not be sampled again.
+// An earlier field of the same mesh, whose bricks do not have to be sampled again. The voxels of
+// its grid lie in the same places as here, wherever both grids reach.
 struct Held {
-    // What to add to a cell to have the same cell of the held field.
+    // Added to a cell here, this gives the same cell in the earlier field.
     offset: vec3<i32>,
-    // Whether there is such a field: 0 or 1.
+    // Whether there is an earlier field: 0 or 1.
     exists: u32,
     resolution: vec3<u32>,
     pad: u32,
@@ -112,23 +114,24 @@ struct Held {
 @group(3) @binding(2)
 var<uniform> held: Held;
 
-// The held field's table and pool.
+// The table and the pool of the earlier field.
 @group(3) @binding(3)
 var<storage, read> held_table: array<u32>;
 
 @group(3) @binding(4)
 var held_pool: texture_3d<f32>;
 
-// Same as distill_core's sparse REACH.
+// Must match REACH in distill_core's sparse module.
 const REACH: u32 = 1u;
 
-// A bound on how much the winding number changes over any straight path of `reach` from
-// `p`, in model units, every point of it at least `clear`, more than 0, from the mesh.
+// The most that the winding number can change along any straight path of length `reach` from
+// `p`, in model units. Every point on the path must be at least `clear` from the mesh, and
+// `clear` must be more than 0.
 fn winding_change(p: vec3<f32>, reach: f32, clear: f32) -> f32 {
     var change = 0.0;
     for (var i = 0u; i < arrayLength(&boundary); i++) {
         let piece = boundary[i];
-        // The boundary is part of the mesh, so it is no nearer than `clear` either.
+        // The boundary is part of the mesh, so it is also at least `clear` away.
         let away = max(distance(p, piece.center) - piece.radius - reach, clear);
         if (piece.length > 0.0) {
             change += piece.length / (away * away);
@@ -138,18 +141,19 @@ fn winding_change(p: vec3<f32>, reach: f32, clear: f32) -> f32 {
 }
 
 const PI: f32 = 3.14159265358979;
-// Same as distill_core::WINDING_FAR_FIELD.
+// Must match distill_core::WINDING_FAR_FIELD.
 const WINDING_FAR_FIELD: f32 = 2.0;
 
-// distill_core's median split halves the triangles per level, so 2^32 triangles need at most
-// 31 levels. Depth-first traversal holds at most one pending sibling per level.
+// distill_core splits each node at the median, which halves the triangles at every level, so
+// 2^32 triangles need at most 31 levels. A depth-first traversal has at most one node waiting at
+// each level.
 const STACK_SIZE: u32 = 64u;
 
 fn aabb_distance(node: BvhNode, p: vec3<f32>) -> f32 {
     return distance_to_aabb(p, node.aabb.min, node.aabb.max);
 }
 
-// Unsigned distance from `p` to the closest triangle. Mirrors Bvh::closest_distance.
+// The unsigned distance from `p` to the closest triangle. Mirrors Bvh::closest_distance.
 fn closest_distance(p: vec3<f32>) -> f32 {
     var best = 3.4e38;
     var stack: array<u32, STACK_SIZE>;
@@ -169,7 +173,7 @@ fn closest_distance(p: vec3<f32>) -> f32 {
                 best = min(best, length(closest_point_on_triangle(p, tri.a, tri.b, tri.c) - p));
             }
         } else if (top + 2u <= STACK_SIZE) {
-            // Push the farther child first so the nearer one is visited next.
+            // Push the farther child first, so that the nearer one is visited next.
             let left = node.left_index;
             let right = node.right_index;
             let near_left = aabb_distance(bvh_nodes[left], p) < aabb_distance(bvh_nodes[right], p);
@@ -181,8 +185,8 @@ fn closest_distance(p: vec3<f32>) -> f32 {
     return best;
 }
 
-// Signed solid angle the triangle subtends at `p`; positive when `p` is behind it.
-// Mirrors Triangle::solid_angle.
+// The signed solid angle that the triangle subtends at `p`. It is positive when `p` is behind
+// the triangle. Mirrors Triangle::solid_angle.
 fn solid_angle(p: vec3<f32>, tri: Triangle) -> f32 {
     let a = tri.a - p;
     let b = tri.b - p;
@@ -195,8 +199,8 @@ fn solid_angle(p: vec3<f32>, tri: Triangle) -> f32 {
     return 2.0 * atan2(det, den);
 }
 
-// Generalized winding number of the mesh at `p`, with far nodes summed through their
-// dipoles. Mirrors Bvh::winding_number.
+// The generalized winding number of the mesh at `p`. Nodes that are far away are summed through
+// their dipoles. Mirrors Bvh::winding_number.
 fn winding_number(p: vec3<f32>) -> f32 {
     var total = 0.0;
     var stack: array<u32, STACK_SIZE>;
@@ -229,42 +233,43 @@ fn cells() -> vec3<u32> {
     return cells_of(grid.resolution);
 }
 
-// The distance to the mesh at voxel `id`'s centre, in model units, and the winding
-// number there.
+// The distance to the mesh at the centre of voxel `id`, in model units, and the winding number
+// there.
 fn sample_mesh(id: vec3<u32>) -> vec2<f32> {
-    // Same as SdfGrid::voxel_center.
+    // This is the same as SdfGrid::voxel_center.
     let p = grid.min + (vec3<f32>(id) + 0.5) * grid.voxel_size;
     return vec2<f32>(closest_distance(p), winding_number(p));
 }
 
-// The signed distance to the mesh at voxel `id`'s centre, in model units: negative where
-// |w| > 0.5, so meshes wound inward work too.
+// The signed distance to the mesh at the centre of voxel `id`, in model units. It is negative
+// where the winding number is above 0.5 or below -0.5, so meshes that are wound inward work too.
 fn signed_distance(id: vec3<u32>) -> f32 {
     let sample = sample_mesh(id);
     return select(sample.x, -sample.x, abs(sample.y) > 0.5);
 }
 
-// How far the winding number must be from 0.5 at a corner, over and above the bound on how
-// fast it changes, for its side of 0.5 to be trusted: what summing far nodes through their
-// dipoles can have moved it by.
+// An extra margin for the winding number. For a corner to prove which side of 0.5 it is on, it
+// must differ from 0.5 by the most that it can change, plus this margin. The margin covers the
+// error from summing far nodes through their dipoles.
 const WINDING_MARGIN: f32 = 0.05;
 
-// The farthest any voxel `choose` judges a cell by lies from one of the cell's corners, in
-// voxels: those voxels run from REACH before the cell to REACH past its BRICK + 1, so
-// BRICK + REACH along each axis from either end, or fewer where the grid ends.
+// The largest distance, in voxels, from one of a cell's corners to any voxel that `choose` uses
+// to judge that cell. Those voxels run from REACH before the cell to REACH past its BRICK + 1.
+// That is BRICK + REACH along each axis from either end, or less where the grid ends.
 const WINDOW_REACH: f32 = f32(BRICK + REACH) * 1.7320508;
 
-// Whether the corner at voxel `at`, `value` voxels from the mesh with winding number
-// `winding`, proves the field's sign cannot change over the window of any cell it is a
-// corner of: see `choose`. Sampled once a corner, rather than by each of its eight cells,
-// as summing the boundary's pieces is the heaviest part of choosing.
+// Whether the corner at voxel `at` proves that the field's sign cannot change over the window of
+// any cell that it belongs to: see `choose`. The corner is `value` voxels from the mesh and has
+// the winding number `winding`. Summing the pieces of the boundary is the heaviest part of
+// choosing, so this is done once for each corner, and not again for each of the eight cells
+// around it.
 fn one_sided(at: vec3<u32>, value: f32, winding: f32) -> bool {
-    // A closed mesh has no seams: its sign changes only across it, which a cell `choose`
-    // proves far from it never holds.
+    // A closed mesh has no seams. Its sign only changes at the mesh itself, which is never in a
+    // cell that `choose` proves to be far away.
     var change = 0.0;
     if (has_boundary()) {
-        // Every point on the way from the corner to those voxels is at least `clear` from
-        // the mesh.
+        // Every point on the way from the corner to those voxels is at least this far from the
+        // mesh.
         let clear = (abs(value) - WINDOW_REACH) * grid.voxel_size;
         if (clear <= 0.0) {
             return false;
@@ -275,8 +280,8 @@ fn one_sided(at: vec3<u32>, value: f32, winding: f32) -> bool {
     return abs(abs(winding) - 0.5) > change + WINDING_MARGIN;
 }
 
-// Whether the mesh has a boundary: its buffer is never empty, and a piece of no length
-// stands for none.
+// Whether the mesh has a boundary. The buffer is never empty, so a piece of length zero stands
+// for having none.
 fn has_boundary() -> bool {
     return arrayLength(&boundary) > 1u || boundary[0].length > 0.0;
 }
@@ -289,23 +294,27 @@ fn sample_coarse(@builtin(global_invocation_id) invocation: vec3<u32>) {
     }
     let at = corner_voxel_of(corner, grid.resolution);
     let sample = sample_mesh(at);
-    // Rounded to a half float, as bricks are, so a corner a brick holds too is the same in
-    // both, and a value passed through a step is kept exactly.
+    // Round to a half float, as in the bricks. A corner that a brick also holds then has the
+    // same value in both, and a value that a step passes through stays exactly the same.
     let distance = sdf_to_texel(select(sample.x, -sample.x, abs(sample.y) > 0.5), grid);
     let index = corner_index_of(corner, cells());
     coarse[index] = distance;
     sided[index] = u32(one_sided(at, distance, sample.y));
 }
 
-// Whether `cell`, of `n`, gets a brick: unless its corners show the field cannot come within its band at any
-// voxel its brick is chosen by, those of the brick and REACH past it: the field is a
-// distance, so it is no nearer than a corner's value less how far a voxel is from it (see
-// `corners_prove_far`). Or unless a corner shows the field's sign cannot change over those voxels either: a
-// mesh's holes leave seams where the winding number crosses 0.5, which can lie far from
-// any triangle. Away from the mesh it changes no faster than the boundary's length over
-// 4π times the distance squared, summed over its pieces, so a corner far enough from both
-// the mesh's boundary and 0.5 rules a seam out. A closed mesh has no boundary, so any far
-// corner rules it out. Each corner judges that once, as it is sampled: see `one_sided`.
+// Whether `cell`, one of `n`, gets a brick. It gets none only if its corners prove two things
+// about every voxel that decides this, which are those of the brick and REACH voxels past it:
+//
+// - The surface is far away: the field does not come within its band there. The field is a
+//   distance, so at any voxel it is at least a corner's value minus the distance to that corner
+//   (see `corners_prove_far`).
+// - The sign does not change there. If a mesh has holes, there are seams where the winding
+//   number crosses 0.5, and these can be far from any triangle. Away from the mesh, the winding
+//   number changes no faster than the boundary's length divided by 4π times the squared
+//   distance, summed over the boundary's pieces. So a seam is ruled out by a corner that is far
+//   enough from the boundary, with a winding number far enough from 0.5. A closed mesh has no
+//   boundary, so any corner that is far away rules out a seam. This is worked out once for each
+//   corner, when it is sampled: see `one_sided`.
 fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
     let origin = vec3<i32>(cell * BRICK);
     let last = vec3<i32>(grid.resolution) - 1;
@@ -324,12 +333,13 @@ fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
         inside += u32(values[corner] < 0.0);
     }
     let far = corners_prove_far(values, at, low, high, band);
-    // Corners on both sides can only be told apart by a seam the bound missed, as the
-    // winding number is summed only roughly far away: a brick there too.
+    // Corners on different sides, without a surface between them, mean a seam that the bound
+    // missed, because the winding number is only summed roughly far away. Give the cell a brick
+    // then too.
     return !(far && fixed_sign) || (inside != 0u && inside != 8u);
 }
 
-// Gives bricks to the cells that need one, sorted into those to copy and those to sample.
+// Gives bricks to the cells that need one, and separates those to copy from those to sample.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells();
@@ -351,16 +361,18 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// The slot of the brick the held field has for `cell` with the values it would be sampled
-// to here, or EMPTY. A brick past a grid's far faces holds the last voxel's value there, so
-// one that is on either grid must lie as far from the face on both.
+// The slot of the earlier field's brick for `cell`, if it holds the same values that sampling
+// would give here, or else EMPTY. Past a grid's far faces, a brick repeats the value of the last
+// voxel. A brick that reaches past the face of either grid can therefore only be used if it is
+// equally far from the face in both.
 fn held_slot(cell: vec3<u32>) -> u32 {
     let there = vec3<i32>(cell) + held.offset;
     let n = cells_of(held.resolution);
     if (held.exists == 0u || any(there < vec3<i32>(0)) || any(there >= vec3<i32>(n))) {
         return EMPTY;
     }
-    // Voxels from the brick's far layer to the last, or less than none past it.
+    // The number of voxels from the brick's far layer to the last voxel. It is negative if the
+    // layer is past the last voxel.
     let left = vec3<i32>(grid.resolution) - 1 - vec3<i32>(cell * BRICK + BRICK);
     let left_there = vec3<i32>(held.resolution) - 1 - (there * i32(BRICK) + i32(BRICK));
     if (any(min(left, vec3<i32>(0)) != min(left_there, vec3<i32>(0)))) {
@@ -369,8 +381,8 @@ fn held_slot(cell: vec3<u32>) -> u32 {
     return held_table[cell_index_of(vec3<u32>(there), n)];
 }
 
-// Copies bricks the held field has, one workgroup a brick, as `sample_bricks` goes over
-// those it does not.
+// Copies the bricks that the earlier field holds, with one workgroup for each brick.
+// `sample_bricks` handles the others.
 @compute @workgroup_size(9, 9, 1)
 fn copy_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -390,8 +402,8 @@ fn copy_bricks(
     }
 }
 
-// Counts the cells that need a brick and leaves every one without, in place of `choose`: the
-// field is its corners alone, as a rough look at a mesh over a large grid needs.
+// Counts the cells that need a brick, but gives them none. This is used instead of `choose` for
+// a rough look at a mesh over a large grid, which only needs the corners of the cells.
 @compute @workgroup_size(4, 4, 4)
 fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells();
@@ -404,8 +416,8 @@ fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// One workgroup a brick, of a row of its texels each along z; workgroups past 65535 along
-// x go on along y.
+// There is one workgroup for each brick. Each of its invocations fills a row of texels along z.
+// After 65535 workgroups along x, they continue along y.
 @compute @workgroup_size(9, 9, 1)
 fn sample_bricks(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -421,7 +433,7 @@ fn sample_bricks(
     let origin = atlas_origin(slot, textureDimensions(pool).xy / SIDE);
     for (var z = 0u; z < SIDE; z++) {
         let texel = vec3<u32>(local.xy, z);
-        // Past the grid's far faces, the last voxel's value, as sampling holds it.
+        // Past the grid's far faces, use the last voxel's value, as sampling does.
         let voxel = min(cell * BRICK + texel, last);
         let value = sdf_to_texel(signed_distance(voxel), grid);
         textureStore(pool, origin + texel, vec4<f32>(value, 0.0, 0.0, 0.0));

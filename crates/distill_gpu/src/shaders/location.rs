@@ -1,14 +1,15 @@
-//! Finds where in a module's own source an error is, when the compiler only knows where it
-//! is in the WGSL that `wesl` produced from it.
+//! Finds where an error is in a module's own source, when the compiler only knows where it is in
+//! the WGSL that `wesl` produced from that source.
 //!
-//! `wesl` prints the module afresh: comments and blank lines are gone and expressions are
-//! reformatted, so offsets do not carry over. Declarations do: the root module's names are
-//! not mangled. An error is placed by finding the declaration it is in, then the same text
-//! within that declaration of the source.
+//! `wesl` prints the module again from scratch, without comments and blank lines and with its
+//! expressions reformatted, so positions do not carry over. The names of the root module's
+//! declarations do. An error is therefore located by finding the declaration it is in, and then
+//! the same text within that declaration in the source.
 
 use std::fmt;
 
-/// A position in a source, both counted from 1. Columns count characters.
+/// A position in a source. The line and the column are both counted from 1, and columns count
+/// characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceLocation {
     pub line: u32,
@@ -22,8 +23,8 @@ impl fmt::Display for SourceLocation {
 }
 
 impl SourceLocation {
-    /// The location of byte `offset` in `text`, or `None` if it is past the end or inside a
-    /// character.
+    /// The location of byte `offset` in `text`, or `None` if it is past the end or in the middle
+    /// of a character.
     pub(crate) fn of_offset(text: &str, offset: usize) -> Option<Self> {
         let before = text.get(..offset)?;
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -34,12 +35,13 @@ impl SourceLocation {
     }
 }
 
-/// Keywords that start a module-scope declaration followed by its name.
+/// The keywords that start a declaration at module scope and are followed by its name.
 const DECLARATION_KEYWORDS: [&str; 5] = ["fn", "const", "override", "struct", "alias"];
 
-/// Where in `source` the text at `start..end` of `compiled` is, given that `compiled` is
-/// `wesl`'s output for `source`. Falls back to the start of the enclosing declaration when
-/// the text itself was reformatted, and gives up outside the source's own declarations.
+/// Finds the text at `start..end` of `compiled` in `source`, where `compiled` is what `wesl`
+/// produced from `source`. If the text itself was reformatted, the result is the start of the
+/// declaration it is in. If the text is not in one of the source's own declarations, the result
+/// is `None`.
 pub(crate) fn map_to_source(
     compiled: &str,
     start: usize,
@@ -56,7 +58,7 @@ pub(crate) fn map_to_source(
     let snippet = compiled.get(start..end).unwrap_or("").trim();
     let found = (!snippet.is_empty())
         .then(|| {
-            // The same occurrence within the declaration: the nth in the compiled text is
+            // Find the same occurrence within the declaration: the nth in the compiled text is
             // the nth in the source.
             let nth = compiled[compiled_declaration..start]
                 .matches(snippet)
@@ -75,9 +77,9 @@ pub(crate) fn declares(text: &str, name: &str) -> bool {
     declarations(text).any(|(_, n)| n == name)
 }
 
-/// Every module-scope declaration in `text` that names itself: where its keyword starts
-/// and its name, in order. Declarations start at the beginning of a line, after any
-/// attributes, as `wesl` prints them and as scripts are written; `var<...>` included.
+/// Every named declaration at module scope in `text`, in order, as the position of its keyword
+/// and its name. This includes `var<...>`. Each declaration starts at the beginning of a line,
+/// after any attributes, as `wesl` prints them and as scripts are written.
 fn declarations(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut depth = 0i32;
     let mut offset = 0;
@@ -140,7 +142,7 @@ mod tests {
             SourceLocation::of_offset(text, 8),
             Some(SourceLocation { line: 3, column: 1 })
         );
-        // After the two-byte é.
+        // This is just after the é, which takes two bytes.
         assert_eq!(
             SourceLocation::of_offset(text, 7),
             Some(SourceLocation { line: 2, column: 4 })

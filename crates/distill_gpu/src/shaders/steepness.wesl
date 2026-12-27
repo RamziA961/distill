@@ -1,63 +1,66 @@
-// How steep a sparse field is at its surface: the most its value can change per voxel
-// width there, which is 1 for a true distance and 2 for a field twice as steep. One
-// invocation per voxel of the grid; only voxels beside a change of sign are measured,
-// which lie in cells with bricks, so the others are passed over at their cell. That is where
-// a march needs to trust the field's values. A voxelized mesh is exact there, and past the
-// band about its surface is its coarse grid interpolated, which can overstate a distance
-// near sharp features by a voxel or so: measured, that would make the march slow for the
-// whole field.
+// Measures how steep a sparse field is at its surface. The steepness is the most that its value
+// can change over the width of a voxel, which is 1 for a true distance and 2 for a field twice
+// as steep.
 //
-// Two measures are taken at each voxel, and the larger kept:
+// There is one invocation for each voxel of the grid, but only voxels next to a change of sign
+// are measured. Those lie in cells with bricks, so all other cells are skipped. This is where a
+// ray march needs to trust the field's values. A voxelized mesh is exact there. Outside the band
+// around its surface, it is interpolated from its coarse grid, which can overstate a distance by
+// about a voxel near sharp features. Measuring that too would slow down the march for the whole
+// field.
 //
-// - The largest change to a neighbour along one axis. It catches a jump, however it lies.
-// - The length of the gradient by central differences. Where the field slopes across the
-//   axes, each axis sees only its share of the slope, up to √3 times less than the whole
-//   of it, and the gradient's length sees all of it. Central differences, unlike forward
-//   ones, do not add up across a ridge of a distance, where it changes direction, so a
-//   true distance still measures about 1.
+// Two measures are taken at each voxel, and the larger one is kept:
 //
-// Fields are stored as half floats, rounded by up to 1/2048 of each value. Far from the
-// surface that is a good part of a voxel, enough to make a distance seem half as steep
-// again, so each difference is taken less the most the rounding can have added to it. A
-// march overstates its distances by no more than the rounding then, a small share of
-// them, which a march can afford.
+// - The largest change to a neighbour along one axis. This catches a jump in any direction.
+// - The length of the gradient from central differences. If the field slopes diagonally, each
+//   axis only shows a part of the slope, which can be up to √3 times less than all of it. The
+//   gradient's length shows all of it. Central differences are used because forward differences
+//   add up across a ridge, where a distance changes direction. With central differences, a true
+//   distance still measures about 1.
+//
+// Fields are stored as half floats, so each value may be off by up to 1/2048 of itself. Far from
+// the surface, that is a large part of a voxel, enough to make a distance seem half as steep
+// again. The most that rounding can have added is therefore subtracted from each difference. A
+// march may then overestimate its distances by the rounding error, but that is a small share of
+// them, and does no harm.
 
 import package::sparse::{BRICK, EMPTY, cell_index_of, cells_of, field_at};
 import package::sparse_field::{field_table, grid};
 
-/// The steepness, as the bits of a float that is not negative, which order as the floats
-/// do; cleared to zero, for none found yet.
+/// The steepness, stored as the bits of a float. As it is never negative, the bits sort in the
+/// same order as the floats. It is first cleared to zero, which means that nothing has been
+/// found yet.
 @group(1) @binding(0)
 var<storage, read_write> steepest: atomic<u32>;
 
 var<workgroup> group_steepest: atomic<u32>;
 
-// The bits of positive infinity: a float's bits at or past these are infinite or not a
-// number.
+// The bits of positive infinity. A float whose bits are equal to or above these is infinite or
+// not a number.
 const INFINITE_BITS: u32 = 0x7f800000u;
 
 fn value_at(voxel: vec3<u32>) -> f32 {
     return field_at(voxel) * grid.voxel_size;
 }
 
-// Whether `id` lies in a cell with a brick, where any change of sign is.
+// Whether `id` lies in a cell with a brick. Every change of sign is in such a cell.
 fn in_brick(id: vec3<u32>) -> bool {
     let cells = cells_of(grid.resolution);
     return field_table[cell_index_of(id / BRICK, cells)] != EMPTY;
 }
 
-// The most that storing `value` as a half float can have moved it: `sdf_to_texel` rounds
-// to nearest.
+// The most by which storing `value` as a half float can have changed it, given that
+// `sdf_to_texel` rounds to the nearest.
 fn rounding(value: f32) -> f32 {
     return abs(value) / 2048.0;
 }
 
-// How much `a` and `b` differ, less what their rounding can account for.
+// The difference between `a` and `b`, minus what rounding can account for.
 fn difference(a: f32, b: f32) -> f32 {
     return max(abs(a - b) - rounding(a) - rounding(b), 0.0);
 }
 
-// Keeps `steepness` for the workgroup if it is a finite number.
+// Records `steepness` for the workgroup, if it is a finite number.
 fn keep(steepness: f32) {
     let bits = bitcast<u32>(steepness);
     if bits < INFINITE_BITS {
@@ -65,8 +68,8 @@ fn keep(steepness: f32) {
     }
 }
 
-// Whether the field changes sign at voxel `id` or between it and a neighbour: the voxels
-// about the surface, where the field is held exactly; see the top of this file.
+// Whether the field changes sign at voxel `id`, or between it and a neighbour. These are the
+// voxels around the surface, where the field's values are exact: see the top of this file.
 fn at_surface(id: vec3<u32>) -> bool {
     let inside = value_at(id) < 0.0;
     for (var axis = 0u; axis < 3u; axis++) {

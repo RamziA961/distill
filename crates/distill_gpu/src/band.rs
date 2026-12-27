@@ -2,9 +2,9 @@
 
 use bytemuck::{Pod, Zeroable};
 
-/// How far from its surface a field holds its values in bricks, in voxels: inside it and
-/// outside it. A field a step reads holds as far as the step reads it. Mirrors `Band` in
-/// `sparse.wesl`.
+/// How far from its surface a field holds exact values in bricks, in voxels, both inside the
+/// surface and outside it. A field that a step reads must hold values as far as the step reads.
+/// This mirrors `Band` in `sparse.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Band {
@@ -13,23 +13,27 @@ pub struct Band {
 }
 
 impl Band {
-    /// As far as reading the surface and its normals needs, and no further: the band
-    /// `distill_core`'s sparse fields hold.
+    /// The band needed to read the surface and its normals, and no more. `distill_core`'s sparse
+    /// fields hold the same band.
     pub const SURFACE: Self = Self {
         inside: distill_core::sparse::BAND_VOXELS,
         outside: distill_core::sparse::BAND_VOXELS,
     };
 
-    /// Of a field that is exact everywhere, bricks or none, as a [`crate::BlankFields`] one is.
+    /// The band of a field that is exact everywhere, with or without bricks, such as one made by
+    /// [`crate::BlankFields`].
     pub const EVERYWHERE: Self = Self {
         inside: f32::MAX,
         outside: f32::MAX,
     };
 
-    /// The band a step's input holds for the step, whose output holds `self`, and which
-    /// reads its input up to `inside` voxels further inside its surface and `outside`
-    /// further outside: the step reads its input where its output's band is, and there the
-    /// input is within the output's band, either way, and that much further.
+    /// The band that a step's input must hold, if the step's output holds `self`. `inside` and
+    /// `outside` are how many voxels further from the surface the step reads its input, on each
+    /// side.
+    ///
+    /// The step reads its input at every point in its output's band. At those points, the input
+    /// can be anywhere within that band on either side of its own surface, and the step can read
+    /// further by the given amounts.
     pub fn read_by(self, inside: f32, outside: f32) -> Self {
         let either = self.inside.max(self.outside);
         Self {
@@ -38,7 +42,7 @@ impl Band {
         }
     }
 
-    /// The band holding both `self` and `other`.
+    /// The smallest band that holds both `self` and `other`.
     pub fn max(self, other: Self) -> Self {
         Self {
             inside: self.inside.max(other.inside),

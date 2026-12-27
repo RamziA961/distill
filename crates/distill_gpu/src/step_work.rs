@@ -1,4 +1,4 @@
-//! A step's work on the GPU, which can be recorded a part at a time.
+//! The work that a step does on the GPU, which can be recorded in parts.
 
 use std::ops::Range;
 
@@ -9,67 +9,71 @@ use crate::{
     wgpu_helpers::{buffer_group, uniform_buffer},
 };
 
-/// All a step does on the GPU, in order: what [`crate::StepRunner`] and
-/// [`crate::TrueDistances`] plan.
+/// Everything that a step does on the GPU, in order, as planned by [`crate::StepRunner`] or
+/// [`crate::TrueDistances`].
 ///
-/// Its items, each at most about the work a light script is at a brick's voxels, can be
-/// recorded in several submissions, in order and each once. Nothing else is drawn while a
-/// submission runs, and a driver stops one that takes seconds, so a step as heavy as its
-/// grid and script make it must not have to be one.
+/// The work is divided into items. Each is at most about as much work as a light script does for
+/// the voxels of one brick. The items can be recorded in several submissions, in order, and each
+/// item once. This matters because nothing else is drawn while a submission runs, and a driver
+/// stops one that takes several seconds. A step on a large grid or with a heavy script therefore
+/// must not have to be a single submission.
 pub struct StepWork {
     label: &'static str,
-    /// Buffers to clear before any of it.
+    /// The buffers to clear before any of the work.
     clear: Vec<wgpu::Buffer>,
-    /// Each dispatch, after the first of its items.
+    /// Each dispatch, with the number of its first item.
     dispatches: Vec<(u32, Dispatch)>,
     items: u32,
 }
 
-/// A dispatch of a step's work.
+/// One dispatch of a step's work.
 pub(crate) struct Dispatch {
     pub(crate) pipeline: wgpu::ComputePipeline,
-    /// The groups its pipeline binds, each at its index.
+    /// The bind groups that the pipeline uses, each with its index.
     pub(crate) groups: Vec<(u32, wgpu::BindGroup)>,
     pub(crate) over: Over,
 }
 
-/// What a [`Dispatch`] goes over.
+/// What a [`Dispatch`] runs over.
 pub(crate) enum Over {
-    /// This many workgroups, all at once, as so many items.
+    /// This many workgroups, all at once. The second value is the number of items this counts
+    /// as.
     Workgroups(UVec3, u32),
-    /// The number of workgroups that the GPU has written to this buffer by then, all at once. An
-    /// earlier pass can so skip this one. The items are for when it is not skipped.
+    /// The number of workgroups that the GPU has written to this buffer by that time, all at
+    /// once. An earlier pass can use this to skip the dispatch. The second value is the number
+    /// of items it counts as when it is not skipped.
     Written(wgpu::Buffer, u32),
-    /// The bricks of the latest round given, any part of them at a time.
+    /// The bricks given out in the latest round. They can be recorded in parts of any size.
     Bricks(Bricks),
 }
 
-/// The bricks a [`Dispatch`] goes over. Only the GPU knows how many there are.
+/// The bricks that a [`Dispatch`] runs over. Only the GPU knows how many there are.
 pub(crate) struct Bricks {
-    /// The most there can be.
+    /// The most bricks there can be.
     pub(crate) most: u32,
-    /// The items going over that many is.
+    /// The number of items that this many bricks count as.
     pub(crate) items: u32,
-    /// Writes the workgroups for a part of them into `workgroups`.
+    /// Writes the number of workgroups for a part of the bricks into `workgroups`.
     pub(crate) arguments: wgpu::ComputePipeline,
-    /// The groups `arguments` binds, but for the one at [`PART_GROUP`].
+    /// The bind groups that `arguments` uses, except the one at [`PART_GROUP`].
     pub(crate) groups: Vec<(u32, wgpu::BindGroup)>,
-    /// The layout of that one: `workgroups`, and the part as a uniform.
+    /// The layout of the group at [`PART_GROUP`]: `workgroups`, and the part as a uniform.
     pub(crate) part_layout: wgpu::BindGroupLayout,
     pub(crate) workgroups: wgpu::Buffer,
 }
 
-/// Where [`Bricks::arguments`] binds the part it is for.
+/// The index of the group with which [`Bricks::arguments`] is told which part it is for.
 const PART_GROUP: u32 = 2;
 
-/// How many bricks each dispatch of [`Over::batches`] goes over, and the `@workgroup_size` that its
-/// passes must have.
+/// The number of bricks in each dispatch of [`Over::batches`]. The passes that use it must have
+/// this as their `@workgroup_size`.
 const BATCH: u32 = 2048;
 const BATCH_WORKGROUP_SIZE: u32 = 64;
 
 impl Over {
-    /// Splits a pass over `bricks` into several dispatches, each with the first brick it is for. The
-    /// pass has one invocation a brick, which takes as long as `items` items.
+    /// Splits a pass over `bricks` into several dispatches, each given with the number of its
+    /// first brick. The pass has one invocation for each brick, which takes as long as `items`
+    /// items.
     pub(crate) fn batches(bricks: u32, items: u32) -> impl Iterator<Item = (u32, Self)> {
         (0..bricks).step_by(BATCH as usize).map(move |first| {
             let some = BATCH.min(bricks - first);
@@ -78,7 +82,8 @@ impl Over {
         })
     }
 
-    /// The workgroups `size` invocations a side that cover `n`.
+    /// Enough workgroups to cover `n` points, with `size` invocations along each side of a
+    /// workgroup.
     pub(crate) fn grid(size: u32, n: UVec3) -> Self {
         let groups = n.map(|n| n.div_ceil(size));
         let invocations = groups.as_u64vec3().element_product() * u64::from(size.pow(3));
@@ -86,7 +91,7 @@ impl Over {
         Self::Workgroups(groups, items)
     }
 
-    /// One workgroup.
+    /// A single workgroup.
     pub(crate) fn once() -> Self {
         Self::Workgroups(UVec3::ONE, 1)
     }
@@ -122,14 +127,14 @@ impl StepWork {
         }
     }
 
-    /// How many items it has.
+    /// The total number of items.
     pub fn items(&self) -> u32 {
         self.items
     }
 
-    /// Records `part` of its items, in one pass, as wgpu gives each pass command buffers of
-    /// its own, about 100 KB of GPU memory each, and never frees them. A dispatch that goes
-    /// all at once is recorded with the first of its items.
+    /// Records the items in `part`, in a single pass. A single pass is used because wgpu gives
+    /// each pass its own command buffers, which take about 100 KB of GPU memory and are never
+    /// freed. A dispatch that must run all at once is recorded together with its first item.
     pub fn record_part(
         &self,
         device: &wgpu::Device,
@@ -156,7 +161,7 @@ impl StepWork {
 }
 
 impl Dispatch {
-    /// Records `part` of its items into `pass`.
+    /// Records the items in `part` into `pass`.
     fn record(&self, device: &wgpu::Device, pass: &mut wgpu::ComputePass, part: Range<u32>) {
         match &self.over {
             Over::Workgroups(groups, _) => {
@@ -181,7 +186,8 @@ impl Dispatch {
 }
 
 impl Bricks {
-    /// Records writing the workgroups that go over the bricks of `part`, in items.
+    /// Records a pass that writes the number of workgroups for the bricks in `part`, which
+    /// counts items.
     fn size(&self, device: &wgpu::Device, pass: &mut wgpu::ComputePass, part: Range<u32>) {
         let [start, end] = [part.start, part.end].map(|item| {
             let bricks = u64::from(item) * u64::from(self.most);
@@ -200,7 +206,7 @@ impl Bricks {
     }
 }
 
-/// Sets `pipeline` and the groups it binds.
+/// Sets `pipeline` and the bind groups that it uses.
 fn set(
     pass: &mut wgpu::ComputePass,
     pipeline: &wgpu::ComputePipeline,

@@ -1,4 +1,4 @@
-//! Copying a sparse field back to the CPU.
+//! Copies a sparse field back to the CPU.
 
 use std::sync::{Arc, OnceLock};
 
@@ -17,30 +17,31 @@ pub enum ReadbackError {
     Map(#[source] wgpu::BufferAsyncError),
     #[error("cannot view the mapped readback buffer: {0}")]
     View(#[source] wgpu::MapRangeError),
-    // PollError implements neither Display nor Error.
+    // `PollError` implements neither `Display` nor `Error`.
     #[error("waiting for the GPU failed: {0:?}")]
     Poll(wgpu::PollError),
-    /// The field may have surface where it has no brick: its run ran out of bricks, or its
-    /// surface reached past them. Read it again once the run that fixes it is done.
+    /// The field may have surface where it has no brick, because its run ran out of bricks, or
+    /// its surface reached past them. Read it again once the run that fixes this is done.
     #[error("the field is not whole: its run ran out of bricks or its surface leaked")]
     NotWhole,
 }
 
-/// One layer of bricks of a sparse field's pool on its way back from the GPU: [`BRICK_SIDE`]
-/// texels deep, the whole atlas across. Read a layer at a time, so no buffer is larger than
-/// a layer and the values are never held all at once as floats.
+/// One layer of bricks in a sparse field's pool, while it is read back from the GPU. A layer is
+/// [`BRICK_SIDE`] texels deep and covers the whole width and height of the pool's texture.
+/// Reading one layer at a time keeps every buffer to the size of a layer, and means that all the
+/// values are never held as floats at once.
 pub(crate) struct PendingLayer {
     buffer: wgpu::Buffer,
-    /// Texels along x and y.
+    /// The layer's size in texels, along x and y.
     size: glam::UVec2,
     padded_row_bytes: u32,
-    /// Set by wgpu once the buffer is mapped, or has failed to be.
+    /// Set by wgpu once the buffer is mapped, or once mapping it has failed.
     mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
 }
 
 impl PendingLayer {
-    /// Records copying layer `layer` of `texture`, a pool of bricks, into a buffer to read
-    /// back: call [`Self::map`] once `encoder` is submitted.
+    /// Records a copy of layer `layer` of `texture`, a pool of bricks, into a buffer. Call
+    /// [`Self::map`] once `encoder` is submitted.
     fn record(
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -49,7 +50,7 @@ impl PendingLayer {
     ) -> Self {
         let size = texture.size();
         let row_bytes = size.width * SDF_TEXEL_BYTES;
-        // Buffer rows must start at multiples of 256 bytes.
+        // Each row in a buffer must start at a multiple of 256 bytes.
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = readback_buffer(
             device,
@@ -88,7 +89,7 @@ impl PendingLayer {
         }
     }
 
-    /// Starts mapping the buffer, once the copy is submitted.
+    /// Starts mapping the buffer. Call this once the copy is submitted.
     fn map(&self) {
         let set = Arc::clone(&self.mapped);
         self.buffer
@@ -100,12 +101,12 @@ impl PendingLayer {
         self.mapped.get().is_some()
     }
 
-    /// Appends the values of the bricks at `slots` of this layer, in model units of `grid`,
-    /// to `bricks`: each brick's texels, x fastest.
+    /// Appends the values of the bricks at `slots` in this layer to `bricks`, in the model units
+    /// of `grid`. Within each brick, x changes fastest.
     ///
     /// # Panics
     ///
-    /// Before the buffer is mapped.
+    /// Panics if the buffer has not been mapped yet.
     fn read(
         &self,
         grid: &SdfGrid,
@@ -140,7 +141,7 @@ impl PendingLayer {
     }
 }
 
-/// Copies `field` to the CPU. Blocks until the GPU has finished all work submitted to
+/// Copies `field` to the CPU. This blocks until the GPU has finished all the work submitted to
 /// `queue` so far.
 pub fn read_sparse(
     device: &wgpu::Device,
@@ -150,8 +151,8 @@ pub fn read_sparse(
     start_read_sparse(device, queue, field).wait(device)
 }
 
-/// Starts copying `field` to the CPU, after all work submitted to `queue` so far, without
-/// waiting for it: see [`PendingSparseRead`].
+/// Starts copying `field` to the CPU, after all the work submitted to `queue` so far. This does
+/// not wait for the copy: see [`PendingSparseRead`].
 pub fn start_read_sparse(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -188,8 +189,8 @@ pub fn start_read_sparse(
     }
 }
 
-/// A sparse field on its way back from the GPU, from [`start_read_sparse`]: its coarse
-/// grid, its table, its bricks' count and its pool.
+/// A sparse field that [`start_read_sparse`] is reading back from the GPU: its coarse grid, its
+/// table, its brick count and its pool.
 pub struct PendingSparseRead {
     grid: SdfGrid,
     coarse: WordProbe,
@@ -201,7 +202,8 @@ pub struct PendingSparseRead {
 }
 
 impl PendingSparseRead {
-    /// Whether every copy has arrived, or one failed to: checks `device` without waiting.
+    /// Whether every copy has arrived. Returns an error if any of them failed. This checks
+    /// `device` without waiting.
     pub fn is_ready(&self, device: &wgpu::Device) -> Result<bool, ReadbackError> {
         let probes = [&self.coarse, &self.table, &self.counter];
         let arrived = || {
@@ -215,8 +217,8 @@ impl PendingSparseRead {
         Ok(arrived())
     }
 
-    /// The field, waiting until the GPU has finished all work submitted so far. For tests
-    /// and tools that block: a browser cannot wait.
+    /// Waits for the field, until the GPU has finished all the work submitted so far. This is
+    /// for tests and for tools that can block. A browser cannot.
     pub fn wait(self, device: &wgpu::Device) -> Result<SparseField, ReadbackError> {
         device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -224,11 +226,11 @@ impl PendingSparseRead {
         self.finish()
     }
 
-    /// The field.
+    /// The field that was read back.
     ///
     /// # Panics
     ///
-    /// Before [`Self::is_ready`] says so.
+    /// Panics if [`Self::is_ready`] has not returned true yet.
     pub fn finish(self) -> Result<SparseField, ReadbackError> {
         let words = |probe: &WordProbe| probe.take().expect("the copy has arrived");
         let voxel_size = self.grid.voxel_size;
@@ -259,18 +261,18 @@ impl PendingSparseRead {
     }
 }
 
-/// A small buffer of words on its way back from the GPU, read without waiting: what a
-/// check such as [`crate::FaceCheck`] found. Call [`Self::start`] once the encoder that
-/// fills it is submitted, then [`Self::poll`] until it gives the words.
+/// A small buffer of words that is read back from the GPU without waiting. It holds the results
+/// of a check such as [`crate::FaceCheck`]. Call [`Self::start`] once the encoder that fills it
+/// is submitted, then [`Self::poll`] until it gives the words.
 #[derive(Clone, Debug)]
 pub(crate) struct WordProbe {
     buffer: wgpu::Buffer,
-    /// Set by wgpu once the buffer is mapped, or has failed to be.
+    /// Set by wgpu once the buffer is mapped, or once mapping it has failed.
     mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
 }
 
 impl WordProbe {
-    /// Reads back `buffer`, which must allow `MAP_READ`.
+    /// Prepares to read back `buffer`, which must allow `MAP_READ`.
     pub(crate) fn new(buffer: wgpu::Buffer) -> Self {
         Self {
             buffer,
@@ -278,7 +280,7 @@ impl WordProbe {
         }
     }
 
-    /// The buffer the words are read back from.
+    /// The buffer that the words are read back from.
     pub(crate) fn buffer(&self) -> &wgpu::Buffer {
         &self.buffer
     }
@@ -293,12 +295,12 @@ impl WordProbe {
             });
     }
 
-    /// Whether the words have arrived, or failed to.
+    /// Whether the words have arrived, or reading them has failed.
     pub(crate) fn is_mapped(&self) -> bool {
         self.mapped.get().is_some()
     }
 
-    /// The words, if they have arrived, without polling the device.
+    /// The words, if they have arrived. This does not poll the device.
     pub(crate) fn take(&self) -> Option<Result<Vec<u32>, ReadbackError>> {
         match self.mapped.get()? {
             Ok(()) => {}
@@ -312,7 +314,7 @@ impl WordProbe {
         Some(Ok(words))
     }
 
-    /// The words once they are back, without waiting for them.
+    /// Polls the device, and returns the words if they have arrived. This does not wait.
     pub(crate) fn poll(&self, device: &wgpu::Device) -> Option<Result<Vec<u32>, ReadbackError>> {
         if self.mapped.get().is_none()
             && let Err(error) = device.poll(wgpu::PollType::Poll)
@@ -322,7 +324,7 @@ impl WordProbe {
         self.take()
     }
 
-    /// Waits for the words. For tests and tools that block.
+    /// Waits for the words. This is for tests and for tools that can block.
     pub(crate) fn wait(&self, device: &wgpu::Device) -> Result<Vec<u32>, ReadbackError> {
         device
             .poll(wgpu::PollType::Wait {

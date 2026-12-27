@@ -1,5 +1,5 @@
-//! What a script author reads about the library: what each module is for, and the functions
-//! they may use, as the modules' own sources declare and document them.
+//! The library's documentation for script authors: what each module is for, and which functions
+//! it offers. It is taken from the declarations and comments in the modules' own sources.
 
 use std::sync::LazyLock;
 
@@ -8,22 +8,22 @@ use wgsl_parse::lexer::{Lexer, Token};
 
 use super::{LIBRARY, PACKAGE, ShaderFile};
 
-/// The library modules a script may import, as `distill::<name>`.
+/// The library modules that a script can import, as `distill::<name>`.
 pub const SCRIPT_MODULES: [&str; 6] = ["sdf", "space", "noise", "pattern", "lattice", "script"];
 
-/// Starts each line of a function's docs, which only one scripts may use has.
+/// The start of each line of a function's docs. Only functions meant for scripts have such docs.
 const DOCS: &str = "///";
 
-/// The line before an example in a function's docs, and after it.
+/// The line before and after each example in a function's docs.
 const FENCE: &str = "```";
 
-/// The first paragraph of `source`'s opening comment, as one line: what the module or
-/// script is for. `None` when it opens with none.
+/// The first paragraph of the comment that `source` opens with, as one line. It says what the
+/// module or script is for. `None` if there is no such comment.
 pub fn summary(source: &str) -> Option<String> {
     paragraphs(source).next()
 }
 
-/// The paragraphs of `source`'s opening comment, each as one line.
+/// The paragraphs of the comment that `source` opens with, each as one line.
 pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     let lines = opening_comment(source);
     let paragraphs: Vec<String> = lines
@@ -34,22 +34,22 @@ pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     paragraphs.into_iter()
 }
 
-/// A function scripts may use, as the library declares and documents it.
+/// A function that scripts can use, as the library declares and documents it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
-    /// The module it is in: one of [`SCRIPT_MODULES`].
+    /// The module that the function is in: one of [`SCRIPT_MODULES`].
     pub module: &'static str,
     pub name: String,
-    /// What it does.
+    /// What the function does.
     pub about: String,
     pub inputs: Vec<Input>,
-    /// The type it gives.
+    /// The type that the function returns.
     pub output: String,
-    /// Ways to use it, each the body of a script's `sdf`.
+    /// Examples of its use. Each is the body of a script's `sdf`.
     pub examples: Vec<String>,
 }
 
-/// What a function takes.
+/// A parameter of a function.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
     pub name: String,
@@ -57,7 +57,7 @@ pub struct Input {
 }
 
 impl Function {
-    /// How it is declared: `sphere(p: vec3<f32>, r: f32) -> f32`.
+    /// The function's declaration, such as `sphere(p: vec3<f32>, r: f32) -> f32`.
     pub fn signature(&self) -> String {
         let inputs = self.inputs.iter();
         let inputs: Vec<_> = inputs
@@ -66,27 +66,27 @@ impl Function {
         format!("{}({}) -> {}", self.name, inputs.join(", "), self.output)
     }
 
-    /// Its full path: `distill::sdf::sphere`.
+    /// The function's full path, such as `distill::sdf::sphere`.
     pub fn path(&self) -> String {
         format!("{PACKAGE}::{}::{}", self.module, self.name)
     }
 
-    /// A call of it by its full path, which needs no import and so cannot clash with what a
-    /// script imports or declares, given what its inputs are called.
+    /// A call of the function by its full path, with the names of its parameters as arguments.
+    /// It needs no import, so it cannot clash with anything that the script imports or declares.
     pub fn call(&self) -> String {
         let inputs: Vec<_> = self.inputs.iter().map(|input| &*input.name).collect();
         format!("{}({})", self.path(), inputs.join(", "))
     }
 }
 
-/// Every function scripts may use, by module in the order of [`SCRIPT_MODULES`]: those
-/// documented with `///`.
+/// Every function that scripts can use, which are those documented with `///`. They are ordered
+/// by module, as in [`SCRIPT_MODULES`].
 pub fn functions() -> &'static [Function] {
     static FUNCTIONS: LazyLock<Vec<Function>> = LazyLock::new(|| {
         let modules = SCRIPT_MODULES.iter().flat_map(|module| {
             let file = LIBRARY.iter().find(|file| file.name == *module);
             let source = file.expect("it is in the library").source;
-            // The tests read each.
+            // The tests read every module, so this cannot fail.
             read(module, source).unwrap_or_else(|wrong| panic!("distill::{module}: {wrong}"))
         });
         modules.collect()
@@ -94,9 +94,9 @@ pub fn functions() -> &'static [Function] {
     &FUNCTIONS
 }
 
-/// The functions `source`, the module `module`, documents, or what is wrong with how it does.
-/// `///` is only for those: each says what the function does, then has one or more examples
-/// between lines of [`FENCE`].
+/// The documented functions in `source`, which is the source of `module`, or what is wrong with
+/// their docs. Only these functions may have `///` docs. The docs must say what the function
+/// does, and then give one or more examples between lines of [`FENCE`].
 fn read(module: &'static str, source: &str) -> Result<Vec<Function>, String> {
     let unit: TranslationUnit = source.parse().map_err(|error| format!("{error}"))?;
     let mut functions = Vec::new();
@@ -138,11 +138,12 @@ fn read(module: &'static str, source: &str) -> Result<Vec<Function>, String> {
     }
 }
 
-/// What a function's `docs` say it does, and their examples.
+/// Splits a function's `docs` into the description and the examples.
 fn parts(docs: &[&str]) -> Result<(String, Vec<String>), &'static str> {
     let mut about = Vec::new();
     let mut examples = Vec::new();
-    // What is between fences is by turns text and an example, and ends as it starts, in text.
+    // Splitting at the fences gives text and examples in turn. The first and last parts are
+    // text.
     let parts: Vec<_> = docs.split(|line| *line == FENCE).collect();
     if parts.len().is_multiple_of(2) {
         return Err("has an example that does not end");
@@ -160,7 +161,8 @@ fn parts(docs: &[&str]) -> Result<(String, Vec<String>), &'static str> {
     }
 }
 
-/// The whole script whose `sdf` does `example`, with what it uses of the library imported.
+/// A whole script whose `sdf` has `example` as its body. It imports whatever the example uses
+/// from the library.
 pub fn example_script(example: &str) -> String {
     let mut script = String::new();
     for module in SCRIPT_MODULES {
@@ -193,9 +195,9 @@ fn calls(code: &str, name: &str) -> bool {
     })
 }
 
-/// `file` as a script author needs it: its opening comment, then each function it documents,
-/// its docs above how it is declared. Its examples are whole scripts, as they use other
-/// modules too.
+/// The documentation of `file` for script authors: its opening comment, then each documented
+/// function, with its docs above its declaration. Examples are given as whole scripts, because
+/// they use other modules too.
 pub fn reference(file: &ShaderFile) -> String {
     let mut out = String::new();
     for line in opening_comment(file.source) {
@@ -217,8 +219,8 @@ pub fn reference(file: &ShaderFile) -> String {
     out
 }
 
-/// The lines of the `//` comment `source` opens with, without their markers; blank comment
-/// lines are empty. `///` docs are not an opening comment.
+/// The lines of the `//` comment that `source` opens with, without the `//`. Blank comment lines
+/// become empty lines. `///` docs do not count as an opening comment.
 fn opening_comment(source: &str) -> Vec<&str> {
     source
         .lines()
@@ -274,13 +276,13 @@ mod tests {
             wrong("0.5);\n/// ```\n", "0.5);\n"),
             "`ball` has an example that does not end"
         );
-        // Its docs would be lost without a word.
+        // Such docs would otherwise be lost without any message.
         for (from, to) in [("fn ball", "\nfn ball"), ("const", "/// Most.\nconst")] {
             assert!(wrong(from, to).contains("other than a function"));
         }
     }
 
-    /// What the app shows and copies is what is compiled here.
+    /// These are the same scripts that the app shows and copies.
     #[test]
     fn every_example_compiles_and_calls_its_function() {
         for function in functions() {
@@ -292,7 +294,7 @@ mod tests {
         }
     }
 
-    /// With its inputs declared, as a script author is left to do.
+    /// The call is compiled with its inputs declared, which is left to the script's author.
     #[test]
     fn every_call_compiles() {
         for function in functions() {
@@ -300,7 +302,7 @@ mod tests {
             let inputs: String = inputs
                 .map(|input| format!("var<private> {}: {};\n", input.name, input.ty))
                 .collect();
-            // In a function of its own, as `sdf` has inputs of its own.
+            // Put the call in a function of its own, because `sdf` already has parameters.
             let call = function.call();
             let script = format!(
                 "{inputs}fn call() {{ let given = {call}; }}\n\
@@ -310,7 +312,8 @@ mod tests {
         }
     }
 
-    /// The whole script the `script` module shows must compile, or it teaches wrong.
+    /// The whole script shown in the `script` module's docs must compile, or it would teach
+    /// something wrong.
     #[test]
     fn the_script_guide_compiles() {
         let guide = crate::shaders::LIBRARY
@@ -330,7 +333,7 @@ mod tests {
         crate::Script::compile(&script).unwrap_or_else(|e| panic!("{e}\n{script}"));
     }
 
-    /// As an agent takes them from it.
+    /// Takes the examples out of the reference, as an agent would.
     #[test]
     fn the_examples_in_the_reference_are_scripts_that_compile() {
         let mut examples = 0;

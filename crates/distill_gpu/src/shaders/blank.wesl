@@ -1,5 +1,5 @@
-// Fills a sparse field with one value: the same at every cell's corners, and no bricks. An
-// object with no mesh starts from it.
+// Fills a sparse field with a single value, which every corner of the cells then holds. The
+// field has no bricks. An object with no mesh starts from such a field.
 
 import package::sparse::{EMPTY, cell_index_of, cells_of, corner_index_of};
 

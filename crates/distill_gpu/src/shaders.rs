@@ -1,8 +1,8 @@
-//! WESL sources and their compilation to validated naga modules.
+//! WESL sources, and how they are compiled to validated naga modules.
 //!
-//! The shared modules form the `distill` WESL package: they import each other as
-//! `package::...`, and other shaders import them as `distill::...`. Bevy registers them as
-//! embedded shaders under the same paths, so Bevy materials can import them too.
+//! The shared modules form the `distill` WESL package. They import each other as `package::...`,
+//! and other shaders import them as `distill::...`. Bevy registers them as embedded shaders
+//! under the same paths, so Bevy materials can import them too.
 
 use std::fmt;
 
@@ -14,7 +14,7 @@ use wesl::{
 
 use crate::format::WHOLE_FLOATS;
 
-/// The WESL package the shared modules belong to.
+/// The WESL package that the shared modules belong to.
 pub const PACKAGE: &str = "distill";
 
 /// A WESL module built into this crate.
@@ -26,8 +26,8 @@ pub struct ShaderFile {
 }
 
 impl ShaderFile {
-    /// Where Bevy finds the module when it is registered as an embedded shader, so that
-    /// `distill::<name>` resolves to it.
+    /// The path under which Bevy registers the module as an embedded shader, so that
+    /// `distill::<name>` refers to it.
     pub fn embedded_path(&self) -> String {
         format!("embedded://{PACKAGE}/{}.wesl", self.name)
     }
@@ -49,7 +49,7 @@ macro_rules! shader_file {
     };
 }
 
-/// Modules other shaders import.
+/// The modules that other shaders can import.
 pub const LIBRARY: [ShaderFile; 11] = [
     shader_file!("common_types"),
     shader_file!("distance_fns"),
@@ -84,13 +84,14 @@ pub use reference::{
 /// A shader that failed to compile or validate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderError {
-    /// What went wrong, in a line.
+    /// What went wrong, in one line.
     pub message: String,
-    /// Where, in the module given to [`compile_source`], when the error is in that module
-    /// and could be placed in it.
+    /// Where the error is in the module that was given to [`compile_source`]. `None` if the
+    /// error is in another module, or could not be located.
     pub location: Option<SourceLocation>,
-    /// The compiler's full report. Its positions are in the WGSL `wesl` produced, which
-    /// differ from the module's own once comments, blank lines or formatting are involved.
+    /// The compiler's full report. Its positions refer to the WGSL that `wesl` produced. They
+    /// differ from the module's own as soon as it has comments, blank lines or different
+    /// formatting.
     pub report: String,
 }
 
@@ -110,7 +111,8 @@ impl ShaderError {
         let mut innermost = error;
         let mut location = None;
         while let wesl::Error::Error(diagnostic) = innermost {
-            // Checks run after imports are resolved name no module, only the declaration.
+            // Checks that run after imports are resolved do not name a module, only the
+            // declaration.
             let in_root = match &diagnostic.detail.module_path {
                 Some(path) => path == root,
                 None => diagnostic
@@ -147,8 +149,9 @@ impl ShaderError {
     }
 }
 
-/// Drops the `chars 52..53: ` that `wesl` puts before parse errors, as the location says
-/// where they are, and the list of every token that would have been accepted.
+/// Removes two things from a parse error: the `chars 52..53: ` that `wesl` puts first, because
+/// the location already says where the error is, and the list of every token that would have
+/// been accepted.
 fn without_char_range(message: &str) -> String {
     let message = message
         .strip_prefix("chars ")
@@ -165,7 +168,7 @@ fn without_char_range(message: &str) -> String {
 #[derive(Clone, Debug)]
 pub struct Compiled {
     pub module: naga::Module,
-    /// The WGSL `module` was read from, which browsers take in its place.
+    /// The WGSL that `module` was read from. Browsers are given this text instead of the module.
     pub(crate) wgsl: String,
 }
 
@@ -174,8 +177,8 @@ pub(crate) fn compile(file: ShaderFile) -> Result<Compiled, ShaderError> {
     compile_module(file.module_path(), file.source, None)
 }
 
-/// Compiles `source`, a WESL module that may import `distill::...` modules, and validates
-/// the result. All of its own declarations are kept, even those no entry point uses.
+/// Compiles `source`, a WESL module that can import `distill::...` modules, and validates the
+/// result. All of its own declarations are kept, even those that no entry point uses.
 pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
     let root = ModulePath {
         origin: PathOrigin::Absolute,
@@ -206,8 +209,8 @@ fn compile_module(
     if let Some((path, source)) = extra {
         resolver.add_module(path, source.into());
     }
-    // Bevy compiles WESL with visibility off, so every declaration is public; match it so
-    // the modules behave the same in both places.
+    // Bevy compiles WESL with visibility turned off, which makes every declaration public. Do
+    // the same here, so that the modules behave the same in both places.
     let options = CompileOptions {
         visibility: false,
         keep_main: true,
@@ -232,9 +235,10 @@ fn compile_module(
     )
     .validate(&module)
     .map_err(|e| {
-        // A span naga labels in words ("invalid function call") is where the error is;
-        // the rest name IR items, and an argument's points at its declaration. Of those,
-        // the narrowest is the most specific: an expression rather than its function.
+        // If naga labels a span with words, such as "invalid function call", the error is there.
+        // The other spans only name parts of the module, and the span of an argument points at
+        // its declaration. Of those, take the narrowest, which is the most specific: an
+        // expression, for example, and not the function around it.
         let span = e
             .spans()
             .filter_map(|(span, label)| Some((span.to_range()?, label)))
@@ -257,7 +261,8 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Size in bytes of the global variable `name`, or of one element if it is an array.
+    /// The size in bytes of the global variable `name`, or of one of its elements if it is an
+    /// array.
     pub(crate) fn binding_size(module: &Module, name: &str) -> u32 {
         let mut layouter = Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
@@ -272,8 +277,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Each module compiled as the root, so every declaration in it is checked; an import
-    /// alone would leave unused ones out.
+    /// Compiles each module as the root, so that every declaration in it is checked. If a module
+    /// were only imported, its unused declarations would be left out.
     #[test]
     fn library_modules_compile() {
         for file in LIBRARY {

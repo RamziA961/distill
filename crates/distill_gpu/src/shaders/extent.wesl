@@ -1,47 +1,53 @@
-// Where a field of corners alone reaches, from its cells' corners: the lowest value on
-// each of the grid's six faces, and the box of the corners inside the solid and of where
-// its surface crosses the edges between corners. A rough look at a pipeline's result over
-// a large grid, to fit the grid it runs on.
+// Finds how far a field reaches, using only its values at the corners of the cells. It finds the
+// lowest value on each of the grid's six faces. It also finds the box around the corners inside
+// the solid and the points where the surface crosses an edge between two corners. This is a
+// rough look at a pipeline's result over a large grid, used to fit the grid that the pipeline
+// runs on.
 //
-// Where an edge's two corners lie on either side of the surface, the surface crosses it
-// where the line between their values passes zero. That holds for a field of any
-// steepness, and places a flat surface exactly; a curved one bulging between edges lies a
-// little past the crossings, and detail finer than a cell can lie between corners unseen.
+// If the two corners of an edge lie on different sides of the surface, the crossing is where a
+// straight line between their values passes zero. This works for a field of any steepness, and
+// places a flat surface exactly. A curved surface that bulges between edges can reach slightly
+// past the crossings, and detail finer than a cell can lie unseen between corners.
 
 import package::faces::order_key;
 import package::sparse::{BRICK, cells_of, corner_index_of, corner_voxel_of};
 import package::sparse_field::{field_coarse, grid};
 
-/// What the pass finds, in a buffer cleared to zero, which stands for nothing found yet.
+/// What the pass finds. The buffer is first cleared to zero, which means that nothing has been
+/// found yet.
 struct Found {
-    /// Each face's lowest corner value, in the order -x, +x, -y, +y, -z, +z, as
-    /// `order_key` (in `faces.wesl`), complemented so that the lowest value is the largest.
+    /// The lowest corner value on each face, in the order -x, +x, -y, +y, -z, +z. The values are
+    /// stored as `order_key` (in `faces.wesl`) with all bits inverted, so that the lowest value
+    /// has the largest number.
     lowest: array<atomic<u32>, 6>,
-    /// The box's lowest point along each axis, in voxels (a voxel's centre at its index),
-    /// as `order_key`, complemented so that the lowest is the largest.
+    /// The lowest point of the box along each axis, in voxels. A voxel's index is the position
+    /// of its centre. Stored as inverted `order_key`s, so that the lowest has the largest
+    /// number.
     low: array<atomic<u32>, 3>,
-    /// The box's highest point along each axis, in voxels, as `order_key`.
+    /// The highest point of the box along each axis, in voxels, stored as `order_key`s.
     high: array<atomic<u32>, 3>,
-    /// The same of the box of the corners near a surface: within half a cell's diagonal,
-    /// so that a part no corner is inside may lie beside them.
+    /// The lowest and highest points of a second box, stored in the same way. This one is around
+    /// the corners that are within half a cell's diagonal of a surface, as there may be a part
+    /// of the solid beside them that contains no corner.
     near_low: array<atomic<u32>, 3>,
     near_high: array<atomic<u32>, 3>,
 }
 
-/// Half a cell's diagonal, in voxels: no point is further from its cell's nearest corner.
+/// Half a cell's diagonal, in voxels. No point is further than this from the nearest corner of
+/// its cell.
 const HALF_DIAGONAL: f32 = 0.5 * sqrt(3.0) * f32(BRICK);
 
 @group(1) @binding(0)
 var<storage, read_write> found: Found;
 
-// The box of the workgroup's points, kept as `Found` keeps it, so that each workgroup
-// touches the buffer once rather than each corner.
+// The box of the points that this workgroup finds, stored in the same way as in `Found`. With
+// this, each workgroup writes to the buffer once, instead of once for each corner.
 var<workgroup> group_low: array<atomic<u32>, 3>;
 var<workgroup> group_high: array<atomic<u32>, 3>;
 var<workgroup> group_near_low: array<atomic<u32>, 3>;
 var<workgroup> group_near_high: array<atomic<u32>, 3>;
 
-/// Adds `point`, in voxels, to the workgroup's box.
+/// Extends the workgroup's box to include `point`, which is in voxels.
 fn include(point: vec3<f32>) {
     for (var axis = 0u; axis < 3u; axis++) {
         atomicMax(&group_low[axis], ~order_key(point[axis]));
@@ -49,8 +55,8 @@ fn include(point: vec3<f32>) {
     }
 }
 
-// One invocation per corner of the grid's cells, which looks at the edges from it to the
-// next corner along each axis.
+// There is one invocation for each corner of the grid's cells. It looks at the edges from that
+// corner to the next one along each axis.
 @compute @workgroup_size(4, 4, 4)
 fn extent(
     @builtin(global_invocation_id) corner: vec3<u32>,

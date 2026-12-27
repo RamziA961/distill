@@ -1,6 +1,6 @@
-// Grows the shape outward by `amount` model units, or shrinks it if negative.
+// Grows the shape outward by `amount` model units, or shrinks it if `amount` is negative.
 //
-// Exact only while the input is a true distance; after scripts that bend the field, the
+// This is only exact while the input is a true distance. After scripts that bend the field, the
 // offset is uneven.
 
 override amount: f32 = 0.05;

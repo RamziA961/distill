@@ -1,9 +1,13 @@
-// The passes of a script step that do not run the script: `choose` gives bricks to the
-// cells near the output's surface, once the script has run at every corner, and
-// `arguments` sizes the dispatch that runs it in those bricks. Then `leaks` finds cells
-// without a brick that the bricks' faces show the surface comes near, and rounds of
-// `begin_round`, `choose_marked`, `arguments` and the script give them bricks. Last,
-// `propagate` sets the flags the output's readers go by. See `script.wesl`.
+// The passes of a script step that do not run the script itself. See `script.wesl` for the step
+// as a whole.
+//
+// 1. Once the script has run at every corner, `choose` gives bricks to the cells near the
+//    output's surface.
+// 2. `arguments` sets the size of the dispatch that runs the script in those bricks.
+// 3. `leaks` looks at the faces of the bricks to find cells without a brick that the surface
+//    comes near. In rounds, `begin_round` and `choose_marked` give those cells bricks,
+//    `arguments` runs again, and the script fills them.
+// 4. `propagate` sets the flags that tell readers of the output what to expect.
 
 import package::sparse::{
     BRICK, Band, Counted, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,
@@ -15,29 +19,29 @@ import package::script::{
     pool_capacity,
 };
 
-// The workgroups of the dispatch running the script in the bricks, which reads them from
-// here; written by `arguments`.
+// The number of workgroups for the dispatch that runs the script in the bricks. `arguments`
+// writes it, and the dispatch reads it from here.
 @group(2) @binding(0)
 var<storage, read_write> dispatch: array<u32, 3>;
 
-// The bricks of the latest round `arguments` sizes the dispatch for: from the first of
-// these, counted from the round's first, to before the second.
+// The bricks of the latest round that `arguments` prepares a dispatch for: from the first of
+// these numbers up to, but not including, the second. They count from the round's first brick.
 @group(2) @binding(2)
 var<uniform> part: vec4<u32>;
 
-// The input's counter, read by `propagate` for the flags the input's steps found.
+// The input's counter, from which `propagate` reads the flags of the steps before.
 @group(2) @binding(1)
 var<storage, read> input_counter: Counted;
 
-// The cells of the output its surface leaked into, cleared as the step starts.
+// The cells that the output's surface leaked into. Cleared at the start of the step.
 @group(3) @binding(0)
 var<storage, read_write> marks: Marks;
 
-// Same as distill_core's sparse REACH.
+// Must match REACH in distill_core's sparse module.
 const REACH: u32 = 1u;
 
-// Gives `cell` of the output a brick, if the pool has room; counted either way, so the run
-// can be done again with a larger pool.
+// Gives `cell` of the output a brick, if the pool has room. The brick is counted either way, so
+// that the run can be repeated with a larger pool.
 fn give_brick(cell: vec3<u32>, index: u32) {
     let slot = atomicAdd(&output_counter.count, 1u);
     if (slot < pool_capacity()) {
@@ -46,16 +50,22 @@ fn give_brick(cell: vec3<u32>, index: u32) {
     }
 }
 
-// Whether `cell`, of `n`, gets a brick: if its corners lie on both sides of the surface; or unless its
-// corners show the output cannot come within its band of any voxel the brick is chosen by,
-// those of the brick and REACH past it (see `corners_prove_far`). The output changes no
-// faster than its gradient at a corner, as the corner's three edges show it, and at least
-// as fast as a distance. Steepness finer than a cell, which the corners cannot show, is
-// checked afterwards: see `leaks`. The corners find surface a step makes or moves, such as
-// a shell's inner wall or an offset, and drop the input's bricks where its surface moved
-// away, so a step's bricks are not every step's before it. But an input brick that the
-// input's own corners would have proved far holds detail too fine for corners to see, such
-// as noise, which the step may carry on: it is kept.
+// Whether `cell`, one of `n`, gets a brick. It does in any of these cases:
+//
+// - Its corners lie on both sides of the surface.
+// - Its corners cannot prove that the output stays outside its band. This is about every voxel
+//   that decides whether a cell gets a brick: those of the brick itself, and REACH voxels past
+//   it (see `corners_prove_far`). The output is assumed to change no faster than its steepest
+//   gradient at a corner, judged by the corner's three edges, and at least as fast as a
+//   distance. Corners cannot show steepness finer than a cell, so that is checked afterwards:
+//   see `leaks`.
+// - Its input has a brick there, although the input's own corners prove it to be far from the
+//   surface. That brick must hold detail too fine for corners to show, such as noise, and the
+//   step may carry that detail on.
+//
+// This finds surfaces that the step creates or moves, such as the inner wall of a shell, or an
+// offset. It also drops the input's bricks where the surface has moved away, so that a step does
+// not collect the bricks of every step before it.
 fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
     let index = cell_index_of(cell, n);
     let origin = vec3<i32>(cell * BRICK);
@@ -72,8 +82,8 @@ fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
         input[corner] = field_coarse[corner_index];
         at[corner] = vec3<i32>(corner_voxel_of(cell + step, grid.resolution));
     }
-    // How steep the output is about the cell: the longest gradient its corners show,
-    // each from its three edges, and at least as steep as a distance.
+    // How steep the output is around the cell. This is the longest gradient at any of its
+    // corners, each from the corner's three edges, and at least the steepness of a distance.
     var steepness = 1.0;
     for (var corner = 0u; corner < 8u; corner++) {
         var gradient = vec3<f32>(0.0);
@@ -91,15 +101,15 @@ fn needs_brick(cell: vec3<u32>, n: vec3<u32>) -> bool {
         inside += u32(values[corner] < 0.0);
     }
     let far = corners_prove_far(scaled, at, first, end, band);
-    // Judged against the band the input holds, as steep as a distance, so as many such
-    // bricks as may be are kept.
+    // This uses the band that the input holds, and assumes the steepness of a distance, so that
+    // as many of these bricks as possible are kept.
     let fine_detail =
         field_table[index] != EMPTY && corners_prove_far(input, at, first, end, input_band);
     return fine_detail || !far || (inside != 0u && inside != 8u);
 }
 
-// Gives bricks to the cells that need one. A cell past the pool's capacity gets none, but
-// is counted, so the run can be redone with a larger pool.
+// Gives bricks to the cells that need one. Once the pool is full, further cells get none, but
+// are still counted, so that the run can be repeated with a larger pool.
 @compute @workgroup_size(4, 4, 4)
 fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -113,9 +123,8 @@ fn choose(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// Counts the cells of the output that need a brick and leaves every one without, in place
-// of `choose`: a step run at its corners alone, over a field of corners alone, as a rough
-// look at its result needs.
+// Counts the cells of the output that need a brick, but gives them none. This is used instead of
+// `choose` for a rough look, in which a step only runs at the corners of the cells.
 @compute @workgroup_size(4, 4, 4)
 fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -128,17 +137,17 @@ fn count_bricks(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// Starts a round of bricks for cells `leaks` marked: the round's bricks come after those
-// given so far, and its leaks are counted afresh.
+// Starts a round of bricks for the cells that `leaks` marked. The bricks of this round come
+// after all those given before, and its leaks are counted from zero.
 @compute @workgroup_size(1)
 fn begin_round() {
     output_counter.first = min(atomicLoad(&output_counter.count), pool_capacity());
     atomicStore(&marks.leaks, 0u);
 }
 
-// Gives a brick to each cell without one that `leaks` marked. Not once the pool has run
-// out: its cells without a brick leak as a matter of course, and the run is done again
-// with room.
+// Gives a brick to each cell that `leaks` marked and that has none. This does nothing once the
+// pool has run out: cells that got no brick for that reason always leak, and the run is repeated
+// with more room anyway.
 @compute @workgroup_size(4, 4, 4)
 fn choose_marked(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -151,8 +160,9 @@ fn choose_marked(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// The corners of `cell` of the field `sparse_field.wesl` binds, interpolated at voxel `at`,
-// in voxels: what a cell without a brick holds, before its faces hold it.
+// The value at voxel `at`, in voxels, interpolated from the corners of `cell` in the field that
+// `sparse_field.wesl` binds. This is what a cell without a brick holds, before it is limited by
+// its neighbours' faces.
 fn corners_at(cell: vec3<u32>, at: vec3<u32>) -> f32 {
     let n = cells_of(grid.resolution);
     let low = corner_voxel_of(cell, grid.resolution);
@@ -168,13 +178,15 @@ fn corners_at(cell: vec3<u32>, at: vec3<u32>) -> f32 {
     return value;
 }
 
-// Finds where the output's surface reaches a cell without a brick, which `choose` proved
-// could not happen: detail finer than a cell, steeper than its corners show. Run with the
-// output bound as the field `sparse_field.wesl` reads. Each cell with a brick looks at
-// its faces shared with cells without one, values the brick holds. A value within the
-// band, or on the other side of the surface from the corners of the cell across, marks
-// that cell and counts a leak: a cell proved far has every voxel of its faces past the
-// band, on the side of all its corners.
+// Finds where the output's surface reaches a cell without a brick. `choose` ruled this out, but
+// only for what the corners show, and the output may have detail finer than a cell and steeper
+// than that. The output is bound here as the field that `sparse_field.wesl` reads.
+//
+// Each cell with a brick checks the faces that it shares with cells without one, using the
+// brick's own values. In a cell that really is far from the surface, every value on its faces is
+// outside the band and has the same sign as all its corners. So if a value is within the band,
+// or has a different sign from the corners of the cell across the face, that cell is marked and
+// a leak is counted.
 @compute @workgroup_size(4, 4, 4)
 fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
     let n = cells_of(grid.resolution);
@@ -205,7 +217,7 @@ fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
             if (field_table[index] != EMPTY) {
                 continue;
             }
-            // The face's layer of the brick, past which the grid may end.
+            // This is the layer of the brick on that face. The grid may end before it.
             let layer = side * BRICK;
             if (cell[axis] * BRICK + layer > last[axis]) {
                 continue;
@@ -230,10 +242,10 @@ fn leaks(@builtin(global_invocation_id) cell: vec3<u32>) {
     }
 }
 
-// Sets the output's flags from what its passes found and its input's flags: see
-// distill_gpu's `FieldFlags`. A field the latest round still found leaks in may have its
-// surface in a cell without a brick; one that ran out of bricks, or read a field that did,
-// is not whole.
+// Sets the output's flags from what its passes found and from its input's flags: see
+// distill_gpu's `FieldFlags`. If the latest round still found leaks, the surface may lie in a
+// cell without a brick. If the field ran out of bricks, or was made from a field that did, it is
+// not whole.
 @compute @workgroup_size(1)
 fn propagate() {
     var flags = input_counter.flags & NOT_WHOLE;
@@ -246,11 +258,11 @@ fn propagate() {
     atomicStore(&output_counter.flags, flags);
 }
 
-// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
+// The most workgroups that a dispatch can have along an axis, under WebGPU's default limits.
 const MAX_WORKGROUPS: u32 = 65535u;
 
-// One workgroup a brick of the part of the latest round, along x and on along y past
-// MAX_WORKGROUPS.
+// There is one workgroup for each brick in this part of the latest round. They are placed along
+// x, and continue along y after MAX_WORKGROUPS.
 @compute @workgroup_size(1)
 fn arguments() {
     let end = min(atomicLoad(&output_counter.count), pool_capacity());

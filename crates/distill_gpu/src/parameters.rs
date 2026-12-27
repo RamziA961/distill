@@ -1,10 +1,11 @@
 //! A script's parameters: its `override` declarations, and how their values reach the GPU.
 //!
-//! An override is a constant: a pipeline is built for one value of it, which takes the
-//! driver from milliseconds to seconds. So a script is rewritten before it is built, each
-//! override becoming a private variable of the same name that the entry points load from a
-//! uniform, and one pipeline runs with any values. Steps run as fast either way. Only a
-//! parameter WGSL needs as a constant, such as an array's size, stays an override.
+//! In WGSL, an override is a constant, so each new value needs a new pipeline. Building one
+//! takes the driver anywhere from milliseconds to seconds. To avoid that, scripts are rewritten
+//! before they are built. Each override becomes a private variable of the same name, and the
+//! entry points load its value from a uniform. One pipeline can then run with any values, and
+//! steps run just as fast. A parameter only stays an override if WGSL needs it to be a constant,
+//! for example as an array's size.
 
 use std::{
     collections::HashSet,
@@ -16,7 +17,7 @@ use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
 
 use crate::{ScriptError, script::wgsl_type_name};
 
-/// The type of a script parameter, which decides the values it takes.
+/// The type of a script parameter, which determines the values it can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterType {
     F32,
@@ -26,8 +27,8 @@ pub enum ParameterType {
 }
 
 impl ParameterType {
-    /// Whether `value` can be given for a parameter of this type: integers must be whole and
-    /// in range, booleans 0 or 1, and floats finite in f32.
+    /// Whether a parameter of this type can be set to `value`. Integers must be whole and in
+    /// range, booleans must be 0 or 1, and floats must be finite as an f32.
     pub fn accepts(self, value: f64) -> bool {
         match self {
             Self::F32 => (value as f32).is_finite(),
@@ -39,8 +40,8 @@ impl ParameterType {
         }
     }
 
-    /// `value`, which this type accepts, as it is told and written: an f32 as the shortest
-    /// number that is the same f32.
+    /// `value` as it is shown and written, for a value that this type accepts. An f32 becomes
+    /// the shortest number that rounds to the same f32.
     pub(crate) fn told(self, value: f64) -> f64 {
         match self {
             Self::F32 => {
@@ -51,7 +52,7 @@ impl ParameterType {
         }
     }
 
-    /// The bits a uniform holds `value`, which this type accepts, as.
+    /// The bits that hold `value` in a uniform, for a value that this type accepts.
     fn bits(self, value: f64) -> u32 {
         match self {
             Self::F32 => (value as f32).to_bits(),
@@ -60,7 +61,8 @@ impl ParameterType {
         }
     }
 
-    /// WGSL reading a value of this type from `word`, a `u32` holding its [`Self::bits`].
+    /// WGSL code that reads a value of this type from `word`, a `u32` that holds its
+    /// [`Self::bits`].
     fn read(self, word: &str) -> String {
         match self {
             Self::F32 | Self::I32 => format!("bitcast<{self}>({word})"),
@@ -81,17 +83,17 @@ impl std::fmt::Display for ParameterType {
     }
 }
 
-/// What guides whoever sets a parameter's value.
+/// Limits that guide whoever sets a parameter's value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Limits {
     pub min: Option<f64>,
     pub max: Option<f64>,
-    /// What it changes by as it is dragged.
+    /// How much the value changes by as it is dragged.
     pub nudge: Option<f64>,
 }
 
 impl Limits {
-    /// What is wrong with them, if anything is.
+    /// Returns what is wrong with the limits, if anything is.
     pub(crate) fn check(&self) -> Result<(), &'static str> {
         if let (Some(min), Some(max)) = (self.min, self.max)
             && min > max
@@ -104,14 +106,14 @@ impl Limits {
         }
     }
 
-    /// Whether a parameter of type `ty` can have them: each is a value it takes, and a bool
-    /// has none.
+    /// Whether a parameter of type `ty` can have these limits. Each limit must be a value that
+    /// the type accepts, and a bool cannot have limits.
     pub(crate) fn suit(&self, ty: ParameterType) -> bool {
         let mut given = [self.min, self.max, self.nudge].into_iter().flatten();
         given.all(|value| ty != ParameterType::Bool && ty.accepts(value))
     }
 
-    /// `value`, or the nearest to it within them.
+    /// `value` if it is within the limits, or else the nearest value that is.
     pub fn nearest(&self, value: f64) -> f64 {
         let value = self.min.map_or(value, |min| value.max(min));
         self.max.map_or(value, |max| value.min(max))
@@ -121,7 +123,8 @@ impl Limits {
         self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
     }
 
-    /// "from 0 to 1", "at least 0" or "at most 1", if there are any.
+    /// The limits as text: "from 0 to 1", "at least 0" or "at most 1". `None` if there are no
+    /// limits.
     pub fn in_words(&self) -> Option<String> {
         match (self.min, self.max) {
             (Some(min), Some(max)) => Some(format!("from {min} to {max}")),
@@ -137,23 +140,23 @@ impl Limits {
 pub struct Parameter {
     pub name: String,
     pub ty: ParameterType,
-    /// The value it takes when none is given, if it is a number or comes to one without any
-    /// other parameter.
+    /// The value used when none is given. It is only known if it is written as a number, or can
+    /// be worked out without any other parameter.
     pub default: Option<f64>,
-    /// How the script works its value out, if it is not written as a number.
+    /// The formula that the script uses to work out the value, if it is not written as a number.
     pub formula: Option<String>,
-    /// Whether it has no default, so a value must be given.
+    /// Whether the parameter has no default, so that a value must be given.
     pub required: bool,
-    /// What the values 0, 1 and on are called, if it is a choice between them.
+    /// The names of the values 0, 1 and so on, if the parameter is a choice between them.
     pub choices: Vec<String>,
-    /// How far it is set, though the script may hold any value.
+    /// The limits within which the value is set. The script itself may hold any value.
     pub limits: Limits,
-    /// What the comment above it says it is.
+    /// The description in the comment above the parameter.
     pub about: Option<String>,
 }
 
 impl Parameter {
-    /// Refuses `value` if it is past the limits.
+    /// Returns an error if `value` is outside the limits.
     pub(crate) fn check_limits(&self, value: f64) -> Result<(), ScriptError> {
         match self.limits.in_words() {
             Some(limits) if !self.limits.contain(value) => Err(ScriptError::PastLimits {
@@ -165,7 +168,7 @@ impl Parameter {
         }
     }
 
-    /// Refuses `value` if it is not one this takes.
+    /// Returns an error if the parameter cannot take `value`.
     pub(crate) fn check(&self, value: f64) -> Result<(), ScriptError> {
         let name = || self.name.clone();
         if !self.ty.accepts(value) {
@@ -188,19 +191,20 @@ impl Parameter {
     }
 }
 
-/// Values for a script's parameters, as [`crate::Script::values`] checked them.
+/// Values for a script's parameters, checked by [`crate::Script::values`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptValues {
-    /// Those built into the script's pipelines, where given.
+    /// The given values that are built into the script's pipelines.
     constants: Vec<(String, f64)>,
-    /// The bits of those it loads as it runs, in the order it does.
+    /// The bits of the values that the script loads as it runs, in the order in which it loads
+    /// them.
     loaded: Vec<u32>,
 }
 
 impl Hash for ScriptValues {
     fn hash<H: Hasher>(&self, state: &mut H) {
         for (name, value) in &self.constants {
-            // Added to, as 0 and -0 are equal.
+            // 0 and -0 are equal, so they need the same hash. Adding zero turns -0 into 0.
             (name, (value + 0.0).to_bits()).hash(state);
         }
         self.loaded.hash(state);
@@ -208,7 +212,8 @@ impl Hash for ScriptValues {
 }
 
 impl ScriptValues {
-    /// `given`, checked, for a script that loads `loaded` as it runs.
+    /// Wraps values that have been checked. `given` holds the values, and `loaded` lists the
+    /// parameters that the script loads as it runs.
     pub(crate) fn new(loaded: &[Parameter], given: &[(&str, f64)]) -> Self {
         let mut constants: Vec<_> = given
             .iter()
@@ -232,7 +237,7 @@ impl ScriptValues {
         }
     }
 
-    /// Whether the pipelines built for these values run `other` too.
+    /// Whether pipelines built for these values can also run `other`.
     pub fn share_pipelines(&self, other: &Self) -> bool {
         self.constants == other.constants
     }
@@ -244,8 +249,8 @@ impl ScriptValues {
             .collect()
     }
 
-    /// What the uniform the script loads its values from holds: never empty, as a buffer
-    /// may not be.
+    /// The contents of the uniform that the script loads its values from. It is never empty,
+    /// because a buffer cannot be.
     pub(crate) fn uniform(&self) -> Vec<u32> {
         let mut words = self.loaded.clone();
         words.resize(words.len().max(1).next_multiple_of(4), 0);
@@ -253,8 +258,8 @@ impl ScriptValues {
     }
 }
 
-/// Checks that `given` names only `parameters`, suits their types and covers those without
-/// a default.
+/// Checks that `given` only names parameters in `parameters`, that each value suits its
+/// parameter's type, and that every parameter without a default has a value.
 pub(crate) fn check(parameters: &[Parameter], given: &[(&str, f64)]) -> Result<(), ScriptError> {
     for &(name, value) in given {
         let Some(parameter) = parameters.iter().find(|p| p.name == name) else {
@@ -271,7 +276,7 @@ pub(crate) fn check(parameters: &[Parameter], given: &[(&str, f64)]) -> Result<(
     }
 }
 
-/// The parameters `module`, a script, declares.
+/// The parameters that the script `module` declares.
 pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
     module
         .overrides
@@ -331,9 +336,9 @@ fn literal_value(literal: Literal) -> Option<f64> {
     })
 }
 
-/// The names of the overrides of `module`, a script, that its pipelines must be built with:
-/// those its global declarations use, such as an array's size or another override's
-/// default, and those whose own default is worked out rather than written as a number.
+/// The names of the overrides in the script `module` that must be built into its pipelines.
+/// There are two kinds: those used by its global declarations, such as an array's size or the
+/// default of another override, and those whose own default is a formula instead of a number.
 pub(crate) fn needed_to_build(module: &Module) -> HashSet<&str> {
     let used = module
         .global_expressions
@@ -359,13 +364,14 @@ pub(crate) fn needed_to_build(module: &Module) -> HashSet<&str> {
         .collect()
 }
 
-/// `source`, a script that compiles, with each override in `loaded` made a private variable
-/// on the same line, so errors keep theirs, and `distill_load_values`, which the entry points
-/// call to fill them.
+/// Rewrites `source`, a script that compiles, so that it loads the parameters in `loaded` as it
+/// runs. Each of their overrides becomes a private variable on the same line, so that errors
+/// keep their line numbers. A function `distill_load_values` is added, which the entry points
+/// call to fill the variables.
 pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
     let unit: TranslationUnit = source.parse().expect("the script compiled");
     let mut script = source.to_string();
-    // From the last, so the places of those before stay as they are.
+    // Edit from the last to the first, so that the positions of the earlier ones stay valid.
     for node in unit.global_declarations.iter().rev() {
         let GlobalDeclaration::Declaration(declaration) = node.node() else {
             continue;
@@ -382,7 +388,8 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
         }
     }
 
-    // Four to a vector, as a uniform's array elements take 16 bytes each.
+    // Pack four values into each vector, because the elements of an array in a uniform take 16
+    // bytes each.
     let uniform = if loaded.is_empty() {
         String::new()
     } else {
@@ -531,7 +538,7 @@ mod tests {
         );
     }
 
-    /// The parameters of a script that its pipelines are built with, in order.
+    /// The parameters that a script's pipelines are built with, in order.
     fn built_in(source: &str) -> Vec<&'static str> {
         let script = compile(source).unwrap_or_else(|e| panic!("{e}"));
         let names = ["a", "b", "c"];
@@ -544,13 +551,13 @@ mod tests {
             .collect()
     }
 
-    /// Values are loaded as a script runs, but for those WGSL needs to build it.
+    /// Values are loaded as a script runs, except those that WGSL needs in order to build it.
     #[test]
     fn only_parameters_needed_to_build_are_built_in() {
         let sdf = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - a - b - f32(c); }";
         let with = |parameters: &str| built_in(&format!("{parameters}\n{sdf}"));
         assert!(with("override a: f32; override b: f32 = 1.0; override c: u32;").is_empty());
-        // `b` is worked out from `a`, and `c` is not.
+        // `b` is worked out from `a`, but `c` is not.
         assert_eq!(
             with("override a: f32; override b: f32 = a * 2.0; override c: u32;"),
             ["a", "b"]
@@ -564,8 +571,8 @@ mod tests {
         );
     }
 
-    /// Values share pipelines unless they differ in one that is built in. A value left out
-    /// is its default.
+    /// Two sets of values share pipelines unless they differ in a value that is built in. A
+    /// value that is left out counts as its default.
     #[test]
     fn values_share_pipelines_unless_built_in() {
         let script = compile(
@@ -584,7 +591,8 @@ mod tests {
         assert!(!first.share_pipelines(&values(&[("size", 3.0)])));
     }
 
-    /// A number changed keeps the programs; what is compiled in, or does not compile, does not.
+    /// Changing a number keeps the compiled programs. Changing something that is compiled in, or
+    /// that does not compile, does not.
     #[test]
     fn numbers_loaded_change_without_compiling() {
         let source = "override size: u32 = 1u; override amount: f32 = 0.5;
@@ -618,8 +626,9 @@ mod tests {
         }
     }
 
-    /// A parameter written over several lines, or after others on one, or shadowed by a
-    /// local of its name, is still loaded, and the lines after it stay where they were.
+    /// A parameter is still loaded if it is written over several lines, follows others on the
+    /// same line, or is shadowed by a local variable with its name. The lines after it keep
+    /// their numbers.
     #[test]
     fn a_rewritten_script_keeps_its_lines() {
         let source = "override a: f32 = 1.0; override b: f32 =\n    2.0;\n\

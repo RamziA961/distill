@@ -1,4 +1,4 @@
-//! Mesh to SDF on the GPU.
+//! Turns a mesh into an SDF on the GPU.
 
 use std::{ops::Range, sync::Arc};
 
@@ -18,10 +18,10 @@ use crate::{
     },
 };
 
-/// Must match the `@workgroup_size` of `voxelize.wesl`'s passes over cells and corners.
+/// Must match `@workgroup_size` of the passes over cells and corners in `voxelize.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// `Sorted` in `voxelize.wesl`, two words.
+/// The size of `Sorted` in `voxelize.wesl`, which has two words.
 const SORTED_BYTES: u64 = 8;
 
 /// Samples the signed distance to a mesh into a [`SparseSdf`]: see `voxelize.wesl`.
@@ -42,35 +42,38 @@ pub struct Voxelizer {
     copy_layout: wgpu::BindGroupLayout,
 }
 
-/// A mesh made ready to voxelize into a field of its own, in parts that can be spread over
-/// frames: the coarse grid's layers, then, once the cells near the surface are given
-/// bricks, counted and given a pool, the bricks: copied from a field of the mesh voxelized
-/// before where it holds them, and sampled where not.
+/// A mesh that is ready to be voxelized into its own field. The work can be split into parts and
+/// spread over frames:
+///
+/// 1. Sample the layers of the coarse grid.
+/// 2. Give bricks to the cells near the surface, count them, and create a pool for them.
+/// 3. Fill the bricks. If the mesh was voxelized before, the bricks that the earlier field
+///    already holds are copied, and the others are sampled.
 pub struct Voxelization {
     field: SparseSdf,
     mesh: wgpu::BindGroup,
-    /// The grid, the coarse grid and which corners fix the sign, for `sample_coarse` and
-    /// `choose`; the grid alone, for `sample_bricks`.
+    /// The grid, the coarse grid, and which corners fix the sign, for `sample_coarse` and
+    /// `choose`. For `sample_bricks`, only the grid.
     corners: wgpu::BindGroup,
     grid: wgpu::BindGroup,
-    /// The table, the bricks' cells and their count, for `choose`; the bricks' cells alone,
-    /// for `sample_bricks`.
+    /// The table, the cells of the bricks and their count, for `choose`. For `sample_bricks`,
+    /// only the cells of the bricks.
     cells: wgpu::BindGroup,
     brick_cells: wgpu::BindGroup,
-    /// How many bricks were given out, on its way back.
+    /// How many bricks were given out, while it is read back.
     count: Arc<WordProbe>,
-    /// How many of them to sample and to copy: `Sorted` in `voxelize.wesl`.
+    /// How many bricks to sample and how many to copy: `Sorted` in `voxelize.wesl`.
     sorted: wgpu::Buffer,
-    /// The field voxelized before, for `choose`.
+    /// The field from an earlier voxelization, for `choose`.
     held: wgpu::BindGroup,
-    /// What `copy_bricks` reads of it, if there is one.
+    /// What `copy_bricks` reads from that field, if there is one.
     copied: Option<Copied>,
-    /// The bricks, once given a pool.
+    /// The chosen bricks, once there is a pool for them.
     bricks: Option<ChosenBricks>,
 }
 
-/// What copying bricks reads of the field they are held in: `Held` in `voxelize.wesl`, its
-/// table and its pool.
+/// What is read from the field that bricks are copied from: `Held` in `voxelize.wesl`, its table
+/// and its pool.
 struct Copied {
     held: wgpu::Buffer,
     table: wgpu::Buffer,
@@ -78,8 +81,8 @@ struct Copied {
 }
 
 impl Copied {
-    /// What copying bricks of `held` into a field on `grid` reads, if its voxels lie where
-    /// `grid`'s do.
+    /// Prepares to copy bricks of `held` into a field on `grid`. Returns `None` if the voxels of
+    /// the two grids do not lie in the same places.
     fn new(device: &wgpu::Device, grid: &SdfGrid, held: &SparseSdf) -> Option<Self> {
         let offset = grid.cells_from(held.grid())?;
         let uniform = GpuHeld {
@@ -96,38 +99,40 @@ impl Copied {
     }
 }
 
-/// The bricks a mesh's cells were given: see [`Voxelizer::record_choose`].
+/// How many bricks the mesh's cells were given: see [`Voxelizer::record_choose`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChosenBricks {
-    /// Those to sample.
+    /// The number of bricks to sample.
     pub fresh: u32,
-    /// Those a field voxelized before holds, to copy from it.
+    /// The number of bricks to copy from an earlier field that already holds them.
     pub held: u32,
 }
 
 impl ChosenBricks {
-    /// All of them.
+    /// The total number of bricks.
     pub fn count(self) -> u32 {
         self.fresh + self.held
     }
 }
 
-/// The bricks a mesh's cells were given, on their way back from the GPU.
+/// The numbers of bricks that the mesh's cells were given, while they are read back from the
+/// GPU.
 #[derive(Clone)]
 pub struct BrickChoice(Arc<WordProbe>);
 
 impl BrickChoice {
-    /// Starts reading them back, once the encoder that chose them is submitted.
+    /// Starts reading the numbers back. Call this once the encoder that chose the bricks is
+    /// submitted.
     pub fn start(&self) {
         self.0.start();
     }
 
-    /// The bricks, once back, without waiting.
+    /// The numbers if they have arrived. This does not wait.
     pub fn poll(&self, device: &wgpu::Device) -> Option<Result<ChosenBricks, ReadbackError>> {
         Some(self.0.poll(device)?.map(chosen))
     }
 
-    /// Waits for them. For tests and tools that block.
+    /// Waits for the numbers. This is for tests and for tools that can block.
     pub fn wait(&self, device: &wgpu::Device) -> Result<ChosenBricks, ReadbackError> {
         self.0.wait(device).map(chosen)
     }
@@ -140,7 +145,7 @@ fn chosen(words: Vec<u32>) -> ChosenBricks {
     }
 }
 
-/// `Held` in `voxelize.wesl`.
+/// Mirrors `Held` in `voxelize.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
 struct GpuHeld {
@@ -150,7 +155,7 @@ struct GpuHeld {
     _pad: u32,
 }
 
-/// `Part` in `voxelize.wesl`.
+/// Mirrors `Part` in `voxelize.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuPart {
@@ -237,11 +242,12 @@ impl Voxelizer {
         })
     }
 
-    /// Voxelizes `bvh`'s mesh on `grid`, waiting for the GPU to count the bricks between
-    /// the passes, its band `band`. For tests and tools that block; see [`Self::prepare`] to
-    /// spread the work over frames. Returns the field and how many bricks it took, as many
-    /// as the mesh needs: no budget limits them here, only the GPU's largest pool, past
-    /// which it fails.
+    /// Voxelizes `bvh`'s mesh on `grid`, holding values as far from the surface as `band` says.
+    /// Returns the field and the number of bricks it took. The number is not limited by any
+    /// budget, but voxelizing fails if it exceeds the GPU's largest pool.
+    ///
+    /// This waits for the GPU to count the bricks between the passes, so it is for tests and for
+    /// tools that can block. To spread the work over frames, see [`Self::prepare`].
     pub fn voxelize(
         &self,
         device: &wgpu::Device,
@@ -254,8 +260,9 @@ impl Voxelizer {
         Ok((field, chosen.count()))
     }
 
-    /// [`Self::voxelize`], copying the bricks `held`, a field of the same mesh, holds
-    /// already. Returns how many bricks were sampled and how many copied.
+    /// Does the same as [`Self::voxelize`], but copies the bricks that `held`, an earlier field
+    /// of the same mesh, already holds. The counts returned say how many bricks were sampled and
+    /// how many were copied.
     pub fn voxelize_from(
         &self,
         device: &wgpu::Device,
@@ -280,11 +287,14 @@ impl Voxelizer {
         Ok((voxelization.into_field(), chosen))
     }
 
-    /// Voxelizes `bvh`'s mesh on `grid` at its cells' corners alone, giving no cell a
-    /// brick: a rough look at the mesh over a grid too large for bricks, such as to find
-    /// where a pipeline's result reaches before fitting the grid it runs on. The bricks it
-    /// would take to hold `band` are left in the field's counter. Records into `encoder`;
-    /// the field is written once the encoder is submitted.
+    /// Voxelizes `bvh`'s mesh on `grid`, but only at the corners of the cells, and gives no cell
+    /// a brick. This is a rough look at the mesh on a grid too large for bricks. It is used, for
+    /// example, to find how far a pipeline's result reaches, so that the grid it runs on can be
+    /// fitted.
+    ///
+    /// The field's counter is left with the number of bricks that it would take to hold `band`.
+    /// The work is recorded into `encoder`, and the field is written once the encoder is
+    /// submitted.
     pub fn voxelize_corners(
         &self,
         device: &wgpu::Device,
@@ -299,10 +309,12 @@ impl Voxelizer {
         voxelization.into_field()
     }
 
-    /// Uploads `bvh`'s mesh to voxelize on `grid`, holding its values in bricks as far from
-    /// its surface as `band` says. Bricks that `held`, a field of the same mesh voxelized
-    /// before, holds are copied from it rather than sampled, if its voxels lie where
-    /// `grid`'s do: see [`SdfGrid::cells_from`]. It must stay as it is until they are.
+    /// Uploads `bvh`'s mesh and prepares to voxelize it on `grid`, holding values in bricks as
+    /// far from the surface as `band` says.
+    ///
+    /// `held` is an earlier field of the same mesh. If its voxels lie in the same places as
+    /// those of `grid` (see [`SdfGrid::cells_from`]), the bricks it holds are copied instead of
+    /// being sampled again. It must not change until they have been copied.
     pub fn prepare(
         &self,
         device: &wgpu::Device,
@@ -312,7 +324,7 @@ impl Voxelizer {
         held: Option<&SparseSdf>,
     ) -> Voxelization {
         let storage = wgpu::BufferUsages::STORAGE;
-        // The pool is made once the bricks are counted.
+        // The pool is created once the bricks have been counted.
         let field = SparseSdf::new(device, grid, 0).expect("one brick fits any GPU");
         let band = uniform_buffer(device, "distill voxelize band", &band);
         let words = |label, count: u64| buffer(device, label, count.max(1) * 4, storage);
@@ -372,13 +384,13 @@ impl Voxelizer {
         }
     }
 
-    /// The bind group holding `bvh`'s mesh, uploaded.
+    /// Uploads `bvh`'s mesh and returns the bind group that holds it.
     fn mesh_group(&self, device: &wgpu::Device, bvh: &Bvh) -> wgpu::BindGroup {
         let upload = |label, contents: &[u8]| {
             filled_buffer(device, label, contents, wgpu::BufferUsages::STORAGE)
         };
         let triangles = bvh.gpu_triangles();
-        // A buffer is never empty: a piece of no length stands for no boundary.
+        // A buffer cannot be empty, so a piece of length zero stands for having no boundary.
         let none = [distill_core::GpuBoundary::zeroed()];
         let boundary = match bvh.boundary() {
             [] => &none[..],
@@ -396,7 +408,8 @@ impl Voxelizer {
         )
     }
 
-    /// The bind group saying which bricks `copied` holds: none, without it.
+    /// The bind group that says which bricks `copied` holds. Without `copied`, it says that
+    /// there are none.
     fn held_group(&self, device: &wgpu::Device, copied: Option<&Copied>) -> wgpu::BindGroup {
         let bind = |held, table| {
             buffer_group(
@@ -420,7 +433,7 @@ impl Voxelizer {
         }
     }
 
-    /// The bind group saying which `part` of the work a pass does, with `entries` after it.
+    /// The bind group that says which `part` of the work a pass does, followed by `entries`.
     fn part_group(
         &self,
         device: &wgpu::Device,
@@ -438,8 +451,8 @@ impl Voxelizer {
         group(device, "distill voxelize part", layout, &all)
     }
 
-    /// Records a pass sampling `layers` of `voxelization`'s coarse grid, timed by `timer`
-    /// if given: see [`Voxelization::coarse_layers`].
+    /// Records a pass that samples `layers` of `voxelization`'s coarse grid. The pass is timed
+    /// by `timer` if one is given. See [`Voxelization::coarse_layers`].
     pub fn record_coarse(
         &self,
         device: &wgpu::Device,
@@ -469,10 +482,10 @@ impl Voxelizer {
         }
     }
 
-    /// Records the pass giving bricks to the cells near the surface, once every layer of
-    /// the coarse grid is recorded, and sorting those to copy from those to sample. Once the
-    /// encoder is submitted, start reading the choice it returns; [`Self::give_pool`] then
-    /// needs it.
+    /// Records the pass that gives bricks to the cells near the surface, and separates the
+    /// bricks to copy from those to sample. Every layer of the coarse grid must be recorded
+    /// first. Once the encoder is submitted, start reading the choice that this returns, which
+    /// [`Self::give_pool`] needs.
     pub fn record_choose(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -499,9 +512,10 @@ impl Voxelizer {
         BrickChoice(voxelization.count.clone())
     }
 
-    /// Records the pass counting the cells that need a brick, and giving none one, in place of
-    /// [`Self::record_choose`] and the bricks, once every layer of the coarse grid is
-    /// recorded: the field is its corners alone. See [`Self::voxelize_corners`].
+    /// Records a pass that counts the cells that need a brick, but gives them none. It is used
+    /// instead of [`Self::record_choose`] and the passes for bricks, so that the field consists
+    /// only of its corners. Every layer of the coarse grid must be recorded first. See
+    /// [`Self::voxelize_corners`].
     pub fn record_count(&self, encoder: &mut wgpu::CommandEncoder, voxelization: &Voxelization) {
         let n = sparse::cells(voxelization.field.grid());
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -514,8 +528,8 @@ impl Voxelizer {
         dispatch_over(&mut pass, WORKGROUP_SIZE, n);
     }
 
-    /// Gives `voxelization`'s field a pool for the bricks `chosen`, as [`BrickChoice`] read
-    /// them.
+    /// Gives `voxelization`'s field a pool for the bricks in `chosen`, which come from
+    /// [`BrickChoice`].
     pub fn give_pool(
         &self,
         device: &wgpu::Device,
@@ -527,12 +541,12 @@ impl Voxelizer {
         Ok(())
     }
 
-    /// Records a pass sampling `bricks` of `voxelization`'s fresh ones, given a pool, timed
-    /// by `timer` if given.
+    /// Records a pass that samples some of `voxelization`'s bricks. `bricks` is a range within
+    /// those to sample. The pass is timed by `timer` if one is given.
     ///
     /// # Panics
     ///
-    /// Without a pool from [`Self::give_pool`].
+    /// Panics if [`Self::give_pool`] has not been called.
     pub fn record_bricks(
         &self,
         device: &wgpu::Device,
@@ -568,12 +582,12 @@ impl Voxelizer {
         }
     }
 
-    /// Records a pass copying `bricks` of those the field voxelized before holds, as
-    /// [`Self::record_bricks`] samples the others.
+    /// Records a pass that copies some of the bricks that the earlier field already holds.
+    /// `bricks` is a range within those to copy. See [`Self::record_bricks`] for the others.
     ///
     /// # Panics
     ///
-    /// Without a pool from [`Self::give_pool`].
+    /// Panics if [`Self::give_pool`] has not been called.
     pub fn record_copies(
         &self,
         device: &wgpu::Device,
@@ -614,21 +628,21 @@ impl Voxelizer {
     }
 }
 
-/// Dispatches a workgroup for each of `count` bricks.
+/// Dispatches one workgroup for each of `count` bricks.
 fn dispatch_each(pass: &mut wgpu::ComputePass, count: u32) {
     let groups = workgroups(count);
     pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }
 
 impl Voxelization {
-    /// The coarse grid's layers along z, and its points in each: what
-    /// [`Voxelizer::record_coarse`] samples a part of.
+    /// The number of layers along z in the coarse grid, and the number of points in each layer.
+    /// [`Voxelizer::record_coarse`] samples a part of these layers.
     pub fn coarse_layers(&self) -> (u32, u64) {
         let n = sparse::cells(self.field.grid()) + 1;
         (n.z, u64::from(n.x) * u64::from(n.y))
     }
 
-    /// The field, once every brick is recorded.
+    /// The field. Call this once every brick has been recorded.
     pub fn into_field(self) -> SparseSdf {
         self.field
     }

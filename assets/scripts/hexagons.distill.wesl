@@ -1,4 +1,4 @@
-// Covers a model of any shape in six-sided tiles, laid on from three sides.
+// Covers a model of any shape with six-sided tiles, laid on from three sides.
 
 import distill::pattern::{facing, hexagons};
 import distill::script::surface_normal;
@@ -7,7 +7,7 @@ import distill::script::surface_normal;
 override depth: f32 = 0.03;
 // How wide a tile is, in model units.
 override size: f32 = 0.3;
-// How wide the grooves are, as a part of a tile.
+// How wide the grooves are, as a fraction of a tile.
 override gap: f32 = 0.3;
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
