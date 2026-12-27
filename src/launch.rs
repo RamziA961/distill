@@ -12,8 +12,9 @@ use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 /// The result is written as a mesh or as PNG slices. An object can also start empty, with steps
 /// that add its shapes.
 ///
-/// Every command opens the window. Without a command, the window opens with nothing in it. With
-/// `--headless`, `export` and `measure` run without a window and exit once they are done.
+/// Without a command, the window opens with nothing in it. `new`, `open`, `export` and `measure`
+/// open it too. With `--headless`, `export` and `measure` run without a window and exit once they
+/// are done. `mcp` and `call` are for agents and scripts, which use the windows that are open.
 #[derive(Parser, Debug, PartialEq)]
 #[command(name = "distill", version)]
 pub struct Launch {
@@ -37,6 +38,20 @@ pub enum LaunchCommand {
     },
     /// Opens a .distill object, or an OBJ, STL or glTF mesh as an object without steps.
     Open { file: PathBuf },
+    /// Runs an MCP server on stdin and stdout, through which an agent can use the app.
+    ///
+    /// MCP clients start this themselves. It uses a window that is open, or opens one.
+    #[cfg(not(target_family = "wasm"))]
+    Mcp,
+    /// Calls a method of an open window's control server, and prints the answer as JSON.
+    #[cfg(not(target_family = "wasm"))]
+    Call {
+        /// The method, such as `distill/status`.
+        method: String,
+        /// Its parameters, as JSON.
+        #[arg(default_value = "{}")]
+        params: String,
+    },
     #[command(flatten)]
     Job(Job),
 }
@@ -279,6 +294,24 @@ mod tests {
                 file: "cow.obj".into()
             })
         );
+    }
+
+    #[test]
+    fn a_call_takes_a_method_and_perhaps_its_parameters() {
+        assert_eq!(read("mcp").unwrap().command, Some(LaunchCommand::Mcp));
+        for (line, given) in [
+            ("call distill/status", "{}"),
+            (
+                "call distill/status {\"scripts\":true}",
+                "{\"scripts\":true}",
+            ),
+        ] {
+            let Some(LaunchCommand::Call { method, params }) = read(line).unwrap().command else {
+                panic!("not a call: {line}");
+            };
+            assert_eq!((&*method, &*params), ("distill/status", given));
+        }
+        assert!(read("call").is_err());
     }
 
     #[test]

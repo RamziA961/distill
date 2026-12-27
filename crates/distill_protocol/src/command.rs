@@ -39,7 +39,7 @@ pub enum Command {
     /// Opens a .distill object file in place of the open object. Refused while the open
     /// object has unsaved changes, unless they are to be discarded.
     Open {
-        /// The object file, relative to the folder the app runs in or absolute.
+        /// The object file. A relative path starts at the folder the client runs in.
         path: PathBuf,
         /// Opens the file even if the open object has unsaved changes, which are lost.
         #[serde(default)]
@@ -48,7 +48,7 @@ pub enum Command {
     /// Imports an OBJ, STL or glTF mesh as a new object with no steps. Refused while the open object has
     /// unsaved changes, unless they are to be discarded.
     Import {
-        /// The mesh file, relative to the folder the app runs in or absolute.
+        /// The mesh file. A relative path starts at the folder the client runs in.
         path: PathBuf,
         /// Imports the mesh even if the open object has unsaved changes, which are lost.
         #[serde(default)]

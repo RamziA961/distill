@@ -16,7 +16,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 manifest=$(dirname "$0")/../Cargo.toml
-result=$(cargo run --quiet --manifest-path "$manifest" --package distill_mcp -- call "$@")
+result=$(cargo run --quiet --manifest-path "$manifest" -- call "$@")
 echo "$result"
 
 if [[ $1 == distill/screenshot || $1 == distill/render ]]; then

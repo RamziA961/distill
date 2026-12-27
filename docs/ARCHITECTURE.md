@@ -48,8 +48,8 @@ deliberately, and record it in the change log.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a
   documented library function that each of them imports.
 - **`distill_protocol` and `distill_mcp` do not use Bevy**, and the MCP server reaches the
-  app only over its local socket. A Bevy upgrade therefore affects only `distill` and
-  `distill_bevy`.
+  app only over its local socket, although both are in one program. A Bevy upgrade therefore
+  affects only `distill` and `distill_bevy`.
 - **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
   window. Only the command line and the control server may wait. Work that is shared between
   threads goes through `parallel` in `distill_core`, because browsers have no threads.
@@ -87,7 +87,8 @@ flowchart TD
     gpu --> core
     app --> core
     app --> protocol["distill_protocol<br/>methods and commands"]
-    mcp["distill_mcp<br/>MCP server"] --> protocol
+    app -->|"distill mcp"| mcp["distill_mcp<br/>MCP server"]
+    mcp --> protocol
     mcp -.->|"local socket"| app
 ```
 
@@ -98,7 +99,7 @@ flowchart TD
 | `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
-| `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools. It holds no state. |
+| `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |
 
 ## From mesh to model
 

@@ -1,16 +1,12 @@
 //! The pages that an agent reads: the modelling guides, at `distill://skill/<name>`, and the
-//! library modules that scripts import, which the app provides, at `distill://library/<name>`.
+//! library modules that scripts import, at `distill://library/<name>`.
 //! They are served as resources. The `guide` tool gives the same pages to agents whose client
 //! cannot read resources.
 
-use distill_protocol::{Library, LibraryStep, method};
+use distill_protocol::{Library, LibraryStep};
 use rmcp::model::{Resource, ResourceContents};
-use serde_json::json;
 
-use crate::{
-    app::{App, CallError},
-    guides,
-};
+use crate::guides;
 
 const PREFIX: &str = "distill://library/";
 /// The address of the page of ready-made steps.
@@ -25,22 +21,13 @@ fn guides() -> impl Iterator<Item = Resource> {
     })
 }
 
-fn library() -> Result<Library, CallError> {
-    let library = App::find()?.call(method::LIBRARY, json!({}))?;
-    serde_json::from_value(library).map_err(|error| CallError::Broken(error.to_string()))
-}
-
-/// The guides and the library's modules. The modules come from the app. If it cannot give them,
-/// such as because no window is open, only the guides are listed.
-pub fn list() -> Vec<Resource> {
-    let Ok(library) = library() else {
-        return guides().collect();
-    };
+/// The guides and the modules of `library`.
+pub fn list(library: &Library) -> Vec<Resource> {
     guides()
-        .chain(library.modules.into_iter().map(|module| {
+        .chain(library.modules.iter().map(|module| {
             Resource::new(format!("{PREFIX}{}", module.name), module.name.clone())
                 .with_title(format!("distill::{}", module.name))
-                .with_description(module.description)
+                .with_description(module.description.clone())
                 .with_mime_type("text/plain")
         }))
         .chain([Resource::new(STEPS, "steps")
@@ -51,31 +38,30 @@ pub fn list() -> Vec<Resource> {
 }
 
 /// The page at `uri` as a resource, or the reason it cannot be read.
-pub fn read(uri: &str) -> Result<ResourceContents, String> {
+pub fn read(library: &Library, uri: &str) -> Result<ResourceContents, String> {
     let kind = match uri.starts_with(guides::PREFIX) {
         true => "text/markdown",
         false => "text/plain",
     };
-    Ok(ResourceContents::text(page(uri)?, uri).with_mime_type(kind))
+    Ok(ResourceContents::text(page(library, uri)?, uri).with_mime_type(kind))
 }
 
 /// The text of the page at `uri`, or the reason it cannot be read.
-pub fn page(uri: &str) -> Result<String, String> {
+pub fn page(library: &Library, uri: &str) -> Result<String, String> {
     if let Some(name) = uri.strip_prefix(guides::PREFIX) {
         return guides::read(name).ok_or_else(|| format!("There is no guide {name}."));
     }
     let name = uri
         .strip_prefix(PREFIX)
         .ok_or_else(|| format!("There is no page {uri}."))?;
-    let library = library().map_err(|error| error.to_string())?;
     if uri == STEPS {
         return Ok(steps(&library.steps));
     }
     library
         .modules
-        .into_iter()
+        .iter()
         .find(|module| module.name == name)
-        .map(|module| module.reference)
+        .map(|module| module.reference.clone())
         .ok_or_else(|| format!("There is no library module {name}."))
 }
 
@@ -96,12 +82,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_guide_is_read_without_the_app() {
-        let modelling = read("distill://skill/modelling").unwrap();
+    fn guides_and_the_library_are_read_by_their_addresses() {
+        let library = Library {
+            modules: vec![distill_protocol::LibraryModule {
+                name: "sdf".into(),
+                description: "Shapes.".into(),
+                reference: "fn sphere".into(),
+            }],
+            steps: Vec::new(),
+        };
+        let modelling = read(&library, "distill://skill/modelling").unwrap();
         let ResourceContents::TextResourceContents { text, .. } = modelling else {
             panic!("not text");
         };
         assert!(text.contains("## The loop"));
-        assert!(read("distill://skill/nope").is_err());
+        assert_eq!(
+            page(&library, "distill://library/sdf").unwrap(),
+            "fn sphere"
+        );
+        for missing in ["distill://skill/nope", "distill://library/nope", "nope"] {
+            assert!(read(&library, missing).is_err(), "{missing}");
+        }
+        let listed = list(&library);
+        assert!(
+            listed
+                .iter()
+                .any(|page| page.uri == "distill://library/sdf")
+        );
     }
 }

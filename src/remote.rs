@@ -36,6 +36,7 @@ use crate::{
 };
 
 mod library;
+pub use library::library;
 mod measure;
 mod render;
 mod socket;
@@ -55,9 +56,10 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::RENDER, render::render)
                 .with_method_main(method::VIEW, view::view)
                 .with_method_main(method::MEASURE, measure::measure)
-                .with_method_main(method::LIBRARY, |In(_): In<Option<Value>>| {
-                    answer(library::library())
-                })
+                .with_method_main(
+                    method::LIBRARY,
+                    |In(_): In<Option<Value>>| answer(library()),
+                )
                 .with_method_main(method::STATUS, status::status),
             socket::SocketPlugin {
                 windows: Windows::users(),

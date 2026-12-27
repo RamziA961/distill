@@ -2,7 +2,7 @@
   "mcpServers": {
     "distill": {
       "command": "cargo",
-      "args": ["run", "--quiet", "--package", "distill_mcp"]
+      "args": ["run", "--quiet", "--", "mcp"]
     }
   }
 }

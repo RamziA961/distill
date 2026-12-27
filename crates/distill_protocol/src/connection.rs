@@ -24,13 +24,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A window of the app. It is the id of the window's process.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WindowId(u32);
 
 impl WindowId {
     /// The window of this process.
     pub fn own() -> Self {
         Self(std::process::id())
+    }
+}
+
+impl From<u32> for WindowId {
+    fn from(process: u32) -> Self {
+        Self(process)
     }
 }
 
@@ -150,15 +156,16 @@ impl Windows {
 /// names it, but is not used. MCP clients often start servers without it, and those have to look
 /// in the same folder as the app.
 #[cfg(target_os = "linux")]
-fn runtime_folder() -> Option<PathBuf> {
+pub fn runtime_folder() -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let user = fs::metadata("/proc/self").ok()?.uid();
     let folder = PathBuf::from(format!("/run/user/{user}"));
     folder.is_dir().then_some(folder)
 }
 
+/// Other systems have no such folder.
 #[cfg(not(target_os = "linux"))]
-fn runtime_folder() -> Option<PathBuf> {
+pub fn runtime_folder() -> Option<PathBuf> {
     None
 }
 

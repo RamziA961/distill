@@ -1,18 +1,20 @@
-//! An MCP server for distill. It lets an MCP client, such as Claude Code or Claude Desktop,
-//! control the running app.
+//! An MCP server for distill. It lets an agent, in any MCP client, control the app. The app runs
+//! it as `distill mcp`.
 //!
-//! The server holds no state and does no work itself. Every tool except `guide` is a call to the
-//! app's control server, described by the types in `distill_protocol`. No tool can do anything
-//! that the app cannot.
+//! The server does no work itself. Every tool except `guide` and `windows` is a call to the
+//! control server of one of the app's windows, described by the types in `distill_protocol`. No
+//! tool can do anything that the app cannot. The server only remembers which window the agent
+//! uses, and opens one when the agent starts an object and there is none.
 //!
-//! `distill-mcp call <method> [params]` calls a method of the control server instead, and prints
-//! its result. `scripts/call` uses this.
+//! [`call`] calls a method of the control server instead, and prints its result. The app runs it
+//! as `distill call`.
 //!
 //! `rmcp` serves MCP over stdio. Calls to the app block, so each tool runs on one of tokio's
 //! blocking threads, and the server can keep answering in the meantime.
 
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
+use distill_protocol::{Library, connection::Windows};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -25,13 +27,14 @@ use rmcp::{
 };
 use serde_json::Value;
 
-use crate::app::App;
+use crate::app::{App, Session};
 
 mod app;
 mod base64;
 #[cfg(test)]
 mod evals;
 mod guides;
+mod launch;
 mod reply;
 mod resources;
 mod tools;
@@ -52,6 +55,11 @@ such as `override amount: f32 = 0.1;`, whose numbers set_value changes in the sc
 can instead be built in, for what no script can do: `true_distances` makes `d` a distance \
 again after a step that bent it, before one that hollows or offsets, and \
 `remove_crumbs` removes crumbs and stray parts that touch nothing else.
+
+distill does not have to be open: `new`, `open` and `import` open a window if there is none, \
+and it stays open for the user when you are done. If one window is open, the tools use it, with \
+whatever the user has open there. `windows` lists the open windows, chooses between them, and opens another, which \
+leaves the user's object alone.
 
 Before modelling, read distill://skill/modelling, with the `guide` tool: the coordinates, and how to plan, build and \
 check a model. It lists further guides and recipes with when to read each: read those the \
@@ -86,37 +94,41 @@ Sizes are in model units, the mesh's own: read the model's bounds and the grid's
 in `status` before choosing distances such as a wall's thickness. Details thinner than \
 about two voxels are lost.";
 
+/// Serves one agent over stdin and stdout until it leaves. `library` is what scripts can import,
+/// which the agent can read about.
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if let Some((first, call)) = arguments.split_first() {
-        return match (first.as_str(), call) {
-            ("call", [method]) => print_call(method, "{}"),
-            ("call", [method, params]) => print_call(method, params),
-            _ => {
-                eprintln!("Usage: distill-mcp [call <method> [params as JSON]]");
-                ExitCode::from(2)
-            }
-        };
-    }
-    let server = match Distill.serve(stdio()).await {
+pub async fn serve(library: Library) -> ExitCode {
+    let Some(windows) = Windows::users() else {
+        eprintln!("There is no folder in which to find the windows of distill.");
+        return ExitCode::FAILURE;
+    };
+    // Found now, because the program may be replaced by a newer one while this runs.
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("The program of distill was not found: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let session = Session::new(library, windows, program);
+    let server = match Distill(Arc::new(session)).serve(stdio()).await {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("distill-mcp could not start: {error}");
+            eprintln!("The MCP server could not start: {error}");
             return ExitCode::FAILURE;
         }
     };
     match server.waiting().await {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("distill-mcp stopped: {error}");
+            eprintln!("The MCP server stopped: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
 /// Calls `method` with `params`, which is JSON, and prints its result as JSON.
-fn print_call(method: &str, params: &str) -> ExitCode {
+pub fn call(method: &str, params: &str) -> ExitCode {
     let result = serde_json::from_str(params)
         .map_err(|error| format!("The parameters are not JSON: {error}"))
         .and_then(|params| {
@@ -136,8 +148,8 @@ fn print_call(method: &str, params: &str) -> ExitCode {
     }
 }
 
-/// The server. It holds nothing, because every tool asks the app.
-struct Distill;
+/// The server, with what it knows of its agent.
+struct Distill(Arc<Session>);
 
 impl ServerHandler for Distill {
     fn get_info(&self) -> ServerConfig {
@@ -163,9 +175,10 @@ impl ServerHandler for Distill {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let session = self.0.clone();
         let name = request.name.into_owned();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        tokio::task::spawn_blocking(move || tools::call(&name, arguments))
+        tokio::task::spawn_blocking(move || tools::call(&session, &name, arguments))
             .await
             .map(Into::into)
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))
@@ -176,10 +189,8 @@ impl ServerHandler for Distill {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        match tokio::task::spawn_blocking(resources::list).await {
-            Ok(resources) => Ok(ListResourcesResult::with_all_items(resources)),
-            Err(error) => Err(ErrorData::internal_error(error.to_string(), None)),
-        }
+        let resources = resources::list(&self.0.library);
+        Ok(ListResourcesResult::with_all_items(resources))
     }
 
     async fn read_resource(
@@ -187,11 +198,9 @@ impl ServerHandler for Distill {
         request: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        let uri = request.uri.clone();
-        match tokio::task::spawn_blocking(move || resources::read(&uri)).await {
-            Ok(Ok(contents)) => Ok(ReadResourceResult::new(vec![contents]).into()),
-            Ok(Err(message)) => Err(ErrorData::resource_not_found(message, None)),
-            Err(error) => Err(ErrorData::internal_error(error.to_string(), None)),
+        match resources::read(&self.0.library, &request.uri) {
+            Ok(contents) => Ok(ReadResourceResult::new(vec![contents]).into()),
+            Err(message) => Err(ErrorData::resource_not_found(message, None)),
         }
     }
 }

@@ -7,7 +7,7 @@ it. It is part of the [architecture](../ARCHITECTURE.md).
 flowchart LR
     editor["Editor and keys"] --> run["command::run"]
     cli["Command line"] --> run
-    client["MCP client<br/>e.g. Claude Code"] -->|"stdio"| mcp["distill_mcp"]
+    client["Agent<br/>in an MCP client"] -->|"stdio"| mcp["distill_mcp"]
     mcp -->|"local socket"| server["Control server"]
     server --> run
     run --> object["Open object<br/>model and pipeline"]
@@ -148,19 +148,24 @@ moving closer, because a camera close to one part could end up inside another.
 
 ## MCP server
 
-The MCP server holds no state and no logic of its own. Each tool is a call to the control
-server, and its schema comes from `distill_protocol`, so the tools always match what the app
-accepts. The server polls the status so that it can answer a command once the pipeline has
-settled, and delays exports, renders and measurements until then. The answer to a command
-contains what it did and what went wrong, but not the full status. The status grows with
-every step, and an agent would pay to read it again after every change.
+The MCP server is in the same program as the app, and runs in a process of its own for each
+agent. It only remembers which window its agent uses, and opens one if there is none. The
+window is a separate process that outlives the server. Many MCP clients start servers
+without the variables that name the display, so on Linux the server asks systemd for them.
 
-The server's resources are the script library and the ready-made steps, which it reads from
-the app, and the modelling guides. The guides are built into the server, so clients can read
-them even when the app is not running. Agents read one guide before any modelling. It lists
-the other guides and when to read each, so an agent spends context only on the guides its
-task needs, no matter how many there are. A tool returns the same pages, because some
-clients, and the sub-agents of others, cannot read resources.
+The server has no other logic of its own. Each tool is a call to the control server, and its
+schema comes from `distill_protocol`, so the tools always match what the app accepts. The
+server polls the status so that it can answer a command once the pipeline has settled, and
+delays exports, renders and measurements until then. The answer to a command contains what
+it did and what went wrong, but not the full status. The status grows with every step, and
+an agent would pay to read it again after every change.
+
+The server's resources are the script library, the ready-made steps and the modelling
+guides. All are built into the program, so agents can read them when no window is open.
+Agents read one guide before any modelling. It lists the other guides and when to read each,
+so an agent spends context only on the guides its task needs, no matter how many there are.
+A tool returns the same pages, because some clients, and the sub-agents of others, cannot
+read resources.
 
 ## Code
 
