@@ -6,6 +6,7 @@ use bevy_egui::egui;
 use distill_bevy::{Coarsened, FACE_NAMES, GridRoom, PipelineStatus, VoxelResolution};
 
 use super::icon::Icon;
+use crate::dialog::ROUNDING;
 
 /// Something that may be wrong with the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,8 +52,11 @@ impl Warning {
     /// The warning in a few words.
     fn text(&self) -> String {
         match self {
-            Self::CutOff(sides) => format!("Cut off at {}", sides.join(", ")),
-            Self::MayGoOn(sides) => format!("Parts may be missing past {}", sides.join(", ")),
+            Self::CutOff(sides) => format!("Cut off {}", at(sides)),
+            Self::MayGoOn(sides) => match sides.len() {
+                6 => "Parts may be missing on any side".to_string(),
+                _ => format!("Parts may be missing past {}", sides.join(", ")),
+            },
             Self::Coarser { used, set } => format!("Less detail: {used} of {set}"),
             Self::Holes(steps) => {
                 let steps: Vec<_> = steps.iter().map(|step| (step + 1).to_string()).collect();
@@ -86,6 +90,14 @@ impl Warning {
     }
 }
 
+/// Where `sides` are, in words.
+fn at(sides: &[&str]) -> String {
+    match sides.len() {
+        6 => "on every side".to_string(),
+        _ => format!("at {}", sides.join(", ")),
+    }
+}
+
 /// The names of the grid's `faces` that are set.
 fn faces(faces: [bool; 6]) -> Vec<&'static str> {
     let named = FACE_NAMES.into_iter().zip(faces);
@@ -102,6 +114,31 @@ pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
         ui.add(egui::Label::new(text).selectable(false))
             .on_hover_text(warning.hint());
     }
+}
+
+/// Lists `warnings` in a box of their own, for a panel. Only the icons are in the colour of a
+/// warning, so that the box does not look like an error. Pointing at one explains it.
+pub(super) fn boxed(ui: &mut egui::Ui, warnings: &[Warning]) {
+    if warnings.is_empty() {
+        return;
+    }
+    let color = ui.visuals().warn_fg_color;
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.08))
+        .corner_radius(ROUNDING)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+            for warning in warnings {
+                let row = ui.horizontal_top(|ui| {
+                    let icon = egui::RichText::new(Icon::Failed.glyph()).color(color);
+                    ui.add(egui::Label::new(icon).selectable(false));
+                    ui.add(egui::Label::new(warning.text()).selectable(false).wrap());
+                });
+                row.response.on_hover_text(warning.hint());
+            }
+        });
 }
 
 #[cfg(test)]
@@ -138,6 +175,8 @@ mod tests {
     fn warnings_name_the_sides_and_count_steps_from_one() {
         let sides = faces([false, true, false, false, true, false]);
         assert_eq!(Warning::CutOff(sides).text(), "Cut off at +x, -z");
+        let all = Warning::CutOff(faces([true; 6]));
+        assert_eq!(all.text(), "Cut off on every side");
         let holes = Warning::Holes(vec![0, 2]);
         assert_eq!(holes.text(), "There may be holes after step 1, 3");
     }

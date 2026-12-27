@@ -165,9 +165,9 @@ impl Editor {
         }
     }
 
-    /// Lists what may be wrong with the model, as in the corner of the 3D view.
+    /// Lists what may be wrong with the model, in a box, for a panel.
     pub fn list_warnings(&self, ui: &mut bevy_egui::egui::Ui) {
-        warnings::list(ui, &self.warnings);
+        warnings::boxed(ui, &self.warnings);
     }
 
     /// The script that is being typed in and its text, if any of it is still settling.
