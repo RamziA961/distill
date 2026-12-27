@@ -48,3 +48,31 @@ fn a_change_in_another_window_is_kept_and_shown() {
     assert!(!app.shows(AGENTS));
     assert_eq!(file.read().unwrap(), expected);
 }
+
+#[test]
+fn looking_at_the_settings_does_not_change_them() {
+    let (mut app, file) = opened("settings-looking");
+    app.click("Done");
+    let mut high = Settings::default();
+    high.agents.max_windows = 50;
+    file.change(&Settings::default(), &high).unwrap();
+    app.click(Icon::Settings.glyph());
+    app.settle();
+    app.click("Done");
+    assert_eq!(file.read().unwrap(), high);
+}
+
+#[test]
+fn a_change_that_could_not_be_saved_is_not_lost() {
+    let (mut app, file) = opened("settings-failed");
+    // A folder in the place of the lock keeps the settings from being saved.
+    let obstacle = folder("settings-failed").join("settings.lock");
+    std::fs::create_dir_all(&obstacle).unwrap();
+    app.click(AGENTS);
+    app.settle();
+    assert_eq!(file.read().unwrap(), Settings::default());
+    std::fs::remove_dir(&obstacle).unwrap();
+    app.click("Done");
+    assert!(!app.shows(AGENTS));
+    assert!(!file.read().unwrap().agents.enabled);
+}

@@ -85,9 +85,12 @@ impl SettingsFile {
             Err(error) => return Err(error),
         };
         // Written next to it first, so that nobody reads half a file.
-        let part = self.0.with_extension("part");
+        // If the file is a link, such as to a folder with all of the user's settings, the file
+        // that it leads to is replaced, and not the link.
+        let file = fs::canonicalize(&self.0).unwrap_or_else(|_| self.0.clone());
+        let part = file.with_extension("part");
         fs::write(&part, serde_json::to_vec_pretty(&changed)?)?;
-        fs::rename(part, &self.0)?;
+        fs::rename(part, &file)?;
         Ok(serde_json::from_value(changed)?)
     }
 }
@@ -176,6 +179,18 @@ mod tests {
         let stored: Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
         let expected = json!({"agents": {"enabled": true, "new": 1}, "other": {"a": 2}});
         assert_eq!(stored, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_file_stays_a_link() {
+        let (link, real) = (file("link"), file("linked"));
+        real.change(&agents(true, 4), &agents(true, 2)).unwrap();
+        fs::create_dir_all(link.0.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real.0, &link.0).unwrap();
+        link.change(&agents(true, 2), &agents(true, 3)).unwrap();
+        assert!(link.0.is_symlink());
+        assert_eq!(real.read().unwrap(), agents(true, 3));
     }
 
     /// It is not taken for the defaults, as agents may have been turned off in it.

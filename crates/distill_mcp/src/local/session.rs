@@ -26,6 +26,10 @@ use crate::tools::object;
 /// How long to wait for each window when listing them. A busy one is listed without its object.
 const LIST_PATIENCE: Duration = Duration::from_secs(2);
 
+/// How long to wait while another agent opens a window. This is separate from the time that the
+/// agent's own window then has to open, so that a slow one before it does not use that up.
+const TURN_PATIENCE: Duration = Duration::from_secs(20);
+
 /// The name of the tool that lists, chooses and opens windows.
 pub const TOOL: &str = "windows";
 
@@ -168,17 +172,19 @@ impl Session {
 
     /// Opens a window, if the user's limit allows another.
     fn launch(&self) -> Result<WindowId, CallError> {
-        let deadline = Instant::now() + launch::PATIENCE;
         // Held until the new window answers, so that the next agent counts it.
-        let _opening = self.windows.lock_opening(deadline).map_err(|error| {
-            CallError::Launch(format!("Another agent is still opening one: {error}."))
-        })?;
+        let _opening = self
+            .windows
+            .lock_opening(Instant::now() + TURN_PATIENCE)
+            .map_err(|error| {
+                CallError::Launch(format!("Another agent is still opening one: {error}."))
+            })?;
         let most = self.allowed()?.max_windows;
         let open = self.windows.open()?.len();
         if open >= most {
             return Err(CallError::TooMany(open, most));
         }
-        launch::window(|| Command::new(&self.program), &self.windows, deadline)
+        launch::window(|| Command::new(&self.program), &self.windows)
     }
 
     /// Every open window with its status, or none if it is too busy to answer.

@@ -12,8 +12,9 @@ use crate::{dialog, keymap::Action};
 const SIZE: egui::Vec2 = egui::vec2(560.0, 260.0);
 /// The width of the tabs.
 const TABS_WIDTH: f32 = 120.0;
-/// The limits that can be set for the open windows.
-const WINDOWS: std::ops::RangeInclusive<usize> = 1..=32;
+/// The limits that can be set for the open windows. With 0, agents can only use the windows that
+/// the user opens.
+const WINDOWS: std::ops::RangeInclusive<usize> = 0..=32;
 
 pub struct SettingsPlugin {
     pub file: SettingsFile,
@@ -65,6 +66,8 @@ struct Edit {
     settings: Settings,
     /// The settings as they are in the file.
     saved: Settings,
+    /// The settings that could not be saved, which are not tried again in every frame.
+    failed: Option<Settings>,
     /// Why the settings could not be read or written.
     error: Option<String>,
 }
@@ -86,26 +89,39 @@ impl Edit {
         Self {
             tab: Tab::Agents,
             saved: settings.clone(),
+            failed: None,
             settings,
             error,
         }
     }
 
-    /// Saves what the user has changed.
+    /// Saves what the user has changed. What could not be saved is saved with the next change.
     fn save(&mut self, file: &SettingsFile) {
-        if self.settings == self.saved {
+        if self.settings == self.saved || self.failed.as_ref() == Some(&self.settings) {
             return;
         }
         match file.change(&self.saved, &self.settings) {
             // Another window may have changed other settings.
             Ok(settings) => {
+                self.saved = settings.clone();
                 self.settings = settings;
+                self.failed = None;
                 self.error = None;
             }
-            Err(error) => self.error = Some(format!("The settings could not be saved: {error}")),
+            Err(error) => {
+                self.failed = Some(self.settings.clone());
+                self.error = Some(format!("The settings could not be saved: {error}"));
+            }
         }
-        // If this failed, it is only tried again after another change, and not in every frame.
-        self.saved = self.settings.clone();
+    }
+
+    /// Saves what is left to save, and returns whether the page can close. It stays open for an
+    /// error that the user has not seen yet.
+    fn finish(&mut self, file: &SettingsFile) -> bool {
+        let seen = self.error.is_some();
+        self.failed = None;
+        self.save(file);
+        self.error.is_none() || seen
     }
 }
 
@@ -123,13 +139,13 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, file: Res<Stored>) -
     let (closed, left) = dialog::modal(ctx, "settings", dialog::MARGIN + 4, |ui, _| {
         contents(ui, edit)
     });
-    let close = closed || left;
-    // A number that is being dragged is written once the drag ends.
-    if close || !ctx.egui_is_using_pointer() {
+    if closed || left {
+        if edit.finish(&file.0) {
+            page.0 = None;
+        }
+    } else if !ctx.egui_is_using_pointer() {
+        // A number that is being dragged is saved once the drag ends.
         edit.save(&file.0);
-    }
-    if close {
-        page.0 = None;
     }
     Ok(())
 }
@@ -180,9 +196,14 @@ fn agents(ui: &mut egui::Ui, settings: &mut Agents) {
     ui.add_space(6.0);
     ui.add_enabled_ui(settings.enabled, |ui| {
         ui.horizontal(|ui| {
+            // A limit that was written into the file by hand stays, even if it is higher.
             let label = ui.label("Most windows open at once");
-            ui.add(egui::DragValue::new(&mut settings.max_windows).range(WINDOWS))
-                .labelled_by(label.id);
+            ui.add(
+                egui::DragValue::new(&mut settings.max_windows)
+                    .range(WINDOWS)
+                    .clamp_existing_to_range(false),
+            )
+            .labelled_by(label.id);
         });
         dialog::quiet(
             ui,

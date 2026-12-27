@@ -16,9 +16,9 @@ use distill_protocol::{
 
 use super::client::CallError;
 
-/// How long a window may take to open, with the wait for other agents that open one. Many clients give up on a tool after a minute, and it is
-/// better if they hear why.
-pub const PATIENCE: Duration = Duration::from_secs(45);
+/// How long a window may take to open. Many clients give up on a tool after a minute, and it is
+/// better if they hear why. Together with the wait for another agent, this is less than that.
+const PATIENCE: Duration = Duration::from_secs(35);
 
 /// The variables that a program needs to open a window on Linux and to show file dialogs there.
 const DESKTOP: [&str; 7] = [
@@ -31,13 +31,8 @@ const DESKTOP: [&str; 7] = [
     "XDG_SESSION_TYPE",
 ];
 
-/// Runs the command that `app` makes, which opens a window, and waits until the window answers,
-/// but not past `deadline`.
-pub fn window(
-    app: impl Fn() -> Command,
-    windows: &Windows,
-    deadline: Instant,
-) -> Result<WindowId, CallError> {
+/// Runs the command that `app` makes, which opens a window, and waits until the window answers.
+pub fn window(app: impl Fn() -> Command, windows: &Windows) -> Result<WindowId, CallError> {
     if env::var_os("DISTILL_NO_AGENTS").is_some() {
         return Err(CallError::Launch(
             "DISTILL_NO_AGENTS is set, so agents could not connect to it.".into(),
@@ -59,7 +54,7 @@ pub fn window(
     let mut child =
         spawn_detached(command).map_err(|error| CallError::Launch(error.to_string()))?;
     let window = WindowId::from(child.id());
-    if let Err(why) = wait_for_answer(&mut child, windows, window, deadline) {
+    if let Err(why) = wait_for_answer(&mut child, windows, window) {
         // It has nothing in it yet. If it has already closed, there is nothing to stop.
         _ = child.kill();
         _ = child.wait();
@@ -72,17 +67,13 @@ pub fn window(
 
 /// Waits until `window`, which `child` opens, answers, which it does once it draws. If it does
 /// not, says why.
-fn wait_for_answer(
-    child: &mut Child,
-    windows: &Windows,
-    window: WindowId,
-    deadline: Instant,
-) -> Result<(), String> {
+fn wait_for_answer(child: &mut Child, windows: &Windows, window: WindowId) -> Result<(), String> {
+    let start = Instant::now();
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!("It closed again ({status})."));
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = PATIENCE.saturating_sub(start.elapsed());
         if left.is_zero() {
             return Err(format!("It took more than {} seconds.", PATIENCE.as_secs()));
         }
@@ -211,14 +202,12 @@ mod tests {
             app.args(["-c", "echo There is no display. >&2; exit 1"]);
             app
         };
-        let error = window(app, &nowhere, Instant::now() + PATIENCE)
-            .unwrap_err()
-            .to_string();
+        let error = window(app, &nowhere).unwrap_err().to_string();
         assert!(error.contains("There is no display."), "{error}");
 
         let missing = || Command::new("/nowhere/distill");
         assert!(matches!(
-            window(missing, &nowhere, Instant::now() + PATIENCE),
+            window(missing, &nowhere),
             Err(CallError::Launch(_))
         ));
     }
