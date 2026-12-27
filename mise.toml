@@ -2,9 +2,9 @@
 rust = { version = "1.101", components = "clippy,rustfmt,rust-analyzer", targets = "wasm32-unknown-unknown" }
 # A sampling profiler, for `mise run profile`.
 "cargo:samply" = "0.13.1"
-# Formats Markdown, as `dprint.json` says.
+# Formats Markdown, JavaScript and JSON, as set in `dprint.json`.
 dprint = "0.67.2"
-# Builds the web page, as `web/Trunk.toml` says.
+# Builds the web page, as set in `web/Trunk.toml`.
 trunk-rs = "0.22.3"
 
 [env]
@@ -34,7 +34,8 @@ run = "trunk --config web/Trunk.toml serve"
 description = "Build the web page into target/web"
 run = [
   "trunk --config web/Trunk.toml build --release --minify",
-  # What there is to load: a server that compresses the app gives only its compressed size.
+  # Store the app's size in the page. A server that compresses the app only reports the
+  # compressed size.
   'sed -i "s/data-size=0/data-size=$(cat target/web/*_bg.wasm | wc -c)/" target/web/index.html',
 ]
 
@@ -50,7 +51,7 @@ run = [
 ]
 
 [tasks.fmt]
-description = "Format all code and Markdown"
+description = "Format all code, Markdown and JSON"
 run = ["cargo fmt --all", "dprint fmt"]
 
 [tasks.lint]
@@ -73,7 +74,7 @@ run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnin
 description = "Run clippy on the app as built for the browser"
 run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D warnings"
 
-# Every feature but gpu-tests: CI has no GPU.
+# This uses every feature except gpu-tests, because CI has no GPU.
 [tasks.test]
 description = "Run the tests that need no GPU"
 run = "cargo test --workspace --features remote,trace"

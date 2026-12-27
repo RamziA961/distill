@@ -15,7 +15,7 @@ This page explains how to build, check and profile distill.
 | `mise run web` | Serves the app as a web page on this computer and rebuilds it when files change |
 | `mise run web-build` | Builds the web page into `target/web`, optimized for a small download |
 | `mise run docs` | Builds the code's documentation into `target/web/docs`. Run it after `web-build`, which empties `target/web` |
-| `mise run fmt` | Formats all code and Markdown |
+| `mise run fmt` | Formats all code, Markdown and JSON |
 | `mise run lint` | Checks formatting and runs clippy with `-D warnings`, with and without developer overlays and for the browser |
 | `mise run test` | Runs the tests that do not need a GPU |
 | `mise run test-gpu` | Runs the tests that need a GPU, one at a time. With `--parallel` it runs several at once, which is faster but can make the desktop stutter |

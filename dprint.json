@@ -6,7 +6,19 @@
     "wrapCodeSpans": false,
     "table.skipFormat": true
   },
-  "includes": ["**/*.md"],
-  "excludes": ["target"],
-  "plugins": ["https://plugins.dprint.dev/markdown-0.31.1.wasm"]
+  "typescript": {
+    "indentWidth": 4,
+    "semicolons": "always",
+    "quoteStyle": "alwaysDouble"
+  },
+  "json": {
+    "indentWidth": 2
+  },
+  "includes": ["**/*.{md,js,mjs,cjs,json}"],
+  "excludes": ["target", ".claude"],
+  "plugins": [
+    "https://plugins.dprint.dev/markdown-0.31.1.wasm",
+    "https://plugins.dprint.dev/typescript-0.104.2.wasm",
+    "https://plugins.dprint.dev/json-0.28.3.wasm"
+  ]
 }
