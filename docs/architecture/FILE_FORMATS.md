@@ -23,6 +23,7 @@ misread or could not read.
 | --- | --- |
 | Something is renamed or removed | Yes |
 | Something gets another meaning or unit | Yes |
+| A built-in step or a value of one is renamed or removed, or a limit gets narrower | Yes |
 | A new field that older versions must know about, such as a new kind of source or step | Yes |
 | A new field that has a default and that older versions can ignore | No |
 
@@ -34,8 +35,11 @@ depends on saved objects yet.
 In this example, the format goes from 1 to 2 and the contents of `object.ron` are the type
 `ObjectText`.
 
-1. Copy the type as it is now to `ObjectText1`, with every type inside it that changes. The
-   copy describes files that exist, so it must never change again.
+1. Copy the type as it is now to `ObjectText1`, with a copy of **every** type inside it,
+   even of those that do not change now. Otherwise, a later change to one of them would also
+   change how old files are read. The copies hold what is written in the file and check
+   nothing: for a step, copy `FlatStep`, not `StepFile`, which checks its values against the
+   limits of today. They describe files that exist, so they must never change again.
 2. Make the copy the first format, and the changed type the one after it:
 
    ```rust
@@ -48,7 +52,7 @@ In this example, the format goes from 1 to 2 and the contents of `object.ron` ar
    ```
 
 3. Write the conversion, `impl From<ObjectText1> for ObjectText`. It cannot fail, so decide
-   there what becomes of values that no longer fit.
+   there what becomes of values that no longer fit, such as one past a new limit.
 4. Add an object that was saved in the old format to the tests, and check that it opens as
    it should. Keep the file as distill wrote it, and never save it again.
 
