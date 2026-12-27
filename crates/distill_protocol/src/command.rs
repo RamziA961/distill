@@ -60,6 +60,11 @@ pub enum Command {
         /// the object is saved where it was last saved.
         #[serde(default)]
         path: Option<PathBuf>,
+        /// Replaces files that are already there. Only set this if the user wants that. Without
+        /// it, only the file of the open object is replaced, if it has not changed since
+        /// it was opened or last saved.
+        #[serde(default)]
+        overwrite: bool,
     },
     /// Sets the size of the box in which an object with no mesh is worked on, which also sets
     /// the size of its voxels. Shapes keep their sizes and places. This cannot be undone with
@@ -81,6 +86,10 @@ pub enum Command {
         /// The file format. By default, STL.
         #[serde(default)]
         format: Option<MeshFormat>,
+        /// Replaces files that are already there. Only set this if the user wants that. Without
+        /// it, only your own earlier exports from this window are replaced.
+        #[serde(default)]
+        overwrite: bool,
     },
     /// Writes the result as a stack of PNG slices, one for each layer of the grid, in a single
     /// zip. A kind that is only one image is written as a PNG. Answers with the file. With
@@ -103,6 +112,10 @@ pub enum Command {
         /// them in a zip.
         #[serde(default)]
         unzipped: bool,
+        /// Replaces files that are already there. Only set this if the user wants that. Without
+        /// it, only your own earlier exports from this window are replaced.
+        #[serde(default)]
+        overwrite: bool,
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
@@ -409,7 +422,13 @@ mod tests {
                 discard_unsaved: false
             }
         );
-        assert_eq!(read(r#"{"command": "save"}"#), Command::Save { path: None });
+        assert_eq!(
+            read(r#"{"command": "save"}"#),
+            Command::Save {
+                path: None,
+                overwrite: false
+            }
+        );
         assert_eq!(
             read(r#"{"command": "export_slices", "kind": "signed_distance"}"#),
             Command::ExportSlices {
@@ -417,6 +436,7 @@ mod tests {
                 kind: Some(SliceKind::SignedDistance),
                 name: None,
                 unzipped: false,
+                overwrite: false,
             }
         );
         assert_eq!(
@@ -425,6 +445,7 @@ mod tests {
                 dir: None,
                 name: Some("bust".into()),
                 format: Some(MeshFormat::Stl),
+                overwrite: false,
             }
         );
         assert_eq!(

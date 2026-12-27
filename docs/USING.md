@@ -242,6 +242,10 @@ to add if you would rather do it yourself. You only have to do this once.
 [Driving distill from outside](DRIVING.md#mcp-server) explains which window an agent uses.
 Agents cannot use the website.
 
+An agent does not replace your files when it saves or exports, unless it says explicitly
+that it means to, which it is told to do only if you want that. It can save the object that
+is open, if its file has not been changed elsewhere.
+
 The gear in the top bar opens the settings. Those in the **Agents** tab apply to every
 window at once:
 

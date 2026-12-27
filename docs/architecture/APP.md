@@ -146,6 +146,15 @@ again each time it matters, so a change applies to all of them without a message
 them. Saving only replaces what the user changed, because another window or a newer version
 of distill may have written the rest.
 
+An agent does not replace files that it did not write, unless its command says to
+`overwrite`. Without that, it can only save the open object to the object's own file, and
+export again to files that agents exported from the same window, and only while nobody else
+has changed them. The window remembers a hash of what it read or wrote for this. The user
+can replace any file, as the file dialogs ask first. `Writer` decides all of this, and every
+save and export goes through it. It claims the names of all new files before it writes the
+first, so that an export does not stop halfway because of a name. Just before it puts a file
+in its place, it checks again that nobody else has written there.
+
 A client can run in another folder than the window, so the same relative path could mean two
 different files. Each request therefore says which folder its client runs in, and the app
 makes the paths in it absolute before it does anything. Every type of parameters lists its
@@ -201,6 +210,7 @@ read resources.
 | Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
+| Writing files, and what agents can replace | `src/files/writer.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
 | Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_protocol/src/connection.rs`, and the paths they send in `paths.rs` next to it |

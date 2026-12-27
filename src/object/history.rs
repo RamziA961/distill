@@ -484,6 +484,7 @@ mod tests {
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
             path: None,
+            mark: None,
             name: "test".into(),
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,
@@ -571,6 +572,7 @@ mod tests {
         let model = world.spawn(SdfPipeline::new(pipeline.clone())).id();
         world.insert_resource(OpenObject {
             path: None,
+            mark: None,
             name: "test".into(),
             source: distill_core::object::SourceFile::Blank(distill_core::WorkBox::default()),
             saved_size: None,

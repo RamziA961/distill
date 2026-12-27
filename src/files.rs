@@ -15,8 +15,10 @@ mod disk;
 mod pack;
 #[cfg(test)]
 pub mod scripted;
+mod writer;
 
 pub use pack::Pack;
+pub use writer::{ClaimError, Mark, Marks, Writer};
 
 // Both modules have the same functions.
 #[cfg(target_family = "wasm")]

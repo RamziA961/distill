@@ -11,6 +11,8 @@ use distill_core::object::{ObjectFile, SourceFile, StepFile};
 
 pub use drafts::{Draft, DraftAnswered, Drafts};
 use file::ObjectError;
+
+use crate::files::{Mark, Writer};
 pub(crate) use files::is_object_file;
 pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
@@ -47,6 +49,8 @@ impl Plugin for ObjectPlugin {
 pub struct OpenObject {
     /// Where the object is saved, or `None` if it has not been saved yet.
     path: Option<PathBuf>,
+    /// The contents of the file at `path` when it was last opened or saved here.
+    mark: Option<Mark>,
     /// The name that the window's title shows, which is the object's file name.
     name: String,
     source: SourceFile,
@@ -110,15 +114,18 @@ impl OpenObject {
     fn save(
         &mut self,
         path: PathBuf,
+        writer: &Writer,
         pipelines: &Assets<Pipeline>,
         sources: &Assets<ScriptSource>,
     ) -> Result<(), ObjectError> {
         let steps = self.steps(pipelines, sources)?;
         let source = self.source.clone();
         let file = ObjectFile { steps, source };
-        crate::files::replace(&path, &file.write()?)?;
+        let contents = file.write()?;
+        let mark = writer.write(&path, |out| out.write_all(&contents))?;
         self.name = file_name(&path);
         self.path = Some(path);
+        self.mark = Some(mark);
         self.saved = Some(file.steps);
         self.saved_size = self.box_size();
         Ok(())

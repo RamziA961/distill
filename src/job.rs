@@ -207,6 +207,7 @@ fn write_into(
         dir: Some(dir.to_path_buf()),
         name: args.name.clone(),
         format: Some(args.format),
+        overwrite: true,
     }];
     if let Some(kind) = args.slices {
         commands.push(Command::ExportSlices {
@@ -214,6 +215,7 @@ fn write_into(
             kind: Some(kind),
             name: args.name.clone(),
             unzipped: args.unzipped,
+            overwrite: true,
         });
     }
     let (mut written, mut in_folder) = (Vec::new(), false);

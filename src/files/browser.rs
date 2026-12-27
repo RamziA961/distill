@@ -15,7 +15,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, Event, HtmlAnchorElement, Url};
 use web_time::SystemTime;
 
-use super::Picking;
+use super::{Mark, Picking};
 
 /// A file that was picked for reading. It is uploaded when it is picked. Saving in the app does
 /// not change it, because that is a download.
@@ -70,10 +70,19 @@ pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     Picking(IoTaskPool::get().spawn(async { Some(name.into()) }))
 }
 
-/// Downloads `contents` as the file `path`. If the user then cancels the download, the page is
-/// not told.
-pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
-    download(&path.to_string_lossy(), contents)
+/// Downloads the output of `write` as a file with the name in `path`. If the user then cancels
+/// the download, the page is not told.
+pub(super) fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<Mark> {
+    let mut contents = Vec::new();
+    write(&mut contents)?;
+    check()?;
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    download(&name.to_string_lossy(), &contents)?;
+    Ok(Mark::of(&contents))
 }
 
 /// Shows `title` in the browser's tab. While there are `unsaved` changes, the browser asks
@@ -127,28 +136,9 @@ async fn let_page_draw() {
     _ = JsFuture::from(turn).await;
 }
 
-/// Files that are downloaded one by one. In a browser, a folder is nothing more than its path.
-pub struct Folder(PathBuf);
-
-impl Folder {
-    pub fn create(path: PathBuf) -> io::Result<Self> {
-        Ok(Self(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// Downloads the file `name`, with the content that `write` produces.
-    pub fn write(
-        &self,
-        name: &str,
-        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let mut contents = Vec::new();
-        write(&mut contents)?;
-        download(name, &contents)
-    }
+/// Does nothing, because a browser has no folders.
+pub fn create_folder(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// How long the browser gets to start a download, in milliseconds.

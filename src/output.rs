@@ -16,8 +16,8 @@ use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
     command::{CommandError, Outcome},
-    files::{Folder, Pack},
-    object::OpenObject,
+    files::{self, Marks, Pack, Writer},
+    object::{Actor, OpenObject},
 };
 
 mod export;
@@ -125,12 +125,29 @@ fn copy_fields(
     }
 }
 
-/// Exports as `request` asks, and waits for the GPU. This is for the command line and the
-/// control server, which only answer once the export is done.
-pub fn export(world: &mut World, request: ExportRequest) -> Result<Outcome, CommandError> {
+/// The files that agents have exported from this window. They can export to them again without
+/// asking, as long as nobody has changed them.
+#[derive(Resource, Clone, Default)]
+struct AgentExports(Marks);
+
+/// Exports as `request` asks for `by`, and waits for the GPU. This is for the command line and
+/// the control server, which only answer once the export is done.
+pub fn export(
+    world: &mut World,
+    request: ExportRequest,
+    by: Actor,
+    overwrite: bool,
+) -> Result<Outcome, CommandError> {
     let exporting = start_export(world, request)?;
+    let known = world.get_resource_or_init::<AgentExports>().0.clone();
+    let mut writer = Writer::of(by, overwrite, known);
     let device = world.resource::<RenderDevice>().wgpu_device();
-    block_on(exporting.finish(|copy| copy.wait(device)))
+    let outcome = block_on(exporting.finish(&mut writer, |copy| copy.wait(device)));
+    if by == Actor::Agent {
+        let mut exports = world.resource_mut::<AgentExports>();
+        exports.0.extend(writer.written());
+    }
+    outcome
 }
 
 impl Exporting {
@@ -151,12 +168,14 @@ impl Exporting {
     ///
     /// Panics if [`Self::is_ready`] has not returned true yet.
     async fn write(self) -> Result<Outcome, CommandError> {
-        self.finish(PendingSparseRead::finish).await
+        let mut writer = Writer::of_user();
+        self.finish(&mut writer, PendingSparseRead::finish).await
     }
 
     /// The same as [`Self::write`], but uses `read` to get each field from its copy.
     async fn finish(
         self,
+        writer: &mut Writer,
         read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
     ) -> Result<Outcome, CommandError> {
         let Self {
@@ -171,7 +190,7 @@ impl Exporting {
         let fields = fields.into_iter().zip(names);
         match kind {
             ExportKind::Mesh(format) => {
-                export::write_meshes(output_dir(dir, "export")?, format, fields)
+                export::write_meshes(&output_dir(dir, "export")?, writer, format, fields)
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;
@@ -179,10 +198,10 @@ impl Exporting {
                     SlicesAs::Files => SlicesIn::Folder(folder),
                     SlicesAs::OneFile(file) => {
                         let file = file.unwrap_or_else(|| snapshot::file_name(&name, kind));
-                        SlicesIn::File(folder.path().join(file), Pack::default())
+                        SlicesIn::File(folder.join(file), Pack::default())
                     }
                 };
-                snapshot::write_slices(into, kind, fields).await
+                snapshot::write_slices(into, writer, kind, fields).await
             }
         }
     }
@@ -240,12 +259,12 @@ fn fields(
 }
 
 /// `dir`, which is created if it does not exist, or else a new folder in `temp/` for `kind`.
-fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<Folder, CommandError> {
+fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<PathBuf, CommandError> {
     let made = match dir {
         Some(dir) => Ok(dir),
         None => new_output_dir(kind),
     };
-    made.and_then(Folder::create)
+    made.and_then(|dir| files::create_folder(&dir).map(|()| dir))
         .map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
 }
 

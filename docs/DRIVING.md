@@ -47,6 +47,9 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 - Steps are counted from 0.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
+- `save` and the exports do not replace a file that is already there, unless you pass
+  `overwrite`. The exceptions are the open object's own file and your own earlier exports
+  from the same window, as long as nothing else has changed them.
 - PNGs are written to a new folder in `temp/`, where the app runs, unless you give a path.
   If the app cannot write there, the folder is in `distill/output/` in your cache folder,
   such as `~/.cache`. They appear a moment after the answer that names them.

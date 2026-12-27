@@ -18,6 +18,7 @@ pub use distill_protocol::{Command, Outcome};
 
 use crate::{
     editor::Editor,
+    files::ClaimError,
     object::{self, Actor, Move},
     output::{self, ExportKind, ExportRequest, SlicesAs},
 };
@@ -66,6 +67,12 @@ impl CommandError {
     }
 }
 
+impl From<ClaimError> for CommandError {
+    fn from(error: ClaimError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
 /// Says that a command that was sent as a message could not be carried out, so that this can be
 /// shown.
 #[derive(Message, Clone, Debug)]
@@ -91,7 +98,7 @@ pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome,
         settle_typing(world);
     }
     note(world, Actor::You);
-    let outcome = carry_out(world, command);
+    let outcome = carry_out(world, command, by);
     note(world, by);
     outcome
 }
@@ -112,7 +119,7 @@ fn note(world: &mut World, by: Actor) {
     }
 }
 
-fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandError> {
+fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, CommandError> {
     // Each kind of command has its own system, which is given the content of the command.
     fn ran<I: SystemInput>(
         result: Result<
@@ -127,27 +134,33 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
         | Command::Open { .. }
         | Command::Import { .. }
         | Command::Save { .. } => {
-            ran(world.run_system_cached_with(object::run_file_command, command))
+            ran(world.run_system_cached_with(object::run_file_command, (command, by)))
         }
         Command::SetBoxSize { size } => {
             ran(world.run_system_cached_with(object::set_box_size, size))
         }
-        Command::ExportMesh { dir, name, format } => {
+        Command::ExportMesh {
+            dir,
+            name,
+            format,
+            overwrite,
+        } => {
             let kind = ExportKind::Mesh(format.unwrap_or_default());
-            output::export(world, ExportRequest { dir, name, kind })
+            output::export(world, ExportRequest { dir, name, kind }, by, overwrite)
         }
         Command::ExportSlices {
             dir,
             kind,
             name,
             unzipped,
+            overwrite,
         } => {
             let written_as = match unzipped {
                 true => SlicesAs::Files,
                 false => SlicesAs::OneFile(None),
             };
             let kind = ExportKind::Slices(kind.unwrap_or_default(), written_as);
-            output::export(world, ExportRequest { dir, name, kind })
+            output::export(world, ExportRequest { dir, name, kind }, by, overwrite)
         }
         Command::AddStep { .. }
         | Command::RemoveStep { .. }
