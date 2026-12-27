@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use distill_protocol::{
@@ -35,10 +35,10 @@ pub fn tool() -> Tool {
         TOOL,
         "Lists the open distill windows: each one's id, the object open in it, whether it has \
             unsaved changes, and which one your tools use. `use` changes to another, and `new` \
-            opens an empty one. The user limits how many can be open, and you cannot close one, so \
-            only open another if you need two objects at once. You only need this when several are open, or to leave alone \
-            what is open: `new`, `open` and `import` open a window by themselves if there is \
-            none.",
+            opens an empty one. The user limits how many can be open, and you cannot close one, \
+            so only open another if you need two objects at once. You only need this when \
+            several are open, or to leave alone what is open: `new`, `open` and `import` open a \
+            window by themselves if there is none.",
         object(schema()),
     )
     .with_title("Windows")
@@ -61,6 +61,7 @@ fn schema() -> Value {
         "additionalProperties": false,
     })
 }
+
 /// What is known of one agent: which window it uses.
 pub struct Session {
     windows: Windows,
@@ -94,7 +95,8 @@ impl Session {
         }
     }
 
-    /// The window to use: the same one as before, or else the only one that is open. If none is open, `opens` says whether to open one.
+    /// The window to use: the same one as before, or else the only one that is open. If none is
+    /// open, `opens` says whether to open one.
     pub fn app(&self, opens: bool) -> Result<App, CallError> {
         self.allowed()?;
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
@@ -164,13 +166,19 @@ impl Session {
         }
     }
 
+    /// Opens a window, if the user's limit allows another.
     fn launch(&self) -> Result<WindowId, CallError> {
+        let deadline = Instant::now() + launch::PATIENCE;
+        // Held until the new window answers, so that the next agent counts it.
+        let _opening = self.windows.lock_opening(deadline).map_err(|error| {
+            CallError::Launch(format!("Another agent is still opening one: {error}."))
+        })?;
         let most = self.allowed()?.max_windows;
         let open = self.windows.open()?.len();
         if open >= most {
             return Err(CallError::TooMany(open, most));
         }
-        launch::window(|| Command::new(&self.program), &self.windows)
+        launch::window(|| Command::new(&self.program), &self.windows, deadline)
     }
 
     /// Every open window with its status, or none if it is too busy to answer.
@@ -308,5 +316,31 @@ mod tests {
             session.windows(WindowsParams::default()),
             Err(CallError::TurnedOff)
         ));
+    }
+
+    #[test]
+    fn a_window_that_another_agent_is_opening_counts() {
+        let session = session("at-once");
+        let one = Settings {
+            agents: true,
+            max_windows: 1,
+        };
+        session.settings.write(&one).unwrap();
+        // Another agent starts to open a window, which is not there yet.
+        let opening = session.windows.lock_opening(Instant::now()).unwrap();
+        assert!(session.windows.lock_opening(Instant::now()).is_err());
+        std::thread::scope(|scope| {
+            let new = WindowsParams {
+                choose: None,
+                new: true,
+            };
+            let second = scope.spawn(|| session.windows(new));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!second.is_finished(), "it did not wait");
+            open(&session.windows, 1, "cow");
+            drop(opening);
+            let second = second.join().unwrap();
+            assert!(matches!(second, Err(CallError::TooMany(1, 1))));
+        });
     }
 }

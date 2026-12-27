@@ -19,7 +19,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use interprocess::{
@@ -149,6 +149,27 @@ impl Windows {
         }
         open.sort();
         Ok(open)
+    }
+
+    /// Waits until no other agent is opening a window, and keeps others from doing so until the
+    /// result is dropped. Without this, two agents could both count the windows before either has
+    /// opened one, and go over the user's limit. Fails if it is not its turn by `deadline`.
+    ///
+    /// The system releases the lock if the process that holds it ends in any way.
+    pub fn lock_opening(&self, deadline: Instant) -> io::Result<fs::File> {
+        create_private_folder(&self.0)?;
+        // It stays there, because removing it could let two processes lock different files.
+        let file = fs::File::create(self.0.join("opening.lock"))?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                Err(fs::TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
     }
 
     /// Connects to the window `id`. Fails if the window does not accept this within
