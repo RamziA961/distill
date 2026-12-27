@@ -198,7 +198,7 @@ read resources.
 | Part | Where |
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
-| Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs` |
+| Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs`, and how it is written in `object/format.rs` there |
 | Recovery | `src/recovery.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
@@ -208,7 +208,7 @@ read resources.
 | The window's look | `src/theme.rs` for text sizes, spacing and padding, `src/theme/palette.rs` for colours, and `src/theme/parts.rs` for what panels and dialogs are built from |
 | Clipboard | `src/clipboard.rs`, and what a browser needs in `src/clipboard/browser.rs` |
 | Page for connecting an agent | `src/connect.rs` |
-| Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs` |
+| Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
 | Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
