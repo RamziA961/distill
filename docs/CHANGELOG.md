@@ -146,3 +146,4 @@ none.
 | 2026-12-26 | A ready-made Voronoi web: round strands along the surface with irregular holes between, closed where a part is too narrow for one. It is made with `web`, new in `distill::lattice`. |
 | 2026-12-26 | `measure` tells of the spaces closed up in a solid, found as its pieces are. The library can raise a flat outline, lay shapes along a curve and wrap a pattern on an egg, which four of the ready-made surfaces use. |
 | 2026-12-26 | A second built-in step, `remove_crumbs`, removes loose pieces, those of under a hundredth of the largest. It leaves the field as it was, but for near what it removes, where it measures the distance to what is left. |
+| 2026-12-27 | Built-in steps can have values, held in the step as `BuiltIn` and set, shown and saved as a script's are. `remove_crumbs` has the first: `percent`, how large a piece must be to stay. |

@@ -1,11 +1,10 @@
-//! The selected step's values: a field for each parameter its script declares, to drag or
-//! type in. A change is written into the script, the only place a value is kept.
+//! The selected step's values: a field for each parameter its script declares, or each setting
+//! of a built-in step, to drag or type in. A script's are written into it, the only place they
+//! are kept.
 
 use std::ops::RangeInclusive;
 
-use bevy::asset::AssetId;
 use bevy_egui::egui;
-use distill_bevy::ScriptSource;
 use distill_gpu::{Limits, Parameter, ParameterType};
 use distill_protocol::NewValue;
 
@@ -26,21 +25,21 @@ pub(super) struct Edited {
     pub(super) dragging: bool,
 }
 
-/// Draws the values of step `index`, whose script has `parameters` as its text is now: read
-/// from what last compiled, a value dragged back would be taken for one that never left. The
-/// model is `longest` along its longest side.
+/// Draws the values of step `index`, told from other steps by `id`. A script's `parameters` are
+/// to be read from its text as it is now: read from what last compiled, a value dragged back
+/// would be taken for one that never left. The model is `longest` along its longest side.
 pub(super) fn values(
     ui: &mut egui::Ui,
     index: usize,
-    script: AssetId<ScriptSource>,
+    id: impl egui::AsIdSalt + Copy,
     parameters: &[Parameter],
     longest: f32,
 ) -> Edited {
     let mut edited = Edited::default();
     for parameter in parameters {
         let name = &parameter.name;
-        // Fields of their own for each script, so text typed for one is not left for the next.
-        ui.push_id((script, name), |ui| {
+        // Fields of their own for each step, so text typed for one is not left for the next.
+        ui.push_id((id, name), |ui| {
             row(ui, name, parameter.about.as_deref(), |ui| {
                 if let Some(text) = &parameter.formula {
                     formula(ui, text);
@@ -295,7 +294,7 @@ mod tests {
             let mut command = None;
             let mut output = ctx.run_ui(input, |ui| {
                 let parameters = std::slice::from_ref(&parameter);
-                let edited = values(ui, 2, AssetId::default(), parameters, 2.0);
+                let edited = values(ui, 2, 0, parameters, 2.0);
                 command = command.take().or(edited.command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.

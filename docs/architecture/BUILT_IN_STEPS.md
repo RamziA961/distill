@@ -59,7 +59,8 @@ and measures every value again with the three stages above.
 
 A web, a lattice or a cut can leave small pieces that are not attached to the model, and an
 imported mesh can contain stray parts. This step finds the separate pieces, and removes
-those with less than a hundredth of the largest one's volume.
+those that are small next to the largest. A piece goes if it has less than `percent` of the
+largest one's volume. That is 1 for a new step, and at 100 only the largest piece stays.
 
 ### Finding the pieces
 

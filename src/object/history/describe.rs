@@ -1,6 +1,6 @@
 //! What changed between two lists of steps, in a few words for the history.
 
-use distill_gpu::changed_values;
+use distill_core::object::KindFile;
 
 use super::StepFile;
 
@@ -68,31 +68,47 @@ fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
         }) {
             let state = if new.enabled { "on" } else { "off" };
             (format!("Switched {step} {state}"), None)
-        } else if let (Some(old_script), Some(new_script)) = (old.script(), new.script())
-            && only(StepFile {
-                kind: new.kind.clone(),
-                ..old_but()
-            })
-        {
-            script_changed(index, &step, &old_script.text, &new_script.text)
+        } else if only(StepFile {
+            kind: new.kind.clone(),
+            ..old_but()
+        }) {
+            kind_changed(index, &step, &old.kind, &new.kind)
         } else {
             (format!("Changed {step}"), None)
         },
     )
 }
 
-/// A change from `old` to `new` of the script of `step`, at `index`: one value, or its text.
-fn script_changed(index: usize, step: &str, old: &str, new: &str) -> Described {
+/// A change from `old` to `new` of what `step`, at `index`, runs: its values, or its script.
+fn kind_changed(index: usize, step: &str, old: &KindFile, new: &KindFile) -> Described {
     match changed_values(old, new).as_deref() {
         Some([(name, value)]) => (
             format!("Set {name} on {step} to {value}"),
             Some(Merge::Value(index, name.clone())),
         ),
         Some(values @ [_, ..]) => (format!("Set {} values on {step}", values.len()), None),
-        Some([]) | None => (
-            format!("Edited {step}'s script"),
-            Some(Merge::Script(index)),
-        ),
+        Some([]) | None => match new {
+            KindFile::Script(_) => (
+                format!("Edited {step}'s script"),
+                Some(Merge::Script(index)),
+            ),
+            KindFile::BuiltIn(_) => (format!("Changed {step}"), None),
+        },
+    }
+}
+
+/// The values that differ between `old` and `new`, with those `new` has, if nothing else does.
+fn changed_values(old: &KindFile, new: &KindFile) -> Option<Vec<(String, f64)>> {
+    match (old, new) {
+        (KindFile::Script(old), KindFile::Script(new)) => {
+            distill_gpu::changed_values(&old.text, &new.text)
+        }
+        (KindFile::BuiltIn(old), KindFile::BuiltIn(new)) if old.operation() == new.operation() => {
+            let pairs = old.values().zip(new.values());
+            let changed = pairs.filter(|(old, new)| old != new);
+            Some(changed.map(|(_, (s, v))| (s.name.to_string(), v)).collect())
+        }
+        _ => None,
     }
 }
 
@@ -104,7 +120,6 @@ fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     let mut names = Vec::new();
     let mut steps = 0;
     for (old, new) in before.iter().zip(after).filter(|(old, new)| old != new) {
-        let (old_text, new_text) = (&old.script()?.text, &new.script()?.text);
         let same = StepFile {
             kind: new.kind.clone(),
             ..old.clone()
@@ -113,7 +128,11 @@ fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
             return None;
         }
         steps += 1;
-        names.extend(changed_values(old_text, new_text)?.into_iter().map(|v| v.0));
+        names.extend(
+            changed_values(&old.kind, &new.kind)?
+                .into_iter()
+                .map(|v| v.0),
+        );
     }
     let set = match &names[..] {
         [first, rest @ ..] if rest.iter().all(|name| name == first) => {
@@ -158,7 +177,7 @@ fn without(steps: &[StepFile], index: usize) -> (Vec<StepFile>, StepFile) {
 
 #[cfg(test)]
 mod tests {
-    use distill_core::object::{KindFile, Operation};
+    use distill_core::object::{BuiltIn, Operation, PERCENT};
 
     use super::*;
 
@@ -186,9 +205,20 @@ mod tests {
         built_in.push(StepFile {
             name: None,
             enabled: true,
-            kind: KindFile::BuiltIn(Operation::TrueDistances),
+            kind: KindFile::BuiltIn(BuiltIn::new(Operation::TrueDistances)),
         });
         assert_eq!(change(&before, &built_in), "Added true distances");
+        let crumbs = |percent| {
+            let mut crumbs = BuiltIn::new(Operation::RemoveCrumbs);
+            crumbs.set(PERCENT, percent).unwrap();
+            let mut steps = built_in.clone();
+            steps.last_mut().unwrap().kind = KindFile::BuiltIn(crumbs);
+            steps
+        };
+        assert_eq!(
+            change(&crumbs(1.0), &crumbs(5.0)),
+            "Set percent on remove crumbs to 5"
+        );
 
         let mut moved = before.clone();
         let grow = moved.remove(0);

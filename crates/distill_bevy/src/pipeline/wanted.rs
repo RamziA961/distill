@@ -7,7 +7,7 @@ use std::{
 };
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use distill_core::object::Operation;
+use distill_core::object::BuiltIn;
 use distill_gpu::ScriptValues;
 
 use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, status::StepError};
@@ -29,7 +29,7 @@ pub(super) enum StepKey {
         /// Those it loads as it runs: others change its revision.
         values: ScriptValues,
     },
-    BuiltIn(Operation),
+    BuiltIn(BuiltIn),
 }
 
 /// A number that changes whenever `keys`, what the steps compute, do.
@@ -51,7 +51,7 @@ pub(super) fn scripts_fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey
             StepKey::Script {
                 script, wording, ..
             } => (script, wording).hash(&mut hasher),
-            StepKey::BuiltIn(operation) => operation.hash(&mut hasher),
+            StepKey::BuiltIn(built_in) => built_in.operation().hash(&mut hasher),
         }
     }
     hasher.finish()
@@ -183,9 +183,9 @@ impl PipelineAssets<'_> {
         }
         match &step.kind {
             StepKind::Script(script) => self.wanted_script(script, programs),
-            StepKind::BuiltIn(operation) => Some((
-                StepKey::BuiltIn(*operation),
-                StepPlan::Run(Arc::new(StepProgram::BuiltIn(*operation))),
+            StepKind::BuiltIn(built_in) => Some((
+                StepKey::BuiltIn(built_in.clone()),
+                StepPlan::Run(Arc::new(StepProgram::built_in(built_in))),
             )),
         }
     }

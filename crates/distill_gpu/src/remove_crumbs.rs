@@ -32,9 +32,9 @@ const BRICK_ITEMS: u32 = 4;
 /// slowest case.
 const WRITE_ITEMS: u32 = 16;
 
-/// A step that removes the pieces of a solid that are far smaller than the largest. `LEAST` in
-/// `remove_crumbs.wesl` says how much smaller. Near a removed piece, the field becomes the distance
-/// to the remaining surface. Everywhere else it stays exactly as it was.
+/// A step that removes the pieces of a solid that are small next to the largest. Near a removed
+/// piece, the field becomes the distance to the remaining surface. Everywhere else it stays exactly
+/// as it was.
 pub struct RemoveCrumbs {
     label: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
@@ -98,12 +98,14 @@ impl RemoveCrumbs {
 
     /// Plans the work that writes `input` without its loose pieces into `output`, as
     /// [`StepRunner::work`] does for a script. Both fields must be on the same grid.
-    /// `true_distances` lends its passes that spread points of the surface.
+    /// `true_distances` lends its passes that spread points of the surface. A piece is loose if its
+    /// volume is less than `least` of the largest one's, a share from 0 to 1.
     pub fn work(
         &self,
         device: &wgpu::Device,
         runner: &StepRunner,
         true_distances: &TrueDistances,
+        least: f32,
         input: Banded,
         output: Banded,
     ) -> StepWork {
@@ -113,13 +115,13 @@ impl RemoveCrumbs {
         let bricks = field.capacity().max(1);
         let scratch = Scratch::new(device, grid, bricks);
         let own_group = |own: &[(u32, wgpu::BindingResource)], layout, first_brick: u32| {
-            let first_brick = uniform_buffer(device, LABEL, &[first_brick, 0, 0, 0]);
+            let this_pass = uniform_buffer(device, LABEL, &[first_brick, least.to_bits(), 0, 0]);
             let shared = [
                 (0, field.brick_cells().as_entire_binding()),
                 (1, field.counter().as_entire_binding()),
                 (2, scratch.labels.as_entire_binding()),
                 (3, scratch.parents.as_entire_binding()),
-                (7, first_brick.as_entire_binding()),
+                (7, this_pass.as_entire_binding()),
             ];
             group(device, LABEL, layout, &[&shared, own].concat())
         };

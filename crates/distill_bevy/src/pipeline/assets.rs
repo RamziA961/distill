@@ -2,7 +2,7 @@
 //! made in memory; [`distill_core::object`] is how they are saved.
 
 use bevy::prelude::*;
-use distill_core::object::{Operation, step_label};
+use distill_core::object::{BuiltIn, Operation, step_label};
 
 use crate::ScriptSource;
 
@@ -28,7 +28,7 @@ pub struct PipelineStep {
 pub enum StepKind {
     /// A script, whose text holds the values of its parameters.
     Script(Handle<ScriptSource>),
-    BuiltIn(Operation),
+    BuiltIn(BuiltIn),
 }
 
 impl PipelineStep {
@@ -41,12 +41,12 @@ impl PipelineStep {
         }
     }
 
-    /// A step doing `operation`.
+    /// A step doing `operation`, with the values that a new one has.
     pub fn built_in(operation: Operation) -> Self {
         Self {
             name: None,
             enabled: true,
-            kind: StepKind::BuiltIn(operation),
+            kind: StepKind::BuiltIn(BuiltIn::new(operation)),
         }
     }
 
@@ -62,7 +62,7 @@ impl PipelineStep {
     pub fn operation(&self) -> Option<Operation> {
         match &self.kind {
             StepKind::Script(_) => None,
-            StepKind::BuiltIn(operation) => Some(*operation),
+            StepKind::BuiltIn(built_in) => Some(built_in.operation()),
         }
     }
 

@@ -30,9 +30,6 @@ import package::true_distances::{
     place, slide_on, starts_about,
 };
 
-// A piece is loose if its volume is less than this share of the largest piece's.
-const LEAST: f32 = 0.01;
-
 // A brick has 64 rows of 8 voxels along x. A run is a stretch of neighbouring voxels in a row
 // that are inside the solid. A row has at most 4, as there is a gap between two.
 const ROWS: u32 = 64u;
@@ -102,9 +99,17 @@ var<storage, read_write> loose_found: array<u32>;
 @group(1) @binding(6)
 var loose_voxels: texture_storage_2d<r32uint, write>;
 
-// Passes over bricks are split into several dispatches. This is the first brick of this one.
+struct Pass {
+    // Passes over bricks are split into several dispatches. This is the first brick of this one.
+    first_brick: u32,
+    // A piece is loose if its volume is less than this share of the largest piece's.
+    least: f32,
+    pad_0: u32,
+    pad_1: u32,
+}
+
 @group(1) @binding(7)
-var<uniform> first_brick: u32;
+var<uniform> this_pass: Pass;
 
 // The workgroups of each pass over the corners, for an indirect dispatch. It stays 0 if no piece
 // is loose, so those passes are skipped.
@@ -222,7 +227,7 @@ fn join_runs(run: u32, row: u32) {
 // Finds the parts of each brick, by linking runs that touch in neighbouring rows.
 @compute @workgroup_size(64)
 fn label(@builtin(global_invocation_id) id: vec3<u32>) {
-    let slot = first_brick + id.x;
+    let slot = this_pass.first_brick + id.x;
     if (slot >= bricks()) {
         return;
     }
@@ -356,7 +361,7 @@ fn join(one: u32, other: u32) {
 // Joins the parts of each brick to those they touch in the six cells around it.
 @compute @workgroup_size(64)
 fn link(@builtin(global_invocation_id) id: vec3<u32>) {
-    let slot = first_brick + id.x;
+    let slot = this_pass.first_brick + id.x;
     if (slot >= bricks()) {
         return;
     }
@@ -479,7 +484,7 @@ fn judge(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
     // Unused parts come out as loose or kept too, but nothing refers to them.
     let held = atomicLoad(&sizes[atomicLoad(&parents[own])]);
-    let is_loose = f32(held) < LEAST * f32(atomicLoad(&sizes[0]));
+    let is_loose = f32(held) < this_pass.least * f32(atomicLoad(&sizes[0]));
     atomicStore(&parents[own], u32(is_loose));
     if (is_loose && held > 0u) {
         atomicStore(&parents[0], 1u);
@@ -513,7 +518,7 @@ var<private> loose_rows: array<u32, 16>;
 // and the loose pieces. It compares whole rows of voxels at a time, which is much faster.
 @compute @workgroup_size(64)
 fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
-    let slot = first_brick + id.x;
+    let slot = this_pass.first_brick + id.x;
     if (slot >= bricks() || atomicLoad(&parents[0]) == 0u) {
         return;
     }

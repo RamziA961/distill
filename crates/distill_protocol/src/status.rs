@@ -156,8 +156,9 @@ pub enum Operation {
     /// bend, ripples, noise, a smooth join, `ellipsoid` or a wrong scale.
     TrueDistances,
     /// Removes small separate pieces of the solid, such as crumbs left by a web, a cut or a
-    /// lattice, or stray parts of an imported mesh. A piece is removed if it has less than a
-    /// hundredth of the largest one's volume. The surface of the rest stays as it is.
+    /// lattice, or stray parts of an imported mesh. A piece is removed if it has less than
+    /// `percent` of the largest one's volume: 1 to start with, and at 100 only the largest stays.
+    /// The surface of the rest stays as it is.
     RemoveCrumbs,
 }
 
@@ -180,14 +181,15 @@ pub struct StepStatus {
     /// and measurements there are approximate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaked: bool,
-    /// The parameters its script declares, whether or not it compiles.
+    /// The parameters its script declares, whether or not it compiles, or the values that a
+    /// built-in step has.
     pub parameters: Vec<Parameter>,
     /// Its script, when asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
 }
 
-/// An `override` declaration in a step's script.
+/// An `override` declaration in a step's script, or a value of a built-in step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Parameter {
     pub name: String,

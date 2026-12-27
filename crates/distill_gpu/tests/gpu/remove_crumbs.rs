@@ -15,6 +15,11 @@ fn grid(resolution: u32) -> SdfGrid {
 /// The field that `script` makes on `grid`, before and after removing crumbs. Both have bricks as
 /// far out as `band`.
 fn before_and_after(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
+    removing(0.01, grid, script, band)
+}
+
+/// As [`before_and_after`], removing pieces of less than the share `least` of the largest.
+fn removing(least: f32, grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
     let script = format!(
         "import distill::sdf::{{box, sphere}};
          fn sdf(p: vec3<f32>, d: f32) -> f32 {{ {script} }}"
@@ -26,7 +31,7 @@ fn before_and_after(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2
         |device, runner, input, output| {
             let distances = TrueDistances::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
             let crumbs = RemoveCrumbs::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
-            crumbs.work(device, runner, &distances, input, output)
+            crumbs.work(device, runner, &distances, least, input, output)
         },
     )
 }
@@ -70,6 +75,39 @@ fn only_pieces_far_smaller_than_the_largest_are_loose() {
          return min(min(sphere(p, 0.6), smaller), min(small, speck));";
     // The small ball has 0.0024 of the largest one's volume, and the smaller one 0.037.
     assert_eq!(check(&grid(128), balls), (4, 2));
+}
+
+/// Large pieces can be removed too, and leave no trace even where they were thickest.
+#[test]
+fn the_share_decides_which_pieces_stay() {
+    let grid = grid(128);
+    let ball = "sphere(p + vec3<f32>(0.5, 0.0, 0.0), 0.45)";
+    // These have 0.47 and 0.09 of the ball's volume.
+    let all = format!(
+        "let half = sphere(p - vec3<f32>(0.5, 0.4, 0.0), 0.35);
+         let tenth = sphere(p - vec3<f32>(0.5, -0.5, 0.0), 0.2);
+         return min({ball}, min(half, tenth));"
+    );
+    for (least, left) in [(0.0, 3), (0.05, 3), (0.2, 2), (1.0, 1)] {
+        let [before, after] = removing(least, &grid, &all, Band::EVERYWHERE);
+        assert_eq!(shape(&after).pieces.len(), left, "{least}");
+        if left == 3 {
+            let (before, after) = (Field::sparse(&before), Field::sparse(&after));
+            assert!(
+                voxels(&grid).all(|v| before.at(v) == after.at(v)),
+                "{least}"
+            );
+        }
+        if left == 1 {
+            let after = Field::sparse(&after);
+            for v in voxels(&grid) {
+                let p = grid.voxel_center(v);
+                let alone = (p + Vec3::X * 0.5).length() - 0.45;
+                let off = (after.at(v) - alone).abs() / grid.voxel_size;
+                assert!(off < 0.5, "{off} voxels off at {p}");
+            }
+        }
+    }
 }
 
 /// A thin coil of 40 turns is one piece, however long it is. The crumb inside it is another.

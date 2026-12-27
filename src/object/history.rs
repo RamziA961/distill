@@ -336,7 +336,7 @@ pub fn move_history(
 
 #[cfg(test)]
 mod tests {
-    use distill_core::object::{KindFile, Operation};
+    use distill_core::object::{BuiltIn, KindFile, Operation};
 
     use super::*;
 
@@ -612,7 +612,7 @@ mod tests {
         let mut target = steps();
         target.swap(0, 2);
         target[1].script_mut().unwrap().text = "b2".into();
-        let built_in = KindFile::BuiltIn(Operation::TrueDistances);
+        let built_in = KindFile::BuiltIn(BuiltIn::new(Operation::TrueDistances));
         target.insert(
             1,
             StepFile {

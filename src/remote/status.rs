@@ -156,15 +156,31 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
     }
 }
 
+/// `parameter` as clients are told of it.
+fn parameter(parameter: &distill_gpu::Parameter) -> Parameter {
+    Parameter {
+        name: parameter.name.clone(),
+        ty: parameter.ty.to_string(),
+        value: parameter.default,
+        formula: parameter.formula.clone(),
+        required: parameter.required,
+        choices: parameter.choices.clone(),
+        min: parameter.limits.min,
+        max: parameter.limits.max,
+    }
+}
+
 /// `step` and its script, whatever its last run found.
 fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> StepStatus {
     let source = match &step.kind {
         StepKind::Script(source) => source,
-        StepKind::BuiltIn(operation) => {
+        StepKind::BuiltIn(built_in) => {
+            let parameters = operation::parameters(built_in);
             return StepStatus {
                 name: step.name.clone(),
                 enabled: step.enabled,
-                built_in: Some(operation::for_client(*operation)),
+                parameters: parameters.iter().map(parameter).collect(),
+                built_in: Some(operation::for_client(built_in.operation())),
                 ..default()
             };
         }
@@ -185,19 +201,7 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
             }),
         step_error: None,
         leaked: false,
-        parameters: declared
-            .iter()
-            .map(|parameter| Parameter {
-                name: parameter.name.clone(),
-                ty: parameter.ty.to_string(),
-                value: parameter.default,
-                formula: parameter.formula.clone(),
-                required: parameter.required,
-                choices: parameter.choices.clone(),
-                min: parameter.limits.min,
-                max: parameter.limits.max,
-            })
-            .collect(),
+        parameters: declared.iter().map(parameter).collect(),
         script: with_script
             .then(|| sources.sources.get(source))
             .flatten()
