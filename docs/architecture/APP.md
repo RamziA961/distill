@@ -102,10 +102,10 @@ The keymap is a single table that lists the app's actions and their keys. Keys a
 both send its `Action`s, so nothing can be done only from the keyboard.
 
 Each control has one place, which depends on what it affects. Controls for the whole object
-are in the top bar, and controls for the steps are in the pipeline panel. The toolbar of the
-3D view controls what the view shows, and the view's corner shows measurements. The script
-editor can also be moved to its own window, which has the same contents and shortcuts. Only
-the app's main window asks to quit when you close it.
+and for the app itself are in the top bar, and controls for the steps are in the pipeline
+panel. The toolbar of the 3D view controls what the view shows, and the view's corner shows
+measurements. The script editor can also be moved to its own window, which has the same
+contents and shortcuts. Only the app's main window asks to quit when you close it.
 
 ## Exports and measuring
 
@@ -189,6 +189,7 @@ read resources.
 | Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs`, library functions beside the script in `src/editor/layout/functions.rs`, fields to type in and their menu in `src/editor/text_field.rs` |
 | Clipboard | `src/clipboard.rs`, and what a browser needs in `src/clipboard/browser.rs` |
+| Page for connecting an agent | `src/connect.rs` |
 | Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |

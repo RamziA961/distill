@@ -15,6 +15,8 @@ use crate::{
 mod camera;
 mod clipboard;
 mod command;
+#[cfg(not(target_family = "wasm"))]
+mod connect;
 mod dialog;
 mod editor;
 mod files;
@@ -154,6 +156,8 @@ fn editing(first: Option<First>) -> impl Plugin {
             },
         ))
         .add_systems(Startup, spawn_camera);
+        #[cfg(not(target_family = "wasm"))]
+        app.add_plugins(connect::ConnectPlugin);
     }
 }
 

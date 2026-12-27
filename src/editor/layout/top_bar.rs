@@ -1,5 +1,5 @@
 //! The bar across the top of the window. It has what can be done with the whole object, buttons
-//! for the panels, and the rate at which the 3D view is drawn.
+//! for the panels and for connecting an agent, and the rate at which the 3D view is drawn.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -54,6 +54,14 @@ pub(super) fn contents(
             ui.toggle_value(&mut editor.show_pipeline, Icon::Pipeline.glyph())
                 .on_hover_text("Pipeline");
             ui.separator();
+            // Agents cannot reach the website.
+            if !cfg!(target_family = "wasm") {
+                let agent = ui.button(Icon::Agent.glyph());
+                if agent.on_hover_text(Action::ConnectAgent.hint()).clicked() {
+                    requests.write(Action::ConnectAgent);
+                }
+                ui.separator();
+            }
             frame_rate::label(ui, editor.frame_rate);
         });
     });

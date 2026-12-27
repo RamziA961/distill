@@ -8,6 +8,7 @@ see [CLI.md](CLI.md). [GLOSSARY.md](GLOSSARY.md) defines the terms used here.
 - [Scripts](#scripts)
 - [Looking inside and measuring](#looking-inside-and-measuring)
 - [Exporting](#exporting)
+- [Working with an agent](#working-with-an-agent)
 - [Size and detail](#size-and-detail)
 - [Controls](#controls)
 
@@ -230,6 +231,16 @@ In a browser, exporting and saving download the file to the browser's usual down
 location. A web page cannot tell whether you cancelled a download, so an object counts as
 saved as soon as its download starts. Until then, the browser asks before it closes the tab.
 In a browser you cannot import a `.gltf` that needs other files, so use a `.glb` instead.
+
+## Working with an agent
+
+An agent, such as a coding agent, can model in distill while you watch, and you can both
+change the same object. To set this up, press the robot in the top bar. The page that opens
+has a request to give to your agent, which can then add distill by itself, and the settings
+to add if you would rather do it yourself. You only have to do this once.
+
+[Driving distill from outside](DRIVING.md#mcp-server) explains which window an agent uses.
+Agents cannot use the website.
 
 ## Size and detail
 

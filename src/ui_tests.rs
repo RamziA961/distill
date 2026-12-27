@@ -1,6 +1,7 @@
 //! Tests the app as it runs in its window, but with neither a window nor a GPU. The tests press
 //! its buttons and keys, and read its text. Nothing is drawn and no steps run, except in `gpu`.
 
+mod connect;
 mod export;
 mod files;
 #[cfg(feature = "gpu-tests")]

@@ -60,8 +60,9 @@ messages are in `connection.rs` there.
 tools that call the control server. There is one tool for each command, and one for each way
 to look at the model, measure it or change how it is shown.
 
-`.mcp.json` registers the server for agents that work in this folder. For other clients,
-have them run the program with `mcp`:
+`.mcp.json` registers the server for agents that work in this folder. For other clients, the
+robot in the app's top bar opens a page with the settings to copy, which run the program
+with `mcp`:
 
 ```json
 { "mcpServers": { "distill": { "command": "/path/to/distill", "args": ["mcp"] } } }

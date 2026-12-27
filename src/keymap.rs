@@ -52,6 +52,8 @@ pub enum Action {
     AddStep,
     /// Shows the source mesh in place of the result, or the result again.
     ShowSource,
+    /// Opens the page that explains how to connect an agent.
+    ConnectAgent,
     /// Shows or hides the list of controls.
     Help,
 }
@@ -69,7 +71,7 @@ pub enum Keys {
 }
 
 /// Each action with its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 17] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
@@ -119,6 +121,7 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
             "Source mesh",
             Some(Keys::View(KeyCode::KeyM, "M")),
         ),
+        (Action::ConnectAgent, "Connect an agent…", None),
         (Action::Help, "Controls", Some(Keys::Character("?"))),
     ]
 };

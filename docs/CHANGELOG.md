@@ -150,3 +150,4 @@ none.
 | 2026-12-27 | Every window has the control server, on a local socket of its own instead of a network port, so the `remote` feature is gone. Bevy's own methods can no longer be called, and `scripts/call` replaces `scripts/brp`. |
 | 2026-12-27 | The MCP server is part of the app, as `distill mcp`, instead of a program of its own. It opens a window if there is none, and lets an agent choose between several with the `windows` tool. |
 | 2026-12-27 | Object files have a way to bring older formats up to date (`distill_format`), and newer ones are refused with a request to update distill. |
+| 2026-12-27 | A page in the app explains how to connect an agent, with the request or the settings to copy for any MCP client (`connect.rs`). |
