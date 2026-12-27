@@ -214,5 +214,5 @@ read resources.
 | The folders that distill uses, on each system | `crates/distill_local/src/folders.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
-| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_local/src/connection.rs`, and what they send in `message.rs` and `paths.rs` in `crates/distill_protocol/src/` |
+| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_local/src/connection.rs`, with the window's side of it in `server.rs`, and what they send in `message.rs` and `paths.rs` in `crates/distill_protocol/src/` |
 | MCP server | windows in `crates/distill_mcp/src/local/`, tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |
