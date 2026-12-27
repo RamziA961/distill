@@ -74,7 +74,9 @@ pub fn messages<'a>(
             let row = ui.horizontal_top(|ui| {
                 let icon = egui::RichText::new(tone.icon().glyph()).color(tone.role().color);
                 ui.add(egui::Label::new(icon).selectable(false));
-                ui.add(egui::Label::new(text).selectable(false).wrap());
+                // Text that is selectable takes the pointer, and the explanation would not show.
+                let selectable = more.is_empty();
+                ui.add(egui::Label::new(text).selectable(selectable).wrap());
             });
             if !more.is_empty() {
                 row.response.on_hover_text(more);
