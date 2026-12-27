@@ -189,8 +189,7 @@ mod tests {
 
     use super::*;
 
-    /// Opens a window that answers everything with a status in which `object` is open. Each test
-    /// has ids of its own, because all the pipes on Windows share one place for their names.
+    /// Opens a window that answers everything with a status in which `object` is open.
     fn open(windows: &Windows, id: u32, object: &'static str) {
         let window = windows.listen(id.into()).unwrap();
         std::thread::spawn(move || {
@@ -233,17 +232,17 @@ mod tests {
     #[test]
     fn an_agent_chooses_between_windows_by_what_is_open_in_them() {
         let session = session("chooses");
-        open(&session.windows, 4, "cow");
-        open(&session.windows, 5, "bunny");
+        open(&session.windows, 1, "cow");
+        open(&session.windows, 2, "bunny");
         // This one listens but never answers.
-        let _busy = session.windows.listen(6.into()).unwrap();
+        let _busy = session.windows.listen(3.into()).unwrap();
         let error = session.app(true).unwrap_err().to_string();
-        assert!(error.contains("4 (cow), 5 (bunny), 6 (busy"), "{error}");
+        assert!(error.contains("1 (cow), 2 (bunny), 3 (busy"), "{error}");
         let listed = session.windows(WindowsParams::default()).unwrap();
         assert_eq!(listed["windows"][1]["object"], "bunny");
         assert_eq!(listed["windows"][1]["used"], false);
         let both = WindowsParams {
-            choose: Some(4.into()),
+            choose: Some(1.into()),
             new: true,
         };
         assert!(session.windows(both).is_err());

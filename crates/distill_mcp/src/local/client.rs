@@ -1,6 +1,6 @@
 //! Finds a window of the app and calls its control server, over the window's local socket.
 
-use std::{env, io, path::Path, time::Duration};
+use std::{env, io, time::Duration};
 
 use distill_protocol::{
     NOT_READY,
@@ -83,14 +83,12 @@ impl App {
         &self,
         patience: Duration,
         method: &str,
-        mut params: Value,
+        params: Value,
     ) -> Result<Value, CallError> {
-        if let Ok(folder) = env::current_dir() {
-            start_paths_at(&folder, &mut params);
-        }
         let request = Request {
             method: method.to_string(),
             params: Some(params),
+            folder: env::current_dir().ok(),
         };
         let connection = self.windows.connect(self.window)?;
         match connection.call(request, patience)? {
@@ -99,16 +97,6 @@ impl App {
                 Err(CallError::NotReady(error.message))
             }
             Answer::Error(error) => Err(CallError::App(error.message)),
-        }
-    }
-}
-
-/// Makes the paths in `params` absolute. Relative ones start at `folder`, where the client runs.
-/// The app would start them at the folder it runs in itself, which the client does not know.
-fn start_paths_at(folder: &Path, params: &mut Value) {
-    for field in ["path", "dir"] {
-        if let Some(Value::String(path)) = params.get_mut(field) {
-            *path = folder.join(&*path).to_string_lossy().into_owned();
         }
     }
 }
@@ -146,8 +134,6 @@ pub(super) fn choose(asked: Option<WindowId>, open: &[WindowId]) -> Result<Windo
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -167,18 +153,5 @@ mod tests {
             choose(Some(gone), &[one]),
             Err(CallError::Closed(_))
         ));
-    }
-
-    #[test]
-    fn relative_paths_start_where_the_client_runs() {
-        let folder = env::temp_dir();
-        let mut command = json!({ "path": "cow.obj", "dir": folder.join("out"), "name": "cow" });
-        start_paths_at(&folder, &mut command);
-        let expected = json!({
-            "path": folder.join("cow.obj"),
-            "dir": folder.join("out"),
-            "name": "cow",
-        });
-        assert_eq!(command, expected);
     }
 }

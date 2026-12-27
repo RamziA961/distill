@@ -13,7 +13,7 @@
 //!   first written under another name and then renamed.
 //! - `view` and `camera` set how the model is shown, and answer with the current settings.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bevy::{
     prelude::*,
@@ -21,8 +21,10 @@ use bevy::{
 };
 use bevy_remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use distill_protocol::{
-    COMMAND_FAILED, CameraParams, CameraState, NOT_READY, REFUSED, Screenshot, ScreenshotParams,
-    connection::Windows, method,
+    COMMAND_FAILED, CameraParams, CameraState, NOT_READY, Paths, REFUSED, Screenshot,
+    ScreenshotParams,
+    connection::{Request, Windows},
+    method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,10 +71,21 @@ impl Plugin for DistillRemotePlugin {
     }
 }
 
-/// Reads `params` as a `T`. If there are none, they are read as `{}`.
-fn parse<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {
-    serde_json::from_value(params.unwrap_or_else(|| json!({})))
-        .map_err(|error| invalid(error.to_string()))
+/// Reads the parameters of `request`, which is a whole [`Request`], as a `T`. If there are none,
+/// they are read as `{}`. Relative paths in them are resolved from the client's folder.
+fn parse<T: Paths + for<'de> Deserialize<'de>>(request: Option<Value>) -> BrpResult<T> {
+    let request = request.unwrap_or_default();
+    let Request { params, folder, .. } =
+        serde_json::from_value(request).map_err(|error| invalid(error.to_string()))?;
+    let mut params: T = serde_json::from_value(params.unwrap_or_else(|| json!({})))
+        .map_err(|error| invalid(error.to_string()))?;
+    params.start_at(folder.as_deref()).map_err(|path| {
+        invalid(format!(
+            "It is not known where {} is, because the request has no folder: give the whole path.",
+            path.display()
+        ))
+    })?;
+    Ok(params)
 }
 
 fn invalid(message: String) -> BrpError {
@@ -141,6 +154,13 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 #[derive(Deserialize)]
 struct ActionParams {
     action: Action,
+}
+
+impl Paths for ActionParams {
+    fn paths(&mut self) -> Vec<&mut PathBuf> {
+        let Self { action: _ } = self;
+        Vec::new()
+    }
 }
 
 fn action(In(params): In<Option<Value>>, mut actions: MessageWriter<Action>) -> BrpResult {

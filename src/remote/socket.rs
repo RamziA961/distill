@@ -85,17 +85,24 @@ fn serve(mut client: Connection, sender: &async_channel::Sender<BrpMessage>) {
 
 /// Has the app carry out `request`, which it does in its next frame.
 fn answer(request: Request, sender: &async_channel::Sender<BrpMessage>) -> Answer {
-    let Request { method, params } = request;
+    let method = request.method.clone();
     if !method.starts_with(METHODS) {
         return refusal(
             error_codes::METHOD_NOT_FOUND,
             format!("There is no method {method}."),
         );
     }
+    // Bevy passes only the parameters on, and the client's folder has to get there too.
+    let Ok(request) = serde_json::to_value(request) else {
+        return refusal(
+            error_codes::INTERNAL_ERROR,
+            "It could not be passed on.".into(),
+        );
+    };
     let (answered, answer) = async_channel::bounded(1);
     let message = BrpMessage {
         method,
-        params,
+        params: Some(request),
         sender: answered,
     };
     let answer = match sender.send_blocking(message) {
@@ -132,7 +139,9 @@ mod tests {
             MinimalPlugins,
             RemotePlugin::default().with_method_main(
                 method::STATUS,
-                |In(params): In<Option<serde_json::Value>>| Ok(json!({ "asked": params })),
+                |In(request): In<Option<serde_json::Value>>| {
+                    Ok(json!({ "asked": request.unwrap()["params"] }))
+                },
             ),
             SocketPlugin {
                 windows: Some(windows.clone()),
@@ -148,6 +157,7 @@ mod tests {
                     let request = Request {
                         method: method.into(),
                         params: Some(json!(1)),
+                        folder: None,
                     };
                     let window = windows.connect(WindowId::own()).unwrap();
                     window.call(request, Duration::from_secs(10)).unwrap()

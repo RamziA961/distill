@@ -56,7 +56,8 @@ measuring or reading the status.
 1. In `crates/distill_protocol`, add the method's name to `method` (`lib.rs`), with a doc
    comment that names its parameters and answer. Put the parameter and answer types in their
    own module. Derive `JsonSchema`, write a doc comment for every field, and use
-   `deny_unknown_fields` on the types that clients send.
+   `deny_unknown_fields` on the types that clients send. Implement `Paths` for the
+   parameters, which says which fields are paths.
 2. In the app, add a handler in `src/remote.rs`, or in `src/remote/<name>.rs` if it is more
    than a few lines, and register it with `with_method_main`. Read the parameters with
    `parse`. Answer with `invalid` if the parameters are wrong, and with `refused` if the

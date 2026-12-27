@@ -40,9 +40,9 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 | `distill/action` | Performs an action, as its key or button would. |
 | `distill/library` | Returns the library modules that scripts can import, with how to call each function, and the ready-made steps. |
 
-- Commands take every path they need as a parameter, and never open a dialog. `scripts/call`
-  makes relative paths absolute. A program that connects by itself should send absolute
-  ones, as the app starts others at the folder it runs in.
+- Commands take every path they need as a parameter, and never open a dialog. Relative paths
+  start at the `folder` that comes with the request, which `distill call` sets to the one
+  you run it in. Without a `folder`, they are refused.
 - Steps are counted from 0.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.

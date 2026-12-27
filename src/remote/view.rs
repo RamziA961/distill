@@ -113,6 +113,7 @@ fn named(view: PreviewView) -> PreviewMode {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use distill_protocol::method;
     use serde_json::json;
 
     use super::*;
@@ -127,6 +128,11 @@ mod tests {
         world
     }
 
+    fn call(world: &mut World, params: Value) -> BrpResult {
+        let request = json!({ "method": method::VIEW, "params": params });
+        world.run_system_once_with(view, Some(request)).unwrap()
+    }
+
     #[test]
     fn a_view_call_that_fails_changes_nothing() {
         let mut world = world();
@@ -135,8 +141,9 @@ mod tests {
             "thin_wall": 2.0,
             "section": {"enabled": true, "position": 1.5},
         });
-        let result = world.run_system_once_with(view, Some(params)).unwrap();
-        assert!(result.is_err());
+        let result = call(&mut world, params);
+        let error = result.unwrap_err().message;
+        assert!(error.contains("from 0 to 1"), "{error}");
         assert_eq!(*world.resource::<PreviewView>(), PreviewView::default());
         assert_eq!(*world.resource::<SectionView>(), SectionView::default());
         assert_eq!(world.resource::<ThinWalls>().threshold, Some(0.5));
@@ -150,8 +157,7 @@ mod tests {
             "thin_wall": 2.0,
             "section": {"enabled": true, "position": 0.25},
         });
-        let result = world.run_system_once_with(view, Some(params)).unwrap();
-        assert!(result.is_ok());
+        call(&mut world, params).unwrap();
         assert_eq!(*world.resource::<PreviewView>(), PreviewView::ThinWalls);
         let section = world.resource::<SectionView>();
         assert!(section.enabled);

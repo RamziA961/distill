@@ -1,6 +1,7 @@
 //! Opens a new window of the app, which stays open when the agent's session ends.
 
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -79,6 +80,7 @@ fn wait_for_answer(child: &mut Child, windows: &Windows, window: WindowId) -> Re
         let status = Request {
             method: method::STATUS.into(),
             params: None,
+            folder: None,
         };
         let answer = windows
             .connect(window)
@@ -128,43 +130,26 @@ fn missing_desktop() -> Vec<(String, String)> {
         return Vec::new();
     }
     let known = Command::new("systemctl")
-        .args(["--user", "show-environment"])
+        .args(["--user", "show-environment", "--output=json"])
         .env("XDG_RUNTIME_DIR", folder)
         .stdin(Stdio::null())
         .output();
     match known {
-        Ok(known) => desktop_in(&String::from_utf8_lossy(&known.stdout))
+        Ok(known) => desktop_in(&known.stdout)
+            .into_iter()
             .filter(|(name, _)| !is_set(name))
             .collect(),
         Err(_) => Vec::new(),
     }
 }
 
-/// The variables of [`DESKTOP`] in `list`, which has one `NAME=value` on each line.
-fn desktop_in(list: &str) -> impl Iterator<Item = (String, String)> {
-    list.lines()
-        .filter_map(|line| line.split_once('='))
-        .filter(|(name, _)| DESKTOP.contains(name))
-        .filter_map(|(name, value)| Some((name.to_string(), unquoted(value)?)))
-}
-
-/// `value` as it was before systemd quoted it for a shell. It writes values with spaces or special
-/// characters as `$'...'`. One with a character that is written as a code is left out.
-fn unquoted(value: &str) -> Option<String> {
-    let Some(quoted) = value.strip_prefix("$'") else {
-        return Some(value.to_string());
-    };
-    let mut characters = quoted.strip_suffix('\'')?.chars();
-    let mut plain = String::new();
-    while let Some(character) = characters.next() {
-        plain.push(match character {
-            '\\' => characters
-                .next()
-                .filter(|escaped| !escaped.is_alphanumeric())?,
-            other => other,
-        });
-    }
-    Some(plain)
+/// The variables of [`DESKTOP`] in `list`, which is a JSON object. It is empty if systemd is too
+/// old to write JSON.
+fn desktop_in(list: &[u8]) -> Vec<(String, String)> {
+    let known: BTreeMap<String, String> = serde_json::from_slice(list).unwrap_or_default();
+    (known.into_iter())
+        .filter(|(name, _)| DESKTOP.contains(&name.as_str()))
+        .collect()
 }
 
 /// The file that a new window writes its messages to, so that the agent can be told why it did
@@ -229,20 +214,13 @@ mod tests {
 
     #[test]
     fn only_the_desktops_variables_are_taken() {
-        let list = "HOME=/home/me\nDISPLAY=:0\nWAYLAND_DISPLAY=wayland-1\nEDITOR=vi\nnonsense";
-        let taken: Vec<_> = desktop_in(list).collect();
-        let expected = [("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-1")];
-        assert_eq!(taken, expected.map(|(n, v)| (n.into(), v.into())));
-    }
-
-    #[test]
-    fn a_quoted_variable_is_read_as_it_was() {
-        assert_eq!(unquoted(":0").unwrap(), ":0");
+        let list =
+            br#"{"DISPLAY": ":0", "HOME": "/home/me", "XAUTHORITY": "/home/me/X files/it's"}"#;
+        let expected = [("DISPLAY", ":0"), ("XAUTHORITY", "/home/me/X files/it's")];
         assert_eq!(
-            unquoted(r"$'/home/me/X files/it\'s'").unwrap(),
-            "/home/me/X files/it's"
+            desktop_in(list),
+            expected.map(|(name, value)| (name.into(), value.into()))
         );
-        assert_eq!(unquoted(r"$'\x01'"), None);
-        assert_eq!(unquoted("$'cut off"), None);
+        assert!(desktop_in(b"DISPLAY=:0").is_empty());
     }
 }

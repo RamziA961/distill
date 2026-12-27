@@ -14,7 +14,10 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     str::FromStr,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -60,6 +63,10 @@ pub struct Request {
     pub method: String,
     #[serde(default)]
     pub params: Option<Value>,
+    /// Where relative paths in `params` start, which is the folder that the client runs in.
+    /// Without it, the app refuses them (see [`crate::Paths`]).
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
 }
 
 /// What the app answers.
@@ -104,14 +111,14 @@ impl Windows {
         // that is about to, the file only gets its name once the window listens.
         let unready = self.0.join(format!("{id}.new"));
         remove(&unready)?;
+        if cfg!(windows) {
+            // A named pipe is not a file, so make one for clients to find, which says its name.
+            fs::write(&unready, new_pipe())?;
+        }
         let listener = ListenerOptions::new()
-            .name(name(&unready, id)?)
+            .name(name(&unready)?)
             .reclaim_name(false)
             .create_sync()?;
-        if cfg!(windows) {
-            // A named pipe is not a file, so make one for clients to find.
-            fs::write(&unready, "")?;
-        }
         fs::rename(&unready, &file)?;
         Ok(Listening { listener, file })
     }
@@ -143,7 +150,7 @@ impl Windows {
 
     /// Connects to the window `id`.
     pub fn connect(&self, id: WindowId) -> io::Result<Connection> {
-        let stream = Stream::connect(name(&self.file(id), id)?)?;
+        let stream = Stream::connect(name(&self.file(id))?)?;
         Ok(Connection(BufReader::new(stream)))
     }
 
@@ -177,11 +184,19 @@ fn is_gone(error: &io::Error) -> bool {
     )
 }
 
-/// The name of the socket of window `id`, whose file is `file`.
-fn name(file: &Path, id: WindowId) -> io::Result<Name<'static>> {
+/// A name for a pipe that no other has. All pipes on the computer share one list of names.
+fn new_pipe() -> String {
+    static MADE: AtomicU32 = AtomicU32::new(0);
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
+    format!(r"\\.\pipe\distill-{}-{number}", std::process::id())
+}
+
+/// The name of the socket that `file` stands for. On Windows, the file contains it. On other
+/// systems, the file is the socket.
+fn name(file: &Path) -> io::Result<Name<'static>> {
     use interprocess::local_socket::{GenericFilePath, ToFsName};
     let name = match cfg!(windows) {
-        true => OsString::from(format!(r"\\.\pipe\distill-{id}")),
+        true => OsString::from(fs::read_to_string(file)?),
         false => file.as_os_str().to_owned(),
     };
     name.to_fs_name::<GenericFilePath>()
@@ -306,6 +321,7 @@ mod tests {
         let request = Request {
             method: "test".into(),
             params: Some(params),
+            folder: None,
         };
         let window = windows.connect(WindowId(id)).unwrap();
         window.call(request, Duration::from_secs(10)).unwrap()
@@ -318,6 +334,7 @@ mod tests {
         let request = Request {
             method: "test".into(),
             params: None,
+            folder: None,
         };
         let window = windows.connect(WindowId(5)).unwrap();
         let error = window.call(request, Duration::from_millis(50)).unwrap_err();
@@ -382,5 +399,16 @@ mod tests {
         let _window = open(&windows, 4);
         let mode = fs::metadata(&windows.0).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_window_is_only_found_in_its_own_folder() {
+        let [one, two] = ["folder-one", "folder-two"].map(windows);
+        let _first = open(&one, 8);
+        assert_eq!(two.open().unwrap(), []);
+        let second = open(&two, 8);
+        assert_eq!(ask(&two, 8, json!(1)), Answer::Result(json!([8, 1])));
+        drop(second);
+        assert_eq!(one.open().unwrap(), [WindowId(8)]);
     }
 }
