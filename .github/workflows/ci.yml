@@ -58,8 +58,8 @@ jobs:
           # mistake, it then finds no adapter, and not a software OpenGL driver.
           WGPU_BACKEND: vulkan
 
-  # The quick GPU tests, on Mesa's software Vulkan driver. They are not part of the required
-  # check below, because the driver has crashed in the past. The other GPU tests are in gpu.yml.
+  # The quick GPU tests, on Mesa's software Vulkan driver. The other GPU tests
+  # are in gpu.yml.
   test-gpu:
     name: Quick GPU tests
     runs-on: ubuntu-26.04
@@ -75,36 +75,24 @@ jobs:
           cargo nextest run --package distill_gpu --all-features --test gpu --profile ci
           --test-threads 2 -E 'not test(/::slow::/)'
 
-  # How agents reach the app differs on each system: sockets on Linux and macOS, named pipes on
-  # Windows. These tests open real ones. The test job above covers Linux.
-  test-connection:
-    name: Connection on ${{ matrix.system }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: Windows
-            runner: windows-latest
-          - system: macOS
-            runner: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-        with:
-          # The other tools are not needed, and some take minutes to build.
-          install_args: rust
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --package distill_protocol --package distill_mcp --all-features
+  connection-windows:
+    name: Connection on Windows
+    uses: ./.github/workflows/connection.yml
+    with:
+      runner: windows-latest
+
+  # Not part of the required check below, because GitHub is sometimes short of macOS machines.
+  connection-macos:
+    name: Connection on macOS
+    uses: ./.github/workflows/connection.yml
+    with:
+      runner: macos-latest
 
   # This is the only check that the main branch requires, so the jobs above can change without
   # changing the repository's rules. It only passes if every job in `needs` has passed.
   ci:
     name: CI passed
-    needs: [lint, lint-release, lint-web, test]
+    needs: [lint, lint-release, lint-web, test, test-gpu, connection-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:
