@@ -1,4 +1,4 @@
-//! Several files in one.
+//! Combines several files into one.
 
 use std::{
     io::{self, Cursor, Write},
@@ -7,12 +7,14 @@ use std::{
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-/// Files to be written as one: a zip of them, or the file itself if there is only one.
+/// Files that are written as a single file. This is a zip, or the file itself if there is only
+/// one.
 #[derive(Default)]
 pub struct Pack(Mutex<Vec<(String, Vec<u8>)>>);
 
 impl Pack {
-    /// Adds the file `name` with what `write` puts in it. Files can be added side by side.
+    /// Adds the file `name`, with the content that `write` produces. Several files can be added
+    /// at the same time.
     pub fn write(
         &self,
         name: &str,
@@ -25,7 +27,7 @@ impl Pack {
         Ok(())
     }
 
-    /// What to write, with the files by name.
+    /// The content to write, where a zip has its files sorted by name.
     pub fn finish(self) -> io::Result<Vec<u8>> {
         let mut files = self.0.into_inner().expect("no writer panics");
         if files.len() == 1 {
@@ -33,7 +35,7 @@ impl Pack {
         }
         files.sort();
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        // Images are compressed already.
+        // Images are already compressed.
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         for (name, contents) in files {
             zip.start_file(name, options)?;

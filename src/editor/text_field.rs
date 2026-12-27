@@ -1,4 +1,4 @@
-//! Fields to type text in, which cut, copy and paste from a menu too.
+//! Text fields that can also cut, copy and paste from a menu.
 
 use bevy_egui::egui::{self, Event, PointerButton, text_edit::TextEditState};
 
@@ -8,7 +8,7 @@ pub const CUT: &str = "Cut";
 pub const COPY: &str = "Copy";
 pub const PASTE: &str = "Paste";
 
-/// Draws `field` as `id`, with a menu where it is right-clicked.
+/// Draws `field` with the ID `id`, and with a menu when it is right-clicked.
 pub fn text_field(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -17,7 +17,8 @@ pub fn text_field(
     let ctx = ui.ctx().clone();
     let selected = |state: &TextEditState| state.cursor.char_range();
     let before = TextEditState::load(&ctx, id).as_ref().and_then(selected);
-    // Not once another field is typed in: what is pasted can be a while on its way.
+    // Do not do this if the user is now typing in another field, as reading the clipboard can
+    // take a while.
     let sent = take_sent(&ctx, id).filter(|_| ctx.memory(|memory| memory.has_focus(id)));
     let is_sent = sent.is_some();
     if let Some(event) = sent {
@@ -27,11 +28,12 @@ pub fn text_field(
     let mut output = field.id(id).show(ui);
 
     if is_sent {
-        // It is for this field alone.
+        // The event is only for this field.
         ctx.input_mut(|input| input.events.pop());
     }
 
-    // Any button moves the cursor, but what is selected is what the menu is for.
+    // Every button moves the cursor, but the menu is for the selected text, so keep the
+    // selection.
     let (pressed, down) = ctx.input(|input| {
         let pointer = &input.pointer;
         let right = PointerButton::Secondary;
@@ -60,7 +62,7 @@ pub fn text_field(
         }
     });
     if menu.is_some() {
-        // Clicks in the menu take it, and with it what is selected.
+        // Clicks in the menu take the focus away, and with it the selection.
         ctx.memory_mut(|memory| memory.request_focus(id));
     }
     output

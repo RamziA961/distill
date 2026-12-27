@@ -1,4 +1,4 @@
-//! Changes not saved, after the app ends without closing.
+//! Tests what happens to unsaved changes when the app ends without being closed.
 
 use super::*;
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
 
 const TYPED: &str = "typed_by_the_test";
 
-/// The app on `first`, keeping its copies in `folder`.
+/// The app, started with `first`, which keeps its copies in `folder`.
 fn recovering(folder: &Path, first: Option<First>) -> TestApp {
     let mut app = TestApp::build(first, no_gpu());
     app.add_plugins(RecoveryPlugin {
@@ -21,50 +21,52 @@ fn recovering(folder: &Path, first: Option<First>) -> TestApp {
     app
 }
 
-/// Runs the app until any copy is found, written or removed, which is done off its frames.
+/// Runs the app until there is no work left to find, write or remove copies, which happens in
+/// the background.
 fn rest(app: &mut TestApp) {
     app.settle();
     rest_once(app, |_| true);
 }
 
-/// Runs the app until `done`, which a save may take a while to be, and then as [`rest`] does.
+/// Runs the app until `done` returns true, for which a save may need a while, and then does the
+/// same as [`rest`].
 fn rest_once(app: &mut TestApp, done: impl Fn(&TestApp) -> bool) {
     app.run_until(|app| is_at_rest(app.app.world_mut()) && done(app));
     app.settle();
 }
 
-/// How many copies are in `folder`.
+/// The number of copies in `folder`.
 fn copies(folder: &Path) -> usize {
     std::fs::read_dir(folder).map_or(0, Iterator::count)
 }
 
 const NOTICE: &str = "Unsaved changes to cow.distill are under Restore";
 
-/// Whether there is anything in the Restore menu, which is there all the same.
+/// Whether there is anything in the Restore menu. The menu itself is always there.
 fn can_restore(app: &TestApp) -> bool {
     !app.drawn().get_by_label("Restore").0.is_disabled()
 }
 
-/// Opens the Restore menu, and clicks what in it has `label` in its name.
+/// Opens the Restore menu, and clicks the item whose name contains `label`.
 fn click_in_menu(app: &mut TestApp, label: &str) {
     app.click("Restore");
     let place = {
         let drawn = app.drawn();
-        // The menu's are drawn last.
+        // The items of the menu are drawn last.
         let item = drawn.query_all_by_label_contains(label).last();
         item.and_then(|node| node.0.bounding_box())
     };
     app.click_in(place.unwrap_or_else(|| panic!("{label} is not in the menu")));
 }
 
-/// Leaves a copy in `folder` of the cow, changed.
+/// Leaves a copy of the cow in `folder`, with a change.
 fn crash(folder: &Path) {
     let mut app = recovering(folder, Some(First::File(cow())));
     app.type_in_script(TYPED);
     rest(&mut app);
 }
 
-/// Dropped, an app stops as one that crashed does: without being asked to quit.
+/// When the test drops an app, it ends as if it had crashed, without being asked to quit.
 #[test]
 fn changes_are_restored_after_a_crash_and_are_still_not_saved() {
     let dir = folder("crash");
@@ -80,7 +82,8 @@ fn changes_are_restored_after_a_crash_and_are_still_not_saved() {
     assert!(app.script().contains(TYPED));
     assert_eq!(app.title(), "cow.distill * — distill");
     assert!(!can_restore(&app), "there is nothing more to restore");
-    // Still kept, should it crash again, and told of again.
+    // The copy is still kept in case the app crashes again, and the user would be told about it
+    // again.
     assert_eq!(copies(&dir), 1);
     drop(app);
     let app = recovering(&dir, None);
@@ -88,7 +91,7 @@ fn changes_are_restored_after_a_crash_and_are_still_not_saved() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Passed over, a copy is told of no more, but is in the menu from then on.
+/// If the user ignores a copy, they are not told about it again, but it stays in the menu.
 #[test]
 fn a_copy_is_told_of_once_and_stays_in_the_menu() {
     let dir = folder("copy-told");
@@ -134,7 +137,7 @@ fn restoring_asks_about_the_open_objects_changes_first() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Or the next save would write the older changes over them.
+/// Otherwise, the next save would overwrite the newer work with the older changes.
 #[test]
 fn what_was_saved_before_restoring_is_not_written_over() {
     const NEWER: &str = "typed_since";
@@ -170,7 +173,8 @@ fn what_was_saved_before_restoring_is_not_written_over() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// An export under way needs the object it is of, and a dialog to open another comes first.
+/// An export that is under way needs its object. If a dialog to open another object is open,
+/// that comes first.
 #[test]
 fn nothing_is_restored_while_a_file_dialog_is_open() {
     let dir = folder("copy-dialog");
@@ -220,7 +224,7 @@ fn a_copy_goes_when_its_changes_are_discarded() {
     assert!(app.quit);
     assert_eq!(copies(&dir), 0);
 
-    // Or when it is not wanted back.
+    // The same is true if the user does not want it back.
     let mut app = recovering(&dir, Some(First::Blank { size: 2.0 }));
     add_step(&mut app);
     rest(&mut app);
@@ -265,7 +269,7 @@ fn a_copy_that_cannot_be_read_is_kept_and_says_why() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Or a page closed just after saving would offer back what was saved.
+/// Otherwise, if a page were closed right after saving, it would offer what was already saved.
 #[test]
 fn a_copy_goes_at_once_and_not_at_the_next_look() {
     let dir = folder("copy-at-once");

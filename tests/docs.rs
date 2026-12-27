@@ -1,20 +1,20 @@
-//! The README and the docs in `docs/` stay true to the code and to each other: every path
-//! they name exists, and every link between them leads somewhere. The change log's paths are
-//! left out: it records what was true when each change was made.
+//! Checks that the README and the docs in `docs/` match the code and each other. Every path that
+//! they mention must exist, and every link between them must lead somewhere. The paths in the
+//! change log are not checked, because it describes the state at the time of each change.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-/// The change log, whose paths need not exist now.
+/// The change log. The paths in it do not have to exist any more.
 const CHANGE_LOG: &str = "CHANGELOG.md";
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The README and each doc in `docs/` and its folders, with its text.
+/// The README, and each doc in `docs/` and its folders, with its text.
 fn docs() -> Vec<(PathBuf, String)> {
     let mut docs = vec![root().join("README.md")];
     let mut folders = vec![root().join("docs")];
@@ -42,8 +42,8 @@ fn code_spans(text: &str) -> impl Iterator<Item = &str> {
     text.split('`').skip(1).step_by(2)
 }
 
-/// Whether a code span is a path from the repository's root, rather than a pattern, a
-/// placeholder or a path relative to something else.
+/// Whether a code span is a path from the root of the repository. It could also be a pattern, a
+/// placeholder, or a path that is relative to something else.
 fn is_repo_path(span: &str) -> bool {
     const ROOTS: [&str; 6] = ["src/", "crates/", "assets/", "docs/", "scripts/", "tests/"];
     const FILES: [&str; 3] = [".mcp.json", "mise.toml", "Cargo.toml"];
@@ -51,7 +51,7 @@ fn is_repo_path(span: &str) -> bool {
     !placeholder && (ROOTS.iter().any(|root| span.starts_with(root)) || FILES.contains(&span))
 }
 
-/// Where each Markdown link in `text` leads, those to the web left out.
+/// The target of each Markdown link in `text`, except for links to the web.
 fn links(text: &str) -> impl Iterator<Item = &str> {
     text.split("](")
         .skip(1)
@@ -60,7 +60,7 @@ fn links(text: &str) -> impl Iterator<Item = &str> {
         .filter(|target| !target.starts_with("http"))
 }
 
-/// The anchor GitHub gives each heading of `text`.
+/// The anchor that GitHub creates for each heading of `text`.
 fn anchors(text: &str) -> Vec<String> {
     text.lines()
         .filter(|line| line.starts_with('#'))

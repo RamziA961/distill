@@ -1,17 +1,17 @@
-//! Every action the app's keys can take, in one table: what each is called and its
-//! shortcut. Buttons send the same [`Action`] as the keys, so nothing works only by
-//! keyboard, and their tooltips and the help overlay read their keys from the table.
+//! All actions that can be taken with the app's keys, in one table with their names and
+//! shortcuts. Buttons send the same [`Action`] as the keys, so nothing can only be done with the
+//! keyboard. The tooltips and the help overlay get their keys from this table.
 //!
-//! Keys come in two kinds, so that typing in the editor never takes an action:
+//! There are two kinds of keys, so that typing in the editor never triggers an action:
 //!
-//! - App actions hold Ctrl (⌘ on a Mac) and go through egui's shortcuts, which a text field
-//!   leaves alone. Undo and redo act only while no text field has the keyboard, as a text
-//!   field undoes its own typing with the same keys.
-//! - View keys are single keys. They act only while the pointer is over the 3D view and no
-//!   text field has the keyboard. They are read from Bevy's keys, as egui does not tell the
-//!   numpad from the number row.
+//! - App actions use Ctrl (⌘ on a Mac) and go through egui's shortcuts, which text fields do not
+//!   use. Undo and redo only work while no text field has the keyboard, because a text field
+//!   uses the same keys to undo typing.
+//! - View keys are single keys. They only work while the pointer is over the 3D view and no text
+//!   field has the keyboard. They are read from Bevy's keys, because egui does not distinguish
+//!   the numpad from the number row.
 //!
-//! Neither acts while a dialog is open: the keys are its own.
+//! Neither kind works while a dialog is open, because the keys are then meant for the dialog.
 
 use bevy::{input::keyboard::Key as LogicalKey, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -27,7 +27,7 @@ use crate::{
     object::{FileCommand, FileRequest},
 };
 
-/// Something the user asks the app to do, by key or by button.
+/// Something that the user asks the app to do, with a key or a button.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub enum Action {
     New,
@@ -35,20 +35,20 @@ pub enum Action {
     ImportMesh,
     Save,
     SaveAs,
-    /// Takes back the last change to the steps.
+    /// Undoes the last change to the steps.
     Undo,
-    /// Puts back the last change undone.
+    /// Brings back the last change that was undone.
     Redo,
-    /// Opens the Export panel, on the format last picked, or closes it.
+    /// Opens the Export panel with the format that was last picked, or closes it.
     Export,
-    /// Opens the Export panel on PNG slices.
+    /// Opens the Export panel with PNG slices picked.
     ExportSlices,
-    /// Turns and moves the camera to fit everything shown.
+    /// Turns and moves the camera so that everything that is shown fits.
     FrameAll,
     ViewFront,
     ViewSide,
     ViewTop,
-    /// Opens the window a step is added from.
+    /// Opens the window for adding a step.
     AddStep,
     /// Shows the source mesh in place of the result, or the result again.
     ShowSource,
@@ -56,18 +56,19 @@ pub enum Action {
     Help,
 }
 
-/// How an action is taken from the keyboard.
+/// How to trigger an action from the keyboard.
 #[derive(Clone, Copy, Debug)]
 pub enum Keys {
-    /// A key with modifiers, through egui; it works wherever the keyboard is.
+    /// A key with modifiers, handled by egui. It works wherever the keyboard focus is.
     App(KeyboardShortcut),
-    /// A key on its own, over the 3D view.
+    /// A single key, which works over the 3D view.
     View(KeyCode, &'static str),
-    /// A typed character, wherever no text field has the keyboard, on any layout.
+    /// A typed character, which works on any keyboard layout while no text field has the
+    /// keyboard.
     Character(&'static str),
 }
 
-/// Each action, its name, and its keys if it has any.
+/// Each action with its name, and its keys if it has any.
 pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
@@ -122,7 +123,7 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 16] = {
     ]
 };
 
-/// The mouse's controls, for the help overlay. The camera reads the mouse itself.
+/// The mouse controls, for the help overlay. The camera reads the mouse itself.
 pub const MOUSE: [(&str, &str); 3] = [
     ("Orbit", "Left-drag"),
     ("Pan", "Right-drag, middle-drag or Shift + left-drag"),
@@ -130,17 +131,17 @@ pub const MOUSE: [(&str, &str); 3] = [
 ];
 
 impl Action {
-    /// The action's name, as its button shows it.
+    /// The name of the action, as shown on its button.
     pub fn name(self) -> &'static str {
         entry(self).1
     }
 
-    /// The action's keys as text, such as "Ctrl+S", if it has any.
+    /// The keys of the action as text, such as "Ctrl+S", if it has any.
     pub fn keys(self) -> Option<String> {
         entry(self).2.map(keys_text)
     }
 
-    /// The action's name with its keys, for a tooltip: "Save (Ctrl+S)".
+    /// The name of the action with its keys, for a tooltip: "Save (Ctrl+S)".
     pub fn hint(self) -> String {
         match self.keys() {
             Some(keys) => format!("{} ({keys})", self.name().trim_end_matches('…')),
@@ -163,8 +164,8 @@ fn keys_text(keys: Keys) -> String {
     }
 }
 
-/// The app actions' shortcuts, those with more modifiers first: egui takes Ctrl+S as
-/// pressed when Ctrl+Shift+S is, so Save as must be looked for before Save.
+/// The shortcuts of the app actions, starting with those that have the most modifiers. For egui,
+/// Ctrl+S also counts as pressed when Ctrl+Shift+S is, so Save As has to be checked before Save.
 fn app_shortcuts() -> Vec<(Action, KeyboardShortcut)> {
     let mut shortcuts: Vec<_> = KEYMAP
         .iter()
@@ -205,8 +206,8 @@ impl Plugin for KeymapPlugin {
     }
 }
 
-/// Sends the actions whose app shortcuts were pressed in the app's window this frame, unless
-/// a dialog is open in it.
+/// Sends the actions whose app shortcuts were pressed in the app's window in this frame, unless
+/// a dialog is open there.
 fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> Result {
     let ctx = contexts.ctx_mut()?;
     if !dialog::is_open(ctx) {
@@ -215,7 +216,7 @@ fn app_keys(mut contexts: EguiContexts, mut actions: MessageWriter<Action>) -> R
     Ok(())
 }
 
-/// Sends the actions whose app shortcuts were pressed in the window `ctx` draws in.
+/// Sends the actions whose app shortcuts were pressed in the window in which `ctx` draws.
 pub fn send_shortcuts(ctx: &egui::Context, actions: &mut MessageWriter<Action>) {
     let shortcuts = app_shortcuts();
     let typing = ctx.egui_wants_keyboard_input();
@@ -231,7 +232,7 @@ pub fn send_shortcuts(ctx: &egui::Context, actions: &mut MessageWriter<Action>) 
     });
 }
 
-/// Sends the actions whose view keys or characters were pressed this frame.
+/// Sends the actions whose view keys or characters were pressed in this frame.
 fn view_keys(
     keys: Res<ButtonInput<KeyCode>>,
     characters: Res<ButtonInput<LogicalKey>>,
@@ -241,8 +242,8 @@ fn view_keys(
     mut contexts: EguiContexts,
     mut actions: MessageWriter<Action>,
 ) -> Result {
-    // Only the app's own window counts: a script being edited in a window of its own keeps
-    // the keyboard there while this one is used.
+    // Only consider the app's main window. If a script is being edited in a separate window,
+    // that window keeps its own keyboard focus while the main one is used.
     let ctx = contexts.ctx_mut()?;
     let taken = ctx.egui_wants_keyboard_input() || ctx.any_popup_open() || dialog::is_open(ctx);
     if !window.focused || taken {
@@ -265,8 +266,8 @@ fn view_keys(
     Ok(())
 }
 
-/// Passes the file actions on to the open object, to ask for a path or about unsaved
-/// changes, and sends the commands that need neither.
+/// Passes the file actions on to the open object, which may ask for a path or about unsaved
+/// changes. Actions that need neither are sent as commands.
 fn file_actions(
     mut actions: MessageReader<Action>,
     mut files: MessageWriter<FileRequest>,
@@ -301,7 +302,7 @@ fn toggle_help(mut actions: MessageReader<Action>, mut help: ResMut<HelpOpen>) {
     }
 }
 
-/// The list of controls, in the middle of the window, until it is closed or Escape is
+/// The list of controls in the middle of the window. It is shown until it is closed or Escape is
 /// pressed.
 fn draw_help(mut contexts: EguiContexts, mut help: ResMut<HelpOpen>) -> Result {
     if !help.0 {
@@ -345,7 +346,7 @@ fn draw_help(mut contexts: EguiContexts, mut help: ResMut<HelpOpen>) -> Result {
     Ok(())
 }
 
-/// Whether `key` only changes what other keys do.
+/// Whether `key` only modifies what other keys do.
 fn is_modifier(key: KeyCode) -> bool {
     matches!(
         key,

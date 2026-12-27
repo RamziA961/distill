@@ -1,23 +1,25 @@
-//! Looking closely at one part of a model, from where nothing of it is behind the camera.
+//! Looks closely at one part of a model, from a place where no part of the model is behind the
+//! camera.
 
 use bevy::prelude::*;
 
 use crate::camera::views::{FRAME_MARGIN, corners};
 
-/// How close to its target the camera may stand, in world units.
+/// The smallest distance between the camera and its target, in world units.
 const NEAREST: f32 = 0.2;
 
-/// How much of the world a picture shows: how far back from its target the camera stands,
-/// and how far it sees up and down.
+/// The part of the world that a picture shows. This consists of the camera's distance from its
+/// target, and its vertical field of view.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Closeup {
     pub(super) distance: f32,
     pub(super) fov: f32,
 }
 
-/// How to fill a picture of `aspect_ratio` with the box `part`, aimed at its centre by a
-/// camera turned by `rotation`. The camera stands where a lens of `fov` would see all of
-/// the box `whole`, so never inside what it holds, and narrows its lens to `part`.
+/// How to fill a picture of `aspect_ratio` with the box `part`. The camera is turned by
+/// `rotation` and aims at the centre of the box. It is placed where a lens with the field of
+/// view `fov` would see all of the box `whole`, so that it is never inside the model. The field
+/// of view is then narrowed to `part`.
 pub(super) fn close_up(
     part: (Vec3, Vec3),
     whole: (Vec3, Vec3),
@@ -29,7 +31,8 @@ pub(super) fn close_up(
     let from_camera = |(min, max): (Vec3, Vec3)| {
         corners(min, max).map(move |corner| rotation.inverse() * (corner - center))
     };
-    // How far off the middle a point is, up or down, or across as a share of the width.
+    // How far a point is from the middle of the picture. This is the vertical distance, or the
+    // horizontal one divided by the aspect ratio, whichever is larger.
     let off_middle = |p: Vec3| p.y.abs().max(p.x.abs() / aspect_ratio) * FRAME_MARGIN;
     let distance = from_camera(whole)
         .chain(from_camera(part))
@@ -48,7 +51,8 @@ pub(super) fn close_up(
 mod tests {
     use super::*;
 
-    /// How far off the middle of the picture `box`'s furthest corner falls, 1 at its edge.
+    /// How far from the middle of the picture the furthest corner of the box `of` is, where 1 is
+    /// at the edge.
     fn reach(closeup: Closeup, of: (Vec3, Vec3), target: Vec3, rotation: Quat, aspect: f32) -> f32 {
         corners(of.0, of.1)
             .map(|corner| {

@@ -1,11 +1,11 @@
-//! Notices over the 3D view.
+//! Tests the notices over the 3D view.
 
 use super::*;
 use crate::notice::{Kind, Notice, Notices};
 
 const TEXT: &str = "Saved ball.stl";
 
-/// Shows a notice for so many `seconds`.
+/// Shows a notice for the given number of `seconds`.
 fn show(app: &mut TestApp, seconds: f32) {
     app.app.world_mut().resource_mut::<Notices>().show(Notice {
         about: "test",
@@ -25,7 +25,7 @@ fn a_notice_goes_after_its_time_or_a_click() {
     app.run_until(|app| !app.shows(TEXT));
 
     show(&mut app, 3600.0);
-    // One about the same thing takes its place, or there would be two.
+    // Another notice about the same subject replaces this one. Otherwise, there would be two.
     show(&mut app, 3600.0);
     app.click(TEXT);
     assert!(!app.shows(TEXT));

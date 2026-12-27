@@ -1,6 +1,6 @@
-//! How often the window is drawn: as fast as the display refreshes while something changes,
-//! and a few times a second while nothing does, so an open model does not keep the GPU
-//! busy.
+//! How often the window is drawn. While something changes, this is as often as the display
+//! refreshes. While nothing does, it is only a few times per second, so that an open model does
+//! not keep the GPU busy.
 
 use std::time::Duration;
 
@@ -13,25 +13,25 @@ use bevy::{
 };
 use distill_bevy::{PipelineStatus, SdfPipeline};
 
-/// How long after the last change frames keep coming: for what follows a change by some
-/// frames, such as shaders still compiling, a copy of the field read back to be measured,
-/// or a render's camera waiting to be captured.
+/// How long to keep drawing frames after the last change. Some things only follow a few frames
+/// after a change, such as shaders that are still compiling, a copy of the field that is read
+/// back for measuring, or the camera of a render that is waiting to be captured.
 const LINGER: Duration = Duration::from_millis(500);
 
-/// How long between frames while nothing changes: short enough to answer the control
-/// server, reload an edited file and take up what another thread finished without a wait
-/// anyone notices.
+/// The time between frames while nothing changes. It is short enough that nobody notices the
+/// delay when the app answers the control server, reloads an edited file, or picks up what
+/// another thread has finished.
 const IDLE_FRAME: Duration = Duration::from_millis(100);
 
-/// How long between frames while something changes but the window has no focus, where frames
-/// may not wait for the display.
+/// The time between frames while something changes but the window does not have the focus.
+/// Frames may then not wait for the display.
 const UNFOCUSED_FRAME: Duration = Duration::from_nanos(16_666_667);
 
-/// Whether nothing changes, so the window is drawn only a few times a second.
+/// Whether nothing is changing, so that the window is only drawn a few times per second.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Idle(pub bool);
 
-/// Draws the window only as often as what it shows changes.
+/// Only draws the window as often as its content changes.
 pub struct PacePlugin;
 
 impl Plugin for PacePlugin {
@@ -42,8 +42,8 @@ impl Plugin for PacePlugin {
     }
 }
 
-/// How often to update the app, while something changes or while nothing does. Events, such
-/// as the mouse moving over the window, are answered at once either way.
+/// How often to update the app, depending on whether something is changing. In both cases, it
+/// reacts immediately to events such as the mouse moving over the window.
 fn settings(active: bool) -> WinitSettings {
     if active {
         WinitSettings {
@@ -51,7 +51,7 @@ fn settings(active: bool) -> WinitSettings {
             unfocused_mode: UpdateMode::reactive_low_power(UNFOCUSED_FRAME),
         }
     } else {
-        // Not woken by the mouse moving elsewhere on the desktop.
+        // Do not react when the mouse moves elsewhere on the desktop.
         WinitSettings {
             focused_mode: UpdateMode::reactive_low_power(IDLE_FRAME),
             unfocused_mode: UpdateMode::reactive_low_power(IDLE_FRAME),
@@ -59,7 +59,7 @@ fn settings(active: bool) -> WinitSettings {
     }
 }
 
-/// An image being captured, or a camera made to draw one.
+/// An image that is being captured, or a new camera that will draw one.
 type Capturing = Or<(With<Screenshot>, Added<Camera>)>;
 
 fn pace_frames(
@@ -96,8 +96,8 @@ mod tests {
         app.world().resource::<WinitSettings>().focused_mode == UpdateMode::Continuous
     }
 
-    /// Frames keep coming while a model's steps run and for a while after the mouse moves,
-    /// and slow down once neither has happened for [`LINGER`].
+    /// Frames are drawn at the full rate while a model's steps run, and for a while after the
+    /// mouse moves. They slow down once neither has happened for [`LINGER`].
     #[test]
     fn frames_slow_down_once_nothing_changes() {
         let mut app = App::new();

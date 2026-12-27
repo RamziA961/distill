@@ -1,26 +1,28 @@
-//! What opens over the window, looking alike: questions and errors in its middle, and the
-//! Export panel.
+//! The look that is shared by everything that opens over the window: questions and errors in the
+//! middle, and the Export panel.
 
 use bevy_egui::egui;
 
 use crate::editor::Icon;
 
-/// The space around what is in a dialog.
+/// The space around the content of a dialog.
 pub const MARGIN: i8 = 14;
 pub const ROUNDING: u8 = 6;
-/// Text that explains, still easy to read.
+/// The colour of explanations. It is quieter than other text, but still easy to read.
 pub const QUIET: egui::Color32 = egui::Color32::from_gray(150);
 pub const FAILED: egui::Color32 = egui::Color32::from_rgb(240, 120, 105);
 
-/// A dialog's width, in logical pixels, within its margins.
+/// The width of a dialog without its margins, in logical pixels.
 const WIDTH: f32 = 340.0;
 const BUTTON: egui::Vec2 = egui::vec2(84.0, 30.0);
 
-/// Shows `contents` in the middle of the window, over everything else, which gets neither
-/// clicks nor keys until it is gone. Everything that asks something of the user this way goes
-/// through here. `contents` is told whether nothing is over it in turn: only then are the
-/// keys its own. Gives what `contents` gives, and whether it was left with Escape or a click
-/// beside it.
+/// Shows `contents` in the middle of the window, above everything else, which gets no clicks or
+/// keys until it is closed. Everything that asks the user something in this way uses this
+/// function.
+///
+/// `contents` is told whether nothing else is above it, as it may only use the keys in that
+/// case. Returns what `contents` returns, and whether the user left with Escape or a click
+/// outside.
 pub fn modal<T>(
     ctx: &egui::Context,
     id: &str,
@@ -36,15 +38,16 @@ pub fn modal<T>(
     (shown.inner, left)
 }
 
-/// Whether anything shown with [`modal`] is open in the window `ctx` draws, so that the keys
-/// are not for what is under it.
+/// Whether anything shown with [`modal`] is open in the window that `ctx` draws. The keys are
+/// then not meant for what is under it.
 pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.top_modal_layer().is_some())
 }
 
-/// Shows a dialog in the middle of the window until it is answered: `title`, under it `body`
-/// if there is more to say, and `buttons` from the right, told whether the keys are the dialog's. Gives what `buttons` gives, and
-/// whether the dialog was left with Escape or a click beside it.
+/// Shows a dialog in the middle of the window until it is answered. It has a `title`, a `body`
+/// below it if there is more to say, and `buttons`, placed from the right. `buttons` is told
+/// whether the keys are meant for the dialog. Returns what `buttons` returns, and whether the
+/// user left with Escape or a click outside.
 pub fn show<T>(
     ctx: &egui::Context,
     id: &str,
@@ -76,7 +79,7 @@ pub fn show<T>(
     })
 }
 
-/// Shows `error`, written as what failed and then why. Gives whether it was dismissed.
+/// Shows `error`, whose text says what failed and then why. Returns whether it was closed.
 pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
     let (title, body) = what_and_why(error);
     let (closed, left) = show(ctx, "error", title, &body, |ui, on_top| {
@@ -86,7 +89,7 @@ pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
     closed || left
 }
 
-/// What failed, and why as a sentence of its own.
+/// Splits an error into what failed, and why, as a separate sentence.
 fn what_and_why(error: &str) -> (&str, String) {
     let Some((what, why)) = error.split_once(": ") else {
         return (error, String::new());
@@ -100,19 +103,20 @@ fn what_and_why(error: &str) -> (&str, String) {
     (what, why)
 }
 
-/// The button most likely wanted, filled. Gives whether it was clicked.
+/// The button that the user most likely wants, with a filled background. Returns whether it was
+/// clicked.
 pub fn main_button(ui: &mut egui::Ui, text: &str) -> bool {
     let look = ui.visuals().selection;
     let text = egui::RichText::new(text).color(look.stroke.color);
     add_button(ui, egui::Button::new(text).fill(look.bg_fill))
 }
 
-/// Another choice. Gives whether it was clicked.
+/// A button for another choice. Returns whether it was clicked.
 pub fn button(ui: &mut egui::Ui, text: &str) -> bool {
     add_button(ui, egui::Button::new(text))
 }
 
-/// A choice that loses something. Gives whether it was clicked.
+/// A button for a choice that loses something. Returns whether it was clicked.
 pub fn losing_button(ui: &mut egui::Ui, text: &str) -> bool {
     add_button(
         ui,

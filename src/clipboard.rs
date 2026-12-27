@@ -1,5 +1,6 @@
-//! Pasting where there is no key press to do it: text is read from the clipboard, which a
-//! browser may first ask the user about, and handed to the field that asked for it.
+//! Pastes text where there is no key press to do it, such as from a menu. The text is read from
+//! the clipboard, for which a browser may have to ask the user first, and is then given to the
+//! field that asked for it.
 
 use bevy::{
     prelude::*,
@@ -23,14 +24,14 @@ impl Plugin for ClipboardPlugin {
     }
 }
 
-/// The clipboard being read, for a field.
+/// The clipboard while it is being read, and the field that it is for.
 #[derive(Resource, Default)]
 struct Reading(Option<(Entity, egui::Id, Task<Contents>)>);
 
 /// The clipboard's text, or why it cannot be read.
 type Contents = Result<String, String>;
 
-/// The field in `ctx` that asked for what is on the clipboard, until it is being read.
+/// Where `ctx` stores which field asked for the clipboard's content, until reading starts.
 fn asked_id() -> egui::Id {
     egui::Id::new("paste asked for")
 }
@@ -39,19 +40,19 @@ fn event_id(field: egui::Id) -> egui::Id {
     field.with("event to come")
 }
 
-/// Has what is on the clipboard pasted in `field`, once it is read.
+/// Pastes the clipboard's content into `field`, once it has been read.
 pub fn paste_in(ctx: &egui::Context, field: egui::Id) {
     ctx.data_mut(|data| data.insert_temp(asked_id(), Some(field)));
 }
 
-/// Has `field` take `event` when it is next drawn, as if its key was pressed there, if it is
-/// still the one typed in.
+/// Has `field` handle `event` the next time it is drawn, as if a key had been pressed there.
+/// This only happens if it is still the field being typed in.
 pub fn send_to(ctx: &egui::Context, field: egui::Id, event: egui::Event) {
     ctx.data_mut(|data| data.insert_temp(event_id(field), Some(event)));
     ctx.request_repaint();
 }
 
-/// The event sent to `field`, which is about to be drawn.
+/// The event that was sent to `field`, which is about to be drawn.
 pub fn take_sent(ctx: &egui::Context, field: egui::Id) -> Option<egui::Event> {
     ctx.data_mut(|data| data.remove_temp::<Option<_>>(event_id(field)))
         .flatten()
@@ -82,7 +83,7 @@ fn hand_over(
         return;
     };
     match contents {
-        // The window it was asked for in may have been closed.
+        // The window in which this was asked for may have been closed.
         Ok(text) => {
             if let Ok(mut context) = contexts.get_mut(*entity) {
                 send_to(context.get_mut(), *field, egui::Event::Paste(text));
@@ -110,7 +111,7 @@ fn read(clipboard: &mut EguiClipboard) -> Task<Contents> {
     bevy::tasks::IoTaskPool::get().spawn(async { text })
 }
 
-/// What tests paste, rather than what is on the user's clipboard.
+/// What tests paste, in place of what is on the user's clipboard.
 #[cfg(test)]
 pub const ON_CLIPBOARD: &str = "// from the clipboard";
 

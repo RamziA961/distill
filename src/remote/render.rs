@@ -1,4 +1,4 @@
-//! `distill/render`: pictures of the scene without the editor, from a camera of their own.
+//! `distill/render`: pictures of the scene without the editor, each from a camera of its own.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -30,15 +30,17 @@ mod close_up;
 
 use close_up::close_up;
 
-/// The largest side a render may have, in pixels.
+/// The largest width or height of a render, in pixels.
 const MAX_SIDE: u32 = 4096;
 
-/// Frames a render's camera draws before its image is captured. A new image reaches the
-/// GPU a frame after it is made, and a capture asked for before then is dropped.
+/// How many frames the camera of a render draws before its image is captured. A new image only
+/// reaches the GPU a frame after it was created, and a capture that is asked for before that is
+/// dropped.
 const FRAMES_BEFORE_CAPTURE: u8 = 3;
 
-/// The layers a subject is also drawn on, so a render can draw it alone: one lit by the
-/// scene's lights and one by a render's own.
+/// The layers on which a subject is drawn in addition to the default one, so that a render can
+/// draw it alone. On one of them, it is lit by the lights of the scene, and on the other by the
+/// render's own lights.
 #[derive(Clone, Copy)]
 struct Layers {
     scene_lit: usize,
@@ -49,22 +51,23 @@ const SOURCE: Layers = Layers {
     scene_lit: 1,
     camera_lit: 3,
 };
-/// The preview and its section.
+/// The layers for the preview and its section.
 const RESULT: Layers = Layers {
     scene_lit: 2,
     camera_lit: 4,
 };
 
-/// How far the source mesh is drawn from the result, along -X, in lengths of its longest
-/// side: far enough that a result grown by a turn about the middle stays clear of it.
+/// How far from the result the source mesh is drawn, along -X, as a multiple of its longest
+/// side. This is far enough for it not to touch a result that has become larger by being turned
+/// around its middle.
 const SOURCE_APART: f32 = 1.5;
 
-/// The source mesh as renders see it: beside the result, where the window shows one in the
-/// other's place.
+/// The source mesh for renders. It is next to the result, while the window only shows one of the
+/// two at a time.
 #[derive(Component)]
 pub(super) struct RenderedSource;
 
-/// The window's source mesh, just made: what it draws, and whose child it is.
+/// The window's source mesh when it has just been created, with what it draws and its parent.
 type NewSource = (
     &'static SourceView,
     &'static ChildOf,
@@ -74,13 +77,14 @@ type NewSource = (
 
 /// A new preview or section.
 type NewResult = Or<(Added<RaymarchRenderTarget>, Added<SectionPlane>)>;
-/// A light just made that lights the scene, and is on no layer of its own.
+/// A light that has just been created, that lights the scene, and that has no layers of its own.
 type NewSceneLight = (Added<DirectionalLight>, Without<RenderLayers>);
 
-/// Draws the result on layers of its own as well as the default one, and the source mesh
-/// again, beside it, on layers of its own, and puts the scene's lights on those they light, so a render's camera sees only its
-/// subject, without the gizmos, by the lights it asks for. The app's camera, on the default
-/// layer, sees them as before.
+/// Prepares layers for renders, so that the camera of a render only sees its subject, without
+/// the gizmos, and with the lights that were asked for. The result is drawn on its own layers in
+/// addition to the default one. The source mesh is drawn a second time, next to the result, on
+/// layers of its own. The lights of the scene are added to the layers that they should light.
+/// The app's camera uses the default layer, so nothing changes for it.
 pub(super) fn layer_subjects(
     mut commands: Commands,
     sources: Query<NewSource, Added<SourceView>>,
@@ -96,7 +100,7 @@ pub(super) fn layer_subjects(
             material.clone(),
             Transform::from_translation(-Vec3::X * SOURCE_APART * source.longest),
             RenderLayers::from_layers(&[SOURCE.scene_lit, SOURCE.camera_lit]),
-            // Its model, which is not drawn itself, is hidden.
+            // Its parent, the model, is not drawn itself and is hidden.
             Visibility::Visible,
         ));
     }
@@ -112,32 +116,33 @@ pub(super) fn layer_subjects(
     }
 }
 
-/// A render's camera. One draws at a time, in the order they were asked for, as the lights
-/// one brings would light another's picture.
+/// The camera of a render. Only one draws at a time, in the order in which they were asked for.
+/// Otherwise, the lights of one render would also affect the picture of another.
 #[derive(Component)]
 pub(super) struct PendingRender {
     image: Handle<Image>,
     path: std::path::PathBuf,
     lighting: Lighting,
-    /// How many renders were asked for before it.
+    /// How many renders were asked for before this one.
     turn: u64,
     stage: Stage,
 }
 
-/// How far a [`PendingRender`] is.
+/// How far a [`PendingRender`] has got.
 enum Stage {
     Waiting,
-    /// Drawing into its image, with this many frames to go before it is captured.
+    /// Drawing into its image. This is the number of frames left before it is captured.
     Drawing(u8),
     Capturing,
 }
 
-/// Draws each render in its turn, captures it, writes it, and removes its camera.
+/// Draws the renders one after another. Each is captured and written, and its camera is then
+/// removed.
 pub(super) fn capture_renders(
     mut commands: Commands,
     mut pending: Query<(Entity, &mut PendingRender, &mut Camera)>,
 ) {
-    // One started stays the first in turn until it is written and gone.
+    // A render that has started stays the first in line until it has been written and removed.
     let first = (pending.iter_mut()).min_by_key(|(_, render, _)| render.turn);
     let Some((entity, mut render, mut camera)) = first else {
         return;
@@ -172,16 +177,17 @@ pub(super) fn capture_renders(
     }
 }
 
-/// The model's entity, its pipeline and its result.
+/// The entity of the model, its pipeline and its result.
 type Model = (Entity, &'static SdfPipeline, &'static SdfData);
 
-/// The source mesh drawn beside the result: whose it is, its bounds and where.
+/// The source mesh that is drawn next to the result, with its parent, its bounds and its
+/// position.
 type Source = (&'static ChildOf, &'static Aabb, &'static GlobalTransform);
 
-/// A preview, and where it draws the model's space.
+/// A preview, and its transform from the model's space to the world.
 type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
 
-/// What a render can be of.
+/// What a render can show.
 #[derive(SystemParam)]
 pub(super) struct Subjects<'w, 's> {
     models: Query<'w, 's, Model>,
@@ -191,16 +197,17 @@ pub(super) struct Subjects<'w, 's> {
     queue: Res<'w, RenderQueue>,
 }
 
-/// What a render frames, as boxes in the world given by their corners.
+/// The part of the world that a render shows, as boxes given by two of their corners.
 struct Framed {
-    /// What fills the picture.
+    /// The box that fills the picture.
     part: (Vec3, Vec3),
-    /// All of the subject, which the camera stands clear of.
+    /// The box around the whole subject. The camera stays outside it.
     whole: (Vec3, Vec3),
 }
 
 impl Framed {
-    /// What `of` holds in `region`, both in the space of `place`; none if nothing.
+    /// The part of `of` that is within `region`, both in the space of `place`, or `None` if
+    /// there is nothing.
     fn new(
         of: impl Fn(&distill_core::Aabb) -> Option<distill_core::Aabb>,
         region: &Region,
@@ -216,7 +223,7 @@ impl Framed {
         })
     }
 
-    /// Both this and `other`.
+    /// The box around both this and `other`.
     fn with(self, other: Self) -> Self {
         let around = |a: (Vec3, Vec3), b: (Vec3, Vec3)| (a.0.min(b.0), a.1.max(b.1));
         Self {
@@ -227,7 +234,7 @@ impl Framed {
 }
 
 impl Subjects<'_, '_> {
-    /// Where `subject` is, and what of it lies in `region`.
+    /// Where `subject` is, and which part of it is within `region`.
     fn framed(&self, subject: Subject, region: &Region) -> Result<Framed, BrpError> {
         let model = self
             .models
@@ -243,8 +250,8 @@ impl Subjects<'_, '_> {
         }
     }
 
-    /// The solid the preview shows, or the grid it is on while its field cannot be read, as
-    /// when a step leaked past its bricks: a picture then helps to see why.
+    /// The solid that the preview shows. If its field cannot be read, for example because a step
+    /// leaked past its bricks, this is the grid that it is on. A picture then helps to see why.
     fn result(
         &self,
         (model, pipeline, sdf): (Entity, &SdfPipeline, &SdfData),
@@ -269,7 +276,7 @@ impl Subjects<'_, '_> {
         framed.ok_or_else(|| refused("There is no solid there to look at."))
     }
 
-    /// The source mesh, beside the result.
+    /// The source mesh next to the result.
     fn source(
         &self,
         (model, ..): (Entity, &SdfPipeline, &SdfData),
@@ -286,7 +293,7 @@ impl Subjects<'_, '_> {
     }
 }
 
-/// The box both `a` and `b` hold, if they meet.
+/// The part that is in both `a` and `b`, if they overlap.
 fn shared(a: &distill_core::Aabb, b: &distill_core::Aabb) -> Option<distill_core::Aabb> {
     let shared = distill_core::Aabb::new(a.min.max(b.min), a.max.min(b.max));
     (!shared.is_empty()).then_some(shared)
@@ -399,7 +406,8 @@ mod tests {
         world.spawn((pending, camera)).id()
     }
 
-    /// Renders asked for together draw one after another, each by its own lights alone.
+    /// If several renders are asked for at once, they draw one after another, each with only its
+    /// own lights.
     #[test]
     fn renders_take_turns() {
         let mut world = World::new();
@@ -416,7 +424,7 @@ mod tests {
             assert_eq!(drawing(&world, first), (true, 3));
             assert_eq!(drawing(&world, second), (false, 0));
         }
-        // As once its picture is written.
+        // This also happens once the picture has been written.
         world.despawn(first);
         world.run_system_once(capture_renders).unwrap();
         assert_eq!(drawing(&world, second), (true, 3));

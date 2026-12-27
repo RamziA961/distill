@@ -1,12 +1,13 @@
-//! Carrying out commands: everything that can be done to the open object, as data. A
-//! [`Command`] (from `distill_protocol`, shared with the app's clients) says all it needs,
-//! with no dialog or question left to ask, and [`run`] is the one place each is carried
-//! out, answering with an [`Outcome`] or why it could not be done.
+//! Carries out commands. They cover everything that can be done to the open object, as data. A
+//! [`Command`] comes from `distill_protocol`, which the app shares with its clients. It contains
+//! everything that is needed, so no dialog or question is left to ask. [`run`] is the only place
+//! where commands are carried out. It returns an [`Outcome`], or why the command could not be
+//! carried out.
 //!
-//! The pipeline window and the keys send commands as [`RunCommand`] messages, run once a
-//! frame; what goes wrong is shown as an error. Asking for a path or about unsaved changes
-//! is theirs, done before the command is sent. The control server runs commands as it
-//! receives them and answers with the outcome.
+//! The pipeline window and the keys send commands as [`RunCommand`] messages, which run once per
+//! frame. If something goes wrong, it is shown as an error. If a path is needed, or if there are
+//! unsaved changes, they ask the user before they send the command. The control server runs
+//! commands as it receives them, and answers with the outcome.
 
 use bevy::{
     ecs::system::{RegisteredSystemError, SystemInput},
@@ -35,12 +36,13 @@ impl Plugin for CommandPlugin {
 #[derive(Message, Clone, Debug)]
 pub struct RunCommand(pub Command);
 
-/// Why a command was not carried out, in a sentence for the user.
+/// Why a command was not carried out, as a sentence for the user.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{message}")]
 pub struct CommandError {
     message: String,
-    /// Whether it can be, once the steps have run: the same command is to be sent again.
+    /// Whether the command will work once the steps have run. The same command should then be
+    /// sent again.
     not_ready: bool,
 }
 
@@ -64,21 +66,24 @@ impl CommandError {
     }
 }
 
-/// A command sent as a message that could not be carried out, to be shown.
+/// Says that a command that was sent as a message could not be carried out, so that this can be
+/// shown.
 #[derive(Message, Clone, Debug)]
 pub struct CommandFailed(pub CommandError);
 
-/// Carries out `command`, sent from the app, and notes any change it made to the steps as
-/// the user's.
+/// Carries out `command`, which was sent from the app. If it changes the steps, the change is
+/// recorded as the user's.
 pub fn run(world: &mut World, command: Command) -> Result<Outcome, CommandError> {
     run_by(world, command, Actor::You)
 }
 
-/// Carries out `command` for `by`, and notes any change it made to the steps as theirs.
-/// A change already made, such as an edit that settled in the script editor this frame, is
-/// noted first as the user's, so it is not taken for the command's.
+/// Carries out `command` for `by`. If it changes the steps, the change is recorded as theirs. If
+/// there is an earlier change that has not been recorded yet, such as an edit that settled in
+/// the script editor in this frame, it is recorded first, as the user's. Otherwise it would be
+/// mistaken for a part of the command.
 pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome, CommandError> {
-    // What is being typed goes in first, or it would be put over a script changed under it.
+    // Put in what is being typed first. Otherwise it would later replace a script that this
+    // command has changed.
     if matches!(
         command,
         Command::SetValue { .. } | Command::SetScript { .. }
@@ -108,7 +113,7 @@ fn note(world: &mut World, by: Actor) {
 }
 
 fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandError> {
-    // Each kind of command is a system of its own, given what the command says.
+    // Each kind of command has its own system, which is given the content of the command.
     fn ran<I: SystemInput>(
         result: Result<
             Result<Outcome, CommandError>,
@@ -157,7 +162,7 @@ fn carry_out(world: &mut World, command: Command) -> Result<Outcome, CommandErro
     }
 }
 
-/// Runs the commands sent as messages this frame, in order.
+/// Runs the commands that were sent as messages in this frame, in order.
 pub(crate) fn run_sent(world: &mut World) {
     let sent: Vec<RunCommand> = world
         .resource_mut::<Messages<RunCommand>>()

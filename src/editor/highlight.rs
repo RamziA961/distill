@@ -1,8 +1,8 @@
-//! Colours for script source in the editor.
+//! The colours of script source in the editor.
 //!
-//! Tokens come from `wgsl-parse`, the lexer `wesl` compiles scripts with, so the colours
-//! follow the same grammar as the compiler: WESL's `import` included. The lexer skips
-//! whitespace and comments; whatever lies between its tokens is one or the other.
+//! The tokens come from `wgsl-parse`, the lexer that `wesl` uses to compile scripts. The colours
+//! therefore follow the same grammar as the compiler, including WESL's `import`. The lexer skips
+//! whitespace and comments, so whatever is between its tokens is one of those.
 
 use std::ops::Range;
 
@@ -14,10 +14,10 @@ use wgsl_parse::lexer::{Lexer, Token};
 
 use super::notes::Note;
 
-/// How strongly a note's colour marks its line.
+/// How strongly the line of a note is tinted in the note's colour.
 const MARKED_LINE: f32 = 0.15;
 
-/// What a stretch of source is, for colouring.
+/// The kind of a piece of source, which decides its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Comment,
@@ -28,8 +28,8 @@ pub(super) enum Kind {
     Plain,
 }
 
-/// Splits `text` into stretches of one kind, covering all of it in order. Text the lexer
-/// refuses, as when a line is half typed, is plain.
+/// Splits `text` into pieces of a single kind, which cover all of it in order. Text that the
+/// lexer does not accept, such as a half-typed line, is plain.
 pub(super) fn classify(text: &str) -> Vec<(Range<usize>, Kind)> {
     let mut spans = Spans::default();
     let mut after_attribute_sign = false;
@@ -64,7 +64,7 @@ impl Spans {
         self.0.last().map_or(0, |(range, _)| range.end)
     }
 
-    /// Adds `range`, joining it to the last stretch when they are of the same kind.
+    /// Adds `range`. If it has the same kind as the last piece, the two are joined.
     fn push(&mut self, range: Range<usize>, kind: Kind) {
         match self.0.last_mut() {
             Some((last, last_kind)) if *last_kind == kind && last.end == range.start => {
@@ -74,8 +74,8 @@ impl Spans {
         }
     }
 
-    /// Covers what lies between the last token and `end`: whitespace, then comments if
-    /// there are any (with whatever whitespace lies between them).
+    /// Covers what is between the last token and `end`. This is whitespace, followed by any
+    /// comments and the whitespace between them.
     fn gap_until(&mut self, text: &str, end: usize) {
         let start = self.end();
         if start >= end {
@@ -105,7 +105,7 @@ fn kind_of(token: &Token) -> Kind {
     }
 }
 
-/// Whether `name` is one of WGSL's predeclared types, which the lexer leaves as names.
+/// Whether `name` is one of WGSL's built-in types, which the lexer treats as ordinary names.
 fn is_type_name(name: &str) -> bool {
     const NAMED: [&str; 9] = [
         "bool", "f16", "f32", "i32", "u32", "array", "atomic", "ptr", "sampler",
@@ -126,8 +126,8 @@ fn is_type_name(name: &str) -> bool {
     SUFFIXES.contains(&suffix)
 }
 
-/// Lays out `text` in the editor's font, coloured, with the line of each of `notes` marked
-/// and what it is about underlined.
+/// Lays out `text` in the editor's font, with colours. For each of `notes`, its line is marked
+/// and the part that it is about is underlined.
 pub(super) fn layout(ui: &egui::Ui, text: &str, notes: &[Note]) -> LayoutJob {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let palette = Palette::new(ui.visuals());
@@ -195,7 +195,7 @@ impl Palette {
     }
 }
 
-/// Splits `range` at those of `cuts` inside it.
+/// Splits `range` at every one of `cuts` that lies inside it.
 fn split_at(range: Range<usize>, cuts: &[usize]) -> Vec<Range<usize>> {
     let mut ends = vec![range.start, range.end];
     ends.extend(cuts.iter().copied().filter(|cut| range.contains(cut)));
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn every_half_typed_prefix_is_covered_in_order() {
-        // As if each example were typed out a character at a time.
+        // Do as if each example were typed one character at a time.
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/scripts");
         for entry in std::fs::read_dir(dir).unwrap() {
             let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();

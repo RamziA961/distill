@@ -1,6 +1,6 @@
-//! Measuring the model's field: questions answered on the CPU from a copy read back from
-//! the GPU, as exports read it. The control server's `distill/measure` and the command
-//! line's `distill measure` both ask here.
+//! Measures the model's field. The answers are computed on the CPU, from a copy that is read
+//! back from the GPU as for exports. Both the control server's `distill/measure` and the command
+//! line's `distill measure` use this.
 
 use bevy::{
     prelude::*,
@@ -15,13 +15,15 @@ pub use reading::{Reading, Totals};
 mod reading;
 mod shape;
 
-/// Why a measurement was not made.
+/// Why something could not be measured.
 #[derive(Debug, thiserror::Error)]
 pub enum MeasureError {
-    /// The request asks for something that cannot be: too much, or a step there is not.
+    /// The request cannot be answered, because it asks for too much or for a step that does not
+    /// exist.
     #[error("{0}")]
     Invalid(String),
-    /// Nothing can be measured yet: no object is open, or its field is not computed.
+    /// Nothing can be measured yet, because no object is open or its field has not been
+    /// computed.
     #[error("{0}")]
     Refused(String),
     /// The field could not be read.
@@ -29,7 +31,7 @@ pub enum MeasureError {
     Failed(String),
 }
 
-/// Measures the open model's field as `params` asks.
+/// Measures the field of the open model as `params` asks.
 pub fn measure(
     In(params): In<MeasureParams>,
     models: Query<&SdfData, With<SdfPipeline>>,
@@ -109,7 +111,7 @@ fn answer_with(field: &Field, params: &MeasureParams) -> Measurement {
     }
 }
 
-/// The region as a box, with its open sides at infinity.
+/// The region as a box, whose open sides are at infinity.
 pub(crate) fn region_box(region: &Region) -> Aabb {
     let side =
         |given: [Option<f32>; 3], open: f32| Vec3::from(given.map(|value| value.unwrap_or(open)));
@@ -153,14 +155,14 @@ mod tests {
         let hits = &answer_with(&field, &asked).rays[0];
         assert_eq!(hits.len(), 2);
         for hit in hits {
-            // On a sphere at the origin, out is the way from the centre.
+            // On a sphere at the origin, the outward direction is the one away from the centre.
             let out = Vec3::from(hit.point).normalize();
             let normal = Vec3::from(hit.normal.unwrap());
             assert!(normal.dot(out) > 0.999, "{normal} at {:?}", hit.point);
         }
     }
 
-    /// With no solid, the rest of what was asked is still answered.
+    /// If there is no solid, everything else that was asked is still answered.
     #[test]
     fn nothing_is_in_no_pieces() {
         let (grid, values) = sphere();

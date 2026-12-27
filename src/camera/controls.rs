@@ -1,4 +1,4 @@
-//! Moving the camera with the mouse.
+//! Moves the camera with the mouse.
 
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
@@ -16,10 +16,10 @@ use super::{
 /// How far a drag turns the camera, in radians per logical pixel.
 const ORBIT_SENSITIVITY: f32 = 0.006;
 
-/// How much one line of the wheel scales the distance to the target.
+/// The factor by which one line of the wheel changes the distance to the target.
 const ZOOM_PER_LINE: f32 = 1.15;
 
-/// How many pixels of a touchpad's scroll count as one line of a wheel.
+/// How many pixels of scrolling on a touchpad count as one line of a wheel.
 const PIXELS_PER_LINE: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,8 +28,8 @@ enum DragMode {
     Pan,
 }
 
-/// A drag that started over the 3D view. It goes on until its button is let go, even over
-/// an editor window.
+/// A drag that started over the 3D view. It continues until its button is released, even over an
+/// editor window.
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
     mode: DragMode,
@@ -39,7 +39,8 @@ pub struct Drag {
 }
 
 impl Drag {
-    /// The drag a button just pressed with the cursor at `cursor` starts, if one was.
+    /// The drag that starts if a button was just pressed with the cursor at `cursor`, or `None`
+    /// if none was.
     fn start(
         buttons: &ButtonInput<MouseButton>,
         keys: &ButtonInput<KeyCode>,
@@ -89,7 +90,7 @@ pub(super) fn orbit_with_mouse(
         *drag = Drag::start(&buttons, &keys, cursor);
     }
 
-    // The point on the plane through the target that `position` on the window is over.
+    // The point on the plane through the target that is under `position` on the window.
     let under = |orbit: &OrbitCamera, position: Vec2| {
         let transform = GlobalTransform::from(orbit.transform());
         let ray = camera.viewport_to_world(&transform, position).ok()?;
@@ -105,7 +106,7 @@ pub(super) fn orbit_with_mouse(
             DragMode::Orbit => {
                 orbit.orbit(-delta.x * ORBIT_SENSITIVITY, -delta.y * ORBIT_SENSITIVITY)
             }
-            // The point grabbed on the target's plane follows the cursor.
+            // The point that was grabbed on the target's plane follows the cursor.
             DragMode::Pan => {
                 if let (Some(grabbed), Some(now)) =
                     (under(&orbit, drag.last), under(&orbit, cursor))

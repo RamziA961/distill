@@ -1,23 +1,25 @@
-//! Notices: a line in the top left corner of the 3D view, faint and coloured for what it is
-//! about, of something that needs no answer. Each goes by itself after a while, or once it is clicked.
+//! Notices are short messages in the top left corner of the 3D view that do not need an answer.
+//! They are partly transparent, and have a colour that depends on what they are about. Each
+//! disappears after a while, or when it is clicked.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::{dialog::ROUNDING, editor::Icon};
 
-/// The widest one is, in logical pixels: longer text is cut short.
+/// The largest width of a notice, in logical pixels. Longer text is cut off.
 const WIDEST: f32 = 360.0;
 const PADDING: i8 = 10;
-/// The space around them all.
+/// The space around all of the notices.
 const MARGIN: f32 = 8.0;
-/// How much of its colour is in what it is written on.
+/// How strongly a notice's background is tinted with its colour.
 const TINT: f32 = 0.25;
-/// How solid one is until it is hovered over.
+/// How opaque a notice is until the pointer is over it.
 const FAINT: f32 = 0.8;
-/// How long it takes to fade away, in seconds, at the end of its time.
+/// How long a notice takes to fade away at the end of its time, in seconds.
 const FADE: f32 = 0.6;
-/// The most of its time one frame uses up, in seconds: writing holds frames up in a browser.
+/// The most time that a single frame can take off a notice, in seconds. In a browser, writing
+/// files delays frames.
 const LONGEST_FRAME: f32 = 0.1;
 const GAP: f32 = 6.0;
 
@@ -30,26 +32,26 @@ impl Plugin for NoticePlugin {
     }
 }
 
-/// The notices shown, the newest last.
+/// The notices that are shown, with the newest last.
 #[derive(Resource, Default)]
 pub struct Notices(Vec<Notice>);
 
 pub struct Notice {
-    /// What it is about: there is one at a time about each thing.
+    /// What the notice is about. There is only one notice at a time for each subject.
     pub about: &'static str,
     pub kind: Kind,
     pub text: String,
-    /// More of it, shown when it is hovered over.
+    /// More details, shown when the pointer is over the notice.
     pub more: String,
-    /// How long it is shown for, in seconds.
+    /// How long the notice is shown, in seconds.
     pub seconds: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
-    /// Something was done.
+    /// Something has been done.
     Done,
-    /// There is something the user may want to do.
+    /// There is something that the user may want to do.
     Reminder,
 }
 
@@ -63,13 +65,13 @@ impl Kind {
 }
 
 impl Notices {
-    /// Shows `notice`, in place of any about the same thing.
+    /// Shows `notice`, and replaces any other about the same subject.
     pub fn show(&mut self, notice: Notice) {
         self.dismiss(notice.about);
         self.0.push(notice);
     }
 
-    /// Takes away the notice about this, if there is one.
+    /// Removes the notice about this subject, if there is one.
     pub fn dismiss(&mut self, about: &str) {
         self.0.retain(|notice| notice.about != about);
     }
@@ -79,8 +81,8 @@ fn place_id() -> egui::Id {
     egui::Id::new("notices")
 }
 
-/// Has the notices shown at the top left of `view`, the part of the window the 3D view covers,
-/// or below the `toolbar` if that is in the way.
+/// Places the notices at the top left of `view`, the part of the window that the 3D view covers.
+/// If the `toolbar` is in the way, they go below it.
 pub fn place(ctx: &egui::Context, view: egui::Rect, toolbar: egui::Rect) {
     let mut corner = view.left_top() + egui::Vec2::splat(MARGIN);
     if corner.x + WIDEST + MARGIN > toolbar.left() {
@@ -104,7 +106,7 @@ fn draw(mut contexts: EguiContexts, mut notices: ResMut<Notices>, time: Res<Time
             .fixed_pos(corner)
             .show(&ctx, |ui| draw_one(ui, id, notice));
         corner.y = area.response.rect.bottom() + GAP;
-        // It waits while it is read.
+        // The time does not run while the user reads the notice.
         if !area.response.contains_pointer() {
             notice.seconds -= passed;
         }
@@ -113,7 +115,7 @@ fn draw(mut contexts: EguiContexts, mut notices: ResMut<Notices>, time: Res<Time
     Ok(())
 }
 
-/// Draws `notice`, and gives whether it was clicked.
+/// Draws `notice`, and returns whether it was clicked.
 fn draw_one(ui: &mut egui::Ui, id: egui::Id, notice: &Notice) -> bool {
     let place = ui.ctx().memory(|memory| memory.area_rect(id));
     let hovered = place.is_some_and(|place| ui.rect_contains_pointer(place));

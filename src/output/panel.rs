@@ -1,6 +1,7 @@
-//! The Export panel, under its button in the top bar: picks a format, asks the system's file
-//! dialog where to write, and gives notice of what was saved. The window keeps drawing meanwhile: the
-//! GPU is not waited for, and the files are written on another thread.
+//! The Export panel, below its button in the top bar. The user picks a format, the system's file
+//! dialog asks where to write, and a notice then says what was saved. The window keeps drawing
+//! in the meantime, because nothing waits for the GPU, and the files are written on another
+//! thread.
 
 use std::{
     ops::ControlFlow,
@@ -42,24 +43,24 @@ impl Plugin for ExportPanelPlugin {
     }
 }
 
-/// What to write the result as.
+/// The format in which to write the result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
     Mesh(MeshFormat),
     Slices,
 }
 
-/// The Export panel, and what was last picked in it, kept until the app closes.
+/// The Export panel, and what was last picked in it, which is kept until the app closes.
 #[derive(Resource)]
 pub struct ExportPanel {
     /// How far an export has got, or `None` while the panel is closed.
     stage: Option<Stage>,
     format: Format,
-    /// What slices show.
+    /// What the slices show.
     slices: SliceKind,
-    /// The folder last exported to.
+    /// The folder of the last export.
     folder: Option<PathBuf>,
-    /// Why the last export failed, until the next.
+    /// Why the last export failed. This is kept until the next one.
     error: Option<CommandError>,
 }
 
@@ -76,18 +77,19 @@ impl Default for ExportPanel {
 }
 
 enum Stage {
-    /// Picking a format.
+    /// The user is picking a format.
     Choosing,
-    /// Picking where to write `model`, in the system's dialog.
+    /// The user is picking where to write `model`, in the system's dialog.
     Picking {
         dialog: Picking<PathBuf>,
         model: Entity,
     },
-    /// Waiting for `model`'s steps to settle, to write it to the path picked.
+    /// Waiting for the steps of `model` to settle before it is written to the path that was
+    /// picked.
     Settling { path: PathBuf, model: Entity },
     /// Reading the result back from the GPU.
     Reading(Exporting),
-    /// Writing it, on another thread.
+    /// Writing the result on another thread.
     Writing(Task<Result<Outcome, CommandError>>),
 }
 
@@ -97,7 +99,7 @@ impl ExportPanel {
         matches!(self.stage, Some(Stage::Picking { .. }))
     }
 
-    /// What writes the format picked to `path`.
+    /// The request that writes the picked format to `path`.
     fn request(&self, path: &Path) -> Result<ExportRequest, CommandError> {
         match self.format {
             Format::Mesh(format) => mesh_request(path, format),
@@ -106,7 +108,7 @@ impl ExportPanel {
     }
 }
 
-/// What writes a mesh as `format` to `path`, as picked.
+/// The request that writes a mesh as `format` to the picked `path`.
 fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, CommandError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
@@ -119,7 +121,7 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, Comman
     })
 }
 
-/// What writes slices of `kind` to the one file `path`, as picked.
+/// The request that writes slices of `kind` to the single file `path`, which was picked.
 fn slices_request(path: &Path, kind: SliceKind) -> Result<ExportRequest, CommandError> {
     let extension = snapshot::extension(kind);
     let (dir, name) = place_to_write(path, extension, &["zip", "png"])?;
@@ -130,9 +132,9 @@ fn slices_request(path: &Path, kind: SliceKind) -> Result<ExportRequest, Command
     })
 }
 
-/// The folder, and the name without its extension, of the file to write for `path`, as
-/// picked: its extension may have been left out, or be another of those `known`. Refused if
-/// that is a file the dialog did not ask about.
+/// The folder of the file to write for the picked `path`, and its name without the extension.
+/// The user may have left out the extension, or used that of another of the `known` formats.
+/// Fails if this gives an existing file that the dialog did not ask about.
 fn place_to_write(
     path: &Path,
     extension: &str,
@@ -148,7 +150,7 @@ fn place_to_write(
         _ => file,
     };
     let written = path.with_file_name(format!("{name}.{extension}"));
-    // The dialog asked before replacing the file picked, not this one.
+    // The dialog asked before replacing the file that was picked, but not this one.
     if written != path && written.exists() {
         return Err(CommandError::new(format!(
             "{} is already there. Pick it to replace it, or give another name.",
@@ -164,7 +166,8 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
         if !matches!(action, Action::Export | Action::ExportSlices) {
             continue;
         }
-        // Not while an export is under way, which goes by what is picked.
+        // Do not change this while an export is under way, because the export uses what is
+        // picked.
         if !matches!(panel.stage, None | Some(Stage::Choosing)) {
             continue;
         }
@@ -183,7 +186,7 @@ fn open_panel(mut actions: MessageReader<Action>, mut panel: ResMut<ExportPanel>
     }
 }
 
-/// Asks which file to write `object` to.
+/// Asks to which file `object` should be written.
 fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking<PathBuf> {
     let beside = object.path().and_then(Path::parent);
     let dialog = starting_in(panel.folder.as_deref().or(beside));
@@ -201,9 +204,10 @@ fn open_dialog(panel: &ExportPanel, object: &OpenObject) -> Picking<PathBuf> {
     }
 }
 
-/// Goes on to write once the dialog is answered, or back to the panel if it was cancelled.
+/// Continues with writing once the dialog has been answered, or goes back to the panel if it was
+/// cancelled.
 fn finish_dialog(mut panel: ResMut<ExportPanel>) {
-    // Not marked as changed each frame.
+    // Avoid marking the panel as changed in every frame.
     if !panel.is_picking() {
         return;
     }
@@ -222,8 +226,8 @@ fn finish_dialog(mut panel: ResMut<ExportPanel>) {
     panel.stage = Some(Stage::Settling { path, model });
 }
 
-/// Takes an export under way as far as it can go this frame, and notes how it went once it
-/// is done.
+/// Continues an export that is under way as far as possible in this frame, and reports the
+/// result once it is done.
 fn export(world: &mut World) {
     let stage = &world.resource::<ExportPanel>().stage;
     if matches!(stage, None | Some(Stage::Choosing | Stage::Picking { .. })) {
@@ -247,7 +251,7 @@ fn export(world: &mut World) {
     }
 }
 
-/// Lets files being written be finished before the app closes.
+/// Lets files that are being written finish before the app closes.
 fn finish_writing(mut panel: ResMut<ExportPanel>) {
     if let Some(Stage::Writing(task)) = panel.stage.take()
         && let Err(error) = block_on(task)
@@ -256,13 +260,13 @@ fn finish_writing(mut panel: ResMut<ExportPanel>) {
     }
 }
 
-/// The stage an export at `stage` goes on with, or what it wrote once it is done.
+/// The next stage for an export that is at `stage`, or what it wrote if it is done.
 fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage>, CommandError> {
     let stage = match stage {
         Stage::Settling { path, model } => {
             let is_open = |object: &OpenObject| object.model() == model;
             if !world.get_resource::<OpenObject>().is_some_and(is_open) {
-                // By an agent, or in the window while the steps settled.
+                // An agent did this, or the user did it in the window while the steps settled.
                 return Err(CommandError::new(
                     "Nothing was exported: the object was replaced first.",
                 ));
@@ -290,7 +294,7 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
     Ok(ControlFlow::Continue(stage))
 }
 
-/// Notice of what `outcome` says was written.
+/// A notice that says what was written, according to `outcome`.
 fn saved(outcome: &Outcome) -> Option<Notice> {
     let Outcome::Written { dir, files } = outcome else {
         return None;
@@ -305,23 +309,23 @@ fn saved(outcome: &Outcome) -> Option<Notice> {
     })
 }
 
-/// The panel's width, in logical pixels, within its margins.
+/// The width of the panel without its margins, in logical pixels.
 const WIDTH: f32 = 272.0;
-/// The space between its parts.
+/// The space between the parts of the panel.
 const GAP: f32 = 12.0;
-/// How long the notice of what was saved is shown, in seconds.
+/// How long to show the notice about what was saved, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
 
 fn button_id() -> egui::Id {
     egui::Id::new("export button")
 }
 
-/// Has the panel open under `button`.
+/// Makes the panel open below `button`.
 pub fn place_panel(ctx: &egui::Context, button: egui::Rect) {
     ctx.data_mut(|data| data.insert_temp(button_id(), button));
 }
 
-/// An area over the rest of the window, under the Export button.
+/// An area on top of the rest of the window, below the Export button.
 fn area(ctx: &egui::Context, name: &str) -> (egui::Area, egui::Rect) {
     let button = ctx.data(|data| data.get_temp(button_id()));
     let button = button.unwrap_or(egui::Rect::ZERO);
@@ -348,15 +352,15 @@ fn draw_panel(
         return Ok(());
     }
     if opened {
-        // The keys are this panel's now, not the script's.
+        // The keys now go to this panel, and not to the script.
         ctx.memory_mut(|memory| {
             if let Some(focused) = memory.focused() {
                 memory.surrender_focus(focused);
             }
         });
     }
-    // A key pressed on a button is that button's, and one pressed in a dialog over this the
-    // dialog's.
+    // If a key is pressed on a button, it is for that button. If a dialog is open on top of the
+    // panel, keys are for the dialog.
     let under = dialog::is_open(&ctx);
     let enter = !under
         && ctx.memory(|memory| memory.focused().is_none())
@@ -401,9 +405,10 @@ fn draw_panel(
             .inner
     });
     let export = shown.inner || (ready && enter);
-    // A click or Escape while a list is open closes the list. Known only once it is drawn.
+    // While a list is open, a click or Escape only closes the list. Whether one is open is only
+    // known once it has been drawn.
     let list_open = ctx.any_popup_open();
-    // The button in the top bar closes the panel by itself.
+    // The button in the top bar already closes the panel itself.
     let on_button = (ctx.pointer_interact_pos()).is_some_and(|pointer| button.contains(pointer));
     let outside = shown.response.clicked_elsewhere() && !on_button;
     if let (true, Some(object)) = (export, object) {
@@ -418,7 +423,7 @@ fn draw_panel(
     Ok(())
 }
 
-/// What a file of `format` is for, or what its images of `slices` show.
+/// What a file of `format` is for or, for images, what the `slices` show.
 fn about(format: Format, slices: SliceKind) -> &'static str {
     match format {
         Format::Mesh(MeshFormat::Stl) => "A mesh for slicers and 3D printing.",
@@ -438,7 +443,7 @@ fn about(format: Format, slices: SliceKind) -> &'static str {
     }
 }
 
-/// The formats side by side, each an icon over its name.
+/// The formats next to each other, each as an icon above its name.
 fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     const CARDS: [(Format, Icon, &str); 3] = [
         (Format::Mesh(MeshFormat::Stl), Icon::StlMesh, "STL"),
@@ -461,7 +466,7 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
             }
             let look = ui.style().interact(&card);
             let accent = ui.visuals().selection;
-            // Outlined, as the button under them is the one filled.
+            // Only draw an outline, because the filled button is the one below.
             let (fill, stroke, color) = if *picked == format {
                 let outline = egui::Stroke::new(1.5, accent.stroke.color);
                 (
@@ -487,7 +492,7 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     });
 }
 
-/// What slices show, as a list to pick from.
+/// A list to pick what the slices show.
 fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = 28.0;
@@ -502,7 +507,8 @@ fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
     });
 }
 
-/// The one button that acts, as wide as the panel. Gives whether it was clicked.
+/// The panel's only button that starts something, which is as wide as the panel. Returns whether
+/// it was clicked.
 fn main_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     let look = ui.visuals().selection;
     let button = egui::Button::new(
@@ -548,7 +554,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The system's dialog asks before replacing the file picked, and only that one.
+    /// The system's dialog asks before replacing the file that was picked, but not before
+    /// replacing any other.
     #[test]
     fn a_file_the_dialog_did_not_name_is_not_replaced() {
         let dir = folder("export-replaces");

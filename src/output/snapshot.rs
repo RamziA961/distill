@@ -1,4 +1,4 @@
-//! Writing the result as PNG slices, one per layer of the grid.
+//! Writes the result as PNG slices, one for each layer of the grid.
 
 use std::{
     io::{self, Write},
@@ -16,7 +16,7 @@ use crate::{
     files::{self, Folder, Pack},
 };
 
-/// The short name slice files carry for `kind`.
+/// The short name for `kind` that is part of the names of slice files.
 fn file_tag(kind: SliceKind) -> &'static str {
     match kind {
         SliceKind::Occupancy => "occ",
@@ -26,7 +26,7 @@ fn file_tag(kind: SliceKind) -> &'static str {
     }
 }
 
-/// The extension of the one file slices of `kind` are written to.
+/// The extension of the single file to which slices of `kind` are written.
 pub(super) fn extension(kind: SliceKind) -> &'static str {
     match kind {
         SliceKind::MaximumSurfaceProjection => "png",
@@ -34,16 +34,16 @@ pub(super) fn extension(kind: SliceKind) -> &'static str {
     }
 }
 
-/// What to call the one file slices of `kind` are written to, for the model `name`.
+/// The name of the single file to which slices of `kind` are written, for the model `name`.
 pub(super) fn file_name(name: &str, kind: SliceKind) -> String {
     format!("{name}_{}.{}", file_tag(kind), extension(kind))
 }
 
 /// Where slices are written.
 pub(super) enum SlicesIn {
-    /// Each as a file in a folder.
+    /// Each slice is a file in a folder.
     Folder(Folder),
-    /// All as one file.
+    /// All slices are in one file.
     File(PathBuf, Pack),
 }
 
@@ -66,7 +66,7 @@ impl SlicesIn {
         }
     }
 
-    /// Finishes writing the `count` slices, answering with what was written.
+    /// Finishes writing the `count` slices, and returns what was written.
     fn finish(self, count: usize) -> Result<Outcome, CommandError> {
         match self {
             Self::Folder(folder) => Ok(Outcome::Slices {
@@ -86,7 +86,8 @@ impl SlicesIn {
     }
 }
 
-/// Writes each of `fields` as PNG slices of `kind` to `into`, named starting with its name.
+/// Writes each of `fields` to `into` as PNG slices of `kind`, whose names start with the name of
+/// the field.
 pub(super) async fn write_slices(
     into: SlicesIn,
     kind: SliceKind,
@@ -117,15 +118,16 @@ pub(super) async fn write_slices(
     into.finish(count)
 }
 
-/// The least and greatest of `values`.
+/// The smallest and the largest of `values`.
 fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
     values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| {
         (low.min(value), high.max(value))
     })
 }
 
-/// Writes `slice`'s image of each of `layers` layers as its `file` to `into`, returning how
-/// many. Each is let go of once written: all of a large grid's together take gigabytes.
+/// Writes the image that `slice` returns for each of `layers` layers to `into`, under the name
+/// from `file`. Returns how many were written. Each image is dropped once it has been written,
+/// because all images of a large grid together would take gigabytes.
 async fn write_layers(
     into: &SlicesIn,
     layers: u32,
@@ -158,10 +160,11 @@ fn signed_distance(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
             for x in 0..n.x {
                 let value = field.at(UVec3::new(x, y, z));
 
-                // Normalize value to [-1.0, 1.0]
+                // Normalize the value to -1 to 1.
                 let normalized = (value / abs_max).clamp(-1.0, 1.0);
 
-                // Negative is inside: blue. Positive is outside: red. Near the surface: green.
+                // Inside, where the value is negative, is blue. Outside is red, and close to the
+                // surface is green.
                 let (r, g, b) = if normalized < -0.01 {
                     (0, 0, 255) // inside
                 } else if normalized > 0.01 {
@@ -190,7 +193,7 @@ fn absolute_distance(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
             for x in 0..n.x {
                 let value = field.at(UVec3::new(x, y, z)).abs();
 
-                // Normalize to 0..255
+                // Normalize the value to 0 to 1, which becomes 0 to 255.
                 let normalized = ((value - min_val) / (max_val - min_val)).clamp(0.0, 1.0);
                 let pixel_value = (normalized * 255.0) as u8;
 
@@ -210,7 +213,7 @@ fn occupancy(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
         for z in 0..n.z {
             for x in 0..n.x {
                 let solid = field.is_solid(UVec3::new(x, y, z));
-                // White outside, black inside.
+                // Outside is white, and inside is black.
                 let pixel_value = if solid { 0 } else { 255 };
 
                 let img_x = z;
@@ -224,7 +227,7 @@ fn occupancy(field: &Field) -> impl Fn(u32) -> DynamicImage + Sync {
 
 fn max_surface_projection(field: &Field) -> DynamicImage {
     let n = field.grid.resolution;
-    // Each row of the image, across x, several at a time.
+    // Compute several rows of the image, which go along x, at the same time.
     let rows = parallel::each(n.z, |z| {
         let mut row = GrayImage::new(1, n.x);
         for x in 0..n.x {
@@ -233,7 +236,7 @@ fn max_surface_projection(field: &Field) -> DynamicImage {
             for y in 0..n.y {
                 let d = field.at(UVec3::new(x, y, z)).abs();
 
-                // surface-enhanced density
+                // This density is highest at the surface.
                 let density = 1.0 / (d + 1e-3);
 
                 max_density = max_density.max(density);

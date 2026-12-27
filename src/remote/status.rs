@@ -1,4 +1,5 @@
-//! `distill/status`: the open object, its model and its pipeline's steps, as they are now.
+//! `distill/status`: the current state of the open object, its model and the steps of its
+//! pipeline.
 
 use std::path::Path;
 
@@ -25,22 +26,22 @@ use crate::{
     operation,
 };
 
-/// What the status reads of the model's entity.
+/// The components of the model's entity that the status reads.
 #[derive(QueryData)]
 pub(super) struct Model {
     pipeline: &'static SdfPipeline,
     run: Option<&'static RunStatus>,
-    /// What its steps start from, once a mesh is ready to voxelize.
+    /// What the steps start from, once a mesh is ready to be voxelized.
     source: Option<&'static FieldSource>,
-    /// The mesh's own bounds, or the work box's: the entity's transform only scales it for the
-    /// view.
+    /// The bounds of the mesh itself, or of the work box. They are not scaled, because the
+    /// entity's transform only scales it for the view.
     bounds: Option<&'static Aabb>,
     sdf: Option<&'static SdfData>,
     room: Option<&'static GridRoom>,
     coarsened: Option<&'static distill_bevy::Coarsened>,
 }
 
-/// The pipelines and scripts, and what has compiled.
+/// The pipelines and scripts, and what has been compiled.
 #[derive(SystemParam)]
 pub(super) struct Sources<'w> {
     pipelines: Res<'w, Assets<Pipeline>>,
@@ -123,7 +124,7 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelReso
     }
 }
 
-/// The names of the sides the result is cut off at.
+/// The names of the sides on which the result is cut off.
 fn cut_sides(room: &GridRoom) -> Vec<String> {
     FACE_NAMES
         .iter()
@@ -156,7 +157,7 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
     }
 }
 
-/// `parameter` as clients are told of it.
+/// The description of `parameter` for clients.
 fn parameter(parameter: &distill_gpu::Parameter) -> Parameter {
     Parameter {
         name: parameter.name.clone(),
@@ -170,7 +171,7 @@ fn parameter(parameter: &distill_gpu::Parameter) -> Parameter {
     }
 }
 
-/// `step` and its script, whatever its last run found.
+/// The status of `step` and its script, without what its last run found.
 fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> StepStatus {
     let source = match &step.kind {
         StepKind::Script(source) => source,

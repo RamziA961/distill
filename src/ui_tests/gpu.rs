@@ -1,4 +1,4 @@
-//! What needs the steps to run, and so a GPU.
+//! Tests that need the steps to run, and therefore a GPU.
 
 use super::*;
 use distill_bevy::PipelineStatus;
@@ -26,7 +26,7 @@ fn exports_are_written_and_give_notice_for_a_while() {
     answer_next(Some(dir.join("ball.stl")));
     app.click("Export STL…");
     wait_for(&mut app, SAVED);
-    // A header, and 50 bytes for each triangle.
+    // The file has a header, and 50 bytes for each triangle.
     let written = std::fs::metadata(dir.join("ball.stl")).unwrap().len();
     assert!(written > 84 + 50 * 1000, "{written} bytes");
 
@@ -43,10 +43,11 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Adds the ready-made step titled `title` from the window, once the model is measured.
+/// Adds the ready-made step with the title `title` from the window, once the model has been
+/// measured.
 fn add_ready_made(app: &mut TestApp, title: &str) {
     app.click(ADD_STEP);
-    // It may be further down than the window shows.
+    // The step may be further down than the window shows.
     app.send(egui::Event::Text(title.to_string()));
     app.settle();
     app.click(title);
@@ -54,9 +55,9 @@ fn add_ready_made(app: &mut TestApp, title: &str) {
     app.settle();
 }
 
-/// The model's volume, once every step has run.
+/// The volume of the model, once every step has run.
 fn volume(app: &mut TestApp) -> f32 {
-    // A change takes a frame to be seen.
+    // It takes a frame for a change to be noticed.
     app.settle();
     app.run_until(|app| {
         let world = app.app.world_mut();
@@ -72,7 +73,7 @@ fn volume(app: &mut TestApp) -> f32 {
     measured.unwrap().unwrap().volume.unwrap()
 }
 
-/// The distance to the surface at each of `points`, once every step has run.
+/// The distance from each of `points` to the surface, once every step has run.
 fn distances(app: &mut TestApp, points: Vec<[f32; 3]>) -> Vec<f32> {
     volume(app);
     let params = MeasureParams {
@@ -84,8 +85,8 @@ fn distances(app: &mut TestApp, points: Vec<[f32; 3]>) -> Vec<f32> {
     measured.unwrap().unwrap().distances
 }
 
-/// Each ready-made step on a ball, with the values it starts with, against the volume worked
-/// out by hand.
+/// Adds each ready-made step to a ball, with its initial values, and compares the volume with
+/// one computed by hand.
 #[test]
 fn ready_made_steps_do_what_they_say_to_a_ball() {
     use std::f32::consts::PI;
@@ -98,7 +99,8 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
     let start = volume(&mut app);
     assert!(near(start, ball), "{start} is not {ball}");
 
-    // A wall of 2% of its size, 0.02; and 2% of its height off the bottom.
+    // The wall is 2% of the ball's size, which is 0.02. The cut at the bottom is 2% of its
+    // height.
     let shell = ball - 4.0 / 3.0 * PI * 0.48_f32.powi(3);
     let cap = PI * 0.02_f32.powi(2) * (1.5 - 0.02) / 3.0;
     let mut add = |title: &str| {
@@ -107,7 +109,7 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
     };
     let hollowed = add("Hollow");
     assert!(near(hollowed, shell), "{hollowed} is not {shell}");
-    // A hole of 3% of its size through that wall, and nothing more.
+    // The hole is 3% of the ball's size and goes through that wall, and nothing else is removed.
     let drilled = hollowed - add("Drain hole");
     let hole = PI * 0.03_f32.powi(2) * 0.02;
     assert!(
@@ -120,7 +122,8 @@ fn ready_made_steps_do_what_they_say_to_a_ball() {
         ("Cut", ball / 2.0),
         ("Twist", ball),
         ("Offset", 4.0 / 3.0 * PI * 0.52_f32.powi(3)),
-        // About its own middle: neither changes a ball's volume, or only by a hair.
+        // These work around the middle of the ball. They do not change its volume, or only very
+        // slightly.
         ("Mirror", ball),
         ("Bend", ball),
         ("Smooth", ball),
@@ -155,7 +158,8 @@ fn bounds(app: &mut TestApp) -> [[f32; 3]; 2] {
     [bounds.min, bounds.max]
 }
 
-/// The app with `shape` as its model, `ready_made` added to it, and `values` set in that.
+/// The app with `shape` as its model and the step `ready_made` added to it, with `values` set in
+/// that step.
 fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
@@ -195,12 +199,12 @@ fn assert_bounds(app: &mut TestApp, expected: [[f32; 3]; 2], what: &str) {
     }
 }
 
-/// A bar 1.6 long and 0.2 thick, bent a quarter turn along each axis.
+/// A bar that is 1.6 long and 0.2 thick is bent by a quarter turn, along each axis.
 #[test]
 fn a_bent_bar_is_an_arc_as_long_as_it_was() {
     use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
-    // The corners of its ends, an eighth of a turn from its middle.
+    // The corners of the bar's ends are an eighth of a turn from its middle.
     let radius = 1.6 / FRAC_PI_2;
     let far = (radius + 0.1) * FRAC_1_SQRT_2;
     let up = radius - (radius - 0.1) * FRAC_1_SQRT_2;
@@ -223,7 +227,7 @@ fn a_bent_bar_is_an_arc_as_long_as_it_was() {
     assert_bounds(&mut app, [[-0.8, -0.1, -0.1], [0.8, 0.1, 0.1]], "straight");
 }
 
-/// Its faces stay where they are, and its edges lose a little.
+/// The faces stay where they are, and the edges lose a little.
 #[test]
 fn smoothing_rounds_edges_and_leaves_faces() {
     let mut app = with_step("box(p, vec3<f32>(0.5))", "smooth", &[("reach", 0.1)]);
@@ -232,7 +236,7 @@ fn smoothing_rounds_edges_and_leaves_faces() {
     assert!((0.97..0.995).contains(&volume), "{volume}");
 }
 
-/// The side the direction points to is kept, and its reflection put in place of the other.
+/// The side that the direction points to is kept, and its reflection replaces the other side.
 #[test]
 fn a_mirror_keeps_the_side_it_points_to() {
     let shape = "box(p - vec3<f32>(0.1, 0.0, 0.0), vec3<f32>(0.5, 0.3, 0.2))";
@@ -244,15 +248,16 @@ fn a_mirror_keeps_the_side_it_points_to() {
     }
 }
 
-/// How far a pattern raises the surface of a ball on average, as a part of its depth, with the
-/// values it starts with.
+/// How far a pattern raises the surface of a ball on average, as a fraction of its depth, with
+/// the initial values.
 #[test]
 fn surfaces_are_raised_by_their_pattern() {
     use std::f32::consts::PI;
 
     let ball = 4.0 / 3.0 * PI * 0.5_f32.powi(3);
     let area = PI;
-    // The middle of a four-sided point's heights and of a wave's; between the rest's extremes.
+    // For the four-sided point and the wave, this is the middle of their heights. For the
+    // others, it is between the extremes.
     for (step, mean, within) in [
         ("knurl", 1.0 / 3.0, 0.05),
         ("ripples", 0.5, 0.05),
@@ -273,7 +278,8 @@ fn surfaces_are_raised_by_their_pattern() {
     }
 }
 
-/// A hollow model's wall gets no thinner anywhere, though its inside is textured too.
+/// The wall of a hollow model must not get thinner anywhere, even though its inside is textured
+/// too.
 #[test]
 fn noise_makes_no_holes_in_a_wall() {
     let shell = "max(length(p) - 0.5, 0.48 - length(p))";
@@ -295,15 +301,16 @@ fn noise_makes_no_holes_in_a_wall() {
     assert!(distances.iter().all(|d| *d < -0.008), "{distances:?}");
 }
 
-/// Its wall, and as much of its fill as there should be in the ball within that.
+/// The result has its wall, and the right amount of fill in the ball inside that wall.
 #[test]
 fn a_lattice_fills_a_ball_within_its_wall() {
     use std::f32::consts::PI;
 
     let ball = |radius: f32| 4.0 / 3.0 * PI * radius.powi(3);
     let (wall, across) = (0.02_f32, 0.015_f32 / 0.15);
-    // For each cube 1 wide: how long its rods are, less a little where they cross and would be
-    // counted more than once; or the area of its walls.
+    // These are values for each cube with a side of 1. One is the total length of the rods,
+    // minus a little for where they cross and would be counted more than once. The other is the
+    // area of the walls.
     let rods = |long: f32, once: f32| once * long * PI * (across / 2.0).powi(2);
     for (fill, part) in [
         (0.0, rods(4.0 * 3.0_f32.sqrt(), 0.91)),
@@ -323,13 +330,14 @@ fn a_lattice_fills_a_ball_within_its_wall() {
     }
 }
 
-/// As much of a ball's surface as strands should take, all as thick as they are to be but where
-/// they meet, and nothing behind them.
+/// The strands take the right share of the ball's surface. They all have the thickness that was
+/// set, except where they meet, and there is nothing behind them.
 #[test]
 fn a_web_is_strands_along_the_surface() {
     use std::f32::consts::PI;
 
-    // For cells 1 wide, worked out apart from this from points strewn over a plane.
+    // These are for cells with a size of 1. They were computed separately, from points scattered
+    // over a plane.
     for (rounding, strands) in [(0.0, 0.0524), (0.5, 0.0633), (1.0, 0.0851)] {
         let values = [("cell", 0.1), ("thickness", 0.018), ("rounding", rounding)];
         let mut app = with_step("length(p) - 0.5", "voronoi_web", &values);
@@ -344,8 +352,8 @@ fn a_web_is_strands_along_the_surface() {
     }
 }
 
-/// The middle of a hole is as far from the strands as it looks, so that a step after it can
-/// thicken them and leave it open.
+/// The field in the middle of a hole must be the real distance to the strands, so that a later
+/// step can thicken them and leave the hole open.
 #[test]
 fn a_webs_holes_are_not_shallow() {
     let values = [("cell", 0.2), ("thickness", 0.02), ("rounding", 0.0)];
@@ -360,7 +368,7 @@ fn a_webs_holes_are_not_shallow() {
     assert!(open > 5, "{open}: {distances:?}");
 }
 
-/// Along a box's edges and all over a rod thinner than a hole.
+/// This applies along the edges of a box, and everywhere on a rod that is thinner than a hole.
 #[test]
 fn a_web_is_closed_where_there_is_no_room_for_a_hole() {
     let along = |place: fn(f32) -> [f32; 3]| (-15..=15).map(|n| place(n as f32 * 0.02)).collect();
@@ -375,7 +383,7 @@ fn a_web_is_closed_where_there_is_no_room_for_a_hole() {
     assert!(rod.iter().all(|d| *d < 0.0), "{rod:?}");
 }
 
-/// Rods cross where the lattice is put.
+/// Rods cross at the position that was set for the lattice.
 #[test]
 fn a_lattice_starts_from_where_it_is_put() {
     let values = [("x", 0.05), ("y", -0.03), ("z", 0.02)];
@@ -388,7 +396,7 @@ fn a_lattice_starts_from_where_it_is_put() {
     );
 }
 
-/// Up, scales are as they are down, the other way up.
+/// Pointing up, the scales are the same as when they point down, but upside down.
 #[test]
 fn the_tips_of_scales_point_the_way_they_are_turned() {
     let at = |tips: f64, y: f32| {
@@ -402,14 +410,14 @@ fn the_tips_of_scales_point_the_way_they_are_turned() {
     assert!((down - other).abs() > 0.004, "{down} is {other}");
 }
 
-/// Upright, the tubes of a honeycomb run on from top to bottom.
+/// If a honeycomb is upright, its tubes go from top to bottom without a break.
 #[test]
 fn a_honeycombs_tubes_run_the_way_they_are_turned() {
     for (along, open) in [(0.0, 0), (1.0, 1), (2.0, 2)] {
         let values = [("fill", 4.0), ("along", along)];
         let mut app = with_step("box(p, vec3<f32>(0.5))", "lattice", &values);
         volume(&mut app);
-        // From the middle of the tube in the middle, half its length each way.
+        // These go from the centre of the middle tube, by half its length in each direction.
         let points: Vec<_> = (0..3)
             .map(|axis| std::array::from_fn(|i| if i == axis { 0.225 } else { 0.0 }))
             .collect();
@@ -426,14 +434,14 @@ fn a_honeycombs_tubes_run_the_way_they_are_turned() {
     }
 }
 
-/// Wrapped round a cylinder, a pattern is on its side and leaves its ends flat.
+/// If a pattern is wrapped around a cylinder, it is on the side, and the ends stay flat.
 #[test]
 fn a_wrapped_pattern_leaves_the_ends_plain() {
     use std::f32::consts::PI;
 
     let cylinder = "cylinder(p, 0.4, 0.6)";
     let mut app = with_step(cylinder, "knurl", &[("laid", 1.0), ("depth", 0.03)]);
-    // It fades out over the rim, which it lifts by part of its depth.
+    // The pattern fades out over the rim, and raises it by part of its depth.
     let [min, max] = bounds(&mut app);
     let lifted = (max[1] - 0.6).max(-0.6 - min[1]);
     assert!(lifted < 0.6 * 0.03, "{lifted}");
@@ -447,7 +455,7 @@ fn a_wrapped_pattern_leaves_the_ends_plain() {
     assert!((raised - 1.0 / 3.0).abs() < 0.06, "{raised}");
 }
 
-/// Tapered, each surface covers an egg, and is gone at its tips.
+/// With tapering, each surface pattern covers an egg, and fades to nothing at its tips.
 #[test]
 fn a_tapered_pattern_runs_out_at_the_tips() {
     let egg = "ellipsoid(p, vec3<f32>(0.5, 0.7, 0.5))";
@@ -465,8 +473,8 @@ fn a_tapered_pattern_runs_out_at_the_tips() {
     }
 }
 
-/// Runs `commands` in order. Each is tried until it is accepted, as some are refused until the model
-/// has been measured.
+/// Runs `commands` in order. Each is tried until it is accepted, because some are refused until
+/// the model has been measured.
 fn run_all(app: &mut TestApp, commands: &[&str]) {
     for asked in commands {
         let asked: Command = serde_json::from_str(asked).unwrap();
@@ -475,7 +483,7 @@ fn run_all(app: &mut TestApp, commands: &[&str]) {
     }
 }
 
-/// Crumbs are removed, and a later offset does not bring them back.
+/// The crumbs are removed, and an offset after that does not bring them back.
 #[test]
 fn crumbs_are_removed_for_good() {
     let crumbs = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.6, 0.0, 0.0)) - 0.05)";
@@ -493,7 +501,8 @@ fn crumbs_are_removed_for_good() {
     }
 }
 
-/// Values of a built-in step are set, shown and undone as a script's are.
+/// The values of a built-in step can be set, shown and undone in the same way as those of a
+/// script.
 #[test]
 fn larger_pieces_are_removed_at_a_higher_percentage() {
     let two = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.7, 0.0, 0.0)) - 0.2)";
@@ -515,8 +524,8 @@ fn larger_pieces_are_removed_at_a_higher_percentage() {
     assert!((again - both).abs() < 1e-3, "{both}, {again}");
 }
 
-/// A half that runs on past the plane, its distances made true again once mirrored, hollows
-/// into one cavity, with no wall across its middle.
+/// One half continues past the mirror plane. If its distances are corrected after mirroring,
+/// hollowing gives a single cavity, without a wall across the middle.
 #[test]
 fn a_mirrored_half_hollows_as_a_whole() {
     let half = "box(p - vec3<f32>(0.25, 0.0, 0.0), vec3<f32>(0.35, 0.4, 0.4))";
@@ -535,8 +544,8 @@ fn a_mirrored_half_hollows_as_a_whole() {
     );
 }
 
-/// A ready-made step's values start from the result as it stands, whichever step is previewed
-/// and however soon after a change it is added.
+/// The initial values of a ready-made step depend on the current result. It does not matter
+/// which step is previewed, or how soon after a change the step is added.
 #[test]
 fn a_ready_made_step_starts_from_the_result_as_it_stands() {
     let first = Some(First::Blank { size: 2.0 });
@@ -551,12 +560,13 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
         ready_made: ready_made.map(str::to_string),
     };
 
-    // A ball 4 across in place of one 1 across, which is still what is previewed.
+    // This replaces a ball that is 1 across with one that is 4 across. The preview still shows
+    // the smaller one.
     let larger = "import distill::sdf::sphere;
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return sphere(p, 2.0); }";
     run(&mut app, add(Some(larger), None)).unwrap();
     run(&mut app, Command::Preview { step: Some(0) }).unwrap();
-    // Even at once, it is not taken for the size it was.
+    // Even right after the change, the old size must not be used.
     let hollow = add(None, Some("hollow"));
     assert!(run(&mut app, hollow.clone()).unwrap_err().is_not_ready());
     app.run_until(|app| run(app, hollow.clone()).is_ok());
@@ -567,7 +577,7 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
         app.script()
     );
 
-    // Nor is the size before an undo or a new value.
+    // The size from before an undo or a new value must not be used either.
     volume(&mut app);
     run(&mut app, Command::Undo).unwrap();
     run(&mut app, Command::Undo).unwrap();
@@ -581,8 +591,8 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
     );
 }
 
-/// Each shape on its own, at the size it starts with in a box 2 across, against its volume
-/// worked out by hand.
+/// Adds each shape on its own, at its initial size in a box that is 2 across, and compares its
+/// volume with one computed by hand.
 #[test]
 fn shapes_start_at_the_volumes_their_values_say() {
     use std::f32::consts::PI;
@@ -609,14 +619,15 @@ fn shapes_start_at_the_volumes_their_values_say() {
     }
 }
 
-/// The volumes of its union, subtraction and intersection add up, whatever it is put together with.
+/// Whatever a shape is combined with, the volumes of its union, subtraction and intersection
+/// must add up.
 #[test]
 fn a_shape_is_a_union_subtraction_or_intersection() {
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
     add_step(&mut app);
     let ball = volume(&mut app);
-    // On top of the ball, 0.3 across.
+    // This is on top of the ball, and 0.3 across.
     add_ready_made(&mut app, "Box");
     let mut with = |operation: f64| {
         let set = Command::SetValue {

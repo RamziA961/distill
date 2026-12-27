@@ -1,6 +1,6 @@
-//! Lays the editor out: a bar across the top, the pipeline on the left, the selected step's
-//! script along the bottom, and the 3D view in what is left, with its toolbar and key. Then
-//! applies what is done in them.
+//! The editor's layout. There is a bar across the top, the pipeline on the left, and the script
+//! of the selected step along the bottom. The 3D view takes the rest, with its toolbar and key.
+//! This module also applies what the user does in all of these.
 
 use bevy::{camera::Viewport, ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -41,30 +41,30 @@ mod values;
 pub(super) use functions::Functions;
 pub(super) use script_window::ScriptWindowPlugin;
 
-/// The pipeline panel's starting and least widths, in logical pixels.
+/// The initial and the smallest width of the pipeline panel, in logical pixels.
 const PIPELINE_WIDTH: f32 = 320.0;
 const PIPELINE_LEAST: f32 = 200.0;
 
-/// Space round what is in the pipeline panel, in logical pixels.
+/// The space around the content of the pipeline panel, in logical pixels.
 const PIPELINE_MARGIN: i8 = 10;
 
-/// The script panel's starting height, in logical pixels.
+/// The initial height of the script panel, in logical pixels.
 const SCRIPT_HEIGHT: f32 = 240.0;
 
-/// The least of the window the panels leave the 3D view, in logical pixels.
+/// The smallest part of the window that the panels leave for the 3D view, in logical pixels.
 const VIEW_LEAST: f32 = 160.0;
 
-/// What was done in the editor this frame, applied once they are drawn.
+/// What the user did in the editor in this frame. It is applied once everything has been drawn.
 #[derive(Default)]
 struct Actions {
     select: Option<usize>,
-    /// Edits to the pipeline, sent as commands.
+    /// Changes to the pipeline, sent as commands.
     commands: Vec<Command>,
     /// Whether one of a step's values is being dragged.
     dragging: bool,
 }
 
-/// What the editor reads of the model's entity.
+/// The components of the model's entity that the editor reads.
 type Target = (
     &'static SdfPipeline,
     Option<&'static PipelineStatus>,
@@ -86,18 +86,18 @@ pub(super) struct Model<'w, 's> {
 }
 
 impl Model<'_, '_> {
-    /// The pipeline, once loaded.
+    /// The pipeline, once it has loaded.
     pub(super) fn pipeline(&self) -> Option<&Pipeline> {
         let (target, ..) = self.targets.iter().next()?;
         self.pipelines.get(&target.pipeline)
     }
 
-    /// The size of the box the object is worked on in, if it has no mesh.
+    /// The size of the box in which the object is worked on, if it has no mesh.
     fn box_size(&self) -> Option<f32> {
         self.object.as_ref()?.box_size()
     }
 
-    /// The longest side of the grid the model is on.
+    /// The longest side of the grid that the model is on.
     fn longest(&self) -> f32 {
         let sdf = self.targets.iter().next().and_then(|target| target.4);
         sdf.map_or(WorkBox::default().side(), |sdf| {
@@ -105,18 +105,18 @@ impl Model<'_, '_> {
         })
     }
 
-    /// The selected step, and where it is in the pipeline.
+    /// The selected step, and its position in the pipeline.
     fn selected(&self, editor: &Editor) -> Option<(usize, &PipelineStep)> {
         let step = self.pipeline()?.steps.get(editor.selected)?;
         Some((editor.selected, step))
     }
 
-    /// Why step `step` could not run, if it could not.
+    /// Why the step number `step` could not run, if that is the case.
     fn step_error(&self, step: usize) -> Option<&StepError> {
         self.targets.iter().next()?.1?.step_error(step)
     }
 
-    /// The parameters `script` declares, as its text has them now.
+    /// The parameters that `script` declares, according to its current text.
     fn parameters(&self, script: &Handle<ScriptSource>) -> Vec<Parameter> {
         let compiled = self.scripts.get(script);
         let compiled = compiled.and_then(|compiled| compiled.script());
@@ -125,7 +125,8 @@ impl Model<'_, '_> {
         })
     }
 
-    /// What may be wrong with the model shown, or `None` while it settles, as it is not known.
+    /// What may be wrong with the model that is shown. This is `None` while the model settles,
+    /// because it is not known yet.
     fn warnings(&self) -> Option<Vec<Warning>> {
         let Some((_, status, room, coarsened, _)) = self.targets.iter().next() else {
             return Some(Vec::new());
@@ -147,7 +148,7 @@ impl Model<'_, '_> {
         statuses.any(|status| status.is_none_or(|status| !status.is_settled()))
     }
 
-    /// Whether there is nothing to show yet: no mesh, and no step that runs.
+    /// Whether there is nothing to show yet, because there is no mesh and no step that runs.
     pub(super) fn is_empty(&self) -> bool {
         self.box_size().is_some()
             && self
@@ -156,8 +157,8 @@ impl Model<'_, '_> {
     }
 }
 
-/// Draws the editor over the window, applies what is done in it, and keeps the 3D view
-/// beside it.
+/// Draws the editor over the window, applies what the user does in it, and keeps the 3D view
+/// next to it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_editor(
     mut contexts: EguiContexts,
@@ -189,7 +190,8 @@ pub(super) fn draw_editor(
             &mut actions,
         );
     });
-    // Dragged past its least size, a panel hides; its edge or the top bar's button shows it.
+    // If a panel is dragged below its smallest size, it is hidden. It can be shown again with
+    // its edge, or with the button in the top bar.
     let mut show_pipeline = editor.show_pipeline;
     let docked = editor.script == ScriptPlace::Panel;
     let mut show_script = docked;
@@ -200,7 +202,7 @@ pub(super) fn draw_editor(
         .max_size((root.available_width() - VIEW_LEAST).max(0.0))
         .frame(egui::Frame::side_top_panel(root.style()).inner_margin(PIPELINE_MARGIN))
         .show_collapsible(&mut root, &mut show_pipeline, |ui| {
-            // As wide as it was left, however little there is in it.
+            // Keep the panel as wide as the user left it, however little there is in it.
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
                 pipeline::steps(ui, &editor, &model, &mut requests, &mut actions);
@@ -212,7 +214,8 @@ pub(super) fn draw_editor(
         .default_size(SCRIPT_HEIGHT)
         .max_size((root.available_height() - VIEW_LEAST).max(0.0))
         .show_collapsible(&mut root, &mut show_script, |ui| {
-            // As tall as it was left, however little there is to say of the step.
+            // Keep the panel as tall as the user left it, however little there is to show for
+            // the step.
             ui.expand_to_include_rect(ui.max_rect());
             script::contents(ui, &mut editor, &model, now);
         });
@@ -232,7 +235,7 @@ pub(super) fn draw_editor(
     if model.is_empty() {
         draw_empty(&ctx, view);
     }
-    // While the model settles, the last still hold, so they do not come and go as it does.
+    // While the model settles, keep the last warnings, so that they do not flicker.
     if let Some(found) = model.warnings() {
         editor.warnings = found;
     }
@@ -247,7 +250,7 @@ pub(super) fn draw_editor(
     Ok(())
 }
 
-/// All of the window `ctx` draws in, for panels to take their places in.
+/// All of the window in which `ctx` draws, for the panels to divide between them.
 fn root_ui(ctx: &egui::Context) -> egui::Ui {
     egui::Ui::new(
         ctx.clone(),
@@ -258,7 +261,7 @@ fn root_ui(ctx: &egui::Context) -> egui::Ui {
     )
 }
 
-/// Applies what was done to the editor, and sends the edits to the pipeline.
+/// Applies what the user did to the editor, and sends the changes to the pipeline.
 fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
     if let Some(step) = actions.select {
         editor.selected = step;
@@ -266,14 +269,14 @@ fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<Run
     commands.write_batch(actions.commands.into_iter().map(RunCommand));
 }
 
-/// Keeps the 3D camera drawing in `view`, the part of the window the panels leave.
+/// Keeps the 3D camera drawing in `view`, the part of the window that the panels leave.
 fn fit_camera(camera: &mut Camera, window: &Window, view: egui::Rect) {
     let size = window.physical_size();
     let physical = |pos: egui::Pos2| {
         let pos = Vec2::new(pos.x, pos.y) * window.scale_factor();
         pos.round().max(Vec2::ZERO).as_uvec2()
     };
-    // At least a pixel, within the window: a camera cannot draw in less.
+    // This must be at least one pixel within the window, as a camera cannot draw into less.
     let min = physical(view.min).min(size.saturating_sub(UVec2::ONE));
     let max = physical(view.max).min(size).max(min + 1);
     let viewport = Some(Viewport {
@@ -299,8 +302,8 @@ mod tests {
 
     use super::*;
 
-    /// The camera draws in what the panels leave, at the window's scale, and always in at
-    /// least a pixel of the window, however little they leave.
+    /// The camera draws in the area that the panels leave, at the window's scale. This is always
+    /// at least one pixel of the window, however little the panels leave.
     #[test]
     fn the_camera_draws_in_what_the_panels_leave() {
         let window = Window {

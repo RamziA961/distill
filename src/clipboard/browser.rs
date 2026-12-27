@@ -1,5 +1,5 @@
-//! The clipboard in a browser, which copies and pastes on its own keys, and otherwise only
-//! gives what is on it if the user lets it.
+//! The clipboard in a browser. The browser copies and pastes with its own keys. In any other
+//! case, it only gives the clipboard's content if the user allows it.
 
 use bevy::tasks::{IoTaskPool, Task};
 use js_sys::Reflect;
@@ -9,9 +9,10 @@ use web_sys::KeyboardEvent;
 
 use super::Contents;
 
-/// Leaves the keys that copy, cut and paste to the browser. The app's window keeps every key
-/// from it, for one like Ctrl+S not to act on the page, but it is the browser that then tells
-/// the page of a paste, and what is pasted.
+/// Leaves the keys for copying, cutting and pasting to the browser. The app's window normally
+/// keeps every key from the browser, so that a key like Ctrl+S does not act on the page. For
+/// pasting, however, the browser itself must see the key, because it then tells the page about
+/// the paste and gives it the content.
 pub fn keep_clipboard_keys() {
     let Some(window) = web_sys::window() else {
         return;
@@ -21,7 +22,7 @@ pub fn keep_clipboard_keys() {
             event.stop_propagation();
         }
     });
-    // On its way down to the canvas, before the app's window takes it.
+    // Catch the key on its way down to the canvas, before the app's window takes it.
     let listening = window.add_event_listener_with_callback_and_bool(
         "keydown",
         keep.as_ref().unchecked_ref(),
@@ -30,7 +31,7 @@ pub fn keep_clipboard_keys() {
     if listening.is_err() {
         bevy::log::error!("Cannot leave the browser its keys to copy and paste.");
     }
-    // For as long as the page is open.
+    // Keep this for as long as the page is open.
     keep.forget();
 }
 
@@ -39,7 +40,7 @@ fn is_for_clipboard(event: &KeyboardEvent) -> bool {
         return false;
     }
     let key = event.key();
-    // Where the layout has no Latin letters, a shortcut goes by where its key is.
+    // If the keyboard layout has no Latin letters, a shortcut depends on the key's position.
     if key.is_ascii() {
         matches!(key.as_str(), "c" | "C" | "x" | "X" | "v" | "V")
     } else {
@@ -47,14 +48,14 @@ fn is_for_clipboard(event: &KeyboardEvent) -> bool {
     }
 }
 
-/// Reads its text, once the user lets it if the browser asks them.
+/// Reads the clipboard's text. If the browser asks the user for permission, this waits for it.
 pub fn read() -> Task<Contents> {
-    // Asked for at once: a browser only allows it soon after a click.
+    // Ask right away, because a browser only allows this shortly after a click.
     let reading = web_sys::window().and_then(|window| {
         let navigator = window.navigator();
         let clipboard = Reflect::get(&navigator, &"clipboard".into()).ok()?;
-        // Calling what is not there would stop the app: a page not served securely has no
-        // clipboard, and an old browser may only write to it.
+        // Calling a function that does not exist would stop the app. A page that is not served
+        // securely has no clipboard, and an old browser may only be able to write to it.
         let readable =
             clipboard.is_object() && Reflect::has(&clipboard, &"readText".into()).unwrap_or(false);
         readable.then(|| navigator.clipboard().read_text())

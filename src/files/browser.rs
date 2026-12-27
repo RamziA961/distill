@@ -1,5 +1,5 @@
-//! Files in a browser: uploaded from the browser's own dialog, and downloaded to wherever it
-//! keeps downloads.
+//! Files in a browser. They are uploaded with the browser's own dialog, and downloaded to
+//! wherever the browser stores downloads.
 
 use std::{
     io::{self, Write},
@@ -17,21 +17,21 @@ use web_time::SystemTime;
 
 use super::Picking;
 
-/// A file picked to be read, uploaded as it is picked. Nothing the app saves changes it, as
-/// that is a download.
+/// A file that was picked for reading. It is uploaded when it is picked. Saving in the app does
+/// not change it, because that is a download.
 pub struct Picked {
     pub path: PathBuf,
     contents: io::Result<Vec<u8>>,
 }
 
 impl Picked {
-    /// What it holds.
+    /// The file's content.
     pub fn read(self) -> io::Result<Vec<u8>> {
         self.contents
     }
 }
 
-/// Has `dialog` ask for a file to upload.
+/// Uses `dialog` to ask for a file to upload.
 pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Picked> {
     let picked = dialog.pick_file();
     Picking(IoTaskPool::get().spawn(async move {
@@ -50,7 +50,7 @@ async fn read(file: &Blob) -> io::Result<Vec<u8>> {
         .map_err(|error| refused(&error))
 }
 
-/// What went wrong, in the browser's words.
+/// Converts the browser's error, with its own message.
 pub fn refused(error: &JsValue) -> io::Error {
     let message = match error.dyn_ref::<js_sys::Error>() {
         Some(error) => String::from(error.message()),
@@ -59,24 +59,25 @@ pub fn refused(error: &JsValue) -> io::Error {
     io::Error::other(format!("the browser refused: {message}"))
 }
 
-/// Not known: a page is told nothing of the files downloaded from it, nor writes over them.
+/// This is not known in a browser, which does not tell a page about the files downloaded from
+/// it. A download also never overwrites them.
 pub fn is_written_since(_: &Path, _: SystemTime) -> bool {
     false
 }
 
-/// `name` at once: the browser decides where downloads go.
+/// Returns `name` right away, because the browser decides where downloads go.
 pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     Picking(IoTaskPool::get().spawn(async { Some(name.into()) }))
 }
 
-/// Downloads `contents` as the file `path`. A page is not told whether the download is then
-/// cancelled.
+/// Downloads `contents` as the file `path`. If the user then cancels the download, the page is
+/// not told.
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     download(&path.to_string_lossy(), contents)
 }
 
-/// Shows `title` in the browser's tab, and while there are `unsaved` changes has the browser
-/// ask before it is closed.
+/// Shows `title` in the browser's tab. While there are `unsaved` changes, the browser asks
+/// before the tab is closed.
 pub fn show_in_tab(title: &str, unsaved: bool) {
     thread_local! {
         static ASK: Closure<dyn FnMut(Event)> = Closure::new(|event: Event| event.prevent_default());
@@ -92,16 +93,16 @@ pub fn show_in_tab(title: &str, unsaved: bool) {
     });
 }
 
-/// Where files written are, as the user is told it.
+/// Where the written files are, as text for the user.
 pub fn place(_: &Path) -> String {
     "In the browser's downloads".to_string()
 }
 
-/// How long the page may go without drawing while files are written.
+/// How long the page may go without drawing while files are being written.
 const HELD_UP: Duration = Duration::from_millis(100);
 
-/// What `item`, such as writing a file, gives for each number under `count`, in order. The
-/// page draws and answers in between.
+/// Calls `item`, which may for example write a file, for each number below `count`. Returns the
+/// results in order. In between, the page can draw and respond.
 pub async fn each_while_drawing<T>(count: u32, item: impl Fn(u32) -> T) -> Vec<T> {
     let mut results = Vec::new();
     let mut drawn = Instant::now();
@@ -115,7 +116,8 @@ pub async fn each_while_drawing<T>(count: u32, item: impl Fn(u32) -> T) -> Vec<T
     results
 }
 
-/// Gives the page a turn. A timer, as a page in the background draws no frames to wait for.
+/// Lets the page do other work. This uses a timer, because a page in the background does not
+/// draw any frames to wait for.
 async fn let_page_draw() {
     let turn = Promise::new(&mut |resolve, _| {
         if let Some(window) = web_sys::window() {
@@ -125,7 +127,7 @@ async fn let_page_draw() {
     _ = JsFuture::from(turn).await;
 }
 
-/// Files to download, each by itself: here, a folder is only its path.
+/// Files that are downloaded one by one. In a browser, a folder is nothing more than its path.
 pub struct Folder(PathBuf);
 
 impl Folder {
@@ -137,7 +139,7 @@ impl Folder {
         &self.0
     }
 
-    /// Downloads the file `name` with what `write` puts in it.
+    /// Downloads the file `name`, with the content that `write` produces.
     pub fn write(
         &self,
         name: &str,
@@ -149,10 +151,10 @@ impl Folder {
     }
 }
 
-/// How long the browser is given to take a download up, in milliseconds.
+/// How long the browser gets to start a download, in milliseconds.
 const TAKEN_UP: i32 = 60_000;
 
-/// Has the browser download `contents` as the file `name`.
+/// Makes the browser download `contents` as the file `name`.
 fn download(name: &str, contents: &[u8]) -> io::Result<()> {
     let start = || -> Result<(), JsValue> {
         let window = web_sys::window().ok_or("there is no window")?;
@@ -166,7 +168,7 @@ fn download(name: &str, contents: &[u8]) -> io::Result<()> {
         link.set_href(&url);
         link.set_download(name);
         link.click();
-        // The contents are held for as long as the URL is.
+        // The content stays in memory for as long as the URL exists.
         let forget = Closure::once_into_js(move || Url::revoke_object_url(&url));
         window.set_timeout_with_callback_and_timeout_and_arguments_0(
             forget.unchecked_ref(),

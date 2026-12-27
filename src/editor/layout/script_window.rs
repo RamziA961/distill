@@ -1,5 +1,5 @@
-//! The script editor in a window of its own, such as on another screen, while it is out of
-//! the panel along the bottom of the app's. Closing it puts the editor back there.
+//! The script editor in a separate window, for example on another screen. While it is there, it
+//! is not in the panel along the bottom of the app's window. Closing the window puts it back.
 
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
@@ -16,7 +16,7 @@ use crate::{
     keymap::{Action, send_shortcuts},
 };
 
-/// Its starting size, in logical pixels.
+/// The window's initial size, in logical pixels.
 const SIZE: UVec2 = UVec2::new(800, 640);
 
 /// Draws the script's window, as `EguiPrimaryContextPass` draws the app's.
@@ -47,7 +47,7 @@ fn dock_when_closed(
     }
 }
 
-/// Opens the window when the editor moves to it, and closes it when the editor leaves.
+/// Opens the window when the editor moves there, and closes it when the editor leaves.
 fn open_or_close(
     mut commands: Commands,
     editor: Res<Editor>,
@@ -69,8 +69,8 @@ fn open_or_close(
             Window {
                 title: "Script — distill".to_string(),
                 resolution: WindowResolution::new(SIZE.x, SIZE.y),
-                // The app's window waits for the display. Were this one to wait as well, the
-                // app would stop whenever this one is out of sight.
+                // The app's window already waits for the display. If this one did too, the app
+                // would stop whenever this window is not visible.
                 present_mode: PresentMode::AutoNoVsync,
                 ..default()
             },
@@ -80,7 +80,7 @@ fn open_or_close(
         ScriptWindow,
         Camera2d,
         RenderTarget::Window(WindowRef::Entity(window)),
-        // Only the editor is drawn in it, none of the scene.
+        // Only draw the editor in this window, and nothing of the scene.
         RenderLayers::none(),
         EguiSchedule::new(ScriptWindowPass),
     ));
@@ -88,7 +88,7 @@ fn open_or_close(
 
 fn draw(
     mut context: Single<&mut EguiContext, With<ScriptWindow>>,
-    // Where dialogs open, for either window.
+    // Dialogs always open in the main window, for either of the two.
     mut main: Single<&mut EguiContext, (With<PrimaryEguiContext>, Without<ScriptWindow>)>,
     mut editor: ResMut<Editor>,
     model: Model,
@@ -108,7 +108,7 @@ fn draw(
 mod tests {
     use super::*;
 
-    /// An app with the window's opening and closing alone, and its editor in `place`.
+    /// An app that only opens and closes the window, with its editor in `place`.
     fn app(place: ScriptPlace) -> App {
         let mut app = App::new();
         app.add_message::<WindowCloseRequested>()

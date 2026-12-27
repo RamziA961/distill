@@ -1,11 +1,11 @@
-//! What changed between two lists of steps, in a few words for the history.
+//! Describes the difference between two lists of steps in a few words, for the history.
 
 use distill_core::object::KindFile;
 
 use super::StepFile;
 
-/// What a run of changes taken as one is to: a step's name, a value or its script. The
-/// name field renames the step as each letter is typed.
+/// What is being changed in a run of changes that counts as one: the name of a step, a value, or
+/// its script. The name field renames the step with every letter that is typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Merge {
     Name(usize),
@@ -13,10 +13,10 @@ pub(super) enum Merge {
     Script(usize),
 }
 
-/// A change in a few words, and what later changes it takes in.
+/// A change in a few words, and which later changes are merged into it.
 type Described = (String, Option<Merge>);
 
-/// `before`'s change to `after`.
+/// Describes the change from `before` to `after`.
 pub(super) fn describe(before: &[StepFile], after: &[StepFile]) -> Described {
     added(before, after)
         .or_else(|| removed(before, after))
@@ -26,13 +26,13 @@ pub(super) fn describe(before: &[StepFile], after: &[StepFile]) -> Described {
         .unwrap_or_else(|| ("Changed the steps".into(), None))
 }
 
-/// A step added at the end.
+/// A step was added at the end.
 fn added(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     let (_, earlier) = after.split_last()?;
     (earlier == before).then(|| (format!("Added {}", name(after, before.len())), None))
 }
 
-/// A step removed.
+/// A step was removed.
 fn removed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     if before.len() != after.len() + 1 {
         return None;
@@ -41,7 +41,7 @@ fn removed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     Some((format!("Removed {}", name(before, index)), None))
 }
 
-/// One step changed in place.
+/// One step was changed in place.
 fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     if before.len() != after.len() {
         return None;
@@ -52,7 +52,7 @@ fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     };
     let (old, new) = (&before[index], &after[index]);
     let step = name(before, index);
-    // Whether `old` with only one of its fields as in `new` is `new`.
+    // Whether `old` becomes `new` when a single one of its fields is replaced.
     let only = |same: StepFile| same == *new;
     let old_but = || old.clone();
     Some(
@@ -79,7 +79,8 @@ fn changed(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     )
 }
 
-/// A change from `old` to `new` of what `step`, at `index`, runs: its values, or its script.
+/// Describes a change from `old` to `new` in what `step`, at `index`, runs. This is either its
+/// values or its script.
 fn kind_changed(index: usize, step: &str, old: &KindFile, new: &KindFile) -> Described {
     match changed_values(old, new).as_deref() {
         Some([(name, value)]) => (
@@ -97,7 +98,8 @@ fn kind_changed(index: usize, step: &str, old: &KindFile, new: &KindFile) -> Des
     }
 }
 
-/// The values that differ between `old` and `new`, with those `new` has, if nothing else does.
+/// The values that differ between `old` and `new`, as they are in `new`, if nothing else
+/// differs.
 fn changed_values(old: &KindFile, new: &KindFile) -> Option<Vec<(String, f64)>> {
     match (old, new) {
         (KindFile::Script(old), KindFile::Script(new)) => {
@@ -112,7 +114,7 @@ fn changed_values(old: &KindFile, new: &KindFile) -> Option<Vec<(String, f64)>> 
     }
 }
 
-/// Values set on several steps at once.
+/// Values were set on several steps at once.
 fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     if before.len() != after.len() {
         return None;
@@ -143,7 +145,7 @@ fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     Some((set, None))
 }
 
-/// A step moved, the ones between shifting along.
+/// A step was moved, and the ones in between shifted by one.
 fn moved(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     if before.len() != after.len() {
         return None;
@@ -162,13 +164,13 @@ fn moved(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
     None
 }
 
-/// What to call the step at `index`: what it goes by, or else its place.
+/// What to call the step at `index`: its name, or otherwise its position.
 fn name(steps: &[StepFile], index: usize) -> String {
     let label = steps[index].label().map(str::to_string);
     label.unwrap_or_else(|| format!("step {}", index + 1))
 }
 
-/// `steps` without the one at `index`, and that one.
+/// `steps` without the one at `index`, and that step itself.
 fn without(steps: &[StepFile], index: usize) -> (Vec<StepFile>, StepFile) {
     let mut steps = steps.to_vec();
     let step = steps.remove(index);
@@ -250,7 +252,7 @@ mod tests {
         set[0] = with(0.25, 0.5).remove(0);
         assert_eq!(change(&before, &set), "Set 2 values on grow");
         assert_eq!(change(&before, &with(0.25, 2.0)), "Set a on 2 steps");
-        // One of two alike but for their values.
+        // One of two steps that only differ in their values.
         let ball = |a: f64| step("ball", &format!("override a: f32 = {a:?};"));
         let moved = change(&[ball(1.0), ball(2.0)], &[ball(2.0), ball(1.0)]);
         assert_eq!(moved, "Moved ball to place 2");

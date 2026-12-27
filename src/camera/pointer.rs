@@ -1,17 +1,17 @@
-//! The pointer over the 3D view: where it is, whether the view has it rather than an editor
-//! window, and what it points at.
+//! The pointer over the 3D view: where it is, what it points at, and whether it is over the view
+//! and not over an editor window.
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
 
 use super::MainCamera;
 
-/// Set while something in the 3D view, such as the section's handle, has the pointer: the
-/// camera then starts no drag.
+/// Set while something in the 3D view, such as the section's handle, is using the pointer. The
+/// camera then does not start a drag.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct ViewPointerTaken(pub bool);
 
-/// Whether the pointer is over `camera`'s viewport, away from any editor window or widget.
+/// Whether the pointer is over `camera`'s viewport, and not over any editor window or widget.
 pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput) -> bool {
     !egui.wants_any_pointer_input()
         && window.cursor_position().is_some_and(|cursor| {
@@ -21,7 +21,7 @@ pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput
         })
 }
 
-/// The pointer over the app's camera's view.
+/// The pointer, relative to the view of the app's camera.
 #[derive(SystemParam)]
 pub struct ViewPointer<'w, 's> {
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MainCamera>>,
@@ -40,13 +40,13 @@ impl ViewPointer<'_, '_> {
         self.window.cursor_position()
     }
 
-    /// Whether the cursor is over the view, away from the editor's windows.
+    /// Whether the cursor is over the view, and not over any of the editor's windows.
     pub fn is_over_view(&self) -> bool {
         pointer_over_view(&self.window, self.camera.0, &self.egui)
     }
 }
 
-/// How a camera maps the world to the window.
+/// How a camera maps the world onto the window.
 #[derive(Clone, Copy)]
 pub struct CameraView<'a> {
     camera: &'a Camera,
@@ -54,12 +54,12 @@ pub struct CameraView<'a> {
 }
 
 impl CameraView<'_> {
-    /// Where the camera is in the world.
+    /// The camera's position in the world.
     pub fn position(&self) -> Vec3 {
         self.transform.translation()
     }
 
-    /// Where `point`, in the world, is in the window.
+    /// The position in the window of `point`, which is in the world.
     pub fn on_screen(&self, point: Vec3) -> Option<Vec2> {
         self.camera.world_to_viewport(self.transform, point).ok()
     }
@@ -69,7 +69,7 @@ impl CameraView<'_> {
         self.camera.viewport_to_world(self.transform, cursor).ok()
     }
 
-    /// The pixels a world unit covers one unit in front of the camera.
+    /// How many pixels a world unit covers at a distance of one unit from the camera.
     pub fn pixels_per_unit(&self) -> f32 {
         let ahead = self.position() + self.transform.forward() * 1.0;
         self.on_screen(ahead)

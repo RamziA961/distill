@@ -1,4 +1,5 @@
-//! The camera's set views: from the front, side and top, and framing everything shown.
+//! The camera's fixed views: from the front, the side and the top, and one that frames
+//! everything that is shown.
 
 use bevy::{camera::primitives::Aabb, prelude::*};
 
@@ -11,16 +12,16 @@ use crate::{
     keymap::Action,
 };
 
-/// The front view looks from +Z, where the camera starts; the side view looks from +X, the
-/// front view's right.
+/// The front view looks from +Z, where the camera starts. The side view looks from +X, which is
+/// on the right in the front view.
 const FRONT: Vec3 = Vec3::Z;
 const SIDE: Vec3 = Vec3::X;
 const TOP: Vec3 = Vec3::Y;
 
-/// How much room to leave around what is framed, as a share of its size.
+/// How much larger than its content the frame is, as a factor.
 pub(crate) const FRAME_MARGIN: f32 = 1.1;
 
-/// Turns the camera to the front, side and top views, and frames everything shown.
+/// Turns the camera to the front, side and top views, and frames everything that is shown.
 pub(super) fn turn_or_frame(
     mut actions: MessageReader<Action>,
     mut turns: MessageWriter<Turn>,
@@ -58,8 +59,8 @@ pub(super) fn turn_or_frame(
     }
 }
 
-/// Where to aim and how far back to stand for the world-space box from `min` to `max` to
-/// fill the view, with a margin.
+/// Where to aim and how far back to go, so that the box from `min` to `max`, in world space,
+/// fills the view with a margin.
 fn framing(min: Vec3, max: Vec3, projection: &Projection) -> (Vec3, f32) {
     let radius = (max - min).length() / 2.0 * FRAME_MARGIN;
     ((min + max) / 2.0, fit_distance(radius, projection))
@@ -73,7 +74,7 @@ pub(crate) fn corners(min: Vec3, max: Vec3) -> impl Iterator<Item = Vec3> {
     })
 }
 
-/// The world-space box around `aabb`, a box in the space of `transform`.
+/// The box in world space around `aabb`, which is in the space of `transform`.
 pub(crate) fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
     corners(aabb.min().into(), aabb.max().into())
         .map(|corner| transform.transform_point(corner))
@@ -82,8 +83,8 @@ pub(crate) fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3
         })
 }
 
-/// How far from a sphere of `radius` the camera must be for all of it to be in view, both
-/// across and up and down.
+/// How far the camera must be from a sphere of `radius` to see all of it, both horizontally and
+/// vertically.
 fn fit_distance(radius: f32, projection: &Projection) -> f32 {
     match projection {
         Projection::Perspective(perspective) => {
@@ -115,7 +116,8 @@ mod tests {
         let wide = fit_distance(1.0, &perspective(fov, 2.0));
         assert!((1.0 / wide - (fov / 2.0).sin()).abs() < 1e-5);
 
-        // A tall, narrow view must back off further, to fit the sphere across.
+        // In a tall, narrow view, the camera must be further away for the sphere to fit
+        // horizontally.
         let narrow = fit_distance(1.0, &perspective(fov, 0.5));
         let half_wide = ((fov / 2.0).tan() * 0.5).atan();
         assert!((1.0 / narrow - half_wide.sin()).abs() < 1e-5);

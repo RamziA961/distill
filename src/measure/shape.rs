@@ -1,9 +1,10 @@
-//! The solid as a whole, from `distill_core`'s [`Shape`] to the control server's.
+//! Describes the solid as a whole, by converting [`Shape`] from `distill_core` to that of the
+//! control server.
 
 use distill_core::{Field, Section};
 use distill_protocol::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 
-/// The shape of what `field` holds, with no pieces if it holds no solid.
+/// The shape of the solid in `field`. If there is no solid, it has no pieces.
 pub(super) fn shape(field: &Field) -> Shape {
     let Some(shape) = field.shape(LEVELS) else {
         return Shape::default();
@@ -47,8 +48,9 @@ pub(super) fn shape(field: &Field) -> Shape {
     }
 }
 
-/// How many decimals tell places a tenth of a voxel apart: all a place is good for, and far
-/// shorter to read than a whole float.
+/// The number of decimals needed to distinguish places that are a tenth of a voxel apart. Places
+/// are not more accurate than that, and this is much shorter to read than all the digits of a
+/// float.
 fn decimals(voxel_size: f32) -> usize {
     (1.0 - voxel_size.log10()).ceil().max(0.0) as usize
 }
@@ -57,7 +59,7 @@ fn rounded(value: f32, decimals: usize) -> f64 {
     let rounded = format!("{value:.decimals$}")
         .parse()
         .unwrap_or(f64::from(value));
-    // Not a negative zero.
+    // Avoid a negative zero.
     rounded + 0.0
 }
 

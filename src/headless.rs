@@ -1,4 +1,4 @@
-//! The app without a window: just enough of it to carry out a job from the command line and
+//! The app without a window. It has just enough to carry out a job from the command line and
 //! exit.
 
 use std::time::Duration;
@@ -8,7 +8,7 @@ use distill_bevy::DistillPlugins;
 
 use crate::{command::CommandPlugin, gpu, job::JobPlugin, launch::Job, object::ObjectPlugin};
 
-/// Carries out `job` and answers with how it went.
+/// Carries out `job`, and returns whether it worked.
 pub fn run(job: Job) -> AppExit {
     let mut app = App::new();
     app.add_plugins(
@@ -20,19 +20,19 @@ pub fn run(job: Job) -> AppExit {
                 close_when_requested: false,
                 ..default()
             })
-            // Warnings and errors only, unless RUST_LOG asks for more.
+            // Only log warnings and errors, unless RUST_LOG asks for more.
             .set(LogPlugin {
                 level: bevy::log::Level::WARN,
                 ..default()
             })
-            // Nothing is reloaded during a run.
+            // Nothing is reloaded during the run.
             .set(AssetPlugin {
                 watch_for_changes_override: Some(false),
                 ..default()
             })
             .disable::<WinitPlugin>(),
     )
-    // Without a window nothing else runs frames: the default runner runs one.
+    // Without a window, nothing else runs frames, and the default runner only runs one.
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
     .add_plugins((DistillPlugins, CommandPlugin, ObjectPlugin))
     .add_plugins(JobPlugin { job, exits: true });

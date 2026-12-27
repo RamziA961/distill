@@ -1,4 +1,4 @@
-//! The editor's icons, all from Phosphor, so they share one size and weight.
+//! The editor's icons. All of them are from Phosphor, so they have the same size and weight.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContext, egui};
@@ -15,19 +15,19 @@ pub enum Icon {
     /// How many samples the preview takes for each pixel.
     StepCount,
     ThinWalls,
-    /// An x-ray of the model's inside.
+    /// An x-ray view of the model's inside.
     Sign,
     Section,
-    /// Cut away the other side.
+    /// Cut away the other side of the section.
     Flip,
     Ruler,
     /// How thick a wall is.
     Thickness,
     Camera,
     CameraLight,
-    /// The mesh the object was made from.
+    /// The mesh that the object was made from.
     SourceMesh,
-    /// The grid the model stands on.
+    /// The grid that the model stands on.
     Floor,
     Help,
     Preview,
@@ -43,7 +43,7 @@ pub enum Icon {
     StlMesh,
     /// A mesh for modelling.
     ObjMesh,
-    /// The model as layers.
+    /// The model as a stack of layers.
     Slices,
     /// Something was done.
     Done,
@@ -51,18 +51,18 @@ pub enum Icon {
     Pipeline,
     /// The script editor, and a step that runs a script.
     Script,
-    /// What scripts can use of the library.
+    /// The library functions that scripts can use.
     Functions,
-    /// A step built into the app.
+    /// A step that is built into the app.
     BuiltIn,
-    /// Move to a window of its own.
+    /// Move the script editor to a separate window.
     PopOut,
     /// Move back into the app's window.
     PutBack,
 }
 
 impl Icon {
-    /// Its character in the icon font, to write within a text.
+    /// The icon's character in the icon font, for use within text.
     pub fn glyph(self) -> &'static str {
         match self {
             Self::Shaded => regular::SPHERE,
@@ -99,21 +99,21 @@ impl Icon {
         }
     }
 
-    /// It at the toolbar's size.
+    /// The icon at the size for the toolbar.
     pub(super) fn large(self) -> egui::RichText {
         egui::RichText::new(self.glyph()).size(TOOLBAR_SIZE)
     }
 }
 
-/// egui's own fonts with the icons' among them.
+/// egui's own fonts, with the icon font added to them.
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
 }
 
-/// Adds the icons to the fonts of each window the editor draws in. They take effect from
-/// egui's next frame.
+/// Adds the icon font to each window in which the editor draws. This takes effect in egui's next
+/// frame.
 pub(super) fn add_icon_font(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
     for mut context in &mut contexts {
         context.get_mut().set_fonts(fonts());
@@ -126,7 +126,7 @@ mod tests {
 
     use super::*;
 
-    /// Every icon is in the fonts, and no two controls look the same.
+    /// Every icon exists in the fonts, and no two controls look the same.
     #[test]
     fn every_icon_can_be_drawn_and_is_its_own() {
         let ctx = egui::Context::default();

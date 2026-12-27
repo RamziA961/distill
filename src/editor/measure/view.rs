@@ -1,5 +1,5 @@
-//! What the measuring tools see and draw: the surface under the cursor, and the marks and
-//! labels they put on it.
+//! What the measuring tools see and draw: the surface under the cursor, and the tools' marks and
+//! labels.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::{EguiContexts, egui};
@@ -22,7 +22,7 @@ pub(super) struct View<'w, 's> {
 }
 
 impl View<'_, '_> {
-    /// What the tools work with this frame: `None` until the field has been read.
+    /// What the tools work with in this frame, or `None` until the field has been read.
     pub(super) fn frame(&self) -> Option<Frame<'_>> {
         let copy = self.field.copy.as_ref()?;
         let field = Field::sparse(&copy.field);
@@ -50,29 +50,30 @@ pub(super) struct Frame<'a> {
     world_from_grid: GlobalTransform,
     view: CameraView<'a>,
     pub(super) cursor: Option<Vec2>,
-    /// Whether the cursor is over the 3D view, away from the editor's windows.
+    /// Whether the cursor is over the 3D view, and not over any of the editor's windows.
     pub(super) over_view: bool,
-    /// The section's plane, as a point on it and its normal towards the part cut away.
+    /// The section's plane, as a point on it and its normal, which points towards the part that
+    /// is cut away.
     pub(super) kept: Option<(Vec3, Vec3)>,
 }
 
 impl Frame<'_> {
-    /// `point`, in the model's grid space, in the world.
+    /// Converts `point` from the space of the model's grid to the world.
     pub(super) fn world(&self, point: Vec3) -> Vec3 {
         self.world_from_grid.transform_point(point)
     }
 
-    /// Where `point`, in the model's grid space, is in the window.
+    /// The position in the window of `point`, which is in the space of the model's grid.
     pub(super) fn on_screen(&self, point: Vec3) -> Option<Vec2> {
         self.view.on_screen(self.world(point))
     }
 
-    /// The surface the preview draws under the cursor, if the cursor is over the view.
+    /// The surface that the preview draws under the cursor, if the cursor is over the view.
     pub(super) fn under_cursor(&self) -> Option<Surface> {
         self.surface_at_cursor().filter(|_| self.over_view)
     }
 
-    /// The surface the preview draws under the cursor, wherever the cursor is.
+    /// The surface that the preview draws under the cursor, wherever the cursor is.
     pub(super) fn surface_at_cursor(&self) -> Option<Surface> {
         let ray = self.view.ray(self.cursor?)?;
         let grid_from_world = self.world_from_grid.affine().inverse();
@@ -84,7 +85,7 @@ impl Frame<'_> {
         )
     }
 
-    /// Marks `point` with a small sphere, about [`MARK_PIXELS`] in radius on screen.
+    /// Marks `point` with a small sphere that has a radius of about [`MARK_PIXELS`] on screen.
     pub(super) fn mark(&self, gizmos: &mut Gizmos<MeasureGizmos>, point: Vec3, color: Color) {
         let point = self.world(point);
         let away = self.view.position().distance(point);
@@ -95,7 +96,7 @@ impl Frame<'_> {
         );
     }
 
-    /// Puts `text` beside `point` on screen.
+    /// Puts `text` next to `point` on screen.
     pub(super) fn label(&self, labels: &mut Labels, point: Vec3, text: String) {
         if let Some(at) = self.on_screen(point) {
             labels.0.push((at, text));
@@ -103,18 +104,22 @@ impl Frame<'_> {
     }
 }
 
-/// A point on the surface the preview draws.
+/// A point on the surface that the preview draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Surface {
     pub(super) point: Vec3,
-    /// Whether it is on the face a section cuts, rather than the model's own surface.
+    /// Whether the point is on the face where a section cuts the model, and not on the model's
+    /// own surface.
     pub(super) cut_face: bool,
 }
 
-/// Where the ray from `origin` along `direction` first meets the solid as the preview draws
-/// it, in the grid's space: where it first enters the solid, past the part cut away by the
-/// section through `kept.0` whose normal `kept.1` points to that part; or, if the ray is
-/// inside the solid where it leaves the part cut away, there, on the cut face.
+/// Where the ray from `origin` along `direction` first meets the solid as the preview draws it,
+/// in the grid's space. The section goes through `kept.0`, and its normal `kept.1` points
+/// towards the part that is cut away.
+///
+/// Usually, this is where the ray first enters the solid after leaving the part that is cut
+/// away. If the ray is already inside the solid when it leaves that part, it is the point where
+/// it does so, on the cut face.
 fn surface_hit(
     field: &Field,
     origin: Vec3,
@@ -154,7 +159,7 @@ fn surface_hit(
             });
         }
     }
-    // Hits come nearest first: none past `end` can be the one.
+    // Hits are ordered from near to far, so none past `end` can be the right one.
     field
         .hits(origin, direction)
         .take_while(|hit| hit.distance <= end)
@@ -165,16 +170,16 @@ fn surface_hit(
         })
 }
 
-/// The labels the tools put beside what they draw this frame, in window space.
+/// The labels that the tools put next to what they draw in this frame, in the window's space.
 #[derive(Resource, Default)]
 pub(super) struct Labels(Vec<(Vec2, String)>);
 
-/// Takes away the last frame's labels, before the tools put this one's.
+/// Removes the labels of the last frame, before the tools add those of this one.
 pub(super) fn clear_labels(mut labels: ResMut<Labels>) {
     labels.0.clear();
 }
 
-/// Draws the tools' labels, under the editor's windows.
+/// Draws the tools' labels, underneath the editor's windows.
 pub(super) fn draw_labels(mut contexts: EguiContexts, labels: Res<Labels>) -> Result {
     if labels.0.is_empty() {
         return Ok(());
@@ -210,8 +215,8 @@ pub(super) mod tests {
         shell(1.0, None)
     }
 
-    /// A sphere of radius `outer`, hollowed inside `inner` if given, at the origin, on a
-    /// grid from -2 to 2.
+    /// A sphere with the radius `outer` at the origin, on a grid from -2 to 2. If `inner` is
+    /// given, everything within that radius is hollow.
     pub(in crate::editor::measure) fn shell(outer: f32, inner: Option<f32>) -> (SdfGrid, Vec<f32>) {
         let grid = SdfGrid {
             min: Vec3::splat(-2.0),
@@ -249,7 +254,8 @@ pub(super) mod tests {
 
     #[test]
     fn past_a_section_the_ray_meets_the_cut_face() {
-        // The section through the centre cuts away the +Z half, towards the ray's origin.
+        // The section goes through the centre and cuts away the +Z half, on the side of the
+        // ray's origin.
         let surface = hit(Vec3::new(0.3, 0.2, 5.0), Some((Vec3::ZERO, Vec3::Z))).unwrap();
         assert!(
             surface.point.abs_diff_eq(Vec3::new(0.3, 0.2, 0.0), 1e-5),

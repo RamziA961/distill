@@ -1,5 +1,6 @@
-//! How fast the 3D view is drawn, for the top bar: the rate while something changes, as the
-//! window is drawn only a few times a second while nothing does.
+//! The rate at which the 3D view is drawn, for the top bar. This is the rate while something is
+//! changing. While nothing changes, the window is only drawn a few times per second, which does
+//! not count.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -7,20 +8,22 @@ use bevy_egui::egui;
 use super::Editor;
 use crate::pace::Idle;
 
-/// How long frames are counted for, in seconds: a number that changes faster cannot be read.
+/// How long to count frames before showing a new number, in seconds. A number that changes
+/// faster cannot be read.
 const COUNTED_SECONDS: f32 = 0.5;
 
-/// Frames counted, and the rate last worked out from them.
+/// The frames counted so far, and the last rate.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct FrameRate {
     frames: u32,
     seconds: f32,
-    /// Frames a second.
+    /// Frames per second.
     rate: Option<f32>,
 }
 
 impl FrameRate {
-    /// Counts a frame that took `seconds`, or while `idle` starts again, keeping the rate.
+    /// Counts a frame that took `seconds`. While the app is `idle`, starts counting again but
+    /// keeps the last rate.
     fn count(&mut self, seconds: f32, idle: bool) {
         if idle {
             (self.frames, self.seconds) = (0, 0.0);
@@ -44,7 +47,7 @@ pub(super) fn count_frames(
     editor.frame_rate.count(time.delta_secs(), idle);
 }
 
-/// Writes the rate, faintly, once there is one.
+/// Shows the rate in quiet text, once there is one.
 pub(super) fn label(ui: &mut egui::Ui, frame_rate: FrameRate) {
     let Some(rate) = frame_rate.rate else {
         return;

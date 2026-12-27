@@ -1,5 +1,5 @@
-//! What the 3D view shows around the model: a floor under it and a background behind it. A
-//! render for an agent shows neither, as it draws only its subject.
+//! What the 3D view shows around the model: a floor below it and a background behind it. Renders
+//! for an agent have neither, because they only draw their subject.
 
 use bevy::prelude::*;
 

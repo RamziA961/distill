@@ -1,6 +1,6 @@
-//! The app: its plugins, window, camera and lights, and the modules that hold the open
-//! object, the editor, exports and the control server; or, for a job from the command line,
-//! as much of it as runs without a window.
+//! The app. This file sets up its plugins, window, camera and lights, and the modules for the
+//! open object, the editor, exports and the control server. For a job from the command line that
+//! runs without a window, it only sets up what is needed for that.
 
 use bevy::{prelude::*, window::PresentMode};
 use clap::Parser;
@@ -40,7 +40,7 @@ mod source_view;
 mod ui_tests;
 
 fn main() -> AppExit {
-    // A page has no command line.
+    // In a browser, there is no command line.
     if cfg!(target_family = "wasm") {
         return window(None, None);
     }
@@ -54,7 +54,8 @@ fn main() -> AppExit {
     }
 }
 
-/// Opens the window, on `first` if given, or on the object of `job`, which it carries out.
+/// Opens the window, with `first` if given, or with the object of `job`, which is then carried
+/// out.
 fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     if !has_display() {
         eprintln!(
@@ -90,7 +91,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     }
     #[cfg(feature = "remote")]
     app.add_plugins((
-        // The status gives how long frames take.
+        // The status includes how long frames take.
         bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
         remote::DistillRemotePlugin,
     ));
@@ -103,17 +104,17 @@ fn window_plugin() -> WindowPlugin {
     WindowPlugin {
         primary_window: Some(Window {
             present_mode: present_mode(),
-            // In a browser, as large as the page's element that holds it.
+            // In a browser, fill the page element that contains the app.
             fit_canvas_to_parent: true,
             ..default()
         }),
-        // Closing the window asks about unsaved changes first; see `object::window`.
+        // Closing the window first asks about unsaved changes. See `object::window`.
         close_when_requested: false,
         ..default()
     }
 }
 
-/// What the app does in its window, on `first` if given.
+/// What the app does in its window, starting with `first` if given.
 fn editing(first: Option<First>) -> impl Plugin {
     move |app: &mut App| {
         app.add_plugins((
@@ -137,7 +138,7 @@ fn editing(first: Option<First>) -> impl Plugin {
     }
 }
 
-/// Draws wireframes: the box around the grid, and the source mesh's edges.
+/// Draws wireframes: the box around the grid, and the edges of the source mesh.
 #[cfg(feature = "distill-dev")]
 fn wireframes(app: &mut App) {
     use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
@@ -149,8 +150,8 @@ fn wireframes(app: &mut App) {
         });
 }
 
-/// Whether there is a display to open a window on: on Linux, a Wayland or X server, as an app
-/// run over SSH or by a build server may have neither.
+/// Whether there is a display on which a window can be opened. On Linux, this is a Wayland or X
+/// server, and there may be neither if the app runs over SSH or on a build server.
 fn has_display() -> bool {
     !cfg!(target_os = "linux")
         || ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
@@ -158,13 +159,13 @@ fn has_display() -> bool {
             .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
-/// Whether `DISTILL_NO_VSYNC` is set: every frame is then drawn, as fast as it can be, so
-/// the frame time shows what drawing really costs.
+/// Whether `DISTILL_NO_VSYNC` is set. If so, frames are drawn as fast as possible, so that the
+/// frame time shows how long drawing really takes.
 fn no_vsync() -> bool {
     std::env::var_os("DISTILL_NO_VSYNC").is_some()
 }
 
-/// Frames wait for the display's refresh, unless [`no_vsync`].
+/// Frames wait for the display to refresh, unless [`no_vsync`] is true.
 fn present_mode() -> PresentMode {
     if no_vsync() {
         PresentMode::AutoNoVsync
@@ -173,7 +174,7 @@ fn present_mode() -> PresentMode {
     }
 }
 
-/// The camera starts on the +Z side, looking at the origin, where the result is drawn.
+/// The camera starts on the +Z side and looks at the origin, where the result is drawn.
 fn spawn_camera(mut commands: Commands) {
     let orbit = OrbitCamera::looking_from(Vec3::new(0.0, 5.0, 10.0), Vec3::ZERO);
     commands.spawn((Camera3d::default(), MainCamera, orbit, orbit.transform()));

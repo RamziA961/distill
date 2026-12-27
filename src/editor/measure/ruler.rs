@@ -1,7 +1,9 @@
-//! The ruler: the point on the surface under the cursor is marked with its coordinates, a
-//! click places a point there, and two points are joined by a line labelled with how far
-//! apart they are. A drag still turns the camera; dragging an end moves it. Holding Shift
-//! while placing or dragging an end keeps the line along the axis nearest it, so the ruler
+//! The ruler. The point on the surface under the cursor is marked and shown with its
+//! coordinates. A click places a point there. Two points are joined by a line that is labelled
+//! with the distance between them.
+//!
+//! A drag still turns the camera, but dragging an end of the ruler moves that end. Holding Shift
+//! while placing or dragging an end keeps the line along the nearest axis, so that the ruler
 //! measures straight along X, Y or Z.
 
 use bevy::prelude::*;
@@ -9,34 +11,34 @@ use bevy::prelude::*;
 use super::{Click, Frame, HOVER_COLOR, Labels, Measure, MeasureGizmos, Tool, View, number};
 use crate::camera::pointer::ViewPointerTaken;
 
-/// How near the cursor must come to an end to take it, in logical pixels.
+/// How close the cursor must be to an end to grab it, in logical pixels.
 const GRAB_PIXELS: f32 = 10.0;
 
 const LINE_COLOR: Color = Color::srgb(1.0, 0.8, 0.1);
 
-/// What the ruler has measured, in the model's grid space.
+/// What the ruler has measured, in the space of the model's grid.
 #[derive(Resource, Debug, Default)]
 pub(super) struct Ruler {
-    /// The model the points are on.
+    /// The model that the points are on.
     model: Option<Entity>,
-    /// The points placed: none, the first, or both ends.
+    /// The points that have been placed: none, the first one, or both.
     ends: Vec<Vec3>,
-    /// The end being dragged.
+    /// The end that is being dragged.
     dragging: Option<usize>,
     click: Click,
 }
 
-/// What the cursor is at this frame, in the model's grid space.
+/// What the cursor points at in this frame, in the space of the model's grid.
 #[derive(Clone, Copy, Debug, Default)]
 struct Pointed {
-    /// The point on the surface under it.
+    /// The point on the surface under the cursor.
     surface: Option<Vec3>,
-    /// The point an end would go to: that one, or, locked to an axis, along the axis from
-    /// `anchor`.
+    /// The point to which an end would go. This is the point on the surface or, if the line is
+    /// locked to an axis, a point along that axis from `anchor`.
     point: Option<Vec3>,
-    /// The end the one placed or moved is measured from.
+    /// The other end, from which the one that is being placed or moved is measured.
     anchor: Option<Vec3>,
-    /// The end under it.
+    /// The end under the cursor.
     end: Option<usize>,
 }
 
@@ -63,7 +65,7 @@ pub(super) fn measure(
         return;
     };
     let locked = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    // The section's handles, which run first, may have the pointer.
+    // The section's handles run first and may be using the pointer.
     let pointed = ruler.pointed(&frame, locked, !taken.0);
     ruler.edit(&frame, pointed, &buttons, !taken.0);
     taken.0 |= pointed.end.is_some() || ruler.dragging.is_some();
@@ -71,11 +73,11 @@ pub(super) fn measure(
 }
 
 impl Ruler {
-    /// What the cursor is at, with the line kept along an axis if `locked`; only an end
-    /// being dragged unless the pointer is `free`.
+    /// What the cursor points at. If `locked` is set, the line is kept along an axis. If the
+    /// pointer is not `free`, only an end that is being dragged counts.
     fn pointed(&self, frame: &Frame, locked: bool, free: bool) -> Pointed {
         let surface = if self.dragging.is_some() {
-            // An end being dragged follows the cursor wherever it is.
+            // An end that is being dragged follows the cursor anywhere.
             frame.surface_at_cursor()
         } else {
             frame.under_cursor().filter(|_| free)
@@ -100,7 +102,7 @@ impl Ruler {
         }
     }
 
-    /// The end near `cursor`, the nearest if both are.
+    /// The end near `cursor`, or the closer one if both are.
     fn end_near(&self, frame: &Frame, cursor: Vec2) -> Option<usize> {
         self.ends
             .iter()
@@ -111,8 +113,8 @@ impl Ruler {
             .map(|(i, _)| i)
     }
 
-    /// Places an end on a click, and moves the one being dragged. A press starts either
-    /// only while the pointer is `free`.
+    /// Places an end on a click, and moves an end that is being dragged. Neither can start
+    /// unless the pointer is `free`.
     fn edit(
         &mut self,
         frame: &Frame,
@@ -158,13 +160,15 @@ impl Ruler {
             frame.label(labels, (first + second) / 2.0, apart(first, second));
         }
         if let Some(point) = pointed.point {
-            // Locked to an axis, the point is off the surface: a thin line joins them.
+            // If the line is locked to an axis, the point is not on the surface. A thin line
+            // joins the two.
             if let Some(surface) = pointed.surface.filter(|surface| *surface != point) {
                 gizmos.line(frame.world(surface), frame.world(point), HOVER_COLOR);
             }
             if self.dragging.is_none() && pointed.end.is_none() {
                 frame.mark(gizmos, point, HOVER_COLOR);
-                // With one end placed, the line it would make and its length.
+                // If one end has been placed, show the line that a click would make, and its
+                // length.
                 let text = match pointed.anchor {
                     Some(anchor) => {
                         gizmos.line(frame.world(anchor), frame.world(point), HOVER_COLOR);
@@ -181,7 +185,7 @@ impl Ruler {
     }
 }
 
-/// How far `to` is from `from`, straight and along each axis.
+/// The distance from `from` to `to`, straight and along each axis.
 fn apart(from: Vec3, to: Vec3) -> String {
     let apart = to - from;
     format!("{}\n{}", number(apart.length()), coordinates(apart))
@@ -191,8 +195,8 @@ fn coordinates(of: Vec3) -> String {
     format!("x {}  y {}  z {}", number(of.x), number(of.y), number(of.z))
 }
 
-/// `point` moved onto the line through `anchor` along the axis it is furthest along from
-/// it, so the two are apart along that axis alone.
+/// `point`, moved so that it only differs from `anchor` along one axis. This is the axis along
+/// which the two are furthest apart.
 fn along_axis(anchor: Vec3, point: Vec3) -> Vec3 {
     let apart = point - anchor;
     let magnitudes = apart.abs();

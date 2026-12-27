@@ -1,7 +1,7 @@
-//! Finding things by typing a few letters of what is wanted.
+//! Finds things when the user types a few letters.
 
-/// Those of `items` with a word starting with each of `search` in what `text` tells of them,
-/// those with all of it in their `title` first.
+/// Finds the `items` that match every word of `search`: a word in what `text` returns for the
+/// item must start with it. Items that match with their `title` alone come first.
 pub(super) fn found<T>(
     items: impl IntoIterator<Item = T>,
     search: &str,
@@ -21,7 +21,8 @@ pub(super) fn found<T>(
     titled
 }
 
-/// The words of `text`, and those a name in it is made of: `round_box` has two.
+/// The words of `text`. A name that consists of several words also gives those: `round_box` has
+/// two.
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

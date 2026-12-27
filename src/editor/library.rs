@@ -1,6 +1,6 @@
-//! The window a step is added from: the steps that come ready made or built in, each with a
-//! picture of what it does, found by typing a few letters of what is wanted; or a blank
-//! script to write.
+//! The window for adding a step. It shows the ready-made and the built-in steps, each with a
+//! picture of what it does. Typing a few letters finds a step. It is also possible to add a
+//! blank script and write it.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -21,22 +21,23 @@ use crate::{
     ready_made::{Category, READY_MADE, ReadyMade, in_words},
 };
 
-/// The button that adds a step with a script to write.
+/// The button that adds a step with a blank script.
 pub const BLANK: &str = "Blank script";
 
 const COLUMNS: usize = 5;
 const PICTURE: egui::Vec2 = egui::vec2(104.0, 78.0);
-/// The space around a card's picture, and under it for its title.
+/// The space around a card's picture. There is also space for its title under the picture.
 const CARD_MARGIN: f32 = 4.0;
 const TITLE_HEIGHT: f32 = 22.0;
 const GAP: f32 = 8.0;
-/// How wide the list of categories is.
+/// The width of the list of categories.
 const CATEGORIES_WIDTH: f32 = 84.0;
-/// Room for everything in the window but the cards.
+/// The height that everything in the window except the cards needs.
 const AROUND_CARDS: f32 = 300.0;
-/// The tallest the cards are before they scroll.
+/// The largest height of the cards before they scroll.
 const CARDS_HEIGHT: f32 = 3.0 * (PICTURE.y + CARD_MARGIN + TITLE_HEIGHT) + 2.0 * GAP;
-/// Room for what the longest step says of itself, so the window keeps its size.
+/// The height that the longest description of a step needs, so that the window's size stays the
+/// same.
 const ABOUT_HEIGHT: f32 = 84.0;
 
 pub struct LibraryPlugin;
@@ -56,15 +57,15 @@ struct LibraryWindow(Option<Open>);
 struct Open {
     cards: Vec<Card>,
     search: String,
-    /// The only one whose steps are shown, or every one's.
+    /// The only category whose steps are shown, or `None` to show all.
     category: Option<Category>,
-    /// Which of the cards found is picked, for Enter to add.
+    /// Which of the cards that were found is picked. Enter adds it.
     picked: usize,
-    /// The command for the step chosen, until it can be carried out.
+    /// The command for the step that was chosen, until it can be carried out.
     chosen: Option<Command>,
 }
 
-/// A step to add.
+/// A step that can be added.
 struct Card {
     title: String,
     category: Category,
@@ -74,7 +75,7 @@ struct Card {
     adds: Command,
 }
 
-/// Opens the window when asked to, if there is a pipeline to add to.
+/// Opens the window when asked, if there is a pipeline to which a step can be added.
 fn open(
     mut actions: MessageReader<Action>,
     mut window: ResMut<LibraryWindow>,
@@ -94,7 +95,7 @@ fn open(
     Ok(())
 }
 
-/// Every step there is to add.
+/// All steps that can be added.
 fn cards(ctx: &egui::Context) -> Vec<Card> {
     let ready_made = READY_MADE.iter().map(|step| ready_made_card(ctx, step));
     let built_in = Operation::iter().map(|operation| built_in_card(ctx, operation));
@@ -143,8 +144,9 @@ fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
     ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
-/// Draws the window while it is open, and sends the command for the step chosen. A ready-made
-/// step's waits for the model's size, asked for from when the window opens.
+/// Draws the window while it is open, and sends the command for the step that was chosen. For a
+/// ready-made step, the command has to wait for the model's size, which is asked for as soon as
+/// the window opens.
 fn draw(
     mut contexts: EguiContexts,
     mut window: ResMut<LibraryWindow>,
@@ -177,18 +179,18 @@ fn draw(
     Ok(())
 }
 
-/// The search, the cards it finds, what the one picked does, and the button for a blank
-/// script. Gives the command adding the step chosen. The keys are its own while it is
-/// `on_top`.
+/// The search field, the cards that it finds, a description of the one that is picked, and the
+/// button for a blank script. Returns the command that adds the chosen step. The keys only apply
+/// to this window while it is `on_top`.
 fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Option<Command> {
     let card_width = PICTURE.x + 2.0 * CARD_MARGIN;
     let columns = COLUMNS as f32;
     let cards_width = columns * card_width + (columns - 1.0) * GAP;
-    // Room beside the cards for a scroll bar.
+    // Leave room next to the cards for a scroll bar.
     ui.set_width(CATEGORIES_WIDTH + GAP + cards_width + GAP);
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
 
-    // Before the search takes them.
+    // Do this before the search field takes the keys.
     let (moved, enter) = ui.input_mut(|input| {
         let mut pressed = |key| on_top && input.consume_key(egui::Modifiers::NONE, key);
         let by = [
@@ -210,13 +212,14 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
         .margin(egui::vec2(8.0, 6.0))
         .desired_width(f32::INFINITY);
     let search = text_field(ui, egui::Id::new("step search"), search).response;
-    // After it is drawn, so the key that opened the window is not typed in it.
+    // Do this after drawing the field, so that the key that opened the window is not typed into
+    // it.
     if on_top {
         search.request_focus();
     }
     if search.changed() {
         open.picked = 0;
-        // Wherever it is.
+        // Find it in any category.
         open.category = None;
     }
 
@@ -234,7 +237,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     if let Some(to) = picked.checked_add_signed(moved).filter(|to| *to <= last) {
         picked = to;
     }
-    // At least a row, however short the app's window is.
+    // Show at least one row, however small the app's window is.
     let fits = ui.ctx().content_rect().height() - AROUND_CARDS;
     let cards_height = CARDS_HEIGHT.min(fits.max(PICTURE.y + TITLE_HEIGHT));
     let mut chosen = None;
@@ -254,7 +257,8 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
                             for (column, card) in cards.iter().enumerate() {
                                 let index = row * COLUMNS + column;
                                 let response = draw_card(ui, card, index == picked);
-                                // Only as the pointer moves: resting there, it leaves the keys be.
+                                // Only pick a card when the pointer moves. While it rests on a
+                                // card, the keys can still pick another one.
                                 if response.hovered() && ui.input(|i| i.pointer.is_moving()) {
                                     picked = index;
                                 }
@@ -311,7 +315,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     })
 }
 
-/// The categories down the side, to show the steps of one alone or of all.
+/// The categories down the side, to show the steps of only one of them or of all.
 fn categories(ui: &mut egui::Ui, shown: &mut Option<Category>) {
     ui.vertical(|ui| {
         ui.set_width(CATEGORIES_WIDTH);
@@ -327,7 +331,7 @@ fn categories(ui: &mut egui::Ui, shown: &mut Option<Category>) {
     });
 }
 
-/// A card's picture with its title under it, marked if it is `picked`.
+/// A card with its picture and its title below, marked if it is `picked`.
 fn draw_card(ui: &mut egui::Ui, card: &Card, picked: bool) -> egui::Response {
     let size = PICTURE + egui::vec2(2.0 * CARD_MARGIN, CARD_MARGIN + TITLE_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());

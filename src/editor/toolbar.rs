@@ -1,6 +1,6 @@
-//! The toolbar centred at the top of the 3D view: how the raymarched
-//! preview is shown, or the source mesh in its place, the section through it, the measuring tools, the light, the floor, and
-//! the list of controls.
+//! The toolbar at the top of the 3D view, in the middle. It controls how the raymarched preview
+//! is shown, or whether the source mesh is shown instead. It also has the section, the measuring
+//! tools, the light, the floor, and the list of controls.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
@@ -18,10 +18,11 @@ use crate::{
     source_view::ShowSource,
 };
 
-/// Space between the toolbar or the key and the edge of the 3D view, in logical pixels.
+/// The space between the edge of the 3D view and the toolbar or the key, in logical pixels.
 pub(super) const MARGIN: f32 = 8.0;
 
-/// The view modes: each one's icon in the dropdown, and its name, shown as a tooltip.
+/// The view modes, each with its icon for the dropdown, and its name, which is shown as a
+/// tooltip.
 const VIEWS: [(PreviewView, Icon, &str); 4] = [
     (PreviewView::Shaded, Icon::Shaded, "Shaded"),
     (PreviewView::StepCount, Icon::StepCount, "Step count"),
@@ -33,7 +34,7 @@ const VIEWS: [(PreviewView, Icon, &str); 4] = [
     ),
 ];
 
-/// The axes the section can be square to, with their labels.
+/// The axes that the section can be perpendicular to, with their labels.
 const AXES: [(SectionAxis, &str); 3] = [
     (SectionAxis::X, "X"),
     (SectionAxis::Y, "Y"),
@@ -47,7 +48,7 @@ fn icon(view: PreviewView) -> egui::RichText {
     icon.large()
 }
 
-/// What the 3D view shows: what the toolbar changes, and the key explains.
+/// What the 3D view shows. The toolbar changes this, and the key explains it.
 #[derive(SystemParam)]
 pub(super) struct Shown<'w> {
     pub(super) preview: ResMut<'w, PreviewView>,
@@ -61,9 +62,9 @@ pub(super) struct Shown<'w> {
     pub(super) totals: Res<'w, ModelTotals>,
 }
 
-/// Draws the toolbar centred over `view`, the part of the window the 3D view covers, and
-/// changes `shown` as its controls are used. The list of controls is sent as an action.
-/// Gives where it is.
+/// Draws the toolbar at the top of `view`, the part of the window that the 3D view covers, and
+/// changes `shown` when its controls are used. The list of controls is opened by sending an
+/// action. Returns the toolbar's position.
 pub(super) fn draw_toolbar(
     ctx: &egui::Context,
     view: egui::Rect,
@@ -84,10 +85,10 @@ pub(super) fn draw_toolbar(
                 ui.horizontal(|ui| {
                     source_toggle(ui, *shown.source, requests);
                     ui.separator();
-                    // These act on the result.
+                    // These only affect the result, and not the source mesh.
                     ui.add_enabled_ui(!shown.source.on, |ui| {
-                        // Icons only: the closed dropdown and each mode name themselves in
-                        // tooltips.
+                        // Only show icons. Tooltips give the names of the closed dropdown and of
+                        // each mode.
                         egui::ComboBox::from_id_salt("view mode")
                             .selected_text(icon(chosen))
                             .width(0.0)
@@ -122,13 +123,15 @@ pub(super) fn draw_toolbar(
                         requests.write(Action::Help);
                     }
                 });
-                // On a row of its own, so the bar fits beside the panels of a small window.
+                // Put this on a separate row, so that the bar fits between the panels of a small
+                // window.
                 if cut.enabled && !shown.source.on {
                     ui.horizontal(|ui| section_controls(ui, &mut cut));
                 }
             });
         });
-    // Only a change marks them changed, as that rewrites every preview's material.
+    // Only mark these as changed if they really changed, because that rewrites the material of
+    // every preview.
     shown.preview.set_if_neq(chosen);
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
@@ -140,7 +143,7 @@ pub(super) fn draw_toolbar(
     toolbar.response.rect
 }
 
-/// Shows the source mesh in place of the result, or the result again.
+/// A button that shows the source mesh in place of the result, or the result again.
 fn source_toggle(ui: &mut egui::Ui, source: ShowSource, requests: &mut MessageWriter<Action>) {
     let button = egui::Button::selectable(source.on, Icon::SourceMesh.large());
     let hint = match source.on {
@@ -157,12 +160,13 @@ fn source_toggle(ui: &mut egui::Ui, source: ShowSource, requests: &mut MessageWr
     }
 }
 
-/// Whether the lights light what `view` draws.
+/// Whether the lights affect what `view` draws.
 fn is_lit(view: PreviewView) -> bool {
     matches!(view, PreviewView::Shaded | PreviewView::ThinWalls)
 }
 
-/// Has the lights follow the camera or not, if what is shown is `lit`.
+/// A button that makes the lights follow the camera or not. It can only be used if what is shown
+/// is `lit`.
 fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, lit: bool) {
     ui.add_enabled_ui(lit, |ui| ui.toggle_value(on, Icon::CameraLight.large()))
         .inner
@@ -170,7 +174,7 @@ fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, lit: bool) {
         .on_disabled_hover_text("Light from the camera: this view is not lit");
 }
 
-/// Shows the floor or not, saying how far apart its lines are.
+/// A button that shows or hides the floor. It also says how far apart the floor's lines are.
 fn floor_toggle(ui: &mut egui::Ui, on: &mut bool, spacing: f32) {
     let mut hint = "Floor".to_string();
     if *on && spacing > 0.0 {
@@ -181,14 +185,15 @@ fn floor_toggle(ui: &mut egui::Ui, on: &mut bool, spacing: f32) {
     ui.toggle_value(on, Icon::Floor.large()).on_hover_text(hint);
 }
 
-/// `value`, a power of ten but for rounding, without the digits rounding adds.
+/// `value`, which is a power of ten except for rounding errors, written without the extra digits
+/// that rounding adds.
 fn power_of_ten(value: f32) -> String {
     let decimals = (-value.log10().round()).max(0.0) as usize;
     format!("{value:.decimals$}")
 }
 
-/// The thickness under which the thin-wall view marks a wall, in model units: dragged by a
-/// hundredth of itself a pixel, as models come in any units.
+/// The field for the threshold of the thin-wall view, in model units. Dragging changes it by a
+/// hundredth of itself per pixel, because models come in any units.
 fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
     let speed = *threshold * 0.01;
     ui.add(
@@ -200,7 +205,8 @@ fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32) {
     .on_hover_text("Mark walls thinner than this, in model units");
 }
 
-/// Picks the section's axis, which side is cut away, and where it crosses the grid.
+/// The controls for the section's axis, for the side that is cut away, and for its position in
+/// the grid.
 fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
     for (axis, label) in AXES {
         if ui
@@ -218,7 +224,7 @@ fn section_controls(ui: &mut egui::Ui, section: &mut SectionView) {
     section_swatches(ui);
 }
 
-/// Turns the measuring tools on and off, one at a time.
+/// The buttons that turn the measuring tools on and off. Only one tool can be on.
 fn measure_tools(ui: &mut egui::Ui, tool: &mut Option<Tool>) {
     let current = *tool;
     let ruler = ui
