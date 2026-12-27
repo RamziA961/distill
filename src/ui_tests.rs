@@ -9,6 +9,7 @@ mod gpu;
 mod notices;
 mod panels;
 mod recovery;
+mod settings;
 mod steps;
 mod text_fields;
 

@@ -68,7 +68,7 @@ pub fn show<T>(
                 ui.add_space(1.0);
                 ui.add(egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap());
                 if !body.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(body).color(QUIET)).wrap());
+                    quiet(ui, body);
                 }
             });
         });
@@ -101,6 +101,11 @@ fn what_and_why(error: &str) -> (&str, String) {
         why.push('.');
     }
     (what, why)
+}
+
+/// Draws `text` as an explanation.
+pub fn quiet(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(text).color(QUIET)).wrap());
 }
 
 /// The button that the user most likely wants, with a filled background. Returns whether it was

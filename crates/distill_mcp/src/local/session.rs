@@ -11,6 +11,7 @@ use std::{
 use distill_protocol::{
     connection::{WindowId, Windows},
     method,
+    settings::{Settings, SettingsFile},
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -34,7 +35,8 @@ pub fn tool() -> Tool {
         TOOL,
         "Lists the open distill windows: each one's id, the object open in it, whether it has \
             unsaved changes, and which one your tools use. `use` changes to another, and `new` \
-            opens an empty one. You only need this when several are open, or to leave alone \
+            opens an empty one. The user limits how many can be open, and you cannot close one, so \
+            only open another if you need two objects at once. You only need this when several are open, or to leave alone \
             what is open: `new`, `open` and `import` open a window by themselves if there is \
             none.",
         object(schema()),
@@ -62,6 +64,7 @@ fn schema() -> Value {
 /// What is known of one agent: which window it uses.
 pub struct Session {
     windows: Windows,
+    settings: SettingsFile,
     /// The app's program, which opens new windows.
     program: PathBuf,
     /// The window that the agent uses, once it has used one. Holding the lock while a window
@@ -82,9 +85,10 @@ pub struct WindowsParams {
 }
 
 impl Session {
-    pub fn new(windows: Windows, program: PathBuf) -> Self {
+    pub fn new(windows: Windows, settings: SettingsFile, program: PathBuf) -> Self {
         Self {
             windows,
+            settings,
             program,
             used: Mutex::default(),
         }
@@ -92,6 +96,7 @@ impl Session {
 
     /// The window to use: the same one as before, or else the only one that is open. If none is open, `opens` says whether to open one.
     pub fn app(&self, opens: bool) -> Result<App, CallError> {
+        self.allowed()?;
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         let window = match choose(*used, &self.windows.open()?) {
             Err(CallError::NotRunning) if opens => self.launch()?,
@@ -106,6 +111,7 @@ impl Session {
 
     /// Chooses or opens a window if `params` ask for it, and lists all that are open.
     pub fn windows(&self, params: WindowsParams) -> Result<Value, CallError> {
+        self.allowed()?;
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         match params {
             WindowsParams {
@@ -149,7 +155,21 @@ impl Session {
         }
     }
 
+    /// The settings, unless the user has turned off agents in them.
+    fn allowed(&self) -> Result<Settings, CallError> {
+        let settings = self.settings.read().map_err(CallError::Settings)?;
+        match settings.agents {
+            true => Ok(settings),
+            false => Err(CallError::TurnedOff),
+        }
+    }
+
     fn launch(&self) -> Result<WindowId, CallError> {
+        let most = self.allowed()?.max_windows;
+        let open = self.windows.open()?.len();
+        if open >= most {
+            return Err(CallError::TooMany(open, most));
+        }
         launch::window(|| Command::new(&self.program), &self.windows)
     }
 
@@ -200,8 +220,11 @@ mod tests {
     /// The session of an agent, with a folder of its own for the windows.
     fn session(name: &str) -> Session {
         let folder = format!("distill-mcp-{name}-{}", std::process::id());
-        let windows = Windows::in_folder(env::temp_dir().join(folder));
-        Session::new(windows, "/nowhere/distill".into())
+        let windows = Windows::in_folder(env::temp_dir().join(&folder));
+        let settings = env::temp_dir().join(format!("{folder}.json"));
+        _ = std::fs::remove_file(&settings);
+        let settings = SettingsFile::at(settings);
+        Session::new(windows, settings, "/nowhere/distill".into())
     }
 
     #[test]
@@ -248,5 +271,42 @@ mod tests {
         let session = session("opens");
         assert!(matches!(session.app(false), Err(CallError::NotRunning)));
         assert!(matches!(session.app(true), Err(CallError::Launch(_))));
+    }
+
+    #[test]
+    fn an_agent_opens_no_more_windows_than_the_user_allows() {
+        let session = session("limit");
+        let new = || WindowsParams {
+            choose: None,
+            new: true,
+        };
+        let mut settings = Settings {
+            agents: true,
+            max_windows: 2,
+        };
+        session.settings.write(&settings).unwrap();
+        open(&session.windows, 1, "cow");
+        // It may open one, but there is no program here to do so.
+        assert!(matches!(session.windows(new()), Err(CallError::Launch(_))));
+        open(&session.windows, 2, "bunny");
+        assert!(matches!(
+            session.windows(new()),
+            Err(CallError::TooMany(2, 2))
+        ));
+
+        // A folder in its place cannot be read as a file.
+        let broken = Session {
+            settings: SettingsFile::at(env::temp_dir()),
+            ..self::session("broken")
+        };
+        assert!(matches!(broken.app(false), Err(CallError::Settings(_))));
+
+        settings.agents = false;
+        session.settings.write(&settings).unwrap();
+        assert!(matches!(session.app(false), Err(CallError::TurnedOff)));
+        assert!(matches!(
+            session.windows(WindowsParams::default()),
+            Err(CallError::TurnedOff)
+        ));
     }
 }

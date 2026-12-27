@@ -17,6 +17,7 @@ use std::{process::ExitCode, sync::Arc};
 use distill_protocol::{
     Library,
     connection::{WindowId, Windows},
+    settings::SettingsFile,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -63,6 +64,10 @@ and it stays open for the user when you are done. If one window is open, the too
 whatever the user has open there. `windows` lists the open windows, chooses between them, and opens another, which \
 leaves the user's object alone.
 
+Keep to one window where you can. For the next object, save the one you have and use `new` or `open` \
+in the same window. Open another only to work on two objects at once, or to leave alone \
+what the user has open. You cannot close windows, and the user limits how many can be open.
+
 Before modelling, read distill://skill/modelling, with the `guide` tool: the coordinates, and how to plan, build and \
 check a model. It lists further guides and recipes with when to read each: read those the \
 task calls for, not all.
@@ -104,6 +109,10 @@ pub async fn serve(library: Library) -> ExitCode {
         eprintln!("There is no folder in which to find the windows of distill.");
         return ExitCode::FAILURE;
     };
+    let Some(settings) = SettingsFile::users() else {
+        eprintln!("There is no folder in which to find the settings of distill.");
+        return ExitCode::FAILURE;
+    };
     // Found now, because the program may be replaced by a newer one while this runs.
     let program = match std::env::current_exe() {
         Ok(program) => program,
@@ -112,7 +121,7 @@ pub async fn serve(library: Library) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let session = Session::new(windows, program);
+    let session = Session::new(windows, settings, program);
     let server = match (Distill {
         library: library.into(),
         session: session.into(),

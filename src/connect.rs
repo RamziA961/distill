@@ -6,7 +6,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::{dialog, keymap::Action};
+use crate::{dialog, keymap::Action, settings::Stored};
 
 /// The width of the page without its margins, in logical pixels.
 const WIDTH: f32 = 480.0;
@@ -20,6 +20,7 @@ impl Plugin for ConnectPlugin {
         app.insert_resource(Page {
             setup: Setup::of(&program),
             shown: None,
+            turned_off: false,
         })
         .add_systems(Update, open)
         .add_systems(EguiPrimaryContextPass, draw);
@@ -31,6 +32,8 @@ struct Page {
     setup: Setup,
     /// What was last copied since the page opened, while it is open.
     shown: Option<Option<Copied>>,
+    /// Whether agents were turned off in the settings when the page opened.
+    turned_off: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,9 +74,10 @@ impl Setup {
     }
 }
 
-fn open(mut actions: MessageReader<Action>, mut page: ResMut<Page>) {
+fn open(mut actions: MessageReader<Action>, mut page: ResMut<Page>, settings: Option<Res<Stored>>) {
     if actions.read().any(|action| *action == Action::ConnectAgent) {
         page.shown = Some(None);
+        page.turned_off = settings.is_some_and(|settings| !settings.agents());
     }
 }
 
@@ -83,30 +87,34 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>) -> Result {
     };
     let ctx = contexts.ctx_mut()?;
     let (closed, left) = dialog::modal(ctx, "connect an agent", dialog::MARGIN + 4, |ui, _| {
-        contents(ui, &page.setup, &mut copied)
+        contents(ui, &page, &mut copied)
     });
     page.shown = (!closed && !left).then_some(copied);
     Ok(())
 }
 
 /// Draws the page, and returns whether it was closed.
-fn contents(ui: &mut egui::Ui, setup: &Setup, copied: &mut Option<Copied>) -> bool {
+fn contents(ui: &mut egui::Ui, page: &Page, copied: &mut Option<Copied>) -> bool {
     ui.set_width(WIDTH);
     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
     ui.label(egui::RichText::new("Connect an agent").size(15.0).strong());
-    quiet(
+    dialog::quiet(
         ui,
         "An agent can model in distill and look at the result, in this window or in one that it \
          opens. This works with any agent on this computer that can use MCP servers, and has to \
          be set up only once.",
     );
+    if page.turned_off {
+        let text = "Agents are turned off in the settings, so none can use distill now.";
+        ui.colored_label(dialog::FAILED, text);
+    }
     ui.add_space(6.0);
     ui.strong("Ask your agent to set it up");
-    to_copy(ui, &setup.request, Copied::Request, copied);
+    to_copy(ui, &page.setup.request, Copied::Request, copied);
     ui.add_space(6.0);
     ui.strong("Or add it to the agent's settings yourself");
-    to_copy(ui, &setup.settings, Copied::Settings, copied);
-    quiet(
+    to_copy(ui, &page.setup.settings, Copied::Settings, copied);
+    dialog::quiet(
         ui,
         "Some agents write their settings in another form, but all need this command and \
          argument. Restart the agent afterwards.",
@@ -114,11 +122,6 @@ fn contents(ui: &mut egui::Ui, setup: &Setup, copied: &mut Option<Copied>) -> bo
     let row = egui::Layout::right_to_left(egui::Align::Center);
     ui.with_layout(row, |ui| dialog::main_button(ui, "Done"))
         .inner
-}
-
-fn quiet(ui: &mut egui::Ui, text: &str) {
-    let text = egui::RichText::new(text).color(dialog::QUIET);
-    ui.add(egui::Label::new(text).wrap());
 }
 
 /// Shows `text`, which is `what`, with a button that copies it and then says so.

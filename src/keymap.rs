@@ -54,6 +54,8 @@ pub enum Action {
     ShowSource,
     /// Opens the page that explains how to connect an agent.
     ConnectAgent,
+    /// Opens the page for the settings.
+    Settings,
     /// Shows or hides the list of controls.
     Help,
 }
@@ -71,7 +73,7 @@ pub enum Keys {
 }
 
 /// Each action with its name, and its keys if it has any.
-pub const KEYMAP: [(Action, &str, Option<Keys>); 17] = {
+pub const KEYMAP: [(Action, &str, Option<Keys>); 18] = {
     const fn app(modifiers: Modifiers, key: Key) -> Option<Keys> {
         Some(Keys::App(KeyboardShortcut::new(modifiers, key)))
     }
@@ -122,6 +124,7 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 17] = {
             Some(Keys::View(KeyCode::KeyM, "M")),
         ),
         (Action::ConnectAgent, "Connect an agent…", None),
+        (Action::Settings, "Settings…", None),
         (Action::Help, "Controls", Some(Keys::Character("?"))),
     ]
 };

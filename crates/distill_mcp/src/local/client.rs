@@ -5,6 +5,7 @@ use std::{env, io, path::PathBuf, time::Duration};
 use distill_protocol::{
     NOT_READY,
     connection::{Answer, Request, WindowId, Windows},
+    settings::AGENTS_OFF,
 };
 use serde_json::Value;
 
@@ -34,6 +35,22 @@ pub enum CallError {
          `--window` in `distill call`."
     )]
     Several(String),
+    /// The user has turned off agents.
+    #[error("{AGENTS_OFF}")]
+    TurnedOff,
+    /// The settings could not be read. Agents may be turned off in them, so nothing is done.
+    #[error(
+        "The user's settings for distill could not be read, so agents cannot use it: {0}. Ask the \
+         user to turn agents on again, with the gear in distill's top bar."
+    )]
+    Settings(io::Error),
+    /// As many windows are open as the user allows.
+    #[error(
+        "{0} distill windows are open, and the user's settings do not let agents open more than \
+         {1}. Use one that is open, with the tool `windows`. If you need another, ask the user \
+         to close one or to raise the limit in distill's settings."
+    )]
+    TooMany(usize, usize),
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),

@@ -242,6 +242,13 @@ to add if you would rather do it yourself. You only have to do this once.
 [Driving distill from outside](DRIVING.md#mcp-server) explains which window an agent uses.
 Agents cannot use the website.
 
+The gear in the top bar opens the settings. They apply to every window at once:
+
+- **Let agents use distill**: while this is off, no agent or script can use a window or open
+  one. The windows stay open for you.
+- **Most windows open at once**: agents cannot open another window once this many are open.
+  Yours count too, but you can always open more.
+
 ## Size and detail
 
 Sizes are in model units, which are the mesh's own units if there is a mesh.

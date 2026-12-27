@@ -25,6 +25,7 @@ use distill_protocol::{
     ScreenshotParams,
     connection::{Request, Windows},
     method,
+    settings::SettingsFile,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,6 +66,7 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::STATUS, status::status),
             socket::SocketPlugin {
                 windows: Windows::users(),
+                settings: SettingsFile::users(),
             },
         ))
         .add_systems(Update, (render::layer_subjects, render::capture_renders));
