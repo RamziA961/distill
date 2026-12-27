@@ -6,9 +6,9 @@
 #   scripts/brp distill/action '{"action": "FrameAll"}'
 #   scripts/brp distill/screenshot
 #
-# For distill/screenshot and distill/render it waits until the PNG is written, up
-# to 10 seconds.
-# Set BRP_PORT to use another port than 15702.
+# For distill/screenshot and distill/render, it waits up to 10 seconds for the PNG.
+#
+# Set BRP_PORT to use a port other than 15702.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then

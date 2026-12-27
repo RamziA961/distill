@@ -19,10 +19,11 @@ use crate::{
 
 /// The initial script of a new step.
 pub const BLANK_SCRIPT: &str = "\
-// `sdf` is run at each point `p` of the model, in model units, with the distance `d` the
-// steps before gave it there, and returns the new distance. Parameters are `override`
-// declarations with a default, such as `override amount: f32 = 0.1;`: change the default
-// to change the step.
+// `sdf` runs at each point `p` of the model, in model units. `d` is the distance at that
+// point after the previous steps, and `sdf` returns the new distance.
+//
+// Parameters are `override` declarations with a default value, such as
+// `override amount: f32 = 0.1;`. Change the default value to change the step.
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     return d;
@@ -34,8 +35,8 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 fn first_shape_script(side: f32) -> String {
     format!(
         "\
-// Adds a ball to what the steps before made. `distill::sdf` has other shapes to put in its
-// place, such as `round_box`, and other ways to join them, such as `op_smooth_union`.
+// Adds a ball to the result of the previous steps. `distill::sdf` has other shapes that can
+// replace it, such as `round_box`, and other ways to join them, such as `op_smooth_union`.
 
 import distill::sdf::{{op_union, sphere}};
 

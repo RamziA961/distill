@@ -53,14 +53,13 @@ jobs:
       - uses: ./.github/actions/setup
       - run: mise run test
         env:
-          # No GPU tests here (mise run test leaves out the gpu-tests feature): on Mesa's
-          # software Vulkan driver the headless app tests crashed now and then. Vulkan only,
-          # so a test that reaches for a GPU by mistake finds no adapter rather than a
-          # software OpenGL driver.
+          # This does not run the GPU tests, because the headless app tests sometimes crashed on
+          # Mesa's software Vulkan driver. Only Vulkan is allowed. If a test uses a GPU by
+          # mistake, it then finds no adapter, and not a software OpenGL driver.
           WGPU_BACKEND: vulkan
 
-  # The one check the main branch requires, so the jobs above can change without touching
-  # the repository's rules. Passes only if every job above passed.
+  # This is the only check that the main branch requires, so the jobs above can change without
+  # changing the repository's rules. It only passes if every job above has passed.
   ci:
     name: CI passed
     needs: [lint, lint-release, lint-web, test]

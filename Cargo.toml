@@ -84,7 +84,7 @@ debug = "line-tables-only"
 opt-level = 3
 debug = false
 
-# Its loops over every voxel take seconds at opt-level 1.
+# This crate's loops over every voxel take seconds at opt-level 1.
 [profile.dev.package.distill_core]
 opt-level = 3
 
@@ -100,7 +100,7 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# Its CPU work on meshes blocks the page, so speed matters more than size.
+# This crate's CPU work on meshes blocks the page, so speed matters more than size.
 [profile.web-release.package.distill_core]
 opt-level = 3
 

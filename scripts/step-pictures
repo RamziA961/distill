@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Makes the pictures in `assets/steps` that the window for adding a step shows, each by
-# running its step on a simple shape. Needs the app running with its control server
-# (`mise run run-remote`), and replaces the object open in it.
+# Makes the pictures in `assets/steps` that the window for adding a step shows. Each
+# picture is made by running its step on a simple shape. The app must be running with its
+# control server (`mise run run-remote`), and the object that is open in it is replaced.
 #
 #   scripts/step-pictures          # all of them
 #   scripts/step-pictures twist    # one
@@ -21,11 +21,11 @@ settle() {
   exit 1
 }
 
-# Adds the step a JSON object describes.
+# Adds the step that a JSON object describes.
 add() {
   local step
   step=$(jq --compact-output '. + {command: "add_step"}' <<<"$1")
-  # Refused until the model is measured.
+  # The app refuses this until the model has been measured.
   for _ in $(seq 200); do
     send "$step" 2>/dev/null && return
     sleep 0.05
@@ -42,7 +42,8 @@ shape() {
 egg() { shape ellipsoid 'ellipsoid(p, vec3<f32>(0.7, 0.9, 0.7))'; }
 block() { shape round_box 'round_box(p, vec3<f32>(0.5, 0.9, 0.5), 0.08)'; }
 
-# Adds surface step $1, its pattern $2 wide and $3 deep: large, to show in a small picture.
+# Adds the surface step $1, with a pattern that is $2 wide and $3 deep. These should be large, so
+# that the pattern is visible in a small picture.
 surface() {
   add "{\"ready_made\": \"$1\"}"
   set_value 1 size "$2"
@@ -56,18 +57,19 @@ open_front() {
   set_value "$1" direction_z 1
 }
 
-# Draws the model into file $1, with yaw $2 and pitch $3. The camera frames box $4, or everything if
-# there is none.
+# Draws the model into the file $1, with the yaw $2 and the pitch $3. The camera frames the box $4,
+# or everything if there is none.
 render() {
   settle
   scripts/brp distill/render "{\"path\": \"$1\", \"yaw\": $2, \"pitch\": $3,
     \"width\": 352, \"height\": 264, \"region\": ${4:-null}}" >/dev/null
 }
 
-# Saves the drawing in file $2 as picture $1.
+# Saves the drawing in the file $2 as the picture $1.
 keep() {
   local file=$PWD/assets/steps/$1.png
-  # The same picture is never drawn quite alike twice: keep the one there is if they look it.
+  # Drawing the same picture twice gives slightly different files. Keep the old one if they look
+  # the same.
   if [[ -f $file ]] && command -v magick >/dev/null &&
     { magick compare -metric RMSE "$file" "$2" null: 2>&1 || true; } |
     awk -F '[()]' '{exit !($2 != "" && $2 < 0.002)}'; then

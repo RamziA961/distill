@@ -13,8 +13,8 @@ runs:
 
     - uses: jdx/mise-action@v5
 
-    # Each job keeps its own cache, as each builds something different. Only main saves
-    # them: pull requests start from main's and would otherwise crowd them out.
+    # Each job has its own cache, because each builds something different. Only main saves
+    # caches. Pull requests start from those, and would otherwise push them out.
     - uses: Swatinem/rust-cache@v2
       with:
         save-if: ${{ github.ref == 'refs/heads/main' }}

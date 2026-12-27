@@ -1,8 +1,8 @@
-# The page distill runs in: `mise run web` serves it, `mise run web-build` builds it.
+# The web page that distill runs in. `mise run web` serves it, and `mise run web-build` builds it.
 [build]
 target = "index.html"
 dist = "../target/web"
-# From the page, wherever it is put.
+# Paths are relative to the page, so that it works wherever it is hosted.
 public_url = "./"
 
 [watch]
