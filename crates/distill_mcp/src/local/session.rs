@@ -309,9 +309,11 @@ mod tests {
             Err(CallError::TooMany(2, 2))
         ));
 
-        // A folder in its place cannot be read as a file.
+        let damaged = format!("distill-mcp-damaged-{}.json", std::process::id());
+        let damaged = env::temp_dir().join(damaged);
+        std::fs::write(&damaged, "{").unwrap();
         let broken = Session {
-            settings: SettingsFile::at(env::temp_dir()),
+            settings: SettingsFile::at(damaged),
             ..self::session("broken")
         };
         assert!(matches!(broken.app(false), Err(CallError::Settings(_))));
