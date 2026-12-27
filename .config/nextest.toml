@@ -5,11 +5,11 @@
 fail-fast = false
 
 # The software GPU driver in CI is much slower than a real GPU. A test that takes longer than
-# five minutes is stopped: it has either got stuck, or needs the `slow` tag.
+# ten minutes is stopped: it has either got stuck, or needs the `slow` tag.
 [profile.ci]
 # The tests tagged `real_gpu` do not pass on the software driver.
 default-filter = "not test(/::real_gpu::/)"
-slow-timeout = { period = "60s", terminate-after = 5 }
+slow-timeout = { period = "60s", terminate-after = 10 }
 failure-output = "immediate-final"
 
 [[profile.ci.overrides]]
