@@ -1,7 +1,8 @@
-//! The object file: a zip holding `object.ron`, the pipeline's steps with the source of every
-//! script they run, and the mesh, if it has one, as `mesh.glb`. So it opens anywhere with
-//! nothing else, and other programs can unpack it and read what is in it. Strings in the text
-//! are written as they are, not escaped, so scripts read line by line.
+//! The object file: a zip that holds `object.ron` and, if the object has a mesh, `mesh.glb`.
+//! `object.ron` holds the pipeline's steps, with the source of every script they run, so the
+//! file opens anywhere and needs nothing else. Other programs can unpack it and read its
+//! contents. Strings in the text are written without escapes, so that scripts can be read line
+//! by line.
 
 use std::{
     collections::BTreeMap,
@@ -15,22 +16,22 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::Sim
 
 use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError, mesh::MOST_TRIANGLES};
 
-/// The extension of object files.
+/// The file extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill";
 
-/// The version of the format, which goes up when an older app could not read what is written.
-/// Files of a newer version are refused, not guessed at.
+/// The version of the format. It goes up when older versions of the app could not read what is
+/// written. Files of a newer version are refused, as guessing at their meaning could go wrong.
 const FORMAT: u32 = 1;
 
-/// The files in an object file.
+/// The names of the files inside an object file.
 const TEXT: &str = "object.ron";
 const MESH: &str = "mesh.glb";
 
-/// The most a file in an object file may unpack to, in bytes, as a small zip can unpack to far
-/// more than memory holds.
+/// The largest size, in bytes, that a file inside an object file may unpack to. Without a limit,
+/// a small zip could unpack to far more than fits in memory.
 const MOST_BYTES: u64 = 3 << 30;
-// Any mesh that can be read fits, or an object could be saved and never opened: a triangle
-// takes 48 bytes in a GLB at most, for its indices and three corners of its own.
+// Every mesh that can be read must fit, or an object could be saved and never opened again. In a
+// GLB, a triangle takes at most 48 bytes, for its indices and three corners of its own.
 const _: () = assert!(MOST_TRIANGLES as u64 * 48 < MOST_BYTES);
 
 /// An object as it is saved.
@@ -40,28 +41,29 @@ pub struct ObjectFile {
     pub source: SourceFile,
 }
 
-/// What the steps start from.
+/// What the pipeline's steps start from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceFile {
-    /// A mesh, whatever format it was imported from. Shared, as it is large and never changes.
+    /// A mesh, whatever format it was imported from. It is shared, because it is large and never
+    /// changes.
     Mesh(Arc<TriangleMesh>),
-    /// Nothing, in this work box.
+    /// Nothing, in a work box of this size.
     Blank(WorkBox),
 }
 
-/// An [`ObjectFile`]'s text.
+/// The contents of an [`ObjectFile`]'s `object.ron`.
 #[derive(Serialize, Deserialize)]
 struct ObjectText {
     format: u32,
     source: SourceText,
-    /// Last, as scripts are long.
+    /// The steps come last, as scripts are long.
     steps: Vec<StepFile>,
 }
 
-/// A [`SourceFile`] in an object's text.
+/// A [`SourceFile`], as it is written in `object.ron`.
 #[derive(Serialize, Deserialize)]
 enum SourceText {
-    /// The name of the file beside the text that holds the mesh, a `.glb`.
+    /// The name of the `.glb` file in the zip that holds the mesh.
     Mesh(String),
     Blank {
         size: f32,
@@ -77,7 +79,7 @@ pub struct StepFile {
     pub kind: KindFile,
 }
 
-/// What a step runs: a script, or something built in.
+/// What a step runs: a script or a built-in operation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KindFile {
     Script(ScriptFile),
@@ -87,12 +89,13 @@ pub enum KindFile {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptFile {
     pub text: String,
-    /// Values of its parameters kept beside it, over those in its text, by name. Only objects
-    /// saved before 2026-12-26 have them: they are written into the text on opening.
+    /// Values of the script's parameters, by name, which take precedence over those in its text.
+    /// Only objects saved before 2026-12-26 have them, and they are written into the text when
+    /// the object is opened.
     pub old_values: BTreeMap<String, f64>,
 }
 
-/// A [`StepFile`] as it is written: with a script, or `built_in`.
+/// A [`StepFile`] as it is written, with either `script` or `built_in` set.
 #[derive(Serialize, Deserialize)]
 struct FlatStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,15 +104,15 @@ struct FlatStep {
     enabled: bool,
     #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
     built_in: Option<Operation>,
-    /// Those of a built-in step's settings, or a script's [`ScriptFile::old_values`].
+    /// The values of a built-in step's settings, or a script's [`ScriptFile::old_values`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     values: BTreeMap<String, f64>,
-    /// Last, so a step's settings come before its long script.
+    /// The script comes last, so that a step's settings can be read before it.
     #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
     script: Option<String>,
 }
 
-/// Writes an optional field that is there as its value alone, without RON's `Some`.
+/// Writes an optional field as its value alone, without RON's `Some`. It must have a value.
 mod bare {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -168,7 +171,8 @@ impl TryFrom<FlatStep> for StepFile {
                 old_values: values,
             }),
             (None, Some(operation)) => {
-                // A setting that is left out, as by files older than it, keeps its first value.
+                // A setting that is missing, as it is in files older than the setting, keeps its
+                // starting value.
                 let mut built_in = BuiltIn::new(operation);
                 for (name, value) in values {
                     built_in.set(&name, value).map_err(|e| e.to_string())?;
@@ -186,19 +190,20 @@ impl TryFrom<FlatStep> for StepFile {
     }
 }
 
-/// What a built-in step does: work no script can, as a script runs at each point on its own.
+/// What a built-in step does. These are operations that a script cannot do, as a script works on
+/// each point separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Operation {
-    /// Measures the distances again from the surface as the steps before left it, which
-    /// stays where it is: see `TrueDistances` in `distill_gpu`.
+    /// Measures every distance again from the surface that the steps before left, without moving
+    /// that surface. See `TrueDistances` in `distill_gpu`.
     TrueDistances,
-    /// Removes the separate pieces of the solid that are small next to the largest. See
+    /// Removes separate pieces of the solid that are small compared to the largest one. See
     /// `RemoveCrumbs` in `distill_gpu`.
     RemoveCrumbs,
 }
 
 impl Operation {
-    /// What a step doing it is called, unless it is named.
+    /// The name of a step with this operation, unless it is given another.
     pub fn name(self) -> &'static str {
         match self {
             Self::TrueDistances => "true distances",
@@ -206,7 +211,7 @@ impl Operation {
         }
     }
 
-    /// The values that a step doing it has.
+    /// The settings that a step with this operation has.
     pub fn settings(self) -> &'static [Setting] {
         match self {
             Self::TrueDistances => &[],
@@ -222,30 +227,30 @@ impl Operation {
     }
 }
 
-/// The setting of [`Operation::RemoveCrumbs`].
+/// The name of the setting that [`Operation::RemoveCrumbs`] has.
 pub const PERCENT: &str = "percent";
 
-/// A value that a built-in step has, as a script has its parameters.
+/// A value that can be set on a built-in step, like a parameter of a script.
 #[derive(Debug, PartialEq)]
 pub struct Setting {
     pub name: &'static str,
-    /// What it does, for people.
+    /// What the setting does, described for users.
     pub about: &'static str,
-    /// The value of a new step.
+    /// The setting's value in a new step.
     pub start: f64,
     pub min: f64,
     pub max: f64,
 }
 
-/// A built-in step's operation, with a value for each of its settings.
+/// A built-in step's operation, and a value for each of its settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltIn {
     operation: Operation,
-    /// One for each of [`Operation::settings`], in the same order.
+    /// One value for each of [`Operation::settings`], in the same order.
     values: Vec<f64>,
 }
 
-/// Why a built-in step's value could not be set.
+/// The reasons a built-in step's value could not be set.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum SettingError {
     #[error("{0} has no value named `{1}`")]
@@ -260,7 +265,7 @@ pub enum SettingError {
 }
 
 impl BuiltIn {
-    /// A step doing `operation`, with the values that a new one has.
+    /// A step that does `operation`, with the values of a new step.
     pub fn new(operation: Operation) -> Self {
         let values = operation.settings().iter().map(|s| s.start).collect();
         Self { operation, values }
@@ -270,19 +275,19 @@ impl BuiltIn {
         self.operation
     }
 
-    /// Its settings and the value of each.
+    /// Each of the step's settings, with its value.
     pub fn values(&self) -> impl Iterator<Item = (&'static Setting, f64)> {
         let values = self.values.iter().copied();
         self.operation.settings().iter().zip(values)
     }
 
-    /// The value of the setting `name`, if it has one.
+    /// The value of the setting `name`, if the step has that setting.
     pub fn value(&self, name: &str) -> Option<f64> {
         let mut values = self.values();
         values.find_map(|(setting, value)| (setting.name == name).then_some(value))
     }
 
-    /// Sets the setting `name`, unless `value` is past its limits.
+    /// Sets the setting `name`, or returns an error if `value` is outside the setting's limits.
     pub fn set(&mut self, name: &str, value: f64) -> Result<(), SettingError> {
         let settings = self.operation.settings();
         let Some(index) = settings.iter().position(|setting| setting.name == name) else {
@@ -311,8 +316,9 @@ impl Hash for BuiltIn {
     }
 }
 
-/// What a step goes by wherever steps are listed: the `name` it was given, unless that is
-/// blank, or else what it does, if it is built in. `None` for a script with no name.
+/// The label of a step wherever steps are listed. This is the `name` it was given, or, if that
+/// is blank, the name of its operation if it is built in. It is `None` for a script with no
+/// name.
 pub fn step_label(name: Option<&str>, operation: Option<Operation>) -> Option<&str> {
     name.map(str::trim)
         .filter(|name| !name.is_empty())
@@ -320,7 +326,7 @@ pub fn step_label(name: Option<&str>, operation: Option<Operation>) -> Option<&s
 }
 
 impl StepFile {
-    /// A step running the script `text`, called `name` if given.
+    /// A step that runs the script `text`, named `name` if one is given.
     pub fn of_script(name: Option<&str>, text: &str) -> Self {
         Self {
             name: name.map(str::to_string),
@@ -332,7 +338,7 @@ impl StepFile {
         }
     }
 
-    /// Its script, if it runs one.
+    /// The step's script, if it runs one.
     pub fn script(&self) -> Option<&ScriptFile> {
         match &self.kind {
             KindFile::Script(script) => Some(script),
@@ -340,7 +346,7 @@ impl StepFile {
         }
     }
 
-    /// Its script to change, if it runs one.
+    /// The step's script, if it runs one, so that it can be changed.
     pub fn script_mut(&mut self) -> Option<&mut ScriptFile> {
         match &mut self.kind {
             KindFile::Script(script) => Some(script),
@@ -348,7 +354,7 @@ impl StepFile {
         }
     }
 
-    /// What it goes by, as [`step_label`] has it.
+    /// The step's label, as given by [`step_label`].
     pub fn label(&self) -> Option<&str> {
         let operation = match &self.kind {
             KindFile::Script(_) => None,
@@ -362,7 +368,7 @@ fn enabled() -> bool {
     true
 }
 
-/// Why an object file could not be read or written.
+/// The reasons an object file could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectFileError {
     #[error("{0}")]
@@ -403,14 +409,14 @@ impl ObjectFile {
         Ok(zip.finish()?.into_inner())
     }
 
-    /// The object whose [`Self::text`] is `text`, where `file` gives what the file it names
-    /// holds, a `.glb`, if it has a mesh.
+    /// Makes the object from `text`, which is what [`Self::text`] gives. If the object has a
+    /// mesh, `file` is called with the name of its `.glb` and returns that file's contents.
     pub fn from_parts(
         text: &str,
         file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
     ) -> Result<Self, ObjectFileError> {
-        // The format is checked first, so a newer file is refused for its version rather
-        // than for a field this version does not know.
+        // The format is checked first, so that a newer file is refused because of its version
+        // instead of a field that this version does not know.
         #[derive(Deserialize)]
         struct Format {
             format: u32,
@@ -431,7 +437,7 @@ impl ObjectFile {
         Ok(Self { steps, source })
     }
 
-    /// All of the object but its mesh, which it names, as text.
+    /// The whole object as text, except its mesh, which the text only names.
     pub fn text(&self) -> String {
         let text = ObjectText {
             format: FORMAT,
@@ -444,15 +450,15 @@ impl ObjectFile {
             steps: self.steps.clone(),
         };
         let config = ron::ser::PrettyConfig::new().escape_strings(false);
-        // Only plain data, which RON always writes.
+        // This is plain data, which RON can always write.
         ron::ser::to_string_pretty(&text, config).expect("objects serialize")
     }
 }
 
-/// What the file `name` in `zip` holds.
+/// The contents of the file `name` in `zip`.
 fn unpack(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, ObjectFileError> {
     let mut bytes = Vec::new();
-    // The size a zip gives is not to be trusted.
+    // The size that a zip states cannot be trusted.
     let file = zip.by_name(name)?;
     file.take(MOST_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MOST_BYTES {
@@ -462,8 +468,8 @@ fn unpack(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, Ob
 }
 
 impl SourceFile {
-    /// Whether it is `other`, without comparing two meshes' triangles: two read apart are not
-    /// the same.
+    /// Whether this is the same source as `other`. The triangles of two meshes are not compared,
+    /// so two meshes that were read separately count as different.
     pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Mesh(mesh), Self::Mesh(other)) => Arc::ptr_eq(mesh, other),
@@ -472,7 +478,7 @@ impl SourceFile {
         }
     }
 
-    /// Its work box's size, if it has no mesh.
+    /// The size of the work box, if there is no mesh.
     pub fn box_size(&self) -> Option<f32> {
         match self {
             Self::Mesh(_) => None,
@@ -502,7 +508,7 @@ mod tests {
         SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(TRIANGLE).unwrap()))
     }
 
-    /// An object file with `text`, and no mesh.
+    /// An object file that contains `text` and no mesh.
     fn of_text(text: &str) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         zip.start_file(TEXT, SimpleFileOptions::default()).unwrap();
@@ -548,7 +554,7 @@ mod tests {
         assert!(text.contains("\nline two\n"), "{text}");
     }
 
-    /// Other programs can read the mesh once it is unpacked.
+    /// Other programs can read the mesh once the zip is unpacked.
     #[test]
     fn the_mesh_is_a_glb() {
         let written = object(Vec::new()).write().unwrap();

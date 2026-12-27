@@ -1,25 +1,37 @@
-//! A field kept finely only near its surface: a coarse grid holds it everywhere, and
-//! bricks of fine voxels hold it where the surface passes or comes near.
+//! A field that is stored finely only near its surface. A coarse grid holds the field
+//! everywhere, and bricks of fine voxels hold it where the surface passes through or comes near.
 //!
-//! The fine grid is cut into cells of [`BRICK`]³ voxels. A cell gets a brick when its
-//! values, or those a voxel past it, change sign, or one is within [`BAND_VOXELS`] voxels
-//! of the surface, judged by the steepness there, never by one for the whole field: a
-//! steep field keeps as many voxels about its surface as a distance does. A brick holds
-//! (`BRICK` + 1)³ values: its own voxels and the first layer of the cells after it, which
-//! those cells hold too, so sampling anywhere in a brick's cell needs nothing else. The
-//! coarse grid holds the field at the cells' corners.
+//! # Which cells get a brick
 //!
-//! Through [`Field`], a sparse field answers as the dense one it was made from does
-//! wherever a brick holds the voxels the answer reads: within the band, and so at the
-//! surface and its normals. For a field no steeper than a distance that is certain; for a
-//! steeper one it rests on the steepness about each cell. Elsewhere it interpolates the
-//! corners of the voxel's cell, all a band's width or more from the surface on one side, so
-//! it has the dense field's sign everywhere and is never nearer the surface than the band.
-//! The solid's surface, its volume, extent and every ray's crossings are the dense field's.
-//! A sparse field made otherwise, as the GPU makes one from its parts
-//! ([`SparseField::from_parts`]), answers so only if its bricks are where these rules put
-//! them: one missing bricks where the surface is, as a step that ran out of them leaves,
-//! has the coarse grid's sign there, and the surface can be lost.
+//! The fine grid is cut into cells of [`BRICK`]³ voxels. A cell gets a brick in either of these
+//! cases, looking at its own values and those one voxel past it:
+//!
+//! - The values change sign.
+//! - One of the values is within [`BAND_VOXELS`] voxels of the surface. How far a value is from
+//!   the surface is judged by how steep the field is around that cell, not by the steepness of
+//!   the whole field. A steep field therefore keeps as many voxels around its surface as a true
+//!   distance does.
+//!
+//! A brick holds (`BRICK` + 1)³ values: the cell's own voxels, and the first layer of the cells
+//! after it. Those cells hold that layer too, but with a copy here, sampling anywhere in a cell
+//! needs only its own brick. The coarse grid holds the field at the corners of the cells.
+//!
+//! # How the answers compare to a dense field's
+//!
+//! Read through [`Field`], a sparse field gives the same answers as the dense field it was made
+//! from wherever a brick holds the voxels that are read. That covers the band around the
+//! surface, and so the surface itself and its normals. It is certain for a field no steeper than
+//! a distance; for a steeper one, it depends on the steepness measured around each cell.
+//!
+//! Elsewhere, values are interpolated from the corners of the cell. Those corners are all at
+//! least a band's width from the surface, on the same side. The result therefore always has the
+//! dense field's sign, and is never closer to the surface than the band. The solid's surface,
+//! volume and extent, and the points where rays cross it, are the same as the dense field's.
+//!
+//! This only holds if the bricks are where the rules above put them. A field made from parts
+//! ([`SparseField::from_parts`]), as the GPU does, may lack bricks where the surface is, for
+//! example after a step that ran out of them. There it has the coarse grid's sign, and the
+//! surface can be lost.
 
 use glam::{IVec3, UVec3};
 
@@ -28,43 +40,48 @@ use crate::{
     grid::SdfGrid,
 };
 
-/// Fine voxels along each side of a brick.
+/// The number of fine voxels along each side of a brick's cell.
 pub const BRICK: u32 = 8;
 
-/// Values a brick holds along each side: its own and the next cell's first layer.
+/// The number of values a brick holds along each side: its own cell's, and the first layer of
+/// the next cell.
 const SIDE: u32 = BRICK + 1;
 
-/// How near the surface, in voxels, a value must be for its cell to get a brick: past the
-/// farthest voxel a normal at the surface reads, its central differences a voxel either
-/// way interpolated between voxels, at most √6 voxels from where it crosses.
+/// How close to the surface a value must be, in voxels, for its cell to get a brick. This is
+/// more than the distance to the farthest voxel that is read for a normal at the surface. A
+/// normal uses central differences one voxel each way, interpolated between voxels, which reads
+/// voxels at most √6 voxels from the surface.
 pub const BAND_VOXELS: f32 = 3.0;
 
-/// How far past its cell, in voxels, a cell's steepness is judged: the field between a
-/// crossing just outside the cell and the voxels inside it a normal reads.
+/// How many voxels past a cell are also used to judge how steep the field is there. This covers
+/// the field between a crossing just outside the cell and the voxels inside it that a normal
+/// reads.
 const REACH: u32 = 1;
 
-/// A cell without a brick, in the table.
+/// Marks a cell without a brick in the table.
 const EMPTY: u32 = u32::MAX;
 
-/// A field on a grid, kept as a coarse grid with bricks near the surface; read it through
+/// A field on a grid, stored as a coarse grid with bricks near the surface. Read it through
 /// [`Field::sparse`].
 #[derive(Clone, Debug)]
 pub struct SparseField {
     grid: SdfGrid,
-    /// Cells along each axis: the fine resolution over [`BRICK`], rounded up.
+    /// The number of cells along each axis: the fine resolution divided by [`BRICK`], rounded
+    /// up.
     cells: UVec3,
-    /// The field at the cells' corners, `cells + 1` of them along each axis, x fastest.
+    /// The field at the corners of the cells. There are `cells + 1` corners along each axis,
+    /// with x changing fastest.
     coarse: Vec<f32>,
-    /// Each cell's brick, as its place in `bricks`, or [`EMPTY`].
+    /// The position of each cell's brick in `bricks`, or [`EMPTY`].
     table: Vec<u32>,
-    /// The bricks, [`SIDE`]³ values each, x fastest.
+    /// The bricks, with [`SIDE`]³ values each, x changing fastest.
     bricks: Vec<f32>,
-    /// Whether its surface may reach a cell without a brick: see [`Self::leaked`].
+    /// Whether the surface may reach a cell without a brick: see [`Self::leaked`].
     leaked: bool,
 }
 
 impl SparseField {
-    /// The sparse field holding `field`.
+    /// Makes a sparse field from `field`.
     pub fn from_dense(field: &Field) -> Self {
         let grid = field.grid;
         let last = grid.resolution - 1;
@@ -81,7 +98,7 @@ impl SparseField {
         let mut around = Vec::with_capacity(WINDOW.pow(3) as usize);
         for cell in box_indices(cells) {
             let origin = cell * BRICK;
-            // Past the grid's faces, the nearest voxel's value, as sampling holds it.
+            // Past the grid's faces, use the nearest voxel's value, as sampling does.
             let voxel = |local: UVec3| {
                 let index = (origin + local).as_ivec3() - REACH as i32;
                 field.at(index.clamp(IVec3::ZERO, last.as_ivec3()).as_uvec3())
@@ -105,10 +122,14 @@ impl SparseField {
         sparse
     }
 
-    /// The sparse field on `grid` made of its parts, as the GPU holds one: `coarse`, the
-    /// field at the cells' corners, `cells + 1` along each axis, x fastest; `table`, each
-    /// cell's brick or `u32::MAX`; and `bricks`, (`BRICK` + 1)³ values each, x fastest.
-    /// `None` if the parts do not fit the grid or each other.
+    /// Makes the sparse field on `grid` from its parts, which is how the GPU stores one:
+    ///
+    /// - `coarse` is the field at the corners of the cells, `cells + 1` along each axis, x
+    ///   changing fastest.
+    /// - `table` has each cell's brick, or `u32::MAX`.
+    /// - `bricks` has (`BRICK` + 1)³ values for each brick, x changing fastest.
+    ///
+    /// The result is `None` if the parts do not fit the grid or each other.
     pub fn from_parts(
         grid: SdfGrid,
         coarse: Vec<f32>,
@@ -134,15 +155,16 @@ impl SparseField {
         })
     }
 
-    /// The field, its surface known to reach cells without a brick, as a step's can that
-    /// is steeper than its corners show and still leaked after its rounds: readers then
-    /// read those cells voxel by voxel, rather than taking each as of one sign.
+    /// Sets whether the field's surface is known to reach cells without a brick. This can happen
+    /// to the output of a step that is steeper than its corners show, if repeated runs did not
+    /// fix it. Cells without a brick are then read voxel by voxel, instead of being treated as
+    /// wholly on one side.
     pub fn leaked(self, leaked: bool) -> Self {
         Self { leaked, ..self }
     }
 
-    /// Whether every cell without a brick is of one sign, and so are the voxels past it its
-    /// brick would hold: true unless the field [`Self::leaked`].
+    /// Whether, for every cell without a brick, all the values its brick would hold have the
+    /// same sign. This is true unless the field [`Self::leaked`].
     pub(crate) fn one_sign_without_bricks(&self) -> bool {
         !self.leaked
     }
@@ -151,7 +173,7 @@ impl SparseField {
         self.grid
     }
 
-    /// The field at the cells' corners: see [`Self::from_parts`].
+    /// The field at the corners of the cells: see [`Self::from_parts`].
     pub fn coarse(&self) -> &[f32] {
         &self.coarse
     }
@@ -161,12 +183,12 @@ impl SparseField {
         &self.table
     }
 
-    /// The bricks' values: see [`Self::from_parts`].
+    /// The values of the bricks: see [`Self::from_parts`].
     pub fn bricks(&self) -> &[f32] {
         &self.bricks
     }
 
-    /// How many cells there are, and how many have a brick.
+    /// The number of cells, with or without a brick.
     pub fn cell_count(&self) -> usize {
         self.table.len()
     }
@@ -179,7 +201,7 @@ impl SparseField {
         (cell.x + cell.y * self.cells.x + cell.z * self.cells.x * self.cells.y) as usize
     }
 
-    /// Cells along each axis.
+    /// The number of cells along each axis.
     #[cfg(test)]
     pub(crate) fn cells(&self) -> UVec3 {
         self.cells
@@ -190,15 +212,16 @@ impl SparseField {
         self.table[self.cell_index(cell)] != EMPTY
     }
 
-    /// Whether `cell`, which has no brick, is inside the solid: every value in it is a
-    /// band's width or more from the surface, on one side.
+    /// Whether `cell`, which must have no brick, is inside the solid. All of its values are at
+    /// least a band's width from the surface, on the same side.
     pub(crate) fn far_inside(&self, cell: UVec3) -> bool {
         self.far(cell * BRICK, cell) < 0.0
     }
 
-    /// Whether every voxel from `low` to `high` is inside the solid, or every one outside it,
-    /// as far as their cells tell: `None` if one has a brick, or they are on both sides. Not
-    /// for a field that [`Self::leaked`].
+    /// Whether the voxels from `low` to `high` are all inside the solid (`true`) or all outside
+    /// (`false`), judged by their cells alone. The result is `None` if any of those cells has a
+    /// brick, or if they are not all on the same side. This must not be used on a field that
+    /// [`Self::leaked`].
     pub(crate) fn side_between(&self, low: UVec3, high: UVec3) -> Option<bool> {
         let (low, high) = (low / BRICK, high / BRICK);
         let mut side = None;
@@ -222,12 +245,12 @@ impl SparseField {
         side
     }
 
-    /// The cells with bricks, by their place along each axis.
+    /// The cells that have bricks, by their position along each axis.
     pub(crate) fn brick_cells(&self) -> impl Iterator<Item = UVec3> + '_ {
         box_indices(self.cells).filter(|&cell| self.table[self.cell_index(cell)] != EMPTY)
     }
 
-    /// The value at `local` in `cell`'s brick, if it has one.
+    /// The value at `local` in the brick of `cell`, if the cell has one.
     fn in_brick(&self, cell: UVec3, local: UVec3) -> Option<f32> {
         let slot = self.table[self.cell_index(cell)];
         (slot != EMPTY).then(|| {
@@ -236,15 +259,16 @@ impl SparseField {
         })
     }
 
-    /// The field at voxel `index`'s centre: from a brick holding it, the cell's own or,
-    /// for a voxel on a cell's low faces, the brick of a cell before, which holds it too;
-    /// otherwise from the coarse grid.
+    /// The field at the centre of voxel `index`. It comes from a brick if one holds the voxel,
+    /// and otherwise from the coarse grid. The brick may be that of the voxel's own cell or, for
+    /// a voxel on the cell's low faces, that of a cell before it, which holds the voxel too.
     pub(crate) fn at(&self, index: UVec3) -> f32 {
         let (cell, local) = (index / BRICK, index % BRICK);
         if let Some(value) = self.in_brick(cell, local) {
             return value;
         }
-        // Along each axis, the cell itself, then the one before where it holds the voxel.
+        // Along each axis, try the cell itself, then the one before it if that holds the voxel
+        // too.
         let back = local.cmpeq(UVec3::ZERO) & cell.cmpgt(UVec3::ZERO);
         if back.any() {
             for corner in 1..8u32 {
@@ -261,8 +285,8 @@ impl SparseField {
         self.far(index, cell)
     }
 
-    /// The field at voxel `index` and the seven after it along the axes, bit 0 of each one's
-    /// place standing for +x, bit 1 for +y and bit 2 for +z.
+    /// The field at voxel `index` and at the seven voxels after it along the axes. In each one's
+    /// position in the array, bit 0 stands for +x, bit 1 for +y and bit 2 for +z.
     pub(crate) fn cube(&self, index: UVec3) -> [f32; 8] {
         let (cell, local) = (index / BRICK, index % BRICK);
         let slot = self.table[self.cell_index(cell)];
@@ -270,7 +294,7 @@ impl SparseField {
         if slot == EMPTY {
             return std::array::from_fn(|i| self.at(index + step(i)));
         }
-        // All are in the brick, which holds the first layer of the cells after it.
+        // The brick has all eight, as it also holds the first layer of the cells after it.
         let brick = &self.bricks[slot as usize * SIDE.pow(3) as usize..][..SIDE.pow(3) as usize];
         std::array::from_fn(|i| {
             let at = local + step(i);
@@ -278,9 +302,10 @@ impl SparseField {
         })
     }
 
-    /// The field at voxel `index`, in `cell`, which has no brick: its corners interpolated.
-    /// Every value in the cell is a band's width or more from the surface, on one side, so
-    /// its corners are too, and so is what lies between them.
+    /// The field at voxel `index`, which lies in `cell`, a cell without a brick, interpolated
+    /// from the cell's corners. All of the cell's values are at least a band's width from the
+    /// surface, on the same side. That includes the corners, and so everything interpolated
+    /// between them.
     fn far(&self, index: UVec3, cell: UVec3) -> f32 {
         let last = self.grid.resolution - 1;
         let low = corner_voxel(cell, last);
@@ -302,9 +327,9 @@ impl SparseField {
                 }
             }
         }
-        // Each face of the cell a neighbour's brick holds bounds the field here: it changes
-        // no faster than a distance, so it is within the distance to the face of the value
-        // there, straight across.
+        // Where a neighbour has a brick, it holds exact values on the face it shares with this
+        // cell. The field changes no faster than a distance does, so its value here differs from
+        // the one straight across on that face by at most the distance to the face.
         let h = self.grid.voxel_size;
         let (mut low_bound, mut high_bound) = (f32::NEG_INFINITY, f32::INFINITY);
         for axis in 0..3 {
@@ -340,15 +365,15 @@ impl SparseField {
         value.clamp(low_bound.min(high_bound), high_bound)
     }
 
-    /// How many voxels are solid, as [`Field::volume`] counts them: voxel by voxel in
-    /// bricks, and whole cells by their sign elsewhere, where every voxel is a band's width
-    /// or more from the surface, so wholly in or out.
+    /// How many voxels are solid, counted as [`Field::volume`] does. Voxels in bricks are
+    /// counted one by one. Other cells are counted whole by their sign, because all their voxels
+    /// are at least a band's width from the surface, and so wholly inside or outside.
     pub(crate) fn filled(&self) -> f64 {
         let h = self.grid.voxel_size;
         let mut total = 0.0;
         for cell in box_indices(self.cells) {
             let origin = cell * BRICK;
-            // A cell at the grid's far faces may have fewer voxels.
+            // Cells at the far faces of the grid may have fewer voxels.
             let own = (self.grid.resolution - origin).min(UVec3::splat(BRICK));
             let slot = self.table[self.cell_index(cell)];
             total += if slot == EMPTY {
@@ -367,14 +392,16 @@ impl SparseField {
     }
 }
 
-/// The values a cell's brick is chosen by along each side: its brick's and [`REACH`] more
-/// either way.
+/// The number of values along each side of the box that decides whether a cell gets a brick:
+/// those of its brick, and [`REACH`] more on both sides.
 const WINDOW: u32 = SIDE + 2 * REACH;
 
-/// Whether a cell whose [`WINDOW`]³ values are `values`, on voxels `voxel_size` wide, comes
-/// within the band of the surface: whether its values change sign, or the nearest to zero
-/// is within [`BAND_VOXELS`] voxels of it at the cell's own steepness, or at a distance's
-/// where the cell is shallower.
+/// Whether a cell comes close enough to the surface to need a brick. `values` are the
+/// [`WINDOW`]³ values in and around the cell, on voxels `voxel_size` wide.
+///
+/// This is true if the values change sign, or if the one nearest to zero is within
+/// [`BAND_VOXELS`] voxels of the surface. The latter is judged by how steep the field is around
+/// the cell, but never as less steep than a distance.
 fn near_surface(values: &[f32], voxel_size: f32) -> bool {
     let (low, high) = values
         .iter()
@@ -384,7 +411,7 @@ fn near_surface(values: &[f32], voxel_size: f32) -> bool {
     if low <= 0.0 && high >= 0.0 {
         return true;
     }
-    // The most the field changes between neighbours.
+    // The most that the field changes between neighbouring voxels.
     let index = |x: u32, y: u32, z: u32| (x + y * WINDOW + z * WINDOW * WINDOW) as usize;
     let mut step = 0.0f32;
     for (x, y, z) in box_indices(UVec3::splat(WINDOW)).map(|i| (i.x, i.y, i.z)) {
@@ -399,13 +426,13 @@ fn near_surface(values: &[f32], voxel_size: f32) -> bool {
     low.abs().min(high.abs()) <= BAND_VOXELS * voxel_size * steepness
 }
 
-/// The voxel at the corner of cells `corner` away from the grid's first: the corner's own,
-/// or the last along an axis where the grid ends before it.
+/// The voxel at a corner of the cells, where `corner` counts cells from the grid's first corner.
+/// Along an axis where the grid ends before that corner, it is the last voxel.
 fn corner_voxel(corner: UVec3, last: UVec3) -> UVec3 {
     (corner * BRICK).min(last)
 }
 
-/// Every index in a box of `size`, x fastest.
+/// Every index in a box of `size`, with x changing fastest.
 pub(crate) fn box_indices(size: UVec3) -> impl Iterator<Item = UVec3> {
     (0..size.z).flat_map(move |z| {
         (0..size.y).flat_map(move |y| (0..size.x).map(move |x| UVec3::new(x, y, z)))
@@ -419,7 +446,7 @@ mod tests {
     use super::*;
     use crate::{geometry::Aabb, surface_nets};
 
-    /// A grid whose sides are not whole cells, so the last cells are partial.
+    /// A grid whose sides are not a whole number of cells, so that the last cells are partial.
     fn grid() -> SdfGrid {
         let grid = SdfGrid::fit(
             &Aabb::new(Vec3::new(-1.3, -1.1, -1.0), Vec3::new(1.4, 1.2, 1.0)),
@@ -445,15 +472,15 @@ mod tests {
         p.length() - 1.0
     }
 
-    /// A hollow ball with a hole bored through it: walls a few voxels thick, and surface in
-    /// cells of every kind.
+    /// A hollow ball with a hole bored through it. Its walls are a few voxels thick, and its
+    /// surface passes through cells of every kind.
     fn bored_shell(p: Vec3) -> f32 {
         let shell = sphere(p).max(0.85 - p.length());
         let bore = Vec2::new(p.x, p.z).length() - 0.3;
         shell.max(-bore)
     }
 
-    /// Points in and a little past the grid, the same each run.
+    /// Points in the grid and a little past it, the same ones on every run.
     fn points(grid: &SdfGrid, count: usize) -> Vec<Vec3> {
         let bounds = grid.bounds();
         let (min, size) = (bounds.min - 0.2, bounds.extent() + 0.4);
@@ -469,8 +496,9 @@ mod tests {
             .collect()
     }
 
-    /// Checks `sparse` answers as `dense` does: the same values in the band, the same sign
-    /// and no nearer the surface outside it, and the same surface.
+    /// Checks that `sparse` gives the same answers as `dense`. In the band, the values must be
+    /// the same. Outside it, the sign must be the same, and the value no closer to the surface
+    /// than the band. The surface must be the same too.
     fn answers_alike(dense: Field, sparse: Field) {
         let grid = dense.grid;
         let band = BAND_VOXELS * grid.voxel_size;
@@ -489,7 +517,8 @@ mod tests {
                 "at {p}: {d} against {s}"
             );
         }
-        // What the sparse field is made of bounds every value it gives.
+        // Every value of the sparse field lies between the least and the greatest that it
+        // stores.
         let (low, high) = sparse
             .values_held()
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), v| {
@@ -513,7 +542,7 @@ mod tests {
             );
         }
         let ends = points(&grid, 400);
-        // And along each axis, through cells without bricks a long way.
+        // Also cast rays along each axis, which cross many cells without bricks.
         let axes = ends[..60].iter().enumerate().map(|(i, &origin)| {
             let axis = [Vec3::X, Vec3::NEG_Y, Vec3::Z][i % 3];
             [origin - axis * 3.0, axis]
@@ -552,9 +581,9 @@ mod tests {
         answers_alike(dense, Field::sparse(&sparse));
     }
 
-    /// A solid box fills whole cells without bricks, inside, against bricks on its flat
-    /// faces: its extent, found from those cells and the bricks they meet, is the dense
-    /// field's in every region, each cutting through cells.
+    /// A solid box has whole cells without bricks inside it, next to bricks along its flat
+    /// faces. Its extent is worked out from both. It must match the dense field's in every
+    /// region, and each region here cuts through cells.
     #[test]
     fn a_solid_box_has_its_dense_extent_in_every_region() {
         let grid = grid();
@@ -569,7 +598,7 @@ mod tests {
             .filter(|&cell| !sparse.has_brick(cell) && sparse.far_inside(cell))
             .count();
         assert!(far_inside > 8, "{far_inside} cells wholly inside");
-        // A ray crosses such a cell without sampling it, along an axis or not.
+        // A ray crosses such a cell without sampling it, whether or not it runs along an axis.
         let field = Field::sparse(&sparse);
         let middle = grid.voxel_center(sparse.cells() / 2 * BRICK + BRICK / 2);
         for direction in [Vec3::X, Vec3::NEG_Z, Vec3::ONE.normalize()] {
@@ -591,8 +620,8 @@ mod tests {
         }
     }
 
-    /// A field far steeper than a distance still gets bricks wherever it changes sign, so
-    /// its surface is kept, though its values pass the band within a voxel of it.
+    /// A field far steeper than a distance still gets bricks wherever it changes sign, so its
+    /// surface is kept, even though its values leave the band within a voxel of it.
     #[test]
     fn a_steep_field_keeps_its_surface() {
         let grid = grid();
@@ -602,7 +631,7 @@ mod tests {
         answers_alike(dense, Field::sparse(&sparse));
     }
 
-    /// At a resolution where cells are small beside the model, most have no brick.
+    /// When cells are small compared to the model, most of them have no brick.
     #[test]
     fn bricks_are_kept_only_near_the_surface() {
         let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 192, 8).unwrap();
@@ -613,7 +642,7 @@ mod tests {
         assert!(bricks > 0 && bricks * 3 < cells, "{bricks} of {cells}");
     }
 
-    /// Away from the surface, the coarse grid stands in for the field, near enough for
+    /// Away from the surface, the coarse grid stands in for the field. It is accurate enough for
     /// steps that read far from the surface.
     #[test]
     fn far_from_the_surface_the_field_is_roughly_kept() {
@@ -659,14 +688,14 @@ mod tests {
         assert!(made(coarse[1..].to_vec(), table.clone(), bricks.clone()).is_none());
         assert!(made(coarse.clone(), table[1..].to_vec(), bricks.clone()).is_none());
         assert!(made(coarse.clone(), table.clone(), bricks[1..].to_vec()).is_none());
-        // A table pointing past the bricks.
+        // This table points past the end of the bricks.
         let side = SIDE.pow(3) as usize;
         assert!(made(coarse, table, bricks[side..].to_vec()).is_none());
     }
 
-    /// A field whose surface leaked into cells without bricks, here one with none at all and
-    /// a corner inside, is read voxel by voxel: its size, its rays and its mesh are those of
-    /// the same values held dense.
+    /// A field is read voxel by voxel if its surface leaked into cells without bricks. The one
+    /// here has no bricks at all, and one corner inside. Its size, its ray crossings and its
+    /// mesh must match those of the same values in a dense field.
     #[test]
     fn a_leaked_field_is_read_voxel_by_voxel() {
         let grid = SdfGrid::fit(&Aabb::new(Vec3::ZERO, Vec3::ONE), 16, 0).unwrap();

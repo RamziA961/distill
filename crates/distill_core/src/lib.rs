@@ -1,8 +1,9 @@
-//! distill's model, apart from any engine: meshes, fields, and the objects they are saved in.
+//! distill's model, independent of any engine: meshes, fields, and the objects they are saved
+//! in.
 //!
-//! Nothing here depends on Bevy or on a GPU API, so it can be unit tested on any
-//! machine. Types that are uploaded to the GPU are plain `#[repr(C)]` structs whose
-//! layout matches the shader structs they are read as.
+//! Nothing here depends on Bevy or on a GPU API, so it can be unit tested on any machine. Types
+//! that are uploaded to the GPU are plain `#[repr(C)]` structs, laid out like the shader structs
+//! that read them.
 
 pub mod bvh;
 pub mod field;

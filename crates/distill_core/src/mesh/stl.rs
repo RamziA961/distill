@@ -1,19 +1,21 @@
-//! Reading STL, binary or text: triangles alone, each with corners of its own.
+//! Reads STL, binary or text. The format stores separate triangles, each with corners of its
+//! own.
 
 use glam::Vec3;
 
 use super::{ReadMeshError, TriangleMesh, coordinates, joined};
 
-/// A binary file's header, whatever is in it, and the number of triangles after it.
+/// The size of a binary file's header, which can contain anything. The number of triangles
+/// follows it.
 const HEADER_BYTES: usize = 80;
 const START_BYTES: usize = HEADER_BYTES + 4;
-/// A triangle: its normal, its three corners and two bytes with no set meaning.
+/// The size of a triangle: its normal, its three corners, and two bytes with no set meaning.
 const TRIANGLE_BYTES: usize = 50;
 
 impl TriangleMesh {
     /// Reads the mesh in an STL file's `bytes`. Corners in exactly the same place become one
-    /// vertex, so triangles that met in the file share their edges; a triangle left with
-    /// fewer than three corners has no area and is dropped.
+    /// vertex, so triangles that met in the file share their edges. A triangle left with fewer
+    /// than three corners has no area, and is dropped.
     pub fn read_stl(bytes: &[u8]) -> Result<Self, ReadMeshError> {
         let corners = match binary_triangles(bytes) {
             Some(triangles) => binary_corners(triangles?)?,
@@ -23,8 +25,8 @@ impl TriangleMesh {
     }
 }
 
-/// The triangles of a binary file, or `None` for a text one. Binary files may start with
-/// `solid` too, as text ones do, so the size they give themselves goes first.
+/// The triangles of a binary file, or `None` for a text one. Text files start with `solid`, but
+/// binary files may too, so the size that a binary file states is checked first.
 fn binary_triangles(bytes: &[u8]) -> Option<Result<&[u8], ReadMeshError>> {
     let first = bytes.trim_ascii_start().get(..5);
     let is_text = first.is_some_and(|word| word.eq_ignore_ascii_case(b"solid"));
@@ -36,7 +38,7 @@ fn binary_triangles(bytes: &[u8]) -> Option<Result<&[u8], ReadMeshError>> {
     if is_text && rest.len() != size {
         return None;
     }
-    // Some programs write more after the triangles.
+    // Some programs write more data after the triangles.
     Some(rest.get(..size).ok_or(ReadMeshError::CutShort))
 }
 
@@ -48,7 +50,8 @@ fn binary_corners(triangles: &[u8]) -> Result<Vec<[Vec3; 3]>, ReadMeshError> {
         .map(|(triangle, number)| {
             let (floats, _) = triangle.as_chunks::<4>();
             let float = |i: usize| f32::from_le_bytes(floats[i]);
-            // The normal is first; the corners' order says as much.
+            // The normal comes first, and is skipped, as the order of the corners gives the same
+            // direction.
             let corners = [3, 6, 9].map(|i| Vec3::new(float(i), float(i + 1), float(i + 2)));
             let finite = corners.iter().all(|corner| corner.is_finite());
             finite
@@ -84,7 +87,7 @@ fn text_corners(text: &str) -> Result<Vec<[Vec3; 3]>, ReadMeshError> {
 mod tests {
     use super::*;
 
-    /// A tetrahedron: four triangles, whose twelve corners are four vertices.
+    /// A tetrahedron: four triangles, whose twelve corners make four vertices.
     fn tetrahedron() -> TriangleMesh {
         TriangleMesh {
             positions: vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::Z],
@@ -158,7 +161,7 @@ mod tests {
         assert_eq!(read(&whole[..40]), ReadMeshError::CutShort);
         assert_eq!(read(&[0; START_BYTES]), ReadMeshError::NoTriangles);
         let mut broken = whole;
-        // The second triangle's first corner.
+        // This is the second triangle's first corner.
         let at = START_BYTES + TRIANGLE_BYTES + 12;
         broken[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         assert_eq!(read(&broken), ReadMeshError::Triangle(2));

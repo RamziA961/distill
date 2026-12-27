@@ -4,11 +4,11 @@ use glam::{IVec3, UVec3, Vec3};
 
 use crate::{geometry::Aabb, sparse::BRICK};
 
-/// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size`
-/// wide, starting at `min`.
+/// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size` wide,
+/// starting at `min`.
 ///
-/// Voxel `(x, y, z)` holds the field's value at its center and is stored at index
-/// `x + y * resolution.x + z * resolution.x * resolution.y`.
+/// Voxel `(x, y, z)` holds the field's value at the voxel's centre. It is stored at index `x + y
+/// * resolution.x + z * resolution.x * resolution.y`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfGrid {
     pub min: Vec3,
@@ -16,8 +16,8 @@ pub struct SdfGrid {
     pub resolution: UVec3,
 }
 
-/// The most voxels a grid has along any axis: the size of 3D texture every GPU wgpu
-/// supports can hold.
+/// The most voxels a grid can have along any axis. Every GPU that wgpu supports can hold a 3D
+/// texture of this size.
 pub const MAX_AXIS_VOXELS: u32 = 2048;
 
 /// Why an [`SdfGrid`] could not be fitted.
@@ -32,13 +32,14 @@ pub enum GridError {
 }
 
 impl SdfGrid {
-    /// The finest grid of at most about `resolution`³ voxels, and at most
-    /// [`MAX_AXIS_VOXELS`] along any axis, centered on `bounds` with a margin around them.
-    /// The margin is the same on every side: what `margin` voxels are along the longest
-    /// axis of a cube of `resolution`³ voxels fitted to `bounds`, so for cubic bounds the
-    /// grid is that cube. A box grid spends its voxels on the box the bounds fill rather
-    /// than on a cube around their longest side, so a long, flat or thin model gets
-    /// smaller voxels.
+    /// The finest grid that fits around `bounds`, centred on them, with a margin on every side.
+    /// It has at most about `resolution`³ voxels, and at most [`MAX_AXIS_VOXELS`] along any
+    /// axis.
+    ///
+    /// The margin has the same width on every side. That width is `margin` voxels of a cube of
+    /// `resolution`³ voxels fitted to `bounds`, so for cubic bounds the grid is that cube. For
+    /// other bounds, the voxels are spent on the box that the bounds fill instead of on a cube
+    /// around their longest side. A long, flat or thin model therefore gets smaller voxels.
     pub fn fit(bounds: &Aabb, resolution: u32, margin: u32) -> Result<Self, GridError> {
         let inner = resolution.saturating_sub(2 * margin);
         if inner == 0 {
@@ -50,7 +51,7 @@ impl SdfGrid {
             return Err(GridError::DegenerateBounds(*bounds));
         }
 
-        // The padded box, then cubic voxels that share `resolution`³ among its volume.
+        // Pad the box first, then share `resolution`³ cubic voxels out over its volume.
         let pad = longest * margin as f32 / inner as f32;
         debug_assert_eq!(Self::margin_width(bounds, resolution, margin), Some(pad));
         let padded = bounds.extent() + Vec3::splat(2.0 * pad);
@@ -59,7 +60,7 @@ impl SdfGrid {
         let mut voxel_size =
             ((volume / budget).cbrt() as f32).max(padded.max_element() / MAX_AXIS_VOXELS as f32);
         let counts = |voxel_size: f32| (padded / voxel_size).ceil().as_uvec3().max(UVec3::ONE);
-        // Rounding each axis up can go over the budget; grow the voxels until it does not.
+        // Rounding each axis up can exceed the budget, so grow the voxels until it does not.
         while counts(voxel_size).as_dvec3().element_product() > budget {
             voxel_size *= 1.001;
         }
@@ -71,9 +72,9 @@ impl SdfGrid {
         })
     }
 
-    /// This grid with at least `low` and `high` more on each side, in model units, in whole
-    /// cells of [`BRICK`] voxels: the voxels it had stay where they were, and so do the
-    /// cells, so what was sampled in them holds on the larger grid.
+    /// This grid, extended by at least `low` and `high` on each side, in model units. It grows
+    /// by whole cells of [`BRICK`] voxels, so its existing voxels and cells stay where they
+    /// were, and whatever was sampled in them is still valid on the larger grid.
     pub fn grown(&self, low: Vec3, high: Vec3) -> Self {
         let cell = BRICK as f32 * self.voxel_size;
         let cells = |room: Vec3| (room.max(Vec3::ZERO) / cell).ceil().as_uvec3();
@@ -85,23 +86,24 @@ impl SdfGrid {
         }
     }
 
-    /// How many cells of [`BRICK`] voxels this grid's first lies from `other`'s along each
-    /// axis, if the two have the same voxels where both reach: `cell + offset` in `other` is
-    /// `cell` in this grid. `None` if their voxels differ in size or lie apart.
+    /// How this grid's cells of [`BRICK`] voxels line up with those of `other`: `cell` in this
+    /// grid is `cell + offset` in `other`. The result is `None` if the two grids' voxels differ
+    /// in size, or do not lie in the same places.
     pub fn cells_from(&self, other: &Self) -> Option<IVec3> {
         if self.voxel_size != other.voxel_size {
             return None;
         }
         let cells = (self.min - other.min) / (BRICK as f32 * self.voxel_size);
         let whole = cells.round();
-        // Rounding apart: a hundredth of a voxel moves no value by more.
+        // Rounding can move the grids slightly apart. A hundredth of a voxel is too little to
+        // change any value by more than that.
         let apart = (cells - whole).abs().max_element() * BRICK as f32;
         (apart < 0.01).then(|| whole.as_ivec3())
     }
 
-    /// How far beyond `bounds` [`Self::fit`] leaves its margin on every side, given the
-    /// same arguments, or `None` where it cannot fit a grid. The grid may reach a little
-    /// further on an axis, where rounding to whole voxels adds some.
+    /// The width of the margin that [`Self::fit`] leaves on every side of `bounds`, given the
+    /// same arguments, or `None` where it cannot fit a grid. Along some axes, the grid may reach
+    /// a little further, because its size is rounded to whole voxels.
     pub fn margin_width(bounds: &Aabb, resolution: u32, margin: u32) -> Option<f32> {
         let inner = resolution.saturating_sub(2 * margin);
         let longest = bounds.extent().max_element();
@@ -122,7 +124,7 @@ impl SdfGrid {
         self.resolution.as_usizevec3().element_product()
     }
 
-    /// Where voxel `index` is sampled.
+    /// The point where voxel `index` is sampled.
     pub fn voxel_center(&self, index: UVec3) -> Vec3 {
         self.min + (index.as_vec3() + 0.5) * self.voxel_size
     }
@@ -135,7 +137,7 @@ impl SdfGrid {
         })
     }
 
-    /// Position of voxel `index` in the grid's storage.
+    /// The position of voxel `index` in the grid's storage.
     pub fn linear_index(&self, index: UVec3) -> usize {
         let [nx, ny, _] = self.resolution.to_array().map(|n| n as usize);
         index.x as usize + index.y as usize * nx + index.z as usize * nx * ny
@@ -168,7 +170,7 @@ mod tests {
         assert!(grid.voxel_size < cube / 2.0, "voxels {}", grid.voxel_size);
         assert!(grid.voxel_count() <= 64usize.pow(3));
         assert!(grid.bounds().center().abs_diff_eq(bounds.center(), 1e-5));
-        // The cube's margin, in model units, on every side.
+        // Every side has the cube's margin, in model units.
         let gap = (bounds.min - grid.min)
             .min_element()
             .min((grid.bounds().max - bounds.max).min_element());

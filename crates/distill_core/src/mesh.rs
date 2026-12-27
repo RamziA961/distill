@@ -1,4 +1,4 @@
-//! Indexed triangle meshes, and the files they are read from and written to.
+//! Indexed triangle meshes, and the file formats they are read from and written to.
 
 use std::io::{self, Write};
 
@@ -12,7 +12,7 @@ mod gltf;
 mod obj;
 mod stl;
 
-/// Why a mesh file could not be read. Lines and triangles are counted from 1.
+/// The reasons a mesh file could not be read. Lines and triangles are counted from 1.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReadMeshError {
     #[error("the vertex on line {0} is not three numbers")]
@@ -39,16 +39,16 @@ pub enum ReadMeshError {
     TooManyTriangles,
 }
 
-/// The most triangles a mesh may be read with, whatever its format, so that one read from any
-/// of them can be saved in an object and read back.
+/// The most triangles a mesh may have when it is read. The limit is the same for every format,
+/// so that a mesh read from any of them can be saved in an object and opened again.
 #[cfg(not(test))]
 pub(crate) const MOST_TRIANGLES: usize = 50_000_000;
-/// Few enough to test with.
+/// A limit low enough to reach in tests.
 #[cfg(test)]
 pub(crate) const MOST_TRIANGLES: usize = 10_000;
 
-/// The mesh of `triangles`, corners in the same place made one vertex. A triangle left with
-/// fewer than three corners has no area and is dropped.
+/// Makes a mesh of `triangles`, turning corners in the same place into one vertex. A triangle
+/// left with fewer than three corners has no area, and is dropped.
 fn joined(triangles: &[[Vec3; 3]]) -> Result<TriangleMesh, ReadMeshError> {
     if triangles.len() > MOST_TRIANGLES {
         return Err(ReadMeshError::TooManyTriangles);
@@ -57,7 +57,7 @@ fn joined(triangles: &[[Vec3; 3]]) -> Result<TriangleMesh, ReadMeshError> {
     let mut vertices: FxHashMap<[u32; 3], u32> = FxHashMap::default();
     for corners in triangles {
         let triangle = corners.map(|corner| {
-            // Adding zero makes -0 the 0 it equals.
+            // Adding zero turns -0 into 0, as the two are equal but have different bits.
             let bits = (corner + Vec3::ZERO).to_array().map(f32::to_bits);
             *vertices.entry(bits).or_insert_with(|| {
                 mesh.positions.push(corner);
@@ -75,14 +75,14 @@ fn joined(triangles: &[[Vec3; 3]]) -> Result<TriangleMesh, ReadMeshError> {
     Ok(mesh)
 }
 
-/// The point the next three of `words` give, if they are numbers.
+/// Reads a point from the next three of `words`, if they are numbers.
 fn coordinates<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<Vec3> {
     let mut next = || words.next()?.parse().ok();
     let point = Vec3::new(next()?, next()?, next()?);
     point.is_finite().then_some(point)
 }
 
-/// An indexed triangle mesh. Triangles wind counter-clockwise seen from outside.
+/// An indexed triangle mesh. Seen from outside, its triangles wind counter-clockwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TriangleMesh {
     pub positions: Vec<Vec3>,
@@ -103,11 +103,12 @@ impl TriangleMesh {
         (0..self.triangles.len()).map(|i| self.triangle(i))
     }
 
-    /// A normal for each corner of each triangle, to shade the mesh by: the normals of the
-    /// triangles about its vertex, by their areas, but for those turned more than
-    /// `sharpest` radians from its own. So what is round looks round, and edges stay sharp.
+    /// A normal for each corner of each triangle, for shading the mesh. It is the average of the
+    /// normals of the triangles around that vertex, weighted by their areas. Triangles whose
+    /// normal differs from this triangle's by more than `sharpest` radians are left out. Round
+    /// surfaces therefore look round, and sharp edges stay sharp.
     pub fn corner_normals(&self, sharpest: f32) -> Vec<[Vec3; 3]> {
-        // As long as twice the triangles' areas.
+        // Each vector's length is twice the area of its triangle.
         let areas: Vec<Vec3> = (self.iter_triangles())
             .map(|t| (t.b - t.a).cross(t.c - t.a))
             .collect();
@@ -131,14 +132,14 @@ impl TriangleMesh {
             .collect()
     }
 
-    /// Volume enclosed by a closed mesh: positive when triangles face outward.
+    /// The volume that a closed mesh encloses. It is positive when the triangles face outward.
     pub fn signed_volume(&self) -> f32 {
         self.iter_triangles()
             .map(|t| t.a.dot(t.b.cross(t.c)) / 6.0)
             .sum()
     }
 
-    /// Writes the mesh as Wavefront OBJ: positions and faces only.
+    /// Writes the mesh as Wavefront OBJ, with positions and faces only.
     pub fn write_obj(&self, mut out: impl Write) -> io::Result<()> {
         for p in &self.positions {
             writeln!(out, "v {} {} {}", p.x, p.y, p.z)?;
@@ -150,7 +151,7 @@ impl TriangleMesh {
         out.flush()
     }
 
-    /// Writes the mesh as binary STL, with a face normal per triangle.
+    /// Writes the mesh as binary STL, with one normal per triangle.
     pub fn write_stl(&self, mut out: impl Write) -> io::Result<()> {
         let count = u32::try_from(self.triangles.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many triangles"))?;
@@ -163,7 +164,7 @@ impl TriangleMesh {
 
         for t in self.iter_triangles() {
             let normal = (t.b - t.a).cross(t.c - t.a).normalize_or_zero();
-            // The last two bytes count attributes, of which there are none.
+            // The last two bytes give the number of attributes, which is zero.
             let mut record = [0; 50];
             let numbers = [normal, t.a, t.b, t.c].map(|v| v.to_array());
             for (bytes, x) in record
@@ -211,7 +212,8 @@ mod tests {
         assert_eq!(normal_z, 1.0);
     }
 
-    /// One read from any format can be saved as a GLB in an object, which must open again.
+    /// A mesh read from any format can be saved as a GLB in an object, and that object must open
+    /// again.
     #[test]
     fn a_mesh_has_the_same_most_triangles_in_every_format() {
         let strip = |triangles: usize| TriangleMesh {
@@ -240,7 +242,7 @@ mod tests {
 
     #[test]
     fn unit_cube_corner_tetrahedron_volume() {
-        // Faces wound counter-clockwise seen from outside.
+        // Seen from outside, the faces wind counter-clockwise.
         let mesh = TriangleMesh {
             positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z],
             triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
@@ -248,7 +250,7 @@ mod tests {
         assert!((mesh.signed_volume() - 1.0 / 6.0).abs() < 1e-6);
     }
 
-    /// Two squares meeting at `angle`, from flat, along the y axis.
+    /// Two squares that meet along the y axis, bent by `angle` from flat.
     fn folded(angle: f32) -> TriangleMesh {
         let far = Vec3::new(angle.cos(), 0.0, angle.sin());
         TriangleMesh {
@@ -267,11 +269,12 @@ mod tests {
     #[test]
     fn a_shallow_fold_is_shaded_round_and_a_sharp_one_is_not() {
         let normals = |angle: f32| folded(angle).corner_normals(1.0);
-        // The first triangle's corner on the fold: between both squares' normals, or its own.
+        // This is the first triangle's corner on the fold. Its normal lies between those of the
+        // two squares, or is the triangle's own.
         let round = normals(0.5)[0][1];
         assert!(round.x < -0.1 && round.z > 0.9, "{round}");
         assert_eq!(normals(1.5)[0][1], Vec3::Z);
-        // Away from the fold, its own either way.
+        // Away from the fold, the normal is the triangle's own in both cases.
         assert_eq!(normals(0.5)[0][0], Vec3::Z);
     }
 }

@@ -1,20 +1,21 @@
-//! Reading Wavefront OBJ: positions and faces, all that a field is made from. Normals,
-//! texture coordinates, materials, groups and curves are passed over.
+//! Reads Wavefront OBJ. Only positions and faces are needed to make a field, so normals, texture
+//! coordinates, materials, groups and curves are ignored.
 
 use super::{ReadMeshError, TriangleMesh, coordinates, joined};
 
 impl TriangleMesh {
-    /// Reads the mesh in an OBJ file's `text`, every object and group in it as one. A face
-    /// of more than three corners is cut into a fan of triangles from its first. Corners in
-    /// exactly the same place become one vertex, as in the other formats, and a triangle left
-    /// with fewer than three is dropped.
+    /// Reads an OBJ file's `text` as one mesh, whatever objects and groups it has. A face with
+    /// more than three corners is cut into a fan of triangles around its first corner. Corners
+    /// in exactly the same place become one vertex, as in the other formats, and a triangle left
+    /// with fewer than three corners is dropped.
     pub fn read_obj(text: &str) -> Result<Self, ReadMeshError> {
         let mut mesh = Self::default();
-        // The furthest vertex a face names, which may come after it, and its line.
+        // The highest vertex number that any face uses, and the line it is on. A face may come
+        // before its vertices.
         let mut furthest = (0, 0);
         let mut lines = text.lines().zip(1..);
         while let Some((start, line)) = lines.next() {
-            // A line ending in a backslash goes on in the next.
+            // A line that ends in a backslash continues on the next line.
             let mut joined = String::new();
             let mut statement = start;
             while let Some(part) = statement.trim_end().strip_suffix('\\') {
@@ -31,7 +32,7 @@ impl TriangleMesh {
             let mut words = statement.split_whitespace();
             match words.next() {
                 Some("v") => {
-                    // A weight or a colour may follow.
+                    // A weight or a colour may follow the position.
                     let position = coordinates(&mut words).ok_or(ReadMeshError::Vertex(line))?;
                     mesh.positions.push(position);
                 }
@@ -65,8 +66,9 @@ impl TriangleMesh {
     }
 }
 
-/// The vertex a face's `corner` names, from 0, with `read` vertices read so far: `7`, `7/1`,
-/// `7//3` and `7/1/3` name the seventh, and `-1` the last read.
+/// The index, from 0, of the vertex that a face's `corner` names, when `read` vertices have been
+/// read so far. `7`, `7/1`, `7//3` and `7/1/3` all name the seventh vertex, and `-1` names the
+/// last one read.
 fn vertex_index(corner: &str, read: usize) -> Option<u32> {
     let index: i64 = corner.split('/').next()?.parse().ok()?;
     let from_zero = match index {

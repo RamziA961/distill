@@ -1,10 +1,9 @@
-//! What a solid is like as a whole, told in numbers rather than shown: how many pieces it is
-//! in, what spaces are closed up in it, what it rests on, and how it goes from bottom to top.
-//! y is up.
+//! Describes a solid as a whole, in numbers: how many pieces it has, which spaces are closed up
+//! inside it, what it rests on, and how it changes from bottom to top. y is up.
 //!
-//! The solid is taken as the voxels whose centres are inside it, so everything here is good
-//! to about a voxel. They are gathered as runs along x, a layer of the grid at a time:
-//! joining the runs that touch gives the pieces, and there are far fewer runs than voxels.
+//! The solid is taken to be the voxels whose centres are inside it, so every result is accurate
+//! to about a voxel. The voxels are gathered into runs along x, one layer of the grid at a time,
+//! and joining the runs that touch gives the pieces. There are far fewer runs than voxels.
 
 use glam::{DVec3, UVec3, Vec2, Vec3};
 
@@ -15,29 +14,31 @@ use crate::{
     sparse::{BRICK, box_indices},
 };
 
-/// How far above its lowest voxel a solid still counts as touching the ground, in voxels: feet
-/// meant to be level can come out a voxel apart.
+/// How far above its lowest voxel a solid still counts as touching the ground, in voxels. Feet
+/// that are meant to be level can end up a voxel apart.
 const GROUND_VOXELS: u32 = 2;
 
-/// The fewest voxels that make a piece. The tip of a thin edge can come out as a few voxels
-/// apart from the rest, which says nothing of the solid: the grid is too coarse to tell.
+/// The fewest voxels that count as a piece. The tip of a thin edge can come out as a few
+/// separate voxels, but only because the grid is too coarse for it, so they say nothing about
+/// the solid.
 const PIECE_VOXELS: u32 = 8;
 
-/// A solid as a whole.
+/// A description of a solid as a whole.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
-    /// Its separate pieces, the largest first. Two that touch only along an edge or at a
-    /// corner are apart. Crumbs of under `PIECE_VOXELS` are left out, unless they are all
-    /// there is.
+    /// The solid's separate pieces, largest first. Two pieces that touch only along an edge or
+    /// at a corner are separate. Pieces of fewer than `PIECE_VOXELS` voxels are left out, unless
+    /// there are no larger ones.
     pub pieces: Vec<Piece>,
-    /// The spaces inside it with no way out, the largest first, but for those of under
-    /// `PIECE_VOXELS`. An opening too thin for the grid to hold does not count as a way out.
+    /// The spaces inside the solid with no way out, largest first. Spaces of fewer than
+    /// `PIECE_VOXELS` voxels are left out. An opening too thin for the grid to show does not
+    /// count as a way out.
     pub spaces: Vec<Piece>,
-    /// The largest piece's.
+    /// The centre of mass of the largest piece.
     pub center_of_mass: Vec3,
-    /// The rectangle around what the largest piece rests on.
+    /// The rectangle around the part of the largest piece that touches the ground.
     pub base: Section,
-    /// The whole solid's cross sections at heights evenly spread from bottom to top.
+    /// Cross sections of the whole solid, at heights spread evenly from bottom to top.
     pub levels: Vec<Level>,
 }
 
@@ -48,17 +49,16 @@ pub struct Piece {
     pub bounds: Aabb,
 }
 
-/// A solid cut level at a height.
+/// A horizontal cut through a solid, at some height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
     pub height: f32,
     pub section: Section,
-    /// How many separate parts the cut shows: three where it goes through a body and two
-    /// arms.
+    /// How many separate parts the cut has. A cut through a body and two arms has three.
     pub parts: usize,
 }
 
-/// The rectangle around a flat part of a solid: its corners along x and z.
+/// The rectangle around a flat part of a solid, given by its corners along x and z.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Section {
     pub min: Vec2,
@@ -66,8 +66,8 @@ pub struct Section {
 }
 
 impl Field<'_> {
-    /// What the solid is like as a whole, with `levels` cross sections, or `None` if there is
-    /// no solid.
+    /// Describes the solid as a whole, with `levels` cross sections. The result is `None` if
+    /// there is no solid.
     pub fn shape(&self, levels: u32) -> Option<Shape> {
         let layers = Layers::of(self, Part::Solid);
         let (lowest, highest) = layers.ends()?;
@@ -76,7 +76,7 @@ impl Field<'_> {
         let ground = largest.first()?.y + GROUND_VOXELS;
         let resting = largest.iter().take_while(|run| run.y < ground);
         let level = |index: u32| {
-            // The middle of each of `levels` equal bands.
+            // Cut through the middle of each of `levels` equal bands.
             let up = (index as f32 + 0.5) / levels as f32;
             let y = lowest + (up * (highest - lowest + 1) as f32) as u32;
             let runs = layers.layer(y);
@@ -96,16 +96,17 @@ impl Field<'_> {
     }
 }
 
-/// Which voxels to gather.
+/// Which voxels to gather into runs.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
-    /// Those inside the solid.
+    /// The voxels inside the solid.
     Solid,
-    /// Those outside it, and in spaces within it.
+    /// The voxels outside the solid, including those in spaces within it.
     Empty,
 }
 
-/// Neighbouring voxels along x that are all of one part, from `first` to before `end`.
+/// Neighbouring voxels along x that are all of the same part, from `first` up to but not
+/// including `end`.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     y: u32,
@@ -119,7 +120,7 @@ impl Run {
         self.end - self.first
     }
 
-    /// The box its voxels fill.
+    /// The box that the run's voxels fill.
     fn bounds(self, grid: &SdfGrid) -> Aabb {
         let corner = |x, y, z| grid.min + UVec3::new(x, y, z).as_vec3() * grid.voxel_size;
         Aabb::new(
@@ -129,22 +130,23 @@ impl Run {
     }
 }
 
-/// What the voxels of a cell of [`BRICK`]³ are.
+/// How many of the voxels in a cell of [`BRICK`]³ belong to the part.
 #[derive(Clone, Copy, PartialEq)]
 enum Cell {
-    /// All of the part.
+    /// All of them.
     Whole,
-    /// None of it.
+    /// None of them.
     Without,
-    /// To be looked at one by one.
+    /// Possibly some of them, so each voxel has to be checked.
     Mixed,
 }
 
-/// Every run of a part, by layer from the lowest, each layer's by z and then along x.
+/// Every run of a part. They are ordered by layer from the lowest, and within a layer by z and
+/// then x.
 struct Layers {
     grid: SdfGrid,
     runs: Vec<Run>,
-    /// Where each layer's runs start in `runs`, and where the last one's end.
+    /// Where each layer's runs start in `runs`, followed by where the last layer's runs end.
     starts: Vec<usize>,
 }
 
@@ -205,12 +207,12 @@ impl Layers {
         &self.runs[self.starts[y]..self.starts[y + 1]]
     }
 
-    /// The lowest and the highest layer with any solid in it.
+    /// The lowest and the highest layer that have any runs.
     fn ends(&self) -> Option<(u32, u32)> {
         Some((self.runs.first()?.y, self.runs.last()?.y))
     }
 
-    /// The solid's pieces, the largest first, and that one's runs, in their order.
+    /// The solid's pieces, largest first, and the runs of the largest, in their usual order.
     fn pieces(&self) -> (Vec<Piece>, Vec<Run>) {
         let (mut pieces, roots) = self.groups();
         pieces.truncate(self.not_crumbs(&pieces).max(1));
@@ -225,11 +227,11 @@ impl Layers {
         )
     }
 
-    /// The groups that do not reach the grid's edge, the largest first.
+    /// The groups of runs that do not reach the grid's edge, largest first.
     fn closed(&self) -> Vec<Piece> {
         let (mut groups, _) = self.groups();
         groups.truncate(self.not_crumbs(&groups));
-        // Within half a voxel, for rounding.
+        // Allows half a voxel for rounding.
         let grid = self.grid.bounds();
         let near = 0.5 * self.grid.voxel_size;
         let (min, max) = (grid.min + near, grid.max - near);
@@ -238,15 +240,16 @@ impl Layers {
             .collect()
     }
 
-    /// How many of `groups`, the largest first, are large enough to say something of the solid.
+    /// How many of `groups` are large enough to say something about the solid. `groups` must be
+    /// ordered largest first.
     fn not_crumbs(&self, groups: &[(usize, Piece)]) -> usize {
-        // Half a voxel less, for rounding.
+        // Allows half a voxel for rounding.
         let least = (PIECE_VOXELS as f32 - 0.5) * self.grid.voxel_size.powi(3);
         groups.partition_point(|(_, group)| group.volume > least)
     }
 
-    /// The runs that touch as groups, the largest first, each with the run it is known by, and
-    /// which of those each run is in.
+    /// Groups the runs that touch. Returns the groups, largest first, each with the run that
+    /// identifies it, and then the identifying run of each run's group.
     fn groups(&self) -> (Vec<(usize, Piece)>, Vec<usize>) {
         let mut groups = Groups::new(self.runs.len());
         for y in 0..self.grid.resolution.y as usize {
@@ -265,7 +268,7 @@ impl Layers {
 
         let voxel = self.grid.voxel_size.powi(3);
         let roots: Vec<usize> = (0..self.runs.len()).map(|run| groups.root(run)).collect();
-        // By root, with each one's own.
+        // One entry for each run, filled in only for the runs that identify a group.
         let mut pieces = vec![None::<(usize, Piece)>; self.runs.len()];
         for (&root, run) in roots.iter().zip(&self.runs) {
             let nothing = Piece {
@@ -282,7 +285,7 @@ impl Layers {
     }
 }
 
-/// Things joined into groups, each known by one of its own.
+/// Things joined into groups. Each group is identified by one of its members.
 struct Groups(Vec<usize>);
 
 impl Groups {
@@ -292,14 +295,14 @@ impl Groups {
 
     fn root(&mut self, mut index: usize) -> usize {
         while self.0[index] != index {
-            // Halves the way for the next to ask.
+            // Point halfway up the chain, so that the next search is shorter.
             self.0[index] = self.0[self.0[index]];
             index = self.0[index];
         }
         index
     }
 
-    /// Joins the groups of `a` and `b`, and says whether they were apart.
+    /// Joins the groups of `a` and `b`, and returns whether they were separate.
     fn join(&mut self, a: usize, b: usize) -> bool {
         let (a, b) = (self.root(a), self.root(b));
         self.0[a.max(b)] = a.min(b);
@@ -307,8 +310,9 @@ impl Groups {
     }
 }
 
-/// Gives each pair of runs, as places in `a` and `b`, that lie side by side: over the same x
-/// somewhere, with that of `b` `across` rows further along z. Both are ordered by z and x.
+/// Calls `pair` for each two runs that touch side by side, with their positions in `a` and `b`.
+/// The run in `b` must be `across` rows further along z and overlap the other along x. Both
+/// lists must be ordered by z and then x.
 fn touching(a: &[Run], b: &[Run], across: u32, mut pair: impl FnMut(usize, usize)) {
     let (mut i, mut j) = (0, 0);
     while let (Some(one), Some(other)) = (a.get(i), b.get(j)) {
@@ -316,7 +320,7 @@ fn touching(a: &[Run], b: &[Run], across: u32, mut pair: impl FnMut(usize, usize
         if row == other.z && one.first < other.end && other.first < one.end {
             pair(i, j);
         }
-        // Leaves behind whichever ends first: nothing after it in the other can touch it.
+        // Move past whichever run ends first, as nothing later in the other list can touch it.
         if (row, one.end) <= (other.z, other.end) {
             i += 1;
         } else {
@@ -325,12 +329,13 @@ fn touching(a: &[Run], b: &[Run], across: u32, mut pair: impl FnMut(usize, usize
     }
 }
 
-/// Gives each pair of runs of one layer that lie side by side, as places in it.
+/// Calls `pair` for each two runs of a layer that touch side by side, with their positions in
+/// `layer`.
 fn join_rows(layer: &[Run], pair: impl FnMut(usize, usize)) {
     touching(layer, layer, 1, pair);
 }
 
-/// How many parts a layer is in.
+/// How many separate parts a layer has.
 fn parts(layer: &[Run]) -> usize {
     let mut groups = Groups::new(layer.len());
     let mut parts = layer.len();
@@ -340,7 +345,7 @@ fn parts(layer: &[Run]) -> usize {
     parts
 }
 
-/// The middle of all the voxels of `runs`.
+/// The average position of all the voxels in `runs`.
 fn center_of_mass(grid: &SdfGrid, runs: &[Run]) -> Vec3 {
     let mut moment = DVec3::ZERO;
     let mut count = 0.0;
@@ -352,7 +357,7 @@ fn center_of_mass(grid: &SdfGrid, runs: &[Run]) -> Vec3 {
     (moment / count).as_vec3()
 }
 
-/// The rectangle around `runs` seen from above, or `None` without any.
+/// The rectangle around `runs` seen from above, or `None` if there are no runs.
 fn section<'a>(grid: &SdfGrid, runs: impl Iterator<Item = &'a Run>) -> Option<Section> {
     let bounds = runs.map(|run| run.bounds(grid)).reduce(Aabb::union)?;
     Some(Section {
@@ -373,8 +378,8 @@ mod tests {
         q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
     }
 
-    /// The shape of the solid `sdf` gives, on a grid from -2 to 2: the same whether its
-    /// field is dense or sparse.
+    /// The shape of the solid that `sdf` describes, on a grid from -2 to 2. This also checks
+    /// that a dense and a sparse field give the same shape.
     fn shape(sdf: impl Fn(Vec3) -> f32) -> Option<Shape> {
         let grid = SdfGrid {
             min: Vec3::splat(-2.0),
@@ -416,7 +421,7 @@ mod tests {
         let ball = |p: Vec3, x: f32, radius: f32| (p - Vec3::X * x).length() - radius;
         let two = shape(|p| ball(p, -1.0, 0.5).min(ball(p, 0.8, 0.8))).unwrap();
         assert_eq!(two.pieces.len(), 2);
-        // The largest first.
+        // The largest piece comes first.
         assert_near(two.pieces[0].bounds.center().x, 0.8, 0.05);
         assert_near(two.pieces[1].bounds.extent().y, 1.0, 0.1);
 
@@ -424,7 +429,7 @@ mod tests {
         assert_eq!(joined.pieces.len(), 1);
     }
 
-    /// Voxels are 0.05 wide.
+    /// The voxels are 0.05 wide.
     #[test]
     fn crumbs_are_not_pieces_but_specks_are() {
         let with_speck = |half: f32| {
@@ -433,7 +438,7 @@ mod tests {
         };
         assert_eq!(with_speck(0.03).pieces.len(), 1);
         assert_eq!(with_speck(0.08).pieces.len(), 2);
-        // All there is.
+        // A small piece counts when it is the only one.
         let alone = shape(|p| cuboid(p, Vec3::splat(0.025), Vec3::splat(0.02))).unwrap();
         assert_eq!(alone.pieces.len(), 1);
     }
@@ -452,7 +457,7 @@ mod tests {
         assert_eq!(shape(halves).unwrap().pieces.len(), 2);
     }
 
-    /// Lopsided along every axis.
+    /// The solid is lopsided along every axis.
     #[test]
     fn the_center_of_mass_weighs_every_part() {
         let (a, b) = (Vec3::new(-0.5, -0.5, -0.25), Vec3::new(0.5, -0.25, 0.25));
@@ -468,7 +473,8 @@ mod tests {
         );
     }
 
-    /// A ring's runs part and meet again: they are one piece only if joined across.
+    /// A ring's runs part and meet again, so they are only one piece if they are joined across
+    /// the ring.
     #[test]
     fn a_standing_ring_is_one_piece_with_two_sides() {
         let ring = |p: Vec3| Vec2::new(p.truncate().length() - 1.2, p.z).length() - 0.3;
@@ -478,7 +484,7 @@ mod tests {
         assert_eq!((parts[0], parts[4], parts[7]), (1, 2, 1), "{parts:?}");
     }
 
-    /// Feet a voxel apart in height all count as resting on the ground.
+    /// Feet whose heights differ by a voxel all count as resting on the ground.
     #[test]
     fn a_table_rests_on_every_leg() {
         let table = shape(|p| {
@@ -494,7 +500,7 @@ mod tests {
         assert!(table.base.max.abs_diff_eq(Vec2::splat(1.0), 0.01));
     }
 
-    /// A speck below a model is a piece, but not what the model rests on.
+    /// A speck below a model is a piece, but the model does not rest on it.
     #[test]
     fn a_speck_does_not_move_the_base() {
         let half = Vec3::new(0.5, 0.5, 0.5);
@@ -520,7 +526,7 @@ mod tests {
         assert_eq!(drained.spaces, []);
     }
 
-    /// Whether it is a ball with nothing round it, or a block with two holes in it.
+    /// A ball with nothing around it has no spaces, and a block with two holes inside has two.
     #[test]
     fn only_spaces_inside_are_told_of_the_largest_first() {
         assert_eq!(shape(|p| p.length() - 0.8).unwrap().spaces, []);
