@@ -75,8 +75,33 @@ jobs:
           cargo nextest run --package distill_gpu --all-features --test gpu --profile ci
           --test-threads 2 -E 'not test(/::slow::/)'
 
+  # How agents reach the app differs on each system: sockets on Linux and macOS, named pipes on
+  # Windows. These tests open real ones. The test job above covers Linux.
+  test-connection:
+    name: Connection on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Windows
+            runner: windows-latest
+          - system: macOS
+            runner: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          # The other tools are not needed, and some take minutes to build.
+          install_args: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --package distill_protocol --package distill_mcp --all-features
+
   # This is the only check that the main branch requires, so the jobs above can change without
-  # changing the repository's rules. It only passes if every job above has passed.
+  # changing the repository's rules. It only passes if every job in `needs` has passed.
   ci:
     name: CI passed
     needs: [lint, lint-release, lint-web, test]
