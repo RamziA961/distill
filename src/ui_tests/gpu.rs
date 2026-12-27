@@ -45,14 +45,16 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The size of the mesh in the STL file at `path`.
-fn stl_size(path: &std::path::Path) -> Vec3 {
-    let mesh = distill_core::TriangleMesh::read_stl(&std::fs::read(path).unwrap()).unwrap();
-    let bounds = mesh
-        .positions
-        .iter()
-        .copied()
-        .fold(distill_core::Aabb::EMPTY, distill_core::Aabb::grow);
+/// The size of the exported mesh at `path`.
+fn mesh_size(path: &std::path::Path) -> Vec3 {
+    let bytes = std::fs::read(path).unwrap();
+    let mesh = match path.extension().unwrap().to_str().unwrap() {
+        "stl" => distill_core::TriangleMesh::read_stl(&bytes),
+        "obj" => distill_core::TriangleMesh::read_obj(str::from_utf8(&bytes).unwrap()),
+        _ => distill_core::TriangleMesh::read_gltf(&bytes, |_| unreachable!()),
+    };
+    let positions = mesh.unwrap().positions;
+    let bounds = (positions.into_iter()).fold(distill_core::Aabb::EMPTY, distill_core::Aabb::grow);
     bounds.extent()
 }
 
@@ -60,7 +62,7 @@ fn stl_size(path: &std::path::Path) -> Vec3 {
 /// not the model.
 #[tag(export)]
 #[test]
-fn a_model_with_a_size_is_exported_in_millimetres() {
+fn a_model_with_a_size_is_exported_in_the_unit_of_the_format() {
     let dir = folder("export-size");
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
@@ -74,7 +76,7 @@ fn a_model_with_a_size_is_exported_in_millimetres() {
             overwrite: false,
         };
         command::run(app.app.world_mut(), export).unwrap();
-        stl_size(&dir.join(format!("{name}.stl")))
+        mesh_size(&dir.join(format!("{name}.stl")))
     };
     let units = export(&mut app, "units");
 
@@ -87,6 +89,20 @@ fn a_model_with_a_size_is_exported_in_millimetres() {
     app.run_until(|app| command::run(app.app.world_mut(), tall.clone()).is_ok());
     let millimetres = export(&mut app, "millimetres");
     assert!((millimetres.y - 80.0).abs() < 0.5, "{millimetres}");
+    for (format, extension, tall) in [
+        (distill_protocol::MeshFormat::Obj, "obj", 8.0),
+        (distill_protocol::MeshFormat::Gltf, "glb", 0.08),
+    ] {
+        let export = Command::ExportMesh {
+            dir: Some(dir.clone()),
+            name: Some("other".into()),
+            format: Some(format),
+            overwrite: false,
+        };
+        command::run(app.app.world_mut(), export).unwrap();
+        let size = mesh_size(&dir.join(format!("other.{extension}")));
+        assert!((size.y / tall - 1.0).abs() < 0.01, "{extension}: {size}");
+    }
     let grown = millimetres / units;
     assert!(grown.abs_diff_eq(Vec3::splat(grown.y), 1e-2), "{grown}");
     assert_eq!(volume(&mut app), before, "the model stays in model units");

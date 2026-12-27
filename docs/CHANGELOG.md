@@ -158,3 +158,4 @@ none.
 | 2026-12-27 | The window's look is in `src/theme.rs`: colours by meaning, text sizes, spacing, and the parts that panels and dialogs are built from. A test fails if a colour or text size is written anywhere else. |
 | 2026-12-27 | How objects and settings are written is in `format` modules, with one for each format. The types that the app works with are no longer the file format. |
 | 2026-12-27 | A model can have a size in reality. The object keeps it as the length of one model unit and the unit that the user chose. Exported meshes and the sizes that the window shows use it, and everything else stays in model units. |
+| 2026-12-27 | Meshes can be exported as glTF, in metres, and an imported glTF has a size from the start. An OBJ is in the unit that the user chose. The Export panel says which unit a file will be in, and answers to agents say it too. |

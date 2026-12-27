@@ -21,6 +21,10 @@ mm tall, or the export comes out at the wrong size. Do it once the shape is ther
 worked out from the result, and again after a step that makes the model larger. `measure`
 then gives this `size`. Steps stay in model units.
 
+Export an STL for printing, and a glTF for a game or other 3D software: it keeps the size
+everywhere. An OBJ cannot say its unit. The answer to an export has `about_size`, which says
+what happened to the size. Pass it on to the user.
+
 How thin a wall can be, how wide a hole must be and how much room parts need between them
 depend on the printer and the material. Take them from the user where they give them.
 Otherwise choose, keep each as a parameter, and say what you chose. A wall also needs about

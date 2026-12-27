@@ -215,13 +215,26 @@ missing parts. Hover over a warning to see what you can do about it.
 
 Press Ctrl + E, or click Export in the top bar, to open a panel where you choose a format:
 
-- **STL** for 3D printing, or **OBJ** for modelling. The export button then asks where to
-  save the file.
+- **STL** for 3D printing, **glTF** for games, the web and Blender, or **OBJ** for other 3D
+  software. The export button then asks where to save the file.
 - **PNG slices**: one image for each layer of voxels, showing the inside and outside, the
   signed distance or the absolute distance. You can also export a single image of the
   surface seen from above. The export button then asks where to save a zip of the images,
   such as `cow_occ.zip`, or a PNG if there is only one image. Press Ctrl + Shift + E to open
   the panel with this format selected.
+
+For a mesh, the panel says which unit the file will be in, and warns you if other programs
+may show the model at another size:
+
+- **STL** is in millimetres, as slicers expect.
+- **glTF** is always in metres, so other programs show the model at the size that you set.
+- **OBJ** is in the unit that you chose for the size. The file cannot say which unit that
+  is. Slicers take the numbers for millimetres, and Blender and most game engines for
+  metres.
+
+If the model has no size, its numbers stay as they are, so a model unit becomes a millimetre
+in a slicer and a metre in a game engine. [Size and detail](#size-and-detail) explains how
+to set the size.
 
 If something may be wrong with the model, such as a part that is missing, the panel shows
 the same warnings as the 3D view. You can still export it, and a note repeats them once the
@@ -266,15 +279,15 @@ To choose how large the model is in reality, click **Size** in the top bar and t
 its sides, in millimetres, centimetres, metres or inches. The others follow. The object
 keeps this size, and the top bar shows it:
 
-- Exported STL and OBJ meshes have it. They are always in millimetres. The Export panel
-  shows the size as well.
+- Exported meshes have it, and the Export panel says which unit they are in.
 - The model's size, the ruler, the wall gauge and the thin walls view use the unit that you
   chose.
 - Steps and their values stay in model units, so the whole model scales, walls included. If
   a step makes the model larger afterwards, its size grows too.
 
-Without such a size, a mesh is exported in model units. PNG slices have one pixel for each
-voxel, whatever the size is.
+A glTF that you import has a size from the start, because it is always in metres. Without a
+size, a mesh is exported in model units. PNG slices have one pixel for each voxel, whatever
+the size is.
 
 The model is held on a grid of voxels. By default the grid has as many voxels as a cube with
 512 on each side, spread over the box around the mesh. Details thinner than about two voxels

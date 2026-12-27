@@ -18,7 +18,9 @@ use distill_bevy::{Pipeline, PipelineStatus};
 use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
-use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export};
+use super::{
+    ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export, units::MeshUnits,
+};
 use crate::{
     command::{CommandError, Outcome, run_sent},
     dialog,
@@ -116,6 +118,7 @@ impl ExportPanel {
 fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, CommandError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
+        .chain(["gltf"])
         .collect();
     let (dir, name) = place_to_write(path, format.extension(), &known)?;
     Ok(ExportRequest {
@@ -311,7 +314,7 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
 
 /// A notice that says what was written, according to `outcome`.
 fn saved(outcome: &Outcome) -> Option<Notice> {
-    let Outcome::Written { dir, files } = outcome else {
+    let Outcome::Written { dir, files, .. } = outcome else {
         return None;
     };
     let names = files.iter().filter_map(|file| file.file_name()?.to_str());
@@ -340,7 +343,7 @@ fn saved_with(warnings: &[Warning]) -> Notice {
 /// The subject of the notice of what may be wrong with the model that was saved.
 const WARNINGS: &str = "export warnings";
 /// The width of the panel without its margins, in logical pixels.
-const WIDTH: f32 = 272.0;
+const WIDTH: f32 = 336.0;
 /// How long to show the notice about what was saved, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
 /// How long to show the notice about what may be wrong with it, in seconds.
@@ -436,6 +439,13 @@ fn draw_panel(
                             requests.write(Action::Size);
                         }
                     }
+                    if let (Format::Mesh(format), Some(object)) = (panel.format, &object) {
+                        let about = MeshUnits::new(format, object.model_unit()).about();
+                        match about.is_warning {
+                            true => theme::message(ui, Tone::Warning, &about.text),
+                            false => theme::quiet(ui, &about.text),
+                        }
+                    }
                 });
                 // They do not stop an export, as the model may be meant to be so.
                 if let Some(warnings) = warnings.now() {
@@ -449,6 +459,7 @@ fn draw_panel(
                     (None, None, _) => "No object is open",
                     (None, _, Format::Mesh(MeshFormat::Stl)) => "Export STL…",
                     (None, _, Format::Mesh(MeshFormat::Obj)) => "Export OBJ…",
+                    (None, _, Format::Mesh(MeshFormat::Gltf)) => "Export glTF…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
                 theme::wide_button(ui, text, ready)
@@ -494,7 +505,8 @@ fn size(ui: &mut egui::Ui, sides: Vec3, lengths: Lengths) -> bool {
 fn about(format: Format, slices: SliceKind) -> &'static str {
     match format {
         Format::Mesh(MeshFormat::Stl) => "A mesh for slicers and 3D printing.",
-        Format::Mesh(MeshFormat::Obj) => "A mesh for modelling, such as in Blender.",
+        Format::Mesh(MeshFormat::Obj) => "A mesh for other 3D software.",
+        Format::Mesh(MeshFormat::Gltf) => "A mesh for games, the web and Blender.",
         Format::Slices => match slices {
             SliceKind::Occupancy => "An image a layer: white outside, black inside.",
             SliceKind::SignedDistance => {
@@ -512,13 +524,14 @@ fn about(format: Format, slices: SliceKind) -> &'static str {
 
 /// The formats next to each other, each as an icon above its name.
 fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
-    const CARDS: [(Format, Icon, &str); 3] = [
+    const CARDS: [(Format, Icon, &str); 4] = [
         (Format::Mesh(MeshFormat::Stl), Icon::StlMesh, "STL"),
         (Format::Mesh(MeshFormat::Obj), Icon::ObjMesh, "OBJ"),
+        (Format::Mesh(MeshFormat::Gltf), Icon::GltfMesh, "glTF"),
         (Format::Slices, Icon::Slices, "PNG slices"),
     ];
     const BETWEEN: f32 = space::MEDIUM;
-    let width = (WIDTH - 2.0 * BETWEEN) / 3.0;
+    let width = (WIDTH - (CARDS.len() - 1) as f32 * BETWEEN) / CARDS.len() as f32;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = BETWEEN;
         for (format, icon, name) in CARDS {
