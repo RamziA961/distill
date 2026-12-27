@@ -1,18 +1,13 @@
 //! Runs distill_gpu's passes on a GPU.
 //!
 //! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
-//! without a GPU. CI has no GPU, so they only run locally.
+//! without a GPU. CI runs most of them on a software GPU driver.
 
-mod bands;
 mod examples;
-mod extent;
-mod faces;
+mod field;
 mod patterns;
-mod readback;
-mod reads;
 mod remove_crumbs;
 mod scripts;
-mod steepness;
 mod true_distances;
 mod voxelize;
 

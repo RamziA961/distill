@@ -17,8 +17,8 @@ This page explains how to build, check and profile distill.
 | `mise run docs` | Builds the code's documentation into `target/web/docs`. Run it after `web-build`, which empties `target/web` |
 | `mise run fmt` | Formats all code, Markdown and JSON |
 | `mise run lint` | Checks formatting and runs clippy with `-D warnings`, with and without developer overlays and for the browser |
-| `mise run test` | Runs the tests that do not need a GPU |
-| `mise run test-gpu` | Runs the tests that need a GPU, one at a time. With `--parallel` it runs several at once, which is faster but can make the desktop stutter |
+| `mise run test` | Runs the tests that do not need a GPU. Name modules to run only their tests, as in `mise run test recovery` |
+| `mise run test-gpu` | Runs the tests that need a GPU, one at a time. Name areas to run only their tests, as in `mise run test-gpu budget`. `--quick` leaves out the slow ones. `--list` shows the areas. `--parallel` runs several at once, which is faster but can make the desktop stutter |
 | `mise run ci` | Runs everything that CI runs |
 
 ## Tests
@@ -26,11 +26,30 @@ This page explains how to build, check and profile distill.
 Each crate's tests are next to its code or in its `tests/` folder. Tests that need a GPU
 have their own test targets: `gpu` in `distill_gpu`, and `headless` in `distill_bevy` and
 the app. They are built only with the `gpu-tests` feature, and they fail on a machine
-without a GPU. CI has no GPU, so run `mise run test-gpu` before you open a pull request that
-touches GPU code.
+without a GPU.
 
-While you work, run only the tests for what you changed, using the name of their file:
-`cargo test -p distill_bevy --all-features --test headless budget::`.
+While you work, run only the tests for the areas you changed, such as
+`mise run test-gpu budget true_distances`. An area is the name of a test file, or of a
+folder of them: `drawing`, `field` and `grid` each hold several. A test that is also about
+another area has a tag for it, so it runs with both:
+
+```rust
+#[tag(true_distances)]
+#[test]
+fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
+```
+
+The `slow` tag is for tests that take more than a minute on CI's software GPU driver. CI has
+no real GPU, so it runs the GPU tests in three ways:
+
+- **On every pull request,** the tests of `distill_gpu` that are not slow.
+- **Every night,** if `main` has changed, all tests that are not slow.
+- **On demand,** the "GPU tests" workflow on any branch, for all areas or only some, with or
+  without the slow tests.
+
+Run all of them with `mise run test-gpu` before you open a pull request that touches GPU
+code, because the slow ones never run by themselves. CI also always skips the tests tagged
+`real_gpu`, which do not pass on the software driver.
 
 Tests do not log anything unless you set `DISTILL_TEST_LOG`, which takes the same filters as
 `RUST_LOG`: `DISTILL_TEST_LOG=distill_bevy=debug mise run test-gpu`. It is a separate

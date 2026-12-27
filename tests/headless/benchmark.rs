@@ -12,6 +12,7 @@ use distill_core::object::StepFile;
 use distill_protocol::{Hit, Measurement};
 
 use super::{asset, edit_steps, folder, measure};
+use test_tag::tag;
 
 /// The object of the benchmark `name`.
 fn object(name: &str) -> PathBuf {
@@ -86,6 +87,7 @@ fn moved(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> f32 {
 /// bunny, in metres, with a wall of 4 mm. Its outside must stay where it was. A ray that goes in
 /// along the surface's normal must cross that much wall before it reaches the cavity, which is
 /// how the thickness gauge measures it.
+#[tag(slow)]
 #[test]
 fn hollowing_leaves_a_wall_of_the_thickness_asked_for() {
     let thickness = 0.004;

@@ -8,13 +8,15 @@ use distill_bevy::{
     VoxelizedSdf,
 };
 
-use super::{
+use crate::{
     OFFSET, add_pipeline, add_script, headless_app, is_offset, piped_sphere, set_values,
     settle_counting_grids, spawn_mesh, step_with, update, update_until,
 };
+use test_tag::tag;
 
 /// If one grid has room for several values, switching between them does not voxelize the mesh
 /// again, even though each value alone would get less room.
+#[tag(slow)]
 #[test]
 fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
     let mut app = headless_app();
@@ -38,6 +40,7 @@ fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
 /// A value that is being dragged is shown along the way, however fast it changes, even if the
 /// mesh has to be voxelized again in the meantime. The mesh is always there for the steps to run
 /// on.
+#[tag(slow)]
 #[test]
 fn a_value_dragged_is_shown_as_it_goes() {
     for frames_each in [1, 4] {
@@ -90,6 +93,7 @@ fn a_mesh_with_no_size_is_given_up() {
 
 /// If a dragged value outgrows the grid, the grid follows it. What is shown is not cut off at
 /// the original grid until the drag ends.
+#[tag(slow, real_gpu)]
 #[test]
 fn a_grid_follows_a_value_dragged_past_it() {
     for frames_each in [1, 3, 5] {

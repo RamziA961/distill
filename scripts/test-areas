@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Lists the areas that `mise run test-gpu` can be limited to, and the number of GPU tests in
+# each. An area is the name of a test file, of a folder of them, or of a tag.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tests=$(cargo nextest list --workspace --all-features --message-format oneline --cargo-quiet \
+  -E 'binary(=gpu) | binary(=headless) | test(/^ui_tests::gpu::/)')
+{
+  find crates/*/tests/{gpu,headless} tests/headless -name '*.rs' ! -name main.rs \
+    -exec basename --suffix .rs {} + 2>/dev/null
+  grep -rhoP '#\[tag\(\K[^)]+' crates/*/tests tests src | tr -d ' ' | tr ',' '\n'
+} | sort --unique | while read -r area; do
+  count=$(grep -cE "( |::)$area::" <<<"$tests" || true)
+  # Some files only hold helpers.
+  if ((count > 0)); then printf '%4d  %s\n' "$count" "$area"; fi
+done

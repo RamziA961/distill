@@ -2,6 +2,8 @@
 rust = { version = "1.101", components = "clippy,rustfmt,rust-analyzer", targets = "wasm32-unknown-unknown" }
 # A sampling profiler, for `mise run profile`.
 "cargo:samply" = "0.13.1"
+# Runs the GPU tests, as set in `.config/nextest.toml`.
+cargo-nextest = "0.9.154"
 # Formats Markdown, JavaScript and JSON, as set in `dprint.json`.
 dprint = "0.67.2"
 # Builds the web page, as set in `web/Trunk.toml`.
@@ -74,18 +76,28 @@ run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnin
 description = "Run clippy on the app as built for the browser"
 run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D warnings"
 
-# This uses every feature except gpu-tests, because CI has no GPU.
+# This uses every feature except gpu-tests, because CI's test job has no GPU.
 [tasks.test]
 description = "Run the tests that need no GPU"
-run = "cargo test --workspace --features remote,trace"
+usage = 'arg "[area]" var=#true help="Only run the tests of these modules, such as recovery or history"'
+run = 'cargo test --workspace --features remote,trace -- $(printf " %s::" ${usage_area:-} | sed "s/^ ::$//")'
 
 [tasks.test-gpu]
 description = "Run the tests that need a GPU, one at a time so the desktop stutters less"
-usage = 'flag "--parallel" help="Run several at once: faster, but the desktop stutters more"'
+usage = """
+arg "[area]" var=#true help="Only run the tests of these areas, such as budget or true_distances"
+flag "--quick" help="Leave out the tests that are tagged as slow"
+flag "--parallel" help="Run several at once: faster, but the desktop stutters more"
+flag "--list" help="Only list the areas and how many tests they have"
+"""
 run = """
-if [ "${usage_parallel:-false}" != true ]; then export RUST_TEST_THREADS=1; fi
-cargo test --workspace --all-features --test headless --test gpu &&
-  cargo test --all-features --bin distill ui_tests::gpu::
+if [ "${usage_list:-false}" = true ]; then exec scripts/test-areas; fi
+tests='binary(=gpu) | binary(=headless) | test(/^ui_tests::gpu::/)'
+areas=$(echo "${usage_area:-}" | tr -s ' ' '|')
+if [ -n "$areas" ]; then tests="($tests) & test(/(^|::)($areas)::/)"; fi
+if [ "${usage_quick:-false}" = true ]; then tests="($tests) - test(/::slow::/)"; fi
+if [ "${usage_parallel:-false}" != true ]; then export NEXTEST_TEST_THREADS=1; fi
+cargo nextest run --workspace --all-features -E "$tests"
 """
 
 [tasks.ci]

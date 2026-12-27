@@ -5,6 +5,7 @@ use distill_gpu::shaders::{example_script, functions};
 use glam::Vec3;
 
 use super::scripts::run;
+use test_tag::tag;
 
 /// A block that is not centred, so that turning, mirroring or twisting it makes a difference.
 const BLOCK: &str = "import distill::sdf::box;
@@ -14,6 +15,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 
 /// Every example must change the model and leave a solid within the grid. Whether the result
 /// looks right is for a person to judge.
+#[tag(scripts, slow)]
 #[test]
 fn every_example_changes_the_model() {
     let grid = SdfGrid::fit(&Aabb::new(Vec3::NEG_ONE, Vec3::ONE), 64, 4).unwrap();

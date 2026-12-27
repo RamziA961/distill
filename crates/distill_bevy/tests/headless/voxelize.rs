@@ -5,6 +5,7 @@ use distill_core::surface_nets;
 
 use super::{headless_app, is_computed, matches_distance, read_back, spawn_sphere, update_until};
 use distill_bevy::{BRICK_BYTES, BrickBudget, Coarsened, SdfData, VoxelResolution};
+use test_tag::tag;
 
 /// Checks an entity's SDF against a sphere. Every voxel must be close to the true distance (see
 /// [`matches_distance`]), and the surface nets mesh must be within one voxel of the surface.
@@ -85,6 +86,7 @@ fn a_mesh_is_voxelized_at_the_resolution_set() {
 
 /// If the bricks of a mesh exceed the budget, the mesh is voxelized again with coarser voxels,
 /// as coarse as necessary, and this is reported.
+#[tag(budget)]
 #[test]
 fn a_mesh_over_the_brick_budget_is_voxelized_coarser() {
     let mut app = headless_app();

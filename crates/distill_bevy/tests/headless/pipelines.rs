@@ -19,6 +19,7 @@ use super::{
     is_offset, offset_by, piped_sphere, read_back, read_back_at, set_values, status, step_with,
     take_amount_out, try_read_back_at, update, update_until,
 };
+use test_tag::tag;
 
 /// Slabs across x, an eighth of a unit apart. They put surface in every cell of a grid around
 /// the unit sphere.
@@ -40,6 +41,7 @@ fn each_step_reads_what_the_one_before_wrote() {
     assert_offset(app.world(), piped, 0.75);
 }
 
+#[tag(slow)]
 #[test]
 fn changing_a_step_reruns_the_pipeline() {
     let mut app = headless_app();
@@ -57,6 +59,7 @@ fn changing_a_step_reruns_the_pipeline() {
     });
 }
 
+#[tag(slow)]
 #[test]
 fn a_step_switched_off_passes_its_input_through() {
     let mut app = headless_app();
@@ -145,6 +148,7 @@ fn a_step_the_gpu_refuses_passes_its_input_through() {
     assert_offset(app.world(), piped, 0.25);
 }
 
+#[tag(slow)]
 #[test]
 fn adding_and_removing_steps_reruns_the_pipeline() {
     let mut app = headless_app();
@@ -201,6 +205,7 @@ fn the_preview_shows_the_chosen_step() {
 
 /// The output of each step and the voxelized mesh can be read back, as well as the pipeline's
 /// result.
+#[tag(readback)]
 #[test]
 fn each_steps_field_reads_back() {
     let mut app = headless_app();
@@ -280,6 +285,7 @@ fn the_pipeline_settles_once_a_change_has_run() {
 
 /// When a script is edited, its last version runs until the new one has compiled. The pipeline
 /// is therefore not settled until the edit has compiled and run.
+#[tag(slow)]
 #[test]
 fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     let mut app = headless_app();
@@ -361,6 +367,7 @@ fn drag_a_value(app: &mut App) {
     assert_offset(app.world(), piped, 0.25 + 0.125 - 0.055);
 }
 
+#[tag(slow)]
 #[test]
 fn a_value_dragged_every_frame_ends_with_its_last_result() {
     drag_a_value(&mut headless_app());
@@ -368,9 +375,10 @@ fn a_value_dragged_every_frame_ends_with_its_last_result() {
 
 /// The same, but as in the real app: the render world runs one frame behind the main world, so
 /// each run reports back another frame later.
+#[tag(slow)]
 #[test]
 fn a_value_dragged_with_pipelined_rendering_ends_with_its_last_result() {
-    drag_a_value(&mut super::pipelined_headless_app());
+    drag_a_value(&mut crate::pipelined_headless_app());
 }
 
 /// Previewing some steps needs no field of their own. The output of the last step is the result,
@@ -547,6 +555,7 @@ fn settled(world: &World, entity: Entity) -> bool {
 
 /// Steps write the same few fields in turn, both in runs and in rough looks. A longer pipeline
 /// therefore needs no more GPU memory, even while it runs.
+#[tag(slow)]
 #[test]
 fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
     let peak = |steps| {
@@ -584,6 +593,7 @@ fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
 
 /// A run that is spread over several frames never writes a field that is shown. In every frame,
 /// what can be read is either the complete last result or the complete new one.
+#[tag(slow)]
 #[test]
 fn a_result_being_replaced_stays_whole() {
     let mut app = headless_app();
@@ -613,6 +623,7 @@ fn a_result_being_replaced_stays_whole() {
 
 /// A dragged value changes in every frame, which is faster than a long pipeline can run. Each
 /// run is still finished, and not dropped for the next one, so that the preview follows.
+#[tag(slow)]
 #[test]
 fn a_value_dragged_shows_as_it_goes() {
     let mut app = headless_app();

@@ -1,18 +1,14 @@
 //! Runs distill_bevy's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
 //! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
-//! without a GPU. CI has no GPU, so they only run locally.
+//! without a GPU. CI runs most of them on a software GPU driver.
 
 mod blank;
-mod budget;
-mod fitting;
+mod drawing;
+mod grid;
 mod pipelines;
-mod raymarch;
 mod reads;
-mod room;
 mod scripts;
-mod section;
-mod thin_walls;
 mod voxelize;
 
 use std::ops::Range;

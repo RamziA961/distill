@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
+use crate::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
 use distill_bevy::{PreviewView, RaymarchRenderTarget, SdfData, ThinWalls};
 
 const RADIUS: f32 = 1.0;

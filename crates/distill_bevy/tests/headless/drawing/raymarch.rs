@@ -14,7 +14,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{
+use crate::{
     Slot, add_pipeline, add_script, capture, headless_app, new_image, spawn_mesh, spawn_sphere,
     update_until,
 };

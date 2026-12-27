@@ -58,6 +58,23 @@ jobs:
           # mistake, it then finds no adapter, and not a software OpenGL driver.
           WGPU_BACKEND: vulkan
 
+  # The quick GPU tests, on Mesa's software Vulkan driver. They are not part of the required
+  # check below, because the driver has crashed in the past. The other GPU tests are in gpu.yml.
+  test-gpu:
+    name: Quick GPU tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: ./.github/actions/setup
+        with:
+          software-gpu: true
+      - run: >-
+          cargo nextest run --package distill_gpu --all-features --test gpu --profile ci
+          --test-threads 2 -E 'not test(/::slow::/)'
+
   # This is the only check that the main branch requires, so the jobs above can change without
   # changing the repository's rules. It only passes if every job above has passed.
   ci:

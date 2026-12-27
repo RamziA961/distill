@@ -19,10 +19,11 @@ wgpu = { workspace = true }
 
 [dev-dependencies]
 futures-lite = "2"
+test-tag = "0.1"
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12"] }
 
 [features]
-# Builds the tests that need a GPU (`mise run test-gpu`). CI has none, so it leaves them out.
+# Builds the tests that need a GPU (`mise run test-gpu`). docs/DEVELOPING.md says when CI runs them.
 gpu-tests = []
 
 [[test]]

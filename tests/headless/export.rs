@@ -7,6 +7,7 @@ use std::{
 };
 
 use super::{asset, distill, edit_steps, folder};
+use test_tag::tag;
 
 /// Runs `distill export` on `file`, writing into `dir`.
 fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
@@ -51,6 +52,7 @@ fn an_object_runs_and_its_result_is_written() {
     assert!(export.join("cow_occ_000.png").is_file());
 }
 
+#[tag(slow)]
 #[test]
 fn the_files_take_the_name_given() {
     let export = folder("export_named").join("out");
@@ -111,7 +113,7 @@ fn a_run_out_of_time_fails_and_writes_nothing() {
 #[test]
 fn with_no_display_a_window_is_refused_and_headless_named() {
     let export = folder("export_no_display").join("out");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_distill"))
+    let output = std::process::Command::new(crate::program())
         .arg("export")
         .args([&cow(), &export])
         .env_remove("DISPLAY")

@@ -15,6 +15,7 @@ use super::{
     add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, step_with,
     update, update_until,
 };
+use test_tag::tag;
 
 /// Adds a sphere of radius `r` with its centre at `(x, 0, 0)`.
 const SPHERE: &str = "
@@ -109,6 +110,7 @@ fn shapes_blend_and_hollow_as_worked_out_directly() {
 
 /// The distances of this shape are half of what they should be, so hollowing it gives a wall
 /// twice as thick. Once the distances are measured again, the wall is as thick as asked for.
+#[tag(true_distances)]
 #[test]
 fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
     let mut app = headless_app();
@@ -141,6 +143,7 @@ fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
 /// If a shape is grown after its distances have been measured again, it keeps everything that it
 /// grew by, however wrong the distances were before. The grid makes room for the right size, and
 /// not for what the wrong distances would give.
+#[tag(true_distances)]
 #[test]
 fn a_shape_grown_after_measuring_distances_again_is_whole() {
     for steepness in [0.05, 0.5, 4.0] {
@@ -174,6 +177,7 @@ fn a_shape_grown_after_measuring_distances_again_is_whole() {
 /// A shape is measured again and hollowed, and then trimmed to a smaller size. It keeps its
 /// wall, although the surface outside that wall was trimmed away. The grid contains the shape as
 /// it was measured, and not only what is left of it.
+#[tag(true_distances)]
 #[test]
 fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
     let mut app = headless_app();
@@ -200,6 +204,7 @@ fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
 /// A rod outside the final grid is too thin for the corners of the first rough look. Its
 /// distances are measured again and it is grown, so that it reaches back into the grid, while
 /// the rest of it is trimmed away. The closer look finds it.
+#[tag(true_distances)]
 #[test]
 fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
     let mut app = headless_app();
@@ -228,6 +233,7 @@ fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
 
 /// A run can run out of bricks, for example when a step that needs many is switched on. It is
 /// then not shown, because parts of the model are missing from it.
+#[tag(budget)]
 #[test]
 fn a_run_without_room_for_its_bricks_is_not_shown() {
     let mut app = headless_app();
@@ -266,7 +272,7 @@ fn a_run_without_room_for_its_bricks_is_not_shown() {
 }
 
 /// The result that `entity` shows, copied back to the CPU.
-fn read_shown(world: &World, entity: Entity) -> Result<SparseField, ReadbackError> {
+fn read_shown(world: &World, entity: Entity) -> std::result::Result<SparseField, ReadbackError> {
     let sdf = world.get::<SdfData>(entity).unwrap();
     let (device, queue) = (
         world.resource::<RenderDevice>(),
@@ -314,6 +320,7 @@ fn nothing_stays_nothing_until_a_shape_is_added() {
 
 /// A blank field is exact everywhere. A step whose surface moves with it therefore does not need
 /// it to hold more, as it would with a mesh this far from its surface.
+#[tag(readback)]
 #[test]
 fn reading_nothing_asks_for_no_more_of_it() {
     let mut app = headless_app();

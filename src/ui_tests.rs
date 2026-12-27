@@ -169,7 +169,11 @@ impl TestApp {
         let mut contexts =
             world.query_filtered::<(Entity, &mut EguiContext), With<PrimaryEguiContext>>();
         let (context, mut egui) = contexts.single_mut(world).unwrap();
-        egui.get_mut().enable_accesskit();
+        let egui = egui.get_mut();
+        egui.enable_accesskit();
+        // A click is a press and a release in separate frames. On a slow machine a frame can take
+        // so long that egui would take the click for a long press.
+        egui.options_mut(|options| options.input_options.max_click_duration = f64::INFINITY);
         test.context = context;
         test.settle();
         test

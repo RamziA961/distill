@@ -1,6 +1,14 @@
 name: Set up distill
 description: Bevy's Linux dependencies, the pinned toolchain and a per-job build cache.
 
+inputs:
+  software-gpu:
+    description: Also install Mesa's software Vulkan driver, for tests that need a GPU.
+    default: "false"
+  build-cache:
+    description: Restore the build cache. Jobs that build nothing do not need it.
+    default: "true"
+
 runs:
   using: composite
   steps:
@@ -11,10 +19,16 @@ runs:
         sudo apt-get install -y --no-install-recommends \
           libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 
+    - name: Install the software Vulkan driver
+      if: inputs.software-gpu == 'true'
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+
     - uses: jdx/mise-action@v5
 
     # Each job has its own cache, because each builds something different. Only main saves
     # caches. Pull requests start from those, and would otherwise push them out.
     - uses: Swatinem/rust-cache@v2
+      if: inputs.build-cache == 'true'
       with:
         save-if: ${{ github.ref == 'refs/heads/main' }}

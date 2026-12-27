@@ -4,7 +4,7 @@ use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{SparseSdf, SteepnessCheck};
 use glam::Vec3;
 
-use super::{gpu, voxels};
+use crate::{gpu, voxels};
 
 /// A grid around a ball of radius 1 at the origin. 37 is not a multiple of the workgroup size.
 fn grid() -> SdfGrid {
