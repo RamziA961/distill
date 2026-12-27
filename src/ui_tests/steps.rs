@@ -300,12 +300,17 @@ fn a_value_dragged_back_is_what_it_was() {
     let away = at + egui::vec2(20.0, 0.0);
     app.send(egui::Event::PointerMoved(at));
     app.send(button(at, true));
-    for to in [away, at] {
-        app.send(egui::Event::PointerMoved(to));
+    let mut shown = Vec::new();
+    for event in [
+        egui::Event::PointerMoved(away),
+        egui::Event::PointerMoved(at),
+        button(at, false),
+    ] {
+        app.send(event);
+        shown.push(app.script());
     }
-    app.send(button(at, false));
-    // The editor shows the script as it was a frame ago.
-    assert_eq!(app.script(), script.replace("3u", "5u"));
+    // The editor may show a change in the same frame or in the next one.
+    assert!(shown.contains(&script.replace("3u", "5u")), "{shown:?}");
     app.settle();
     assert_eq!(app.script(), script);
 }

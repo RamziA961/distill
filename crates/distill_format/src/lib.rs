@@ -10,6 +10,8 @@
 //! [`read`] brings files of every older format up to date, one format at a time. This only
 //! happens in memory. The file itself changes when it is next saved.
 
+use std::io;
+
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// The contents of a file in one format.
@@ -64,6 +66,16 @@ pub enum UnknownFormat {
     Newer { found: u32, newest: u32 },
     #[error("there is no format {0}")]
     None(u32),
+}
+
+impl From<UnknownFormat> for io::Error {
+    fn from(error: UnknownFormat) -> Self {
+        let kind = match error {
+            UnknownFormat::Newer { .. } => io::ErrorKind::Unsupported,
+            UnknownFormat::None(_) => io::ErrorKind::InvalidData,
+        };
+        Self::new(kind, error)
+    }
 }
 
 /// Reads `contents`, which are in the format `number`, and brings them up to date.

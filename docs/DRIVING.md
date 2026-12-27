@@ -12,8 +12,9 @@ window, and see what they see. To work on an object without the app running, use
 Every open window of the app has a control server. It listens on a local socket of its own
 (a named pipe on Windows), and answers one line of JSON with another. Any program that you
 run on the same computer can connect to it and change the app, but web pages, other
-computers and other users cannot. To run the app without it, set `DISTILL_NO_AGENTS=1`. The
-website and `--headless` jobs never have one.
+computers and other users cannot. To run one window without it, set `DISTILL_NO_AGENTS=1`.
+If agents are turned off in the settings, every window refuses all requests. The website and
+`--headless` jobs never have one.
 
 `distill call` calls a method and prints its result. In a checkout, `scripts/call` builds
 and runs it. If several windows are open, choose one with `--window`. The error without it
@@ -60,8 +61,9 @@ messages are in `connection.rs` there.
 tools that call the control server. There is one tool for each command, and one for each way
 to look at the model, measure it or change how it is shown.
 
-`.mcp.json` registers the server for agents that work in this folder. For other clients,
-have them run the program with `mcp`:
+`.mcp.json` registers the server for agents that work in this folder. For other clients, the
+robot in the app's top bar opens a page with the settings to copy, which run the program
+with `mcp`:
 
 ```json
 { "mcpServers": { "distill": { "command": "/path/to/distill", "args": ["mcp"] } } }
@@ -73,7 +75,7 @@ The client starts the server, and distill does not have to be open:
   one. It stays open when the agent leaves.
 - **If one is open,** the tools use it, with the object that is open in it.
 - **If several are open,** the agent chooses one with the `windows` tool, which lists them
-  with their objects. It can also open another.
+  with their objects. It can also open another, up to the limit in the settings.
 
 An agent keeps the window it has used, even if others open. If that window closes, the tools
 say so and do not change to another. Relative paths start at the folder the server runs in.

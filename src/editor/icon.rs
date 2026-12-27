@@ -30,6 +30,9 @@ pub enum Icon {
     /// The grid that the model stands on.
     Floor,
     Help,
+    /// Connect an agent.
+    Agent,
+    Settings,
     Preview,
     MoveUp,
     MoveDown,
@@ -78,6 +81,8 @@ impl Icon {
             Self::SourceMesh => regular::POLYGON,
             Self::Floor => regular::GRID_FOUR,
             Self::Help => regular::QUESTION,
+            Self::Agent => regular::ROBOT,
+            Self::Settings => regular::GEAR,
             Self::Preview => regular::EYE,
             Self::MoveUp => regular::ARROW_UP,
             Self::MoveDown => regular::ARROW_DOWN,

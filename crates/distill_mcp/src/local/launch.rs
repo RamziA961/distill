@@ -17,8 +17,8 @@ use distill_protocol::{
 use super::client::CallError;
 
 /// How long a window may take to open. Many clients give up on a tool after a minute, and it is
-/// better if they hear why.
-const PATIENCE: Duration = Duration::from_secs(45);
+/// better if they hear why. Together with the wait for another agent, this is less than that.
+const PATIENCE: Duration = Duration::from_secs(35);
 
 /// The variables that a program needs to open a window on Linux and to show file dialogs there.
 const DESKTOP: [&str; 7] = [

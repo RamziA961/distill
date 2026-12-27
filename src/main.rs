@@ -15,6 +15,8 @@ use crate::{
 mod camera;
 mod clipboard;
 mod command;
+#[cfg(not(target_family = "wasm"))]
+mod connect;
 mod dialog;
 mod editor;
 mod files;
@@ -35,6 +37,8 @@ mod recovery;
 #[cfg(not(target_family = "wasm"))]
 mod remote;
 mod scene;
+#[cfg(not(target_family = "wasm"))]
+mod settings;
 mod source_view;
 #[cfg(test)]
 mod ui_tests;
@@ -114,6 +118,11 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
             remote::DistillRemotePlugin,
         ));
     }
+    #[cfg(not(target_family = "wasm"))]
+    match distill_protocol::settings::SettingsFile::users() {
+        Some(file) => _ = app.add_plugins(settings::SettingsPlugin { file }),
+        None => warn!("There is nowhere to keep the settings in."),
+    }
 
     app.run()
 }
@@ -154,6 +163,8 @@ fn editing(first: Option<First>) -> impl Plugin {
             },
         ))
         .add_systems(Startup, spawn_camera);
+        #[cfg(not(target_family = "wasm"))]
+        app.add_plugins(connect::ConnectPlugin);
     }
 }
 

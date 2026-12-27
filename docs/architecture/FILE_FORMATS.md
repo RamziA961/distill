@@ -1,7 +1,8 @@
 # File formats
 
 How the files that distill saves can change without losing what people have made. This
-covers object files (`.distill`). [App](APP.md#the-open-object) describes what is in one.
+covers object files (`.distill`) and the settings. [App](APP.md#the-open-object) describes
+what is in an object file, which is the example here.
 
 ## The format number
 
@@ -13,6 +14,11 @@ anything else:
   the object is opened. The file itself only changes when it is saved.
 - **A newer one** is refused, with a request to update distill, because guessing at its
   meaning could go wrong.
+
+The user's settings, in `settings.json`, work in the same way, with two differences. A file
+without a number has format 1, because someone may write it by hand. If the format is newer,
+agents are turned off, because the user may have done so in that file, and distill does not
+write to it.
 
 ## When the number goes up
 
@@ -76,3 +82,4 @@ then, treat such a change as one that can break saved objects.
 | --- | --- |
 | Choosing the format and converting | `crates/distill_format/src/lib.rs` |
 | Object files | `crates/distill_core/src/object.rs` |
+| Settings | `crates/distill_protocol/src/settings.rs` |

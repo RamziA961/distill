@@ -5,12 +5,13 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use distill_protocol::{
     connection::{WindowId, Windows},
     method,
+    settings::{Agents, SettingsFile},
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -25,6 +26,10 @@ use crate::tools::object;
 /// How long to wait for each window when listing them. A busy one is listed without its object.
 const LIST_PATIENCE: Duration = Duration::from_secs(2);
 
+/// How long to wait while another agent opens a window. This is separate from the time that the
+/// agent's own window then has to open, so that a slow one before it does not use that up.
+const TURN_PATIENCE: Duration = Duration::from_secs(20);
+
 /// The name of the tool that lists, chooses and opens windows.
 pub const TOOL: &str = "windows";
 
@@ -34,9 +39,10 @@ pub fn tool() -> Tool {
         TOOL,
         "Lists the open distill windows: each one's id, the object open in it, whether it has \
             unsaved changes, and which one your tools use. `use` changes to another, and `new` \
-            opens an empty one. You only need this when several are open, or to leave alone \
-            what is open: `new`, `open` and `import` open a window by themselves if there is \
-            none.",
+            opens an empty one. The user limits how many can be open, and you cannot close one, \
+            so only open another if you need two objects at once. You only need this when \
+            several are open, or to leave alone what is open: `new`, `open` and `import` open a \
+            window by themselves if there is none.",
         object(schema()),
     )
     .with_title("Windows")
@@ -59,9 +65,11 @@ fn schema() -> Value {
         "additionalProperties": false,
     })
 }
+
 /// What is known of one agent: which window it uses.
 pub struct Session {
     windows: Windows,
+    settings: SettingsFile,
     /// The app's program, which opens new windows.
     program: PathBuf,
     /// The window that the agent uses, once it has used one. Holding the lock while a window
@@ -82,16 +90,19 @@ pub struct WindowsParams {
 }
 
 impl Session {
-    pub fn new(windows: Windows, program: PathBuf) -> Self {
+    pub fn new(windows: Windows, settings: SettingsFile, program: PathBuf) -> Self {
         Self {
             windows,
+            settings,
             program,
             used: Mutex::default(),
         }
     }
 
-    /// The window to use: the same one as before, or else the only one that is open. If none is open, `opens` says whether to open one.
+    /// The window to use: the same one as before, or else the only one that is open. If none is
+    /// open, `opens` says whether to open one.
     pub fn app(&self, opens: bool) -> Result<App, CallError> {
+        self.allowed()?;
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         let window = match choose(*used, &self.windows.open()?) {
             Err(CallError::NotRunning) if opens => self.launch()?,
@@ -106,6 +117,7 @@ impl Session {
 
     /// Chooses or opens a window if `params` ask for it, and lists all that are open.
     pub fn windows(&self, params: WindowsParams) -> Result<Value, CallError> {
+        self.allowed()?;
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         match params {
             WindowsParams {
@@ -149,7 +161,29 @@ impl Session {
         }
     }
 
+    /// What the settings let agents do, unless the user has turned them off.
+    fn allowed(&self) -> Result<Agents, CallError> {
+        let agents = self.settings.read().map_err(CallError::Settings)?.agents;
+        match agents.enabled {
+            true => Ok(agents),
+            false => Err(CallError::TurnedOff),
+        }
+    }
+
+    /// Opens a window, if the user's limit allows another.
     fn launch(&self) -> Result<WindowId, CallError> {
+        // Held until the new window answers, so that the next agent counts it.
+        let _opening = self
+            .windows
+            .lock_opening(Instant::now() + TURN_PATIENCE)
+            .map_err(|error| {
+                CallError::Launch(format!("Another agent is still opening one: {error}."))
+            })?;
+        let most = self.allowed()?.max_windows;
+        let open = self.windows.open()?.len();
+        if open >= most {
+            return Err(CallError::TooMany(open, most));
+        }
         launch::window(|| Command::new(&self.program), &self.windows)
     }
 
@@ -180,7 +214,10 @@ impl Session {
 mod tests {
     use std::env;
 
-    use distill_protocol::connection::{Answer, Request};
+    use distill_protocol::{
+        connection::{Answer, Request},
+        settings::Settings,
+    };
 
     use super::*;
 
@@ -200,8 +237,11 @@ mod tests {
     /// The session of an agent, with a folder of its own for the windows.
     fn session(name: &str) -> Session {
         let folder = format!("distill-mcp-{name}-{}", std::process::id());
-        let windows = Windows::in_folder(env::temp_dir().join(folder));
-        Session::new(windows, "/nowhere/distill".into())
+        let windows = Windows::in_folder(env::temp_dir().join(&folder));
+        let settings = env::temp_dir().join(format!("{folder}.json"));
+        _ = std::fs::remove_file(&settings);
+        let settings = SettingsFile::at(settings);
+        Session::new(windows, settings, "/nowhere/distill".into())
     }
 
     #[test]
@@ -248,5 +288,67 @@ mod tests {
         let session = session("opens");
         assert!(matches!(session.app(false), Err(CallError::NotRunning)));
         assert!(matches!(session.app(true), Err(CallError::Launch(_))));
+    }
+
+    #[test]
+    fn an_agent_opens_no_more_windows_than_the_user_allows() {
+        let session = session("limit");
+        let new = || WindowsParams {
+            choose: None,
+            new: true,
+        };
+        let mut two = Settings::default();
+        two.agents.max_windows = 2;
+        session.settings.change(&Settings::default(), &two).unwrap();
+        open(&session.windows, 1, "cow");
+        // It may open one, but there is no program here to do so.
+        assert!(matches!(session.windows(new()), Err(CallError::Launch(_))));
+        open(&session.windows, 2, "bunny");
+        assert!(matches!(
+            session.windows(new()),
+            Err(CallError::TooMany(2, 2))
+        ));
+
+        let damaged = format!("distill-mcp-damaged-{}.json", std::process::id());
+        let damaged = env::temp_dir().join(damaged);
+        std::fs::write(&damaged, "{").unwrap();
+        let broken = Session {
+            settings: SettingsFile::at(damaged),
+            ..self::session("broken")
+        };
+        assert!(matches!(broken.app(false), Err(CallError::Settings(_))));
+
+        let mut off = two.clone();
+        off.agents.enabled = false;
+        session.settings.change(&two, &off).unwrap();
+        assert!(matches!(session.app(false), Err(CallError::TurnedOff)));
+        assert!(matches!(
+            session.windows(WindowsParams::default()),
+            Err(CallError::TurnedOff)
+        ));
+    }
+
+    #[test]
+    fn a_window_that_another_agent_is_opening_counts() {
+        let session = session("at-once");
+        let mut one = Settings::default();
+        one.agents.max_windows = 1;
+        session.settings.change(&Settings::default(), &one).unwrap();
+        // Another agent starts to open a window, which is not there yet.
+        let opening = session.windows.lock_opening(Instant::now()).unwrap();
+        assert!(session.windows.lock_opening(Instant::now()).is_err());
+        std::thread::scope(|scope| {
+            let new = WindowsParams {
+                choose: None,
+                new: true,
+            };
+            let second = scope.spawn(|| session.windows(new));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!second.is_finished(), "it did not wait");
+            open(&session.windows, 1, "cow");
+            drop(opening);
+            let second = second.join().unwrap();
+            assert!(matches!(second, Err(CallError::TooMany(1, 1))));
+        });
     }
 }

@@ -6,8 +6,9 @@ use std::thread;
 
 use bevy::prelude::*;
 use bevy_remote::{BrpMessage, BrpSender, error_codes};
-use distill_protocol::connection::{
-    Answer, Connection, Listed, Listening, Refusal, Request, WindowId, Windows,
+use distill_protocol::{
+    connection::{Answer, Connection, Listed, Listening, Refusal, Request, WindowId, Windows},
+    settings::{AGENTS_OFF, SettingsFile},
 };
 
 /// The start of the names of the methods that clients can call. Bevy's own methods can change
@@ -17,6 +18,8 @@ const METHODS: &str = "distill/";
 pub struct SocketPlugin {
     /// Where the window can be found, if the platform has a place for this.
     pub windows: Option<Windows>,
+    /// The settings, which say whether clients can use the app.
+    pub settings: Option<SettingsFile>,
 }
 
 /// Keeps the window in the list that clients see for as long as the app runs.
@@ -29,6 +32,7 @@ impl Plugin for SocketPlugin {
             warn!("Agents cannot connect, because there is no folder for the window's socket.");
             return;
         };
+        let settings = self.settings.clone();
         // `BrpSender` is there from `PreStartup` on.
         app.add_systems(
             Startup,
@@ -37,7 +41,7 @@ impl Plugin for SocketPlugin {
             {
                 Ok(window) => {
                     commands.insert_resource(InList(window.listed()));
-                    listen(window, &sender);
+                    listen(window, &sender, settings.clone());
                 }
                 // The app works without it.
                 Err(error) => warn!("Agents cannot connect: {error}"),
@@ -47,14 +51,14 @@ impl Plugin for SocketPlugin {
 }
 
 /// Serves clients on threads of their own, as reading from a socket waits.
-fn listen(window: Listening, sender: &BrpSender) {
+fn listen(window: Listening, sender: &BrpSender, settings: Option<SettingsFile>) {
     let sender = (**sender).clone();
     thread::spawn(move || {
         loop {
             match window.accept() {
                 Ok(client) => {
-                    let sender = sender.clone();
-                    thread::spawn(move || serve(client, &sender));
+                    let (sender, settings) = (sender.clone(), settings.clone());
+                    thread::spawn(move || serve(client, &sender, settings.as_ref()));
                 }
                 Err(error) => {
                     warn!("A client could not connect: {error}");
@@ -67,9 +71,16 @@ fn listen(window: Listening, sender: &BrpSender) {
 }
 
 /// Answers the requests of `client` until it leaves.
-fn serve(mut client: Connection, sender: &async_channel::Sender<BrpMessage>) {
+fn serve(
+    mut client: Connection,
+    sender: &async_channel::Sender<BrpMessage>,
+    settings: Option<&SettingsFile>,
+) {
     loop {
         let answer = match client.receive::<Request>() {
+            Ok(Some(_)) if turned_off(settings) => {
+                refusal(distill_protocol::REFUSED, AGENTS_OFF.into())
+            }
             Ok(Some(request)) => answer(request, sender),
             Ok(None) => return,
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
@@ -81,6 +92,16 @@ fn serve(mut client: Connection, sender: &async_channel::Sender<BrpMessage>) {
             return;
         }
     }
+}
+
+/// Whether the user has turned off agents. This is read for each request, so that it applies at
+/// once. If the settings cannot be read, agents are off, because they may have been turned off.
+fn turned_off(settings: Option<&SettingsFile>) -> bool {
+    settings.is_some_and(|settings| {
+        !settings
+            .read()
+            .is_ok_and(|settings| settings.agents.enabled)
+    })
 }
 
 /// Has the app carry out `request`, which it does in its next frame.
@@ -125,7 +146,7 @@ mod tests {
     use std::time::Duration;
 
     use bevy_remote::RemotePlugin;
-    use distill_protocol::method;
+    use distill_protocol::{method, settings::Settings};
     use serde_json::json;
 
     use super::*;
@@ -134,6 +155,8 @@ mod tests {
     fn a_client_calls_distills_methods_and_no_others() {
         let folder = std::env::temp_dir().join(format!("distill-app-{}", std::process::id()));
         let windows = Windows::in_folder(folder);
+        let settings = std::env::temp_dir().join(format!("distill-off-{}", std::process::id()));
+        let settings = SettingsFile::at(settings);
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -145,6 +168,7 @@ mod tests {
             ),
             SocketPlugin {
                 windows: Some(windows.clone()),
+                settings: Some(settings.clone()),
             },
         ));
         app.update();
@@ -175,6 +199,22 @@ mod tests {
             };
             assert_eq!(error.code, error_codes::METHOD_NOT_FOUND);
         }
+
+        let mut off = Settings::default();
+        off.agents.enabled = false;
+        settings.change(&Settings::default(), &off).unwrap();
+        let request = Request {
+            method: method::STATUS.into(),
+            params: None,
+            folder: None,
+        };
+        // This is answered without the app, which does not run now.
+        let window = windows.connect(WindowId::own()).unwrap();
+        let answer = window.call(request, Duration::from_secs(10)).unwrap();
+        let Answer::Error(error) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(error.message, AGENTS_OFF);
 
         drop(app);
         assert_eq!(windows.open().unwrap(), []);

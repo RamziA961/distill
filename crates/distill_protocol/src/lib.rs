@@ -15,6 +15,8 @@ pub mod connection;
 mod library;
 mod measure;
 mod paths;
+#[cfg(not(target_family = "wasm"))]
+pub mod settings;
 mod shape;
 mod status;
 mod view;
