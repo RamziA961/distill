@@ -35,8 +35,9 @@ own units do not change.
 An object file (`.distill`) is a zip, so it opens on any computer and other programs can
 unpack it. It contains:
 
-- `object.ron`: a format version and the pipeline's steps, with their full scripts. Strings
-  are written unescaped, so you can read the scripts line by line.
+- `object.ron`: the number of its [format](FILE_FORMATS.md) and the pipeline's steps, with
+  their full scripts. Strings are written unescaped, so you can read the scripts line by
+  line.
 - `mesh.glb`: the source mesh, unless the object has none. It contains only positions and
   triangles, whatever format it was imported from. Corners in the same place are joined, and
   all the meshes in a glTF scene become one. Because the file is glTF, it could also hold

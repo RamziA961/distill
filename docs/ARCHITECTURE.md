@@ -15,6 +15,7 @@ is and where to find its code:
 | [Built-in steps](architecture/BUILT_IN_STEPS.md) | How True distances and Remove crumbs work. |
 | [Preview](architecture/PREVIEW.md) | Drawing the field, cutting it and measuring it in the 3D view. |
 | [App](architecture/APP.md) | The open object, commands, the editor, exports, the command line, the control server and the MCP server. |
+| [File formats](architecture/FILE_FORMATS.md) | How saved files can change, and how old ones are brought up to date. |
 
 These pages describe what the code does today and why. They do not explain how each part
 works inside; the `//!` comment at the top of each module does that. When a change makes one
@@ -77,7 +78,7 @@ pipeline of steps. The GPU turns the mesh into an SDF and runs the steps over it
 
 ## Crates
 
-The code is a Cargo workspace of six crates, on Bevy 0.20:
+The code is a Cargo workspace of seven crates, on Bevy 0.20:
 
 ```mermaid
 flowchart TD
@@ -89,6 +90,7 @@ flowchart TD
     app --> protocol["distill_protocol<br/>methods and commands"]
     app -->|"distill mcp"| mcp["distill_mcp<br/>MCP server"]
     mcp --> protocol
+    core --> format["distill_format<br/>versions of saved files"]
     mcp -.->|"local socket"| app
 ```
 
@@ -97,6 +99,7 @@ flowchart TD
 | `distill`, in `src/` | The app: the window, camera and scene, the open object, the editor, exports, the command line and the control server. |
 | `crates/distill_bevy` | One Bevy plugin for each stage of turning a mesh into a model. `DistillPlugins` adds them all. |
 | `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
+| `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. Also how clients find the windows and connect to them. |
 | `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |

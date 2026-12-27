@@ -11,17 +11,14 @@ use std::{
     sync::Arc,
 };
 
-use serde::{Deserialize, Serialize};
+use distill_format::{Contents, Format, UnknownFormat};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{ReadMeshError, TriangleMesh, WorkBox, WorkBoxError, mesh::MOST_TRIANGLES};
 
 /// The file extension of object files.
 pub const OBJECT_EXTENSION: &str = "distill";
-
-/// The version of the format. It goes up when older versions of the app could not read what is
-/// written. Files of a newer version are refused, as guessing at their meaning could go wrong.
-const FORMAT: u32 = 1;
 
 /// The names of the files inside an object file.
 const TEXT: &str = "object.ron";
@@ -51,13 +48,27 @@ pub enum SourceFile {
     Blank(WorkBox),
 }
 
-/// The contents of an [`ObjectFile`]'s `object.ron`.
+/// The contents of an [`ObjectFile`]'s `object.ron`. `distill_format` says how to change this so
+/// that older files can still be opened.
 #[derive(Serialize, Deserialize)]
 struct ObjectText {
     format: u32,
     source: SourceText,
     /// The steps come last, as scripts are long.
     steps: Vec<StepFile>,
+}
+
+distill_format::first_format!(ObjectText);
+
+/// The text of an `object.ron`.
+struct Ron<'a>(&'a str);
+
+impl Contents for Ron<'_> {
+    type Error = ObjectFileError;
+
+    fn parse<T: DeserializeOwned>(&self) -> Result<T, ObjectFileError> {
+        Ok(ron::from_str(self.0)?)
+    }
 }
 
 /// A [`SourceFile`], as it is written in `object.ron`.
@@ -379,8 +390,8 @@ pub enum ObjectFileError {
     NotText,
     #[error("the object's {TEXT} cannot be read: {0}")]
     Ron(#[from] ron::error::SpannedError),
-    #[error("written in format {0}, but only formats up to {FORMAT} can be read")]
-    Format(u32),
+    #[error(transparent)]
+    Format(#[from] UnknownFormat),
     #[error("the object's {0} is too large")]
     TooLarge(String),
     #[error("the mesh cannot be read: {0}")]
@@ -415,17 +426,12 @@ impl ObjectFile {
         text: &str,
         file: impl FnOnce(&str) -> Result<Vec<u8>, ObjectFileError>,
     ) -> Result<Self, ObjectFileError> {
-        // The format is checked first, so that a newer file is refused because of its version
-        // instead of a field that this version does not know.
         #[derive(Deserialize)]
-        struct Format {
+        struct Number {
             format: u32,
         }
-        let Format { format } = ron::from_str(text)?;
-        if format != FORMAT {
-            return Err(ObjectFileError::Format(format));
-        }
-        let ObjectText { source, steps, .. } = ron::from_str(text)?;
+        let Number { format } = ron::from_str(text)?;
+        let ObjectText { source, steps, .. } = distill_format::read(format, &Ron(text))?;
         let source = match source {
             SourceText::Mesh(name) => {
                 let alone = |_: &str| Err(io::Error::other("a mesh in an object is one file"));
@@ -440,7 +446,7 @@ impl ObjectFile {
     /// The whole object as text, except its mesh, which the text only names.
     pub fn text(&self) -> String {
         let text = ObjectText {
-            format: FORMAT,
+            format: ObjectText::NUMBER,
             source: match &self.source {
                 SourceFile::Mesh(_) => SourceText::Mesh(MESH.into()),
                 SourceFile::Blank(work_box) => SourceText::Blank {
@@ -596,7 +602,10 @@ mod tests {
         let file = of_text("(format: 2, something_new: true)");
         assert!(matches!(
             ObjectFile::read(&file),
-            Err(ObjectFileError::Format(2))
+            Err(ObjectFileError::Format(UnknownFormat::Newer {
+                found: 2,
+                ..
+            }))
         ));
     }
 

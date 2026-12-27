@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 base64 = "0.23"
 bytemuck = { workspace = true }
+distill_format = { path = "../distill_format" }
 glam = { workspace = true }
 percent-encoding = "2"
 ron = { workspace = true }
