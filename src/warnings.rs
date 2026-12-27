@@ -1,6 +1,7 @@
 //! What may be wrong with the model that is shown, even though every step ran: parts that are
-//! cut off, lost detail, or holes. This is the only place that works it out for the window. It is
-//! shown in the corner of the 3D view, in the Export panel, and once an export is saved.
+//! cut off, lost detail, or holes. This is the only place that works it out. It is
+//! shown in the corner of the 3D view, in the Export panel, and once an export is saved, and the
+//! status that agents read is filled in from it.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
@@ -39,7 +40,7 @@ impl ModelWarnings<'_, '_> {
             room,
             coarsened,
             *self.resolution,
-            status,
+            Some(status),
             steps,
         ))
     }
@@ -52,29 +53,42 @@ pub enum Warning {
     CutOff(Vec<&'static str>),
     /// Parts of the model may be completely outside these sides of the grid, and be missing.
     MayGoOn(Vec<&'static str>),
-    /// The voxels are coarser than set, so that the bricks fit in memory.
-    Coarser { used: u32, set: u32 },
+    /// The voxels are coarser than set, so that the bricks fit in memory. The resolution set
+    /// took `bricks`, and `most` are allowed.
+    Coarser {
+        used: u32,
+        set: u32,
+        bricks: u32,
+        most: u32,
+    },
     /// The surface after these steps, counted from 0, may have holes.
     Holes(Vec<usize>),
 }
 
 impl Warning {
-    /// What may be wrong with a model that has settled.
-    fn of(
+    /// What may be wrong with the model, according to what is known of it so far. While the model
+    /// settles, this may still change.
+    pub fn of(
         room: Option<&GridRoom>,
         coarsened: Option<&Coarsened>,
         VoxelResolution(set): VoxelResolution,
-        status: &PipelineStatus,
+        status: Option<&PipelineStatus>,
         steps: usize,
     ) -> Vec<Self> {
         let cut = faces(room.map_or([false; 6], GridRoom::cut));
         let past = faces(room.map_or([false; 6], GridRoom::heads_past));
-        let used = coarsened.map_or(set, |coarsened| coarsened.resolution);
-        let leaked: Vec<_> = (0..steps).filter(|&step| status.leaked(step)).collect();
+        let coarser = coarsened.filter(|coarsened| coarsened.resolution < set);
+        let leaked = |&step: &usize| status.is_some_and(|status| status.leaked(step));
+        let leaked: Vec<_> = (0..steps).filter(leaked).collect();
         let warnings = [
             (!cut.is_empty()).then_some(Self::CutOff(cut)),
             (!past.is_empty()).then_some(Self::MayGoOn(past)),
-            (used < set).then_some(Self::Coarser { used, set }),
+            coarser.map(|coarsened| Self::Coarser {
+                used: coarsened.resolution,
+                set,
+                bricks: coarsened.bricks,
+                most: coarsened.most,
+            }),
             (!leaked.is_empty()).then_some(Self::Holes(leaked)),
         ];
         warnings.into_iter().flatten().collect()
@@ -94,7 +108,7 @@ impl Warning {
                 6 => "Parts may be missing on any side".to_string(),
                 _ => format!("Parts may be missing past {}", sides.join(", ")),
             },
-            Self::Coarser { used, set } => format!("Less detail: {used} of {set}"),
+            Self::Coarser { used, set, .. } => format!("Less detail: {used} of {set}"),
             Self::Holes(steps) => {
                 let steps: Vec<_> = steps.iter().map(|step| (step + 1).to_string()).collect();
                 format!("There may be holes after step {}", steps.join(", "))
@@ -190,7 +204,7 @@ mod tests {
                 Some(&GridRoom::default()),
                 coarsened.as_ref(),
                 set,
-                &status,
+                Some(&status),
                 3,
             )
         };
@@ -204,6 +218,8 @@ mod tests {
         let coarser = Warning::Coarser {
             used: 436,
             set: 512,
+            bricks: 2,
+            most: 1,
         };
         assert_eq!(of(Some(coarsened(436))), [coarser]);
     }

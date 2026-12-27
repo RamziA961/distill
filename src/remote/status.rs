@@ -11,8 +11,8 @@ use bevy::{
 };
 use bevy_remote::BrpResult;
 use distill_bevy::{
-    FACE_NAMES, FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep,
-    ScriptSource, Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
+    FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
+    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -24,6 +24,7 @@ use super::{answer, parse};
 use crate::{
     object::{History, OpenObject},
     operation,
+    warnings::Warning,
 };
 
 /// The components of the model's entity that the status reads.
@@ -60,14 +61,19 @@ pub(super) fn status(
 ) -> BrpResult {
     let StatusParams { scripts } = parse(params)?;
     let model = models.iter().next();
+    let warnings = model.as_ref().map_or_else(Vec::new, |model| {
+        let pipeline = sources.pipelines.get(&model.pipeline.pipeline);
+        let steps = pipeline.map_or(0, |pipeline| pipeline.steps.len());
+        Warning::of(model.room, model.coarsened, *resolution, model.run, steps)
+    });
     answer(Status {
         object: object.map(|object| object_status(&object, &history, &sources)),
         model: model
             .as_ref()
-            .and_then(|model| model_status(model, *resolution)),
+            .and_then(|model| model_status(model, &warnings)),
         pipeline: model
             .as_ref()
-            .map(|model| pipeline_status(model, &sources, scripts)),
+            .map(|model| pipeline_status(model, &warnings, &sources, scripts)),
         frame_time_ms: diagnostics.and_then(|store| {
             store
                 .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)?
@@ -86,7 +92,7 @@ fn object_status(object: &OpenObject, history: &History, sources: &Sources) -> O
     }
 }
 
-fn model_status(model: &ModelItem, resolution: VoxelResolution) -> Option<ModelStatus> {
+fn model_status(model: &ModelItem, warnings: &[Warning]) -> Option<ModelStatus> {
     let bounds = model.bounds?;
     let (min, max) = (Vec3::from(bounds.min()), Vec3::from(bounds.max()));
     Some(ModelStatus {
@@ -95,14 +101,14 @@ fn model_status(model: &ModelItem, resolution: VoxelResolution) -> Option<ModelS
             Some(FieldSource::Blank(work_box)) => Some(work_box.side()),
             _ => None,
         },
-        grid: model.sdf.map(|sdf| grid_status(sdf, model, resolution)),
+        grid: model.sdf.map(|sdf| grid_status(sdf, model, warnings)),
     })
 }
 
-fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelResolution) -> Grid {
+fn grid_status(sdf: &SdfData, model: &ModelItem, warnings: &[Warning]) -> Grid {
     let bounds = sdf.grid.bounds();
     let room = model.room.and_then(GridRoom::applied).unwrap_or_default();
-    Grid {
+    let mut grid = Grid {
         min: bounds.min.to_array(),
         max: bounds.max.to_array(),
         resolution: sdf.grid.resolution.to_array(),
@@ -111,31 +117,41 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, VoxelResolution(set): VoxelReso
             low: room.low.to_array(),
             high: room.high.to_array(),
         },
-        cut: names(model.room.map_or([false; 6], GridRoom::cut)),
-        parts_may_be_missing_past: names(model.room.map_or([false; 6], GridRoom::heads_past)),
-        coarsened: model
-            .coarsened
-            .filter(|coarsened| coarsened.resolution < set)
-            .map(|coarsened| Coarsened {
-                resolution_set: set,
-                resolution_used: coarsened.resolution,
-                bricks: coarsened.bricks,
-                most_bricks: coarsened.most,
-            }),
+        cut: Vec::new(),
+        parts_may_be_missing_past: Vec::new(),
+        coarsened: None,
+    };
+    let names = |sides: &[&str]| sides.iter().map(ToString::to_string).collect();
+    for warning in warnings {
+        match warning {
+            Warning::CutOff(sides) => grid.cut = names(sides),
+            Warning::MayGoOn(sides) => grid.parts_may_be_missing_past = names(sides),
+            &Warning::Coarser {
+                used,
+                set,
+                bricks,
+                most,
+            } => {
+                grid.coarsened = Some(Coarsened {
+                    resolution_set: set,
+                    resolution_used: used,
+                    bricks,
+                    most_bricks: most,
+                });
+            }
+            // The steps themselves have this.
+            Warning::Holes(_) => {}
+        }
     }
+    grid
 }
 
-/// The names of the grid's `faces` that are set.
-fn names(faces: [bool; 6]) -> Vec<String> {
-    FACE_NAMES
-        .iter()
-        .zip(faces)
-        .filter(|(_, set)| *set)
-        .map(|(name, _)| name.to_string())
-        .collect()
-}
-
-fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> PipelineStatus {
+fn pipeline_status(
+    model: &ModelItem,
+    warnings: &[Warning],
+    sources: &Sources,
+    with_scripts: bool,
+) -> PipelineStatus {
     let run = model.run;
     let pipeline = sources.pipelines.get(&model.pipeline.pipeline);
     let steps = pipeline.map_or(&[][..], |pipeline| &pipeline.steps);
@@ -148,7 +164,7 @@ fn pipeline_status(model: &ModelItem, sources: &Sources, with_scripts: bool) -> 
                 step_error: run
                     .and_then(|run| run.step_error(index))
                     .map(ToString::to_string),
-                leaked: run.is_some_and(|run| run.leaked(index)),
+                leaked: warnings.iter().any(|warning| warning.is_holes_after(index)),
                 ..step_status(step, sources, with_scripts)
             })
             .collect(),
