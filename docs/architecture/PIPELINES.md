@@ -44,9 +44,10 @@ documentation, and the tests compile them as the app shows them.
 ## Pipelines
 
 A `Pipeline` is an asset that holds steps in order. Each step reads what the previous one
-wrote. The step's `StepKind` says what it runs: either a script or a built-in `Operation`.
-Operations do work that scripts cannot, because a script handles each point on its own. The
-scripts of the open object's steps are held in memory and saved in the object's file.
+wrote. The step's `StepKind` says what it runs: either a script or a `BuiltIn`, which is an
+`Operation` with its values. Operations do work that scripts cannot, because a script
+handles each point on its own. The scripts of the open object's steps are held in memory and
+saved in the object's file.
 
 A value is kept in one place: its script's text. The panel, the `set_value` command, the
 history and the status all read and change that text through `written.rs`, which reads each
@@ -109,6 +110,11 @@ explains how they work.
 - `TrueDistances` measures a field's distances again from its surface, for the steps after
   one that bent or displaced it.
 - `RemoveCrumbs` removes small pieces that are not attached to the model.
+
+A built-in step has no script to keep its values in, so the step holds them itself. Each
+operation lists its settings: a name, what it does, the value of a new step and its limits.
+The panel, commands, the status, the history and saved objects treat them as they do a
+script's parameters.
 
 ## A step's bricks
 

@@ -21,7 +21,7 @@ mean something specific here, and update its entry when the meaning changes.
   point `p` and receives `d`, the distance that the previous steps produced there. The
   script's parameters are its `override` declarations.
 - **Value**: the number that a script gives one of its parameters. It is written in the
-  script and nowhere else.
+  script and nowhere else. A built-in step can have values too, which the step holds itself.
 - **Ready-made step**: a script that comes with the app and can be added as a step. Its
   values start out suited to the model. This is different from a built-in step, which has no
   script.

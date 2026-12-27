@@ -493,6 +493,28 @@ fn crumbs_are_removed_for_good() {
     }
 }
 
+/// Values of a built-in step are set, shown and undone as a script's are.
+#[test]
+fn larger_pieces_are_removed_at_a_higher_percentage() {
+    let two = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.7, 0.0, 0.0)) - 0.2)";
+    let mut app = with_step(two, "offset", &[("distance", 0.0)]);
+    let add = r#"{"command": "add_step", "built_in": "remove_crumbs"}"#;
+    let set =
+        r#"{"command": "set_value", "values": [{"step": 2, "name": "percent", "value": 20}]}"#;
+    run_all(&mut app, &[add]);
+    assert!(app.shows("percent"));
+    let both = volume(&mut app);
+    run_all(&mut app, &[set]);
+    let one = volume(&mut app);
+    assert!(
+        (one - 0.512).abs() < 0.01 && both > one + 0.02,
+        "{both}, {one}"
+    );
+    run_all(&mut app, &[r#"{"command": "undo"}"#]);
+    let again = volume(&mut app);
+    assert!((again - both).abs() < 1e-3, "{both}, {again}");
+}
+
 /// A half that runs on past the plane, its distances made true again once mirrored, hollows
 /// into one cavity, with no wall across its middle.
 #[test]

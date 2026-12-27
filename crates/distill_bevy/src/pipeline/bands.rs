@@ -105,7 +105,6 @@ pub(super) fn band_to_hold(voxelized: Option<&VoxelizedSdf>, wanted: MeshBand) -
 mod tests {
     use std::sync::Arc;
 
-    use distill_core::object::Operation;
     use distill_gpu::{Band, Script};
 
     use super::*;
@@ -162,7 +161,7 @@ mod tests {
         assert_eq!(mesh, band(1.0, 1.5));
 
         // Measured again from the surface, the field before need hold no more than that.
-        let true_distances = StepProgram::BuiltIn(Operation::TrueDistances);
+        let true_distances = StepProgram::TrueDistances;
         let true_distances = (StepKey::Pass, StepPlan::Run(Arc::new(true_distances)));
         let (fields, mesh) = bands(
             &[run(OFFSET, &[]), true_distances, run(SHELL, &[])],

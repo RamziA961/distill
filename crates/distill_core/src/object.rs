@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    hash::{Hash, Hasher},
     io::{self, Cursor, Read, Write},
     sync::Arc,
 };
@@ -80,7 +81,7 @@ pub struct StepFile {
 #[derive(Clone, Debug, PartialEq)]
 pub enum KindFile {
     Script(ScriptFile),
-    BuiltIn(Operation),
+    BuiltIn(BuiltIn),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,7 +101,7 @@ struct FlatStep {
     enabled: bool,
     #[serde(default, with = "bare", skip_serializing_if = "Option::is_none")]
     built_in: Option<Operation>,
-    /// See [`ScriptFile::old_values`].
+    /// Those of a built-in step's settings, or a script's [`ScriptFile::old_values`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     values: BTreeMap<String, f64>,
     /// Last, so a step's settings come before its long script.
@@ -139,7 +140,12 @@ impl From<StepFile> for FlatStep {
     ) -> Self {
         let (built_in, values, script) = match kind {
             KindFile::Script(ScriptFile { text, old_values }) => (None, old_values, Some(text)),
-            KindFile::BuiltIn(operation) => (Some(operation), BTreeMap::new(), None),
+            KindFile::BuiltIn(built_in) => {
+                let values = built_in
+                    .values()
+                    .map(|(s, value)| (s.name.to_string(), value));
+                (Some(built_in.operation), values.collect(), None)
+            }
         };
         Self {
             name,
@@ -152,7 +158,7 @@ impl From<StepFile> for FlatStep {
 }
 
 impl TryFrom<FlatStep> for StepFile {
-    type Error = &'static str;
+    type Error = String;
 
     fn try_from(flat: FlatStep) -> Result<Self, Self::Error> {
         let values = flat.values;
@@ -161,10 +167,16 @@ impl TryFrom<FlatStep> for StepFile {
                 text,
                 old_values: values,
             }),
-            (None, Some(operation)) if values.is_empty() => KindFile::BuiltIn(operation),
-            (None, Some(_)) => return Err("a built-in step has no values"),
-            (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`"),
-            (None, None) => return Err("a step has neither `script` nor `built_in`"),
+            (None, Some(operation)) => {
+                // A setting that is left out, as by files older than it, keeps its first value.
+                let mut built_in = BuiltIn::new(operation);
+                for (name, value) in values {
+                    built_in.set(&name, value).map_err(|e| e.to_string())?;
+                }
+                KindFile::BuiltIn(built_in)
+            }
+            (Some(_), Some(_)) => return Err("a step has both `script` and `built_in`".into()),
+            (None, None) => return Err("a step has neither `script` nor `built_in`".into()),
         };
         Ok(Self {
             name: flat.name,
@@ -180,8 +192,8 @@ pub enum Operation {
     /// Measures the distances again from the surface as the steps before left it, which
     /// stays where it is: see `TrueDistances` in `distill_gpu`.
     TrueDistances,
-    /// Removes the separate pieces of the solid that have less than a hundredth of the largest
-    /// one's volume. See `RemoveCrumbs` in `distill_gpu`.
+    /// Removes the separate pieces of the solid that are small next to the largest. See
+    /// `RemoveCrumbs` in `distill_gpu`.
     RemoveCrumbs,
 }
 
@@ -191,6 +203,110 @@ impl Operation {
         match self {
             Self::TrueDistances => "true distances",
             Self::RemoveCrumbs => "remove crumbs",
+        }
+    }
+
+    /// The values that a step doing it has.
+    pub fn settings(self) -> &'static [Setting] {
+        match self {
+            Self::TrueDistances => &[],
+            Self::RemoveCrumbs => &[Setting {
+                name: PERCENT,
+                about: "Pieces with less than this percentage of the largest one's volume are \
+                        removed. At 100, only the largest stays.",
+                start: 1.0,
+                min: 0.0,
+                max: 100.0,
+            }],
+        }
+    }
+}
+
+/// The setting of [`Operation::RemoveCrumbs`].
+pub const PERCENT: &str = "percent";
+
+/// A value that a built-in step has, as a script has its parameters.
+#[derive(Debug, PartialEq)]
+pub struct Setting {
+    pub name: &'static str,
+    /// What it does, for people.
+    pub about: &'static str,
+    /// The value of a new step.
+    pub start: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// A built-in step's operation, with a value for each of its settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltIn {
+    operation: Operation,
+    /// One for each of [`Operation::settings`], in the same order.
+    values: Vec<f64>,
+}
+
+/// Why a built-in step's value could not be set.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum SettingError {
+    #[error("{0} has no value named `{1}`")]
+    Unknown(&'static str, String),
+    #[error("`{name}` cannot be {value}: it goes from {min} to {max}")]
+    PastLimits {
+        name: &'static str,
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+}
+
+impl BuiltIn {
+    /// A step doing `operation`, with the values that a new one has.
+    pub fn new(operation: Operation) -> Self {
+        let values = operation.settings().iter().map(|s| s.start).collect();
+        Self { operation, values }
+    }
+
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// Its settings and the value of each.
+    pub fn values(&self) -> impl Iterator<Item = (&'static Setting, f64)> {
+        let values = self.values.iter().copied();
+        self.operation.settings().iter().zip(values)
+    }
+
+    /// The value of the setting `name`, if it has one.
+    pub fn value(&self, name: &str) -> Option<f64> {
+        let mut values = self.values();
+        values.find_map(|(setting, value)| (setting.name == name).then_some(value))
+    }
+
+    /// Sets the setting `name`, unless `value` is past its limits.
+    pub fn set(&mut self, name: &str, value: f64) -> Result<(), SettingError> {
+        let settings = self.operation.settings();
+        let Some(index) = settings.iter().position(|setting| setting.name == name) else {
+            return Err(SettingError::Unknown(self.operation.name(), name.into()));
+        };
+        let &Setting { name, min, max, .. } = &settings[index];
+        if !(min..=max).contains(&value) {
+            return Err(SettingError::PastLimits {
+                name,
+                value,
+                min,
+                max,
+            });
+        }
+        self.values[index] = value;
+        Ok(())
+    }
+}
+
+impl Hash for BuiltIn {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.operation.hash(state);
+        for value in &self.values {
+            value.to_bits().hash(state);
         }
     }
 }
@@ -236,7 +352,7 @@ impl StepFile {
     pub fn label(&self) -> Option<&str> {
         let operation = match &self.kind {
             KindFile::Script(_) => None,
-            KindFile::BuiltIn(operation) => Some(*operation),
+            KindFile::BuiltIn(built_in) => Some(built_in.operation),
         };
         step_label(self.name.as_deref(), operation)
     }
@@ -482,7 +598,29 @@ mod tests {
         StepFile {
             name: None,
             enabled: true,
-            kind: KindFile::BuiltIn(Operation::TrueDistances),
+            kind: KindFile::BuiltIn(BuiltIn::new(Operation::TrueDistances)),
+        }
+    }
+
+    #[test]
+    fn a_built_in_step_keeps_its_values() {
+        let read = |text: &str| ron::from_str::<StepFile>(text);
+        let percent = |step: &StepFile| match &step.kind {
+            KindFile::BuiltIn(built_in) => built_in.value(PERCENT),
+            KindFile::Script(_) => None,
+        };
+        let step = read("(built_in: RemoveCrumbs, values: {\"percent\": 5.0})").unwrap();
+        assert_eq!(percent(&step), Some(5.0));
+        assert_eq!(read(&ron::to_string(&step).unwrap()).unwrap(), step);
+        let before_it_had_one = read("(built_in: RemoveCrumbs)").unwrap();
+        assert_eq!(percent(&before_it_had_one), Some(1.0));
+        for wrong in [
+            "{\"percent\": 101.0}",
+            "{\"percent\": NaN}",
+            "{\"amount\": 1.0}",
+        ] {
+            let step = read(&format!("(built_in: RemoveCrumbs, values: {wrong})"));
+            assert!(step.is_err(), "{wrong}: {step:?}");
         }
     }
 

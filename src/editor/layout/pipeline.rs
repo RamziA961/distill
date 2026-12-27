@@ -105,19 +105,17 @@ pub(super) fn selected_step(
     if let Some(error) = model.step_error(index) {
         ui.colored_label(ui.visuals().error_fg_color, error.to_string());
     }
-    match &step.kind {
-        StepKind::Script(script) => {
-            let edited = values(
-                ui,
-                index,
-                script.id(),
-                &model.parameters(script),
-                model.longest(),
-            );
-            actions.commands.extend(edited.command);
-            actions.dragging |= edited.dragging;
-        }
-        StepKind::BuiltIn(operation) => built_in(ui, *operation),
+    let parameters = match &step.kind {
+        StepKind::Script(script) => model.parameters(script),
+        StepKind::BuiltIn(built_in) => operation::parameters(built_in),
+    };
+    // A script's fields stay its own when steps move. Built-in steps have only their place.
+    let id = step.script().map(|script| script.id()).ok_or(index);
+    let edited = values(ui, index, id, &parameters, model.longest());
+    actions.commands.extend(edited.command);
+    actions.dragging |= edited.dragging;
+    if let Some(operation) = step.operation() {
+        built_in(ui, operation);
     }
 }
 

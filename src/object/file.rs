@@ -105,7 +105,7 @@ pub fn step_of(
         enabled: file.enabled,
         kind: match &file.kind {
             KindFile::Script(script) => StepKind::Script(source(script)),
-            KindFile::BuiltIn(operation) => StepKind::BuiltIn(*operation),
+            KindFile::BuiltIn(built_in) => StepKind::BuiltIn(built_in.clone()),
         },
     }
 }
@@ -164,7 +164,7 @@ pub fn steps_of(
                         ..default()
                     })
                 }
-                StepKind::BuiltIn(operation) => KindFile::BuiltIn(*operation),
+                StepKind::BuiltIn(built_in) => KindFile::BuiltIn(built_in.clone()),
             };
             Ok(StepFile {
                 name: step.name.clone(),
@@ -191,7 +191,7 @@ pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pi
 
 #[cfg(test)]
 mod tests {
-    use distill_core::object::{ObjectFile, Operation};
+    use distill_core::object::{BuiltIn, ObjectFile, Operation};
 
     use super::*;
 
@@ -209,7 +209,7 @@ mod tests {
         StepFile {
             name: None,
             enabled: true,
-            kind: KindFile::BuiltIn(Operation::TrueDistances),
+            kind: KindFile::BuiltIn(BuiltIn::new(Operation::TrueDistances)),
         }
     }
 

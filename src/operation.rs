@@ -1,7 +1,8 @@
 //! A built-in step's operation: as clients name it, as the pipeline does, and as the editor
 //! tells of it.
 
-use distill_core::object::Operation;
+use distill_core::object::{BuiltIn, Operation, Setting};
+use distill_gpu::{Limits, Parameter, ParameterType};
 use distill_protocol::Operation as Named;
 
 /// The operation a client names as `operation`.
@@ -19,6 +20,25 @@ pub fn for_client(operation: Operation) -> Named {
         Operation::TrueDistances => Named::TrueDistances,
         Operation::RemoveCrumbs => Named::RemoveCrumbs,
     }
+}
+
+/// The values of `built_in`, described as a script's parameters are.
+pub fn parameters(built_in: &BuiltIn) -> Vec<Parameter> {
+    let parameter = |(setting, value): (&Setting, f64)| Parameter {
+        name: setting.name.to_string(),
+        ty: ParameterType::F32,
+        default: Some(value),
+        formula: None,
+        required: false,
+        choices: Vec::new(),
+        limits: Limits {
+            min: Some(setting.min),
+            max: Some(setting.max),
+            nudge: None,
+        },
+        about: Some(setting.about.to_string()),
+    };
+    built_in.values().map(parameter).collect()
 }
 
 /// What the editor says of an operation.
@@ -49,8 +69,8 @@ pub fn about(operation: Operation) -> About {
             title: "Remove crumbs",
             does: "Removes small loose pieces, which touch nothing else, and leaves the rest as it is.",
             when: "Add it after a web, a lattice or a cut that leaves crumbs, or first on a mesh \
-                   with stray parts. A piece goes if it is under a hundredth of the largest \
-                   one's volume, so a model's own separate parts stay unless they are tiny.",
+                   with stray parts. Pieces go if they are small next to the largest: under a \
+                   hundredth of its volume, unless you set another percentage.",
             picture: include_bytes!("../assets/steps/remove_crumbs.png"),
         },
     }

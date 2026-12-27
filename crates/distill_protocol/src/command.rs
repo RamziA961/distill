@@ -150,7 +150,8 @@ pub enum Command {
         script: String,
     },
     /// Sets parameters of steps, one or several at once: writes each number into its `override`
-    /// declaration in the step's script, and changes nothing else there. One change to undo.
+    /// declaration in the step's script, and changes nothing else there. The values of a built-in
+    /// step are set the same way. One change to undo.
     /// If any is refused, none is set. A parameter the script works out, such as `a * 2.0`, is
     /// refused, as is a value past the `min` or `max` it has in the status: change those with
     /// set_script.

@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
+use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepKind};
+use distill_core::object::BuiltIn;
 use distill_protocol::NewValue;
 
 use super::{OpenObject, size::ModelSize};
@@ -84,7 +85,13 @@ pub fn edit_steps(
             return Ok(Outcome::Done);
         }
         Command::SetValue { values } => {
-            set_values(&values, &pipeline.steps, &mut sources)?;
+            let changed = set_values(&values, &pipeline.steps, &mut sources)?;
+            if !changed.is_empty() {
+                let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
+                for (step, built_in) in changed {
+                    pipeline.steps[step].kind = StepKind::BuiltIn(built_in);
+                }
+            }
             return Ok(Outcome::Done);
         }
         Command::AddStep {
@@ -150,15 +157,31 @@ pub fn edit_steps(
     Ok(outcome)
 }
 
-/// Writes `values` into the scripts of `steps`, or none of them if one is refused.
+/// Writes `values` into the scripts of `steps`, or none of them if one is refused. Returns the
+/// built-in steps that the values change, as they are to be.
 fn set_values(
     values: &[NewValue],
     steps: &[PipelineStep],
     sources: &mut Assets<ScriptSource>,
-) -> Result<(), CommandError> {
+) -> Result<BTreeMap<usize, BuiltIn>, CommandError> {
+    let refused = |step: usize, error: &dyn std::fmt::Display| {
+        let none = match values.len() {
+            1 => "",
+            _ => " None of the values was set.",
+        };
+        CommandError::new(format!("Step {step}: {error}.{none}"))
+    };
     let mut texts = BTreeMap::new();
+    let mut changed = BTreeMap::new();
     for NewValue { step, name, value } in values {
-        let script = script_of(steps, existing(*step, steps.len())?)?;
+        let script = match &steps[existing(*step, steps.len())?].kind {
+            StepKind::Script(script) => script,
+            StepKind::BuiltIn(built_in) => {
+                let new = changed.entry(*step).or_insert_with(|| built_in.clone());
+                new.set(name, *value).map_err(|e| refused(*step, &e))?;
+                continue;
+            }
+        };
         let text = match texts.get(&script.id()) {
             Some(text) => text,
             None => match sources.get(script) {
@@ -166,13 +189,7 @@ fn set_values(
                 None => return Err(not_loaded(*step)),
             },
         };
-        let text = distill_gpu::set_value(text, name, *value).map_err(|error| {
-            let none = match values.len() {
-                1 => "",
-                _ => " None of the values was set.",
-            };
-            CommandError::new(format!("Step {step}: {error}.{none}"))
-        })?;
+        let text = distill_gpu::set_value(text, name, *value).map_err(|e| refused(*step, &e))?;
         texts.insert(script.id(), text);
     }
     for (script, text) in texts {
@@ -182,7 +199,8 @@ fn set_values(
             source.text = text;
         }
     }
-    Ok(())
+    changed.retain(|step, new| !matches!(&steps[*step].kind, StepKind::BuiltIn(old) if old == new));
+    Ok(changed)
 }
 
 fn not_loaded(step: usize) -> CommandError {
@@ -215,11 +233,9 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
 
 /// The script of step `step` of `steps`, refused if it runs none.
 fn script_of(steps: &[PipelineStep], step: usize) -> Result<&Handle<ScriptSource>, CommandError> {
-    steps[step].script().ok_or_else(|| {
-        CommandError::new(format!(
-            "Step {step} is built in: it has no script or values."
-        ))
-    })
+    steps[step]
+        .script()
+        .ok_or_else(|| CommandError::new(format!("Step {step} is built in: it has no script.")))
 }
 
 /// A new step to add after `steps`, running `script`, which is held in memory only. It is
@@ -437,7 +453,7 @@ mod tests {
                     value,
                 })
                 .collect();
-            let result = set_values(&values, &steps, &mut sources);
+            let result = set_values(&values, &steps, &mut sources).map(|_| ());
             let texts = steps.each_ref().map(|step| {
                 let source = sources.get(step.script().unwrap());
                 source.unwrap().text.clone()
@@ -464,6 +480,38 @@ mod tests {
                 text.replace("1u", "4u")
             ]
         );
+    }
+
+    #[test]
+    fn values_of_built_in_steps_are_set_with_the_others_or_not_at_all() {
+        let mut sources = Assets::<ScriptSource>::default();
+        let text = "override a: f32 = 1.0;";
+        let crumbs = PipelineStep::built_in(distill_core::object::Operation::RemoveCrumbs);
+        let steps = [new_step(&[], text, &mut sources), crumbs];
+        let mut set = |a: f64, percent: f64, name: &str| {
+            let values = [(0, "a", a), (1, name, percent)].map(|(step, name, value)| NewValue {
+                step,
+                name: name.into(),
+                value,
+            });
+            let result = set_values(&values, &steps, &mut sources);
+            let source = sources.get(steps[0].script().unwrap());
+            (result, source.unwrap().text.clone())
+        };
+        for (percent, name, says) in [
+            (101.0, "percent", "from 0 to 100"),
+            (1.0, "amount", "no value named `amount`"),
+        ] {
+            let (result, script) = set(2.0, percent, name);
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+            assert_eq!(script, text);
+        }
+        let (result, script) = set(2.0, 5.0, "percent");
+        assert_eq!(result.unwrap()[&1].value("percent"), Some(5.0));
+        assert_eq!(script, text.replace("1.0", "2.0"));
+        let (result, _) = set(2.0, 1.0, "percent");
+        assert!(result.unwrap().is_empty(), "it is 1 already");
     }
 
     #[test]

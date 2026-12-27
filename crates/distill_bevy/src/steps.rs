@@ -10,7 +10,7 @@ use bevy::{
     prelude::*,
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
 };
-use distill_core::object::Operation;
+use distill_core::object::{BuiltIn, Operation, PERCENT};
 use distill_gpu::{
     Banded, Building, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues,
     SparseSdf, StepRunner, StepWork, TrueDistances,
@@ -46,17 +46,34 @@ impl Pipelines {
 #[derive(Debug)]
 pub(crate) enum StepProgram {
     Script(ScriptProgram),
-    /// What runs it is built once, in [`GpuSteps`].
-    BuiltIn(Operation),
+    // What runs the built-in ones is built once, in [`GpuSteps`].
+    TrueDistances,
+    RemoveCrumbs {
+        /// How large a piece must be to stay, as a share of the largest.
+        least: f32,
+    },
 }
 
 impl StepProgram {
+    /// What runs `built_in`.
+    pub(crate) fn built_in(built_in: &BuiltIn) -> Self {
+        match built_in.operation() {
+            Operation::TrueDistances => Self::TrueDistances,
+            Operation::RemoveCrumbs => {
+                let percent = built_in.value(PERCENT).expect("it is one of its settings");
+                Self::RemoveCrumbs {
+                    least: (percent / 100.0) as f32,
+                }
+            }
+        }
+    }
+
     /// Whether it must find its input's whole surface within the grid, not only what the
     /// steps after leave of it.
     pub(crate) fn needs_whole_surface(&self) -> bool {
         match self {
             Self::Script(_) => false,
-            Self::BuiltIn(Operation::TrueDistances | Operation::RemoveCrumbs) => true,
+            Self::TrueDistances | Self::RemoveCrumbs { .. } => true,
         }
     }
 
@@ -65,9 +82,9 @@ impl StepProgram {
     pub(crate) fn reads_past_surface(&self) -> bool {
         match self {
             Self::Script(program) => program.pipelines.script.reads_input(),
-            Self::BuiltIn(Operation::TrueDistances) => false,
+            Self::TrueDistances => false,
             // It copies most of its input, so the input must hold all that the next step reads.
-            Self::BuiltIn(Operation::RemoveCrumbs) => true,
+            Self::RemoveCrumbs { .. } => true,
         }
     }
 }
@@ -146,7 +163,7 @@ impl StepPrograms {
             .iter()
             .filter_map(|program| match &**program {
                 StepProgram::Script(program) => Some(&program.pipelines),
-                StepProgram::BuiltIn(_) => None,
+                StepProgram::TrueDistances | StepProgram::RemoveCrumbs { .. } => None,
             })
             .find(|pipelines| pipelines.run(script, &values));
         match held {
@@ -245,20 +262,26 @@ impl GpuSteps {
                 let work = self.runner.work(wgpu_device, step, input, output);
                 (work, built.err())
             }
-            StepProgram::BuiltIn(Operation::TrueDistances) => {
+            StepProgram::TrueDistances => {
                 let work = self
                     .true_distances
                     .work(wgpu_device, &self.runner, input, output);
                 (work, None)
             }
-            StepProgram::BuiltIn(Operation::RemoveCrumbs) => {
+            StepProgram::RemoveCrumbs { least } => {
                 let Self {
                     runner,
                     true_distances,
                     ..
                 } = self;
-                let work =
-                    (self.remove_crumbs).work(wgpu_device, runner, true_distances, input, output);
+                let work = (self.remove_crumbs).work(
+                    wgpu_device,
+                    runner,
+                    true_distances,
+                    *least,
+                    input,
+                    output,
+                );
                 (work, None)
             }
         }
@@ -287,12 +310,12 @@ impl GpuSteps {
                 self.runner
                     .corners_work(wgpu_device, look, input, output, nudge)
             }
-            StepProgram::BuiltIn(Operation::TrueDistances) => {
+            StepProgram::TrueDistances => {
                 self.true_distances
                     .corners_work(wgpu_device, &self.runner, input, output)
             }
             // The corners cannot show which pieces are separate, so a rough look keeps everything.
-            StepProgram::BuiltIn(Operation::RemoveCrumbs) => {
+            StepProgram::RemoveCrumbs { .. } => {
                 self.runner
                     .corners_work(wgpu_device, &self.identity_look, input, output, nudge)
             }
@@ -310,7 +333,7 @@ fn all_built<'a>(
 ) -> bool {
     programs.fold(true, |all, program| match &**program {
         StepProgram::Script(program) => is_built(program) && all,
-        StepProgram::BuiltIn(_) => all,
+        StepProgram::TrueDistances | StepProgram::RemoveCrumbs { .. } => all,
     })
 }
 

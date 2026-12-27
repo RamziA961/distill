@@ -94,10 +94,10 @@ you can change its values and its script as you like.
 ## Scripts
 
 Select a step to edit its script in the panel at the bottom. A built-in step has no script,
-so the panel on the left describes what it does instead. A script is a WESL function that
-runs at each point `p`. It receives `d`, the distance that the previous steps produced at
-that point, and returns the new distance. Distances are negative inside the solid. The
-script's parameters are its `override` declarations:
+so the panel on the left describes what it does instead, below its values if it has any. A
+script is a WESL function that runs at each point `p`. It receives `d`, the distance that
+the previous steps produced at that point, and returns the new distance. Distances are
+negative inside the solid. The script's parameters are its `override` declarations:
 
 ```wgsl
 override amount: f32 = 0.05;
