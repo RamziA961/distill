@@ -167,8 +167,14 @@ fn seed(@builtin(global_invocation_id) corner: vec3<u32>) {
     learned[corner_index_of(corner, n)] = point;
 }
 
+// The voxels inside the solid of the brick that `find` is at, 1 bit each: 9 by 9 rows of 9 voxels
+// along x, as a brick also stores the first voxels of the next cells.
+var<private> inside_rows: array<u32, 81>;
+
 // Finds the points of the surface nearest each corner of a brick's cell, among those where
-// the field changes sign between two neighbouring voxels.
+// the field changes sign between two neighbouring voxels. It compares whole rows of voxels at a
+// time, as the surface passes between few of them. Of points equally near a corner, the first
+// found is kept, so their order matters: x, then y, then z.
 @compute @workgroup_size(64)
 fn find(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = this_pass.first_brick + id.x;
@@ -180,6 +186,16 @@ fn find(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = atlas_origin(slot, textureDimensions(field_pool).xy / SIDE);
     // Past the grid's far faces a brick only repeats its last voxels.
     let last = min(vec3<u32>(BRICK), grid.resolution - 1u - cell * BRICK);
+    for (var z = 0u; z <= last.z; z++) {
+        for (var y = 0u; y <= last.y; y++) {
+            var row = 0u;
+            for (var x = 0u; x <= last.x; x++) {
+                let value = textureLoad(field_pool, origin + vec3<u32>(x, y, z), 0).x;
+                row |= select(0u, 1u << x, value < 0.0);
+            }
+            inside_rows[y + z * SIDE] = row;
+        }
+    }
     var nearest: array<f32, 8>;
     var points: array<u32, 8>;
     for (var corner = 0u; corner < 8u; corner++) {
@@ -188,26 +204,36 @@ fn find(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     for (var z = 0u; z <= last.z; z++) {
         for (var y = 0u; y <= last.y; y++) {
-            for (var x = 0u; x <= last.x; x++) {
-                let voxel = vec3<u32>(x, y, z);
+            let row = inside_rows[y + z * SIDE];
+            // The voxels where the surface passes between them and the next one, along each axis.
+            var changes = vec3<u32>(0u);
+            changes.x = (row ^ (row >> 1u)) & ((1u << last.x) - 1u);
+            if (y < last.y) {
+                changes.y = row ^ inside_rows[y + 1u + z * SIDE];
+            }
+            if (z < last.z) {
+                changes.z = row ^ inside_rows[y + (z + 1u) * SIDE];
+            }
+            var left = changes.x | changes.y | changes.z;
+            while (left != 0u) {
+                let voxel = vec3<u32>(firstTrailingBit(left), y, z);
+                left &= left - 1u;
                 let value = textureLoad(field_pool, origin + voxel, 0).x;
                 for (var axis = 0u; axis < 3u; axis++) {
-                    if (voxel[axis] == last[axis]) {
+                    if (((changes[axis] >> voxel.x) & 1u) == 0u) {
                         continue;
                     }
                     var next = voxel;
                     next[axis] += 1u;
                     let beyond = textureLoad(field_pool, origin + next, 0).x;
-                    if ((value < 0.0) == (beyond < 0.0)) {
-                        continue;
-                    }
                     var point = vec3<f32>(voxel);
                     point[axis] += value / (value - beyond);
+                    let packed = pack(point);
                     for (var corner = 0u; corner < 8u; corner++) {
                         let away = distance(point, vec3<f32>(corner_step(corner) * BRICK));
                         if (away < nearest[corner]) {
                             nearest[corner] = away;
-                            points[corner] = pack(point);
+                            points[corner] = packed;
                         }
                     }
                 }
@@ -333,42 +359,63 @@ fn slide(voxel: vec3<f32>, start: vec3<f32>, trusted: bool, least: f32) -> f32 {
     return best;
 }
 
-// What a voxel's six neighbours tell of the field at it: the least distance, in voxels, to
-// where it changes sign on the way to one, or NOWHERE, and how much it changes over a voxel.
-// Where it changes sign is on the surface for certain, where on a part a voxel or two thick,
-// or at a sharp edge, a slide can lose its way.
+// What a voxel's six neighbours tell of the field at it.
 struct Beside {
+    // The field's value at each, in the order of `neighbour`.
+    values: array<f32, 6>,
+    // The least distance, in voxels, to where the field changes sign on the way to one, or
+    // NOWHERE. That place is on the surface for certain. A slide can lose its way on a part a
+    // voxel or two thick, or at a sharp edge.
     crossing: f32,
+    // How much the field changes over a voxel.
     steepness: f32,
+}
+
+// How far from a voxel with `value` the field changes sign on the way to a neighbour with
+// `beyond`, in voxels, or NOWHERE if it does not.
+fn crossing_between(value: f32, beyond: f32) -> f32 {
+    return select(NOWHERE, value / (value - beyond), (value < 0.0) != (beyond < 0.0));
 }
 
 // What the neighbours of voxel `id`, whose value is `value`, tell of the field there.
 fn beside(id: vec3<u32>, value: f32) -> Beside {
-    var crossing = NOWHERE;
+    var about: Beside;
+    about.crossing = NOWHERE;
     // The most it changes by along each axis.
     var change = vec3<f32>(0.0);
     for (var index = 0u; index < 6u; index++) {
         let beyond = field_at(neighbour(id, index, grid.resolution - 1u));
+        about.values[index] = beyond;
         change[index / 2u] = max(change[index / 2u], abs(value - beyond));
-        if ((beyond < 0.0) != (value < 0.0)) {
-            crossing = min(crossing, value / (value - beyond));
-        }
+        about.crossing = min(about.crossing, crossing_between(value, beyond));
     }
-    return Beside(crossing, length(change));
+    about.steepness = length(change);
+    return about;
 }
 
-// No less than how far voxel `id` is from the surface, in voxels, known from where the field
-// changes sign beside it, `crossing`, or beside its neighbours, or NOWHERE.
-fn at_most(id: vec3<u32>, crossing: f32) -> f32 {
-    var most = crossing;
-    if (most < NOWHERE) {
-        return most;
+// The most that voxel `id` can be from the surface, in voxels, known from where the field
+// changes sign beside it, as `about` tells, or else beside its neighbours, or NOWHERE.
+fn at_most(id: vec3<u32>, about: Beside) -> f32 {
+    if (about.crossing < NOWHERE) {
+        return about.crossing;
     }
-    for (var index = 0u; index < 6u; index++) {
-        let next = neighbour(id, index, grid.resolution - 1u);
-        most = min(most, 1.0 + beside(next, field_at(next)).crossing);
+    let last = grid.resolution - 1u;
+    var most = NOWHERE;
+    for (var i = 0u; i < 6u; i++) {
+        let next = neighbour(id, i, last);
+        // Going one way and then another leads to the same voxel as the other way round, so each
+        // is read once, for both of the neighbours beside it.
+        for (var j = i; j < 6u; j++) {
+            if (j != i && j / 2u == i / 2u) {
+                // This leads back to `id`.
+                continue;
+            }
+            let beyond = field_at(neighbour(next, j, last));
+            most = min(most, 1.0 + crossing_between(about.values[i], beyond));
+            most = min(most, 1.0 + crossing_between(about.values[j], beyond));
+        }
     }
-    return most;
+    return min(most, NOWHERE);
 }
 
 // The nearest points to a voxel found so far, nearest first, and how far away each is, or
@@ -430,7 +477,7 @@ fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
     let about = beside(id, value);
     // By how fast the field changes here, as it may be far too steep or too shallow.
     if (abs(value) < NEAR * about.steepness) {
-        least = at_most(id, about.crossing);
+        least = at_most(id, about);
         // About a sharp edge or tip the surface can pass between the samples a slide looks
         // for it with. With none known of close by, the field only comes near zero here.
         let trusted = least < NOWHERE || starts.away[0] < f32(BRICK);
