@@ -1,5 +1,5 @@
-//! Distances measured again from the surface of fields a step has distorted, checked against
-//! the distance to points spread closely over the same surface.
+//! Tests measuring distances again, from the surface of fields that a step has distorted. The
+//! results are compared with the distances to points spread closely over the same surface.
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
@@ -10,7 +10,7 @@ use glam::{UVec3, Vec3};
 
 use super::{gpu, record, script_then, voxels};
 
-/// A grid of `resolution` voxels along the box from -1.5 to 1.5, and room about it.
+/// A grid of `resolution` voxels along the box from -1.5 to 1.5, with some room around it.
 fn grid(resolution: u32) -> SdfGrid {
     let bounds = Aabb::new(Vec3::splat(-1.5), Vec3::splat(1.5));
     SdfGrid::fit(&bounds, resolution, 4).unwrap()
@@ -40,7 +40,8 @@ impl Setup {
         }
     }
 
-    /// `script` built with its defaults by `build`, to run or to take a rough look at.
+    /// `script`, built by `build` with its default values, for either a full run or a rough
+    /// look.
     fn step<T>(
         &self,
         build: impl FnOnce(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> Building<T>,
@@ -54,8 +55,8 @@ impl Setup {
     }
 }
 
-/// The field `script` gives on `grid`, held as far from its surface as a surface needs, then
-/// its distances measured again, held in `band`.
+/// The field that `script` makes on `grid`, before and after its distances are measured again.
+/// The first holds as much around its surface as a surface needs, and the second holds `band`.
 fn measured_again(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
     let bands = [Band::SURFACE, band];
     script_then(grid, script, bands, |device, runner, input, output| {
@@ -78,8 +79,8 @@ fn points(spacing: f32, place: impl Fn(Vec3) -> Vec3) -> Vec<Vec3> {
         .collect()
 }
 
-/// How far from the truth, in voxels, `field` is at voxels up to `deep` voxels from
-/// `surface`, a sample of them: the most of the nearest 99 in 100, and of all.
+/// How wrong `field` is, in voxels, at a sample of the voxels up to `deep` voxels from
+/// `surface`. Returns the largest error among the best 99 percent, and the largest of all.
 fn errors(field: &SparseField, surface: &[Vec3], deep: f32) -> (f32, f32) {
     let grid = field.grid();
     let field = Field::sparse(field);
@@ -98,7 +99,7 @@ fn errors(field: &SparseField, surface: &[Vec3], deep: f32) -> (f32, f32) {
     (errors[errors.len() * 99 / 100], errors[errors.len() - 1])
 }
 
-/// Checks that both sides of the surface are as they were at every voxel.
+/// Checks that every voxel is still on the same side of the surface.
 fn assert_same_solid([before, after]: &[SparseField; 2]) {
     let (before, after) = (Field::sparse(before), Field::sparse(after));
     for voxel in voxels(&before.grid) {
@@ -115,8 +116,8 @@ const WIDE: Band = Band {
     outside: 10.0,
 };
 
-/// Checks `script`'s field, whose surface is the unit sphere moved by `place`, before and
-/// after: far off at first, then nearly right as deep as its band goes.
+/// Checks the field of `script`, whose surface is the unit sphere moved by `place`. Its
+/// distances must be far off at first, and almost right afterwards, as deep as the band goes.
 fn check(script: &str, place: impl Fn(Vec3) -> Vec3) {
     let grid = grid(64);
     let fields = measured_again(&grid, script, WIDE);
@@ -159,8 +160,8 @@ fn a_rippled_ball_is_made_a_distance() {
     check(script, |u| u * (1.0 + ripple(u)));
 }
 
-/// A true distance comes back as it was, but about sharp edges, which the voxels
-/// themselves round off.
+/// A true distance stays as it was, except around sharp edges, which the voxels themselves round
+/// off.
 #[test]
 fn a_true_distance_is_kept() {
     let script = "import distill::sdf::box;
@@ -176,7 +177,8 @@ fn a_true_distance_is_kept() {
             continue;
         }
         let moved = (before - after).abs() / grid.voxel_size;
-        // How far past each pair of faces it is: over one face alone, or near an edge.
+        // How far the voxel is past each pair of faces. This shows whether it is above a single
+        // face or near an edge.
         let past = (grid.voxel_center(voxel).abs() - sides) / grid.voxel_size;
         let beside = past.to_array().into_iter().filter(|past| *past > -4.0);
         if beside.count() == 1 {
@@ -191,9 +193,9 @@ fn a_true_distance_is_kept() {
     assert_same_solid(&fields);
 }
 
-/// Parts a voxel or two thick, sharp tips and all, stay smooth: beside the surface no value
-/// jumps from its neighbour's by much more than the voxel between them, so the preview can
-/// trust them, however steep the field they come from.
+/// Parts that are only a voxel or two thick stay smooth, including their sharp tips. Next to the
+/// surface, no value differs from its neighbour's by much more than the voxel between them. The
+/// preview can therefore trust the values, however steep the original field was.
 #[test]
 fn thin_and_sharp_parts_do_not_jump() {
     let grid = grid(64);
@@ -229,7 +231,7 @@ fn thin_and_sharp_parts_do_not_jump() {
     }
 }
 
-/// Deep in a solid, a field that comes within a voxel of zero without reaching it has no
+/// Deep in a solid, a field may come within a voxel of zero without reaching it. There is no
 /// surface there.
 #[test]
 fn a_field_that_only_comes_near_zero_has_no_surface_there() {
@@ -237,7 +239,8 @@ fn a_field_that_only_comes_near_zero_has_no_surface_there() {
     let voxel = grid.voxel_size;
     let middle = grid.resolution / 2;
     let lowest = grid.voxel_center(middle);
-    // Round at its lowest, a tenth of a voxel from zero, so its slope alone puts zero close by.
+    // The lowest point is round and a tenth of a voxel from zero, so the slope alone would
+    // suggest that zero is close by.
     let script = format!(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {{
              let away = distance(p, vec3<f32>({:?}, {:?}, {:?})) / {voxel:?};
@@ -253,9 +256,9 @@ fn a_field_that_only_comes_near_zero_has_no_surface_there() {
     }
 }
 
-/// Recorded a few items at a time, each in a submission of its own, a step gives what it
-/// does all at once: a script finer than its cells, whose bricks come in several rounds,
-/// and distances measured again.
+/// A step can be recorded a few items at a time, each in its own submission. The result must be
+/// the same as when it is all recorded at once. This is checked for a script with detail finer
+/// than its cells, whose bricks come in several rounds, and for measuring distances again.
 #[test]
 fn a_step_in_parts_is_the_step_all_at_once() {
     let grid = grid(96);
@@ -298,8 +301,8 @@ fn a_step_in_parts_is_the_step_all_at_once() {
         [&bumpy, &measured].map(|field| read_sparse(device, queue, field).unwrap())
     };
     let (whole, parts) = (run(u32::MAX), run(101));
-    // Bricks lie in the pool in any order, and sampling rounds by where they lie, so
-    // measuring again gives the same only to within that.
+    // Bricks can lie in the pool in any order, and sampling rounds depending on where they lie.
+    // Measuring again therefore only gives the same result to within that rounding.
     for (index, allowed) in [0.0, 0.05 * grid.voxel_size].into_iter().enumerate() {
         assert!(whole[index].brick_count() > 300);
         assert_eq!(whole[index].brick_count(), parts[index].brick_count());
@@ -311,8 +314,9 @@ fn a_step_in_parts_is_the_step_all_at_once() {
     }
 }
 
-/// Held at corners alone, a field too steep or too shallow measured again reaches as far
-/// once grown as a true distance would, to within a small part of a cell.
+/// A rough look only has values at the corners. If distances are measured again there, for a
+/// field that is too steep or too shallow, and the shape is then grown, it reaches as far as a
+/// true distance would, to within a small part of a cell.
 #[test]
 fn a_rough_look_sees_how_far_true_distances_reach() {
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap();
@@ -365,7 +369,8 @@ fn a_rough_look_sees_how_far_true_distances_reach() {
     }
 }
 
-/// The most a value beside the surface differs from a neighbour's along an axis, in voxels.
+/// The largest difference, in voxels, between a value next to the surface and its neighbour's
+/// along an axis.
 fn largest_jump(field: &Field) -> f32 {
     let grid = field.grid;
     let mut largest = 0.0_f32;
@@ -388,7 +393,7 @@ fn largest_jump(field: &Field) -> f32 {
     largest
 }
 
-/// With no surface to measure from, a field is passed through.
+/// If a field has no surface to measure from, it is passed through.
 #[test]
 fn a_field_with_no_surface_is_kept() {
     let script = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return 2.0; }";

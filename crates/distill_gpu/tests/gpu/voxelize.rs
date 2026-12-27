@@ -1,4 +1,4 @@
-//! The voxelizer, checked against the CPU reference in distill_core.
+//! Tests the voxelizer against the CPU reference in distill_core.
 
 use std::{f32::consts::PI, time::Duration};
 
@@ -12,14 +12,14 @@ use glam::{Quat, UVec3, Vec3};
 
 use super::{adapter, device, gpu, voxels};
 
-/// The most, as a share of a value, that storing it as a half float moves it.
+/// The most that storing a value as a half float can change it, as a fraction of the value.
 const HALF_FLOAT: f32 = 1.0 / 2048.0;
 
 fn voxelize(device: &wgpu::Device, queue: &wgpu::Queue, bvh: &Bvh, grid: &SdfGrid) -> Vec<f32> {
     voxelize_counting(device, queue, bvh, grid).0
 }
 
-/// The voxelized field, as its value at every voxel, and how many bricks it took.
+/// The voxelized field's value at every voxel, and how many bricks the field took.
 fn voxelize_counting(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -35,9 +35,9 @@ fn voxelize_counting(
     (voxels(grid).map(|v| field.at(v)).collect(), bricks)
 }
 
-/// Checks `value`, voxelized, against `expected`, the exact signed distance: the same within
-/// the band about the surface, where bricks hold the field; past it, on the same side,
-/// no nearer than the band and within a cell of the distance.
+/// Checks a voxelized `value` against `expected`, the exact signed distance. Within the band
+/// around the surface, bricks hold the field, and the two must be the same. Past the band, the
+/// value must be on the same side, no closer than the band, and right to within a cell.
 fn assert_voxel(grid: &SdfGrid, index: glam::UVec3, value: f32, expected: f32) {
     let band = BAND_VOXELS * grid.voxel_size;
     if expected.abs() <= band {
@@ -56,7 +56,7 @@ fn assert_voxel(grid: &SdfGrid, index: glam::UVec3, value: f32, expected: f32) {
     }
 }
 
-/// A cube rotated by `rotation`, faces wound counter-clockwise seen from outside.
+/// A cube turned by `rotation`. Its faces are wound counterclockwise as seen from outside.
 pub(super) fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
     let corner = |i: u32| {
         center
@@ -87,12 +87,13 @@ pub(super) fn cube(center: Vec3, half: f32, rotation: Quat) -> Vec<Triangle> {
         .collect()
 }
 
-/// A UV sphere with `segments` around and `rings` from pole to pole.
+/// A UV sphere with `segments` segments around it, and `rings` rings from pole to pole.
 pub(super) fn uv_sphere(radius: f32, segments: u32, rings: u32) -> Vec<Triangle> {
     open_uv_sphere(radius, segments, rings, 0)
 }
 
-/// [`uv_sphere`] without its first `open_rings` rings around +y, leaving a hole.
+/// The same as [`uv_sphere`], but without the first `open_rings` rings around +y, which leaves a
+/// hole.
 fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Vec<Triangle> {
     let point = |ring: u32, segment: u32| {
         let (theta, phi) = (
@@ -109,7 +110,7 @@ fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Ve
     let mut triangles = Vec::new();
     for ring in open_rings..rings {
         for segment in 0..segments {
-            // The last segment closes on the first's points exactly.
+            // The last segment ends exactly at the first one's points.
             let next = (segment + 1) % segments;
             let (a, b) = (point(ring, segment), point(ring, next));
             let (c, d) = (point(ring + 1, next), point(ring + 1, segment));
@@ -128,14 +129,15 @@ fn open_uv_sphere(radius: f32, segments: u32, rings: u32, open_rings: u32) -> Ve
 fn cube_matches_the_cpu_reference() {
     let (device, queue) = gpu();
     let (center, half) = (Vec3::new(0.5, -2.0, 1.0), 0.75);
-    // Axis-aligned, rays along the grid used to pass exactly through the cube's edges and
-    // miscount crossings; the winding number has no rays.
+    // When the cube is aligned with the axes, rays along the grid used to pass exactly through
+    // its edges, and crossings were counted wrongly. The winding number does not use rays.
     for rotation in [
         Quat::IDENTITY,
         Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
     ] {
         let bvh = Bvh::build(&cube(center, half, rotation), 4).unwrap();
-        // Not a multiple of the workgroup size, and rows need padding on readback.
+        // This is not a multiple of the workgroup size, and rows of this length need padding
+        // when they are read back.
         let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
         let values = voxelize(&device, &queue, &bvh, &grid);
 
@@ -153,8 +155,9 @@ fn cube_matches_the_cpu_reference() {
     }
 }
 
-/// The coarse grid's layers and the bricks each recorded a part at a time, the bricks each
-/// in its own submission, give exactly what one pass over each does.
+/// The layers of the coarse grid and the bricks can be recorded in parts, with each part of the
+/// bricks in its own submission. The result must be exactly the same as with a single pass over
+/// each.
 #[test]
 fn parts_fill_the_grid_as_one_pass_each_does() {
     let (device, queue) = gpu();
@@ -203,7 +206,7 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     assert!(whole == slabs, "the slabs differ from one pass");
 }
 
-/// Far from a mesh, cells get no bricks: a small cube in a large grid takes few.
+/// Cells far from a mesh get no bricks, so a small cube in a large grid needs only a few.
 #[test]
 fn bricks_are_sampled_only_near_the_surface() {
     let (device, queue) = gpu();
@@ -223,10 +226,10 @@ fn bricks_are_sampled_only_near_the_surface() {
     }
 }
 
-/// The voxelizer judges a cell by its corners alone, but splits the cell's window so each
-/// part is judged from the corners nearest it, and a closed mesh has no seam to rule out:
-/// it takes not much more than the bricks the CPU gives the same field read whole, which
-/// sees every voxel.
+/// The voxelizer decides from a cell's corners alone whether it gets a brick. The CPU sees every
+/// voxel, so it needs the fewest bricks. The voxelizer should not need many more, for two
+/// reasons: it splits the cell's window and judges each part from the nearest corners, and for a
+/// closed mesh it has no seam to rule out.
 #[test]
 fn a_closed_mesh_takes_about_the_bricks_the_cpu_gives_it() {
     let (device, queue) = gpu();
@@ -240,7 +243,7 @@ fn a_closed_mesh_takes_about_the_bricks_the_cpu_gives_it() {
     );
 }
 
-/// A timed slab answers only once the GPU has run it, and then with how long it took.
+/// A timed slab only gives an answer once the GPU has run it. The answer is how long it took.
 #[test]
 fn a_timed_slab_says_how_long_it_took() {
     let (device, queue) = gpu();
@@ -281,8 +284,9 @@ fn a_timed_slab_says_how_long_it_took() {
     assert_eq!(timer.took().unwrap().unwrap(), took, "asked again");
 }
 
-/// Two cubes far apart along X fill a long, flat box grid: every voxel still matches the
-/// CPU reference, so the grid's three sides and its storage order agree on the GPU.
+/// Two cubes far apart along x fill a long, flat grid. Every voxel still matches the CPU
+/// reference. This shows that the GPU uses the grid's three sides and its storage order
+/// correctly.
 #[test]
 fn a_box_grid_matches_the_cpu_reference() {
     let (device, queue) = gpu();
@@ -312,8 +316,9 @@ fn a_box_grid_matches_the_cpu_reference() {
 #[test]
 fn a_hole_keeps_the_sign() {
     let (device, queue) = gpu();
-    // Missing the cap within 3 of 32 rings of the pole: a hole about 0.55 across. Counting
-    // crossings along a ray flipped every voxel whose ray left through it.
+    // The cap within 3 of 32 rings from the pole is missing, which leaves a hole about 0.55
+    // across. Counting crossings along a ray gave the wrong sign to every voxel whose ray left
+    // through the hole.
     let bvh = Bvh::build(&open_uv_sphere(1.0, 64, 32, 3), 4).unwrap();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 40, 4).unwrap();
     let values = voxelize(&device, &queue, &bvh, &grid);
@@ -321,13 +326,13 @@ fn a_hole_keeps_the_sign() {
     for index in voxels(&grid) {
         let p = grid.voxel_center(index);
         let value = values[grid.linear_index(index)];
-        // The CPU reference decides the same way; skip voxels near the 0.5 crossing, where
-        // rounding may tip either way.
+        // The CPU reference decides in the same way. Skip voxels where the winding number is
+        // close to 0.5, as rounding may put them on either side.
         let w = bvh.winding_number(p);
         if (w.abs() - 0.5).abs() > 0.05 {
             assert_eq!(value < 0.0, w.abs() > 0.5, "voxel {index} at {p}: w = {w}");
         }
-        // Away from the hole and the surface, inside is inside.
+        // Away from the hole and the surface, points inside the sphere must be inside.
         let r = p.length();
         if p.y < 0.5 && (r - 1.0).abs() > 2.0 * grid.voxel_size {
             assert_eq!(value < 0.0, r < 1.0, "voxel {index} at {p}");
@@ -335,20 +340,20 @@ fn a_hole_keeps_the_sign() {
     }
 }
 
-/// Across a wide hole, the winding number's seam lies far from every triangle, where cells
-/// are chosen by their corners: each keeps the sign the winding number gives every voxel,
-/// while cells away from the hole and the surface still take no brick.
+/// Across a wide hole, the seam in the winding number lies far from every triangle, where only a
+/// cell's corners decide whether it gets a brick. Every voxel must still have the sign that the
+/// winding number gives it. Cells away from the hole and the surface must still get no brick.
 #[test]
 fn a_wide_hole_keeps_the_sign_in_far_cells() {
     let (device, queue) = gpu();
-    // Missing the cap within 8 of 32 rings of the pole: a hole about 1.4 across, its seam
-    // farther from the mesh than a cell's corners reach.
+    // The cap within 8 of 32 rings from the pole is missing, which leaves a hole about 1.4
+    // across. Its seam is further from the mesh than a cell's corners reach.
     let bvh = Bvh::build(&open_uv_sphere(1.0, 64, 32, 8), 4).unwrap();
     assert!(bvh.boundary_length() > 4.0);
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-2.0), Vec3::splat(2.0)), 128, 4).unwrap();
     let (values, bricks) = voxelize_counting(&device, &queue, &bvh, &grid);
-    // Near so long a rim, on so few cells, the bound on the winding number keeps many: not
-    // all.
+    // The rim is long and there are only a few cells, so the bound on the winding number keeps
+    // many of them, but not all.
     let cells = ((grid.resolution + BRICK - 1) / BRICK).element_product();
     assert!(bricks * 3 < cells * 2, "{bricks} of {cells}");
     for index in voxels(&grid) {
@@ -365,7 +370,7 @@ fn a_wide_hole_keeps_the_sign_in_far_cells() {
 fn large_sphere_round_trips() {
     let (device, queue) = gpu();
     let radius = 1.0;
-    // More triangles than the old fixed 8,192-entry buffers held.
+    // This is more triangles than the old buffers held, which had a fixed size of 8,192 entries.
     let triangles = uv_sphere(radius, 160, 81);
     assert!(triangles.len() > 8192);
     let bvh = Bvh::build(&triangles, 4).unwrap();
@@ -411,10 +416,10 @@ fn the_sdf_format_needs_its_feature() {
     );
 }
 
-/// At its surface, where the bricks hold it exactly, the voxelized field is as steep as a
-/// distance, which is how the preview marches the voxelized mesh; past the band it is a
-/// cell's corners interpolated, which the steepness measure leaves out. A tilted cube has
-/// sharp edges and corners, where interpolating a distance errs most.
+/// At its surface, where bricks hold it exactly, the voxelized field is as steep as a distance.
+/// The preview relies on this when it marches the voxelized mesh. Past the band, the field is
+/// interpolated from the corners of its cells, and the steepness measure leaves that out. A
+/// tilted cube is used because interpolation is least accurate around sharp edges and corners.
 #[test]
 fn the_voxelized_field_is_about_as_steep_as_a_distance() {
     let (device, queue) = gpu();
@@ -439,8 +444,8 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
     }
 }
 
-/// A voxelized field read back holds as many bricks as the voxelizer counted, in only
-/// some of its cells.
+/// A voxelized field that is read back has as many bricks as the voxelizer counted, and only
+/// some of its cells have one.
 #[test]
 fn a_field_read_back_holds_the_bricks_counted() {
     let (device, queue) = gpu();
@@ -456,9 +461,9 @@ fn a_field_read_back_holds_the_bricks_counted() {
     assert!(bricks > 0 && (bricks as usize) < sparse.cell_count());
 }
 
-/// A field is made only for a grid where eight bytes for each cell's corner, the most a step
-/// takes, fit the GPU's largest storage binding: a fine one does, one past it by a cell
-/// along each axis does not.
+/// A field needs up to eight bytes for each corner of its cells. A grid for which this fits the
+/// GPU's largest storage binding is accepted, and a grid with one more cell along each axis is
+/// not.
 #[test]
 fn a_field_fits_only_a_grid_the_gpu_binds() {
     let (device, _) = gpu();
@@ -472,20 +477,21 @@ fn a_field_fits_only_a_grid_the_gpu_binds() {
     let most = limits
         .max_storage_buffer_binding_size
         .min(limits.max_buffer_size);
-    // Corners along each axis whose cube of eight bytes just passes the limit.
+    // The number of corners along each axis for which a cube of eight-byte values is just over
+    // the limit.
     let corners = ((most / 8) as f64).cbrt().ceil() as u32 + 1;
     assert!(!SparseSdf::fits(&device, &grid((corners - 1) * 8)));
 }
 
-/// A mesh voxelized again on a grid grown around it, and with a deeper band, copies the
-/// bricks its last field holds and samples only the rest: the field is the one it would be
-/// sampled anew.
+/// If a mesh is voxelized again on a larger grid and with a deeper band, the bricks that its
+/// last field holds are copied, and only the rest are sampled. The result is the same as if
+/// everything were sampled again.
 #[test]
 fn bricks_held_before_are_copied_not_sampled() {
     let (device, queue) = gpu();
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, tilt), 4).unwrap();
-    // No whole number of cells, so its last ones are partial.
+    // This is not a whole number of cells, so the last cells are partial.
     let grid = SdfGrid::fit(&bvh.bounds(), 91, 4).unwrap();
     assert_ne!(grid.resolution.x % BRICK, 0);
     let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
@@ -510,7 +516,8 @@ fn bricks_held_before_are_copied_not_sampled() {
         let (anew, sampled) = voxelize(grid, band, None);
         let (copied, chosen) = voxelize(grid, band, Some(&held));
         assert_eq!(chosen.count(), sampled.fresh, "{what}");
-        // All but those at the old grid's far faces, which hold its last voxels past them.
+        // This is all of them, except those at the old grid's far faces, which repeat its last
+        // voxels past the edge.
         assert!(
             chosen.held * 10 >= first.fresh * 9,
             "{what}: {chosen:?} of {first:?}"
@@ -526,7 +533,7 @@ fn bricks_held_before_are_copied_not_sampled() {
             );
         }
     }
-    // Voxels elsewhere, or of another size, hold nothing of use.
+    // If the voxels lie elsewhere or have another size, nothing can be reused.
     let coarser = SdfGrid::fit(&bvh.bounds(), 80, 4).unwrap();
     assert_eq!(voxelize(&coarser, Band::SURFACE, Some(&held)).1.held, 0);
 }

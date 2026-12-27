@@ -1,4 +1,5 @@
-//! Scripts run on the GPU, from an exact sphere field, checked against what they compute.
+//! Runs scripts on the GPU, starting from the exact field of a sphere, and checks the results
+//! against the values that they should compute.
 
 use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
 use distill_gpu::{
@@ -10,8 +11,8 @@ use super::{gpu, record, voxels};
 
 const RADIUS: f32 = 1.0;
 
-/// A grid around the unit sphere. 37 is not a multiple of the workgroup size, and its rows
-/// need padding on readback.
+/// A grid around the unit sphere. 37 is not a multiple of the workgroup size, and rows of this
+/// length need padding when they are read back.
 pub(super) fn grid() -> SdfGrid {
     SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 37, 4).unwrap()
 }
@@ -58,14 +59,13 @@ fn run_step(
     voxels(grid).map(|v| field.at(v)).collect()
 }
 
-/// Puts the sphere's field on the GPU, sparse, runs `steps` one after another, each
-/// reading the field the last one wrote, and reads the result back, as its value at
-/// every voxel.
+/// Runs `steps` on the GPU, starting from the sphere's field, stored as a sparse field. Each
+/// step reads the field that the one before it wrote. Returns the result's value at every voxel.
 pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
     let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
     let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
-    // Room for a brick in every cell, so no step runs out.
+    // Make room for a brick in every cell, so that no step runs out.
     let cells = input.cell_count() as u32;
     let fields = [
         SparseSdf::upload(&device, &queue, &input).unwrap(),
@@ -97,11 +97,13 @@ pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> 
     voxels(grid).map(|v| field.at(v)).collect()
 }
 
-/// Checks every voxel against `expected`, skipping those it returns `None` for. Within the
-/// band about the surface, where bricks hold the output, to within `tolerance` and what
-/// storing the input and the output as half floats can move them: up to 1/2048 of each,
-/// carried through the script. Past it, where the output is its cells' corners
-/// interpolated, on the same side and within a cell.
+/// Checks every voxel against `expected`, and skips those for which it returns `None`.
+///
+/// Within the band around the surface, bricks hold the output. There, the value may be wrong by
+/// `tolerance`, plus what storing the input and the output as half floats can change: up to
+/// 1/2048 of each, carried through the script. Past the band, the output is interpolated from
+/// the corners of its cells. There, it only has to be on the right side of the surface, and
+/// right to within a cell.
 pub(super) fn assert_field(
     grid: &SdfGrid,
     values: &[f32],
@@ -131,11 +133,14 @@ pub(super) fn assert_field(
     }
 }
 
-/// Steps that pass their input through keep it exactly, however many there are: a value
-/// that comes back from model units a hair under what it was is still rounded back to it,
-/// not lowered a half-float step each time, as a GPU that truncates would. Compared with
-/// one such step rather than the input: the input's corners hold exact distances, and a
-/// step reads a corner in a brick as the brick holds it, a half float.
+/// Steps that pass their input through keep it exactly, no matter how many there are. Converting
+/// a value to model units and back can make it slightly smaller. It must then be rounded back to
+/// what it was. A GPU that cuts values off would instead lower it by one half-float step each
+/// time.
+///
+/// The result is compared with that of a single such step, not with the input. The input's
+/// corners hold exact distances, but where a brick holds a corner, a step reads the brick's half
+/// float.
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
@@ -151,8 +156,9 @@ fn the_identity_returns_its_input() {
     }
 }
 
-/// A script's NaN gives way to its input, and infinity to the grid's diagonal, so what the
-/// preview and the mesher read is a number of a size the grid can hold.
+/// If a script returns NaN, its input is used instead, and infinity becomes the length of the
+/// grid's diagonal. The preview and the mesher therefore always read a number that fits the
+/// grid.
 #[test]
 fn values_that_are_not_finite_are_made_so() {
     let grid = grid();
@@ -166,9 +172,9 @@ fn values_that_are_not_finite_are_made_so() {
     ";
     let values = run(&grid, &[(script, &[])]);
     let diagonal = grid.extent().length();
-    // The field jumps, so between corners far from the surface it is not what the script
-    // gives there: check where the script ran, at the corners and in the bricks, which
-    // the input's surface keeps.
+    // This field jumps, so between corners far from the surface it is not what the script would
+    // return. Only check where the script ran: at the corners, and in the bricks, which are kept
+    // because of the input's surface.
     let last = grid.resolution - 1;
     let ran = |v: UVec3, p: Vec3| {
         let corner = (v % BRICK).cmpeq(UVec3::ZERO) | v.cmpeq(last);
@@ -201,7 +207,7 @@ fn parameters_take_their_values_or_defaults() {
     }
 }
 
-/// Two steps alternate between the two textures, each reading what the last one wrote.
+/// The steps alternate between two textures, and each reads what the one before it wrote.
 #[test]
 fn steps_chain() {
     let grid = grid();
@@ -216,8 +222,9 @@ fn steps_chain() {
             ),
         ],
     );
-    // Two steps more than `assert_field` allows for round their results, by up to 1/2048
-    // of values under 3, and the last step doubles what they did.
+    // There are two more steps that round their results than `assert_field` allows for. Each
+    // adds an error of up to 1/2048 of values below 3, and the last step doubles the errors
+    // before it.
     assert_field(&grid, &values, 4.0 * 3.0 / 2048.0, |_, p| {
         Some((sphere(p) - 0.3) * 2.0)
     });
@@ -266,11 +273,12 @@ fn sample_sdf_interpolates_between_voxels() {
         ))
     });
 
-    // Away from the sphere's centre, where its field is close to linear, that is the
-    // shifted sphere to within a fraction of a voxel.
+    // Away from the sphere's centre, its field is close to linear, so the result is the moved
+    // sphere to within a fraction of a voxel.
     assert_field(&grid, &values, 0.05 * grid.voxel_size, |_, p| {
         let q = p - shift;
-        // Between the outermost voxel centres; past them it holds the edge value.
+        // Only check between the outermost voxel centres. Past them, the field has the value at
+        // the edge.
         let half = Vec3::splat(grid.voxel_size / 2.0);
         let bounds = grid.bounds();
         let inside = q.cmpge(bounds.min + half).all() && q.cmple(bounds.max - half).all();
@@ -278,7 +286,7 @@ fn sample_sdf_interpolates_between_voxels() {
     });
 }
 
-/// Outside the grid, `sample_sdf` holds the value of the nearest edge voxel.
+/// Outside the grid, `sample_sdf` returns the value of the nearest voxel at the edge.
 #[test]
 fn sample_sdf_holds_the_edge_outside_the_grid() {
     let grid = grid();
@@ -342,12 +350,12 @@ fn cuboid(p: Vec3, half: Vec3) -> f32 {
     q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
 }
 
-/// `p` turned back by `angle` about `axis`, as `distill::space::rotate` gives it.
+/// `p` turned back by `angle` around `axis`, which is what `distill::space::rotate` returns.
 fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
     glam::Quat::from_axis_angle(axis, -angle) * p
 }
 
-/// An L, its corner turning in: a square with a quarter cut away.
+/// An L shape, with an inward corner: a square with a quarter cut away.
 #[test]
 fn a_polygon_is_the_distance_to_its_sides() {
     for backwards in [false, true] {
@@ -380,7 +388,7 @@ fn a_polygon_is_the_distance_to_its_sides() {
             if low.min(left) > 0.0 {
                 return low.min(left);
             }
-            // Inside, to the nearest side, end or the corner that turns in.
+            // Inside, this is the distance to the nearest side, end or inward corner.
             let to_corner = Vec2::new(p.x.min(0.0), p.y.min(0.0)).length();
             let sides = [
                 p.x + 0.6,
@@ -395,7 +403,7 @@ fn a_polygon_is_the_distance_to_its_sides() {
     }
 }
 
-/// Five balls on a ring, two either side of the one on the +x side.
+/// Five balls on a ring, with two on each side of the one at +x.
 #[test]
 fn copies_go_round_from_the_x_axis() {
     check(
@@ -410,13 +418,13 @@ fn copies_go_round_from_the_x_axis() {
                 let (sin, cos) = (0.6 * copy as f32).sin_cos();
                 (p - Vec3::new(0.8 * cos, 0.1, -0.8 * sin)).length() - 0.15
             });
-            // On the far side of the axis from them, the nearest is told by its angle.
+            // On the opposite side of the axis, the angle decides which ball is the nearest.
             balls.fold(f32::MAX, f32::min)
         },
     );
 }
 
-/// The curve through points found by going along it in small steps.
+/// The expected curve is found by moving along it in small steps.
 #[test]
 fn what_is_laid_along_a_curve_keeps_its_length() {
     let (a, b, c) = (
@@ -432,7 +440,7 @@ fn what_is_laid_along_a_curve_keeps_its_length() {
         along.push(along.last().unwrap() + f64::from(pair[0].distance(pair[1])));
     }
     let total = along[STEPS];
-    // Three balls: in the middle, and halfway from there to each end.
+    // There are three balls: one in the middle, and one halfway from there to each end.
     let balls: Vec<Vec3> = [0.25, 0.5, 0.75]
         .map(|part| points[along.partition_point(|l| *l < part * total)])
         .to_vec();
@@ -458,24 +466,26 @@ fn what_is_laid_along_a_curve_keeps_its_length() {
             .step_by(20)
             .map(|q| p.distance(*q))
             .fold(f32::MAX, f32::min);
-        // On the surface of a ball, which bends with the curve, and away from the ends, past
-        // which the tube goes on.
+        // Check on the surface of a ball, which bends with the curve. Stay away from the ends,
+        // as the tube continues past them.
         let past = p.distance(a).min(p.distance(c)) < 0.4;
         (!past && near.min(tube - 0.05).abs() < 0.03).then_some(near.min(tube - 0.05))
     });
 }
 
-/// Pulled towards one of its ends, a curve is straight and stops there: what is laid along it
-/// keeps its end square, and goes on the same way.
+/// If a curve is pulled towards one of its own ends, it is straight and comes to a stop there. A
+/// shape laid along it must still have a square end, and must continue in the same direction.
 #[test]
 fn a_curve_may_be_pulled_towards_an_end() {
-    // Far from the origin, where rounding tells most, and moved back to the grid.
+    // This is far from the origin, where rounding matters most, and is then moved back to the
+    // grid.
     let a = Vec3::new(1.1, 0.7, 0.3);
     let along = Vec3::new(0.7, 0.3, 0.1);
     let c = a + along;
     let vector = |v: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", v.x, v.y, v.z);
     for b in [a, c] {
-        // As long as to reach 0.2 past each end, and round, as which way is up is not told.
+        // The shape is long enough to reach 0.2 past each end. It is round, because the curve
+        // does not define which direction is up.
         let script = format!(
             "import distill::sdf::raised;
              import distill::space::along_curve;
@@ -537,8 +547,9 @@ fn the_shapes_match_their_formulas() {
     );
 }
 
-/// The distance to the solid that the convex `outline`, its corners counterclockwise, makes
-/// along an axis, `half` either way: worked out from its sides, one by one.
+/// The distance to a solid whose cross-section is the convex `outline`, with its corners in
+/// counterclockwise order. The solid reaches `half` in both directions along its axis. The
+/// distance is worked out from each side separately.
 fn convex(outline: &[Vec2], q: Vec2, along: f32, half: f32) -> f32 {
     let sides = (0..outline.len()).map(|i| (outline[i], outline[(i + 1) % outline.len()]));
     let (mut nearest, mut inside) = (f32::INFINITY, true);
@@ -558,7 +569,7 @@ fn a_prism_has_its_sides_alike_and_one_facing_forward() {
             "import distill::sdf::prism;
              fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return prism(p, 0.7, 0.4, {sides}.0); }}"
         );
-        // Corners either side of +z, and on round from +z to +x.
+        // The corners start on both sides of +z, and continue round from +z to +x.
         let turn = std::f32::consts::TAU / f32::from(sides);
         let corners: Vec<Vec2> = (0..sides)
             .map(|i| 0.7 * Vec2::from_angle((f32::from(i) + 0.5) * turn))
@@ -594,8 +605,8 @@ fn a_tube_is_a_wall_between_two_circles() {
     );
 }
 
-/// As when a direction's parts are dragged down to 0, one after another. The parts are
-/// parameters, so nothing is worked out as the script compiles.
+/// This happens when a user drags the parts of a direction down to 0, one after another. The
+/// parts are parameters, so that the compiler cannot work anything out in advance.
 #[test]
 fn a_direction_of_no_length_is_up() {
     let grid = grid();
@@ -622,7 +633,8 @@ fn a_direction_of_no_length_is_up() {
     }
 }
 
-/// As when its sizes are dragged down to 0: it goes, and leaves the rest of the field.
+/// This happens when a user drags the sizes of a shape down to 0. The shape disappears, and the
+/// rest of the field stays.
 #[test]
 fn shapes_of_no_size_are_still_shapes() {
     let grid = grid();
@@ -646,8 +658,8 @@ fn shapes_of_no_size_are_still_shapes() {
     }
 }
 
-/// The cone is checked where its distance is plain: on its axis, against its flat ends,
-/// and its sign everywhere against whether a point is inside.
+/// The cone's distance is checked where it is easy to work out: on its axis, near its flat ends.
+/// The sign is checked everywhere, against whether the point is inside.
 #[test]
 fn the_cone_is_inside_where_it_should_be() {
     let grid = grid();
@@ -662,7 +674,7 @@ fn the_cone_is_inside_where_it_should_be() {
     for voxel in voxels(&grid) {
         let p = grid.voxel_center(voxel);
         let value = values[grid.linear_index(voxel)];
-        // The radius at height y, from 0.6 at the bottom to 0.2 at the top.
+        // The radius at height y goes from 0.6 at the bottom to 0.2 at the top.
         let radius = 0.6 + (0.2 - 0.6) * (p.y + 0.5);
         let r = p.xz().length();
         let margin = 0.02;
@@ -680,8 +692,8 @@ fn the_cone_is_inside_where_it_should_be() {
     }
 }
 
-/// The ellipsoid matches its formula, which near the centre tends to a value that depends
-/// on the direction; there it must only be finite and inside.
+/// The ellipsoid matches its formula. Near the centre, the formula's value depends on the
+/// direction, so there the result only has to be finite and inside.
 #[test]
 fn the_ellipsoid_matches_its_formula() {
     let grid = grid();
@@ -727,8 +739,9 @@ fn rotate_and_mirror_move_a_shape_as_they_say() {
     );
 }
 
-/// A quarter turn takes a box along one axis to the next, as `rotate`'s reference says: each
-/// box starts along +y, +z or +x, centred 0.5 out, with a length of its own to tell them apart.
+/// A quarter turn moves a box from one axis to the next, as the docs of `rotate` say. The boxes
+/// start along +y, +z and +x, centred 0.5 out, and each has its own length so that they can be
+/// told apart.
 #[test]
 fn rotate_turns_counterclockwise_about_its_axis() {
     check(
@@ -753,7 +766,8 @@ fn rotate_turns_counterclockwise_about_its_axis() {
     );
 }
 
-/// Pointing up it only moves and turns the shape; pointing along +x, the shape's top is there.
+/// When the direction is up, the shape is only moved and turned. When it is +x, the shape's top
+/// points there.
 #[test]
 fn upright_points_a_shapes_top_where_it_says() {
     let shape = "import distill::sdf::box;
@@ -818,7 +832,7 @@ fn repeat_copies_a_shape_a_limited_number_of_times() {
          }",
         1e-5,
         |p| {
-            // Copies at x = -0.5, 0 and 0.5.
+            // There are copies at x = -0.5, 0 and 0.5.
             [-0.5, 0.0, 0.5]
                 .iter()
                 .map(|x| (p - Vec3::new(*x, 0.0, 0.0)).length() - 0.15)
@@ -840,17 +854,19 @@ fn twist_turns_each_slice() {
     );
 }
 
-/// The x axis becomes a circle about the bend's middle, each point as far along it as it was.
+/// The x axis becomes a circle around the middle of the bend. Each point stays as far along it
+/// as it was.
 #[test]
 fn bend_makes_an_arc() {
-    // A slight one is all but straight, and as exact.
+    // A slight bend is almost straight, and must be just as exact.
     for rate in [0.8_f32, -0.8, 1e-6, -1e-6, 0.0] {
         let script = format!(
             "import distill::space::bend;
              fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return length(bend(p, {rate:?}).yz) - 0.1; }}"
         );
         check(&script, 1e-5, |p| {
-            // How far from the circle the x axis becomes, or from the axis itself.
+            // The distance to the circle that the x axis becomes, or to the axis itself if it is
+            // not bent.
             let across = match rate {
                 _ if rate.abs() < 1e-3 => p.y,
                 _ => p.truncate().distance(Vec2::new(0.0, 1.0 / rate)) - 1.0 / rate.abs(),
@@ -862,7 +878,7 @@ fn bend_makes_an_arc() {
              fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return bend(p, {rate:?}).x; }}"
         );
         check(&script, 1e-5, |p| {
-            // The length along that circle to where `p` is nearest it.
+            // The length along that circle to the point nearest to `p`.
             let middle = Vec2::new(0.0, 1.0 / rate);
             match rate {
                 _ if rate.abs() < 1e-3 => p.x,
@@ -875,15 +891,16 @@ fn bend_makes_an_arc() {
     }
 }
 
-/// A box as wide, tall and deep as `onto` says it lies: across the way it faces, upright,
-/// turned counterclockwise as seen from in front.
+/// A box has the width, height and depth that `onto` describes: across the direction that it
+/// faces, upright, and turned counterclockwise as seen from in front.
 #[test]
 fn shapes_are_placed_facing_a_way() {
     let grid = grid();
     let half = Vec3::new(0.6, 0.3, 0.15);
     let center = Vec3::new(0.1, -0.2, 0.05);
     let turn = 0.4_f32;
-    // Each way it faces, and which ways its right and its top then point, unturned.
+    // Each direction to face, and where the right side and the top then point if the box is not
+    // turned.
     let slant = Vec3::new(0.6, 0.0, 0.8);
     let ways = [
         (Vec3::Z, Vec3::X, Vec3::Y),
@@ -893,7 +910,7 @@ fn shapes_are_placed_facing_a_way() {
         (slant, Vec3::new(0.8, 0.0, -0.6), Vec3::Y),
     ];
     for (front, right, top) in ways {
-        // Of no unit length, as a script's parameters may give it.
+        // This does not have a length of 1, as a script's parameters may not give one either.
         let normal = front * 2.0;
         let source = format!(
             "import distill::sdf::box;
@@ -916,9 +933,9 @@ fn shapes_are_placed_facing_a_way() {
     }
 }
 
-/// The model itself moved: its field read back at the moved point. A sphere mirrored is
-/// the same sphere, a sphere twisted about its centre too. Points whose turn would carry
-/// them out of the grid, where the field holds the edge's value, are skipped.
+/// The model itself can be moved, by reading its field at the moved point. A sphere stays the
+/// same if it is mirrored, or twisted around its centre. Points that the twist would move out of
+/// the grid are skipped, because the field has the value at the edge there.
 #[test]
 fn the_model_can_be_moved_through_sample_sdf() {
     let grid = grid();
@@ -934,14 +951,15 @@ fn the_model_can_be_moved_through_sample_sdf() {
         )],
     );
     let reach = grid.extent().min_element() / 2.0 - grid.voxel_size;
-    // Read between voxel centres, the sphere's field is interpolated.
+    // The sphere's field is read between voxel centres, so it is interpolated.
     assert_field(&grid, &values, 0.01, |_, p| {
         (p.xz().length() < reach).then(|| sphere(p))
     });
 }
 
-/// Cut, then hollowed: the cut face gets a wall, a closed floor. Inside, the cut field is
-/// still an exact distance, so the floor is as thick as the walls.
+/// When the model is cut first and then hollowed, the cut face gets a wall, which closes the
+/// floor. The cut field is still an exact distance on the inside, so the floor is as thick as
+/// the walls.
 #[test]
 fn shell_and_plane_match_their_formulas() {
     let grid = grid();
@@ -960,7 +978,7 @@ fn shell_and_plane_match_their_formulas() {
         let flat = sphere(p).max(-(p.y + 0.4));
         Some(flat.max(-flat - 0.2))
     });
-    // On the axis, just above the cut: inside the floor, which is 0.2 thick.
+    // This is on the axis, just above the cut, inside the floor, which is 0.2 thick.
     let floor = UVec3::new(18, ((-0.3 - grid.min.y) / grid.voxel_size) as u32, 18);
     let value = values[grid.linear_index(floor)];
     assert!(
@@ -970,8 +988,9 @@ fn shell_and_plane_match_their_formulas() {
     );
 }
 
-/// The mean distance to a point `r` away, over a ball of radius `R` that does not hold it, is
-/// `r + R * R / (5 * r)`: so much is added to a sphere's field.
+/// For a point at a distance `r` from the middle of a ball of radius `R`, with the point outside
+/// the ball, the mean distance to the ball's points is `r + R * R / (5 * r)`. A blur therefore
+/// adds that second part to the field of a sphere.
 #[test]
 fn blur_averages_the_field_over_a_ball() {
     let grid = grid();
@@ -985,7 +1004,7 @@ fn blur_averages_the_field_over_a_ball() {
     );
     let n = grid.resolution;
     let radius = 4.0 * grid.voxel_size;
-    // Interpolating adds a little of its own, and the ball is only sampled.
+    // Interpolation adds a small error, and the ball is only sampled at some points.
     let tolerance = 0.15 * radius / 5.0;
     assert_field(&grid, &values, tolerance, |voxel, p| {
         let inside = voxel.min_element() >= 5 && (voxel + 5).cmplt(n).all();
@@ -1012,8 +1031,8 @@ fn fbm_stays_in_range() {
     assert!(spread > 0.05, "noise is nearly flat: spread {spread}");
 }
 
-/// Value noise has no jumps: between lattice points it is a smoothstep blend of values in
-/// [-1, 1], so it changes by at most 3 per unit along an axis.
+/// Value noise has no jumps. Between points with whole-number coordinates, it is a smoothstep
+/// blend of values in [-1, 1], so it changes by at most 3 for each unit along an axis.
 #[test]
 fn value_noise_is_continuous() {
     let grid = grid();
@@ -1037,8 +1056,8 @@ fn value_noise_is_continuous() {
     }
 }
 
-/// The examples in the app's `assets/scripts` (`.distill.wesl` files) run with their
-/// defaults and leave a surface.
+/// The examples in the app's `assets/scripts` (`.distill.wesl` files) run with their default
+/// values and leave a surface.
 #[test]
 fn example_scripts_run() {
     let grid = grid();
@@ -1066,8 +1085,9 @@ fn example_scripts_run() {
     }
 }
 
-/// Values reach a script as given, of every type and more than one uniform vector of them,
-/// with one that is built in. The same pipelines run other values.
+/// A script receives its values as they were given. This covers every type, more values than fit
+/// in one uniform vector, and one value that is built in. The same pipelines can then run with
+/// other values.
 #[test]
 fn values_reach_the_script() {
     let grid = grid();
@@ -1102,10 +1122,10 @@ fn values_reach_the_script() {
     }
 }
 
-/// Building a script pops an error scope while Bevy may have pushed one since, on another
-/// thread, as it does while compiling a pipeline on a task thread. That is sound only if
-/// wgpu keeps a stack of scopes per thread, which takes its "std" feature: with one stack
-/// for every thread, the first scope here is no longer on top when it is popped, and wgpu
+/// Building a script pops an error scope. Bevy may have pushed one since on another thread, as
+/// it does when it compiles a pipeline on a task thread. This is only safe if wgpu keeps a
+/// separate stack of scopes for each thread, for which it needs its "std" feature. With a single
+/// stack for all threads, the first scope here is no longer on top when it is popped, and wgpu
 /// panics.
 #[test]
 fn error_scopes_on_different_threads_are_apart() {
@@ -1121,7 +1141,8 @@ fn error_scopes_on_different_threads_are_apart() {
             assert!(futures_lite::future::block_on(theirs.pop()).is_none());
         });
         pushed.wait();
-        // Let the other thread go on even if this pop panics, so the test fails, not hangs.
+        // Let the other thread continue even if this pop panics, so that the test fails instead
+        // of hanging.
         let ours = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             futures_lite::future::block_on(ours.pop())
         }));
@@ -1130,9 +1151,10 @@ fn error_scopes_on_different_threads_are_apart() {
     });
 }
 
-/// A step whose bricks pass its pool's capacity fills the pool and counts every brick it
-/// wanted, so the run can be redone with room for them; it flags its field as not whole,
-/// which is not read back, as its cells without a brick may hold surface.
+/// If a step needs more bricks than its pool holds, it fills the pool but still counts every
+/// brick that it wanted, so that the run can be repeated with enough room. It also marks its
+/// field as not whole. Such a field is not read back, because the surface may lie in one of the
+/// cells without a brick.
 #[test]
 fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let (device, queue) = gpu();
@@ -1186,9 +1208,10 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     assert!(read_sparse(&device, &queue, &roomy).is_ok());
 }
 
-/// A step's own corners say how steep it is: a step twenty times as steep as a distance,
-/// making a small ball far from the input's surface, gets a brick where the ball is, which
-/// a step taken to be no steeper than a distance would judge too far from its corners.
+/// A step's own corners show how steep it is. This step is twenty times as steep as a distance,
+/// and makes a small ball far from the input's surface. The ball gets its brick. If the step
+/// were assumed to be only as steep as a distance, its corners would seem to say that the ball
+/// is too far away.
 #[test]
 fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     let (device, queue) = gpu();
@@ -1197,8 +1220,8 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
         .map(|v| sphere(grid.voxel_center(v)))
         .collect();
     let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
-    // Off the middle of the cell about the sphere's centre, a quarter of the way in, so its
-    // corners are not all as far from the ball.
+    // This is a quarter of the way into the cell around the sphere's centre, so that the corners
+    // are at different distances from the ball.
     let centre_voxel = ((Vec3::ZERO - grid.voxel_center(UVec3::ZERO)) / grid.voxel_size)
         .round()
         .as_uvec3();
@@ -1243,8 +1266,8 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     );
 }
 
-/// A tally keeps each step's count as it is recorded: a step that needed many bricks
-/// still counts once a later step has written the same field over with fewer.
+/// A tally records each step's count at the time the step is recorded. A step that needed many
+/// bricks still counts, even if a later step has written the same field again with fewer.
 #[test]
 fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     let (device, queue) = gpu();
