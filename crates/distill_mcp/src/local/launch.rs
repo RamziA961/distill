@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use distill_protocol::connection::{WindowId, Windows, runtime_folder};
+use distill_protocol::{
+    connection::{Request, WindowId, Windows, runtime_folder},
+    method,
+};
 
 use super::client::CallError;
 
@@ -27,27 +30,30 @@ const DESKTOP: [&str; 7] = [
     "XDG_SESSION_TYPE",
 ];
 
-/// Runs `app`, which opens a window, and waits until agents can connect to the window.
-pub fn window(mut app: Command, windows: &Windows) -> Result<WindowId, CallError> {
+/// Runs the command that `app` makes, which opens a window, and waits until the window answers.
+pub fn window(app: impl Fn() -> Command, windows: &Windows) -> Result<WindowId, CallError> {
     if env::var_os("DISTILL_NO_AGENTS").is_some() {
         return Err(CallError::Launch(
             "DISTILL_NO_AGENTS is set, so agents could not connect to it.".into(),
         ));
     }
     let log = Log::new()?;
-    // The server's own output goes to the client, so the app must not write to it.
-    app.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log.file()?)
-        // The agent may be told what is in the log, where colours would be codes.
-        .env("NO_COLOR", "1")
-        .envs(missing_desktop());
-    detach(&mut app);
-    let mut child = app
-        .spawn()
-        .map_err(|error| CallError::Launch(error.to_string()))?;
+    let desktop = missing_desktop();
+    let command = || -> io::Result<Command> {
+        let mut app = app();
+        // The server's own output goes to the client, so the app must not write to it.
+        app.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log.file()?)
+            // The agent may be told what is in the log, where colours would be codes.
+            .env("NO_COLOR", "1")
+            .envs(desktop.iter().cloned());
+        Ok(app)
+    };
+    let mut child =
+        spawn_detached(command).map_err(|error| CallError::Launch(error.to_string()))?;
     let window = WindowId::from(child.id());
-    if let Err(why) = wait_until_open(&mut child, windows, window) {
+    if let Err(why) = wait_for_answer(&mut child, windows, window) {
         // It has nothing in it yet. If it has already closed, there is nothing to stop.
         _ = child.kill();
         _ = child.wait();
@@ -58,34 +64,56 @@ pub fn window(mut app: Command, windows: &Windows) -> Result<WindowId, CallError
     Ok(window)
 }
 
-/// Waits until `window`, which `child` opens, listens. If it does not, says why.
-fn wait_until_open(child: &mut Child, windows: &Windows, window: WindowId) -> Result<(), String> {
+/// Waits until `window`, which `child` opens, answers, which it does once it draws. If it does
+/// not, says why.
+fn wait_for_answer(child: &mut Child, windows: &Windows, window: WindowId) -> Result<(), String> {
     let start = Instant::now();
-    while windows.connect(window).is_err() {
+    loop {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!("It closed again ({status})."));
         }
-        if start.elapsed() > PATIENCE {
+        let left = PATIENCE.saturating_sub(start.elapsed());
+        if left.is_zero() {
             return Err(format!("It took more than {} seconds.", PATIENCE.as_secs()));
+        }
+        let status = Request {
+            method: method::STATUS.into(),
+            params: None,
+        };
+        let answer = windows
+            .connect(window)
+            .and_then(|connection| connection.call(status, left));
+        if answer.is_ok() {
+            return Ok(());
         }
         thread::sleep(Duration::from_millis(50));
     }
-    Ok(())
 }
 
-/// Keeps `app` running when the client stops this server, or when its terminal closes.
-fn detach(app: &mut Command) {
+/// Runs `command` so that it goes on when the client stops this server, or when its terminal
+/// closes.
+#[cfg(not(windows))]
+fn spawn_detached(command: impl Fn() -> io::Result<Command>) -> io::Result<Child> {
+    let mut command = command()?;
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(app, 0);
-    #[cfg(windows)]
-    {
-        const DETACHED_PROCESS: u32 = 0x8;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-        std::os::windows::process::CommandExt::creation_flags(
-            app,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-        );
-    }
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn()
+}
+
+/// Runs `command` so that it goes on when the client stops this server.
+#[cfg(windows)]
+fn spawn_detached(command: impl Fn() -> io::Result<Command>) -> io::Result<Child> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let detached = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    // Some clients put their servers in a job, which takes everything in it along when it ends.
+    // Not every job lets a program leave it.
+    command()?
+        .creation_flags(detached | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+        .or_else(|_| command()?.creation_flags(detached).spawn())
 }
 
 /// The variables of the user's desktop on Linux, if this server was started without them. Many
@@ -117,7 +145,26 @@ fn desktop_in(list: &str) -> impl Iterator<Item = (String, String)> {
     list.lines()
         .filter_map(|line| line.split_once('='))
         .filter(|(name, _)| DESKTOP.contains(name))
-        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .filter_map(|(name, value)| Some((name.to_string(), unquoted(value)?)))
+}
+
+/// `value` as it was before systemd quoted it for a shell. It writes values with spaces or special
+/// characters as `$'...'`. One with a character that is written as a code is left out.
+fn unquoted(value: &str) -> Option<String> {
+    let Some(quoted) = value.strip_prefix("$'") else {
+        return Some(value.to_string());
+    };
+    let mut characters = quoted.strip_suffix('\'')?.chars();
+    let mut plain = String::new();
+    while let Some(character) = characters.next() {
+        plain.push(match character {
+            '\\' => characters
+                .next()
+                .filter(|escaped| !escaped.is_alphanumeric())?,
+            other => other,
+        });
+    }
+    Some(plain)
 }
 
 /// The file that a new window writes its messages to, so that the agent can be told why it did
@@ -165,12 +212,15 @@ mod tests {
     #[test]
     fn a_window_that_does_not_open_says_why() {
         let nowhere = Windows::in_folder(env::temp_dir().join("distill-no-windows"));
-        let mut app = Command::new("sh");
-        app.args(["-c", "echo There is no display. >&2; exit 1"]);
+        let app = || {
+            let mut app = Command::new("sh");
+            app.args(["-c", "echo There is no display. >&2; exit 1"]);
+            app
+        };
         let error = window(app, &nowhere).unwrap_err().to_string();
         assert!(error.contains("There is no display."), "{error}");
 
-        let missing = Command::new("/nowhere/distill");
+        let missing = || Command::new("/nowhere/distill");
         assert!(matches!(
             window(missing, &nowhere),
             Err(CallError::Launch(_))
@@ -183,5 +233,16 @@ mod tests {
         let taken: Vec<_> = desktop_in(list).collect();
         let expected = [("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-1")];
         assert_eq!(taken, expected.map(|(n, v)| (n.into(), v.into())));
+    }
+
+    #[test]
+    fn a_quoted_variable_is_read_as_it_was() {
+        assert_eq!(unquoted(":0").unwrap(), ":0");
+        assert_eq!(
+            unquoted(r"$'/home/me/X files/it\'s'").unwrap(),
+            "/home/me/X files/it's"
+        );
+        assert_eq!(unquoted(r"$'\x01'"), None);
+        assert_eq!(unquoted("$'cut off"), None);
     }
 }

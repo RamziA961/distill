@@ -46,8 +46,9 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 - Steps are counted from 0.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
-- PNGs are written to a new folder in `temp/` unless you give a path. They appear a moment
-  after the answer that names them.
+- PNGs are written to a new folder in `temp/`, where the app runs, unless you give a path.
+  If the app cannot write there, the folder is in `distill/` among the system's temporary
+  files. They appear a moment after the answer that names them.
 
 The parameters and answers of every method, and every command, are defined in
 `crates/distill_protocol/src/` with their JSON schemas. The sockets and the form of the

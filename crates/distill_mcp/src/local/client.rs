@@ -5,7 +5,6 @@ use std::{env, io, path::Path, time::Duration};
 use distill_protocol::{
     NOT_READY,
     connection::{Answer, Request, WindowId, Windows},
-    method,
 };
 use serde_json::Value;
 
@@ -86,9 +85,7 @@ impl App {
         method: &str,
         mut params: Value,
     ) -> Result<Value, CallError> {
-        if method == method::COMMAND
-            && let Ok(folder) = env::current_dir()
-        {
+        if let Ok(folder) = env::current_dir() {
             start_paths_at(&folder, &mut params);
         }
         let request = Request {
@@ -106,11 +103,11 @@ impl App {
     }
 }
 
-/// Makes the paths of `command` absolute. Relative ones start at `folder`, where the client runs.
+/// Makes the paths in `params` absolute. Relative ones start at `folder`, where the client runs.
 /// The app would start them at the folder it runs in itself, which the client does not know.
-fn start_paths_at(folder: &Path, command: &mut Value) {
+fn start_paths_at(folder: &Path, params: &mut Value) {
     for field in ["path", "dir"] {
-        if let Some(Value::String(path)) = command.get_mut(field) {
+        if let Some(Value::String(path)) = params.get_mut(field) {
             *path = folder.join(&*path).to_string_lossy().into_owned();
         }
     }

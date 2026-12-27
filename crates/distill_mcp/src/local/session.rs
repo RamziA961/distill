@@ -154,11 +154,8 @@ impl Session {
         }
     }
 
-    /// Opens a window, and waits for it to draw its first frame, when it answers.
     fn launch(&self) -> Result<WindowId, CallError> {
-        let window = launch::window(Command::new(&self.program), &self.windows)?;
-        self.window(window).call(method::STATUS, json!({}))?;
-        Ok(window)
+        launch::window(|| Command::new(&self.program), &self.windows)
     }
 
     /// Every open window with its status, or none if it is too busy to answer.
@@ -174,8 +171,11 @@ impl Session {
     /// The open windows in words, such as `12 (cow.distill), 34 (nothing)`.
     fn described(&self) -> Result<String, CallError> {
         let windows = self.listed()?.into_iter().map(|(window, status)| {
-            let object = status.as_ref().and_then(|s| s["object"]["name"].as_str());
-            format!("{window} ({})", object.unwrap_or("nothing"))
+            let object = match &status {
+                Some(status) => status["object"]["name"].as_str().unwrap_or("nothing"),
+                None => "busy, so it is not known what is open",
+            };
+            format!("{window} ({object})")
         });
         Ok(windows.collect::<Vec<_>>().join(", "))
     }
@@ -189,7 +189,8 @@ mod tests {
 
     use super::*;
 
-    /// Opens a window that answers everything with a status in which `object` is open.
+    /// Opens a window that answers everything with a status in which `object` is open. Each test
+    /// has ids of its own, because all the pipes on Windows share one place for their names.
     fn open(windows: &Windows, id: u32, object: &'static str) {
         let window = windows.listen(id.into()).unwrap();
         std::thread::spawn(move || {
@@ -232,15 +233,17 @@ mod tests {
     #[test]
     fn an_agent_chooses_between_windows_by_what_is_open_in_them() {
         let session = session("chooses");
-        open(&session.windows, 1, "cow");
-        open(&session.windows, 2, "bunny");
+        open(&session.windows, 4, "cow");
+        open(&session.windows, 5, "bunny");
+        // This one listens but never answers.
+        let _busy = session.windows.listen(6.into()).unwrap();
         let error = session.app(true).unwrap_err().to_string();
-        assert!(error.contains("1 (cow), 2 (bunny)"), "{error}");
+        assert!(error.contains("4 (cow), 5 (bunny), 6 (busy"), "{error}");
         let listed = session.windows(WindowsParams::default()).unwrap();
         assert_eq!(listed["windows"][1]["object"], "bunny");
         assert_eq!(listed["windows"][1]["used"], false);
         let both = WindowsParams {
-            choose: Some(1.into()),
+            choose: Some(4.into()),
             new: true,
         };
         assert!(session.windows(both).is_err());
