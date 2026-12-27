@@ -100,6 +100,12 @@ pub struct Grid {
     /// plane, is cut off there without getting any room. Bound it with a box to keep it in the
     /// grid.
     pub cut: Vec<String>,
+    /// The faces of the grid, such as "-x" or "+y", past which something seems to lie
+    /// just outside the grid. Such a part is missing from renders, measurements and exports.
+    /// Move it closer to the rest, or connect it. Only parts within about a voxel of a face are
+    /// noticed.
+    #[serde(default)]
+    pub parts_may_be_missing_past: Vec<String>,
     /// Set when the mesh is voxelized more coarsely than the resolution setting asks for. This
     /// happens when the exact values near the surface, for the mesh or for its steps, would need
     /// more memory than is allowed. The voxels are then larger, and details finer than a voxel

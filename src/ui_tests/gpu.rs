@@ -45,6 +45,38 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A ground plane has no end, so it is cut off at the sides of the grid.
+#[tag(export)]
+#[test]
+fn what_may_be_wrong_with_the_model_is_said_before_exporting() {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let plane = Command::AddStep {
+        name: None,
+        script: Some("fn sdf(p: vec3<f32>, d: f32) -> f32 { return p.y; }".to_string()),
+        built_in: None,
+        ready_made: None,
+    };
+    command::run(app.app.world_mut(), plane).unwrap();
+    // The steps have not run yet, so the panel cannot know. The notice after saving says it.
+    let dir = folder("export-warnings");
+    app.click("Export");
+    answer_next(Some(dir.join("ball.stl")));
+    app.click("Export STL…");
+    wait_for(&mut app, SAVED);
+    let warnings = |app: &TestApp| {
+        let drawn = app.drawn();
+        drawn.query_all_by_label_contains("Cut off at").count()
+    };
+    assert_eq!(warnings(&app), 2, "in the 3D view and in the notice");
+    std::fs::remove_dir_all(dir).unwrap();
+
+    app.run_until(|app| warnings(app) == 1);
+    app.click("Export");
+    assert_eq!(warnings(&app), 2, "in the 3D view and in the panel");
+    assert!(!app.drawn().get_by_label("Export STL…").0.is_disabled());
+}
+
 /// Adds the ready-made step with the title `title` from the window, once the model has been
 /// measured.
 fn add_ready_made(app: &mut TestApp, title: &str) {

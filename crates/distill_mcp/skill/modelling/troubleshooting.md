@@ -15,8 +15,18 @@
   with its arguments swapped or a plane whose normal points the wrong way.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.
 - **Uneven wall or offset**: a distortion runs before it; move the step earlier.
-- **Cut off flat at a side**: the model left the grid; move or grow it less.
-- **A step is `leaked` in the status**: its surface lies further from its input's surface
+- **Cut off at a side** (`cut` in the status): the model goes on past the most room that the
+  grid can have there. That is as it should be for a shape with no end, such as a ground
+  plane; intersect it with a box to bound it. Otherwise move or grow the model less.
+- **A part may be missing past a side** (`parts_may_be_missing_past`): something seems to
+  lie just outside the grid, so it is not in renders, measurements or exports. Check that
+  everything you added is there, and move what is missing closer to the model or connect it.
+  Only parts within about a voxel of the grid are noticed, so one further out can be missing
+  without a warning.
+- **Less detail than set** (`coarsened`): the model takes more memory than it may, so its
+  voxels are larger. A smaller surface, or fewer thick shells and large offsets, brings the
+  detail back.
+- **A step may have holes** (`leaked`): its surface lies further from its input's surface
   than the field holds exact values, in detail finer than the field's cells, such as a thin
   cut or rod far from the model. There it can sit off by a voxel or more or break up, and
   measurements of it are approximate. Make the detail thicker.

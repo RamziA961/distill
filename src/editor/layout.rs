@@ -9,7 +9,7 @@ use bevy_egui::{
 };
 use distill_bevy::{
     Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfData,
-    SdfPipeline, StepError, VoxelResolution,
+    SdfPipeline, StepError,
 };
 use distill_core::WorkBox;
 use distill_gpu::Parameter;
@@ -19,7 +19,6 @@ use super::{
     legends::{draw_empty, draw_legends, draw_spinner},
     toolbar::{Shown, draw_toolbar},
     view_cube::draw_view_cube,
-    warnings::Warning,
 };
 use crate::{
     camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
@@ -28,6 +27,7 @@ use crate::{
     notice,
     object::{History, OpenObject},
     recovery::Recovery,
+    warnings::ModelWarnings,
 };
 
 mod functions;
@@ -77,7 +77,7 @@ type Target = (
 #[derive(SystemParam)]
 pub(super) struct Model<'w, 's> {
     targets: Query<'w, 's, Target>,
-    resolution: Res<'w, VoxelResolution>,
+    warnings: ModelWarnings<'w, 's>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
     sources: Res<'w, Assets<ScriptSource>>,
@@ -123,23 +123,6 @@ impl Model<'_, '_> {
         self.sources.get(script).map_or_else(Vec::new, |source| {
             distill_gpu::read_parameters(&source.text, compiled)
         })
-    }
-
-    /// What may be wrong with the model that is shown. This is `None` while the model settles,
-    /// because it is not known yet.
-    fn warnings(&self) -> Option<Vec<Warning>> {
-        let Some((_, status, room, coarsened, _)) = self.targets.iter().next() else {
-            return Some(Vec::new());
-        };
-        let status = status.filter(|status| status.is_settled())?;
-        let steps = self.pipeline()?.steps.len();
-        Some(Warning::of(
-            room,
-            coarsened,
-            *self.resolution,
-            status,
-            steps,
-        ))
     }
 
     /// Whether what is shown is not yet what the pipeline asks for.
@@ -236,7 +219,7 @@ pub(super) fn draw_editor(
         draw_empty(&ctx, view);
     }
     // While the model settles, keep the last warnings, so that they do not flicker.
-    if let Some(found) = model.warnings() {
+    if let Some(found) = model.warnings.now() {
         editor.warnings = found;
     }
     draw_legends(&ctx, view, &shown, &editor.warnings);

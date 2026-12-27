@@ -30,7 +30,6 @@ mod section_gizmo;
 mod text_field;
 mod toolbar;
 mod view_cube;
-mod warnings;
 
 use frame_rate::FrameRate;
 pub use icon::Icon;
@@ -38,7 +37,6 @@ use layout::Functions;
 #[cfg(test)]
 pub use library::BLANK;
 pub use measure::ModelTotals;
-use warnings::Warning;
 
 /// How long the text must stay unchanged before an edit is compiled, so that errors do not
 /// appear for every half-typed word.
@@ -106,8 +104,9 @@ pub struct Editor {
     /// The list of the library's functions beside the script, while it is shown.
     functions: Option<Functions>,
     box_edit: Option<BoxEdit>,
-    /// What may be wrong with the model, according to the last time it settled.
-    warnings: Vec<Warning>,
+    /// What may be wrong with the model, according to the last time it settled. This is only for
+    /// the 3D view, which goes on showing it while the model settles.
+    warnings: Vec<crate::warnings::Warning>,
     frame_rate: FrameRate,
 }
 
