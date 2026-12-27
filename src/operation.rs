@@ -1,11 +1,11 @@
-//! A built-in step's operation: as clients name it, as the pipeline does, and as the editor
-//! tells of it.
+//! The operation of a built-in step. This converts between the names that clients use and those
+//! that the pipeline uses, and has the editor's descriptions.
 
 use distill_core::object::{BuiltIn, Operation, Setting};
 use distill_gpu::{Limits, Parameter, ParameterType};
 use distill_protocol::Operation as Named;
 
-/// The operation a client names as `operation`.
+/// The operation that a client calls `operation`.
 pub fn from_client(operation: Named) -> Operation {
     match operation {
         Named::TrueDistances => Operation::TrueDistances,
@@ -13,7 +13,7 @@ pub fn from_client(operation: Named) -> Operation {
     }
 }
 
-/// What clients name `operation` as.
+/// What clients call `operation`.
 #[cfg(feature = "remote")]
 pub fn for_client(operation: Operation) -> Named {
     match operation {
@@ -22,7 +22,7 @@ pub fn for_client(operation: Operation) -> Named {
     }
 }
 
-/// The values of `built_in`, described as a script's parameters are.
+/// The values of `built_in`, described in the same way as the parameters of a script.
 pub fn parameters(built_in: &BuiltIn) -> Vec<Parameter> {
     let parameter = |(setting, value): (&Setting, f64)| Parameter {
         name: setting.name.to_string(),
@@ -41,19 +41,19 @@ pub fn parameters(built_in: &BuiltIn) -> Vec<Parameter> {
     built_in.values().map(parameter).collect()
 }
 
-/// What the editor says of an operation.
+/// What the editor says about an operation.
 pub struct About {
-    /// What a menu lists it as.
+    /// The name shown in menus.
     pub title: &'static str,
-    /// What it does, in a line.
+    /// What the operation does, in one line.
     pub does: &'static str,
-    /// When to use it, and what to know of it.
+    /// When to use the operation, and what to know about it.
     pub when: &'static str,
-    /// What it does to a model, as a PNG.
+    /// A picture of what the operation does to a model, as a PNG.
     pub picture: &'static [u8],
 }
 
-/// What the editor says of `operation`.
+/// What the editor says about `operation`.
 pub fn about(operation: Operation) -> About {
     match operation {
         Operation::TrueDistances => About {

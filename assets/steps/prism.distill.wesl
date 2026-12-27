@@ -6,20 +6,20 @@
 import distill::sdf::{combine, prism};
 import distill::space::upright;
 
-// What it does with the model.
+// How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How far the seam is rounded over, in model units: 0 leaves it sharp.
+// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
 @min(0.0)
 override blend: f32 = 0.0;
-// How many sides it has, from 3: 6 for a nut or a bolt's head.
+// The number of sides, from 3 up. Use 6 for a nut or a bolt's head.
 @min(3)
 override sides: u32 = 6u;
-// How far its corners are from its middle, in model units.
+// The distance from its corners to its middle, in model units.
 @starts_at(0.2 * size)
 @min(0.0)
 override radius: f32 = 0.3;
-// How long it is, in model units.
+// The rod's length, in model units.
 @starts_at(0.3 * size)
 @min(0.0)
 override height: f32 = 0.5;
@@ -30,14 +30,14 @@ override x: f32 = 0.0;
 override y: f32 = 1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
-// Which way its top points: up, +y, unless changed.
+// The direction that its top points in, which is up, +y, unless changed.
 @nudge(0.05)
 override direction_x: f32 = 0.0;
 @nudge(0.05)
 override direction_y: f32 = 1.0;
 @nudge(0.05)
 override direction_z: f32 = 0.0;
-// How far it is turned about that, in radians: 1.57 is a quarter turn.
+// How far it is turned around that direction, in radians. 1.57 is a quarter turn.
 @nudge(0.087266)
 override turn: f32 = 0.0;
 

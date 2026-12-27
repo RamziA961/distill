@@ -16,10 +16,10 @@ use super::{
 };
 use crate::gpu_types::GpuSdfGrid;
 
-/// Draws an SDF by sphere tracing it inside the cuboid the material is put on.
+/// Draws an SDF by sphere tracing it inside the box that has this material.
 #[derive(Asset, Clone, Debug, TypePath)]
 pub struct RaymarchMaterialExtension {
-    /// The sparse field it draws, bound as `distill::sparse_field`.
+    /// The sparse field to draw, bound as `distill::sparse_field`.
     pub field: FieldBinding,
 
     /// Where the field sits in the entity's local space.
@@ -29,22 +29,23 @@ pub struct RaymarchMaterialExtension {
 
     pub world_from_local: Mat4,
 
-    /// What the raymarcher draws: a [`super::PreviewView`] as the shader numbers it.
+    /// What the raymarcher draws: a [`super::PreviewView`], as the number that the shader uses
+    /// for it.
     pub view: u32,
 
     /// The section plane, from [`SectionView`].
     pub section: GpuSection,
 
-    /// The thickness under which the thin-wall view marks a wall, from [`super::ThinWalls`], in
-    /// the grid's units.
+    /// Walls thinner than this are marked in the thin-wall view. It comes from
+    /// [`super::ThinWalls`], and is in the grid's units.
     pub thin_wall: f32,
 
-    /// How much steeper than a distance the field is, from [`crate::SdfData`], as
-    /// [`march_steepness`] keeps it: the marches divide each step by it.
+    /// How much steeper than a distance the field is. This comes from [`crate::SdfData`],
+    /// limited by [`march_steepness`]. The march divides each step by it.
     pub steepness: f32,
 }
 
-/// The raymarcher's bindings other than its field's.
+/// The raymarcher's bindings, except its field's.
 #[derive(AsBindGroup)]
 #[doc(hidden)]
 pub struct RaymarchValues {
@@ -80,13 +81,13 @@ impl RaymarchMaterialExtension {
 
 field_material!(RaymarchMaterialExtension, values: RaymarchValues);
 
-/// The most the marches slow down for a steep field. A field steeper than this, such as one
-/// a script cut with a jump, is still marched this carefully, with the shortest step
-/// keeping the march from stalling, and can show holes.
+/// The most that a march slows down for a steep field. A field can be steeper than this, for
+/// example where a script cut it with a jump. It is then marched with this much care, and the
+/// shortest step keeps the march from getting stuck. Such a field can show holes.
 pub const MAX_MARCH_STEEPNESS: f32 = 8.0;
 
-/// What the marches divide each step by for a field `measured` times as steep as a
-/// distance: at least 1, as a distance is marched as it is, and at most
+/// What the march divides each step by, for a field that was `measured` to be this many times as
+/// steep as a distance. This is at least 1, because a distance needs no correction, and at most
 /// [`MAX_MARCH_STEEPNESS`].
 pub fn march_steepness(measured: f32) -> f32 {
     if measured.is_nan() {
@@ -95,16 +96,16 @@ pub fn march_steepness(measured: f32) -> f32 {
     measured.clamp(1.0, MAX_MARCH_STEEPNESS)
 }
 
-/// [`SectionView`] as the raymarcher reads it. The shader finds the plane in each
-/// preview's grid as [`SectionView::point`] does.
+/// [`SectionView`], in the form that the raymarcher reads it. The shader finds the plane in each
+/// preview's grid in the same way as [`SectionView::point`].
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct GpuSection {
-    /// The way the plane faces.
+    /// The direction that the plane faces.
     direction: Vec3,
-    /// 1 when the section is shown.
+    /// 1 if the section is shown.
     enabled: u32,
     position: f32,
-    /// 1 when the side `direction` points away from is cut away.
+    /// 1 if the side that `direction` points away from is cut away.
     flipped: u32,
 }
 
@@ -130,7 +131,7 @@ impl MaterialExtension for RaymarchMaterialExtension {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // Shade the far side of the cuboid so the camera can also be inside it.
+        // Shade the far side of the box, so that the camera can also be inside it.
         descriptor.primitive.cull_mode = Some(Face::Front);
         Ok(())
     }

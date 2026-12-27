@@ -1,7 +1,7 @@
-//! Carrying out a job from the command line, with a window or without: open the object, wait
-//! for its pipeline to settle, check every step ran, and write or measure the result. What it
-//! writes goes to stdout, one mesh file or slice folder a line; what went wrong goes to
-//! stderr, and shows in the window if there is one.
+//! Carries out a job from the command line, with or without a window. It opens the object, waits
+//! for its pipeline to settle, checks that every step ran, and writes or measures the result.
+//! The output goes to stdout, with one mesh file or slice folder on each line. Errors go to
+//! stderr, and are also shown in the window if there is one.
 
 use std::{
     ffi::OsString,
@@ -18,11 +18,11 @@ use crate::{
     object::is_object_file,
 };
 
-/// Carries out one job, from opening its object on.
+/// Carries out one job, starting with opening its object.
 pub struct JobPlugin {
     pub job: Job,
-    /// Whether the app exits once the job is done or has failed, with a code that says which.
-    /// Otherwise it stays open on the object.
+    /// Whether the app exits once the job is done or has failed, with an exit code that says
+    /// which. Otherwise it stays open with the object.
     pub exits: bool,
 }
 
@@ -37,7 +37,7 @@ impl Plugin for JobPlugin {
     }
 }
 
-/// The job asked for, and how far it has got.
+/// The requested job, and how far it has got.
 #[derive(Resource)]
 struct Run {
     job: Job,
@@ -52,8 +52,8 @@ enum Stage {
     Done,
 }
 
-/// Opens the file, waits for its pipeline to settle, and carries out the job once every
-/// step ran.
+/// Opens the file, waits for its pipeline to settle, and carries out the job once every step has
+/// run.
 fn drive(world: &mut World) {
     let stage = std::mem::replace(&mut world.resource_mut::<Run>().stage, Stage::Done);
     let object = world.resource::<Run>().job.object();
@@ -103,7 +103,7 @@ fn drive(world: &mut World) {
     world.resource_mut::<Run>().stage = next;
 }
 
-/// Says what went wrong, and exits with code 1 if the app is to exit.
+/// Reports what went wrong. Exits with code 1 if the app should exit after the job.
 fn fail(world: &mut World, problem: &str) {
     eprintln!("{problem}");
     world.write_message(CommandFailed(CommandError::new(problem)));
@@ -117,7 +117,7 @@ fn finish(world: &mut World, exit: AppExit) {
     }
 }
 
-/// Opens `file`: an object file, or a mesh as an object with no steps.
+/// Opens `file`, which is either an object file, or a mesh that becomes an object without steps.
 fn open(world: &mut World, file: &Path) -> Result<(), String> {
     let path = file.to_path_buf();
     let command = if is_object_file(file) {
@@ -136,15 +136,15 @@ fn open(world: &mut World, file: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Whether the opened model's pipeline has settled.
+/// Whether the pipeline of the opened model has settled.
 pub(crate) fn settled(world: &mut World) -> bool {
     let mut statuses = world.query::<&PipelineStatus>();
     let mut statuses = statuses.iter(world).peekable();
     statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
 }
 
-/// Why the pipeline, or any of its steps that is on, did not run as written: each a line
-/// naming the step.
+/// Why the pipeline, or any of its steps that are switched on, did not run as written. Each line
+/// names the step.
 fn problems(world: &mut World) -> Vec<String> {
     let mut models = world.query::<(&SdfPipeline, &PipelineStatus)>();
     let pipelines = world.resource::<Assets<Pipeline>>();
@@ -177,9 +177,9 @@ fn problems(world: &mut World) -> Vec<String> {
     problems
 }
 
-/// Writes the mesh, and the slices if asked for, as `args` say, printing each mesh file written and then the slices' folder. They are written
-/// into a folder beside `dir` and moved in once every one is, so a run that fails partway
-/// leaves nothing behind.
+/// Writes the mesh, and the slices if `args` asks for them. Prints each mesh file, and then the
+/// folder of the slices. Everything is first written into a folder next to `dir`, and only moved
+/// into `dir` once it is complete. A run that fails partway therefore leaves nothing behind.
 fn write(world: &mut World, args: &ExportArgs) -> Result<(), String> {
     let dir = &args.dir;
     let staging = staging_dir(dir);
@@ -196,8 +196,8 @@ fn write(world: &mut World, args: &ExportArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the export commands `args` ask for, into `dir`: answers with the files' names, and
-/// whether slices were written as files of their own, which are not named.
+/// Runs the export commands that `args` asks for, and writes into `dir`. Returns the names of
+/// the files, and whether slices were written as separate files, whose names are not included.
 fn write_into(
     world: &mut World,
     dir: &Path,
@@ -234,8 +234,8 @@ fn write_into(
     Ok((written, in_folder))
 }
 
-/// Where a run writes before moving its files into `dir`: a hidden folder beside it, on
-/// the same disk so the move is a rename.
+/// Where a run writes before its files are moved into `dir`. This is a hidden folder next to it,
+/// on the same disk, so that moving only means renaming.
 fn staging_dir(dir: &Path) -> PathBuf {
     let tag = format!(".distill-run-{}", std::process::id());
     match (dir.parent(), dir.file_name()) {
@@ -244,7 +244,7 @@ fn staging_dir(dir: &Path) -> PathBuf {
     }
 }
 
-/// Moves every file in `staging` into `dir`, made if missing.
+/// Moves every file in `staging` into `dir`, which is created if it does not exist.
 fn move_into(staging: &Path, dir: &Path) -> Result<(), String> {
     let cannot =
         |error: std::io::Error| format!("Cannot move the files into {}: {error}", dir.display());
@@ -256,7 +256,7 @@ fn move_into(staging: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Measures the result as `request` asks and prints the answer as one line of JSON.
+/// Measures the result as `request` asks, and prints the answer as one line of JSON.
 fn measure(world: &mut World, request: distill_protocol::MeasureParams) -> Result<(), String> {
     let measurement = world
         .run_system_cached_with(crate::measure::measure, request)

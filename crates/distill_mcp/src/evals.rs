@@ -1,6 +1,6 @@
-//! The modelling evals in `skill/evals/` stay runnable as the server changes: each may use
-//! every tool that looks at or measures the model, and its case and grader expect the same
-//! outcome.
+//! Checks that the modelling evals in `skill/evals/` stay runnable as the server changes. Each
+//! eval must be allowed to use every tool that looks at or measures the model, and its case and
+//! its grader must expect the same outcome.
 
 use std::{
     fs,
@@ -11,7 +11,7 @@ use distill_protocol::CommandKind;
 
 use crate::tools;
 
-/// Each eval's folder.
+/// The folder of each eval.
 fn evals() -> Vec<PathBuf> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skill/evals");
     let mut evals: Vec<_> = fs::read_dir(dir)
@@ -24,7 +24,7 @@ fn evals() -> Vec<PathBuf> {
     evals
 }
 
-/// The tools an eval's settings allow, from its `allowed_tools: [a, b]` line.
+/// The tools that an eval's settings allow, read from its `allowed_tools: [a, b]` line.
 fn allowed_tools(eval: &Path) -> Vec<String> {
     let prompt = fs::read_to_string(eval.join("prompt.md")).unwrap();
     let line = prompt
@@ -39,8 +39,8 @@ fn allowed_tools(eval: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Which commands an eval allows is its own choice; the tools that look at the model, and
-/// measure it, it always needs.
+/// Each eval chooses which commands it allows, but it always needs the tools that look at the
+/// model and measure it.
 #[test]
 fn every_eval_allows_every_tool_that_is_not_a_command() {
     let needed: Vec<String> = tools::list()

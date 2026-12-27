@@ -1,6 +1,6 @@
-//! Writes computed SDFs out of the app: meshes, and PNG slices, an image for each layer, for
-//! the export commands. Unless given a folder, each export writes into a new numbered
-//! folder in `temp/`, under the folder the app runs in, so nothing written before is
+//! Exports computed SDFs, for the export commands. They are written as meshes, or as PNG slices,
+//! with one image for each layer. Unless it is given a folder, each export writes into a new
+//! numbered folder in `temp/`, in the folder in which the app runs, so that no earlier files are
 //! overwritten. The Export panel asks for the folder first.
 
 use std::path::{Path, PathBuf};
@@ -28,8 +28,9 @@ use snapshot::SlicesIn;
 
 pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
 
-/// What to name an export's files: `name` if given, else the open object's name, checked to
-/// be a file name and not a path. With several SDFs, each after the first is numbered.
+/// The names for the files of an export. This is `name` if given, or else the name of the open
+/// object. It must be a file name, and not a path. If there are several SDFs, all after the
+/// first get a number.
 fn export_names(
     name: Option<String>,
     object: Option<&str>,
@@ -58,9 +59,9 @@ fn export_names(
 /// What to export, and where to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportRequest {
-    /// The folder to write into, or a new one in `temp/`.
+    /// The folder to write into. If this is `None`, a new one is made in `temp/`.
     pub dir: Option<PathBuf>,
-    /// The files' name, or the object's.
+    /// The name of the files. If this is `None`, the name of the object is used.
     pub name: Option<String>,
     pub kind: ExportKind,
 }
@@ -69,31 +70,32 @@ pub struct ExportRequest {
 pub enum ExportKind {
     /// The surface as a mesh, in this format.
     Mesh(MeshFormat),
-    /// An image for each of the grid's layers.
+    /// An image for each layer of the grid.
     Slices(SliceKind, SlicesAs),
 }
 
 /// How slices are written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlicesAs {
-    /// Together in one file, called this or after the model: a zip, or the image if there is
-    /// only one.
+    /// All together in one file. This is a zip, or the image itself if there is only one. The
+    /// name is either given here or based on the model's.
     OneFile(Option<String>),
-    /// Each as a file of its own.
+    /// Each as a separate file.
     Files,
 }
 
-/// An export under way: its fields' copies on their way back from the GPU. Once they are
-/// here the open object is needed no more, and the rest can be done on any thread.
+/// An export that is under way, while the copies of its fields are being read back from the GPU.
+/// Once they have arrived, the open object is not needed any more, and the rest can be done on
+/// any thread.
 struct Exporting {
     request: ExportRequest,
     object: Option<String>,
     copies: Vec<(Entity, PendingSparseRead)>,
-    /// Why others are left out.
+    /// Why other SDFs are left out.
     problems: Vec<String>,
 }
 
-/// Starts exporting every computed SDF as `request` asks, without waiting for the GPU.
+/// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
 fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, CommandError> {
     world
         .run_system_cached_with(copy_fields, request)
@@ -123,8 +125,8 @@ fn copy_fields(
     }
 }
 
-/// Exports as `request` asks, waiting for the GPU: for the command line and the control
-/// server, which answer once it is done.
+/// Exports as `request` asks, and waits for the GPU. This is for the command line and the
+/// control server, which only answer once the export is done.
 pub fn export(world: &mut World, request: ExportRequest) -> Result<Outcome, CommandError> {
     let exporting = start_export(world, request)?;
     let device = world.resource::<RenderDevice>().wgpu_device();
@@ -132,7 +134,7 @@ pub fn export(world: &mut World, request: ExportRequest) -> Result<Outcome, Comm
 }
 
 impl Exporting {
-    /// Whether the fields are here, without waiting for them.
+    /// Whether the fields have arrived. This does not wait for them.
     fn is_ready(&self, device: &RenderDevice) -> Result<bool, CommandError> {
         for (entity, copy) in &self.copies {
             let ready = copy.is_ready(device.wgpu_device());
@@ -143,16 +145,16 @@ impl Exporting {
         Ok(true)
     }
 
-    /// Writes the files, answering with what was written.
+    /// Writes the files, and returns what was written.
     ///
     /// # Panics
     ///
-    /// Before [`Self::is_ready`] says so.
+    /// Panics if [`Self::is_ready`] has not returned true yet.
     async fn write(self) -> Result<Outcome, CommandError> {
         self.finish(PendingSparseRead::finish).await
     }
 
-    /// As [`Self::write`], with each field had from its copy by `read`.
+    /// The same as [`Self::write`], but uses `read` to get each field from its copy.
     async fn finish(
         self,
         read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
@@ -194,11 +196,11 @@ fn cannot_write(path: &Path, error: &std::io::Error) -> CommandError {
     CommandError::new(format!("Cannot write {}: {error}", path.display()))
 }
 
-/// An SDF's entity and its field, read back from the GPU.
+/// The entity of an SDF and its field, read back from the GPU.
 type ReadBack = (Entity, SparseField);
 
-/// The field `read` has from each of `copies`. Refused if none can be read, or there is
-/// nothing in any.
+/// The fields that `read` returns for `copies`. Fails if none can be read, or if all of them are
+/// empty.
 fn fields(
     copies: Vec<(Entity, PendingSparseRead)>,
     mut problems: Vec<String>,
@@ -237,7 +239,7 @@ fn fields(
     Ok(fields)
 }
 
-/// `dir`, made if it is not there, or else a new folder in `temp/` for `kind`.
+/// `dir`, which is created if it does not exist, or else a new folder in `temp/` for `kind`.
 fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<Folder, CommandError> {
     let made = match dir {
         Some(dir) => Ok(dir),
@@ -247,8 +249,8 @@ fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<Folder, CommandError> 
         .map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
 }
 
-/// A new folder for one press's output, such as `temp/snapshot-003`: the first number not
-/// yet taken by `kind`. `temp/` is in the folder the app runs in.
+/// A new folder for the output of one export, such as `temp/snapshot-003`. It has the first
+/// number that `kind` has not used yet. `temp/` is in the folder in which the app runs.
 pub(crate) fn new_output_dir(kind: &str) -> std::io::Result<PathBuf> {
     new_numbered_dir(Path::new("temp"), kind)
 }
@@ -257,7 +259,7 @@ fn new_numbered_dir(parent: &Path, kind: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(parent)?;
     for number in 1.. {
         let dir = parent.join(format!("{kind}-{number:03}"));
-        // Creating it, rather than checking first, also claims it.
+        // Create the folder without checking first, because this also reserves it.
         match std::fs::create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

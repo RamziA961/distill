@@ -1,24 +1,24 @@
-//! Which field each step of a run reads and writes, and which the preview shows. A run
-//! writes the result and one scratch field in turn, so it writes two or three fields
-//! however many steps it has.
+//! Decides which field each step of a run reads and writes, and which field the preview shows.
+//! The steps write the result and one scratch field in turn, so a run writes two or three
+//! fields, however many steps it has.
 
 use crate::sdf::FieldHandle;
 
-/// A field a run reads or writes.
+/// A field that a run reads or writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
-    /// The voxelized mesh, which every run starts from.
+    /// The voxelized mesh, from which every run starts.
     Mesh,
-    /// The pipeline's result, which the last step that runs writes.
+    /// The pipeline's result, written by the last step that runs.
     Result,
-    /// What steps between write, in turn with the result.
+    /// A field that the steps in between write, taking turns with the result.
     Scratch,
-    /// The output of the step the preview shows, when that is not the result.
+    /// The output of the step that the preview shows, if that is not the result.
     Preview,
 }
 
-/// What the preview shows: the result, the voxelized mesh before any step that runs, or
-/// the output of step `0`, which runs, kept in a field of its own.
+/// What the preview shows: the result, the voxelized mesh if no step runs before that point, or
+/// the output of step `0`, which runs and is kept in a field of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shown {
     Result,
@@ -26,8 +26,8 @@ pub(super) enum Shown {
     Step(usize),
 }
 
-/// What the preview shows of `preview`, the step it asks for, given which steps run: the
-/// output of the last step up to it that runs.
+/// What the preview shows if it asks for step `preview`, given which steps run. This is the
+/// output of the last step that runs, up to and including that one.
 pub(super) fn shown(running: &[bool], preview: Option<usize>) -> Shown {
     let Some(preview) = preview.filter(|&step| step < running.len()) else {
         return Shown::Result;
@@ -40,13 +40,16 @@ pub(super) fn shown(running: &[bool], preview: Option<usize>) -> Shown {
     }
 }
 
-/// Each step that runs, in order, with the field it reads and the field it writes: from
-/// the voxelized mesh, `preview`'s output into [`Field::Preview`], the last into
-/// [`Field::Result`], and the steps between into the result and [`Field::Scratch`] in
-/// turn, so that none writes the field it reads.
+/// The steps that run, in order, each with the field that it reads and the field that it writes.
+///
+/// The first step reads the voxelized mesh. The output of step `preview` goes into
+/// [`Field::Preview`], and that of the last step into [`Field::Result`]. The steps in between
+/// write the result and [`Field::Scratch`] in turn, so that no step writes the field that it
+/// reads.
 pub(super) fn schedule(running: &[bool], preview: Option<usize>) -> Vec<(usize, Field, Field)> {
     let steps: Vec<usize> = (0..running.len()).filter(|&step| running[step]).collect();
-    // From the last back: each writes what the one after does not read from it.
+    // Go backwards from the last step. Each step writes a field that the step after it does not
+    // write.
     let mut outputs = vec![Field::Result; steps.len()];
     for index in (0..steps.len().saturating_sub(1)).rev() {
         outputs[index] = if Some(steps[index]) == preview {
@@ -66,18 +69,19 @@ pub(super) fn schedule(running: &[bool], preview: Option<usize>) -> Vec<(usize, 
         .collect()
 }
 
-/// The fields a run reads and writes, by what each is to it.
+/// The fields that a run reads and writes, by their purpose.
 pub(super) struct RunFields {
     mesh: FieldHandle,
     result: FieldHandle,
-    /// Only for steps that write it.
+    /// Only there if a step writes it.
     pub(super) scratch: Option<FieldHandle>,
-    /// Only for a step previewed.
+    /// Only there if a step is previewed.
     preview: Option<FieldHandle>,
 }
 
 impl RunFields {
-    /// Those `schedule` writes, starting from `mesh`: from `spare`, or new ones.
+    /// The fields that `schedule` writes, for a run that starts from `mesh`. They are taken from
+    /// `spare`, or made if there are none left.
     pub(super) fn take(
         schedule: &[(usize, Field, Field)],
         mesh: FieldHandle,
@@ -122,7 +126,7 @@ mod tests {
                 (2, Scratch, Result)
             ]
         );
-        // Steps that pass their input through have no pass.
+        // Steps that pass their input through do not have a pass.
         assert_eq!(
             schedule(&[true, false, true, false], None),
             [(0, Mesh, Scratch), (2, Scratch, Result)]
@@ -152,9 +156,9 @@ mod tests {
         assert_eq!(shown(&running, None), Shown::Result);
         assert_eq!(shown(&running, Some(0)), Shown::Mesh);
         assert_eq!(shown(&running, Some(2)), Shown::Step(1));
-        // The last step that runs is the result's.
+        // The last step that runs writes the result.
         assert_eq!(shown(&running, Some(3)), Shown::Result);
-        // A step there is not.
+        // There is no such step.
         assert_eq!(shown(&running, Some(9)), Shown::Result);
     }
 }

@@ -1,31 +1,33 @@
-//! What the raymarched preview shows of a field: the view, its scales and its colours.
+//! What the raymarched preview shows of a field: its views, and their scales and colours.
 
 use bevy::prelude::*;
 
-/// What the raymarched preview shows. One setting for every preview.
+/// What the raymarched preview shows. There is one setting for all previews.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PreviewView {
-    /// The surface, lit like the mesh.
+    /// The surface, lit in the same way as the mesh.
     #[default]
     Shaded,
-    /// Every ray through the grid, coloured by how many times it sampled the field: blue for
-    /// none, through green, to red at [`STEP_COUNT_SCALE`] or more. Misses are drawn too.
+    /// Every ray through the grid, coloured by how many times it sampled the field. The colours
+    /// go from blue for none, through green, to red for [`STEP_COUNT_SCALE`] or more. Rays that
+    /// hit nothing are drawn too.
     StepCount,
-    /// The surface, lit, with walls thinner than [`ThinWalls::threshold`] marked: red where
-    /// thinnest, through orange to yellow near the threshold. A wall's thickness is how far
-    /// it reaches straight in from the surface, along the surface's normal.
+    /// The lit surface, with walls thinner than [`ThinWalls::threshold`] marked. The thinnest
+    /// are red, and the colour goes through orange to yellow near the threshold. The thickness
+    /// of a wall is measured straight inwards from the surface, along its normal.
     ThinWalls,
-    /// An x-ray of the field's sign: every ray through the grid shaded by how much of it is
-    /// inside the solid, from dark blue for a little to white past [`SIGN_SCALE_VOXELS`]
-    /// voxels, so cavities, walls and stray specks show without a section. Rays that meet
-    /// the inside where they enter or leave the grid are red: the grid has a margin, so
-    /// the field should be outside there, and inside is a sign error. Rays wholly outside
-    /// are not drawn.
+    /// An x-ray of the field's sign. Every ray through the grid is shaded by how much of it is
+    /// inside the solid, from dark blue for a little to white past [`SIGN_SCALE_VOXELS`] voxels.
+    /// This shows cavities, walls and stray specks without a section.
+    ///
+    /// A ray is red if it is inside the solid where it enters or leaves the grid. The grid has a
+    /// margin, so the field should be outside there, and this means that a sign is wrong. Rays
+    /// that are outside all the way are not drawn.
     Sign,
 }
 
 impl PreviewView {
-    /// The number the shader knows the view by.
+    /// The number that the shader uses for this view.
     pub(crate) fn shader_value(self) -> u32 {
         match self {
             Self::Shaded => 0,
@@ -36,9 +38,9 @@ impl PreviewView {
     }
 }
 
-/// The colour a preview draws the model's surface in, before it is lit, as set when the model
-/// is first drawn. Near grey, so its shading tells its shape and the colours of the views and
-/// the section stand out.
+/// The colour of the model's surface in a preview, before it is lit. It is set when the model is
+/// first drawn. It is close to grey, so that the shading shows the shape well and the colours of
+/// the views and the section stand out.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceColor(pub Color);
 
@@ -48,33 +50,33 @@ impl Default for SurfaceColor {
     }
 }
 
-/// The thickness under which [`PreviewView::ThinWalls`] marks a wall, in model units: a
-/// printer's thinnest wall. It is set to [`THIN_WALL_DEFAULT_VOXELS`] voxels when a model
-/// opens, as models come in any units.
+/// Walls thinner than this are marked by [`PreviewView::ThinWalls`], in model units. It stands
+/// for the thinnest wall that a printer can make. When a model opens, it is set to
+/// [`THIN_WALL_DEFAULT_VOXELS`] voxels, because models can be in any units.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThinWalls {
     /// `None` until a model has opened.
     pub threshold: Option<f32>,
 }
 
-/// The thin-wall threshold a model opens with, in its grid's voxels.
+/// The threshold for thin walls when a model opens, in voxels of its grid.
 pub const THIN_WALL_DEFAULT_VOXELS: f32 = 4.0;
 
-/// Samples of the field at which the step-count view is fully red.
+/// The number of samples of the field at which the step-count view is completely red.
 pub const STEP_COUNT_SCALE: u32 = 128;
 
-/// The length inside the solid, in voxels, at which the sign view is two thirds of the way
-/// from [`SIGN_THIN_COLOR`] to [`SIGN_THICK_COLOR`]: light falls off through the solid as
-/// through tinted glass, so a wall a few voxels thick shows faintly and a solid part
-/// brightly.
+/// The length inside the solid, in voxels, at which the sign view is two thirds of the way from
+/// [`SIGN_THIN_COLOR`] to [`SIGN_THICK_COLOR`]. The colour changes in the same way as light
+/// fades in tinted glass, so a wall of a few voxels is faint and a solid part is bright.
 pub const SIGN_SCALE_VOXELS: f32 = 16.0;
 
-/// The sign view's colour where a ray is barely inside, in linear light. Kept in step with
+/// The sign view's colour for a ray that is barely inside, in linear light. Must match
 /// `raymarch::views`.
 pub const SIGN_THIN_COLOR: [f32; 3] = [0.02, 0.06, 0.25];
 
-/// The sign view's colour where a ray is long inside, in linear light.
+/// The sign view's colour for a ray with a long part inside, in linear light.
 pub const SIGN_THICK_COLOR: [f32; 3] = [0.85, 0.95, 1.0];
 
-/// The sign view's colour where a ray meets the inside at the grid's edge, in linear light.
+/// The sign view's colour for a ray that is inside the solid at the grid's edge, in linear
+/// light.
 pub const SIGN_EDGE_COLOR: [f32; 3] = [1.0, 0.1, 0.05];

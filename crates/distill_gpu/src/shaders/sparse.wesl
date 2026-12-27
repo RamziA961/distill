@@ -1,47 +1,52 @@
-// A sparse field on the GPU, as `distill_core::SparseField` holds it on the CPU: the grid
-// is cut into cells of BRICK³ voxels; a coarse grid holds the field at every cell's
-// corners, and a pool of bricks holds it at every voxel of the cells near the surface,
-// each SIDE³ values: its own voxels and the next cell's first layer. A table gives each
-// cell its brick's slot in the pool, or EMPTY. Values are in voxels.
+// A sparse field on the GPU, stored in the same way as `distill_core::SparseField` on the CPU.
 //
-// The helpers take the grid's resolution; `field_at` and `field_sample` read the field
-// `sparse_field.wesl` binds, which a shader binds by importing them.
+// The grid is cut into cells of BRICK³ voxels. A coarse grid holds the field at every corner of
+// the cells. A pool of bricks holds it at every voxel of the cells near the surface. Each brick
+// has SIDE³ values: the cell's own voxels, and the first layer of the next cells. A table gives
+// the slot in the pool of each cell's brick, or EMPTY. Values are in voxels.
+//
+// Most helpers take the grid's resolution as a parameter. `field_at` and `field_sample` read the
+// field that `sparse_field.wesl` binds, and a shader that imports them gets those bindings too.
 
 import package::sparse_field::{field_coarse, field_pool, field_sampler, field_table, grid};
 
-// Same as distill_core::BRICK.
+// Must match distill_core::BRICK.
 const BRICK: u32 = 8u;
-// Values a brick holds along each side: its own and the next cell's first layer.
+// The number of values a brick holds along each side: the cell's own, and the first layer of the
+// next cell.
 const SIDE: u32 = 9u;
-// A cell with no brick.
+// Marks a cell with no brick.
 const EMPTY: u32 = 0xffffffffu;
 
-// Same as distill_core's sparse BAND_VOXELS: how near the surface, in voxels, a voxel is
-// held in a brick, unless a field's band says further.
+// How close to the surface a voxel must be, in voxels, to be held in a brick, unless the field's
+// band is wider. Must match BAND_VOXELS in distill_core's sparse module.
 const BAND_VOXELS: f32 = 3.0;
 
-// How far from the surface, in voxels, a field holds its values in bricks: inside it, and
-// outside it. A step's reader may read further in or out than a normal does, and the
-// field holds that much more. Same as distill_gpu's `Band`.
+// How far from the surface a field holds its values in bricks, in voxels, both inside and
+// outside. A step may read its input further in or out than a normal does, and the input then
+// holds that much more. Mirrors distill_gpu's `Band`.
 struct Band {
     inside: f32,
     outside: f32,
 }
 
-// Whether `value`, in voxels, more than `margin` voxels within it, may come within `band`:
-// a field that changes no faster than 1 a voxel.
+// Whether the field may come within `band` somewhere within `margin` voxels of a point where it
+// is `value`, in voxels. This assumes that the field changes by at most 1 for each voxel.
 fn may_reach(value: f32, band: Band, margin: f32) -> bool {
     return select(-value <= band.inside + margin, value <= band.outside + margin, value >= 0.0);
 }
 
-// Boxes along each axis that `corners_prove_far` splits a window into.
+// The number of boxes along each axis that `corners_prove_far` splits a window into.
 const SPLIT: u32 = 3u;
 
-// Whether a cell's corners, `values` at voxels `at`, prove a field that changes no faster
-// than 1 a voxel cannot come within `band` of any voxel from `low` to `high`. The window
-// is split into SPLIT³ boxes, and each must be proved by one corner or another, as far from
-// it as the box's farthest point: much nearer than the window's farthest from any one
-// corner, which a single corner would have to prove the whole window by.
+// Whether the corners of a cell prove that the field stays outside `band` at every voxel from
+// `low` to `high`. `values` are the field at the corners, which are at the voxels `at`. This
+// assumes that the field changes by at most 1 for each voxel.
+//
+// The window is split into SPLIT³ boxes, and for each box a single corner must prove that the
+// whole box is far enough away. The farthest point of a box is much closer to some corner than
+// the farthest point of the whole window is to any one corner, so this proves more than one
+// corner could for the whole window.
 fn corners_prove_far(
     values: array<f32, 8>,
     at: array<vec3<i32>, 8>,
@@ -67,29 +72,33 @@ fn corners_prove_far(
     return true;
 }
 
-// What a step found as it wrote a field, in its counter: see distill_gpu's `FieldFlags`.
+// What a step found while it wrote a field. The flags are stored in the field's counter: see
+// distill_gpu's `FieldFlags`.
 const OVERFLOWED: u32 = 1u;
 const LEAKED: u32 = 4u;
 const NOT_WHOLE: u32 = 8u;
 
-// A field's count of bricks given out, which can pass its pool's capacity; its flags; and
-// the first brick of the latest round of bricks given. Same as distill_gpu's COUNTER_BYTES.
+// A field's counter: the number of bricks given out, which can be more than its pool holds, its
+// flags, and the first brick of the latest round. Its size must match distill_gpu's
+// COUNTER_BYTES.
 struct Counter {
     count: atomic<u32>,
     flags: atomic<u32>,
     first: u32,
-    // The first brick of that round the dispatch running now goes over.
+    // The first brick of the latest round that the current dispatch runs over.
     part: u32,
-    // How far inside and outside its input's surface the step that wrote the field read
-    // where it mattered, in model units, as float bits, which order as unsigned integers
-    // for values of zero and more: see `report_reads` in `script.wesl`.
+    // How far inside and outside its input's surface the step that wrote the field read,
+    // counting only reads that mattered, in model units. They are stored as the bits of a float,
+    // which sort in the same order as unsigned integers as long as they are not negative: see
+    // `report_reads` in `script.wesl`.
     read_inside: atomic<u32>,
     read_outside: atomic<u32>,
     pad_2: u32,
     pad_3: u32,
 }
 
-// A `Counter` as a pass that only reads it binds it, as atomics can only be written.
+// A `Counter` for passes that only read it, because WGSL does not allow atomics in a read-only
+// binding.
 struct Counted {
     count: u32,
     flags: u32,
@@ -101,9 +110,9 @@ struct Counted {
     pad_3: u32,
 }
 
-// The cells of a field a step's surface leaked into, marked 1 to be given bricks, and how
-// many it leaked into in the latest round. Cleared as each step starts. Same as
-// distill_gpu's MARKS_HEADER_BYTES.
+// The cells that a step's surface leaked into, each marked 1 so that it is given a brick, and
+// the number of leaks in the latest round. Cleared at the start of each step. The size before
+// the marks must match distill_gpu's MARKS_HEADER_BYTES.
 struct Marks {
     leaks: atomic<u32>,
     pad0: u32,
@@ -112,12 +121,12 @@ struct Marks {
     cells: array<atomic<u32>>,
 }
 
-// Cells along each axis of a grid of `resolution` voxels.
+// The number of cells along each axis of a grid of `resolution` voxels.
 fn cells_of(resolution: vec3<u32>) -> vec3<u32> {
     return (resolution + BRICK - 1u) / BRICK;
 }
 
-// Where `cell` is in a table of `cells`, x fastest.
+// The index of `cell` in a table of `cells`, with x changing fastest.
 fn cell_index_of(cell: vec3<u32>, cells: vec3<u32>) -> u32 {
     return cell.x + cell.y * cells.x + cell.z * cells.x * cells.y;
 }
@@ -127,26 +136,27 @@ fn cell_at(index: u32, cells: vec3<u32>) -> vec3<u32> {
     return vec3<u32>(index % cells.x, (index / cells.x) % cells.y, index / (cells.x * cells.y));
 }
 
-// Where `corner` is in a coarse grid of `cells`, which has a corner more along each axis.
+// The index of `corner` in a coarse grid of `cells`, which has one more corner than cells along
+// each axis.
 fn corner_index_of(corner: vec3<u32>, cells: vec3<u32>) -> u32 {
     let n = cells + 1u;
     return corner.x + corner.y * n.x + corner.z * n.x * n.y;
 }
 
-// The voxel at the corner `corner` cells from the grid's first: the corner's own, or the
-// last voxel along an axis where a cell at the grid's far faces is partial.
+// The voxel at a corner of the cells, where `corner` counts cells from the grid's first corner.
+// At the grid's far faces, where a cell may be partial, it is the last voxel along that axis.
 fn corner_voxel_of(corner: vec3<u32>, resolution: vec3<u32>) -> vec3<u32> {
     return min(corner * BRICK, resolution - 1u);
 }
 
-// Where brick `slot` starts in a pool `atlas` bricks along x and y.
+// The first texel of the brick in `slot`, for a pool with `atlas` bricks along x and y.
 fn atlas_origin(slot: u32, atlas: vec2<u32>) -> vec3<u32> {
     return vec3<u32>(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y))
         * SIDE;
 }
 
-// The value at `local` in `cell`'s brick, in voxels, if it has one, saying whether in
-// `found`.
+// The value at `local` in `cell`'s brick, in voxels. `found` is set to whether the cell has a
+// brick.
 fn field_in_brick(cell: vec3<u32>, local: vec3<u32>, found: ptr<function, bool>) -> f32 {
     let slot = field_table[cell_index_of(cell, cells_of(grid.resolution))];
     *found = slot != EMPTY;
@@ -157,8 +167,9 @@ fn field_in_brick(cell: vec3<u32>, local: vec3<u32>, found: ptr<function, bool>)
     return textureLoad(field_pool, atlas_origin(slot, atlas) + local, 0).x;
 }
 
-// The value at `local`, in voxels from the start of the brick in `slot`, between its
-// voxels: read exactly at a voxel, and linearly between, from the brick's voxels alone.
+// The value at `local` in the brick in `slot`. `local` is in voxels from the start of the brick,
+// and can lie between voxels. The value is exact at a voxel and linearly interpolated between
+// them, using only this brick's voxels.
 fn brick_value(slot: u32, local: vec3<f32>) -> f32 {
     let size = textureDimensions(field_pool);
     let origin = atlas_origin(slot, size.xy / SIDE);
@@ -169,10 +180,13 @@ fn brick_value(slot: u32, local: vec3<f32>) -> f32 {
     return textureSampleLevel(field_pool, field_sampler, texel / vec3<f32>(size), 0.0).x;
 }
 
-// The corners of `cell`, which has no brick, interpolated at `at`, in voxels from the first
-// voxel's centre, then held by each face of the cell a neighbour's brick holds: the field
-// changes no faster than a distance, so it is within the distance to the face of the
-// value there, straight across. At a voxel, mirrors SparseField::far.
+// The field at `at` in `cell`, a cell with no brick, interpolated from the cell's corners. `at`
+// is in voxels from the centre of the first voxel.
+//
+// The result is then limited by any neighbour's brick, which holds exact values on the face that
+// it shares with this cell. The field changes no faster than a distance does, so the value here
+// differs from the one straight across on that face by at most the distance to the face. At a
+// voxel, this mirrors SparseField::far.
 fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
     let n = cells_of(grid.resolution);
     let low = corner_voxel_of(cell, grid.resolution);
@@ -221,17 +235,18 @@ fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
     return clamp(value, min(least, most), most);
 }
 
-// The field at voxel `id`, in voxels: from a brick holding it, the cell's own or, on a
-// cell's low faces, a brick of a cell before, which holds it too; otherwise the coarse
-// grid. Mirrors SparseField::at.
+// The field at voxel `id`, in voxels. It comes from a brick if one holds the voxel, and
+// otherwise from the coarse grid. The brick may be that of the voxel's own cell or, for a voxel
+// on the cell's low faces, that of a cell before it, which holds the voxel too. Mirrors
+// SparseField::at.
 fn field_at(id: vec3<u32>) -> f32 {
     var held = true;
     return field_held_at(id, &held);
 }
 
-// The field at voxel `id`, as `field_at` gives it, clearing `held` if no brick holds it:
-// then it is the coarse grid's corners interpolated. Left set over several reads, it says
-// whether bricks held them all.
+// The field at voxel `id`, like `field_at`. If no brick holds the voxel, so that the value is
+// interpolated from the coarse grid, this sets `held` to false. It never sets it to true, so
+// after several reads `held` says whether bricks held all of them.
 fn field_held_at(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
     let cell = id / BRICK;
     let local = id % BRICK;
@@ -251,27 +266,30 @@ fn field_held_at(id: vec3<u32>, held: ptr<function, bool>) -> f32 {
     return field_far(vec3<f32>(id), cell);
 }
 
-// The cell whose brick, or corners, `field_sample` reads at `at`, in voxels from the first
-// voxel's centre, within a grid of `resolution`: the cell of the first voxel of the span
-// about it, one short of the last so the span fits. Cell k is read from voxel 8k up to
-// 8k + 8, the first from the grid's near faces and `last_sample_cell` to its far faces.
+// The cell whose brick or corners `field_sample` reads for the point `at`, which is in voxels
+// from the centre of the first voxel, in a grid of `resolution`.
+//
+// Sampling reads the voxels on both sides of the point, so this is the cell of the first of
+// those two. It is at most the last voxel but one, so that both exist. Cell k is therefore used
+// from voxel 8k up to 8k + 8. The first cell also covers everything before it, and the cell from
+// `last_sample_cell` everything after it.
 fn sample_cell(at: vec3<f32>, resolution: vec3<u32>) -> vec3<u32> {
     let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
     let low = min(vec3<u32>(floor(clamped)), max(resolution, vec3<u32>(2u)) - 2u);
     return low / BRICK;
 }
 
-// The last cell `sample_cell` gives along each axis of a grid of `resolution`: one short
-// of the last cell where the grid is 8k + 1 voxels, whose last cell is a single layer the
-// cell before reads.
+// The last cell that `sample_cell` can return along each axis of a grid of `resolution`. If the
+// grid has 8k + 1 voxels, its last cell is a single layer, which the cell before it also holds.
+// The result is then the cell before.
 fn last_sample_cell(resolution: vec3<u32>) -> vec3<u32> {
     return (max(resolution, vec3<u32>(2u)) - 2u) / BRICK;
 }
 
-// The field at `at`, in voxels from the first voxel's centre, linearly between voxels as
-// a dense texture's sampler gives it, in voxels; clamped to the grid. The voxels about it
-// lie in one brick, which bricks sharing their far faces makes so, or in a cell with none,
-// whose corners give it.
+// The field at `at`, in voxels. `at` is in voxels from the centre of the first voxel, and is
+// clamped to the grid. The value is linearly interpolated between voxels, as the sampler of a
+// dense texture would do. All the voxels around the point lie in a single brick, because bricks
+// also hold the first layer of the next cells. If the cell has no brick, its corners are used.
 fn field_sample(at: vec3<f32>) -> f32 {
     let resolution = grid.resolution;
     let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
@@ -283,9 +301,9 @@ fn field_sample(at: vec3<f32>) -> f32 {
     return brick_value(slot, clamped - vec3<f32>(cell * BRICK));
 }
 
-// The field at `at`, as `field_sample` gives it, but weighed between a brick's voxels here
-// rather than by a sampler, whose weights are coarser. Clears `held` if no brick holds the
-// voxels about it.
+// The field at `at`, like `field_sample`, but interpolated here instead of by a sampler, whose
+// weights are less precise. If no brick holds the voxels around the point, this sets `held` to
+// false.
 fn field_held_between(at: vec3<f32>, held: ptr<function, bool>) -> f32 {
     let resolution = grid.resolution;
     let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));

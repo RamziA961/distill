@@ -1,5 +1,5 @@
-//! Removing crumbs. The pieces are checked against those `distill_core` finds on the CPU, and the
-//! values against a field that never had the crumbs.
+//! Tests removing crumbs. The pieces are compared with those that `distill_core` finds on the
+//! CPU, and the values with a field that never had the crumbs.
 
 use distill_core::{Aabb, Field, SdfGrid, Shape, SparseField};
 use distill_gpu::{Band, RemoveCrumbs, TrueDistances};
@@ -18,7 +18,8 @@ fn before_and_after(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2
     removing(0.01, grid, script, band)
 }
 
-/// As [`before_and_after`], removing pieces of less than the share `least` of the largest.
+/// The same as [`before_and_after`], but removes pieces smaller than the share `least` of the
+/// largest one.
 fn removing(least: f32, grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
     let script = format!(
         "import distill::sdf::{{box, sphere}};
@@ -40,8 +41,8 @@ fn shape(field: &SparseField) -> Shape {
     Field::sparse(field).shape(1).unwrap()
 }
 
-/// Checks that exactly the pieces of less than a hundredth of the largest are removed, and that the
-/// others do not change. Returns how many pieces there were before and after.
+/// Checks that exactly the pieces smaller than a hundredth of the largest are removed, and that
+/// the others do not change. Returns how many pieces there were before and after.
 fn check(grid: &SdfGrid, script: &str) -> (usize, usize) {
     let [before, after] = before_and_after(grid, script, Band::SURFACE);
     let (was, is) = (shape(&before).pieces, shape(&after).pieces);
@@ -211,8 +212,8 @@ fn any_amount_of_dust_in_a_brick_goes() {
     assert_eq!(after_counts, (0, kept));
 }
 
-/// Crumbs one to three voxels from a thin strand and from the edge of a box leave no trace in the
-/// field.
+/// Crumbs that lie one to three voxels from a thin strand and from the edge of a box leave no
+/// trace in the field.
 #[test]
 fn a_crumb_right_by_an_edge_leaves_no_trace() {
     let grid = grid(128);
@@ -286,7 +287,7 @@ impl Part {
 }
 
 /// Crumbs near random shapes leave no trace either. Each shape is made of overlapping boxes and
-/// balls, so the right distance can be worked out exactly.
+/// balls, so that the right distance can be worked out exactly.
 #[test]
 fn crumbs_about_any_shape_leave_no_trace() {
     let grid = grid(128);
@@ -361,9 +362,9 @@ fn crumbs_about_any_shape_leave_no_trace() {
         }
         offs.sort_by(f32::total_cmp);
         let at = |part: f32| offs[((offs.len() - 1) as f32 * part) as usize];
-        // Too near would leave a bump after a later offset, so that is not allowed. Too far is less
-        // harmful. It happens at sharp edges, which the grid rounds off by almost a voxel, and is
-        // rarely more than that.
+        // A distance that is too small would leave a bump after a later offset, so that is not
+        // allowed. One that is too large does less harm. This happens at sharp edges, which the
+        // grid rounds off by almost a voxel, and it is rarely more than that.
         let told = [at(0.0), at(0.5), at(0.999), at(1.0)];
         assert!(told[0] > -0.1, "shape {shape}: {told:?}");
         assert!(

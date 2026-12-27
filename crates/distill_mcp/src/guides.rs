@@ -1,21 +1,22 @@
-//! The modelling guides, built into this server from `skill/`: the judgement no tool or
-//! library reference gives. One is read before any modelling, and lists the others by when
-//! to read them, so an agent reads only what its task needs.
+//! The modelling guides, built into this server from `skill/`. They teach the judgement that no
+//! tool or library reference gives. One guide is read before any modelling. It lists the others
+//! and says when to read each, so an agent reads only what its task needs.
 
-/// What every guide's address starts with.
+/// The start of every guide's address.
 pub const PREFIX: &str = "distill://skill/";
 
-/// A page of the guides.
+/// One of the guides.
 pub struct Guide {
-    /// Its address after [`PREFIX`], and its file in `skill/` without `.md`.
+    /// The part of its address after [`PREFIX`]. This is also the name of its file in `skill/`,
+    /// without `.md`.
     pub name: &'static str,
     pub title: &'static str,
-    /// When to read it, or what it holds: all an agent has to choose by.
+    /// When to read the guide, or what it contains. An agent chooses guides by this alone.
     pub description: &'static str,
     text: &'static str,
 }
 
-/// The guide `$name`, from its file.
+/// Makes the guide `$name` from its file.
 macro_rules! guide {
     ($name:literal, $title:literal, $description:literal $(,)?) => {
         Guide {
@@ -38,7 +39,7 @@ const FIRST: Guide = guide!(
      of steps and choosing sizes, with a list of the other guides and when to read each.",
 );
 
-/// The guides to read when a task calls for them, in the order they are listed.
+/// The guides to read when a task needs them, in the order in which they are listed.
 const OTHERS: [Guide; 10] = [
     guide!(
         "modelling/from-nothing",
@@ -101,12 +102,13 @@ const OTHERS: [Guide; 10] = [
     ),
 ];
 
-/// Every guide, the one to read first before the others.
+/// Every guide, starting with the one to read first.
 pub fn all() -> impl Iterator<Item = &'static Guide> {
     std::iter::once(&FIRST).chain(&OTHERS)
 }
 
-/// The text of the guide `name`, if there is one. The first ends with a list of the others.
+/// The text of the guide `name`, if it exists. The first guide's text ends with a list of the
+/// others.
 pub fn read(name: &str) -> Option<String> {
     let guide = all().find(|guide| guide.name == name)?;
     let mut text = guide.text.to_string();
@@ -128,7 +130,7 @@ mod tests {
 
     use super::*;
 
-    /// The guides point at each other by address; each must be one served.
+    /// The guides link to each other by address, and every such address must be served.
     #[test]
     fn the_guides_link_only_to_guides_that_exist() {
         for guide in all() {
@@ -153,7 +155,7 @@ mod tests {
         assert!(read("nope").is_none());
     }
 
-    /// A file written but not served would be read by nobody.
+    /// A guide that is written but not served would never be read.
     #[test]
     fn every_file_is_served() {
         let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("skill");

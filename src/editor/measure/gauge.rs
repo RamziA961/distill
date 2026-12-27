@@ -1,8 +1,10 @@
-//! The gauge: at the point on the surface under the cursor, a line square to the surface
-//! shows the wall there with its thickness, the gap from it out to the next solid, and the
-//! gap beyond the wall, such as a hollow's. A click keeps it there, read again as the model
-//! changes; a click off the model takes it away. On a section's cut face the line lies in
-//! the plane, across the wall the cut shows.
+//! The gauge. At the point on the surface under the cursor, a line perpendicular to the surface
+//! shows three things: the wall there and its thickness, the gap from the wall outwards to the
+//! next solid, and the gap behind the wall, such as that of a hollow.
+//!
+//! A click keeps the gauge at that point, and it is measured again when the model changes. A
+//! click outside the model removes it. On the face where a section cuts the model, the line lies
+//! in the plane, across the wall that the cut shows.
 
 use bevy::prelude::*;
 use distill_core::Field;
@@ -15,28 +17,28 @@ use crate::camera::pointer::ViewPointerTaken;
 const WALL_COLOR: Color = Color::srgb(1.0, 0.55, 0.1);
 const GAP_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);
 
-/// Where the gauge is kept, in the model's grid space.
+/// The place where the gauge is kept, in the space of the model's grid.
 #[derive(Resource, Debug, Default)]
 pub(super) struct Gauge {
-    /// The model it is on.
+    /// The model that it is on.
     model: Option<Entity>,
-    /// The point and the direction out of the wall it reads along.
+    /// The point, and the direction out of the wall in which it measures.
     kept: Option<(Vec3, Vec3)>,
     click: Click,
 }
 
-/// What the gauge reads along a line through a point, each as its two ends.
+/// What the gauge finds along a line through a point. Each part is stored as its two ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Reading {
-    /// The wall the point is on or in.
+    /// The wall that the point is on or in.
     wall: Option<(Vec3, Vec3)>,
-    /// The gap from the wall out to the next solid.
+    /// The gap from the wall outwards to the next solid.
     outside: Option<(Vec3, Vec3)>,
-    /// The gap from the wall's far side to the next solid beyond it.
+    /// The gap from the far side of the wall to the next solid behind it.
     beyond: Option<(Vec3, Vec3)>,
 }
 
-/// Reads the gauge under the cursor, keeps it on a click, and draws it.
+/// Measures with the gauge under the cursor, keeps it there on a click, and draws it.
 pub(super) fn measure(
     measure: Res<Measure>,
     mut gauge: ResMut<Gauge>,
@@ -56,7 +58,7 @@ pub(super) fn measure(
     let Some(frame) = frame else {
         return;
     };
-    // The section's handles, which run first, may have the pointer.
+    // The section's handles run first and may be using the pointer.
     let pointer_free = frame.over_view && !taken.0;
     let hovered = frame.under_cursor().filter(|_| pointer_free);
     let line = hovered
@@ -69,8 +71,8 @@ pub(super) fn measure(
         gauge.kept = line;
     }
 
-    // The gauge kept, else the one under the cursor; with one kept, the cursor's point is
-    // only marked.
+    // Draw the gauge that is kept or, if there is none, the one under the cursor. If one is
+    // kept, the point under the cursor is only marked.
     if let Some((point, out)) = gauge.kept.or(line) {
         let reading = read(&frame.field, point, out);
         draw(&frame, &mut gizmos, &mut labels, point, reading);
@@ -82,9 +84,9 @@ pub(super) fn measure(
     }
 }
 
-/// Draws `reading`'s wall and gaps, and labels `point`, where it was read, with their
-/// lengths. The line is often seen end on, square to the surface facing the camera, so the
-/// lengths are in one label rather than beside each part.
+/// Draws the wall and the gaps of `reading`, and labels `point`, where it was measured, with
+/// their lengths. The line is often seen end-on, because it is perpendicular to a surface that
+/// faces the camera. All lengths are therefore in a single label, and not next to each part.
 fn draw(
     frame: &Frame,
     gizmos: &mut Gizmos<MeasureGizmos>,
@@ -108,16 +110,17 @@ fn draw(
         lines.push(format!("{name} {}", number(a.distance(b))));
     }
     if lines.is_empty() {
-        // Kept where the model has since moved away.
+        // The gauge is kept at a place that the model has moved away from.
         frame.mark(gizmos, point, WALL_COLOR);
         lines.push("no wall here".to_string());
     }
     frame.label(labels, point, lines.join("\n"));
 }
 
-/// The direction out of the wall at `surface`, which the gauge reads along: square to the
-/// model's surface; on a cut face, the field's slope laid into the plane, so the line
-/// crosses the wall the cut shows. `None` where that has no direction.
+/// The direction out of the wall at `surface`, along which the gauge measures. On the model's
+/// own surface, it is perpendicular to the surface. On a face cut by a section, it is the
+/// field's slope projected onto the plane, so that the line crosses the wall that the cut shows.
+/// `None` if there is no such direction.
 fn direction(field: &Field, surface: Surface, kept: Option<(Vec3, Vec3)>) -> Option<Vec3> {
     let normal = field.normal(surface.point)?;
     match kept.filter(|_| surface.cut_face) {
@@ -126,15 +129,15 @@ fn direction(field: &Field, surface: Surface, kept: Option<(Vec3, Vec3)>) -> Opt
     }
 }
 
-/// What the gauge reads along the line through `point` along `out`, a unit vector out of
-/// the wall `point` is on or in.
+/// What the gauge finds along the line through `point` in the direction `out`, a unit vector
+/// that points out of the wall that `point` is on or in.
 fn read(field: &Field, point: Vec3, out: Vec3) -> Reading {
-    // From beyond the grid, back in along the line, so every crossing on it is found.
+    // Start outside the grid and go back along the line, so that every crossing is found.
     let reach = field.grid.extent().length() * 2.0;
     let hits = field.ray(point + out * reach, -out);
     let tolerance = field.grid.voxel_size;
-    // The wall's outer face: the last place the line enters the solid at or just past the
-    // point; and its inner face, where it next leaves.
+    // The wall's outer face is the last place where the line enters the solid, at the point or
+    // just past it. Its inner face is where the line next leaves the solid.
     let Some(start) = hits
         .iter()
         .rposition(|hit| hit.entering && hit.distance <= reach + tolerance)
@@ -144,7 +147,7 @@ fn read(field: &Field, point: Vec3, out: Vec3) -> Reading {
     let Some(end) = (start + 1..hits.len()).find(|&i| !hits[i].entering) else {
         return Reading::default();
     };
-    // A point in the air, past the wall, is on no wall.
+    // If the point is in the air behind the wall, it is not on any wall.
     if hits[end].distance < reach - tolerance {
         return Reading::default();
     }
@@ -197,7 +200,7 @@ mod tests {
     fn inside_a_shell_the_gap_out_is_the_hollow() {
         let (grid, values) = shell(1.0, Some(0.75));
         let field = Field::new(grid, &values).unwrap();
-        // On the hollow's side of the far wall, facing into the hollow.
+        // The point is on the inner side of the far wall, facing into the hollow.
         let reading = read(&field, Vec3::new(-0.75, 0.0, 0.0), Vec3::X);
         assert!((length(reading.wall) - 0.25).abs() < 0.01, "{reading:?}");
         assert!((length(reading.outside) - 1.5).abs() < 0.01, "{reading:?}");
@@ -215,13 +218,14 @@ mod tests {
     fn on_a_cut_face_the_line_lies_in_the_plane() {
         let (grid, values) = shell(1.0, Some(0.75));
         let field = Field::new(grid, &values).unwrap();
-        // A cut through the centre square to Z, at a point inside the wall.
+        // A cut through the centre, perpendicular to Z, at a point inside the wall.
         let surface = Surface {
             point: Vec3::new(0.0, 0.85, 0.0),
             cut_face: true,
         };
         let out = direction(&field, surface, Some((Vec3::ZERO, Vec3::Z))).unwrap();
-        // Out of the wall towards its nearer face, the hollow's; either way crosses it.
+        // The direction points out of the wall towards its closer face, which is that of the
+        // hollow. The other direction would cross the wall as well.
         assert!(out.abs().abs_diff_eq(Vec3::Y, 0.02), "{out}");
         let reading = read(&field, surface.point, out);
         assert!((length(reading.wall) - 0.25).abs() < 0.01, "{reading:?}");

@@ -1,5 +1,5 @@
-//! Opening an object file, a mesh or a blank object in place of the open object, and saving
-//! it: for the file commands, and for the window's dialogs.
+//! Opens an object file, a mesh or a blank object in place of the open object, and saves the
+//! open object. This is used by the file commands and by the window's dialogs.
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +24,8 @@ use crate::{
     source_view::source_view,
 };
 
-/// What the editor's buttons, its keys or closing the window ask of the object, before the
-/// path is picked and unsaved changes are asked about.
+/// What the editor's buttons, its keys or closing the window ask for, before the user has picked
+/// a path or answered a question about unsaved changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileCommand {
     New,
@@ -36,7 +36,7 @@ pub enum FileCommand {
     Quit,
 }
 
-/// What replacing the open object and saving it touch.
+/// What is needed to replace and to save the open object.
 #[derive(SystemParam)]
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
@@ -45,18 +45,18 @@ pub struct Models<'w, 's> {
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
     targets: Query<'w, 's, &'static SdfPipeline>,
-    /// Absent without a window.
+    /// This does not exist without a window.
     editor: Option<ResMut<'w, Editor>>,
 }
 
 impl Models<'_, '_> {
-    /// Whether `object` has changes not saved.
+    /// Whether `object` has unsaved changes.
     pub(super) fn unsaved(&self, object: &OpenObject) -> bool {
         object.unsaved(&self.pipelines, &self.sources)
     }
 
-    /// `object` as it is, with edits still settling in the editor, if it has changes not
-    /// saved. The edits are left to settle.
+    /// `object` in its current state, including edits that are still settling in the editor, if
+    /// it has unsaved changes. The edits continue to settle.
     pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
         let mut steps = object.steps(&self.pipelines, &self.sources)?;
         if let Some((typed_in, text)) = self.editor.as_ref().and_then(|editor| editor.typing())
@@ -82,8 +82,8 @@ impl Models<'_, '_> {
         }))
     }
 
-    /// Puts edits still settling in the editor into `object`, as they are part of what is
-    /// saved, or lost.
+    /// Puts edits that are still settling in the editor into `object`, because they are part of
+    /// what is saved or lost.
     pub(super) fn flush_editor(&mut self, object: Option<&mut OpenObject>) {
         let Some(editor) = self.editor.as_mut() else {
             return;
@@ -97,8 +97,8 @@ impl Models<'_, '_> {
         }
     }
 
-    /// Works on `object`, which has no mesh, in a box `size` model units a side, keeping its
-    /// steps.
+    /// Changes the box in which `object`, which has no mesh, is worked on. The sides become
+    /// `size` model units long, and the steps stay.
     fn resize(&mut self, object: &mut OpenObject, size: f32) -> Result<(), ObjectError> {
         let source = SourceFile::Blank(WorkBox::new(size)?);
         let loaded = file::load(&source);
@@ -107,15 +107,16 @@ impl Models<'_, '_> {
             .get(object.model)
             .cloned()
             .unwrap_or_else(|_| SdfPipeline::new(object.pipeline.clone()));
-        // A new entity, so nothing of the old box's grid and room is left on it.
+        // Use a new entity, so that nothing from the grid and the room of the old box remains on
+        // it.
         self.commands.entity(object.model).despawn();
         object.model = self.spawn_model(loaded, pipeline);
         object.source = source;
         Ok(())
     }
 
-    /// Opens the object file or imports the mesh at `path`, which holds `contents`, in place
-    /// of `old`.
+    /// Opens the object file or imports the mesh at `path`, whose content is `contents`, in
+    /// place of `old`.
     pub(super) fn load(
         &mut self,
         command: FileCommand,
@@ -140,8 +141,8 @@ impl Models<'_, '_> {
         Ok(())
     }
 
-    /// Starts an object with no mesh and no steps, in a work box `size` model units a side
-    /// or the default's, in place of `old`.
+    /// Starts an object without a mesh or steps, in place of `old`. The sides of its work box
+    /// are `size` model units long, or as long as the default.
     pub(super) fn start_blank(
         &mut self,
         size: Option<f32>,
@@ -191,8 +192,8 @@ impl Models<'_, '_> {
         });
     }
 
-    /// Spawns the entity `pipeline` runs on, from `source`. Only its children, the result
-    /// and the source mesh, are drawn.
+    /// Spawns the entity on which `pipeline` runs, starting from `source`. The entity itself is
+    /// not drawn, only its children, which are the result and the source mesh.
     fn spawn_model(&mut self, source: Source, pipeline: SdfPipeline) -> Entity {
         let common = (VoxelizeTargetMarker, pipeline, Visibility::Hidden);
         match source {
@@ -215,7 +216,7 @@ impl Models<'_, '_> {
                     .spawn((
                         common,
                         FieldSource::Blank(work_box),
-                        // As a mesh gets one of its own.
+                        // Bevy adds this to a mesh by itself.
                         Aabb::from_min_max(bounds.min, bounds.max),
                         place(bounds.min, bounds.max),
                     ))
@@ -225,15 +226,15 @@ impl Models<'_, '_> {
     }
 }
 
-/// What a blank object is called until it is saved.
+/// The name of a blank object until it is saved.
 const BLANK_NAME: &str = "untitled";
 
-/// How large a model is shown, in world units along its longest side, whatever its own
-/// units. Only its transform is scaled: its grid, its scripts and its exports keep the
-/// mesh's units.
+/// The size at which a model is shown, in world units along its longest side, whatever its own
+/// units are. This only scales its transform. The grid, the scripts and the exports all use the
+/// units of the mesh.
 const SHOWN_SIZE: f32 = 2.0;
 
-/// The corners of the box around `mesh`, both the origin for one with no vertices.
+/// The corners of the box around `mesh`. Both are the origin if it has no vertices.
 fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {
     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         .and_then(|positions| positions.as_float3())
@@ -244,8 +245,8 @@ fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {
         .unwrap_or_default()
 }
 
-/// Scales what lies between `min` and `max` to [`SHOWN_SIZE`] and puts its middle on the
-/// origin, where its result is drawn.
+/// Scales the box from `min` to `max` to [`SHOWN_SIZE`], and moves its middle to the origin,
+/// where the result is drawn.
 fn place(min: Vec3, max: Vec3) -> Transform {
     let longest = (max - min).max_element();
     let scale = if longest > 0.0 {
@@ -257,13 +258,13 @@ fn place(min: Vec3, max: Vec3) -> Transform {
     Transform::from_translation(-middle).with_scale(Vec3::splat(scale))
 }
 
-/// Whether `path` is named as an object file, rather than a mesh.
+/// Whether `path` has the name of an object file, as opposed to a mesh.
 pub(crate) fn is_object_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(OBJECT_EXTENSION))
 }
 
-/// Why `command` failed at `path`, as the user is told it.
+/// Why `command` failed for `path`, as text for the user.
 pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
     let verb = match command {
         FileCommand::New => "start",
@@ -274,12 +275,12 @@ pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) ->
     format!("Could not {verb} {}: {error}", path.display())
 }
 
-/// Why an object with no mesh could not be started, as the user is told it.
+/// Why an object without a mesh could not be started, as text for the user.
 pub(super) fn not_started(error: &ObjectError) -> String {
     format!("Could not start an object: {error}")
 }
 
-/// Carries out the new, open, import and save commands.
+/// Carries out the commands to start, open, import and save.
 pub fn run_file_command(
     In(command): In<Command>,
     mut object: Option<ResMut<OpenObject>>,
@@ -326,8 +327,8 @@ pub fn run_file_command(
     Ok(Outcome::Done)
 }
 
-/// Sets the size of the open object's work box, `size` model units a side, keeping its steps
-/// and its history. Only an object with no mesh has one.
+/// Sets the size of the open object's work box, so that its sides are `size` model units long.
+/// The steps and the history stay. Only an object without a mesh has a work box.
 pub fn set_box_size(
     In(size): In<f32>,
     object: Option<ResMut<OpenObject>>,
@@ -346,8 +347,8 @@ pub fn set_box_size(
     Ok(Outcome::Done)
 }
 
-/// Saves `object` at `path`, given the object file's extension if it lacks it, or where it
-/// was last saved.
+/// Saves `object` at `path`, or where it was last saved. If `path` does not have the extension
+/// of an object file, it is added.
 pub(super) fn save(
     object: Option<&mut OpenObject>,
     path: Option<PathBuf>,
@@ -377,7 +378,7 @@ mod tests {
     use super::*;
     use crate::object::{Drafts, drafts::RestoreDraft};
 
-    /// Taken for having none, its copy would be removed.
+    /// If the object counted as having no changes, its recovery copy would be removed.
     #[test]
     fn an_object_that_cannot_be_read_may_have_changes() {
         let mut world = World::new();
@@ -403,7 +404,8 @@ mod tests {
         assert!(unsaved(&mut world).is_err());
     }
 
-    /// A size still being typed is part of what is saved, or asked about.
+    /// A size that is still being typed is part of what is saved, or of what the user is asked
+    /// about.
     #[test]
     fn a_work_box_size_still_being_typed_is_put_in() {
         let mut world = World::new();

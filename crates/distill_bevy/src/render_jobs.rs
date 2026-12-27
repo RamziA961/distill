@@ -1,12 +1,16 @@
-//! GPU work asked for per entity in the main world and recorded in the render world.
+//! GPU work that the main world asks for, for an entity, and that the render world records.
 //!
-//! The main world asks by giving an entity a request, which the render world reads during
-//! extraction. Each frame, every job whose inputs have reached the GPU is recorded into one
-//! command encoder, submitted before the frame draws, and reported back to the main world
-//! over a channel. Other programs' work, the desktop's compositor's too, waits for all
-//! that was submitted before it, so a long job records a part each frame until it is done:
-//! see `slabs`. A request is extracted once, unless it is replaced by one with another
-//! key; jobs for entities that are despawned, or whose request is gone, are forgotten.
+//! The main world asks for work by adding a request to an entity, which the render world reads
+//! during extraction. In each frame, every job whose inputs have reached the GPU is recorded
+//! into the same command encoder. That is submitted before the frame draws, and the main world
+//! is told over a channel.
+//!
+//! Everything else that uses the GPU, including the desktop's compositor, waits for whatever was
+//! submitted before it. A long job therefore records only a part in each frame, until it is
+//! done: see `slabs`.
+//!
+//! A request is extracted once, unless it is replaced by one with another key. Jobs are
+//! forgotten if their entity is despawned or their request is removed.
 
 use std::sync::{
     Mutex,
@@ -28,8 +32,9 @@ use bevy::{
     },
 };
 
-/// Tells a request from every other, for a [`RenderJob::Key`]: one asked for again is done
-/// again, though it asks the same, and what it gives is told from what the one before did.
+/// Identifies a request, for use as a [`RenderJob::Key`]. If the same thing is asked for again,
+/// that is a new request, which is carried out again. Its results can be told apart from those
+/// of the one before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RequestId(u64);
 
@@ -42,30 +47,31 @@ impl RequestId {
 
 /// A kind of GPU work done for entities in the render world.
 pub(crate) trait RenderJob: Send + Sync + 'static {
-    /// What the render world reads from an entity that wants the work.
+    /// What the render world reads from an entity that asks for the work.
     type Request: ReadOnlyQueryData + 'static;
-    /// Which entities want the work.
+    /// Which entities ask for the work.
     type Filter: QueryFilter + 'static;
-    /// Tells a request from the one that replaces it on the same entity, so the new one is
-    /// done too.
+    /// Distinguishes a request from the one that replaces it on the same entity, so that the new
+    /// one is carried out too.
     type Key: Clone + PartialEq + Send + Sync + 'static;
     /// A request copied into the render world.
     type Job: Send + Sync + 'static;
-    /// What the main world hears once a job is submitted.
+    /// What the main world is told once a job has been submitted.
     type Done: Send + 'static;
-    /// What recording a job reads in the render world.
+    /// What the job needs from the render world while it is recorded.
     type Param: SystemParam + 'static;
 
-    /// Names the command encoder, for GPU debuggers.
+    /// The name of the command encoder, for GPU debuggers.
     const LABEL: &'static str;
 
     fn key(request: &QueryItem<'_, '_, Self::Request>) -> Self::Key;
 
     fn job(request: QueryItem<'_, '_, Self::Request>) -> Self::Job;
 
-    /// Records `job`, or returns `None` to be called again next frame: while what it needs
-    /// has not reached the GPU, leaving `encoder` untouched, or once it has recorded part of
-    /// the work and keeps in `job` how far it got.
+    /// Records `job`. Returns `None` to be called again in the next frame. It does this in two
+    /// cases: if something that it needs has not reached the GPU yet, in which case it does not
+    /// touch `encoder`, or if it has only recorded part of the work, in which case `job`
+    /// remembers how far it got.
     fn record(
         job: &mut Self::Job,
         param: &mut SystemParamItem<Self::Param>,
@@ -74,12 +80,12 @@ pub(crate) trait RenderJob: Send + Sync + 'static {
     ) -> Option<Self::Done>;
 }
 
-/// Called once the frame's work is submitted, or once the GPU has done it.
+/// A function to call once the frame's work has been submitted, or once the GPU has finished it.
 type Then = Box<dyn FnOnce() + Send>;
 
-/// The frame's command encoder, made the first time a job records into it, so a frame with
-/// nothing ready submits nothing. What is recorded runs in order, before the frame draws,
-/// however many submissions [`Self::split`] makes of it.
+/// The frame's command encoder. It is made when a job first records into it, so a frame with
+/// nothing to do submits nothing. Everything that is recorded runs in order, before the frame
+/// draws, even if [`Self::split`] divides it into several submissions.
 pub(crate) struct Encoder<'a> {
     device: &'a RenderDevice,
     label: &'static str,
@@ -98,33 +104,33 @@ impl Encoder<'_> {
         })
     }
 
-    /// Ends the submission recorded so far, if anything was, so what is recorded next goes in
-    /// one of its own. Each can then be timed, and be done, on its own.
+    /// Ends the current submission, if anything has been recorded, so that what follows goes
+    /// into another one. Each submission can then be timed, and can finish, separately.
     pub(crate) fn split(&mut self) {
         self.split.extend(self.encoder.take());
     }
 
-    /// Calls `then` once this frame's encoder is submitted.
+    /// Calls `then` once this frame's encoder has been submitted.
     pub(crate) fn after_submit(&mut self, then: impl FnOnce() + Send + 'static) {
         self.after_submit.push(Box::new(then));
     }
 
-    /// Calls `done` once the GPU has finished what this frame's encoder holds.
+    /// Calls `done` once the GPU has finished the work in this frame's encoder.
     pub(crate) fn when_done(&mut self, done: impl FnOnce() + Send + 'static) {
         self.when_done.push(Box::new(done));
     }
 }
 
-/// A job submitted: its entity, the key of the request it was for, and what it gave.
+/// A job that has been submitted: its entity, the key of its request, and its result.
 pub(crate) type Done<J> = (Entity, <J as RenderJob>::Key, <J as RenderJob>::Done);
 
-/// What the render world has submitted, waiting in the main world to be taken.
+/// The jobs that the render world has submitted, waiting for the main world to take them.
 #[derive(Resource)]
 pub(crate) struct JobsDone<J: RenderJob>(Mutex<mpsc::Receiver<Done<J>>>);
 
 impl<J: RenderJob> JobsDone<J> {
-    /// Each job submitted since the last call. Its entity may since have been despawned, or
-    /// ask for another.
+    /// The jobs submitted since the last call. In the meantime, their entities may have been
+    /// despawned, or may be asking for something else.
     pub(crate) fn take(&self) -> Vec<Done<J>> {
         let receiver = self.0.lock().unwrap_or_else(|e| e.into_inner());
         receiver.try_iter().collect()
@@ -134,12 +140,13 @@ impl<J: RenderJob> JobsDone<J> {
 #[derive(Resource)]
 struct DoneSender<J: RenderJob>(mpsc::Sender<Done<J>>);
 
-/// The render world's queue, keyed by the main-world entity.
+/// The render world's queue. Its keys are entities of the main world.
 #[derive(Resource)]
 struct Jobs<J: RenderJob> {
-    /// Extracted and waiting for their inputs to reach the GPU.
+    /// Jobs that have been extracted and are waiting for their inputs to reach the GPU.
     pending: HashMap<Entity, (J::Key, J::Job)>,
-    /// Submitted, until the main world drops the request; kept so it is not done again.
+    /// Jobs that have been submitted. They are kept until the main world removes the request, so
+    /// that they are not carried out again.
     submitted: HashMap<Entity, J::Key>,
 }
 
@@ -152,12 +159,12 @@ impl<J: RenderJob> Default for Jobs<J> {
     }
 }
 
-/// Where every job is recorded in the render world, after assets are prepared.
+/// The set in which all jobs are recorded in the render world, after assets have been prepared.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RecordJobs;
 
-/// Sets up `J`'s queue, its extraction and its recording, and [`JobsDone<J>`] in the main
-/// world. Without a render world nothing is ever done.
+/// Sets up the queue, the extraction and the recording for `J`, and [`JobsDone<J>`] in the main
+/// world. If there is no render world, no job is ever done.
 pub(crate) fn add_render_jobs<J: RenderJob>(app: &mut App) {
     let (sender, receiver) = mpsc::channel();
     app.insert_resource(JobsDone::<J>(Mutex::new(receiver)));
@@ -188,7 +195,7 @@ fn extract_jobs<J: RenderJob>(mut jobs: ResMut<Jobs<J>>, requests: Extract<Reque
             .ok()
             .map(|(_, request)| J::key(&request))
     };
-    // Forget entities that were despawned, or whose request is done or replaced.
+    // Forget entities that were despawned, and those whose request is done or was replaced.
     pending.retain(|&entity, (key, _)| current(entity).as_ref() == Some(key));
     submitted.retain(|&entity, key| current(entity).as_ref() == Some(key));
     for (entity, request) in requests.iter() {
@@ -238,7 +245,7 @@ fn record_jobs<J: RenderJob>(
     }
     for (entity, key, result) in done {
         submitted.insert(entity, key.clone());
-        // The receiver lives as long as the app.
+        // The receiver exists for as long as the app does.
         _ = sender.0.send((entity, key, result));
     }
 }

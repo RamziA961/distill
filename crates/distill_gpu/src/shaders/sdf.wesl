@@ -1,5 +1,5 @@
-// Shapes, ways to combine fields, and ways to hollow and cut them. Shapes are centred on
-// the origin; move them by passing `p - center`. Formulas from Inigo Quilez.
+// Shapes, ways to combine fields, and ways to hollow and cut them. Shapes are centred on the
+// origin. To move one, pass `p - center`. The formulas are from Inigo Quilez.
 
 /// A sphere of radius `r`.
 ///
@@ -12,7 +12,7 @@ fn sphere(p: vec3<f32>, r: f32) -> f32 {
     return length(p) - r;
 }
 
-/// A box reaching `half_size` from its centre along each axis.
+/// A box that reaches `half_size` from its centre along each axis.
 ///
 /// ```
 /// // A square hole right through, along z.
@@ -24,7 +24,8 @@ fn box(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
     return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-/// A torus around the y axis: `radii.x` to the tube's centre, `radii.y` the tube's radius.
+/// A torus around the y axis. `radii.x` is the distance from its centre to the middle of the
+/// tube, and `radii.y` is the tube's radius.
 ///
 /// ```
 /// // A ring round the middle.
@@ -35,8 +36,8 @@ fn torus(p: vec3<f32>, radii: vec2<f32>) -> f32 {
     return length(q) - radii.y;
 }
 
-/// A box like `box`, its edges and corners rounded over `radius`, which is at most its smallest
-/// half size.
+/// A `box` whose edges and corners are rounded with the given `radius`, which can be at most the
+/// smallest half size.
 ///
 /// ```
 /// // A block with soft edges.
@@ -46,8 +47,9 @@ fn round_box(p: vec3<f32>, half_size: vec3<f32>, radius: f32) -> f32 {
     return box(p, half_size - vec3<f32>(radius)) - radius;
 }
 
-/// A cylinder around the y axis, `radius` wide, reaching `half_height` up and down, its ends
-/// flat. Lay it along another axis with `distill::space::rotate`.
+/// A cylinder around the y axis with flat ends. `radius` is its width from the axis, and it
+/// reaches `half_height` up and down. To lay it along another axis, use
+/// `distill::space::rotate`.
 ///
 /// ```
 /// // A hole along z: a cylinder stands along y until it is turned.
@@ -59,8 +61,8 @@ fn cylinder(p: vec3<f32>, radius: f32, half_height: f32) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
 }
 
-/// A capsule: every point within `radius` of the segment from `a` to `b`. A rod, a limb, a
-/// handle.
+/// A capsule: every point within `radius` of the straight line from `a` to `b`. Use it for a
+/// rod, a limb or a handle.
 ///
 /// ```
 /// // A rod from one point to another.
@@ -75,8 +77,8 @@ fn capsule(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, radius: f32) -> f32 {
     return length(pa - ba * h) - radius;
 }
 
-/// A cone around the y axis with its tip cut off: `bottom` wide at `-half_height`, `top` wide
-/// at `half_height`. A `top` of 0 gives a pointed cone.
+/// A cone around the y axis with its tip cut off. Its radius is `bottom` at `-half_height`, and
+/// `top` at `half_height`. With a `top` of 0, the cone is pointed.
 ///
 /// ```
 /// // A spike 0.6 tall, its base at a height of 0.8.
@@ -93,9 +95,9 @@ fn cone(p: vec3<f32>, half_height: f32, bottom: f32, top: f32) -> f32 {
     return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
 
-/// A prism around the y axis, reaching `half_height` up and down, its ends flat: `sides`, a
-/// whole number from 3, all alike, with corners `radius` from the axis. One side faces +z. With
-/// 6 sides it is `1.732 * radius` from side to side.
+/// A prism around the y axis with flat ends, which reaches `half_height` up and down. It has
+/// `sides` equal sides, a whole number from 3 up, and its corners are `radius` from the axis.
+/// One side faces +z. With 6 sides, it measures `1.732 * radius` from side to side.
 ///
 /// ```
 /// // A hole for a hexagonal nut.
@@ -103,19 +105,19 @@ fn cone(p: vec3<f32>, half_height: f32, bottom: f32, top: f32) -> f32 {
 /// ```
 fn prism(p: vec3<f32>, radius: f32, half_height: f32, sides: f32) -> f32 {
     let half_turn = 3.14159265 / max(round(sides), 3.0);
-    // Turned to the side facing +z. On the axis, where there is no angle, any will do.
+    // Turn to the side that faces +z. A point on the axis has no angle, so any side will do.
     let on_axis = all(p.xz == vec2<f32>(0.0));
     let angle = select(atan2(p.x, p.z), 0.0, on_axis);
     let from_middle = angle - 2.0 * half_turn * round(angle / (2.0 * half_turn));
-    // Across the side, from its middle, and out from it.
+    // The position across the side, from its middle, and the distance out from the axis.
     let q = length(p.xz) * vec2<f32>(abs(sin(from_middle)), cos(from_middle));
     let past = q - radius * vec2<f32>(sin(half_turn), cos(half_turn));
     let outline = length(vec2<f32>(max(past.x, 0.0), past.y)) * sign(past.y);
     return raised(outline, p.y, half_height);
 }
 
-/// A wedge, or ramp: the lower half of a `box` of `half_size`, cut from its top edge at the
-/// back, -z, down to its bottom edge at the front, +z.
+/// A wedge, or ramp. It is the lower half of a `box` of `half_size`, cut from the top edge at
+/// the back, -z, down to the bottom edge at the front, +z.
 ///
 /// ```
 /// // A ramp up to the back.
@@ -124,7 +126,7 @@ fn prism(p: vec3<f32>, radius: f32, half_height: f32, sides: f32) -> f32 {
 fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
     let h = half_size.zy;
     let q = p.zy;
-    // The nearest point on each side of the triangle, from the side to `q`.
+    // The vector to `q` from the nearest point on each side of the triangle.
     let bottom = q - vec2<f32>(clamp(q.x, -h.x, h.x), -h.y);
     let back = q - vec2<f32>(-h.x, clamp(q.y, -h.y, h.y));
     let down = vec2<f32>(h.x, -h.y);
@@ -134,9 +136,9 @@ fn wedge(p: vec3<f32>, half_size: vec3<f32>) -> f32 {
     return raised(select(nearest, -nearest, inside), p.x, half_size.x);
 }
 
-/// A tube around the y axis, open at both ends: `radius` to its outside, with a wall
-/// `thickness` thick inside that, reaching `half_height` up and down. A ring, a bushing, a
-/// collar.
+/// A tube around the y axis, open at both ends, which reaches `half_height` up and down.
+/// `radius` is the distance to its outside, and the wall is `thickness` thick, inwards from
+/// there. Use it for a ring, a bushing or a collar.
 ///
 /// ```
 /// // A collar round the model.
@@ -147,10 +149,10 @@ fn tube(p: vec3<f32>, radius: f32, thickness: f32, half_height: f32) -> f32 {
     return raised(abs(length(p.xz) - radius + half_wall) - half_wall, p.y, half_height);
 }
 
-/// A flat shape given a thickness, with flat ends: `outline` is the distance to the flat shape,
-/// negative inside it, and `along` how far `p` is from the middle, along the way it is raised.
-/// For the outline, use `polygon`, or join and cut flat shapes as you would solid ones: a disc
-/// is `length(p.xz) - radius`.
+/// A flat shape made solid, with flat ends. `outline` is the distance to the flat shape,
+/// negative inside it. `along` is how far `p` is from the middle, in the direction in which the
+/// shape is raised. For the outline, use `polygon`, or combine flat shapes in the same way as
+/// solid ones. A disc, for example, is `length(p.xz) - radius`.
 ///
 /// ```
 /// // A washer lying on the model.
@@ -162,10 +164,10 @@ fn raised(outline: f32, along: f32, half_height: f32) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
 }
 
-/// The distance to a flat shape with straight sides, negative inside: the first `count` of
-/// `corners`, 3 to 16 of them, in order round it either way, joined up. Its sides may turn in,
-/// as a star's do, but not cross. Subtract a radius to round its corners, and give it to
-/// `raised` for a solid.
+/// The distance to a flat shape with straight sides, negative inside. Its corners are the first
+/// `count` of `corners`, from 3 to 16, in order round the shape in either direction. The shape
+/// may have inward corners, as a star does, but its sides must not cross. Subtract a radius to
+/// round its corners. Give it to `raised` to make a solid.
 ///
 /// ```
 /// // An arrowhead on the model, pointing along +x.
@@ -177,7 +179,7 @@ fn raised(outline: f32, along: f32, half_height: f32) -> f32 {
 /// return op_union(d, raised(polygon(p.xz, corners, 4u), p.y - 0.75, 0.1));
 /// ```
 fn polygon(q: vec2<f32>, corners: array<vec2<f32>, 16>, count: u32) -> f32 {
-    // What is given to a function can only be read at places known beforehand.
+    // WGSL can only read an array parameter at constant indices, so copy it to a variable.
     var corner = corners;
     let sides = clamp(count, 1u, 16u);
     var nearest = 1e30;
@@ -190,7 +192,7 @@ fn polygon(q: vec2<f32>, corners: array<vec2<f32>, 16>, count: u32) -> f32 {
         let part = clamp(dot(away, side) / max(dot(side, side), 1e-20), 0.0, 1.0);
         let off = away - part * side;
         nearest = min(nearest, dot(off, off));
-        // Inside, a line out along x crosses an odd number of sides.
+        // A point is inside if a line from it along x crosses an odd number of sides.
         if (start.y > q.y) != (to.y > q.y) && away.x < side.x * away.y / side.y {
             inside = !inside;
         }
@@ -199,8 +201,9 @@ fn polygon(q: vec2<f32>, corners: array<vec2<f32>, 16>, count: u32) -> f32 {
     return select(1.0, -1.0, inside) * sqrt(nearest);
 }
 
-/// An ellipsoid reaching `radii` from its centre along each axis. Not an exact distance: right
-/// on its surface and close near it, less so far away and the more its radii differ.
+/// An ellipsoid that reaches `radii` from its centre along each axis. The distance is not exact.
+/// It is right on the surface and close to right near it, but becomes less accurate further
+/// away, and as the radii differ more.
 ///
 /// ```
 /// // An egg, instead of the model.
@@ -209,13 +212,13 @@ fn polygon(q: vec2<f32>, corners: array<vec2<f32>, 16>, count: u32) -> f32 {
 fn ellipsoid(p: vec3<f32>, radii: vec3<f32>) -> f32 {
     let k0 = length(p / radii);
     let k1 = length(p / (radii * radii));
-    // At the centre the formula is 0 / 0; the deepest a point can be is the smallest radius.
+    // At the centre, the formula gives 0 / 0. The depth there is the smallest radius.
     let centre = -min(radii.x, min(radii.y, radii.z));
     return select(k0 * (k0 - 1.0) / max(k1, 1e-20), centre, k1 < 1e-12);
 }
 
-/// The half-space below a plane: negative where `dot(p, normal) < offset`, so `normal`, a unit
-/// vector, points out of it.
+/// Everything below a plane: negative where `dot(p, normal) < offset`. `normal` must be a unit
+/// vector, and points out of the solid side.
 ///
 /// ```
 /// // Cut flat at a height of -0.5, removing what is below.
@@ -226,10 +229,10 @@ fn plane(p: vec3<f32>, normal: vec3<f32>, offset: f32) -> f32 {
     return dot(p, normal) - offset;
 }
 
-/// The shape `d` hollowed: a wall `thickness` model units thick just inside its surface, so its
-/// outside stays where it was. Exact only while `d` is a true distance; a wall thinner than a
-/// few voxels breaks up. Put a step that cuts the shape before the step that hollows it to give
-/// the cut face a wall; cut after, and the cut is left open.
+/// Hollows the shape `d`, leaving a wall `thickness` model units thick just inside its surface.
+/// The outside stays where it was. This is only exact while `d` is a true distance, and a wall
+/// thinner than a few voxels breaks up. If the shape is cut in a step before this one, the cut
+/// face gets a wall. If it is cut afterwards, the cut is left open.
 ///
 /// ```
 /// // Hollow the model, with walls 0.1 thick.
@@ -239,16 +242,16 @@ fn shell(d: f32, thickness: f32) -> f32 {
     return max(d, -d - thickness);
 }
 
-/// The model `d` and a `shape` put together as `operation` says: 0 is their union, 1 the
-/// subtraction of the shape and 2 their intersection, for a step to offer as a choice. The seam
-/// is rounded over about `blend` model units, or sharp at 0.
+/// Combines the model `d` with a `shape`. `operation` is 0 for their union, 1 to subtract the
+/// shape, and 2 for their intersection, so a step can offer it as a choice. The seam is rounded
+/// over about `blend` model units, and is sharp at 0.
 ///
 /// ```
 /// // Cut a ball away, the seam rounded over a little.
 /// return combine(d, sphere(p, 0.5), 1u, 0.05);
 /// ```
 fn combine(d: f32, shape: f32, operation: u32, blend: f32) -> f32 {
-    // The union is the one worked out: the others are it, turned inside out.
+    // Only the union is worked out. The other two are the same thing turned inside out.
     let a = select(-d, d, operation == 0u);
     let b = select(shape, -shape, operation == 2u);
     let sharp = op_union(a, b);
@@ -256,7 +259,7 @@ fn combine(d: f32, shape: f32, operation: u32, blend: f32) -> f32 {
     return select(-joined, joined, operation == 0u);
 }
 
-/// Inside either.
+/// Everything inside `a`, `b` or both.
 ///
 /// ```
 /// // Add a ball.
@@ -266,7 +269,7 @@ fn op_union(a: f32, b: f32) -> f32 {
     return min(a, b);
 }
 
-/// Inside both.
+/// Everything inside both `a` and `b`.
 ///
 /// ```
 /// // Keep only what is within a ball.
@@ -276,7 +279,7 @@ fn op_intersection(a: f32, b: f32) -> f32 {
     return max(a, b);
 }
 
-/// Inside `a` but not `b`.
+/// Everything inside `a` but not inside `b`.
 ///
 /// ```
 /// // Cut a ball away.
@@ -286,7 +289,7 @@ fn op_difference(a: f32, b: f32) -> f32 {
     return max(a, -b);
 }
 
-/// Like `op_union`, with the seam rounded over about `k` model units.
+/// The same as `op_union`, but with the seam rounded over about `k` model units.
 ///
 /// ```
 /// // Add a ball that runs into the model.
@@ -297,7 +300,7 @@ fn op_smooth_union(a: f32, b: f32, k: f32) -> f32 {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-/// Like `op_intersection`, with the seam rounded over about `k` model units.
+/// The same as `op_intersection`, but with the seam rounded over about `k` model units.
 ///
 /// ```
 /// // Keep only what is within a ball, with no sharp edge.
@@ -307,7 +310,7 @@ fn op_smooth_intersection(a: f32, b: f32, k: f32) -> f32 {
     return -op_smooth_union(-a, -b, k);
 }
 
-/// Like `op_difference`, with the seam rounded over about `k` model units.
+/// The same as `op_difference`, but with the seam rounded over about `k` model units.
 ///
 /// ```
 /// // Press a ball in, leaving a soft rim.

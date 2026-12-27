@@ -1,19 +1,20 @@
-// Cuts the model across with a flat plane, and keeps one side.
+// Cuts through the model with a flat plane, and keeps one side.
 //
-// Add it to split a model too big to print, or to take off a part. Turn the direction round
+// Use it to split a model that is too big to print, or to take off a part. Reverse the direction
 // to keep the other side.
 
 import distill::sdf::{op_intersection, plane};
 import distill::space::unit;
 
-// A point the cut goes through, in model units.
+// A point that the cut goes through, in model units.
 @starts_at(centre_x)
 override x: f32 = 0.0;
 @starts_at(centre_y)
 override y: f32 = 0.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
-// Which way the side cut off is: up, +y, unless changed. Mix them for a slanted cut.
+// The direction of the side that is cut off, which is up, +y, unless changed. Combine the values
+// for a slanted cut.
 @nudge(0.05)
 override direction_x: f32 = 0.0;
 @nudge(0.05)

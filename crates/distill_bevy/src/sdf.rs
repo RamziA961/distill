@@ -1,4 +1,4 @@
-//! The SDF an entity ends up with, which the preview, export and snapshots read.
+//! The SDF that an entity ends up with. The preview, exports and snapshots read it.
 
 use std::sync::{
     Arc, Weak,
@@ -19,18 +19,18 @@ use crate::{
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
 
-/// Names a field of a pipeline, which the render world holds in [`SparseFields`]: the
-/// voxelized mesh's, or one steps write. The render world forgets the field once every
-/// handle to it is dropped.
+/// Refers to a field of a pipeline: that of the voxelized mesh, or one that steps write. The
+/// render world holds the field in [`SparseFields`], and forgets it once every handle to it has
+/// been dropped.
 #[derive(Clone, Debug)]
 pub struct FieldHandle(Arc<FieldId>);
 
-/// What a field is known by, which keeps nothing: see [`FieldHandle`].
+/// The ID of a field. Unlike a [`FieldHandle`], it does not keep the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FieldId(u64);
 
 impl FieldHandle {
-    /// A name no other field has.
+    /// An ID that no other field has.
     pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(Arc::new(FieldId(NEXT.fetch_add(1, Ordering::Relaxed))))
@@ -49,13 +49,13 @@ impl PartialEq for FieldHandle {
 
 impl Eq for FieldHandle {}
 
-/// The sparse fields of every pipeline, in the render world: the voxelized mesh's,
-/// written by the voxelizer, and the fields steps write.
+/// The sparse fields of all pipelines, in the render world. These are the fields of voxelized
+/// meshes, written by the voxelizer, and those that steps write.
 #[derive(Resource, Default)]
 pub struct SparseFields(HashMap<FieldId, (Weak<FieldId>, Arc<SparseSdf>)>);
 
 impl SparseFields {
-    /// How many fields it holds, across every pipeline.
+    /// The number of fields, over all pipelines.
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -64,7 +64,7 @@ impl SparseFields {
         self.0.is_empty()
     }
 
-    /// Holds `field` as `handle`'s, until every handle to it is dropped.
+    /// Stores `field` for `handle`, until every handle to it has been dropped.
     pub(crate) fn insert(&mut self, handle: &FieldHandle, field: Arc<SparseSdf>) {
         self.0
             .insert(handle.id(), (Arc::downgrade(&handle.0), field));
@@ -74,76 +74,82 @@ impl SparseFields {
         Some(&self.0.get(&id)?.1)
     }
 
-    /// Forgets the fields no handle names any more.
+    /// Forgets the fields that no handle refers to any more.
     pub(crate) fn forget_dropped(&mut self) {
         self.0.retain(|_, (named, _)| named.strong_count() > 0);
     }
 }
 
-/// How a run computed its steps' outputs, so one it did not keep can be computed again as
-/// it was: from the voxelized mesh's sparse field, by what runs steps, into fields of the
-/// run's capacity, the cells past it left without a brick as in the run.
+/// How a run computed the outputs of its steps, so that an output that it did not keep can be
+/// computed again in exactly the same way. This starts from the sparse field of the voxelized
+/// mesh, and writes fields with the same capacity as in the run. Cells past that capacity are
+/// left without a brick, as they were in the run.
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
     pub(crate) source: Arc<SparseSdf>,
     /// How far from its surface the voxelized mesh holds values in bricks.
     pub(crate) source_band: Band,
-    /// What runs the steps, if the GPU could build it: without, none ran.
+    /// What runs the steps, if the GPU could build it. Otherwise no steps ran.
     pub(crate) steps: Option<Arc<GpuSteps>>,
     pub(crate) capacity: u32,
 }
 
-/// What a step of a pipeline computes, so its output can be computed again when it is not
-/// kept: its program and its output's band, or `None` for a step that passes its input
+/// What a step of a pipeline computes: its program, and the band of its output. This is used to
+/// compute an output again that was not kept. It is `None` for a step that passes its input
 /// through.
 pub(crate) type StepRecipe = Option<(Arc<StepProgram>, Band)>;
 
-/// An entity's SDF: the grid it covers, in the mesh's space, and the field holding it. It is
-/// the voxelized mesh after the entity's [`crate::SdfPipeline`], if it has one.
+/// An entity's SDF: the grid that it covers, in the mesh's space, and the field that holds it.
+/// This is the result of the entity's [`crate::SdfPipeline`] or, if it has none, the voxelized
+/// mesh.
 #[derive(Component, Debug)]
 pub struct SdfData {
     pub grid: SdfGrid,
-    /// The pipeline's result, which export and snapshots read.
+    /// The pipeline's result, which exports and snapshots read.
     pub sdf: FieldHandle,
-    /// What the preview draws: the result, or the output of the step
+    /// What the preview draws: the result, or the output of the step that
     /// [`crate::SdfPipeline::preview`] chooses.
     pub preview: FieldHandle,
-    /// How steep the result is, as `distill_gpu::SteepnessCheck` measures it: about 1 for
-    /// a true distance; over 1, a script has made the field steeper than a distance, so its
-    /// values overstate how far the surface is. 1 until it has been measured.
+    /// How steep the result is, as `distill_gpu::SteepnessCheck` measures it. A true distance is
+    /// about 1. If it is more than 1, a script has made the field steeper than a distance, so
+    /// its values say that the surface is further away than it is. This is 1 until it has been
+    /// measured.
     pub steepness: f32,
-    /// How steep the field the preview draws is, as `steepness` is of the result, except
-    /// that a field a run has been asked to write counts as [`crate::MAX_MARCH_STEEPNESS`]
-    /// until a measure of what it now holds is back, so the preview never marches it by an
-    /// old measure. `steepness` keeps the last measure meanwhile.
+    /// How steep the field is that the preview draws. This is measured in the same way as
+    /// `steepness`, with one difference. If a run has been asked to write the field, this is
+    /// [`crate::MAX_MARCH_STEEPNESS`] until the new content has been measured, so that the
+    /// preview never uses an outdated measurement. In that time, `steepness` keeps the last
+    /// measurement.
     pub preview_steepness: f32,
-    /// How the last run computed its steps' outputs, to compute again one it did not keep,
-    /// set once the GPU has been asked to run it; its source is the voxelized mesh's field.
+    /// How the last run computed the outputs of its steps, to compute those again that it did
+    /// not keep. This is set once the GPU has been asked to run it. It starts from the field of
+    /// the voxelized mesh.
     pub(crate) replay: Option<Replay>,
-    /// The fields of the last run: the voxelized mesh's and each its steps wrote. The
-    /// preview draws them.
+    /// The fields of the last run, which the preview draws: that of the voxelized mesh, and each
+    /// one that its steps wrote.
     pub(crate) fields: std::collections::HashMap<FieldId, Arc<SparseSdf>>,
-    /// What each step of the last run computes, by step, to compute a step's output again
-    /// when it is not kept.
+    /// What each step of the last run computes, by step, to compute an output again that was not
+    /// kept.
     pub(crate) recipe: Arc<[StepRecipe]>,
-    /// The outputs of steps the last run kept, by the step that wrote them: the result's and
-    /// the previewed step's. Others are computed again from the voxelized mesh when read.
+    /// The outputs that the last run kept, by the step that wrote them. These are the result and
+    /// the output of the previewed step. Others are computed again from the voxelized mesh when
+    /// they are read.
     pub(crate) kept: Vec<(usize, Arc<SparseSdf>)>,
 }
 
-/// Which of a pipeline's fields: the voxelized mesh it starts from, a step's result, or the
-/// pipeline's result.
+/// Refers to one of a pipeline's fields: the voxelized mesh that it starts from, the output of a
+/// step, or the pipeline's result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldAt {
     Source,
-    /// As the step, counted from 0, leaves it.
+    /// The output of this step, counted from 0.
     Step(usize),
     #[default]
     Result,
 }
 
 impl SdfData {
-    /// The sparse field `preview` stands for, if a run has made it.
+    /// The sparse field that `preview` refers to, if a run has made it.
     pub(crate) fn preview_field(&self) -> FieldBinding {
         FieldBinding(self.fields.get(&self.preview.id()).cloned())
     }
@@ -152,13 +158,13 @@ impl SdfData {
         self.replay.is_some()
     }
 
-    /// How many steps' results there are to read back.
+    /// The number of steps whose outputs can be read back.
     pub fn steps(&self) -> usize {
         self.recipe.len()
     }
 
-    /// Copies the SDF back to the CPU, blocking until the GPU is done. `None` until the
-    /// SDF is computed.
+    /// Copies the SDF back to the CPU, and waits until the GPU is done. Returns `None` if the
+    /// SDF has not been computed yet.
     pub fn read_back(
         &self,
         device: &RenderDevice,
@@ -167,9 +173,9 @@ impl SdfData {
         self.read_back_at(FieldAt::Result, device, queue)
     }
 
-    /// Copies the field `at` back to the CPU, blocking until the GPU is done. A step's
-    /// output that is not kept is computed again first. `None` until the SDF is computed, or
-    /// for a step there is not.
+    /// Copies the field `at` back to the CPU, and waits until the GPU is done. A step's output
+    /// that was not kept is computed again first. Returns `None` if the SDF has not been
+    /// computed yet, or if there is no such step.
     pub fn read_back_at(
         &self,
         at: FieldAt,
@@ -184,8 +190,8 @@ impl SdfData {
     }
 
     /// Starts copying the field `at` back to the CPU, without waiting for the GPU: see
-    /// [`PendingSparseRead`]. A step's output that is not kept is computed again first.
-    /// `None` until the SDF is computed, or for a step there is not.
+    /// [`PendingSparseRead`]. A step's output that was not kept is computed again first. Returns
+    /// `None` if the SDF has not been computed yet, or if there is no such step.
     pub fn start_read_back_at(
         &self,
         at: FieldAt,
@@ -199,8 +205,8 @@ impl SdfData {
         ))
     }
 
-    /// The field `at`, computed again from the voxelized mesh if it is a step's that is not
-    /// kept; the work to compute it is submitted to `queue`.
+    /// The field `at`. If it is a step's output that was not kept, it is computed again from the
+    /// voxelized mesh, and this work is submitted to `queue`.
     fn field_at(
         &self,
         at: FieldAt,
@@ -221,7 +227,8 @@ impl SdfData {
         if step >= self.recipe.len() {
             return None;
         }
-        // The last step up to it that runs wrote its output; without one, it is the mesh.
+        // The output was written by the last step that runs, up to and including this one. If
+        // there is none, it is the mesh.
         let Some(last) = (0..=step).rev().find(|&s| self.recipe[s].is_some()) else {
             return Some(source);
         };
@@ -229,8 +236,8 @@ impl SdfData {
             return Some(field.clone());
         }
         let steps = steps?;
-        // From the voxelized mesh, never from a kept output: a run asked for since the last
-        // one heard of may be writing those over with its own steps' outputs.
+        // Always start from the voxelized mesh, and never from an output that was kept. A newer
+        // run may already be writing its own outputs over those.
         let spare = [(); 2].map(|()| {
             SparseSdf::new(device.wgpu_device(), &self.grid, capacity)
                 .map(Arc::new)
@@ -240,9 +247,10 @@ impl SdfData {
         let mut input_band = source_band;
         let running = self.recipe[..=last].iter().flatten();
         for (index, (program, band)) in running.enumerate() {
-            // Each writes the spare the one before did not, giving bricks to the cells the
-            // run's did, which the step's input, its own corners and its band decide. One
-            // the GPU refuses passes its input through, as in the run.
+            // Each step writes the spare field that the step before it did not write. It gives
+            // bricks to the same cells as in the run, because these only depend on the step's
+            // input, its own corners and its band. If the GPU refuses a step, it passes its
+            // input through, as it did in the run.
             let output = spare[index % 2].clone();
             let (work, _) = steps.work(
                 device,

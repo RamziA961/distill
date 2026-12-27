@@ -1,5 +1,5 @@
-//! Turning the camera on request: to look from a side, which it swings round to, or by an
-//! angle at once, as a drag does.
+//! Turns the camera when asked. It can swing round to look from a side, or turn by an angle
+//! right away, as in a drag.
 
 use bevy::prelude::*;
 
@@ -8,32 +8,33 @@ use super::{MainCamera, orbit::OrbitCamera};
 /// How long the camera takes to swing round, in seconds.
 const SWING_SECONDS: f32 = 0.3;
 
-/// Asks for the app's camera to turn around its target.
+/// Asks the app's camera to turn around its target.
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
-    /// Swing round to look at the target from this way off it.
+    /// Swing round, to look at the target from this direction.
     From(Vec3),
-    /// Swing by a yaw and a pitch, in radians, from where the last swing ends.
+    /// Swing by a yaw and a pitch, in radians, starting from where the last swing ends.
     Step(Vec2),
-    /// Turn by a yaw and a pitch, in radians, at once.
+    /// Turn by a yaw and a pitch, in radians, right away.
     By(Vec2),
 }
 
-/// The camera's way round to where it was asked to look from.
+/// The camera's movement to where it was asked to look from.
 pub(super) struct Swing {
-    /// The orbit as it was, its yaw the short way round from `to`'s.
+    /// The yaw and pitch at the start. The yaw is chosen so that it goes the short way round to
+    /// that of `to`.
     from: Vec2,
-    /// The yaw and pitch it ends at.
+    /// The yaw and pitch at the end.
     to: Vec2,
     seconds: f32,
-    /// The yaw and pitch it last gave the camera.
+    /// The yaw and pitch that the camera was last given.
     last: Vec2,
 }
 
 impl Swing {
     fn new(orbit: &OrbitCamera, to: Vec2) -> Self {
         let now = angles(orbit);
-        // The short way round.
+        // Go the short way round.
         let turn = (to.x - now.x + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
             - std::f32::consts::PI;
         Self {
@@ -44,7 +45,8 @@ impl Swing {
         }
     }
 
-    /// The yaw and pitch `seconds` further on, starting and ending gently.
+    /// Moves on by `seconds`, and returns the new yaw and pitch. The movement starts and ends
+    /// gently.
     fn advance(&mut self, seconds: f32) -> Vec2 {
         self.seconds += seconds;
         let along = (self.seconds / SWING_SECONDS).min(1.0);
@@ -60,8 +62,8 @@ fn angles(orbit: &OrbitCamera) -> Vec2 {
     Vec2::new(orbit.yaw, orbit.pitch)
 }
 
-/// Turns the camera as asked, and moves a swing on its way along. Anything else that turns
-/// the camera meanwhile, such as a drag, ends the swing.
+/// Turns the camera as asked, and continues a swing that is under way. If anything else turns
+/// the camera in the meantime, such as a drag, the swing ends.
 pub(super) fn turn(
     mut turns: MessageReader<Turn>,
     mut orbit: Single<&mut OrbitCamera, With<MainCamera>>,
@@ -95,7 +97,7 @@ pub(super) fn turn(
         (orbit.yaw, orbit.pitch) = on_its_way.advance(time.delta_secs()).into();
         on_its_way.last = angles(&orbit);
         if on_its_way.is_over() {
-            // As a drag leaves it, once round at most.
+            // Bring the angles into the same range as after a drag, at most one turn.
             orbit.orbit(0.0, 0.0);
             *swing = None;
         }
@@ -108,7 +110,7 @@ mod tests {
 
     use super::*;
 
-    /// An app whose camera looks from `way`, with `pass` to move its clock along.
+    /// An app whose camera looks from `way`. `pass` moves its clock forward.
     fn app(way: Vec3) -> App {
         let mut app = App::new();
         app.add_message::<Turn>()
@@ -128,7 +130,7 @@ mod tests {
 
     #[test]
     fn the_camera_swings_the_short_way_round_to_a_side() {
-        // From a little left of the back to a little right of it.
+        // Go from slightly left of the back to slightly right of it.
         let mut app = app(Vec3::new(-1.0, 0.0, -4.0));
         app.world_mut()
             .write_message(Turn::From(Vec3::new(1.0, 0.0, -4.0)));

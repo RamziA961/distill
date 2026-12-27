@@ -1,4 +1,4 @@
-//! File dialogs that tests answer. None is ever opened.
+//! File dialogs that are answered by tests. No real dialog is ever opened.
 
 use std::{
     cell::RefCell,
@@ -13,21 +13,21 @@ use rfd::AsyncFileDialog;
 use super::{Picked, Picking};
 
 thread_local! {
-    /// What is picked in the dialogs to come, or `None` to cancel. Each test has a thread of
-    /// its own, which its app's systems run on.
+    /// What the next dialogs will pick, or `None` to cancel. Each test has its own thread, on
+    /// which the systems of its app run.
     static ANSWERS: RefCell<VecDeque<Option<PathBuf>>> = RefCell::default();
-    /// Has the next dialog stay open until something is sent.
+    /// Keeps the next dialog open until something is sent.
     static HELD: RefCell<Option<Receiver<()>>> = RefCell::default();
     static SUGGESTED: RefCell<Option<String>> = RefCell::default();
 }
 
-/// Has the next dialog answered with `path`, or cancelled.
+/// Makes the next dialog answer with `path`, or cancels it if that is `None`.
 pub fn answer_next(path: Option<PathBuf>) {
     ANSWERS.with_borrow_mut(|answers| answers.push_back(path));
 }
 
-/// Has the next dialog answered with `path` once something is sent to what this gives, and
-/// stay open until then.
+/// Keeps the next dialog open until something is sent to the sender that this returns. The
+/// dialog then answers with `path`.
 pub fn answer_later(path: PathBuf) -> Sender<()> {
     let (answer, held) = mpsc::channel();
     HELD.set(Some(held));
@@ -35,7 +35,7 @@ pub fn answer_later(path: PathBuf) -> Sender<()> {
     answer
 }
 
-/// The name the last dialog to write a file suggested.
+/// The name that was suggested by the last dialog for writing a file.
 pub fn suggested() -> Option<String> {
     SUGGESTED.take()
 }
@@ -49,7 +49,7 @@ pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     picked(|path| path)
 }
 
-/// A dialog already answered, so a test need not wait for it.
+/// A dialog that has already been answered, so that a test does not have to wait for it.
 fn picked<T: Send + 'static>(of: impl FnOnce(PathBuf) -> T) -> Picking<T> {
     let answer = ANSWERS.with_borrow_mut(VecDeque::pop_front);
     let answer = answer

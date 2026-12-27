@@ -1,6 +1,6 @@
-//! Edits to the open object's pipeline, carried out for the step commands. Edits to the
-//! list of steps keep the step open in the editor and the previewed step on the same steps
-//! as they move.
+//! Changes the pipeline of the open object, for the step commands. When the list of steps
+//! changes, the same step stays open in the editor, and the same step stays previewed, even if
+//! they move.
 
 use std::collections::BTreeMap;
 
@@ -17,25 +17,26 @@ use crate::{
     ready_made::{self, READY_MADE},
 };
 
-/// What a new step's script starts as.
+/// The initial script of a new step.
 pub const BLANK_SCRIPT: &str = "\
-// `sdf` is run at each point `p` of the model, in model units, with the distance `d` the
-// steps before gave it there, and returns the new distance. Parameters are `override`
-// declarations with a default, such as `override amount: f32 = 0.1;`: change the default
-// to change the step.
+// `sdf` runs at each point `p` of the model, in model units. `d` is the distance at that
+// point after the previous steps, and `sdf` returns the new distance.
+//
+// Parameters are `override` declarations with a default value, such as
+// `override amount: f32 = 0.1;`. Change the default value to change the step.
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {
     return d;
 }
 ";
 
-/// What the first step of an object with nothing in it starts as: a ball that fills half of
-/// its work box, `side` model units a side.
+/// The initial script of the first step in an empty object. This is a ball that fills half of
+/// the work box, whose sides are `side` model units long.
 fn first_shape_script(side: f32) -> String {
     format!(
         "\
-// Adds a ball to what the steps before made. `distill::sdf` has other shapes to put in its
-// place, such as `round_box`, and other ways to join them, such as `op_smooth_union`.
+// Adds a ball to the result of the previous steps. `distill::sdf` has other shapes that can
+// replace it, such as `round_box`, and other ways to join them, such as `op_smooth_union`.
 
 import distill::sdf::{{op_union, sphere}};
 
@@ -49,7 +50,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {{
     )
 }
 
-/// Carries out a step command on the open object's pipeline.
+/// Carries out a step command on the pipeline of the open object.
 pub fn edit_steps(
     In(command): In<Command>,
     object: Option<Res<OpenObject>>,
@@ -157,8 +158,8 @@ pub fn edit_steps(
     Ok(outcome)
 }
 
-/// Writes `values` into the scripts of `steps`, or none of them if one is refused. Returns the
-/// built-in steps that the values change, as they are to be.
+/// Writes `values` into the scripts of `steps`. If one of them is refused, none are written.
+/// Returns the built-in steps that the values change, with the new values.
 fn set_values(
     values: &[NewValue],
     steps: &[PipelineStep],
@@ -207,7 +208,7 @@ fn not_loaded(step: usize) -> CommandError {
     CommandError::new(format!("Step {step}'s script has not loaded."))
 }
 
-/// Why there is no ready-made step `name`, and which there are.
+/// Says that there is no ready-made step `name`, and which ones there are.
 fn no_such_step(name: &str) -> CommandError {
     let names: Vec<&str> = READY_MADE.iter().map(|step| step.name).collect();
     CommandError::new(format!(
@@ -216,7 +217,7 @@ fn no_such_step(name: &str) -> CommandError {
     ))
 }
 
-/// `step`, if it is one of a pipeline's `count` steps.
+/// Returns `step` if a pipeline with `count` steps has it.
 fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
     if step < count {
         return Ok(step);
@@ -231,15 +232,15 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
     }))
 }
 
-/// The script of step `step` of `steps`, refused if it runs none.
+/// The script of the step number `step` of `steps`. Fails if the step does not run one.
 fn script_of(steps: &[PipelineStep], step: usize) -> Result<&Handle<ScriptSource>, CommandError> {
     steps[step]
         .script()
         .ok_or_else(|| CommandError::new(format!("Step {step} is built in: it has no script.")))
 }
 
-/// A new step to add after `steps`, running `script`, which is held in memory only. It is
-/// numbered after the steps, skipping names already taken.
+/// A new step to add after `steps`, which runs `script`. The script only exists in memory. The
+/// step gets the next number, skipping names that are already taken.
 fn new_step(
     steps: &[PipelineStep],
     script: &str,
@@ -253,20 +254,20 @@ fn new_step(
     PipelineStep::new(sources.add(ScriptSource::new(script))).named(name)
 }
 
-/// One change to the steps, at steps that exist.
+/// A single change to the steps. The steps that it refers to must exist.
 #[derive(Debug)]
 enum StepEdit {
     /// Adds a step at the end and selects it.
     Add(PipelineStep),
     Remove(usize),
-    /// Moves a step from one place to another, the steps between shifting along.
+    /// Moves a step from one position to another. The steps in between shift by one.
     Move(usize, usize),
     SetEnabled(usize, bool),
-    /// Names a step, or clears its name when the name is blank.
+    /// Names a step, or removes its name if the new one is blank.
     Rename(usize, String),
 }
 
-/// The steps, which is open in the editor and which is previewed, if any.
+/// The steps, the one that is open in the editor, and the one that is previewed, if any.
 struct StepList<'a> {
     steps: &'a mut Vec<PipelineStep>,
     selected: &'a mut usize,
@@ -285,7 +286,7 @@ impl StepList<'_> {
                     return;
                 }
                 self.steps.remove(index);
-                // The selected step stays open; if it was removed, the one after it opens.
+                // The selected step stays open. If it was removed, the one after it is opened.
                 if *self.selected > index {
                     *self.selected -= 1;
                 }
@@ -340,7 +341,7 @@ mod tests {
 
     use super::*;
 
-    /// A step told apart by `n`.
+    /// A step that can be identified by `n`.
     fn step(n: u128) -> PipelineStep {
         PipelineStep::new(Handle::Uuid(Uuid::from_u128(n), Default::default()))
     }
@@ -352,8 +353,8 @@ mod tests {
             .collect()
     }
 
-    /// Applies `edit` to steps 1 to 4, with step `selected` open and `preview` previewed,
-    /// giving the steps, the selected and the previewed step.
+    /// Applies `edit` to steps 1 to 4, while the step `selected` is open and `preview` is
+    /// previewed. Returns the steps, and which are then selected and previewed.
     fn edited(
         edit: StepEdit,
         mut selected: usize,

@@ -1,4 +1,4 @@
-//! Undoing and redoing the changes made to the steps, in the top bar.
+//! Undoes and redoes changes to the steps, from the top bar.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -11,10 +11,10 @@ use crate::{
     object::{Actor, History},
 };
 
-/// How tall the list of changes grows before it scrolls, in logical pixels.
+/// The most that the list of changes grows before it scrolls, in logical pixels.
 const HISTORY_HEIGHT: f32 = 160.0;
 
-/// Undo and redo, naming the change each would make.
+/// The buttons for undo and redo, each with the name of the change that it applies to.
 pub(super) fn undo_buttons(
     ui: &mut egui::Ui,
     history: &History,
@@ -39,8 +39,8 @@ pub(super) fn undo_buttons(
     }
 }
 
-/// A menu of the changes, newest first, each marked when an agent made it. Clicking one
-/// undoes or redoes the changes after it, or up to it, so the steps are as it left them.
+/// A menu with all changes, newest first. Those made by an agent are marked. Clicking a change
+/// undoes or redoes others until the steps are as that change left them.
 pub(super) fn menu(ui: &mut egui::Ui, history: &History, actions: &mut Actions) {
     ui.menu_button(Icon::History.glyph(), |ui| changes(ui, history, actions))
         .response

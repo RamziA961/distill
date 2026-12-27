@@ -1,13 +1,14 @@
-//! A rough look at what an entity's steps compute, in the render world, so its grid can
-//! be fitted to the result before the mesh is voxelized: see [`crate::GridRoom`]. The mesh
-//! is voxelized at cells' corners alone over the largest box the grid may take, each step
-//! that runs is run there at corners, and where the result reaches is read back. The same
-//! is then done over the box where that found a surface, with corners closer together, for
-//! parts too thin for the first to see.
+//! A rough look at what an entity's steps compute, in the render world. The grid can then be
+//! fitted to the result before the mesh is voxelized: see [`crate::GridRoom`].
 //!
-//! Far from the mesh a corner costs little: on the example cow, at the corners' spacing
-//! used, a look takes the GPU about 12 ms. A long pipeline's is spread over frames, as its
-//! runs are.
+//! The mesh is voxelized only at the corners of cells, over the largest box that the grid may
+//! take. Each step that runs then runs at those corners, and how far the result reaches is read
+//! back. The same is done again over the box where a surface was found, with corners closer
+//! together, to find parts that were too thin for the first look.
+//!
+//! Far from the mesh, a corner costs little. For the example cow, a look takes the GPU about 12
+//! ms at the spacing used here. For a long pipeline, it is spread over several frames, as runs
+//! are.
 
 use std::collections::VecDeque;
 
@@ -36,19 +37,20 @@ use crate::{
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
 };
 
-/// Asks for a rough look at what an entity's steps compute, until it is in.
+/// Asks for a rough look at what an entity's steps compute. Stays on the entity until the look
+/// has arrived.
 #[derive(Component, Clone, Debug)]
 pub(super) struct RoughLook {
     pub(super) request: RequestId,
     pub(super) steps: StepSet,
     /// The grid to look over.
     pub(super) grid: SdfGrid,
-    /// How far to nudge each value a step reads to see whether its result depends on it:
+    /// How much to move each value that a step reads, to see whether the result depends on it:
     /// see [`crate::voxelization::expected_interpolation_error`].
     pub(super) nudge: f32,
 }
 
-/// The render world's check of where a field of corners reaches.
+/// The render world's check of how far a field of corners reaches.
 #[derive(Resource)]
 pub(super) struct GpuExtentCheck(ExtentCheck);
 
@@ -78,7 +80,7 @@ impl Plugin for RoughPlugin {
     }
 }
 
-/// Looking roughly at an entity's result.
+/// Takes a rough look at an entity's result.
 pub(super) struct Look;
 
 pub(super) struct Job {
@@ -89,22 +91,22 @@ pub(super) struct Job {
     first: Option<Found>,
 }
 
-/// How far a [`Job`]'s look has got.
+/// The progress of a [`Job`]'s look.
 #[derive(Default)]
 enum Stage {
     #[default]
     Start,
     Recording(Box<Recording>),
-    /// Recorded, with what it finds on its way back.
+    /// The look has been recorded, and what it finds is on its way back.
     Sent(Sent),
 }
 
 /// What a look finds, on its way back from the GPU.
 struct Sent {
-    /// The checks not back yet of where the result reaches, then each input the grid must
-    /// hold all of.
+    /// The checks that are not back yet. The first is of how far the result reaches, followed by
+    /// one for each input that must lie completely in the grid.
     probes: VecDeque<ExtentProbe>,
-    /// What those that are back found, in order.
+    /// What the checks that are back found, in order.
     extents: Vec<CornerExtent>,
     counts: CornersCounts,
 }
@@ -133,19 +135,20 @@ impl Sent {
 
 /// What a rough look found.
 pub(super) struct Found {
-    /// Where the result reaches.
+    /// How far the result reaches.
     pub(super) extent: CornerExtent,
-    /// Where each input reaches of those steps that need all of its surface in the grid.
+    /// How far the inputs reach of those steps that need the whole surface of their input in the
+    /// grid.
     pub(super) inputs: Vec<CornerExtent>,
-    /// How far past its output's band each step that runs reads, in order, or why that could
-    /// not be read back.
+    /// How far each step that runs reads past its output's band, in order, or why this could not
+    /// be read back.
     pub(super) reads: Result<Vec<Reads>, String>,
 }
 
-/// A rough look partly recorded.
+/// A rough look that is partly recorded.
 struct Recording {
     run: CornersRun,
-    /// The checks of where inputs the grid must hold all of reach.
+    /// The checks of how far the inputs reach that must lie completely in the grid.
     inputs: Vec<ExtentProbe>,
 }
 
@@ -154,7 +157,7 @@ impl RenderJob for Look {
     type Filter = ();
     type Key = RequestId;
     type Job = Job;
-    /// What it found, or why it could not be made.
+    /// What the look found, or why it could not be made.
     type Done = Result<Found, String>;
     type Param = (
         Option<SRes<GpuVoxelizer>>,
@@ -217,10 +220,11 @@ impl RenderJob for Look {
 }
 
 impl Job {
-    /// What the looks found together, now that the one sent found `found`; or `None` with a
-    /// closer look to make over where that reaches.
+    /// Combines what the looks found, now that the last one sent has returned `found`. Returns
+    /// `None` if a closer look is still to be made, over the box where a surface was found.
     fn found(&mut self, found: Found, device: &RenderDevice) -> Option<Found> {
-        // What the steps read is as the first look found it: it saw all of that.
+        // For how far the steps read, use what the first look found, because it covered
+        // everything.
         if let Some(rough) = self.first.take() {
             let inputs = rough.inputs.into_iter().zip(&found.inputs);
             return Some(Found {
@@ -260,20 +264,20 @@ impl Recording {
         }
     }
 
-    /// Records as much more of `job`'s look as may be in flight, and returns whether all of
-    /// it now is.
+    /// Records as much more of the look for `job` as may be in flight, and returns whether all
+    /// of it has now been recorded.
     fn record(&mut self, job: &Job, check: &ExtentCheck, gpu: &Gpu, encoder: &mut Encoder) -> bool {
         let Self { run, inputs } = self;
         run.record(gpu, encoder, |commands, step, output| {
             if job.look.steps.programs[step].needs_whole_surface() {
-                // Its output's surface is its input's.
+                // The surface of this step's output is that of its input.
                 inputs.push(check.record(gpu.device.wgpu_device(), commands, output));
             }
         })
     }
 
-    /// Records the check of where the result reaches, once the rest is recorded, and has it
-    /// and what else the look finds read back.
+    /// Records the check of how far the result reaches, once everything else has been recorded.
+    /// Then starts reading back what the look finds.
     fn send(self, check: &ExtentCheck, device: &RenderDevice, encoder: &mut Encoder) -> Stage {
         let result = check.record(device.wgpu_device(), encoder.get(), self.run.result());
         let mut probes = VecDeque::from(self.inputs);

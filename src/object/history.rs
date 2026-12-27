@@ -1,14 +1,16 @@
-//! Undo, redo and the record of changes to the open object's steps: what each change was,
-//! who made it, and the steps before and after it.
+//! Undo, redo and the history of changes to the steps of the open object. The history has what
+//! each change was, who made it, and the steps before and after it.
 //!
-//! Changes are found by comparing the steps with those last noted, so every way of changing
-//! them is recorded alike: a command, from the pipeline window, the keys or the control
-//! server, is noted as soon as it has run, with who sent it; anything else, such as an edit
-//! typed into the script editor once it settles, is noted at the end of the frame as the
-//! user's. A run of changes to the same name, value or script, by the same hand and close
-//! together, is one change. Undoing puts the steps back as they were, reusing the scripts
-//! already there so that only those that differ compile again. Opening or importing an
-//! object starts the record again.
+//! Changes are found by comparing the steps with those that were last recorded. This records
+//! every kind of change in the same way. A command from the pipeline window, the keys or the
+//! control server is recorded as soon as it has run, together with who sent it. Anything else,
+//! such as an edit in the script editor once it has settled, is recorded at the end of the frame
+//! as the user's.
+//!
+//! If the same person or agent changes the same name, value or script several times in quick
+//! succession, this counts as one change. Undoing puts the steps back as they were. It reuses
+//! the scripts that are already there, so that only those that differ are compiled again.
+//! Opening or importing an object starts a new history.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
@@ -24,11 +26,11 @@ use describe::{Merge, describe};
 
 mod describe;
 
-/// How many changes are kept to undo; older ones are forgotten.
+/// How many changes can be undone. Older ones are forgotten.
 const KEPT: usize = 200;
 
-/// How close together, in seconds, changes to the same name, value or script are taken as
-/// one.
+/// Changes to the same name, value or script count as one if they are at most this many seconds
+/// apart.
 const MERGE_SECONDS: f64 = 2.0;
 
 /// Who made a change.
@@ -40,33 +42,36 @@ pub enum Actor {
     Agent,
 }
 
-/// One change to the steps.
+/// A change to the steps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     before: Vec<StepFile>,
     after: Vec<StepFile>,
-    /// What it was, in a few words: "Added hollow".
+    /// What the change was, in a few words: "Added hollow".
     pub change: String,
     pub by: Actor,
-    /// What later changes it takes in, if any.
+    /// Which later changes are merged into this one, if any.
     merges: Option<Merge>,
-    /// When it last changed, in seconds.
+    /// When the change was last updated, in seconds.
     at: f64,
 }
 
-/// The changes made to the open object's steps, oldest first, some of them perhaps undone.
+/// The changes to the steps of the open object, oldest first. The last ones may have been
+/// undone.
 #[derive(Resource, Debug, Default)]
 pub struct History {
     entries: Vec<Entry>,
-    /// How many of the entries are in effect; those after them are undone, to redo.
+    /// How many of the entries are in effect. Those after them have been undone and can be
+    /// redone.
     done: usize,
-    /// The steps as last noted, and the pipeline they are of.
+    /// The steps as they were last recorded, and the pipeline that they belong to.
     current: Option<(AssetId<Pipeline>, Vec<StepFile>)>,
-    /// How many changes have been noted, undoing, redoing and opening an object included.
+    /// How many changes have been recorded. This includes undoing, redoing and opening an
+    /// object.
     version: u64,
 }
 
-/// Which way to move through the history.
+/// The direction in which to move through the history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Undo,
@@ -74,7 +79,7 @@ pub enum Move {
 }
 
 impl History {
-    /// The changes, oldest first, each with whether it is in effect or undone.
+    /// The changes, oldest first. Each comes with whether it is in effect, as opposed to undone.
     pub fn entries(&self) -> impl DoubleEndedIterator<Item = (&Entry, bool)> + ExactSizeIterator {
         self.entries
             .iter()
@@ -82,24 +87,25 @@ impl History {
             .map(|(index, entry)| (entry, index < self.done))
     }
 
-    /// A number that no two states of the steps share, for telling whether they have changed.
+    /// A number that is different for every state of the steps, for checking whether they have
+    /// changed.
     pub fn version(&self) -> u64 {
         self.version
     }
 
-    /// The change undo would take back.
+    /// The change that undo would take back.
     pub fn to_undo(&self) -> Option<&Entry> {
         self.done.checked_sub(1).map(|index| &self.entries[index])
     }
 
-    /// The change redo would put back.
+    /// The change that redo would bring back.
     pub fn to_redo(&self) -> Option<&Entry> {
         self.entries.get(self.done)
     }
 
-    /// Notes the steps of `pipeline` as they are now, `steps`, as changed by `by` at `now`
-    /// if they differ from those last noted. Other steps than the pipeline's last noted
-    /// start the record again.
+    /// Records `steps`, the current steps of `pipeline`. If they differ from those last
+    /// recorded, the change is recorded as made by `by` at the time `now`. If the last recorded
+    /// steps belong to another pipeline, a new history starts.
     fn note(&mut self, pipeline: AssetId<Pipeline>, steps: Vec<StepFile>, by: Actor, now: f64) {
         let before = match self.current.take() {
             Some((noted, before)) if noted == pipeline => before,
@@ -125,12 +131,13 @@ impl History {
                     && last.by == by
                     && now - last.at < MERGE_SECONDS =>
             {
-                // Described from where the run started: "Renamed grow to swell".
+                // Describe the change from the state at the start of the run: "Renamed grow to
+                // swell".
                 last.change = describe(&last.before, &steps).0;
                 last.after = steps.clone();
                 last.at = now;
                 if last.before == last.after {
-                    // Changed and changed back: nothing to undo.
+                    // The change was reversed, so there is nothing to undo.
                     self.entries.pop();
                 }
             }
@@ -152,9 +159,9 @@ impl History {
         self.current = Some((pipeline, steps));
     }
 
-    /// Keeps the last change open at `now` to take in more of the same, while the user still
-    /// holds what makes it, such as a value being dragged: however long it is held, it is one
-    /// change.
+    /// Keeps the last change open at the time `now`, so that more of the same can be merged into
+    /// it. This is for when the user is still holding something, such as a value that is being
+    /// dragged. However long it is held, it is one change.
     pub fn hold(&mut self, now: f64) {
         if let Some(last) = self.entries.last_mut()
             && now - last.at < MERGE_SECONDS
@@ -163,9 +170,9 @@ impl History {
         }
     }
 
-    /// Moves one change back or forward, answering with the change and the steps to put in
-    /// place, or `None` if there is nothing that way. The next change noted after them is
-    /// not taken into the one moved over.
+    /// Moves back or forward by one change. Returns the change and the steps to put in place, or
+    /// `None` if there is nothing in that direction. The next change that is recorded is not
+    /// merged into the one that this moved past.
     fn step(&mut self, to: Move) -> Option<(String, Vec<StepFile>)> {
         let (index, steps) = match to {
             Move::Undo => {
@@ -189,8 +196,9 @@ impl History {
     }
 }
 
-/// Puts `steps` in `pipeline`, reusing its scripts: first those that already hold a step's
-/// text, then any other, so only the scripts that differ compile again.
+/// Puts `steps` into `pipeline` and reuses its scripts, so that only those that differ are
+/// compiled again. Scripts that already have the text of a step are used first, and then any
+/// others.
 fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<ScriptSource>) {
     let mut unused: Vec<Option<Handle<ScriptSource>>> = pipeline
         .steps
@@ -201,7 +209,7 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
     let text_of = |handle: &Handle<ScriptSource>, sources: &Assets<ScriptSource>| {
         sources.get(handle).map(|source| source.text.clone())
     };
-    // Scripts already holding each step's text; a built-in step needs none.
+    // The scripts that already have the text of a step. A built-in step does not need one.
     let mut scripts: Vec<Option<Handle<ScriptSource>>> = steps
         .iter()
         .map(|step| {
@@ -214,7 +222,8 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
             unused[found].take()
         })
         .collect();
-    // The rest take what is left over, given the step's text, or new scripts.
+    // The other steps get the scripts that are left, with the text of the step put in, or new
+    // scripts.
     let mut left = unused.into_iter().flatten();
     for (script, step) in scripts.iter_mut().zip(steps) {
         let (None, Some(ScriptFile { text, .. })) = (&script, step.script()) else {
@@ -241,7 +250,7 @@ fn restore(steps: &[StepFile], pipeline: &mut Pipeline, sources: &mut Assets<Scr
         .collect();
 }
 
-/// What noting and moving through the history touch.
+/// What is needed to record changes and to move through the history.
 #[derive(SystemParam)]
 pub struct Steps<'w> {
     object: Option<Res<'w, OpenObject>>,
@@ -252,8 +261,8 @@ pub struct Steps<'w> {
 }
 
 impl Steps<'_> {
-    /// Notes the open object's steps as `by`'s, if they have loaded: its pipeline and every
-    /// script. A pipeline not there is not one with no steps.
+    /// Records the current steps of the open object as made by `by`, if the pipeline and every
+    /// script have loaded. A pipeline that has not loaded is not the same as one without steps.
     fn note(&mut self, by: Actor) {
         let Some(object) = self
             .object
@@ -270,19 +279,20 @@ impl Steps<'_> {
     }
 }
 
-/// Notes any change to the steps since they were last noted as `by`'s: around each command.
+/// Records any change to the steps since the last time as made by `by`. This runs before and
+/// after each command.
 pub fn note_changes(In(by): In<Actor>, mut steps: Steps) {
     steps.note(by);
 }
 
-/// Notes a change made other than by a command, as the user's: at the end of a frame in
-/// which the pipeline or a script changed, or another object opened.
+/// Records a change that was not made by a command, as the user's. This runs at the end of a
+/// frame in which the pipeline or a script changed, or in which another object was opened.
 pub fn note_other_changes(
     mut steps: Steps,
     mut pipeline_events: MessageReader<AssetEvent<Pipeline>>,
     mut script_events: MessageReader<AssetEvent<ScriptSource>>,
 ) {
-    // Both read through, so neither is left for the next frame.
+    // Read all of both, so that nothing is left for the next frame.
     let pipelines = pipeline_events.read().count();
     let scripts = script_events.read().count();
     let opened = steps
@@ -294,8 +304,8 @@ pub fn note_other_changes(
     }
 }
 
-/// Undoes or redoes a change, for the undo and redo commands. Edits settling in the editor
-/// go in first, as the user's change, so undo takes them back first.
+/// Undoes or redoes a change, for the undo and redo commands. Edits that are still settling in
+/// the editor are put in first, as a change by the user, so they are the first to be undone.
 pub fn move_history(
     In(to): In<Move>,
     mut steps: Steps,
@@ -311,7 +321,8 @@ pub fn move_history(
         .as_deref()
         .map(|object| (object.pipeline.clone(), object.model))
         .ok_or_else(|| CommandError::new("No object is open."))?;
-    // Before moving through the history, which must not move without the steps.
+    // Check this before moving through the history, because the history must not move if the
+    // steps cannot.
     if steps.pipelines.get(&pipeline).is_none() {
         return Err(CommandError::new("The pipeline has not loaded yet."));
     }
@@ -380,7 +391,7 @@ mod tests {
         history.note(id, steps(), Actor::You, 0.0);
         history.note(id, steps()[..2].to_vec(), Actor::You, 1.0);
         history.step(Move::Undo);
-        // Putting the restored steps is not itself a change.
+        // Putting the restored steps in place is not a change of its own.
         history.note(id, steps(), Actor::You, 1.5);
         assert!(history.to_redo().is_some());
         let mut renamed = steps();
@@ -410,11 +421,11 @@ mod tests {
             history.to_undo().unwrap().change,
             "Set amount on grow to 0.3"
         );
-        // Long after, or by someone else, is a change of its own.
+        // A change that is much later, or by someone else, is a separate one.
         history.note(id, with(0.4), Actor::You, 9.0);
         history.note(id, with(0.5), Actor::Agent, 9.5);
         assert_eq!(history.entries().count(), 3);
-        // Changed back within the run: nothing left to undo of it.
+        // This was changed back within the same run, so there is nothing left to undo.
         history.note(id, with(0.4), Actor::Agent, 10.0);
         assert_eq!(history.entries().count(), 2);
     }
@@ -437,7 +448,7 @@ mod tests {
         }
         history.note(id, with(0.2), Actor::You, 20.0);
         assert_eq!(history.entries().count(), 1);
-        // Let go of, and picked up again long after.
+        // The value was released, and grabbed again much later.
         history.hold(40.0);
         history.note(id, with(0.3), Actor::You, 40.5);
         assert_eq!(history.entries().count(), 2);
@@ -458,7 +469,8 @@ mod tests {
         assert_eq!(history.to_undo().unwrap().change, "Renamed grow to swell");
     }
 
-    /// A world with an object of `steps()` open, noted, and its pipeline's handle.
+    /// A world in which an object with `steps()` is open and recorded, and the handle of its
+    /// pipeline.
     fn world_with_object() -> (World, Handle<Pipeline>) {
         let mut world = World::new();
         world.init_resource::<History>();
@@ -488,7 +500,7 @@ mod tests {
     #[test]
     fn a_change_made_before_a_command_is_not_taken_for_the_commands() {
         let (mut world, pipeline) = world_with_object();
-        // An edit settling in the script editor, in the same frame as the agent's command.
+        // An edit settles in the script editor in the same frame as the agent's command.
         let script = world
             .resource::<Assets<Pipeline>>()
             .get(&pipeline)
@@ -570,7 +582,7 @@ mod tests {
         app.update();
         assert!(app.world().resource::<History>().to_undo().is_none());
 
-        // Typed into the script editor, settled.
+        // This was typed into the script editor and has settled.
         app.world_mut()
             .resource_mut::<Assets<ScriptSource>>()
             .get_mut(&script)

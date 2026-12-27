@@ -1,4 +1,4 @@
-//! The library's patterns, run on the GPU over the sphere's grid.
+//! Runs the library's patterns on the GPU, over the sphere's grid.
 
 use distill_core::SdfGrid;
 use glam::{UVec3, Vec2, Vec3};
@@ -8,8 +8,8 @@ use super::{
     voxels,
 };
 
-/// Each pattern, as a script writes it at `q`, and the most it changes by per unit along an
-/// axis of `q`.
+/// Each pattern, as a script calls it at `q`, and the most that it can change for each unit
+/// along an axis of `q`.
 const PATTERNS: [(&str, f32); 6] = [
     ("wood(q)", 9.0),
     ("cells(q)", 4.0),
@@ -19,8 +19,9 @@ const PATTERNS: [(&str, f32); 6] = [
     ("scales(q.xy)", 16.0),
 ];
 
-/// `pattern` at every voxel, where `q` is `at`. It is run as a field within a voxel of its
-/// surface everywhere, so that bricks hold every value of it.
+/// The value of `pattern` at every voxel, where `at` is the expression for `q`. The pattern runs
+/// as a field that is within a voxel of its surface everywhere, so that bricks hold all of its
+/// values.
 fn heights(grid: &SdfGrid, pattern: &str, at: &str) -> Vec<f32> {
     let source = format!(
         "import distill::pattern::{{around, cells, hexagons, knurl, scales, weave, wood}};
@@ -66,7 +67,7 @@ fn patterns_are_heights_from_0_to_1_without_jumps() {
     }
 }
 
-/// So that `around` can wrap them.
+/// The patterns must repeat so that `around` can wrap them.
 #[test]
 fn flat_patterns_repeat_every_unit_along_x() {
     let grid = grid();
@@ -82,7 +83,8 @@ fn flat_patterns_repeat_every_unit_along_x() {
     }
 }
 
-/// Points at whole and half steps, their height falling evenly to the grooves between.
+/// There is a point at every whole and half step. The height falls evenly from each to the
+/// grooves between them.
 #[test]
 fn knurls_are_points_in_a_diamond_grid() {
     let grid = grid();
@@ -96,7 +98,8 @@ fn knurls_are_points_in_a_diamond_grid() {
     );
     assert_field(&grid, &values, 1e-4, |_, p| {
         let q = Vec2::new(p.x, p.y) * 2.0;
-        // The nearest point, on one of two square grids, measured along the diamond's sides.
+        // The distance to the nearest point on one of two square grids, measured along the sides
+        // of the diamond.
         let from = |middle: Vec2| {
             let r = (q - middle - (q - middle).round()).abs();
             r.x + r.y
@@ -106,7 +109,8 @@ fn knurls_are_points_in_a_diamond_grid() {
     });
 }
 
-/// Wrapped twelve times round, a turn by a twelfth changes nothing, the seam included.
+/// If a pattern is wrapped twelve times round, turning by a twelfth changes nothing, not even at
+/// the seam.
 #[test]
 fn a_pattern_wrapped_around_meets_itself() {
     let grid = grid();
@@ -136,8 +140,8 @@ fn a_pattern_wrapped_around_meets_itself() {
     }
 }
 
-/// On a sphere about the origin the normal is the way out from it, and the three sides'
-/// shares add up to 1.
+/// On a sphere around the origin, the normal points straight away from the origin, and the
+/// shares of the three sides add up to 1.
 #[test]
 fn a_surface_faces_away_from_the_solid() {
     let grid = grid();
@@ -161,14 +165,15 @@ fn a_surface_faces_away_from_the_solid() {
     });
 }
 
-/// On eggs taller than wide, wider than tall and round, a small square of the surface is a
-/// square of the pattern, smaller the nearer the axis.
+/// On an egg, a small square of the surface is also a square of the pattern, and gets smaller
+/// towards the axis. This is checked for eggs that are taller than wide, wider than tall, and
+/// round.
 #[test]
 fn a_pattern_on_an_egg_keeps_its_proportions() {
     const COUNT: f32 = 12.0;
     let grid = grid();
     for (radius, half_height) in [(0.5, 0.9), (0.9, 0.5), (0.8, 0.8)] {
-        // `around_egg`'s place up the pattern, which is the same all the way round.
+        // The position up the pattern from `around_egg`, which is the same all the way round.
         let source = format!(
             "import distill::pattern::around_egg;
              import distill::script::voxel_size;
@@ -192,7 +197,7 @@ fn a_pattern_on_an_egg_keeps_its_proportions() {
                     .map(|axis| (up(v + axis) - up(v - axis)) / (2.0 * grid.voxel_size)),
             );
             let across = COUNT / (std::f32::consts::TAU * r);
-            // Along the surface only.
+            // Only move along the surface.
             let egg = Vec3::new(radius, half_height, radius);
             let ratio = slope.reject_from(p / (egg * egg)).length() / across;
             assert!(
@@ -205,7 +210,8 @@ fn a_pattern_on_an_egg_keeps_its_proportions() {
     }
 }
 
-/// Its axis on a column of voxels, where the way round is not told and the pattern has no size.
+/// The egg's axis lies on a column of voxels. There, the direction around the axis is undefined
+/// and the pattern has no size.
 #[test]
 fn a_pattern_on_an_egg_is_a_number_along_its_axis() {
     let grid = grid();
@@ -220,7 +226,7 @@ fn a_pattern_on_an_egg_is_a_number_along_its_axis() {
         axis.x, axis.z
     );
     let values = run(&grid, &[(&source, &[])]);
-    // The ball itself there, its tips included.
+    // The result there is the ball itself, including its tips.
     assert_field(&grid, &values, 1e-3, |v, p| {
         let on_axis = v.x == grid.resolution.x / 2 && v.z == grid.resolution.z / 2;
         on_axis.then_some(p.length() - 1.0)

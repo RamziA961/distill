@@ -70,12 +70,12 @@ var<storage, read> counter: Counted;
 @group(1) @binding(2)
 var<storage, read_write> labels: array<u32>;
 
-// For each part, another part of the same piece with a lower index, or itself if it has the
-// lowest. Following these leads to the piece's first part. `judge` then replaces each with 1 if
-// the part is loose, or 0 if it is kept.
+// For each part, another part of the same piece with a lower index, or the part itself if it has
+// the lowest. Following these links leads to the piece's first part. `judge` then replaces each
+// link with 1 if the part is loose, or 0 if it is kept.
 //
 // Index 0 is not a part. It counts the shared parts taken so far, and after `judge` it is 1 if
-// any piece is loose. After it come one part for each brick, then the shared parts, then one
+// any piece is loose. It is followed by one part for each brick, then the shared parts, then one
 // part for each cell.
 @group(1) @binding(3)
 var<storage, read_write> parents: array<atomic<u32>>;
@@ -129,7 +129,7 @@ var loose_corners: texture_storage_2d<r32uint, write>;
 
 const CELL_IS_LOOSE: u32 = 1u << 31u;
 
-// `loose_corners` and `loose_voxels`, as the passes that write the output read them. The points of
+// `loose_corners` and `loose_voxels`, bound for the passes that write the output. The points of
 // the kept surface are in `known`, from `true_distances.wesl`.
 @group(2) @binding(1)
 var known_corners: texture_2d<u32>;
@@ -507,9 +507,9 @@ fn is_loose_part(id: vec3<u32>) -> bool {
     return atomicLoad(&parents[part_at(slot, local.y + local.z * 8u, local.x)]) != 0u;
 }
 
-// For the brick that `find_apart` is at. `inside_rows` says which voxels are inside: 9 by 9
-// rows of 9 voxels, as it includes the first voxels of the next cells. `loose_rows` says which of
-// the brick's own voxels are loose, with four rows in each word.
+// These belong to the brick that `find_apart` is working on. `inside_rows` says which voxels are
+// inside: 9 by 9 rows of 9 voxels, as it includes the first voxels of the next cells.
+// `loose_rows` says which of the brick's own voxels are loose, with four rows in each word.
 var<private> inside_rows: array<u32, 81>;
 var<private> loose_rows: array<u32, 16>;
 
@@ -569,7 +569,8 @@ fn find_apart(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var y = 0u; y <= last.y; y++) {
             let row = inside_rows[y + z * SIDE];
             for (var axis = 0u; axis < 3u; axis++) {
-                // The voxels where the surface passes between them and the next one along `axis`.
+                // The voxels for which the surface passes between them and the next voxel along
+                // `axis`.
                 var changes = 0u;
                 if (axis == 0u) {
                     changes = (row ^ (row >> 1u)) & ((1u << last.x) - 1u);
@@ -699,9 +700,9 @@ fn nearest_known(of_loose: bool, cell: vec3<u32>, voxel: vec3<f32>) -> f32 {
     return nearest;
 }
 
-// Whether any voxel in the brick of `cell` may need measuring again. This tests the middle of the
-// brick, and every voxel is within 8 voxels of that. The two distances can therefore differ by up
-// to 16 more than they do there.
+// Whether any voxel in the brick of `cell` may need measuring again. Only the middle of the
+// brick is tested. Every voxel is within 8 voxels of the middle, so each of the two distances
+// can differ by up to 8 from its value there, and the difference between them by up to 16.
 fn may_be_near_loose(cell: vec3<u32>) -> bool {
     let middle = vec3<f32>(cell * BRICK) + 0.5 * f32(BRICK);
     let loose = nearest_known(true, cell, middle);

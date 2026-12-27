@@ -1,6 +1,6 @@
-//! Questions about a field sampled on a grid: how far the solid reaches, where a ray
-//! meets the surface, and the field's value at a point. They answer measurements of a model
-//! as a pipeline leaves it, from the voxels alone.
+//! Answers questions about a field sampled on a grid: how far the solid reaches, where a ray
+//! meets the surface, and what the field's value is at a point. Models are measured this way
+//! after a pipeline has run, from the voxels alone.
 
 use glam::{IVec3, UVec3, Vec2, Vec3};
 
@@ -10,9 +10,10 @@ use crate::{
     sparse::{BRICK, SparseField, box_indices},
 };
 
-/// A field's values on a grid, negative inside: one per voxel, or a [`SparseField`]'s
-/// bricks near the surface and its coarse grid elsewhere. Both answer the same questions;
-/// see [`SparseField`] for where a sparse field's answers differ from the dense one's.
+/// A field's values on a grid, which are negative inside the solid. The field is either dense,
+/// with one value per voxel, or a [`SparseField`], with bricks near the surface and a coarse
+/// grid elsewhere. Both answer the same questions; [`SparseField`] says where a sparse field's
+/// answers differ from a dense one's.
 #[derive(Clone, Copy, Debug)]
 pub struct Field<'a> {
     pub grid: SdfGrid,
@@ -21,7 +22,7 @@ pub struct Field<'a> {
 
 #[derive(Clone, Copy, Debug)]
 enum Values<'a> {
-    /// One per voxel, in the grid's storage order.
+    /// One value per voxel, in the grid's storage order.
     Dense(&'a [f32]),
     Sparse(&'a SparseField),
 }
@@ -30,18 +31,19 @@ enum Values<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub point: Vec3,
-    /// How far along the ray, from its origin.
+    /// The distance along the ray, from its origin.
     pub distance: f32,
-    /// Whether the ray passes from outside to inside there; false when it starts inside
-    /// and is leaving.
+    /// Whether the ray passes from outside to inside here. It is false when the ray is leaving
+    /// the solid.
     pub entering: bool,
 }
 
-/// How finely a ray is stepped along, in voxels: fine enough not to step over a wall two
-/// voxels thick.
+/// The distance between samples along a ray, in voxels. It is small enough that a ray does not
+/// step over a wall two voxels thick.
 const RAY_STEP_VOXELS: f32 = 0.5;
 
-/// Halvings that place a crossing once a step has found it: far below a voxel.
+/// How many times the interval around a crossing is halved to place the crossing. The result is
+/// accurate to far less than a voxel.
 const BISECTIONS: u32 = 24;
 
 /// The steps from a voxel to the six that share a face with it.
@@ -54,7 +56,7 @@ const NEIGHBOURS: [IVec3; 6] = [
     IVec3::NEG_Z,
 ];
 
-/// A box of voxels or cells, from `first` to `last`, both in it.
+/// A box of voxels or cells, from `first` to `last`, including both.
 #[derive(Clone, Copy)]
 struct IndexBox {
     first: UVec3,
@@ -62,14 +64,15 @@ struct IndexBox {
 }
 
 impl IndexBox {
-    /// Every index in the box, x fastest.
+    /// Every index in the box, with x changing fastest.
     fn iter(self) -> impl Iterator<Item = UVec3> {
         box_indices(self.last - self.first + 1).map(move |index| self.first + index)
     }
 }
 
 impl<'a> Field<'a> {
-    /// The field `values` holds on `grid`, or `None` if it does not hold one per voxel.
+    /// The field that `values` holds on `grid`, or `None` if there is not exactly one value per
+    /// voxel.
     pub fn new(grid: SdfGrid, values: &'a [f32]) -> Option<Self> {
         (values.len() == grid.voxel_count()).then_some(Self {
             grid,
@@ -77,7 +80,7 @@ impl<'a> Field<'a> {
         })
     }
 
-    /// The field `sparse` holds.
+    /// The field that `sparse` holds.
     pub fn sparse(sparse: &'a SparseField) -> Self {
         Self {
             grid: sparse.grid(),
@@ -85,9 +88,9 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// The sparse field, if a cell without a brick may be taken as of one sign: a reader
-    /// that crosses such cells whole reads a dense field, or one that leaked, voxel by
-    /// voxel instead.
+    /// The sparse field, if every cell without a brick can be treated as lying wholly on one
+    /// side of the surface. Code that uses this skips over such cells whole. For a dense field,
+    /// or a sparse one that leaked, this is `None`, and the field has to be read voxel by voxel.
     pub(crate) fn by_cells(&self) -> Option<&'a SparseField> {
         match self.values {
             Values::Sparse(sparse) if sparse.one_sign_without_bricks() => Some(sparse),
@@ -95,10 +98,12 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// The values the field is made of: every voxel's for a dense field; a sparse one's
-    /// coarse corners and bricks. Every value [`Self::at`] gives lies between the least and
-    /// the greatest of them, as one away from the bricks is its corners interpolated, and
-    /// they are many fewer than the voxels.
+    /// The values the field is stored as. For a dense field, that is the value of every voxel.
+    /// For a sparse field, it is the values at the coarse corners and in the bricks, which are
+    /// far fewer.
+    ///
+    /// Every value that [`Self::at`] gives lies between the least and the greatest of these,
+    /// because values away from the bricks are interpolated from the corners.
     pub fn values_held(&self) -> Box<dyn Iterator<Item = f32> + '_> {
         match self.values {
             Values::Dense(values) => Box::new(values.iter().copied()),
@@ -108,7 +113,7 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// The field at voxel `index`'s centre.
+    /// The field at the centre of voxel `index`.
     pub fn at(&self, index: UVec3) -> f32 {
         match self.values {
             Values::Dense(values) => values[self.grid.linear_index(index)],
@@ -116,11 +121,13 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// The cubes of eight neighbouring voxels, each by its lowest, that the surface may
-    /// pass through: every one of the grid's; of a sparse field's, those in cells with
-    /// bricks, unless it leaked. A cube's voxels all lie in one cell's brick, and a cell
-    /// without one has no change of sign across it or to the voxels past it its brick
-    /// would hold.
+    /// The cubes of eight neighbouring voxels that the surface may pass through, each given by
+    /// its lowest voxel.
+    ///
+    /// For a dense field, or a sparse one that leaked, that is every cube in the grid. For other
+    /// sparse fields, it is the cubes in cells with bricks. The voxels of a cube all lie in one
+    /// cell's brick, and where a cell has no brick, the values that its brick would hold all
+    /// have the same sign.
     pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + '_> {
         let cubes = self.grid.resolution.saturating_sub(UVec3::ONE);
         match self.by_cells() {
@@ -133,15 +140,16 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// Whether voxel `index`'s centre is in the solid: whether [`Self::at`] is negative there,
-    /// found without it where the voxel's cell is on one side of the surface.
+    /// Whether the centre of voxel `index` is in the solid, meaning that [`Self::at`] is
+    /// negative there. The value itself is not computed when the voxel's cell lies wholly on one
+    /// side of the surface.
     pub fn is_solid(&self, index: UVec3) -> bool {
         let known = (self.by_cells()).and_then(|sparse| sparse.side_between(index, index));
         known.unwrap_or_else(|| self.at(index) < 0.0)
     }
 
-    /// The field at voxel `index` and the seven after it along the axes, bit 0 of each one's
-    /// place standing for +x, bit 1 for +y and bit 2 for +z.
+    /// The field at voxel `index` and at the seven voxels after it along the axes. In each one's
+    /// position in the array, bit 0 stands for +x, bit 1 for +y and bit 2 for +z.
     pub(crate) fn cube(&self, index: UVec3) -> [f32; 8] {
         match self.values {
             Values::Dense(_) => std::array::from_fn(|i| {
@@ -152,15 +160,16 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// The field at `p`, interpolated between voxel centres; outside the grid, the value at
-    /// its nearest edge. The same as the scripts' `sample_sdf`.
+    /// The field at `p`, interpolated between voxel centres. Outside the grid, it is the value
+    /// at the grid's nearest edge. This matches `sample_sdf` in scripts.
     pub fn sample(&self, p: Vec3) -> f32 {
         let g = (p - self.grid.min) / self.grid.voxel_size - 0.5;
         trilinear(self.grid.resolution, g, |index| self.at(index))
     }
 
-    /// The direction the field rises fastest at `p`, by central differences a voxel apart:
-    /// out of the solid, square to the surface near it. `None` where the field is flat.
+    /// The direction in which the field rises fastest at `p`, from central differences one voxel
+    /// apart. Near the surface, it points out of the solid, perpendicular to the surface. It is
+    /// `None` where the field is flat.
     pub fn normal(&self, p: Vec3) -> Option<Vec3> {
         let h = self.grid.voxel_size;
         let difference = |axis: Vec3| self.sample(p + axis * h) - self.sample(p - axis * h);
@@ -172,9 +181,10 @@ impl<'a> Field<'a> {
         .try_normalize()
     }
 
-    /// The solid's volume: each voxel counts in full when its centre is half a voxel or
-    /// more inside, not at all half a voxel or more outside, and in part between, as the
-    /// surface crosses it. Exact for a flat surface through a voxel square to an axis.
+    /// The solid's volume. A voxel counts in full when its centre is at least half a voxel
+    /// inside, and not at all when its centre is at least half a voxel outside. In between, it
+    /// counts in part, as the surface crosses it. This is exact for a flat surface perpendicular
+    /// to an axis.
     pub fn volume(&self) -> f32 {
         let h = self.grid.voxel_size;
         let filled = match self.values {
@@ -184,8 +194,9 @@ impl<'a> Field<'a> {
         (filled * f64::from(h).powi(3)) as f32
     }
 
-    /// Whether `p` is in the solid: whether [`Self::sample`] is negative there, found without
-    /// it where every voxel it would read is in cells on one side of the surface.
+    /// Whether `p` is in the solid, meaning that [`Self::sample`] is negative there. The value
+    /// itself is not computed when every voxel it would read is in cells on one side of the
+    /// surface.
     fn is_inside(&self, p: Vec3) -> bool {
         let known = self.by_cells().and_then(|sparse| {
             let base = ((p - self.grid.min) / self.grid.voxel_size - 0.5).floor();
@@ -199,15 +210,18 @@ impl<'a> Field<'a> {
         known.unwrap_or_else(|| self.sample(p) < 0.0)
     }
 
-    /// The rectangle around the solid where the plane through `point` spanned by the unit,
-    /// square axes `u` and `v` crosses it, as its corners along them from `point`. The plane
-    /// is sampled a voxel apart within the grid, and the rectangle reaches to where the
-    /// surface crosses between a sample inside and one outside, found by interpolating
-    /// between the two. `None` when no sample is inside.
+    /// The rectangle around the part of the solid that a plane cuts through. The plane passes
+    /// through `point` and is spanned by `u` and `v`, which must be unit vectors perpendicular
+    /// to each other. The rectangle is returned as its two opposite corners, measured along `u`
+    /// and `v` from `point`.
+    ///
+    /// The plane is sampled one voxel apart, within the grid. Each side of the rectangle lies
+    /// where the surface crosses between a sample inside and the next one outside, found by
+    /// interpolating between the two. The result is `None` when no sample is inside.
     pub fn extent_in_plane(&self, point: Vec3, u: Vec3, v: Vec3) -> Option<(Vec2, Vec2)> {
         let h = self.grid.voxel_size;
         let bounds = self.grid.bounds();
-        // Far enough either way to cross the whole grid, whichever way the plane faces.
+        // Reaches far enough each way to cross the whole grid, whichever way the plane faces.
         let reach = (bounds.max - bounds.min).length() / 2.0 + (point - bounds.center()).length();
         let count = (reach / h).ceil() as i32;
         let at = |i: i32, j: i32| {
@@ -216,7 +230,7 @@ impl<'a> Field<'a> {
         };
         let inside = |i: i32, j: i32| at(i, j).is_some_and(|p| self.is_inside(p));
 
-        // In from each side to the first line of samples with one inside.
+        // From each side, move inwards to the first line of samples that has one inside.
         let mut all = -count..=count;
         let column = |i: &i32| (-count..=count).any(|j| inside(*i, j));
         let left = all.clone().find(column)?;
@@ -225,8 +239,9 @@ impl<'a> Field<'a> {
         let low = all.clone().find(row)?;
         let high = all.rfind(row)?;
 
-        // How far past sample `(i, j)`, if it is inside, the surface is towards the next one
-        // that way. The lines further in reach no further than the first does.
+        // If sample `(i, j)` is inside and the next one in the given direction is outside, this
+        // is how far past the sample the surface lies. Only the outermost lines need this, as
+        // the lines further in cannot reach further out.
         let past = |i: i32, j: i32, di: i32, dj: i32| {
             let inside = self.sample(at(i, j)?);
             let outside = self.sample(at(i + di, j + dj)?);
@@ -244,9 +259,10 @@ impl<'a> Field<'a> {
         ))
     }
 
-    /// The box around the solid within `region`: every voxel centre inside it, and every
-    /// point where the surface crosses between such a voxel and an outside neighbour, found
-    /// by interpolating between the two. `None` when no voxel centre in `region` is inside.
+    /// The box around the part of the solid within `region`. It contains every voxel centre
+    /// inside the solid. It also contains every point where the surface crosses between such a
+    /// voxel and a neighbour outside, found by interpolating between the two. The result is
+    /// `None` when no voxel centre in `region` is inside the solid.
     pub fn extent(&self, region: &Aabb) -> Option<Aabb> {
         let voxels = self.voxels_in(region)?;
         let found = match self.by_cells() {
@@ -271,8 +287,8 @@ impl<'a> Field<'a> {
         })
     }
 
-    /// `found` grown by the centre of `voxel`, if inside, and by where the surface crosses
-    /// to each neighbour outside, within `region`.
+    /// Grows `found` to contain the centre of `voxel`, if that is inside the solid, and the
+    /// points within `region` where the surface crosses between it and each neighbour outside.
     fn grow_by_voxel(&self, found: Aabb, voxel: UVec3, region: &Aabb) -> Aabb {
         let value = self.at(voxel);
         if value >= 0.0 {
@@ -296,11 +312,14 @@ impl<'a> Field<'a> {
         found
     }
 
-    /// [`Field::extent`] of a sparse field, whose cells without a brick are wholly inside or
-    /// out. Inside ones first add their voxels' centres as a box; then each cell that is not
-    /// wholly outside is visited voxel by voxel, unless what it could add, its centres and
-    /// the crossings within a voxel of them, is already found: inside cells are visited only
-    /// at the edge of what is found.
+    /// [`Field::extent`] for a sparse field, whose cells without a brick are wholly inside or
+    /// wholly outside.
+    ///
+    /// Cells wholly inside are added first, each as the box around its voxels' centres. Then the
+    /// cells that are not wholly outside are visited voxel by voxel. A cell is skipped if
+    /// everything it could add is already in the box: its voxels' centres, and the crossings
+    /// within a voxel of them. So cells wholly inside are only visited at the edge of what has
+    /// been found.
     fn extent_by_cells(&self, sparse: &SparseField, region: &Aabb, voxels: IndexBox) -> Aabb {
         let grid = &self.grid;
         let cells = IndexBox {
@@ -339,13 +358,17 @@ impl<'a> Field<'a> {
         found
     }
 
-    /// How far from `p` along the unit `direction` the field is sampled from voxels of one
-    /// sign, so no sample there shows the surface: within a sparse field's cell without a
-    /// brick, whose voxels, and the first layer past it, are all a band's width or more
-    /// from the surface on one side. A sample at `p` reads the cube of voxels from the one
-    /// at its floor; the distance runs to where that voxel leaves the cell. `None` for a
-    /// dense field or one that leaked, in a cell with a brick, or where the cube is cut by
-    /// the grid's edge.
+    /// How far a ray can go from `p` along the unit vector `direction` before a sample might
+    /// show the surface. This is the distance over which every sample reads voxels of the same
+    /// sign.
+    ///
+    /// It applies in a sparse field's cell without a brick. The voxels of such a cell, and the
+    /// first layer past it, are all at least a band's width from the surface, on the same side.
+    /// A sample reads a cube of eight voxels, so the distance ends where the lowest voxel of
+    /// that cube leaves the cell.
+    ///
+    /// The result is `None` for a dense field or one that leaked, in a cell with a brick, and
+    /// where the grid's edge cuts the cube.
     pub(crate) fn uniform_along(&self, p: Vec3, direction: Vec3) -> Option<f32> {
         let sparse = self.by_cells()?;
         let h = self.grid.voxel_size;
@@ -358,29 +381,31 @@ impl<'a> Field<'a> {
         if sparse.has_brick(cell) {
             return None;
         }
-        // The cube's lowest voxel runs over the cell's, to the grid's last but one.
+        // The cube's lowest voxel can be any voxel of the cell, except the last one in the grid
+        // along an axis, which has no voxel after it.
         let low = (cell * BRICK).as_vec3();
         let high = ((cell * BRICK).as_vec3() + (BRICK - 1) as f32).min(most);
-        // Where a sample's floor leaves those voxels, in space.
+        // The positions at which the cube's lowest voxel leaves that range.
         let from = self.grid.min + (low + 0.5) * h;
         let to = self.grid.min + (high + 1.5) * h;
         let leave = Vec3::select(direction.cmpgt(Vec3::ZERO), to, from);
-        // Along an axis the ray does not move along, it never leaves.
+        // The ray never leaves along an axis that it does not move along.
         let along = (leave - p) / direction;
         let along = Vec3::select(direction.cmpeq(Vec3::ZERO), Vec3::INFINITY, along);
         let distance = along.min_element();
         (distance > 0.0).then_some(distance)
     }
 
-    /// Every place the ray from `origin` along `direction` crosses the surface within the
-    /// grid, nearest first, so they alternate between entering and leaving the solid.
-    /// `direction` need not be a unit vector; a zero one meets nothing.
+    /// Every place within the grid where the ray from `origin` along `direction` crosses the
+    /// surface, nearest first. The crossings alternate between entering and leaving the solid.
+    /// `direction` need not be a unit vector; if it is zero, there are no crossings.
     pub fn ray(&self, origin: Vec3, direction: Vec3) -> Vec<Hit> {
         self.hits(origin, direction).collect()
     }
 
-    /// The places [`Self::ray`] gives, found one at a time as they are asked for, so a
-    /// caller that wants the first of some kind stops walking the ray there.
+    /// The crossings that [`Self::ray`] gives, found one at a time as they are asked for. A
+    /// caller that only wants the first one of some kind can stop there, and the rest of the ray
+    /// is never sampled.
     pub fn hits(&self, origin: Vec3, direction: Vec3) -> Hits<'_> {
         let none = Hits {
             field: *self,
@@ -396,7 +421,7 @@ impl<'a> Field<'a> {
             return none;
         };
         let bounds = self.grid.bounds();
-        // Where the ray is within the grid, by the slab method.
+        // Find the part of the ray within the grid, by the slab method.
         let inverse = direction.recip();
         let a = (bounds.min - origin) * inverse;
         let b = (bounds.max - origin) * inverse;
@@ -418,18 +443,20 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Where a ray crosses a field's surface, nearest first: see [`Field::hits`]. Samples are a
-/// step apart from where the ray enters the grid, each placed from its count rather than
-/// added up, so a sparse field skipping some samples finds what a dense one does.
+/// The places where a ray crosses a field's surface, nearest first: see [`Field::hits`].
+///
+/// Samples are a fixed step apart, starting where the ray enters the grid. Each sample's
+/// position is computed from its number instead of by adding up steps, so a sparse field that
+/// skips some samples finds the same crossings as a dense one.
 pub struct Hits<'a> {
     field: Field<'a>,
     origin: Vec3,
-    /// Unit length; zero for a ray that meets nothing.
+    /// A unit vector, or zero for a ray that meets nothing.
     direction: Vec3,
-    /// Where the ray enters and leaves the grid.
+    /// The distances at which the ray enters and leaves the grid.
     enter: f32,
     exit: f32,
-    /// The count of the last sample, where it is, and the field there.
+    /// The number of the last sample, its distance along the ray, and the field's value there.
     k: u32,
     t: f32,
     previous: f32,
@@ -458,15 +485,15 @@ impl Iterator for Hits<'_> {
         }
         while self.t < self.exit {
             let t = self.t;
-            // Across a cell without a brick, which has one sign throughout: on to its last
-            // sample, the samples between it and there sharing its sign.
+            // A cell without a brick has the same sign throughout, so skip to the last sample in
+            // it. The samples in between have the same sign.
             if let Some(uniform) = self
                 .field
                 .uniform_along(self.origin + self.direction * t, self.direction)
             {
                 let last = ((t + uniform - self.enter) / self.step()).floor() as u32;
-                // The last sample strictly before the cell ends, as rounding may place one
-                // on its edge.
+                // Find the last sample strictly before the end of the cell, as rounding may
+                // place one exactly on its edge.
                 if let Some(last) = (self.k + 1..=last).rev().find(|&last| {
                     let t_last = self.at(last);
                     t_last < t + uniform && t_last < self.exit
@@ -506,8 +533,9 @@ impl Iterator for Hits<'_> {
     }
 }
 
-/// The values `value` gives on a grid of `resolution` interpolated at `g`, in units of the
-/// grid's spacing from its first value; past the grid, the value at its nearest edge.
+/// Interpolates at `g` between the values that `value` gives on a grid of `resolution`. `g` is
+/// measured from the grid's first value, in units of the grid's spacing. Past the grid, the
+/// result is the value at its nearest edge.
 pub(crate) fn trilinear(resolution: UVec3, g: Vec3, value: impl Fn(UVec3) -> f32) -> f32 {
     let last = resolution.as_ivec3() - 1;
     let base = g.floor();
@@ -523,7 +551,7 @@ pub(crate) fn trilinear(resolution: UVec3, g: Vec3, value: impl Fn(UVec3) -> f32
     lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
 }
 
-/// How much of a voxel holding `value` is solid, as [`Field::volume`] counts it.
+/// How much of a voxel that holds `value` is solid, by the rule that [`Field::volume`] uses.
 pub(crate) fn filled(value: f32, voxel_size: f32) -> f64 {
     f64::from((0.5 - value / voxel_size).clamp(0.0, 1.0))
 }
@@ -532,7 +560,7 @@ pub(crate) fn filled(value: f32, voxel_size: f32) -> f64 {
 mod tests {
     use super::*;
 
-    /// A unit sphere's exact distance, on a grid reaching a little past it.
+    /// The exact distance to a unit sphere, on a grid that reaches a little past it.
     fn sphere_values(grid: &SdfGrid) -> Vec<f32> {
         grid.indices()
             .map(|index| grid.voxel_center(index).length() - 1.0)
@@ -552,7 +580,8 @@ mod tests {
         let grid = grid();
         let values = sphere_values(&grid);
         let field = Field::new(grid, &values).unwrap();
-        // Through the centre, a circle of radius 1; at 0.6 off it, of radius 0.8.
+        // A plane through the centre cuts a circle of radius 1, and one 0.6 away from it cuts a
+        // circle of radius 0.8.
         for (offset, radius) in [(0.0, 1.0), (0.6, 0.8)] {
             let (min, max) = field
                 .extent_in_plane(Vec3::Z * offset, Vec3::X, Vec3::Y)
@@ -566,12 +595,12 @@ mod tests {
                 "{max} at {offset}"
             );
         }
-        // Tilted, the same.
+        // A tilted plane gives the same.
         let (u, v) = (Vec3::new(1.0, 0.0, 1.0).normalize(), Vec3::Y);
         let (min, max) = field.extent_in_plane(Vec3::ZERO, u, v).unwrap();
         assert!(min.abs_diff_eq(Vec2::splat(-1.0), 0.02), "{min}");
         assert!(max.abs_diff_eq(Vec2::splat(1.0), 0.02), "{max}");
-        // Past it, nothing.
+        // A plane past the sphere cuts nothing.
         assert_eq!(field.extent_in_plane(Vec3::Z * 1.2, Vec3::X, Vec3::Y), None);
     }
 
@@ -608,9 +637,9 @@ mod tests {
         let grid = grid();
         let values = sphere_values(&grid);
         let field = Field::new(grid, &values).unwrap();
-        // Exact on a voxel centre, close between them where the field is smooth (not at
-        // the sphere's centre, where the distance comes to a point), and held at the edge
-        // outside.
+        // Samples are exact at a voxel's centre. Between centres they are close wherever the
+        // field is smooth, which excludes the sphere's own centre, where the distance comes to a
+        // point. Outside the grid they keep the value at its edge.
         let centre = grid.voxel_center(UVec3::new(10, 20, 30));
         assert!((field.sample(centre) - (centre.length() - 1.0)).abs() < 1e-6);
         for p in [
@@ -647,7 +676,7 @@ mod tests {
         let grid = grid();
         let values = sphere_values(&grid);
         let field = Field::new(grid, &values).unwrap();
-        // Above y = 0.5 the sphere is a cap, 0.866 in radius at its base.
+        // The part of the sphere above y = 0.5 is a cap whose base has a radius of 0.866.
         let region = Aabb::new(
             Vec3::new(f32::NEG_INFINITY, 0.5, f32::NEG_INFINITY),
             Vec3::splat(f32::INFINITY),
@@ -665,24 +694,25 @@ mod tests {
         let grid = grid();
         let values = sphere_values(&grid);
         let field = Field::new(grid, &values).unwrap();
-        // From far above, straight down: through the grid's top, into the sphere and out.
+        // Straight down from far above, the ray enters the grid's top, then goes into the sphere
+        // and out again.
         let down = field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y);
         assert_eq!(down.len(), 2, "{down:?}");
         assert!(down[0].point.abs_diff_eq(Vec3::Y, 1e-3), "{down:?}");
         assert!((down[0].distance - 4.0).abs() < 1e-3 && down[0].entering);
         assert!(down[1].point.abs_diff_eq(Vec3::NEG_Y, 1e-3) && !down[1].entering);
-        // From inside, out: leaving, and nothing after.
+        // A ray from inside leaves the sphere once and meets nothing after that.
         let out = field.ray(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0));
         assert_eq!(out.len(), 1, "{out:?}");
         assert!((out[0].point.length() - 1.0).abs() < 1e-3 && !out[0].entering);
-        // Past it, and away from the grid: nothing.
+        // A ray that passes beside the grid, or points away from it, meets nothing.
         assert!(field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::X).is_empty());
         assert!(field.ray(Vec3::new(0.0, 5.0, 0.0), Vec3::Y).is_empty());
         assert!(field.ray(Vec3::ZERO, Vec3::ZERO).is_empty());
     }
 
-    /// Through a hollow sphere, a ray crosses both walls, so their thickness reads off the
-    /// distances.
+    /// A ray through a hollow sphere crosses both walls, so the thickness of the walls can be
+    /// read from the distances.
     #[test]
     fn a_ray_through_a_hollow_crosses_each_wall_twice() {
         let grid = grid();
@@ -701,7 +731,8 @@ mod tests {
         assert!((hits[1].distance - hits[0].distance - 0.25).abs() < 1e-3);
     }
 
-    /// [`Field::extent_in_plane`] worked out from every sample and those around it.
+    /// The result of [`Field::extent_in_plane`], worked out from every sample and the samples
+    /// around it.
     fn extent_from_every_sample(
         field: &Field,
         point: Vec3,
@@ -710,7 +741,7 @@ mod tests {
     ) -> Option<(Vec2, Vec2)> {
         let h = field.grid.voxel_size;
         let bounds = field.grid.bounds();
-        // Far enough either way to cross the whole grid, whichever way the plane faces.
+        // Reaches far enough each way to cross the whole grid, whichever way the plane faces.
         let reach = (bounds.max - bounds.min).length() / 2.0 + (point - bounds.center()).length();
         let count = (reach / h).ceil() as i32;
         let at = |i: i32, j: i32| Vec2::new(i as f32, j as f32) * h;
@@ -747,7 +778,7 @@ mod tests {
             voxel_size: 0.05,
             resolution: UVec3::new(53, 48, 45),
         };
-        // A ball with a hole through it, and a small one apart from it.
+        // A ball with a hole through it, and a separate small ball.
         let values: Vec<f32> = (grid.indices())
             .map(|index| {
                 let p = grid.voxel_center(index);

@@ -1,4 +1,4 @@
-//! The pipeline panel: the pipeline's steps, and the one selected.
+//! The pipeline panel, with the pipeline's steps and the one that is selected.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -12,7 +12,7 @@ use crate::{
     operation,
 };
 
-/// The pipeline's steps, in order, what is wrong with the pipeline as a whole, and a button
+/// Shows the pipeline's steps in order, what is wrong with the pipeline as a whole, and a button
 /// to add a step.
 pub(super) fn steps(
     ui: &mut egui::Ui,
@@ -49,7 +49,8 @@ pub(super) fn steps(
                 });
             }
             let previewed = target.preview == Some(index);
-            // From the right, so the name has what is left, cut short if it is long.
+            // Start from the right. The name then gets the space that is left, and is cut off if
+            // it is too long.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 actions
                     .commands
@@ -74,8 +75,8 @@ pub(super) fn steps(
     pipeline_error(ui, status);
 }
 
-/// The selected step: its name, buttons to move and remove it, what is wrong with it, and
-/// its values, or what it does if it is built in.
+/// Shows the selected step: its name, buttons to move and remove it, what is wrong with it, and
+/// its values. For a built-in step, also shows what it does.
 pub(super) fn selected_step(
     ui: &mut egui::Ui,
     editor: &Editor,
@@ -109,7 +110,8 @@ pub(super) fn selected_step(
         StepKind::Script(script) => model.parameters(script),
         StepKind::BuiltIn(built_in) => operation::parameters(built_in),
     };
-    // A script's fields stay its own when steps move. Built-in steps have only their place.
+    // The fields for a script stay with it when steps move. Built-in steps can only be
+    // identified by their position.
     let id = step.script().map(|script| script.id()).ok_or(index);
     let edited = values(ui, index, id, &parameters, model.longest());
     actions.commands.extend(edited.command);
@@ -119,7 +121,7 @@ pub(super) fn selected_step(
     }
 }
 
-/// What a step doing `operation` does and when to use it.
+/// Shows what a step with `operation` does and when to use it.
 fn built_in(ui: &mut egui::Ui, operation: distill_core::object::Operation) {
     let about = operation::about(operation);
     for text in [about.does, about.when] {
@@ -128,7 +130,8 @@ fn built_in(ui: &mut egui::Ui, operation: distill_core::object::Operation) {
     }
 }
 
-/// Shows the model as step `step` leaves it, or the result again if it is `previewed`.
+/// A button that shows the model as the step number `step` leaves it, or the result again if
+/// that is already `previewed`.
 fn preview_button(ui: &mut egui::Ui, step: usize, previewed: bool) -> Option<Command> {
     let hint = match previewed {
         true => "Show the result again",
@@ -142,8 +145,8 @@ fn preview_button(ui: &mut egui::Ui, step: usize, previewed: bool) -> Option<Com
         })
 }
 
-/// Buttons to remove and move step `step` of `count`, from the right, and the command of the
-/// one clicked.
+/// Buttons to remove and move the step number `step` of `count`, placed from the right. Returns
+/// the command of the one that was clicked.
 fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize) -> Option<Command> {
     let up = Command::MoveStep {
         step,
@@ -171,7 +174,8 @@ fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize) -> Option<Command>
     command
 }
 
-/// "2. ripple", after an icon of its kind, marked when the step is off or failing.
+/// The text for a step, such as "2. ripple", after an icon for its kind. It is marked if the
+/// step is switched off or fails.
 fn step_text(
     ui: &egui::Ui,
     index: usize,

@@ -1,4 +1,4 @@
-//! The Export panel, up to where the result is read back from the GPU.
+//! Tests the Export panel, up to the point where the result is read back from the GPU.
 
 use super::*;
 use crate::files::scripted::{answer_next, suggested};
@@ -38,7 +38,8 @@ fn cancelling_where_to_export_goes_back_to_the_panel() {
     assert!(app.shows("Export OBJ…"));
 }
 
-/// The list is over the panel and past its edge, but what is done to it is not done outside.
+/// The list is on top of the panel and extends past its edge. Using it must not count as a click
+/// outside the panel.
 #[test]
 fn the_panel_stays_open_while_its_list_is_used() {
     const BUTTON: &str = "Export slices…";

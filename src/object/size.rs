@@ -1,9 +1,10 @@
-//! How big the open object's result is, for what is worked out from it, such as what a
-//! ready-made step's values start at.
+//! The size of the open object's result, for what depends on it, such as the initial values of a
+//! ready-made step.
 //!
-//! It is measured only when asked for, and what is measured is kept with the change to the
-//! steps it came after. So there is the size of the result as it now stands or there is
-//! none: never one from before the last change, or of a step being previewed.
+//! It is only measured when something asks for it. The measurement is stored together with the
+//! change to the steps that it came after. There is therefore either the size of the current
+//! result or none at all. It is never the size from before the last change, or that of a step
+//! that is being previewed.
 
 use bevy::{
     ecs::system::SystemParam,
@@ -16,30 +17,30 @@ use distill_core::Aabb;
 use super::{History, OpenObject};
 use crate::{command::CommandError, measure::Reading};
 
-/// What a step added now would start on.
+/// The model that a step added now would start from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
-    /// The box around the model, or the work box while there is nothing in it.
+    /// The box around the model, or the work box while the model is empty.
     pub bounds: Aabb,
     pub is_empty: bool,
 }
 
-/// A model, and how many changes its steps had been through.
+/// A model, and how many times its steps had changed.
 type Version = (Entity, u64);
 
-/// The size of the result as last measured, and a measurement on its way.
+/// The last measured size of the result, and any measurement that is on its way.
 #[derive(Resource, Default)]
 pub struct ResultSize {
-    /// Whether it was asked for since the last frame ended, and not there.
+    /// Whether the size was asked for since the end of the last frame, but was not available.
     asked: bool,
-    /// What the model was when the last frame ended.
+    /// The state of the model at the end of the last frame.
     last: Option<Version>,
-    /// The box around the solid, `None` when there is no solid, or why it is not known.
+    /// The box around the solid, or why it is not known. The box is `None` if there is no solid.
     measured: Option<(Version, Result<Option<Aabb>, String>)>,
     reading: Option<(Version, Reading)>,
 }
 
-/// Asks how big the result is.
+/// Gives access to the size of the result.
 #[derive(SystemParam)]
 pub struct ModelSize<'w> {
     result: ResMut<'w, ResultSize>,
@@ -47,8 +48,9 @@ pub struct ModelSize<'w> {
 }
 
 impl ModelSize<'_> {
-    /// How far the result of `object`, whose steps are `steps`, reaches. Refused as not ready while it is not known, which has it
-    /// measured: ask again each frame until it is.
+    /// The extent of the result of `object`, whose steps are `steps`. If it is not known yet,
+    /// this fails as not ready, and starts a measurement. Ask again in each frame until it
+    /// succeeds.
     pub fn of(
         &mut self,
         object: &OpenObject,
@@ -90,8 +92,8 @@ impl ModelSize<'_> {
     }
 }
 
-/// Measures the result if it was asked for, once the steps have run. At the end of a frame,
-/// after every change made in it is noted.
+/// Measures the result if something asked for its size, once the steps have run. This runs at
+/// the end of a frame, after all changes in the frame have been recorded.
 pub(super) fn measure_result(
     object: Option<Res<OpenObject>>,
     history: Res<History>,
@@ -120,8 +122,8 @@ pub(super) fn measure_result(
     let is_now = |of: Option<Version>| of == Some(version);
     let found = is_now(size.measured.as_ref().map(|(of, _)| *of))
         || is_now(size.reading.as_ref().map(|(of, _)| *of));
-    // The pipeline sees a change the frame after it is made, and until then still says that it
-    // has settled.
+    // The pipeline only notices a change in the frame after it was made. Until then, it still
+    // says that it has settled.
     if !asked || found || !is_now(before) {
         return;
     }

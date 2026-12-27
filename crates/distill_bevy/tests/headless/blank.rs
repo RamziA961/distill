@@ -1,4 +1,4 @@
-//! Objects with no mesh: a field with nothing in it, for steps to add shapes to.
+//! Tests objects without a mesh, whose field is empty until steps add shapes to it.
 
 use bevy::{
     prelude::*,
@@ -16,7 +16,7 @@ use super::{
     update, update_until,
 };
 
-/// Adds a sphere of radius `r` about `(x, 0, 0)`.
+/// Adds a sphere of radius `r` with its centre at `(x, 0, 0)`.
 const SPHERE: &str = "
     import distill::sdf::{op_union, sphere};
     override x: f32 = 0.0;
@@ -26,7 +26,7 @@ const SPHERE: &str = "
     }
 ";
 
-/// A blank object in a box of 2, running `steps`, settled.
+/// A blank object in a box 2 wide, which runs `steps`. Returns once it has settled.
 fn blank(app: &mut App, steps: Vec<PipelineStep>) -> Entity {
     let pipeline = add_pipeline(app, steps);
     let blank = app
@@ -80,7 +80,7 @@ fn a_shape_added_to_nothing_is_that_shape() {
     assert_result(app.world(), entity, |p| p.length() - 0.5);
 }
 
-/// Two shapes blended and then hollowed, each step reading what the one before left.
+/// Two shapes are blended and then hollowed. Each step reads what the one before it left.
 #[test]
 fn shapes_blend_and_hollow_as_worked_out_directly() {
     let mut app = headless_app();
@@ -107,8 +107,8 @@ fn shapes_blend_and_hollow_as_worked_out_directly() {
     });
 }
 
-/// A shape whose distances are half what they should be hollows to a wall twice as thick,
-/// and to the wall asked for once they are measured again.
+/// The distances of this shape are half of what they should be, so hollowing it gives a wall
+/// twice as thick. Once the distances are measured again, the wall is as thick as asked for.
 #[test]
 fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
     let mut app = headless_app();
@@ -130,7 +130,7 @@ fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
     let wall = |ball: f32, thickness: f32| ball.max(-ball - thickness);
     assert_result(app.world(), entity, |p| wall(p.length() - 0.7, 0.1));
 
-    // Switched off, it leaves the distances as they were.
+    // When the step is switched off, the distances stay as they were.
     let pipeline = app.world().get::<SdfPipeline>(entity).unwrap();
     let pipeline = pipeline.pipeline.clone();
     edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = false);
@@ -138,8 +138,9 @@ fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
     assert_result(app.world(), entity, |p| wall(0.5 * (p.length() - 0.7), 0.1));
 }
 
-/// A shape grown once its distances are measured again keeps all it grew by, however wrong
-/// they were: the grid makes room for that, not for what the wrong ones would grow to.
+/// If a shape is grown after its distances have been measured again, it keeps everything that it
+/// grew by, however wrong the distances were before. The grid makes room for the right size, and
+/// not for what the wrong distances would give.
 #[test]
 fn a_shape_grown_after_measuring_distances_again_is_whole() {
     for steepness in [0.05, 0.5, 4.0] {
@@ -170,9 +171,9 @@ fn a_shape_grown_after_measuring_distances_again_is_whole() {
     }
 }
 
-/// A shape measured again and hollowed, then trimmed to less than it, keeps the wall whose
-/// outside the trimming took away: the grid holds the shape as it was measured, not only
-/// what is left of it.
+/// A shape is measured again and hollowed, and then trimmed to a smaller size. It keeps its
+/// wall, although the surface outside that wall was trimmed away. The grid contains the shape as
+/// it was measured, and not only what is left of it.
 #[test]
 fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
     let mut app = headless_app();
@@ -188,7 +189,7 @@ fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
     let entity = blank(&mut app, vec![ball, measure, hollow, trim]);
     let grid = app.world().get::<SdfData>(entity).unwrap().grid;
     let values = read_back(app.world(), entity);
-    // Along z, the wall is from 0.9 to where the box trims it.
+    // Along z, the wall goes from 0.9 to where the box trims it.
     for (z, solid) in [(0.85, false), (0.925, true), (0.97, false)] {
         let voxel = ((Vec3::new(0.0, 0.0, z) - grid.min) / grid.voxel_size).as_uvec3();
         let value = values[grid.linear_index(voxel)];
@@ -196,8 +197,9 @@ fn a_shape_trimmed_after_measuring_distances_again_keeps_its_wall() {
     }
 }
 
-/// A rod past the grid, too thin for the corners of the first rough look, is measured again
-/// and grown back into the grid though the rest of it is trimmed: the closer look finds it.
+/// A rod outside the final grid is too thin for the corners of the first rough look. Its
+/// distances are measured again and it is grown, so that it reaches back into the grid, while
+/// the rest of it is trimmed away. The closer look finds it.
 #[test]
 fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
     let mut app = headless_app();
@@ -216,7 +218,7 @@ fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
     let entity = blank(&mut app, vec![shape, measure, grow, trim]);
     let grid = app.world().get::<SdfData>(entity).unwrap().grid;
     let values = read_back(app.world(), entity);
-    // The ball reaches 0.8, and the rod comes down to 0.836.
+    // The ball reaches up to 0.8, and the rod comes down to 0.836.
     for (y, solid) in [(0.75, true), (0.9, true), (0.97, false)] {
         let voxel = ((Vec3::new(0.0, y, 0.031) - grid.min) / grid.voxel_size).as_uvec3();
         let value = values[grid.linear_index(voxel)];
@@ -224,8 +226,8 @@ fn a_thin_part_trimmed_after_measuring_distances_again_is_not_lost() {
     }
 }
 
-/// A run that runs out of bricks, as one does when a step that needs many is switched on, is
-/// not shown: parts of the model are missing from it.
+/// A run can run out of bricks, for example when a step that needs many is switched on. It is
+/// then not shown, because parts of the model are missing from it.
 #[test]
 fn a_run_without_room_for_its_bricks_is_not_shown() {
     let mut app = headless_app();
@@ -249,7 +251,7 @@ fn a_run_without_room_for_its_bricks_is_not_shown() {
         .clone();
     let first = read_shown(app.world(), entity).unwrap().brick_count();
     edit_pipeline(&mut app, &pipeline, |p| p.steps[1].enabled = true);
-    // The status is settled as it was until the edit is seen.
+    // The status still says settled until the edit has been noticed.
     update(&mut app);
     update_until(&mut app, "the steps to settle", |world| {
         let shown = read_shown(world, entity);
@@ -263,7 +265,7 @@ fn a_run_without_room_for_its_bricks_is_not_shown() {
     assert!(last > 5 * first, "{first} bricks, then only {last}");
 }
 
-/// The result `entity` shows, copied back.
+/// The result that `entity` shows, copied back to the CPU.
 fn read_shown(world: &World, entity: Entity) -> Result<SparseField, ReadbackError> {
     let sdf = world.get::<SdfData>(entity).unwrap();
     let (device, queue) = (
@@ -273,7 +275,7 @@ fn read_shown(world: &World, entity: Entity) -> Result<SparseField, ReadbackErro
     sdf.read_back(device, queue).expect("a run has been shown")
 }
 
-/// Growing, hollowing or cutting nothing leaves nothing, as does no step at all.
+/// Growing, hollowing or cutting nothing leaves nothing, and so does having no steps at all.
 #[test]
 fn nothing_stays_nothing_until_a_shape_is_added() {
     let mut app = headless_app();
@@ -310,12 +312,12 @@ fn nothing_stays_nothing_until_a_shape_is_added() {
     }
 }
 
-/// A blank field is exact everywhere, so a step whose surface moves with it asks for no more
-/// of it, as it would of a mesh this far from its surface.
+/// A blank field is exact everywhere. A step whose surface moves with it therefore does not need
+/// it to hold more, as it would with a mesh this far from its surface.
 #[test]
 fn reading_nothing_asks_for_no_more_of_it() {
     let mut app = headless_app();
-    // The distance is 20 everywhere, so this is a sphere of radius 0.5.
+    // The distance is 20 everywhere, so this makes a sphere of radius 0.5.
     let script = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 0.5 + (d - 20.0); }",
@@ -328,7 +330,8 @@ fn reading_nothing_asks_for_no_more_of_it() {
     assert_eq!(wanted.unwrap_or_default(), MeshBand::default());
 }
 
-/// The box is a size to work at, not a wall: a shape past it is whole, on voxels as fine.
+/// The box only says at what size to work, and does not limit anything. A shape that reaches
+/// past it is still whole, with voxels just as fine.
 #[test]
 fn a_shape_past_the_box_is_whole() {
     let mut app = headless_app();

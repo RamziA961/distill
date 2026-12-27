@@ -1,4 +1,4 @@
-//! Copying a field back to the CPU without waiting for the GPU.
+//! Tests copying a field back to the CPU without waiting for the GPU.
 
 use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{SparseSdf, read_sparse, start_read_sparse};
@@ -9,16 +9,16 @@ use super::{gpu, voxels};
 #[test]
 fn a_copy_started_without_waiting_arrives_whole() {
     let (device, queue) = gpu();
-    // A box, so rows, layers and their counts cannot be confused, and not a whole number
-    // of cells along any axis. Voxels not a unit wide, so the conversion between model
-    // units and voxels shows.
+    // The grid's sides all differ, so that rows, layers and their counts cannot be mixed up, and
+    // none of them is a whole number of cells. Its voxels are not one unit wide, so that a
+    // missing conversion between model units and voxels shows.
     let grid = SdfGrid {
         min: Vec3::ZERO,
         voxel_size: 0.25,
         resolution: UVec3::new(20, 13, 7),
     };
-    // A plane across x, a half voxel from voxel centres: values of half voxels, under
-    // 2048, which half floats hold exactly.
+    // A plane across x, half a voxel from the voxel centres. All values are then whole and half
+    // voxels below 2048, which half floats hold exactly.
     let values: Vec<f32> = voxels(&grid)
         .map(|v| (v.x as f32 - 9.5) * grid.voxel_size)
         .collect();
@@ -33,7 +33,7 @@ fn a_copy_started_without_waiting_arrives_whole() {
         assert!(polls < 10_000, "the copy never arrived");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    // Finished on another thread, as the app does.
+    // Finish on another thread, as the app does.
     let read = std::thread::spawn(move || pending.finish().unwrap())
         .join()
         .unwrap();

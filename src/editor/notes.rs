@@ -1,5 +1,5 @@
-//! What is wrong with a script, placed in its text: each problem that comes from one place in
-//! the script is a note there, as in a code editor.
+//! What is wrong with a script, shown in its text. If a problem comes from a single place in the
+//! script, it becomes a note there, as in other code editors.
 
 use std::ops::Range;
 
@@ -8,12 +8,12 @@ use distill_bevy::StepError;
 use distill_gpu::{ENTRY_FUNCTION, ScriptError, SourceLocation};
 use wgsl_parse::lexer::{Lexer, Token};
 
-/// How bad what a note says is.
+/// How serious a note is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Severity {
     /// The step cannot run as it is written.
     Error,
-    /// It runs, but its result may not be right.
+    /// The step runs, but its result may not be right.
     Warning,
 }
 
@@ -26,17 +26,17 @@ impl Severity {
     }
 }
 
-/// Something to say about a place in a script.
+/// A message about a place in a script.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Note {
     pub(super) severity: Severity,
     pub(super) message: String,
-    /// The bytes of the script it is about, within one line.
+    /// The part of the script that the note is about, in bytes. It is within a single line.
     pub(super) span: Range<usize>,
 }
 
 impl Note {
-    /// The bytes of the line of `text` it is on, without its line break.
+    /// The line of `text` that the note is on, in bytes, without its line break.
     pub(super) fn line(&self, text: &str) -> Range<usize> {
         let start = text[..self.span.start].rfind('\n').map_or(0, |at| at + 1);
         let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
@@ -44,7 +44,8 @@ impl Note {
     }
 }
 
-/// What is wrong with a script: the notes that have a place in it, and what has none.
+/// What is wrong with a script: notes for problems with a place in the script, and messages for
+/// the others.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Problems {
     pub(super) notes: Vec<Note>,
@@ -52,8 +53,8 @@ pub(super) struct Problems {
 }
 
 impl Problems {
-    /// What is wrong with the script `text`, given why it does not compile, why its step
-    /// does not run, and whether the surface it leaves may have `holes`.
+    /// What is wrong with the script `text`. The input is why the script does not compile, why
+    /// its step does not run, and whether the surface that it leaves may have `holes`.
     pub(super) fn of(
         text: &str,
         compile: Option<&ScriptError>,
@@ -65,7 +66,8 @@ impl Problems {
             problems.add(text, error);
         }
         match step {
-            // Of the last version that compiled, if this one does not.
+            // If the current version does not compile, this error is about the last version that
+            // did.
             Some(StepError::Script(_)) if compile.is_some() => {}
             Some(StepError::Script(error)) => problems.add(text, error),
             Some(error) => problems.elsewhere.push(error.to_string()),
@@ -88,7 +90,8 @@ impl Problems {
             Some(span) => self.notes.push(Note {
                 severity: Severity::Error,
                 message: match error {
-                    // Without its line and column, which its place says.
+                    // Leave out the line and the column, because the note is already in the
+                    // right place.
                     ScriptError::Shader(error) => error.message.clone(),
                     ScriptError::Attribute { message, .. } => message.clone(),
                     error => error.to_string(),
@@ -100,7 +103,7 @@ impl Problems {
     }
 }
 
-/// The part of `text` that `error` is about, if it is about one.
+/// The part of `text` that `error` is about, if there is one.
 fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
     match error {
         ScriptError::Shader(error) => at(text, error.location?),
@@ -120,8 +123,8 @@ fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
     }
 }
 
-/// The word at `location` in `text`, or the character there if it is no word. At the end of
-/// a line, the last character on it.
+/// The word at `location` in `text`. If there is no word there, this is a single character. At
+/// the end of a line, it is the last character on the line.
 fn at(text: &str, location: SourceLocation) -> Option<Range<usize>> {
     let mut start = 0;
     for _ in 1..location.line {
@@ -140,7 +143,7 @@ fn at(text: &str, location: SourceLocation) -> Option<Range<usize>> {
     Some(start + offset..start + offset + length)
 }
 
-/// The name in `text` where `keyword` declares `name`.
+/// The place in `text` where `name` is declared with `keyword`.
 fn declaration(text: &str, keyword: &Token, name: &str) -> Option<Range<usize>> {
     let mut declaring = false;
     for item in Lexer::new(text) {
@@ -162,7 +165,8 @@ mod tests {
 
     use super::*;
 
-    /// The words the notes on `text` are about, each with what it says, and what has no place.
+    /// The words that the notes on `text` are about, each with its message, and the messages
+    /// that have no place.
     fn problems<'a>(text: &'a str, given: &[(&str, f64)]) -> (Vec<(&'a str, String)>, Vec<String>) {
         let (compile, step) = match Script::compile(text) {
             Ok(script) => (None, script.values(given).err().map(StepError::Script)),

@@ -1,5 +1,5 @@
-//! The bar across the top of the window: what is done with the object as a whole, which
-//! panels are shown, and how fast the 3D view is drawn.
+//! The bar across the top of the window. It has what can be done with the whole object, buttons
+//! for the panels, and the rate at which the 3D view is drawn.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -16,7 +16,7 @@ use crate::{
     recovery::{self, Recovery},
 };
 
-/// Draws the bar's contents.
+/// Draws the content of the bar.
 pub(super) fn contents(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -59,20 +59,20 @@ pub(super) fn contents(
     });
 }
 
-/// Starts, opens, imports and saves the object. Saving waits for one to be open.
+/// The menu to start, open, import and save an object. Saving is only possible if one is open.
 fn file_menu(ui: &mut egui::Ui, open: bool, requests: &mut MessageWriter<Action>) {
     for action in [Action::New, Action::Open, Action::ImportMesh] {
         menu_item(ui, action, true, requests);
     }
     ui.separator();
     menu_item(ui, Action::Save, open, requests);
-    // A browser downloads the object either way.
+    // In a browser, the object is downloaded in both cases.
     if files::ON_DISK {
         menu_item(ui, Action::SaveAs, open, requests);
     }
 }
 
-/// An item of a menu that sends `action`, with its keys beside it.
+/// A menu item that sends `action`, with its keys shown next to it.
 fn menu_item(
     ui: &mut egui::Ui,
     action: Action,
@@ -85,9 +85,9 @@ fn menu_item(
     }
 }
 
-/// The size of the box `model`, with no mesh, is worked on in. Changing it voxelizes the
-/// object again, so it is set once a drag or an edit ends, and the editor holds it until
-/// then.
+/// The field for the size of the box in which `model`, which has no mesh, is worked on. A change
+/// voxelizes the object again. The size is therefore only set when a drag or an edit ends, and
+/// the editor keeps it until then.
 pub(super) fn work_box(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -98,7 +98,8 @@ pub(super) fn work_box(
     ui.horizontal(|ui| {
         ui.label("Work box");
         let mut edited = editor.take_box_size(model).unwrap_or(size);
-        // A field of its own for each model, so text typed for one is not left for the next.
+        // Each model has a field of its own, so that text typed for one is not still there for
+        // the next.
         let field = ui
             .push_id(model, |ui| {
                 ui.add(

@@ -1,7 +1,7 @@
-//! How far from its surface a field holds its values in bricks: as far as the step after it
-//! reads, so a step whose surface lies deep inside its input's reads exact values in one
-//! run. A step whose surface reaches into a cell its corners proved far gives that cell a
-//! brick within the run.
+//! How far from its surface a field holds its values in bricks. This is as far as the next step
+//! reads, so a step whose surface lies deep inside its input's reads exact values and needs only
+//! one run. If a step's surface reaches into a cell that its corners proved to be far away, the
+//! cell gets a brick within the same run.
 
 use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
 use distill_gpu::{
@@ -11,11 +11,11 @@ use glam::{Quat, UVec3, Vec3};
 
 use super::{gpu, record, voxelize::cube, voxels};
 
-/// A step's script, its values, and the band its output holds.
+/// A step's script, its values, and the band that its output holds.
 type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);
 
-/// Steps from a source, each reading what the one before wrote, with the band each one's
-/// output holds.
+/// Steps that start from a source field. Each reads what the one before it wrote, and has its
+/// own band for its output.
 struct Pipeline {
     runner: StepRunner,
     steps: Vec<(ScriptStep, Band)>,
@@ -49,7 +49,8 @@ impl Pipeline {
         }
     }
 
-    /// Runs every step from `source`, which holds `source_band`, giving what each found.
+    /// Runs every step, starting from `source`, which holds `source_band`. Returns what each
+    /// step found.
     fn run(
         &self,
         device: &wgpu::Device,
@@ -84,10 +85,10 @@ impl Pipeline {
     }
 }
 
-/// A shell's inner wall, 24 voxels in, lies far past the band about the voxelized cube's
-/// surface. Held as deep as the shell reads, the step before it, which passes the cube
-/// through, and the voxelized cube hold bricks that deep, and in one run the wall is where
-/// the exact distance puts it, as a dense field would.
+/// A shell's inner wall is 24 voxels deep, far past the usual band around the voxelized cube's
+/// surface. Here, the cube and the step after it, which passes the cube through, both hold
+/// bricks as deep as the shell reads. A single run then puts the wall exactly where the true
+/// distance does, as a dense field would.
 #[test]
 fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     let (device, queue) = gpu();
@@ -97,8 +98,8 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
     let depth = 24.0;
     let thickness = depth * grid.voxel_size;
-    // The shell's output holds the surface's band; the step before it as deep as the
-    // shell reads; the cube as deep as that step reads, which is no further.
+    // The shell's output holds the surface's band. The step before it holds values as deep as
+    // the shell reads. The cube holds values as deep as that step reads, which is no deeper.
     let shell = Band::SURFACE;
     let passed = shell.read_by(depth, 0.0);
     let mesh = passed.read_by(0.0, 0.0);
@@ -150,7 +151,8 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
         }
         inner += usize::from(d < -thickness / 2.0);
         let value = field.at(voxel);
-        // Half floats, in voxels, at up to about the thickness from the surface.
+        // Values are stored as half floats, in voxels, up to about the thickness from the
+        // surface.
         let rounding = 2.0 * (thickness + band) / 2048.0;
         assert!(
             (value - expected).abs() <= rounding + 1e-5,
@@ -160,8 +162,9 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     assert!(inner > 100, "only {inner} voxels about the inner wall");
 }
 
-/// The same shell, its input held no deeper than the band about its surface, reads its
-/// wall off the cube's corners, a voxel or more off: what holding it deeper is for.
+/// The same shell, but its input only holds the usual band around its surface. The wall is then
+/// read from the corners of the cube's cells, and is wrong by a voxel or more. This shows why
+/// the input has to hold more.
 #[test]
 fn a_shell_deeper_than_its_band_is_read_off_corners() {
     let (device, queue) = gpu();
@@ -194,7 +197,7 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
             let inside = (local.abs() - half).max_element() < 0.0;
             let distance = bvh.closest_distance(p);
             let d = if inside { -distance } else { distance };
-            // About the inner wall.
+            // Look at the area around the inner wall.
             let expected = d.max(-d - thickness);
             (d < -thickness / 2.0 && expected.abs() < grid.voxel_size)
                 .then(|| (field.at(voxel) - expected).abs())
@@ -206,10 +209,10 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
     );
 }
 
-/// A thin column rising from a sphere, too thin for any cell's corners to see, reaches
-/// cells the corners prove far. The bricks below it show its solid crossing into them, so
-/// they are given bricks, round by round within the run, until it leaks no further. Its
-/// top is then where the script puts it.
+/// A thin column rises from a sphere. It is too thin for the corners of any cell to see, and it
+/// reaches cells that the corners prove to be far away. The bricks below show the solid crossing
+/// into those cells, so they are given bricks too, round by round within the run, until nothing
+/// leaks any more. The column's top is then where the script puts it.
 #[test]
 fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
     let (device, queue) = gpu();
@@ -221,13 +224,14 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
         .collect();
     let input = SparseField::from_dense(&Field::new(grid, &dense).unwrap());
     let source = SparseSdf::upload(&device, &queue, &input).unwrap();
-    // On the middle voxel of a cell across, so no corner is in the column.
+    // The column stands on the middle voxel of a cell, so that no corner is inside it.
     let first = grid.voxel_center(UVec3::ZERO);
     let axis_voxel =
         ((centre - first) / grid.voxel_size).round().as_uvec3() / BRICK * BRICK + BRICK / 2;
     let axis = grid.voxel_center(axis_voxel);
-    // Past where the corners can see it: they prove cells far only about 19 voxels from
-    // the sphere, at the most a cell's corner can be from its window.
+    // This is higher than the corners can see. They prove a cell to be far away only from about
+    // 19 voxels above the sphere, which is the furthest that a cell's corner can be from its
+    // window.
     let height = 30.0 * grid.voxel_size;
     let pipeline = Pipeline::new(
         &device,
@@ -256,7 +260,7 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
     );
     let read = read_sparse(&device, &queue, &pipeline.outputs[0]).unwrap();
     let field = Field::sparse(&read);
-    // Inside the column a few voxels below its top, and outside it a few voxels above.
+    // Check inside the column, a few voxels below its top, and outside it, a few voxels above.
     let top = centre.y + radius + height;
     assert!(
         top + 8.0 * grid.voxel_size < grid.bounds().max.y,
@@ -276,8 +280,8 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
     );
 }
 
-/// A step that moves the solid away leaves no bricks about where it was: its bricks are
-/// its own surface's, not every step's before it.
+/// If a step moves the solid away, no bricks stay where it was. A field has the bricks of its
+/// own surface, not those of every step before it.
 #[test]
 fn a_surface_moved_away_takes_its_bricks_with_it() {
     let (device, queue) = gpu();
@@ -288,7 +292,7 @@ fn a_surface_moved_away_takes_its_bricks_with_it() {
         .collect();
     let input = SparseField::from_dense(&Field::new(grid, &dense).unwrap());
     let source = SparseSdf::upload(&device, &queue, &input).unwrap();
-    // A sphere where `x` says, whatever was there before.
+    // A sphere at `x`, whatever the input was.
     let sphere = "override x: f32; override radius: f32;
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p - vec3<f32>(x, 0.0, 0.0)) - radius; }";
     let at = |centre: Vec3| [("x", f64::from(centre.x)), ("radius", f64::from(radius))];
@@ -303,8 +307,8 @@ fn a_surface_moved_away_takes_its_bricks_with_it() {
     );
     let counts = pipeline.run(&device, &queue, &source, Band::SURFACE);
     assert!(counts.iter().all(|c| c.flags.is_whole()), "{counts:?}");
-    // The same sphere, moved: its bricks, as many as the one before, give or take its
-    // place among the cells.
+    // This is the same sphere, moved. It needs about as many bricks as before, depending on how
+    // it lies among the cells.
     let (before, after) = (counts[0].bricks, counts[1].bricks);
     assert!(
         f64::from(after) < 1.2 * f64::from(before),
@@ -315,9 +319,10 @@ fn a_surface_moved_away_takes_its_bricks_with_it() {
     assert!(field.sample(right) < 0.0 && field.sample(left) > 0.0);
 }
 
-/// A brick its field's corners cannot account for, a speck of solid in a cell whose
-/// corners all lie far outside, as a step steeper than its corners show can leave, holds
-/// detail too fine for corners to see: a step after it that changes every corner keeps it.
+/// A speck of solid in a cell whose corners all lie far outside. A step that is steeper than its
+/// corners show can leave this behind. The cell has a brick that the corners cannot explain, so
+/// the brick must hold detail too fine for them to see. A later step keeps the brick, even if it
+/// changes every corner.
 #[test]
 fn detail_finer_than_corners_is_carried_through_a_step() {
     let (device, queue) = gpu();
@@ -327,7 +332,7 @@ fn detail_finer_than_corners_is_carried_through_a_step() {
     let corners = cells + 1;
     let far = 30.0 * h;
     let coarse = vec![far; corners.element_product() as usize];
-    // One brick, in the cell at (1, 1, 1), with a speck at its middle.
+    // A single brick, in the cell at (1, 1, 1), with a speck in the middle.
     let speck = UVec3::ONE;
     let mut table = vec![u32::MAX; cells.element_product() as usize];
     table[(speck.x + speck.y * cells.x + speck.z * cells.x * cells.y) as usize] = 0;
@@ -336,7 +341,8 @@ fn detail_finer_than_corners_is_carried_through_a_step() {
     let bricks = (0..side.pow(3))
         .map(|i| {
             let at = UVec3::new(i % side, i / side % side, i / (side * side)).as_vec3();
-            // Steeper than a distance: far, as the corners say, but at the speck.
+            // This is steeper than a distance. It is far away, as the corners say, except at the
+            // speck.
             let distance = at.distance(middle) - 1.5;
             if distance < 1.0 { distance * h } else { far }
         })

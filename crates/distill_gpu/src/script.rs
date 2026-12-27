@@ -1,5 +1,5 @@
-//! User scripts, compiled and checked on the CPU: a WESL function run at the points of a
-//! sparse field, reading one field and writing another. `step` runs them.
+//! User scripts, compiled and checked on the CPU. A script is a WESL function that runs at the
+//! points of a sparse field. It reads one field and writes another. The `step` module runs it.
 //!
 //! A script defines
 //!
@@ -7,10 +7,11 @@
 //! fn sdf(p: vec3<f32>, d: f32) -> f32
 //! ```
 //!
-//! returning the new field at `p` (a voxel centre, in model units) given the input field
-//! `d` there. It may import `distill::script` for `sample_sdf` and the grid, and
-//! `distill::sdf`, `distill::noise` and `distill::pattern` for shapes, noise and patterns. Its parameters
-//! are WGSL `override` declarations, set by name for each step: see `parameters`.
+//! `p` is the centre of a voxel, in model units, and `d` is the input field there. The function
+//! returns the new field at `p`. It can import `distill::script` for `sample_sdf` and the grid,
+//! and `distill::sdf`, `distill::noise` and `distill::pattern` for shapes, noise and patterns.
+//! Its parameters are WGSL `override` declarations, which each step sets by name: see
+//! `parameters`.
 
 use std::sync::Arc;
 
@@ -23,11 +24,11 @@ use crate::{
     written::{self, Form},
 };
 
-/// The function every script defines.
+/// The function that every script defines.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
-/// Appended to every script, after what loads its values, to run its `sdf`. Appended rather than prepended so errors in the
-/// script keep its own line numbers.
+/// The code that runs a script's `sdf`. It is added after the script and the code that loads its
+/// values, not before, so that errors in the script keep their own line numbers.
 const HOST_ENTRY: &str = include_str!("shaders/script_entry.wesl");
 
 /// Why a script cannot run.
@@ -53,7 +54,7 @@ pub enum ScriptError {
     #[error("parameter `{name}` takes {choices}, which {value} is not")]
     NotAChoice {
         name: String,
-        /// Those there are, as "0 (add) or 1 (cut)".
+        /// The available choices, such as "0 (add) or 1 (cut)".
         choices: String,
         value: f64,
     },
@@ -63,7 +64,7 @@ pub enum ScriptError {
     )]
     PastLimits {
         name: String,
-        /// "from 0 to 1".
+        /// The limits as text, such as "from 0 to 1".
         limits: String,
         value: f64,
     },
@@ -74,7 +75,7 @@ pub enum ScriptError {
     LimitsOf { name: String, ty: ParameterType },
     #[error("parameter `{name}` is {ty}; `@choices` are for u32 and i32")]
     ChoicesOf { name: String, ty: ParameterType },
-    /// One of distill's own attributes is not written as it should be.
+    /// One of distill's own attributes is not written correctly.
     #[error("{}{message}", .location.map(|at| format!("{at}: ")).unwrap_or_default())]
     Attribute {
         message: String,
@@ -84,14 +85,14 @@ pub enum ScriptError {
     ParameterId(String),
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
     UnsupportedParameter { name: String, ty: String },
-    /// The GPU refused the step. Checks before it should have caught any mistake in the
-    /// script or its values, so this is a bug in distill or the driver.
+    /// The GPU refused the step. The earlier checks should have caught any mistake in the script
+    /// or its values, so this is a bug in distill or in the driver.
     #[error("the GPU refused the script: {0}")]
     Pipeline(String),
 }
 
 impl ScriptError {
-    /// Where in the script the error is, for compile errors in the script's own code.
+    /// Where the error is in the script, for compile errors in the script's own code.
     pub fn location(&self) -> Option<crate::SourceLocation> {
         match self {
             Self::Shader(error) => error.location,
@@ -101,40 +102,40 @@ impl ScriptError {
     }
 }
 
-/// A script that compiled and validated, ready to build steps from.
+/// A script that has been compiled and validated, and can be made into steps.
 #[derive(Clone, Debug)]
 pub struct Script {
-    /// With the entry points that run it.
+    /// The compiled script, including the entry points that run it.
     pub(crate) shader: Arc<Compiled>,
     form: Form,
     /// See [`Self::wording`].
     wording: u64,
     parameters: Vec<Parameter>,
-    /// Which of the parameters are read from a uniform as it runs, in the order it holds
-    /// them. The rest are built into its pipelines.
+    /// The parameters that are read from a uniform as the script runs, in the uniform's order.
+    /// The others are built into its pipelines.
     loaded: Vec<Parameter>,
-    /// Whether its `sdf` reads its input: `d`, or the input field through `sample_sdf`.
+    /// Whether the script's `sdf` reads its input: see [`Self::reads_input`].
     reads_input: bool,
 }
 
 impl Script {
-    /// Compiles and validates `source`. Nothing runs on the GPU, so this is cheap enough to
-    /// do on every edit.
+    /// Compiles and validates `source`. This does not use the GPU, so it is cheap enough to do
+    /// on every edit.
     ///
-    /// Errors in the script's own code carry their line and column in `source`
-    /// ([`ScriptError::location`]). Known limit: naga places some type errors only at an
-    /// expression's origin, so a `return` of the wrong type points at the parameter it
-    /// returns rather than at the `return`.
+    /// Errors in the script's own code have their line and column in `source`
+    /// ([`ScriptError::location`]). There is one known limitation: naga reports some type errors
+    /// only at the place where the expression comes from. A `return` of the wrong type, for
+    /// example, points at the parameter that it returns, not at the `return` itself.
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
-        // Compile the script alone first, so a missing or misshapen `sdf` is reported as
-        // such rather than as an error in the host's entry point.
+        // Compile the script on its own first. A missing or wrong `sdf` is then reported as
+        // such, and not as an error in the entry point that is added later.
         let written = source;
         let (source, said) = attributes::take(source)?;
         let alone = shaders::compile_source(&source)?.module;
         check_entry(&alone)?;
         let reads_input = reads_input(&alone);
 
-        // The library modules declare none, so every override is the script's own.
+        // The library modules have no overrides, so all of these belong to the script.
         let mut parameters = parameters::declared(&alone)?;
         attributes::describe(&mut parameters, said)?;
         for (name, formula) in written::formulas(written) {
@@ -160,9 +161,10 @@ impl Script {
         })
     }
 
-    /// `source` compiled, if it differs from this script only in numbers it loads as it runs:
-    /// the same programs then run it, and compiling it is left out. `None` if it differs
-    /// otherwise, or gives a parameter a number it does not take.
+    /// Returns `source` as a compiled script without compiling it, if it differs from this
+    /// script only in numbers that are loaded as it runs. The same compiled programs can then
+    /// run it. The result is `None` if there is any other difference, or if a parameter has a
+    /// number that it cannot take.
     pub fn with_numbers_of(&self, source: &str) -> Option<Self> {
         let (form, numbers) = Form::of(source, &self.loaded);
         if form != self.form {
@@ -178,19 +180,21 @@ impl Script {
         Some(script)
     }
 
-    /// A number scripts share if they differ only in the numbers their parameters have, those
-    /// built into the programs that run them included.
+    /// A number that is the same for scripts that differ only in the values of their parameters.
+    /// This includes parameters that are built into the compiled programs.
     pub fn wording(&self) -> u64 {
         self.wording
     }
 
-    /// Whether the programs that run it run `other` too, but for values built into them.
+    /// Whether the compiled programs of this script also run `other`, ignoring any values that
+    /// are built into them.
     pub fn shares_programs(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.shader, &other.shader)
     }
 
-    /// Whether its `sdf` reads its input, `d` or the field through `sample_sdf`: a script
-    /// that makes a shape of its own asks nothing of the field before it.
+    /// Whether the script's `sdf` reads its input, either as `d` or as the field through
+    /// `sample_sdf`. A script that only makes its own shape needs nothing from the field before
+    /// it.
     pub fn reads_input(&self) -> bool {
         self.reads_input
     }
@@ -204,17 +208,18 @@ impl Script {
         &self.parameters
     }
 
-    /// `given` as the script takes them, with the defaults of those left out. They must name
-    /// only this script's parameters, suit their types and cover those without a default.
+    /// Checks `given` and returns the script's values, using the defaults for those that are
+    /// left out. `given` can only name this script's parameters. Each value must suit its
+    /// parameter's type, and every parameter without a default needs one.
     pub fn values(&self, given: &[(&str, f64)]) -> Result<ScriptValues, ScriptError> {
         parameters::check(&self.parameters, given)?;
         Ok(ScriptValues::new(&self.loaded, given))
     }
 }
 
-/// Whether the `sdf` of `module`, a script alone, reads its input: uses its `d`, or reads
-/// a storage buffer or texture, which only the input field's bindings are. Yes if that
-/// cannot be told.
+/// Whether the `sdf` of the script `module` reads its input. It does if it uses `d`, or if it
+/// reads any storage buffer or texture, as only the input field has those. If this cannot be
+/// determined, the answer is yes.
 fn reads_input(module: &Module) -> bool {
     let Some((handle, function)) = module
         .functions
@@ -230,7 +235,7 @@ fn reads_input(module: &Module) -> bool {
     .validate(module) else {
         return true;
     };
-    // Its uses include those of the functions it calls.
+    // This includes what is used by the functions that it calls.
     let info = &info[handle];
     let reads_d = function.expressions.iter().any(|(expression, kind)| {
         matches!(kind, Expression::FunctionArgument(1)) && info[expression].ref_count > 0
@@ -245,7 +250,7 @@ fn reads_input(module: &Module) -> bool {
     reads_d || reads_field
 }
 
-/// Checks that the script's `sdf` takes a point and a distance and returns a distance.
+/// Checks that the script's `sdf` takes a point and a distance, and returns a distance.
 fn check_entry(module: &Module) -> Result<(), ScriptError> {
     let Some((_, function)) = module
         .functions
@@ -283,7 +288,7 @@ fn check_entry(module: &Module) -> Result<(), ScriptError> {
     ))))
 }
 
-/// How `ty` is written in WGSL, for messages.
+/// The name of `ty` in WGSL, for use in messages.
 pub(crate) fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> String {
     let scalar = |s: naga::Scalar| match (s.kind, s.width) {
         (ScalarKind::Bool, _) => "bool".to_string(),
@@ -316,8 +321,8 @@ mod tests {
         Script::compile(source)
     }
 
-    /// A script reads its input if it uses `d` or samples the field, and not if it only
-    /// makes a shape of its own, even one that reads the grid.
+    /// A script reads its input if it uses `d` or samples the field. A script that only makes
+    /// its own shape does not, even if it reads the grid.
     #[test]
     fn a_script_reads_its_input_only_if_it_uses_it() {
         let reads = |source: &str| {
@@ -339,7 +344,7 @@ mod tests {
             "import distill::script::voxel_size;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - voxel_size(); }"
         ));
-        // Read only by a function it calls.
+        // Here, only a function that `sdf` calls reads it.
         assert!(reads(
             "fn grow(d: f32) -> f32 { return d - 0.1; }
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return grow(d); }"
@@ -380,7 +385,7 @@ mod tests {
         );
     }
 
-    /// The line and column of an error in `source`, which must not compile.
+    /// The line, column and message of the error in `source`, which must not compile.
     fn error_at(source: &str) -> (u32, u32, String) {
         let error = compile(source).unwrap_err();
         let location = error
@@ -389,7 +394,7 @@ mod tests {
         (location.line, location.column, error.to_string())
     }
 
-    /// Comments and blank lines, which `wesl` drops from the WGSL it hands to naga.
+    /// Comments and blank lines, which `wesl` leaves out of the WGSL that it gives to naga.
     const PREAMBLE: &str = "// An offset.\n// Second line.\n\nimport distill::sdf::sphere;\n\n\
                             /// Doubles.\nfn twice(x: f32) -> f32 {\n    // inside\n    \
                             return x * 2.0;\n}\n\n\n";

@@ -1,5 +1,5 @@
-//! Calls the app's control server: JSON-RPC over HTTP/1.1 on localhost, with a client of a
-//! few lines, as the server is always local and answers one request per connection.
+//! Calls the app's control server, using JSON-RPC over HTTP/1.1 on localhost. The client is only
+//! a few lines, because the server is always local and answers one request per connection.
 
 use std::{
     io::{Read, Write},
@@ -10,10 +10,10 @@ use std::{
 use distill_protocol::NOT_READY;
 use serde_json::{Value, json};
 
-/// Why a call did not give a result.
+/// Why a call gave no result.
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
-    /// Nothing answers on the port: the app is not running with its control server.
+    /// Nothing answers on the port, so the app is not running with its control server.
     #[error(
         "The distill app is not running with its control server on port {port}. Start it with \
          `mise run run-remote` or `cargo run --features remote -- open <object or mesh>`."
@@ -22,7 +22,7 @@ pub enum CallError {
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
-    /// The app cannot carry out a command until its steps have run.
+    /// The app cannot carry out the command until its steps have run.
     #[error("{0}")]
     NotReady(String),
     /// The answer could not be read.
@@ -37,13 +37,14 @@ fn port() -> u16 {
         .unwrap_or(15702)
 }
 
-/// Calls `method` with `params` and gives its result.
+/// Calls `method` with `params` and returns its result.
 pub fn call(method: &str, params: Value) -> Result<Value, CallError> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
     let port = port();
     let mut stream =
         TcpStream::connect(("127.0.0.1", port)).map_err(|_| CallError::NotRunning { port })?;
-    // Exports read the field back from the GPU and write files before answering.
+    // The answer can take a while, as an export reads the field back from the GPU and writes
+    // files first.
     let broken = |error: std::io::Error| CallError::Broken(error.to_string());
     stream
         .set_read_timeout(Some(Duration::from_secs(120)))
@@ -73,7 +74,7 @@ pub fn call(method: &str, params: Value) -> Result<Value, CallError> {
         .ok_or_else(|| CallError::Broken("no result".into()))
 }
 
-/// The body of an HTTP response, whole or sent in chunks.
+/// The body of an HTTP response, whether it was sent whole or in chunks.
 fn http_body(response: &[u8]) -> Result<Vec<u8>, CallError> {
     let split = response
         .windows(4)

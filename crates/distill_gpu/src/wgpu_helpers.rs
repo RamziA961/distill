@@ -1,15 +1,16 @@
-//! Short ways to make the wgpu objects distill's compute passes are built from, each with
-//! the settings they all share.
+//! Short ways to create the wgpu objects that distill's compute passes need, with the settings
+//! that they all share.
 
 use wgpu::util::DeviceExt;
 
 use crate::{format::SDF_FORMAT, shaders::Compiled};
 
-/// A shader module of `compiled`.
+/// Creates a shader module from `compiled`.
 ///
-/// A browser takes only WGSL, and wgpu writes a module out as it, failing on an override whose
-/// default is worked out from others: so a browser is given the text the module was read from.
-/// Elsewhere the module saves wgpu reading the text again.
+/// Browsers only accept WGSL. wgpu can write a module out as WGSL, but this fails if an
+/// override's default is worked out from other overrides. A browser is therefore given the text
+/// that the module was read from. Elsewhere, wgpu is given the module, so that it does not have
+/// to read the text again.
 pub(crate) fn shader(device: &wgpu::Device, label: &str, compiled: Compiled) -> wgpu::ShaderModule {
     let source = if cfg!(target_arch = "wasm32") {
         wgpu::ShaderSource::Wgsl(compiled.wgsl.into())
@@ -22,7 +23,7 @@ pub(crate) fn shader(device: &wgpu::Device, label: &str, compiled: Compiled) -> 
     })
 }
 
-/// What a compute shader binds at `binding`.
+/// A binding of a compute shader, at `binding`.
 fn entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -43,7 +44,7 @@ fn buffer_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLay
     )
 }
 
-/// A storage buffer the shader reads.
+/// A storage buffer that the shader reads.
 pub(crate) fn read(binding: u32) -> wgpu::BindGroupLayoutEntry {
     buffer_entry(
         binding,
@@ -51,7 +52,7 @@ pub(crate) fn read(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A storage buffer the shader reads and writes.
+/// A storage buffer that the shader reads and writes.
 pub(crate) fn read_write(binding: u32) -> wgpu::BindGroupLayoutEntry {
     buffer_entry(
         binding,
@@ -63,7 +64,7 @@ pub(crate) fn uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
     buffer_entry(binding, wgpu::BufferBindingType::Uniform)
 }
 
-/// A pool of bricks the shader reads or samples.
+/// A pool of bricks that the shader reads or samples.
 pub(crate) fn read_pool(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
         binding,
@@ -75,7 +76,7 @@ pub(crate) fn read_pool(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A pool of bricks the shader writes.
+/// A pool of bricks that the shader writes.
 pub(crate) fn write_pool(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
         binding,
@@ -111,8 +112,8 @@ pub(crate) fn write_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// A 2D texture with room for `count` values of `u32`, all 0. It is as wide as `device` allows, and
-/// meant to be filled row by row.
+/// A 2D texture with room for `count` values of `u32`, all 0. It is as wide as `device` allows,
+/// and meant to be filled row by row.
 pub(crate) fn words_texture(device: &wgpu::Device, label: &str, count: u64) -> wgpu::TextureView {
     let most = device.limits().max_texture_dimension_2d;
     let width = count.clamp(1, u64::from(most)) as u32;
@@ -138,7 +139,7 @@ pub(crate) fn words_texture(device: &wgpu::Device, label: &str, count: u64) -> w
     texture.create_view(&Default::default())
 }
 
-/// What samples a pool of bricks.
+/// The sampler for a pool of bricks.
 pub(crate) fn sampler(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
         binding,
@@ -157,7 +158,7 @@ pub(crate) fn group_layout(
     })
 }
 
-/// A bind group of `entries`, each at its binding.
+/// A bind group with `entries`, each at its binding.
 pub(crate) fn group(
     device: &wgpu::Device,
     label: &str,
@@ -178,7 +179,7 @@ pub(crate) fn group(
     })
 }
 
-/// A bind group of whole `buffers`, each at its binding.
+/// A bind group with `buffers`, each bound whole at its binding.
 pub(crate) fn buffer_group(
     device: &wgpu::Device,
     label: &str,
@@ -192,7 +193,8 @@ pub(crate) fn buffer_group(
     group(device, label, layout, &entries)
 }
 
-/// The layout of a pipeline binding `groups`, by index, `None` for one it does not use.
+/// The layout of a pipeline that uses `groups`, given in order of their index. `None` stands for
+/// an index that it does not use.
 pub(crate) fn pipeline_layout(
     device: &wgpu::Device,
     label: &str,
@@ -205,8 +207,8 @@ pub(crate) fn pipeline_layout(
     })
 }
 
-/// The pipeline running `entry_point` of `shader`, named after it, with `constants` for its
-/// overrides.
+/// The pipeline that runs `entry_point` of `shader`, with `constants` for its overrides. It is
+/// labelled with the entry point's name.
 pub(crate) fn pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -227,10 +229,10 @@ pub(crate) fn pipeline(
     })
 }
 
-/// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
+/// The most workgroups that a dispatch can have along an axis, under WebGPU's default limits.
 const MAX_WORKGROUPS: u32 = 65_535;
 
-/// At least `count` workgroups, spread over x and y if there are too many for x alone.
+/// At least `count` workgroups. If there are too many for x alone, they are spread over x and y.
 pub(crate) fn workgroups(count: u32) -> glam::UVec3 {
     glam::UVec3::new(count.min(MAX_WORKGROUPS), count.div_ceil(MAX_WORKGROUPS), 1)
 }
@@ -241,7 +243,7 @@ pub(crate) fn dispatch_over(pass: &mut wgpu::ComputePass, size: u32, n: glam::UV
     pass.dispatch_workgroups(groups.x, groups.y, groups.z);
 }
 
-/// A buffer of `bytes`, zeroed.
+/// A buffer of `bytes`, filled with zeros.
 pub(crate) fn buffer(
     device: &wgpu::Device,
     label: &str,
@@ -256,7 +258,7 @@ pub(crate) fn buffer(
     })
 }
 
-/// A buffer of `bytes` to copy into and read back from.
+/// A buffer of `bytes` that data can be copied into and read back from.
 pub(crate) fn readback_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
     buffer(
         device,
@@ -266,7 +268,7 @@ pub(crate) fn readback_buffer(device: &wgpu::Device, label: &str, bytes: u64) ->
     )
 }
 
-/// A buffer holding `contents`.
+/// A buffer that holds `contents`.
 pub(crate) fn filled_buffer(
     device: &wgpu::Device,
     label: &str,
@@ -280,7 +282,7 @@ pub(crate) fn filled_buffer(
     })
 }
 
-/// A uniform buffer holding `value`.
+/// A uniform buffer that holds `value`.
 pub(crate) fn uniform_buffer(
     device: &wgpu::Device,
     label: &str,

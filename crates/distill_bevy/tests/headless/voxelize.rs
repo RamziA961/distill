@@ -1,4 +1,4 @@
-//! Voxelization in the render world and the readback.
+//! Tests voxelization in the render world, and reading the result back.
 
 use bevy::prelude::*;
 use distill_core::surface_nets;
@@ -6,8 +6,8 @@ use distill_core::surface_nets;
 use super::{headless_app, is_computed, matches_distance, read_back, spawn_sphere, update_until};
 use distill_bevy::{BRICK_BYTES, BrickBudget, Coarsened, SdfData, VoxelResolution};
 
-/// Checks an entity's SDF against a sphere: every voxel close to the true distance (see
-/// [`matches_distance`]), and the surface nets mesh within one voxel of the surface.
+/// Checks an entity's SDF against a sphere. Every voxel must be close to the true distance (see
+/// [`matches_distance`]), and the surface nets mesh must be within one voxel of the surface.
 fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
     let grid = world.get::<SdfData>(entity).unwrap().grid;
     let values = read_back(world, entity);
@@ -42,10 +42,14 @@ fn a_mesh_is_voxelized_and_read_back() {
     assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
 }
 
-/// Meshes waiting together are voxelized in the same frame, each into its own grid.
+/// Meshes that are waiting at the same time are voxelized in the same frame, each into its own
+/// grid.
 #[test]
 fn several_meshes_are_voxelized_together() {
     let mut app = headless_app();
+    // Small enough that each mesh is voxelized in one frame. A larger grid is voxelized over
+    // several frames, and how many depends on how long the GPU takes over each mesh.
+    app.insert_resource(VoxelResolution(64));
     let spheres = [
         (Vec3::ZERO, 1.0),
         (Vec3::new(3.0, -1.0, 2.0), 0.5),
@@ -65,7 +69,7 @@ fn several_meshes_are_voxelized_together() {
     }
 }
 
-/// The grid takes the resolution set when the mesh is voxelized.
+/// The grid uses the resolution that is set when the mesh is voxelized.
 #[test]
 fn a_mesh_is_voxelized_at_the_resolution_set() {
     let mut app = headless_app();
@@ -79,8 +83,8 @@ fn a_mesh_is_voxelized_at_the_resolution_set() {
     assert_sphere_sdf(app.world(), sphere, Vec3::ZERO, 1.0);
 }
 
-/// A mesh whose bricks pass the budget is voxelized again on coarser voxels, as far as it
-/// needs, and says so.
+/// If the bricks of a mesh exceed the budget, the mesh is voxelized again with coarser voxels,
+/// as coarse as necessary, and this is reported.
 #[test]
 fn a_mesh_over_the_brick_budget_is_voxelized_coarser() {
     let mut app = headless_app();

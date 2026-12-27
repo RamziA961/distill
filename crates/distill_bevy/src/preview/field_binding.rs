@@ -1,8 +1,10 @@
-//! Binding a sparse field in a material's group, as `distill::sparse_field` in
-//! `shaders/sparse_field.wesl` declares it. Bevy's `AsBindGroup` derive binds only images
-//! and values; a material holding a field derives its other bindings on a struct of their
-//! own, made from it by a method, and implements `AsBindGroup` with [`field_material!`],
-//! which adds the field's.
+//! Binds a sparse field in a material's bind group, as `distill::sparse_field` in
+//! `shaders/sparse_field.wesl` declares it.
+//!
+//! Bevy's `AsBindGroup` derive can only bind images and values. A material with a field
+//! therefore has a separate struct for its other bindings, which derives them. The material has
+//! a method that makes this struct, and implements `AsBindGroup` with [`field_material!`], which
+//! adds the field's bindings.
 
 use std::sync::Arc;
 
@@ -12,17 +14,17 @@ use bevy::render::render_resource::{
 };
 use distill_gpu::SparseSdf;
 
-/// The bindings `shaders/sparse_field.wesl` gives the field, besides the grid, which the
-/// material binds as a value: the pool, its sampler, the coarse grid, the table and the
-/// counter, whose flags say whether the field is whole.
+/// The binding numbers of the field in `shaders/sparse_field.wesl`: its pool, the pool's
+/// sampler, the coarse grid, the table, and the counter, whose flags say whether the field is
+/// whole. The grid is not included, because the material binds it as a value.
 const POOL: u32 = 100;
 const SAMPLER: u32 = 101;
 const COARSE: u32 = 109;
 const TABLE: u32 = 110;
 const COUNTER: u32 = 111;
 
-/// The field a material draws, or none until a run has made one. Two are the same if they
-/// are the same field on the GPU.
+/// The field that a material draws, or `None` until a run has made one. Two of these are equal
+/// if they are the same field on the GPU.
 #[derive(Clone, Debug, Default)]
 pub struct FieldBinding(pub Option<Arc<SparseSdf>>);
 
@@ -37,7 +39,7 @@ impl PartialEq for FieldBinding {
 }
 
 impl FieldBinding {
-    /// The layout's entries for the field, seen by fragment shaders.
+    /// The field's entries in the bind group's layout. Only fragment shaders use them.
     pub(crate) fn layout_entries() -> [BindGroupLayoutEntry; 5] {
         let entry = |binding, ty| BindGroupLayoutEntry {
             binding,
@@ -71,7 +73,7 @@ impl FieldBinding {
         ]
     }
 
-    /// The field's resources, by binding, or `None` before there is a field.
+    /// The field's resources with their binding numbers, or `None` if there is no field yet.
     pub(crate) fn resources(&self) -> Option<[(u32, UnpreparedBindingResource); 5]> {
         let field = self.0.as_ref()?;
         Some([
@@ -105,9 +107,10 @@ impl FieldBinding {
     }
 }
 
-/// Implements `AsBindGroup` for `$material`, whose `$values` method makes the struct,
-/// `$values_type`, deriving its bindings other than the field, and whose `field` is a
-/// [`FieldBinding`]. Before it has a field, its bind group waits, and it is not drawn.
+/// Implements `AsBindGroup` for `$material`. Its method `$values` must return a `$values_type`,
+/// a struct that derives all bindings except the field's. Its `field` must be a
+/// [`FieldBinding`]. Until there is a field, the bind group is not ready and the material is not
+/// drawn.
 macro_rules! field_material {
     ($material:ty, $values:ident: $values_type:ty) => {
         impl bevy::render::render_resource::AsBindGroup for $material {

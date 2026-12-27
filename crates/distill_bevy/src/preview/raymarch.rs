@@ -1,5 +1,5 @@
-//! Each preview: the box over its grid that the raymarcher draws in, spawned once its field
-//! is computed and kept in step with the field, the model and the view.
+//! The previews. Each is a box over a grid, in which the raymarcher draws. It is spawned once
+//! the entity's field has been computed, and then follows the field, the model and the view.
 
 use crate::{
     gpu_types::GpuSdfGrid,
@@ -17,25 +17,26 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 
-/// What draws a model's preview.
+/// Draws the preview of a model.
 #[derive(Debug, Clone, Copy, Component)]
 pub struct RaymarchRenderTarget {
-    /// The model it draws.
+    /// The model that this draws.
     pub source_entity: Entity,
 }
 
-/// The outline of the box a preview draws in: a child of it, so that a camera can leave it
-/// out. It has no material, so only an app that draws wireframes shows it.
+/// The outline of the box in which a preview is drawn. It is a child of the preview, so that a
+/// camera can leave it out. It has no material, so it is only visible in an app that draws
+/// wireframes.
 #[derive(Debug, Component)]
 pub(super) struct GridOutline;
 
 type Outlines = (With<GridOutline>, Without<RaymarchRenderTarget>);
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 
-/// The box a preview of `grid` draws in: the grid's bounds, in the mesh's space.
+/// The box in which the preview of `grid` is drawn: the grid's bounds, in the mesh's space.
 fn grid_box(grid: &SdfGrid) -> Mesh {
     let bounds = grid.bounds();
-    // A `Cuboid` is centred on the origin, so it is moved onto the grid.
+    // A `Cuboid` is centred on the origin, so move it onto the grid.
     Mesh::from(Cuboid::from_corners(bounds.min, bounds.max)).translated_by(bounds.center())
 }
 
@@ -49,7 +50,7 @@ pub(super) struct Look<'w> {
 }
 
 impl Look<'_> {
-    /// What draws `sdf`'s preview so, at `world_from_local`.
+    /// The material that draws the preview of `sdf` with these settings, at `world_from_local`.
     fn material(&self, sdf: &SdfData, world_from_local: Mat4) -> RaymarchMaterial {
         ExtendedMaterial {
             base: StandardMaterial {
@@ -70,7 +71,7 @@ impl Look<'_> {
     }
 }
 
-/// Spawns what draws the preview of each SDF, once it is computed.
+/// Spawns the preview of each SDF, once it has been computed.
 pub(super) fn spawn_raymarch_render_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -84,14 +85,14 @@ pub(super) fn spawn_raymarch_render_targets(
             continue;
         }
 
-        // Skip if we already spawned a render target for this mesh.
+        // Skip the entity if it already has a render target.
         if existing_targets.iter().any(|t| t.source_entity == entity) {
             continue;
         }
 
-        // Drawn where the mesh is, as a child so it moves, turns and scales with it and
-        // goes when it does, and however the grid around it changes. The matrices are set
-        // again once the transform propagates.
+        // The preview is a child of the mesh, so it moves, turns and scales with it, and is
+        // removed with it. This holds however the grid around the mesh changes. The matrices are
+        // set again once the transform has propagated.
         let transform = Transform::IDENTITY;
         let grid_box = meshes.add(grid_box(&sdf.grid));
         commands.spawn((
@@ -102,17 +103,18 @@ pub(super) fn spawn_raymarch_render_targets(
             Mesh3d(grid_box.clone()),
             MeshMaterial3d(materials.add(look.material(sdf, transform.to_matrix()))),
             transform,
-            // Shown even where the mesh it stands in for is hidden.
+            // Show it even if the mesh that it replaces is hidden.
             Visibility::Visible,
-            // The cuboid only bounds the surface; its own shadow would be a box.
+            // The box only surrounds the surface. If it cast a shadow, that would be the shadow
+            // of a box.
             NotShadowCaster,
             children![(GridOutline, Mesh3d(grid_box), NotShadowCaster, Wireframe)],
         ));
     }
 }
 
-/// Keeps each target's matrices in step with where it is drawn. Runs only for targets
-/// that moved, so materials are not rewritten every frame.
+/// Keeps the matrices of each target up to date with where it is drawn. This only runs for
+/// targets that moved, so that materials are not written every frame.
 pub(super) fn update_raymarch_transforms(
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     targets: Query<(&MeshMaterial3d<RaymarchMaterial>, &GlobalTransform), MovedTargets>,
@@ -126,8 +128,9 @@ pub(super) fn update_raymarch_transforms(
     }
 }
 
-/// Keeps each target drawing what its entity's preview shows, as steps are chosen or the
-/// pipeline changes, and on the grid it is on, which changes with the room its steps need.
+/// Keeps each target up to date with the field that its entity's preview shows, when another
+/// step is chosen or the pipeline changes. Also keeps it on the right grid, which changes with
+/// the room that the steps need.
 pub(super) fn update_raymarch_textures(
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -162,7 +165,7 @@ pub(super) fn update_raymarch_textures(
     }
 }
 
-/// Keeps each outline around the grid its preview is on.
+/// Keeps each outline around the grid of its preview.
 pub(super) fn update_grid_outlines(
     targets: Query<&Mesh3d, (With<RaymarchRenderTarget>, Changed<Mesh3d>)>,
     mut outlines: Query<(&ChildOf, &mut Mesh3d), Outlines>,
@@ -174,7 +177,7 @@ pub(super) fn update_grid_outlines(
     }
 }
 
-/// Shows every preview the way [`PreviewView`], [`SectionView`] and [`ThinWalls`] now say.
+/// Shows every preview as [`PreviewView`], [`SectionView`] and [`ThinWalls`] now say.
 pub(super) fn update_raymarch_settings(
     view: Res<PreviewView>,
     section: Res<SectionView>,
@@ -194,8 +197,8 @@ pub(super) fn update_raymarch_settings(
     }
 }
 
-/// Sets the thin-wall threshold to [`THIN_WALL_DEFAULT_VOXELS`] voxels of a model that
-/// opens, as each model has its own units.
+/// Sets the threshold for thin walls when a model opens, to [`THIN_WALL_DEFAULT_VOXELS`] of the
+/// model's voxels, because every model has its own units.
 pub(super) fn reset_thin_walls(
     opened: Query<&SdfData, Added<SdfData>>,
     mut thin: ResMut<ThinWalls>,

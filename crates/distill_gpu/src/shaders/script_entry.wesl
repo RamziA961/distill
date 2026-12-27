@@ -1,13 +1,15 @@
-// The entry points appended to every script, which run its `sdf`: at every corner of the
-// grid's cells, then at every voxel of the bricks `step.wesl` gives out, or at every corner
-// for a rough look. Each first loads the script's values, which `distill_load_values`,
-// written for the script, does.
+// The entry points that are added to every script. They run its `sdf` at every corner of the
+// grid's cells, and then at every voxel of the bricks that `step.wesl` gives out. For a rough
+// look, they run it only at the corners. Each entry point first loads the script's values with
+// `distill_load_values`, a function generated for the script.
 //
-// At a voxel of a brick within the output's band, where the script read values outside its
-// input's bricks, it runs again with each nudged on its own by as much as interpolating it
-// can be off, up and down, then all together: those that move its result should have been
-// held, and the step notes how far out they lay. A rough look does the same with every value
-// it reads, and notes how far from its input's surface the step read where it matters.
+// They also find out how far from its input's surface the script really needs to read. Values
+// outside the input's bricks are interpolated, so they can be slightly wrong. At each voxel of a
+// brick within the output's band where the script read such values, it runs again, with one of
+// those values at a time moved up and down by as much as it can be wrong. If no value matters
+// alone, it runs once more with all of them moved together. If the result changes, the input
+// should have held that value exactly, and the step records how far from the surface it was. A
+// rough look does the same with every value that it reads.
 
 @compute @workgroup_size(4, 4, 4)
 fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
@@ -20,9 +22,9 @@ fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {
     distill::script::write_corner(corner, sdf(distill::script::voxel_center(id), d), d);
 }
 
-// Whether `sdf` at `p`, voxel `id`'s centre, where it gave `value`, moves with the
-// `index`th value it read outside its input's bricks nudged up or down, or all of them for
-// `ALL_READS`.
+// Whether the result of `sdf` changes when an input value is moved up or down. `p` is the centre
+// of voxel `id`, and `value` is the result of `sdf` there. `index` says which of the values read
+// outside the input's bricks to move, or is `ALL_READS` to move all of them.
 fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32) -> bool {
     distill::script::nudge(index, true);
     if (distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)))) {
@@ -32,9 +34,10 @@ fn distill_moves_when_nudged(p: vec3<f32>, id: vec3<u32>, value: f32, index: u32
     return distill::script::result_moved(value, sdf(p, distill::script::input_as_read(id)));
 }
 
-// Finds which values `sdf` read outside its input's bricks at `p`, voxel `id`'s centre,
-// where it gave `value`, its result depends on: each noted value nudged on its own, then,
-// should none matter alone, all together. Whether any did.
+// Finds which of the values that `sdf` read outside its input's bricks matter to its result. `p`
+// is the centre of voxel `id`, and `value` is the result of `sdf` there. Each recorded value is
+// moved separately. If none of them matters alone, they are all moved together. Returns whether
+// any of them mattered.
 fn distill_find_reads_that_matter(p: vec3<f32>, id: vec3<u32>, value: f32) -> bool {
     if (!distill::script::reads_can_be_off()) {
         return false;

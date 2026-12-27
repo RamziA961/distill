@@ -1,5 +1,5 @@
-//! Bounding volume hierarchy over a triangle mesh, built on the CPU and traversed by
-//! the GPU voxelizer.
+//! A bounding volume hierarchy (BVH) over a triangle mesh. It is built on the CPU, and the GPU
+//! voxelizer traverses it.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -9,14 +9,13 @@ use crate::{
     parallel,
 };
 
-/// [`GpuBvhNode::right`] value that marks a leaf.
+/// The value of [`GpuBvhNode::right`] that marks a leaf.
 pub const LEAF: u32 = u32::MAX;
 
-/// A BVH node in the layout of `BvhNode` in distill_gpu's `common_types.wesl`.
+/// A BVH node, laid out like `BvhNode` in distill_gpu's `common_types.wesl`.
 ///
-/// Internal nodes have `count == 0` and point at their two children. Leaves have
-/// `count > 0`, `right == LEAF`, and `left` is the index of their first triangle in
-/// [`Bvh::triangles`].
+/// Internal nodes have `count == 0` and point at their two children. Leaves have `count > 0` and
+/// `right == LEAF`, and their `left` is the index of their first triangle in [`Bvh::triangles`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuBvhNode {
@@ -53,8 +52,8 @@ impl GpuBvhNode {
     }
 }
 
-/// A triangle in the layout of `Triangle` in distill_gpu's `common_types.wesl`:
-/// three `vec3<f32>`, each padded to 16 bytes.
+/// A triangle, laid out like `Triangle` in distill_gpu's `common_types.wesl`: three `vec3<f32>`,
+/// each padded to 16 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuTriangle {
@@ -79,12 +78,12 @@ impl From<&Triangle> for GpuTriangle {
     }
 }
 
-/// A summary of a node's triangles for fast winding numbers, in the layout of `Dipole` in
+/// A summary of a node's triangles for fast winding numbers, laid out like `Dipole` in
 /// distill_gpu's `common_types.wesl`.
 ///
-/// Seen from far enough away, a node's triangles act like one surface element: their
-/// summed [`Triangle::area_normal`] placed at their area-weighted centroid. `radius` bounds
-/// the distance from `center` to any of their vertices.
+/// Seen from far enough away, a node's triangles act like a single surface element: the sum of
+/// their [`Triangle::area_normal`]s, placed at their area-weighted centroid. No vertex of theirs
+/// is further than `radius` from `center`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuDipole {
@@ -153,10 +152,10 @@ impl GpuDipole {
     }
 }
 
-/// How far from a node, in multiples of its dipole's radius, a point must be for the
-/// dipole to stand in for the node's triangles in [`Bvh::winding_number`]. With dipoles
-/// alone (no second-order terms), 2 keeps the error near 0.03 on a dense sphere, far below
-/// the 0.5 that tells inside from outside; 4 halves the error again at three times the cost.
+/// How far a point must be from a node before [`Bvh::winding_number`] uses the node's dipole in
+/// place of its triangles, in multiples of the dipole's radius. With dipoles alone (no
+/// second-order terms), 2 keeps the error near 0.03 on a dense sphere, far below the 0.5 that
+/// tells inside from outside. A value of 4 halves the error again, at three times the cost.
 pub const WINDING_FAR_FIELD: f32 = 2.0;
 
 /// Why a [`Bvh`] could not be built.
@@ -168,11 +167,12 @@ pub enum BvhError {
     NonFiniteVertex { triangle: usize },
 }
 
-/// A BVH and the triangles it indexes, reordered so each leaf covers a contiguous range.
+/// A BVH and the triangles it indexes. The triangles are reordered so that each leaf covers a
+/// contiguous range.
 #[derive(Clone, Debug)]
 pub struct Bvh {
     nodes: Vec<GpuBvhNode>,
-    /// One per node, at the node's index.
+    /// One dipole per node, at the node's index.
     dipoles: Vec<GpuDipole>,
     triangles: Vec<Triangle>,
     /// See [`Self::boundary`].
@@ -180,9 +180,9 @@ pub struct Bvh {
 }
 
 impl Bvh {
-    /// Builds a BVH by splitting each node at the median triangle centroid along the
-    /// longest axis of the centroids' bounds, until a node holds at most `leaf_size`
-    /// triangles. A `leaf_size` of 0 is treated as 1.
+    /// Builds a BVH. Each node is split at the median triangle centroid, along the longest axis
+    /// of the centroids' bounds, until it holds at most `leaf_size` triangles. A `leaf_size` of
+    /// 0 is treated as 1.
     pub fn build(triangles: &[Triangle], leaf_size: usize) -> Result<Self, BvhError> {
         if triangles.is_empty() {
             return Err(BvhError::NoTriangles);
@@ -197,8 +197,8 @@ impl Bvh {
         let mut nodes = Vec::with_capacity(2 * triangles.len().div_ceil(leaf_size));
         let mut dipoles = Vec::with_capacity(nodes.capacity());
 
-        // Finding the boundary takes a pass over every edge, as long as about half the
-        // build: done alongside it.
+        // Finding the boundary means going over every edge, which takes about half as long as
+        // the build, so the two run side by side.
         let mut builder = Builder {
             triangles,
             centroids: &centroids,
@@ -241,29 +241,31 @@ impl Bvh {
         self.triangles.iter().map(GpuTriangle::from).collect()
     }
 
-    /// The mesh's boundary: its edges that no triangle runs back along, each counted as
-    /// often as it is left unmatched, in at most [`MOST_BOUNDARY_PIECES`] pieces of edges
-    /// near each other. A closed mesh, wound consistently, has none. Away from the mesh, the
-    /// winding number changes no faster than the sum over the pieces of each one's length
-    /// over `4π d²`, `d` the distance to it, as an edge's part in it falls off as the
-    /// square of the distance.
+    /// The mesh's boundary: the edges that no neighbouring triangle runs along in the opposite
+    /// direction. An edge counts once for each time it is left unmatched. The edges are grouped
+    /// into at most [`MOST_BOUNDARY_PIECES`] pieces, each of edges near each other. A closed
+    /// mesh with consistent winding has no boundary.
+    ///
+    /// The boundary limits how fast the winding number can change away from the mesh. An edge's
+    /// effect falls off with the square of the distance, so the rate of change is at most the
+    /// sum over the pieces of `length / (4π d²)`, where `d` is the distance to the piece.
     pub fn boundary(&self) -> &[GpuBoundary] {
         &self.boundary
     }
 
-    /// The length of [`Self::boundary`].
+    /// The total length of [`Self::boundary`].
     pub fn boundary_length(&self) -> f32 {
         self.boundary.iter().map(GpuBoundary::length).sum()
     }
 
-    /// Bounds of the whole mesh.
+    /// The bounds of the whole mesh.
     pub fn bounds(&self) -> Aabb {
         self.nodes[0].bounds()
     }
 
-    /// Unsigned distance from `p` to the closest triangle.
+    /// The unsigned distance from `p` to the closest triangle.
     ///
-    /// CPU reference for `closest_distance` in distill_gpu's `voxelize.wesl`.
+    /// This is the CPU reference for `closest_distance` in distill_gpu's `voxelize.wesl`.
     pub fn closest_distance(&self, p: Vec3) -> f32 {
         let mut best = f32::INFINITY;
         let mut stack = vec![0u32];
@@ -280,7 +282,7 @@ impl Bvh {
                     best = best.min(triangle.distance_to(p));
                 }
             } else {
-                // Visit the nearer child first so `best` shrinks sooner.
+                // Visit the nearer child first, so that `best` shrinks sooner.
                 let left = self.nodes[node.left as usize].bounds().distance_to(p);
                 let right = self.nodes[node.right as usize].bounds().distance_to(p);
                 if left < right {
@@ -294,15 +296,15 @@ impl Bvh {
         best
     }
 
-    /// The generalized winding number of the mesh at `p`: the solid angle the mesh
-    /// subtends at `p`, over 4π. About 1 inside a closed mesh wound outward, -1 inside one
-    /// wound inward, 0 outside, and in between near holes, so `|w| > 0.5` tells inside from
+    /// The generalized winding number of the mesh at `p`: the solid angle the mesh subtends at
+    /// `p`, divided by 4π. It is about 1 inside a closed mesh wound outward, -1 inside one wound
+    /// inward, and 0 outside. Near holes it lies in between, so `|w| > 0.5` tells inside from
     /// outside even when the mesh is not closed.
     ///
-    /// Nodes farther than [`WINDING_FAR_FIELD`] radii are summed through their dipoles
-    /// (Barill et al., *Fast Winding Numbers for Soups and Clouds*, 2018), so the cost
-    /// grows with the log of the triangle count. CPU reference for `winding_number` in
-    /// distill_gpu's `voxelize.wesl`.
+    /// Nodes farther away than [`WINDING_FAR_FIELD`] radii are summed through their dipoles
+    /// (Barill et al., *Fast Winding Numbers for Soups and Clouds*, 2018), so the cost grows
+    /// with the logarithm of the triangle count. This is the CPU reference for `winding_number`
+    /// in distill_gpu's `voxelize.wesl`.
     pub fn winding_number(&self, p: Vec3) -> f32 {
         let mut solid_angle = 0.0;
         let mut stack = vec![0u32];
@@ -337,8 +339,8 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    /// Builds the node for `order`, the triangle indices that start at position
-    /// `first` in the final triangle order, and returns the node's index.
+    /// Builds the node for `order` and returns the node's index. `order` holds the indices of
+    /// the node's triangles, which start at position `first` in the final triangle order.
     fn node(&mut self, order: &mut [u32], first: usize) -> u32 {
         let bounds = order.iter().fold(Aabb::EMPTY, |b, &i| {
             b.union(self.triangles[i as usize].bounds())
@@ -358,7 +360,7 @@ impl Builder<'_> {
                 .push(GpuDipole::of_triangles(&triangles, bounds));
             return index as u32;
         }
-        // Reserve the slots so children land after their parent.
+        // Reserve this node's slot first, so that its children come after it.
         self.nodes.push(GpuBvhNode::new(bounds, 0, 0, 0));
         self.dipoles.push(GpuDipole::zeroed());
 
@@ -395,14 +397,15 @@ fn longest_axis(extent: Vec3) -> usize {
     }
 }
 
-/// The most pieces [`Bvh::boundary`] is cut into, so that bounding the winding number's
-/// change by them stays cheap however ragged the mesh.
+/// The most pieces that [`Bvh::boundary`] is cut into. The limit keeps it cheap to bound how
+/// fast the winding number changes, however ragged the mesh is.
 pub const MOST_BOUNDARY_PIECES: usize = 256;
 
-/// The fewest edges a piece of [`Bvh::boundary`] holds, but for the last.
+/// The fewest edges in a piece of [`Bvh::boundary`]. Only the last piece may have fewer.
 const LEAST_PIECE_EDGES: usize = 16;
 
-/// A piece of a mesh's boundary: a sphere holding some of its edges, and their length.
+/// A piece of a mesh's boundary: a sphere that holds some of the boundary's edges, and the
+/// length of those edges.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuBoundary {
@@ -425,7 +428,8 @@ impl GpuBoundary {
         self.length
     }
 
-    /// The piece holding `edges`, each its ends and how many times it counts.
+    /// The piece that holds `edges`. Each edge is given as its two ends and the number of times
+    /// it counts.
     fn of_edges(edges: &[(Vec3, Vec3, f32)]) -> Self {
         let length = edges
             .iter()
@@ -443,7 +447,7 @@ impl GpuBoundary {
     }
 }
 
-/// The side of `triangles` numbered `side`, three to a triangle, as its ends.
+/// The two ends of side number `side` of `triangles`. Sides are numbered three to a triangle.
 fn side(triangles: &[Triangle], side: u32) -> (Vec3, Vec3) {
     let t = &triangles[side as usize / 3];
     match side % 3 {
@@ -453,13 +457,16 @@ fn side(triangles: &[Triangle], side: u32) -> (Vec3, Vec3) {
     }
 }
 
-/// The edges of `triangles` no other runs back along, as the side each was first met on
-/// (see [`side`]) and how many times it is left unmatched, signed. Edges are matched by
-/// their ends' exact positions, so a crack between faces whose corners differ, however
-/// slightly, counts as boundary; 0 and -0 are the same position.
+/// The edges of `triangles` that no other triangle runs along in the opposite direction. Each is
+/// given as the first side it was found on (see [`side`]) and how many times it is left
+/// unmatched, with a sign for the direction.
+///
+/// Edges are matched by the exact positions of their ends, so a crack between faces whose
+/// corners differ even slightly counts as boundary. 0 and -0 are the same position.
 fn unmatched_edges(triangles: &[Triangle]) -> Vec<(u32, i32)> {
     type Edge = ([u32; 3], [u32; 3]);
-    // Each edge once, by its lesser end: run one way it counts up, the other down.
+    // Each edge has one entry, with its lesser end first. The count goes up for each side that
+    // runs one way along the edge, and down for each that runs the other way.
     let mut net = rustc_hash::FxHashMap::<Edge, (u32, i32)>::default();
     net.reserve(triangles.len() * 3 / 2);
     for number in 0..triangles.len() as u32 * 3 {
@@ -474,8 +481,8 @@ fn unmatched_edges(triangles: &[Triangle]) -> Vec<(u32, i32)> {
     net.into_values().filter(|&(_, times)| times != 0).collect()
 }
 
-/// See [`Bvh::boundary`]: the `unmatched` edges of `triangles`, cut into pieces in the
-/// BVH's leaf `order`, so that edges in a piece lie near each other.
+/// Cuts the `unmatched` edges of `triangles` into the pieces of [`Bvh::boundary`]. The edges are
+/// first sorted by the BVH's leaf `order`, so that those in a piece lie near each other.
 fn boundary(triangles: &[Triangle], order: &[u32], unmatched: Vec<(u32, i32)>) -> Vec<GpuBoundary> {
     let mut leaf_position = vec![0u32; triangles.len()];
     for (position, &triangle) in order.iter().enumerate() {
@@ -501,9 +508,9 @@ fn boundary(triangles: &[Triangle], order: &[u32], unmatched: Vec<(u32, i32)>) -
 mod tests {
     use super::*;
 
-    /// Small triangles in a row along +x, given out of order: triangle `k` of the
-    /// input sits at x = (k * 37) % n. 37 is coprime with the counts used, so every
-    /// slot is filled exactly once.
+    /// Small triangles in a row along +x, given out of order: triangle `k` of the input sits at
+    /// x = (k * 37) % n. 37 is coprime with the counts used, so every slot is filled exactly
+    /// once.
     fn shuffled_row(n: usize) -> Vec<Triangle> {
         (0..n)
             .map(|k| {
@@ -517,7 +524,7 @@ mod tests {
             .collect()
     }
 
-    /// A deterministic soup of triangles scattered in a 10-unit cube.
+    /// Triangles scattered in a 10-unit cube, the same ones on every run.
     fn scattered(n: usize) -> Vec<Triangle> {
         let mut state = 0x2545_f491_u32;
         let mut next = move || {
@@ -564,7 +571,7 @@ mod tests {
             .collect()
     }
 
-    /// A unit UV sphere wound outward, without its first `open_rings` rings around +y.
+    /// A unit UV sphere wound outward, without the first `open_rings` rings around +y.
     fn sphere(segments: u32, rings: u32, open_rings: u32) -> Vec<Triangle> {
         use std::f32::consts::PI;
         let point = |ring: u32, segment: u32| {
@@ -594,7 +601,7 @@ mod tests {
 
     /// Points spread over the sphere of `radius` around the origin.
     fn shell(radius: f32, count: usize) -> impl Iterator<Item = Vec3> {
-        // A Fibonacci lattice: evenly spread without randomness.
+        // A Fibonacci lattice spreads the points evenly without randomness.
         let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
         (0..count).map(move |i| {
             let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
@@ -687,8 +694,8 @@ mod tests {
 
     #[test]
     fn split_is_spatial_not_input_order() {
-        // Input order is shuffled, so a split by input position would give children
-        // that overlap along x. A spatial split gives disjoint halves.
+        // The input order is shuffled, so splitting by input position would give children that
+        // overlap along x. Splitting by position in space gives separate halves.
         let bvh = Bvh::build(&shuffled_row(64), 4).unwrap();
         let root = bvh.nodes()[0];
         let left = bvh.nodes()[root.left as usize].bounds();
@@ -758,14 +765,14 @@ mod tests {
                 worst = worst.max(error);
             }
         }
-        // Only the sign is used, decided at 0.5, so an error this size changes no voxel.
+        // Only the sign is used, decided at 0.5, so an error of this size changes no voxel.
         assert!(worst < 0.05, "worst error {worst}");
     }
 
     #[test]
     fn a_hole_does_not_turn_the_mesh_inside_out() {
-        // A sphere missing the cap within 2 of its 32 rings of the pole: a hole about 0.4
-        // across. Counting ray crossings fails for every ray through the hole.
+        // A sphere without its cap, which covers 2 of its 32 rings: this leaves a hole about 0.4
+        // across. Counting ray crossings would fail for every ray through the hole.
         let bvh = Bvh::build(&sphere(64, 32, 2), 4).unwrap();
         for p in shell(0.8, 500) {
             let w = bvh.winding_number(p);
@@ -789,7 +796,7 @@ mod tests {
                     }
                 }
             } else {
-                // A parent's sphere holds its children's.
+                // A parent's sphere contains its children's spheres.
                 for child in [node.left, node.right] {
                     let c = &bvh.dipoles()[child as usize];
                     assert!(
@@ -807,19 +814,21 @@ mod tests {
     fn only_an_open_mesh_has_a_boundary() {
         let closed = Bvh::build(&cube(0.5), 4).unwrap();
         assert!(closed.boundary().is_empty());
-        // Without its first face, the cube is open along that square's four sides.
+        // Without its first face, the cube is open along the four sides of that square.
         let open = Bvh::build(&cube(0.5)[2..], 4).unwrap();
         assert!(
             (open.boundary_length() - 4.0).abs() < 1e-5,
             "{}",
             open.boundary_length()
         );
-        // Its one piece holds the square's sides: its corners lie at the radius.
+        // The boundary's only piece holds the square's sides, so its radius reaches the square's
+        // corners.
         let [piece] = open.boundary() else {
             panic!("{:?}", open.boundary())
         };
         assert!((piece.radius() - 0.5f32.sqrt()).abs() < 1e-5, "{piece:?}");
-        // A face wound the wrong way leaves its sides matched the same way twice.
+        // A face wound the wrong way runs along its sides in the same direction as its
+        // neighbours do, so each side is left unmatched twice.
         let mut flipped = cube(0.5);
         for t in &mut flipped[..2] {
             std::mem::swap(&mut t.b, &mut t.c);

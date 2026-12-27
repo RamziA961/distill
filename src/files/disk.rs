@@ -13,19 +13,19 @@ use rfd::{AsyncFileDialog, FileHandle};
 
 use super::Picking;
 
-/// A file picked to be read.
+/// A file that was picked for reading.
 pub struct Picked {
     pub path: PathBuf,
 }
 
 impl Picked {
-    /// What it holds now, which may not be what it held when it was picked.
+    /// The file's current content, which may have changed since it was picked.
     pub fn read(self) -> io::Result<Vec<u8>> {
         std::fs::read(self.path)
     }
 }
 
-/// Has `dialog` ask for a file to read.
+/// Uses `dialog` to ask for a file to read.
 pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Picked> {
     let picked = dialog.pick_file();
     Picking(IoTaskPool::get().spawn(async move {
@@ -34,7 +34,7 @@ pub fn pick_to_read(dialog: AsyncFileDialog) -> Picking<Picked> {
     }))
 }
 
-/// Has `dialog` ask where to write a file, suggesting `name`.
+/// Uses `dialog` to ask where to write a file, and suggests `name`.
 pub fn pick_to_write(dialog: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     let picked = dialog.set_file_name(name).save_file();
     Picking(IoTaskPool::get().spawn(async move { path(picked.await) }))
@@ -50,13 +50,13 @@ pub fn is_written_since(path: &Path, then: SystemTime) -> bool {
     written.is_ok_and(|written| written > then)
 }
 
-/// Writes `contents` to `path`, as [`write_whole`] does.
+/// Writes `contents` to `path` in the same way as [`write_whole`].
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_whole(path, |file| file.write_all(contents))
 }
 
-/// Writes what `write` does to `path`, beside and then moved over what is there, so a failed
-/// write leaves that whole.
+/// Writes the output of `write` to `path`. It first goes into a file next to it, which is then
+/// moved to `path`. If writing fails, the file that was there before is still intact.
 fn write_whole(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
@@ -72,24 +72,25 @@ fn write_whole(
     written().inspect_err(|_| _ = std::fs::remove_file(&partial))
 }
 
-/// Shows `title` in the browser's tab: here, there is none.
+/// Shows `title` in the browser's tab. On disk there is no browser, so this does nothing.
 pub fn show_in_tab(_title: &str, _unsaved: bool) {}
 
-/// Where files written to `folder` are, as the user is told it.
+/// Where the files written to `folder` are, as text for the user.
 pub fn place(folder: &Path) -> String {
     folder.display().to_string()
 }
 
-/// What `item`, such as writing a file, gives for each number under `count`, in order.
+/// Calls `item`, which may for example write a file, for each number below `count`. Returns the
+/// results in order.
 pub async fn each_while_drawing<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
     parallel::each(count, item)
 }
 
-/// A folder files are written into.
+/// A folder that files are written into.
 pub struct Folder(PathBuf);
 
 impl Folder {
-    /// The folder at `path`, made if it is not there.
+    /// The folder at `path`, which is created if it does not exist.
     pub fn create(path: PathBuf) -> io::Result<Self> {
         std::fs::create_dir_all(&path)?;
         Ok(Self(path))
@@ -99,7 +100,8 @@ impl Folder {
         &self.0
     }
 
-    /// Writes the file `name` with what `write` puts in it. Files can be written side by side.
+    /// Writes the file `name`, with the content that `write` produces. Several files can be
+    /// written at the same time.
     pub fn write(
         &self,
         name: &str,

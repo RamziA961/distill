@@ -1,6 +1,6 @@
-//! The app's commands run from the command line with `--headless`, as a script or an agent
-//! would. Each test needs a GPU, so these are built only with the `gpu-tests` feature
-//! (`mise run test-gpu`).
+//! Runs the app's commands from the command line with `--headless`, as a script or an agent
+//! would. Every test needs a GPU, so these are only built with the `gpu-tests` feature (`mise
+//! run test-gpu`).
 
 mod benchmark;
 mod blank;
@@ -23,9 +23,9 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-/// Runs `distill` with `args`, logging errors alone unless `DISTILL_TEST_LOG` asks for
-/// more, as `RUST_LOG` would: not `RUST_LOG` itself, which `mise.toml` sets for every
-/// command.
+/// Runs `distill` with `args`. It only logs errors, unless `DISTILL_TEST_LOG` asks for more, in
+/// the same way as `RUST_LOG` would. `RUST_LOG` itself is not used, because `mise.toml` sets it
+/// for every command.
 fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Output {
     Command::new(env!("CARGO_BIN_EXE_distill"))
         .args(args)
@@ -37,7 +37,7 @@ fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Outpu
         .unwrap()
 }
 
-/// Writes the object in `file` to `edited`, with its steps as `change` leaves them.
+/// Writes the object in `file` to `edited`, with its steps changed by `change`.
 fn edit_steps(file: &Path, edited: &Path, change: impl FnOnce(&mut [StepFile])) {
     let mut object = ObjectFile::read(&std::fs::read(file).unwrap()).unwrap();
     change(&mut object.steps);
@@ -51,7 +51,7 @@ fn asset(path: &str) -> PathBuf {
         .join(path)
 }
 
-/// Runs `distill measure` on `file` with the flags `asked`, and reads its answer.
+/// Runs `distill measure` on `file` with the flags in `asked`, and reads its answer.
 fn measure(file: &Path, asked: &[String]) -> distill_protocol::Measurement {
     let args = [
         OsStr::new("measure"),
@@ -60,7 +60,8 @@ fn measure(file: &Path, asked: &[String]) -> distill_protocol::Measurement {
     ];
     let output = distill(args.into_iter().chain(asked.iter().map(OsStr::new)));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // Its logs, shown with the test's output: on failure, or with `--nocapture`.
+    // Print the logs, which are shown with the output of the test if it fails, or with
+    // `--nocapture`.
     eprint!("{stderr}");
     assert!(output.status.success(), "{}: {stderr}", file.display());
     serde_json::from_slice(&output.stdout).unwrap()

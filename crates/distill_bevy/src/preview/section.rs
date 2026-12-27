@@ -1,22 +1,23 @@
-//! The section: a plane through every preview, and where it lies in a grid.
+//! The section: a plane through every preview, and its position in a grid.
 
 use bevy::prelude::*;
 use distill_core::SdfGrid;
 
-/// A plane through every preview's grid. The part of the model on one side of it is cut
-/// away, and the plane shows the field where it crosses the grid: blue inside, orange
-/// outside, darker away from the surface, with a line every [`SECTION_CONTOUR_VOXELS`] voxels
-/// of distance and a white line on the surface. One setting for every preview.
+/// A plane through every preview's grid, with one setting for all of them. The part of the model
+/// on one side of the plane is cut away. Where the plane crosses the grid, it shows the field:
+/// blue inside, orange outside, and darker away from the surface. There is a line for every
+/// [`SECTION_CONTOUR_VOXELS`] voxels of distance, and a white line on the surface.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SectionView {
     pub enabled: bool,
-    /// The way the plane faces, in the model's own space: a unit vector, along an axis or
-    /// tilted any way.
+    /// The direction that the plane faces, in the model's own space. This is a unit vector,
+    /// along an axis or at any angle.
     pub direction: Vec3,
-    /// Cuts away the side `direction` points to, or the other side when set.
+    /// If this is false, the side that `direction` points to is cut away. If it is true, the
+    /// other side is.
     pub flipped: bool,
-    /// Where the plane crosses the grid along `direction`, from 0 where the plane first
-    /// touches the grid to 1 where it last does. Along an axis, 0 is the grid's low side
+    /// Where the plane crosses the grid along `direction`. This goes from 0, where the plane
+    /// first touches the grid, to 1, where it last does. Along an axis, 0 is the grid's low side
     /// and 1 its high side.
     pub position: f32,
 }
@@ -42,7 +43,7 @@ pub enum SectionAxis {
 }
 
 impl SectionView {
-    /// The unit normal of the plane that points to the side cut away, in the model's space.
+    /// The plane's unit normal that points to the side that is cut away, in the model's space.
     pub fn cut_normal(&self) -> Vec3 {
         if self.flipped {
             -self.direction
@@ -51,14 +52,14 @@ impl SectionView {
         }
     }
 
-    /// The axis the plane is square to, if it is not tilted.
+    /// The axis that the plane is perpendicular to, or `None` if it is tilted.
     pub fn axis(&self) -> Option<SectionAxis> {
         [SectionAxis::X, SectionAxis::Y, SectionAxis::Z]
             .into_iter()
             .find(|axis| self.direction.abs_diff_eq(axis.unit(), 1e-6))
     }
 
-    /// A point on the plane, in the grid's space: the nearest to the grid's centre.
+    /// A point on the plane, in the grid's space. This is the one closest to the grid's centre.
     pub fn point(&self, grid: &SdfGrid) -> Vec3 {
         let centre = grid.bounds().center();
         centre
@@ -67,8 +68,8 @@ impl SectionView {
                 * extent(self.direction, grid.extent())
     }
 
-    /// The position that puts the plane through `point`, in the grid's space, as it faces
-    /// now; clamped to the grid.
+    /// The position for which the plane goes through `point`, in the grid's space, if its
+    /// direction stays the same. This is clamped to the grid.
     pub fn position_through(&self, grid: &SdfGrid, point: Vec3) -> f32 {
         let centre = grid.bounds().center();
         let across = extent(self.direction, grid.extent());
@@ -76,8 +77,8 @@ impl SectionView {
     }
 }
 
-/// How far a plane facing the unit vector `direction` travels across a grid of size `size`,
-/// from first touching it to last.
+/// How far a plane that faces the unit vector `direction` travels through a grid of the given
+/// `size`, from where it first touches the grid to where it last does.
 fn extent(direction: Vec3, size: Vec3) -> f32 {
     direction.abs().dot(size)
 }
@@ -93,14 +94,14 @@ impl SectionAxis {
     }
 }
 
-/// Distance between the lines drawn on the section plane, in voxels.
+/// The distance between the lines drawn on the section plane, in voxels.
 pub const SECTION_CONTOUR_VOXELS: u32 = 8;
 
-/// The section plane's colour inside the solid at the surface, in linear light. It darkens
+/// The section plane's colour inside the solid, at the surface, in linear light. It gets darker
 /// away from the surface.
 pub const SECTION_INSIDE_COLOR: [f32; 3] = [0.10, 0.30, 0.90];
 
-/// The section plane's colour outside the solid at the surface, in linear light.
+/// The section plane's colour outside the solid, at the surface, in linear light.
 pub const SECTION_OUTSIDE_COLOR: [f32; 3] = [0.95, 0.45, 0.10];
 
 #[cfg(test)]
@@ -142,7 +143,7 @@ mod tests {
     fn a_tilted_plane_touches_the_grid_at_its_ends() {
         let grid = grid();
         let direction = Vec3::ONE.normalize();
-        // At 0 the plane touches the grid's lowest corner, at 1 its highest.
+        // At 0 the plane touches the grid's lowest corner, and at 1 its highest.
         let low = facing(direction, 0.0).point(&grid);
         let high = facing(direction, 1.0).point(&grid);
         let far = grid.bounds().max;

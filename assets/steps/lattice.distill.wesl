@@ -1,34 +1,37 @@
 // Leaves a wall just inside the surface, and fills the rest with rods, a gyroid or a honeycomb.
 //
-// Use it in place of Hollow, for a print that is light but stiff. Add it after steps that cut or
+// Use it instead of Hollow for a print that is light but stiff. Add it after steps that cut or
 // join shapes, and before drain holes. After a step that distorts the model, add True distances
 // first, or the wall comes out uneven.
 
 import distill::lattice::{grid, gyroid, honeycomb, octet, rods};
 import distill::sdf::{op_intersection, op_union, shell};
 
-// What it is filled with. Rods are diagonal, a Grid is straight and an Octet is in triangles, the
-// strongest, with one space between them. A Gyroid is one curved wall, with two spaces. A Honeycomb
-// is tubes, each closed off.
+// What to fill the model with. Rods are diagonal, a Grid is straight, and an Octet has triangles
+// and is the strongest. In these three, the space between the rods is all connected. A Gyroid is
+// a single curved wall with two separate spaces. A Honeycomb is made of tubes, each a separate
+// space.
 @choices(Rods, Grid, Octet, Gyroid, Honeycomb)
 override fill: u32 = 0u;
-// How thick the outer wall is, in model units.
+// The thickness of the outer wall, in model units.
 @starts_at(0.02 * size)
 @min(0.0)
 override wall: f32 = 0.05;
-// How often the fill repeats, in model units.
+// The distance after which the fill repeats, in model units.
 @starts_at(0.15 * size)
 @min(0.01 * size)
 override cell: f32 = 0.3;
-// How thick its rods or walls are, in model units. Four voxels or more hold together.
+// The thickness of the fill's rods or walls, in model units. They need four voxels or more to
+// hold together.
 @starts_at(0.015 * size)
 @min(0.0)
 override thickness: f32 = 0.03;
-// Which way a honeycomb's tubes run. Upright, along Y, they print best.
+// The direction of a honeycomb's tubes. They print best upright, along Y.
 @choices(X, Y, Z)
 override along: u32 = 1u;
-// Where the fill starts from, in model units: a place where rods cross, a gyroid's wall passes or
-// the middle of a honeycomb's tube is. Move it to line the fill up with walls or holes.
+// The point that the fill starts from, in model units. Rods cross there, a gyroid's wall passes
+// through it, or it is the middle of a honeycomb's tube. Move it to line the fill up with walls
+// or holes.
 @starts_at(centre_x)
 override x: f32 = 0.0;
 @starts_at(centre_y)
@@ -50,7 +53,7 @@ fn inside(p: vec3<f32>) -> f32 {
     }
 }
 
-// `p` turned so that the tubes run along y.
+// `p`, turned so that the tubes run along y.
 fn tubes_upright(p: vec3<f32>) -> vec3<f32> {
     switch along {
         case 0u: { return p.yxz; }

@@ -1,4 +1,4 @@
-//! Writing the result as a mesh: OBJ and STL.
+//! Writes the result as a mesh, in the OBJ or STL format.
 
 use bevy::prelude::*;
 use distill_core::{Field, surface_nets};
@@ -10,7 +10,8 @@ use crate::{
     files::Folder,
 };
 
-/// Meshes each of `fields` and writes it into `folder` under its name as `format`, in the source mesh's local space.
+/// Turns each of `fields` into a mesh, and writes it into `folder` under its name, in the given
+/// `format`. The mesh is in the local space of the source mesh.
 pub(super) fn write_meshes(
     folder: Folder,
     format: MeshFormat,

@@ -1,5 +1,6 @@
-//! What may be wrong with the model shown, though every step ran: parts cut off, detail lost
-//! or holes. Said in the corner of the 3D view, over the model's size.
+//! What may be wrong with the model that is shown, even though every step ran: parts that are
+//! cut off, lost detail, or holes. This is shown in the corner of the 3D view, above the model's
+//! size.
 
 use bevy_egui::egui;
 use distill_bevy::{Coarsened, FACE_NAMES, GridRoom, PipelineStatus, VoxelResolution};
@@ -9,13 +10,13 @@ use super::icon::Icon;
 /// Something that may be wrong with the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Warning {
-    /// It runs on past these sides of the grid, and is cut off there.
+    /// The model continues past these sides of the grid, and is cut off there.
     CutOff(Vec<&'static str>),
-    /// Parts of it may lie wholly past these sides of the grid, and be lost.
+    /// Parts of the model may be completely outside these sides of the grid, and be lost.
     MayGoOn(Vec<&'static str>),
-    /// Its voxels are coarser than set, for its bricks to fit in memory.
+    /// The voxels are coarser than set, so that the bricks fit in memory.
     Coarser { used: u32, set: u32 },
-    /// The surface these steps left, counted from 0, may have holes.
+    /// The surface after these steps, counted from 0, may have holes.
     Holes(Vec<usize>),
 }
 
@@ -41,12 +42,13 @@ impl Warning {
         warnings.into_iter().flatten().collect()
     }
 
-    /// Whether it says that the surface step `step`, counted from 0, left may have holes.
+    /// Whether this says that the surface after the step number `step`, counted from 0, may have
+    /// holes.
     pub(super) fn is_holes_after(&self, step: usize) -> bool {
         matches!(self, Self::Holes(steps) if steps.contains(&step))
     }
 
-    /// It in a few words.
+    /// The warning in a few words.
     fn text(&self) -> String {
         match self {
             Self::CutOff(sides) => format!("Cut off at {}", sides.join(", ")),
@@ -59,7 +61,7 @@ impl Warning {
         }
     }
 
-    /// What it means, and what to do about it.
+    /// What the warning means, and what to do about it.
     fn hint(&self) -> &'static str {
         match self {
             Self::CutOff(_) => {
@@ -91,7 +93,7 @@ fn faces(faces: [bool; 6]) -> Vec<&'static str> {
         .collect()
 }
 
-/// Lists `warnings`, each explained when hovered.
+/// Lists `warnings`. Pointing at one explains it.
 pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
     for warning in warnings {
         let text = format!("{} {}", Icon::Failed.glyph(), warning.text());

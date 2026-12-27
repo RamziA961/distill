@@ -1,37 +1,38 @@
-//! The steps that come ready made: each a script in `assets/steps`, with a picture of what
-//! it does. Once added, one is a step like any other, with its script the object's own.
+//! The ready-made steps. Each is a script in `assets/steps`, with a picture of what it does.
+//! Once it has been added, it is a step like any other, and the object has its own copy of the
+//! script.
 //!
-//! A script's opening comment tells of it: its first paragraph is what it does, its second
-//! when to use it. A value that depends on the model, as models come in any units, has a
-//! `@starts_at`, worked out as the step is added.
+//! The comment at the start of a script describes it. The first paragraph is what it does, and
+//! the second is when to use it. Models come in any units, so some values depend on the model.
+//! They have a `@starts_at`, which is computed when the step is added.
 
 use distill_gpu::{Places, shaders::paragraphs, start_at};
 
 use crate::object::Extent;
 
-/// What a step to add is for.
+/// The purpose of a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
 pub enum Category {
-    /// Puts a shape together with the model.
+    /// Combines a shape with the model.
     Shapes,
-    /// Changes the model's own shape.
+    /// Changes the shape of the model itself.
     Change,
-    /// Textures the model's surface.
+    /// Adds a texture to the surface of the model.
     Surface,
-    /// Gets the model ready to print.
+    /// Prepares the model for printing.
     Print,
-    /// Mends the model or its field as a whole.
+    /// Repairs the model, or its field as a whole.
     Repair,
 }
 
-/// A step that comes ready made.
+/// A ready-made step.
 #[derive(Debug)]
 pub struct ReadyMade {
-    /// What clients name it as, in words joined by `_`.
+    /// The name that clients use, with words joined by `_`.
     pub name: &'static str,
     pub category: Category,
     script: &'static str,
-    /// What it does to a model, as a PNG.
+    /// A picture of what the step does to a model, as a PNG.
     pub picture: &'static [u8],
 }
 
@@ -46,7 +47,7 @@ macro_rules! ready_made {
     };
 }
 
-/// The steps, by category, and those used most first.
+/// The steps by category, with the most used first.
 pub const READY_MADE: [ReadyMade; 28] = [
     ready_made!(Shapes, "ball"),
     ready_made!(Shapes, "box"),
@@ -78,35 +79,36 @@ pub const READY_MADE: [ReadyMade; 28] = [
     ready_made!(Print, "flat_base"),
 ];
 
-/// The step clients name as `name`.
+/// The step that clients call `name`.
 pub fn named(name: &str) -> Option<&'static ReadyMade> {
     READY_MADE.iter().find(|step| step.name == name)
 }
 
 impl ReadyMade {
-    /// What a step added from it is called: "drain hole".
+    /// The name that a step gets when it is added from this one: "drain hole".
     pub fn step_name(&self) -> String {
         self.name.replace('_', " ")
     }
 
-    /// What it does.
+    /// What the step does.
     pub fn does(&self) -> String {
         paragraphs(self.script).next().unwrap_or_default()
     }
 
-    /// When to use it, and what to know of it.
+    /// When to use the step, and what to know about it.
     pub fn when(&self) -> String {
         paragraphs(self.script).nth(1).unwrap_or_default()
     }
 
-    /// Its script for a model that reaches as far as `extent`, its values starting at what
-    /// they say they do.
+    /// The step's script for a model with the given `extent`. The values start as their
+    /// `@starts_at` says.
     pub fn script_for(&self, extent: &Extent) -> String {
         let bounds = &extent.bounds;
         let centre = bounds.min.midpoint(bounds.max).as_dvec3().to_array();
         let places = Places {
             bottom: bounds.min.y.into(),
-            // Where something added shows, or the middle while there is nothing to hide it.
+            // Use the top, where something that is added can be seen. While the model is empty,
+            // nothing can hide it, so use the middle.
             top: match extent.is_empty {
                 true => centre[1],
                 false => bounds.max.y.into(),
@@ -120,7 +122,8 @@ impl ReadyMade {
     }
 }
 
-/// A name in a script as it is shown: "Drain hole" for `drain_hole`.
+/// Converts a name from a script to the form in which it is shown: "Drain hole" for
+/// `drain_hole`.
 pub fn in_words(name: &str) -> String {
     let words = name.replace('_', " ");
     let mut letters = words.chars();
@@ -154,7 +157,8 @@ mod tests {
         )
     }
 
-    /// Tall and thin, so a measure along it says nothing of one across.
+    /// A model that is tall and thin, so that its size in one direction says nothing about the
+    /// others.
     fn pole() -> Extent {
         filling(Vec3::new(4.8, 0.0, -0.2), Vec3::new(5.2, 2000.0, 0.2))
     }
@@ -163,7 +167,7 @@ mod tests {
         filling(Vec3::new(0.0, 9.8, 0.0), Vec3::new(2000.0, 10.2, 1500.0))
     }
 
-    /// Every turn is in radians, and goes by the same part of one whatever the model's size.
+    /// All angles are in radians. A drag changes them at the same rate, whatever the model's size.
     #[test]
     fn turns_go_by_five_degrees() {
         for step in &READY_MADE {
@@ -176,8 +180,8 @@ mod tests {
         }
     }
 
-    /// Each compiles as it is and for any model, says what it does and when to use it, and
-    /// has plain numbers as its values' defaults.
+    /// Each step compiles on its own and for any model, says what it does and when to use it,
+    /// and has plain numbers as the default values.
     #[test]
     fn every_step_tells_of_itself_and_compiles() {
         for step in &READY_MADE {
@@ -193,7 +197,8 @@ mod tests {
                     let start = parameter.default;
                     let is_within = start.is_some_and(|start| parameter.limits.contain(start));
                     assert!(is_within, "{}: {parameter:?}", step.name);
-                    // A least of 0 says so. Any other is there to keep it from that.
+                    // A minimum of 0 means that 0 is allowed. Any other minimum is there to
+                    // prevent it.
                     let name = &parameter.name;
                     let said = Script::compile(step.script).unwrap();
                     let said = said.parameters().iter().find(|p| p.name == *name).unwrap();

@@ -1,25 +1,34 @@
 //! Runs each entity's pipeline in the render world, from its voxelized mesh to its SDF.
 //!
-//! Every run computes every step from the voxelized mesh: steps are cheap beside
-//! voxelizing, and a run that starts from nothing it did not make cannot be thrown off by
-//! another, dropped or still on its way. A run keeps only the result, and the output the
-//! preview shows when that is another step's: its steps write the result and one scratch
-//! field in turn, so it writes two or three fields however many steps it has. A long run is
-//! spread over frames, so it writes fields nothing shows, which take the shown ones' place
-//! once it is done and is known to have had room for all it wrote; a change made meanwhile
-//! runs after it. Other steps' outputs are computed again when read ([`crate::SdfData::read_back_at`]). A step
-//! switched off passes its input through without a pass of its own. The mesh is voxelized
-//! again only when its grid changes, as the room its steps need does.
+//! **What a run computes.** Every run computes every step again, starting from the voxelized
+//! mesh. Steps are cheap compared to voxelizing, and a run that only uses what it made itself
+//! cannot be disturbed by another run that was dropped or is still on its way. The mesh is only
+//! voxelized again if its grid changes, for example because its steps need more room. A step
+//! that is switched off passes its input through and has no pass of its own.
 //!
-//! Fields are sparse, held in the render world's [`crate::SparseFields`] and named in the
-//! main world by a [`crate::FieldHandle`] each. Each step's output has a pool of bricks
-//! the main world sizes, at first from the voxelized mesh's: a run whose steps need more is
-//! run again with room for them, once their counts come back, and a mesh whose steps need
-//! more than the brick budget is voxelized coarser. Each field holds its values in bricks
-//! as far from its surface as the step after it is measured to read, as its entity's
-//! `StepReads` keep it, the voxelized mesh too, through its [`MeshBand`]; so a step reads
-//! exact values in one run, or, should it read further than measured, the next. After
-//! each run, a check of the result's faces says whether the result reaches the grid's
+//! **What a run keeps.** It keeps the result and, if the preview shows another step's output,
+//! that output too. The steps write the result and one scratch field in turn, so a run writes
+//! two or three fields, however many steps it has. The outputs of other steps are computed again
+//! when they are read ([`crate::SdfData::read_back_at`]).
+//!
+//! **When a run is shown.** A long run is spread over several frames, so it writes fields that
+//! nothing shows. These replace the shown ones once the run is done and is known to have had
+//! enough room for everything it wrote. If something changes in the meantime, another run
+//! follows.
+//!
+//! **How large its fields are.** Fields are sparse. The render world holds them in
+//! [`crate::SparseFields`], and the main world refers to each by a [`crate::FieldHandle`]. The
+//! main world decides how many bricks the pool of each step's output has, starting from the size
+//! of the voxelized mesh's pool. Once the brick counts of a run are back, it is repeated with
+//! more room if its steps need that. If they need more than the brick budget, the mesh is
+//! voxelized coarser.
+//!
+//! **How deep its fields are.** Each field holds its values in bricks as far from its surface as
+//! the next step was measured to read. The entity's `StepReads` keep these measurements. The
+//! voxelized mesh does the same, through its [`MeshBand`]. A step then reads exact values in a
+//! single run. If it reads further than was measured, the next run has them.
+//!
+//! After each run, the faces of the result are checked, to see whether it reaches the grid's
 //! edge.
 
 use std::sync::Arc;
@@ -65,13 +74,13 @@ impl Plugin for RunPlugin {
             )
                 .chain()
                 .after(ScriptSystems)
-                // In the same frame as a mesh is voxelized.
+                // Run in the same frame in which a mesh is voxelized.
                 .after(VoxelizationSystems),
         );
     }
 }
 
-/// Gives each voxelized mesh an SDF, at first the voxelized mesh itself.
+/// Gives each voxelized mesh an SDF, which is the voxelized mesh itself at first.
 fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Without<SdfData>>) {
     for (entity, voxelized) in voxelized.iter() {
         commands.entity(entity).insert((
@@ -92,7 +101,7 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
     }
 }
 
-/// What `queue_runs` reads and writes of each entity.
+/// The components that `queue_runs` reads and writes.
 type RunState<'a> = (
     Entity,
     &'a VoxelizedSdf,
@@ -104,8 +113,9 @@ type RunState<'a> = (
     Option<(&'a SdfPipeline, &'a mut StepPrograms, &'a mut StepReads)>,
 );
 
-/// Asks for a run of each entity's steps whenever what they compute, how far their outputs
-/// hold values or the step previewed changes, and says whether they have settled.
+/// Asks for a run of an entity's steps whenever one of these changes: what the steps compute,
+/// how far their outputs hold values, or which step is previewed. Also says whether the steps
+/// have settled.
 fn queue_runs(
     mut commands: Commands,
     assets: PipelineAssets,
@@ -141,11 +151,11 @@ fn queue_runs(
         let running = wanted.running();
         let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
             Shown::Step(step) => Some(step),
-            // Shown without a field of its own.
+            // This is shown without a field of its own.
             Shown::Result | Shown::Mesh => None,
         };
         outputs.running = running;
-        // Bands change as the steps are found to read further, and the steps run again.
+        // If the steps are found to read further, the bands change and the steps run again.
         let (bands, _) = bands(&wanted.steps, &reads);
         let asked = Asked {
             keys: wanted.keys(),
@@ -159,15 +169,17 @@ fn queue_runs(
             let compiled = pipeline.is_none_or(|pipeline| assets.scripts_compiled(pipeline));
             let fitted = room.is_none_or(GridRoom::is_settled)
                 && fitting.is_none_or(|fitting| fitting.is_fitted_to(wanted.fingerprint()));
-            // A run's brick counts may yet ask for it again with room for more.
+            // Wait for the brick counts, because they may show that the run has to be repeated
+            // with more room.
             let done = pending.is_none() && outputs.is_read_back();
             explain(&mut status, wanted);
             settle(&mut status, compiled && fitted && done);
             continue;
         }
         settle(&mut status, false);
-        // One run at a time, each of what is asked for as it starts: were a run dropped for
-        // each change, a value dragged would show nothing until it was let go.
+        // Only one run goes at a time, and each does what is asked for when it starts. If every
+        // change dropped the current run, a value being dragged would show nothing until it was
+        // let go.
         if pending.is_some() {
             continue;
         }
@@ -196,22 +208,22 @@ fn queue_runs(
     }
 }
 
-/// What `receive_runs` reads and writes of each entity.
+/// The components that `receive_runs` reads and writes.
 type Received<'a> = (
     &'a mut PipelineStatus,
     &'a mut StepOutputs,
     Option<&'a PendingRun>,
 );
 
-/// Starts reading back what each run just submitted found, which says whether to show it.
+/// Starts reading back what each newly submitted run found, which decides whether it is shown.
 fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
     for (entity, generation, done) in done.take() {
-        // The entity may have been despawned meanwhile.
+        // The entity may have been despawned in the meantime.
         let Ok((mut status, mut outputs, pending)) = query.get_mut(entity) else {
             continue;
         };
-        // Only the run asked for last says what the SDF now is; an earlier one that
-        // finished first is followed by it.
+        // Only the last run that was asked for says what the SDF is now. If an earlier one
+        // finishes first, this one still follows.
         let Some(run) = pending.filter(|run| run.generation == generation) else {
             continue;
         };
@@ -223,7 +235,8 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
                 probe.start();
                 outputs.measuring.push((run.generation, probe, fields));
             }
-            // Nothing measures them: trusted as distances, as the measure's absence says.
+            // Nothing measures these fields. Without a measurement, they are treated as
+            // distances.
             None => {
                 let ones = vec![1.0; run.measure.len()];
                 outputs.measured(run.generation, &run.measure, Some(ones));
@@ -233,7 +246,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
             status.refuse(step, error);
         }
-        // Done with, whether or not the run is shown.
+        // The scratch field is no longer needed, whether or not the run is shown.
         outputs.released.extend(run.scratch.clone());
         done.count.start();
         outputs.counting.push_back(Counting {

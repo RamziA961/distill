@@ -1,5 +1,5 @@
-//! The thin-wall view, drawn into images: a voxelized sphere seen from the front. Every
-//! normal of a sphere passes through its centre, so its wall is its diameter everywhere.
+//! Tests the thin-wall view by drawing a voxelized sphere from the front. Every normal of a
+//! sphere goes through its centre, so the thickness of its wall is its diameter everywhere.
 
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
@@ -12,13 +12,13 @@ use distill_bevy::{PreviewView, RaymarchRenderTarget, SdfData, ThinWalls};
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 96;
-/// How far the camera is from the sphere's centre, along +Z.
+/// The distance from the camera to the sphere's centre, along +Z.
 const DISTANCE: f32 = 4.0;
 const FOV: f32 = std::f32::consts::FRAC_PI_4;
 const CLEAR: Color = Color::srgb(1.0, 0.0, 1.0);
 
-/// Draws the sphere in the thin-wall view with walls thinner than `threshold` marked, and
-/// gives the image with the voxel size.
+/// Draws the sphere in the thin-wall view, which marks walls thinner than `threshold`. Returns
+/// the image and the size of a voxel.
 fn render(threshold: f32) -> (Image, f32) {
     let mut app = headless_app();
     app.insert_resource(ClearColor(CLEAR))
@@ -36,7 +36,7 @@ fn render(threshold: f32) -> (Image, f32) {
     });
     let voxel = app.world().get::<SdfData>(sphere).unwrap().grid.voxel_size;
     let world = app.world_mut();
-    // After the sphere has opened, which sets a threshold of its own.
+    // Do this after the sphere has opened, because that sets a threshold too.
     world.insert_resource(PreviewView::ThinWalls);
     world.insert_resource(ThinWalls {
         threshold: Some(threshold),
@@ -80,7 +80,7 @@ fn render(threshold: f32) -> (Image, f32) {
     (frame.unwrap(), voxel)
 }
 
-/// The pixels well inside the sphere's outline, where its front faces the camera.
+/// The pixels well inside the sphere's outline, where the surface faces the camera.
 fn on_sphere(voxel: f32) -> impl Iterator<Item = (u32, u32)> {
     let reach = DISTANCE * (FOV / 2.0).tan();
     let pixel = 2.0 * reach / IMAGE_SIZE as f32;
@@ -93,7 +93,7 @@ fn on_sphere(voxel: f32) -> impl Iterator<Item = (u32, u32)> {
         })
 }
 
-/// The pixels of `image` on the sphere whose colour is `wrong`, as a message.
+/// The pixels of `image` on the sphere for whose colour `wrong` returns true, as a message.
 fn wrong_pixels(image: &Image, voxel: f32, wrong: impl Fn(LinearRgba) -> bool) -> Vec<String> {
     on_sphere(voxel)
         .filter_map(|(x, y)| {
@@ -105,8 +105,9 @@ fn wrong_pixels(image: &Image, voxel: f32, wrong: impl Fn(LinearRgba) -> bool) -
 
 #[test]
 fn walls_thinner_than_the_threshold_are_marked() {
-    // The diameter, 2, is half of 4: orange, with green 0.425 of red. A highlight adds
-    // white, the same to every channel, so each is measured above blue.
+    // The diameter is 2, which is half of the threshold, 4. The colour is therefore orange, with
+    // 0.425 times as much green as red. A highlight adds white, which is the same in every
+    // channel, so measure each channel relative to blue.
     let (image, voxel) = render(2.0 * RADIUS * 2.0);
     let wrong = wrong_pixels(&image, voxel, |c| {
         let (red, green) = (c.red - c.blue, c.green - c.blue);
@@ -122,8 +123,8 @@ fn walls_thinner_than_the_threshold_are_marked() {
 
 #[test]
 fn walls_as_thick_as_the_threshold_are_not_marked() {
-    // The sphere's own colour is green: where nothing is marked, red is no more than blue,
-    // both from the highlight's white alone.
+    // The sphere's own colour is green. Where nothing is marked, there is no more red than blue,
+    // because both only come from the white of the highlight.
     let (image, voxel) = render(RADIUS);
     let wrong = wrong_pixels(&image, voxel, |c| {
         !(c.green - c.blue > 0.1 && (c.red - c.blue).abs() < 0.01)

@@ -1,36 +1,38 @@
-// Draws the section plane: the field where the plane crosses the grid, blue inside the solid
-// and orange outside, darker away from the surface, with a dark line every
-// SECTION_CONTOUR_VOXELS voxels of distance and a white line on the surface. It is opaque
-// inside the solid, where the raymarcher draws nothing, and partly see-through outside, so
-// the kept model shows behind it. The field is bound and sampled as the raymarcher does.
+// Draws the section plane, which shows the field where the plane crosses the grid. It is blue
+// inside the solid and orange outside, and darker away from the surface. There is a dark line
+// for every SECTION_CONTOUR_VOXELS voxels of distance, and a white line on the surface.
+//
+// The plane is opaque inside the solid, where the raymarcher draws nothing. It is partly
+// transparent outside, so that the rest of the model can be seen behind it. The field is bound
+// and sampled in the same way as in the raymarcher.
 
 import distill_bevy::raymarch::field::{grid, grid_extent, sdf};
 import bevy_pbr::render::forward_io::VertexOutput;
 
-// Maps world space to the grid's space.
+// Converts world space to the grid's space.
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var<uniform> local_from_world: mat4x4<f32>;
 
-// Distance between the lines, in voxels. Kept in step with `SECTION_CONTOUR_VOXELS` in Rust.
+// The distance between the lines, in voxels. Must match `SECTION_CONTOUR_VOXELS` in Rust.
 const SECTION_CONTOUR_VOXELS: f32 = 8.0;
 // How opaque the plane is outside the solid.
 const OUTSIDE_ALPHA: f32 = 0.5;
 
-// Kept in step with `SECTION_INSIDE_COLOR` and `SECTION_OUTSIDE_COLOR` in Rust.
+// Must match `SECTION_INSIDE_COLOR` and `SECTION_OUTSIDE_COLOR` in Rust.
 const INSIDE_COLOR: vec3<f32> = vec3<f32>(0.10, 0.30, 0.90);
 const OUTSIDE_COLOR: vec3<f32> = vec3<f32>(0.95, 0.45, 0.10);
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = (local_from_world * in.world_position).xyz;
-    // The plane is made big enough to cross the grid however it is tilted; only the part
-    // inside the grid is drawn.
+    // The plane is large enough to cross the grid at any angle, so only draw the part inside the
+    // grid.
     if (any(p < grid.min) || any(p > grid.min + grid_extent())) {
         discard;
     }
     let d = sdf(p);
-    // How much the field changes across a pixel here, so lines stay about a pixel wide
-    // however far and however slanted the plane is.
+    // How much the field changes over one pixel here. With this, the lines stay about a pixel
+    // wide, however far away or tilted the plane is.
     let pixel = max(fwidth(d), 1e-6);
 
     let inside = d < 0.0;

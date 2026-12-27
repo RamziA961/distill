@@ -1,8 +1,7 @@
-//! The tools, each one or two calls to the app's control server, but for `guide`, which reads
-//! this server's own pages. Every command is a tool
-//! of its own, described by `distill_protocol`'s schema of it, the same types the app reads,
-//! so the tools cannot drift from the app. The app checks what it is sent and says what is
-//! wrong.
+//! The tools. Each one makes one or two calls to the app's control server, except `guide`, which
+//! reads this server's own pages. Every command has a tool, described by its schema in
+//! `distill_protocol`. The app reads the same types, so the tools always match the app. The app
+//! checks what it is sent and says what is wrong.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -15,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{base64, brp, guides, reply::Reply, resources};
 
-/// The fixed views the camera tool turns to, and the keymap action that turns to each.
+/// The fixed views that the camera tool can turn to, and the keymap action for each.
 const VIEWS: [(&str, &str); 4] = [
     ("front", "ViewFront"),
     ("side", "ViewSide"),
@@ -98,7 +97,7 @@ pub fn list() -> Vec<Tool> {
         )
         .with_title("Camera"),
     ];
-    // Every command is a tool of its own.
+    // Every command has a tool.
     tools.extend(command_schemas().into_iter().map(|command| {
         Tool::new(
             command.kind.name(),
@@ -109,7 +108,7 @@ pub fn list() -> Vec<Tool> {
     tools
 }
 
-/// A schema as the object a tool holds; a schema is always an object.
+/// Turns a schema into the object that a tool holds. A schema is always an object.
 fn object(schema: Value) -> Arc<JsonObject> {
     match schema {
         Value::Object(fields) => Arc::new(fields),
@@ -132,7 +131,7 @@ fn guide_schema() -> Value {
     })
 }
 
-/// The status's parameters, with waiting beside them.
+/// The parameters of the status, with an added one for waiting.
 fn status_schema() -> Value {
     let mut schema = schema::<StatusParams>();
     if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
@@ -148,7 +147,7 @@ fn status_schema() -> Value {
     schema
 }
 
-/// The camera's parameters, with the fixed views beside them.
+/// The parameters of the camera, with an added one for the fixed views.
 fn camera_schema() -> Value {
     let mut schema = schema::<CameraParams>();
     let views: Vec<&str> = VIEWS.iter().map(|(view, _)| *view).collect();
@@ -166,7 +165,7 @@ fn camera_schema() -> Value {
     schema
 }
 
-/// The result of calling the tool `name`: its content, marked as an error if it failed.
+/// The result of calling the tool `name`: its content, marked as an error if the call failed.
 pub fn call(name: &str, arguments: Value) -> CallToolResult {
     let arguments = without_nulls(arguments);
     let result = match name {
@@ -187,8 +186,8 @@ pub fn call(name: &str, arguments: Value) -> CallToolResult {
     result.unwrap_or_else(|failure| error(failure.to_string()))
 }
 
-/// The pages asked for, each under its address, with why in place of any that cannot be read.
-/// An error only if none can.
+/// The pages asked for, each under its address. A page that cannot be read is replaced by the
+/// reason. The result is an error only if none of them can be read.
 fn guide(arguments: &Value) -> CallToolResult {
     let asked: Vec<&str> = match &arguments["pages"] {
         Value::Array(pages) => pages.iter().filter_map(Value::as_str).collect(),
@@ -226,8 +225,8 @@ fn status(mut arguments: Value) -> Result<Value, brp::CallError> {
     brp::call(method::STATUS, arguments)
 }
 
-/// The status once the pipeline has settled, or as it is after [`SETTLE_TIMEOUT`], when
-/// its `settled` is still false. Without an object open, at once.
+/// Waits for the pipeline to settle and returns the status. After [`SETTLE_TIMEOUT`], it returns
+/// the status as it is, with `settled` still false. It does not wait if no object is open.
 fn settled() -> Result<Value, brp::CallError> {
     let start = std::time::Instant::now();
     loop {
@@ -240,9 +239,9 @@ fn settled() -> Result<Value, brp::CallError> {
     }
 }
 
-/// Runs the command `kind`. An export first waits for the pipeline to settle, so it writes
-/// the result of every change made before it. A command that changes the object answers
-/// once the change has run, with a [`Reply`], so its errors are there.
+/// Runs the command `kind`. An export first waits for the pipeline to settle, so that it
+/// includes every change made before it. A command that changes the object answers with a
+/// [`Reply`] once its change has run, so that the reply can include any errors.
 fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::CallError> {
     let mut command = match arguments {
         Value::Object(fields) => fields,
@@ -262,7 +261,7 @@ fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::C
     Ok(text(reply))
 }
 
-/// Sends `command`, again while the app is not ready for it, for up to [`SETTLE_TIMEOUT`].
+/// Sends `command`. If the app is not ready for it, tries again for up to [`SETTLE_TIMEOUT`].
 fn when_ready(command: &Value) -> Result<Value, brp::CallError> {
     let start = std::time::Instant::now();
     loop {
@@ -275,8 +274,8 @@ fn when_ready(command: &Value) -> Result<Value, brp::CallError> {
     }
 }
 
-/// `value` as compact JSON text: a model reads it as well without the layout, which
-/// would double its length.
+/// `value` as compact JSON text. A model reads it just as well without indentation, which would
+/// double its length.
 fn text(value: Value) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(value.to_string())])
 }
@@ -285,8 +284,8 @@ fn error(message: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
-/// `arguments` without fields set to null, which some clients send for fields left out
-/// and the app refuses.
+/// `arguments` without the fields set to null. Some clients send null for a field that is left
+/// out, and the app refuses it.
 fn without_nulls(arguments: Value) -> Value {
     match arguments {
         Value::Object(fields) => Value::Object(
@@ -299,7 +298,7 @@ fn without_nulls(arguments: Value) -> Value {
     }
 }
 
-/// The render's parameters, but for its path: the tool answers with the image.
+/// The parameters of a render, without its path, as the tool answers with the image itself.
 fn render_schema() -> Value {
     let mut schema = schema::<RenderParams>();
     if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
@@ -318,8 +317,8 @@ fn render(arguments: Value) -> Result<CallToolResult, brp::CallError> {
     image_of(method::RENDER, params)
 }
 
-/// The image the app writes for `method`, called with `params` and a path of this
-/// server's: waits for the file and sends it as an image.
+/// Calls `method` with `params` and a path chosen by this server, waits for the app to write the
+/// image there, and returns the image.
 fn image_of(
     method: &str,
     mut params: Map<String, Value>,
@@ -341,7 +340,8 @@ fn image_of(
     )]))
 }
 
-/// The file at `path` once the app has written it, a frame or two after it is asked to.
+/// Waits for the app to write the file at `path`, which takes a frame or two, and returns its
+/// contents.
 fn wait_for(path: &PathBuf) -> Result<Vec<u8>, brp::CallError> {
     for _ in 0..100 {
         if let Ok(bytes) = std::fs::read(path) {
@@ -364,7 +364,7 @@ fn camera(mut arguments: Value) -> Result<CallToolResult, brp::CallError> {
             return Ok(error(format!("There is no view {view}.")));
         };
         brp::call(method::ACTION, json!({ "action": action }))?;
-        // The camera turns in the app's next frame.
+        // Give the app time to turn the camera in its next frame.
         std::thread::sleep(Duration::from_millis(100));
     }
     brp::call(method::CAMERA, arguments).map(text)

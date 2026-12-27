@@ -1,23 +1,24 @@
-//! Checks that the uniforms the app uploads have the layouts its shaders expect.
+//! Checks that the uniforms that the app uploads have the layouts that its shaders expect.
 //!
-//! The raymarcher itself cannot be composed here: it imports `bevy_pbr` modules, which are
-//! only available inside a running Bevy app. Its own types come from distill_gpu's shader
-//! library, which can.
+//! The raymarcher itself cannot be compiled here, because it imports `bevy_pbr` modules, which
+//! only exist inside a running Bevy app. Its own types come from distill_gpu's shader library,
+//! which can be compiled here.
 
 use bevy::render::render_resource::ShaderType;
 use naga::{Module, TypeInner, proc::Layouter};
 
 use crate::gpu_types::GpuSdfGrid;
 
-/// Compiles and validates `source`, resolving `distill::` imports from distill_gpu's shader
-/// library as Bevy does at runtime.
+/// Compiles and validates `source`. Imports of `distill::` are resolved from distill_gpu's
+/// shader library, as Bevy does in the app.
 fn compose(source: &str) -> Module {
     distill_gpu::shaders::compile_source(source)
         .unwrap_or_else(|e| panic!("{e}"))
         .module
 }
 
-/// Size in bytes of the global variable `name`, or of one element if it is an array.
+/// The size in bytes of the global variable `name`. If it is an array, this is the size of one
+/// element.
 fn binding_size(module: &Module, name: &str) -> u32 {
     let mut layouter = Layouter::default();
     layouter.update(module.to_ctx()).unwrap();

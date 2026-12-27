@@ -1,7 +1,8 @@
-//! The floor: a grid under the model's lowest point, its lines in model units and at whole
-//! multiples of their spacing. The lines spread out by tens as the camera backs off, and fade
-//! with distance from what it looks at. It is seen only from above, so from below it does not
-//! hide what the model stands on.
+//! The floor. This is a grid below the lowest point of the model. The distance between its lines
+//! is a round number of model units, and one line in each direction goes through the model's
+//! origin. As the camera moves away, the lines get further apart by factors of ten. They fade
+//! with the distance from what the camera looks at. The floor is only visible from above, so it
+//! does not hide the bottom of the model when seen from below.
 
 use bevy::{
     asset::embedded_asset,
@@ -18,15 +19,16 @@ use crate::{
     editor::ModelTotals,
 };
 
-/// How far the floor reaches from what the camera looks at, in the camera's distances from it.
+/// How far the floor extends from what the camera looks at, as a multiple of the camera's
+/// distance from it.
 const REACH: f32 = 3.0;
 
-/// The least space between lines, in the camera's distances from what it looks at: closer
-/// ones have faded away.
+/// The smallest distance between lines, as a multiple of the camera's distance from what it
+/// looks at. Lines that are closer together have faded away.
 const CLOSEST: f32 = 0.02;
 
-/// Drawn before anything else see-through, such as the section plane, which is above it:
-/// farther than the camera can be from anything.
+/// Makes the floor be drawn before everything else that is transparent, such as the section
+/// plane, which is above it. This number is further away than the camera can be from anything.
 const DRAWN_FIRST: f32 = -10_000.0;
 
 /// Whether the floor is shown.
@@ -39,14 +41,14 @@ impl Default for ShowFloor {
     }
 }
 
-/// How far apart the floor's closest lines that can be seen well are, in model units.
+/// The distance between the closest lines that can still be seen well, in model units.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct FloorSpacing(pub f32);
 
 #[derive(Component)]
 struct Floor;
 
-/// Draws the floor's lines on a flat square, see-through between them.
+/// Draws the lines of the floor on a flat square, which is transparent between them.
 #[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
 struct FloorMaterial {
     #[uniform(0)]
@@ -75,25 +77,27 @@ impl Material for FloorMaterial {
     }
 }
 
-/// Where the floor's lines are, in the world, along X and Z.
+/// The positions of the floor's lines in the world, along X and Z.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 struct Lines {
-    /// Where the model's origin is, which the lines are counted from.
+    /// The position of the model's origin, from which the lines are counted.
     origin: Vec2,
-    /// What the floor fades with distance from, and how far away it is gone.
+    /// The point from which the floor fades, and the distance at which it is gone.
     center: Vec2,
     reach: f32,
-    /// Between the closest lines. Those ten times as far apart stand out more.
+    /// The distance between the closest lines. Lines that are ten times as far apart are
+    /// stronger.
     spacing: f32,
-    /// How far the closest lines have faded, from 0 to 1, when the next take their place.
+    /// How much the closest lines have faded, from 0 to 1. At 1, the next ones take their place.
     faded: f32,
 }
 
 impl Lines {
-    /// The lines for a model drawn as `model`, seen by a camera at `orbit`.
+    /// The lines for a model that is drawn with the transform `model`, seen from a camera at
+    /// `orbit`.
     fn new(model: &GlobalTransform, orbit: &OrbitCamera) -> Self {
         let scale = model.scale().x;
-        // In powers of ten of a model unit.
+        // Use powers of ten of a model unit.
         let closest = (orbit.distance * CLOSEST / scale).log10();
         Self {
             origin: model.translation().xz(),
@@ -104,7 +108,7 @@ impl Lines {
         }
     }
 
-    /// Between the closest lines that have not mostly faded.
+    /// The distance between the closest lines that have not mostly faded.
     fn seen_spacing(&self) -> f32 {
         if self.faded < 0.5 {
             self.spacing
@@ -135,14 +139,15 @@ fn spawn(
             lines: Lines::default(),
         })),
         Visibility::Hidden,
-        // Framing what is shown leaves it out too, as it then has no bounds.
+        // This also leaves the floor out when the view frames everything that is shown, because
+        // it then has no bounds.
         NoFrustumCulling,
         NotShadowCaster,
     ));
 }
 
-/// Lays the floor under the open model, and around what the camera looks at. Under a model
-/// with nothing solid yet it is at the origin's height.
+/// Places the floor below the open model, and around what the camera looks at. If the model has
+/// no solid yet, the floor is at the height of the origin.
 #[allow(clippy::too_many_arguments)]
 fn lay(
     show: Res<ShowFloor>,
@@ -159,7 +164,8 @@ fn lay(
         ),
         With<Floor>,
     >,
-    // The model last measured and its lowest point: kept while it is measured again.
+    // The last model that was measured and its lowest point. This is kept while the model is
+    // measured again.
     mut lowest: Local<Option<(Entity, f32)>>,
 ) {
     let (mut transform, mut visibility, material) = floor.into_inner();
@@ -181,7 +187,8 @@ fn lay(
     });
     visibility.set_if_neq(Visibility::Visible);
     spacing.set_if_neq(FloorSpacing(lines.seen_spacing() / model.scale().x));
-    // Only a change marks it changed, as that sends it to the GPU again.
+    // Only mark the material as changed if it really changed, because this sends it to the GPU
+    // again.
     if materials.get(material).is_some_and(|m| m.lines != lines)
         && let Some(mut material) = materials.get_mut(material)
     {
@@ -202,8 +209,8 @@ mod tests {
         Lines::new(&model, &orbit)
     }
 
-    /// Whatever units a model is in, its lines are whole powers of ten of them, and about as
-    /// far apart in the view.
+    /// Whatever units a model uses, the distance between its lines is a power of ten of them,
+    /// and looks about the same in the view.
     #[test]
     fn lines_are_powers_of_ten_of_a_model_unit() {
         for scale in [0.003, 0.2, 1.0, 70.0] {
@@ -217,7 +224,7 @@ mod tests {
         }
     }
 
-    /// Backing off fades the closest lines all the way before they are dropped.
+    /// As the camera moves away, the closest lines fade completely before they are removed.
     #[test]
     fn lines_fade_before_they_go() {
         let (before, after) = (lines(1.0, 49.9), lines(1.0, 50.1));
@@ -226,8 +233,8 @@ mod tests {
         assert!((before.seen_spacing() - after.seen_spacing()).abs() < 1e-3);
     }
 
-    /// The floor is under the solid's lowest point, stays there while the model is measured
-    /// again, and is hidden when switched off.
+    /// The floor is below the lowest point of the solid. It stays there while the model is
+    /// measured again, and is hidden when it is switched off.
     #[test]
     fn the_floor_is_under_the_model() {
         let mut app = App::new();

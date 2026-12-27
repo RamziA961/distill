@@ -18,7 +18,7 @@ pub(super) fn view(
         section: new_section,
         thin_wall,
     } = parse(params)?;
-    // Everything is checked before anything changes, so a call that fails changes nothing.
+    // Check everything before changing anything, so that a call that fails has no effect.
     if thin_wall.is_some_and(|threshold| !(threshold.is_finite() && threshold > 0.0)) {
         return Err(invalid(
             "A thin wall's thickness is more than zero, in model units.".into(),
@@ -53,7 +53,7 @@ pub(super) fn view(
     })
 }
 
-/// `section` with whatever `params` gives changed, or why it cannot be.
+/// `section` with the changes in `params`, or why it cannot be changed in this way.
 fn changed(section: SectionView, params: SectionParams) -> BrpResult<SectionView> {
     let SectionParams {
         enabled,
@@ -89,7 +89,7 @@ fn changed(section: SectionView, params: SectionParams) -> BrpResult<SectionView
     })
 }
 
-/// The preview's view for `mode`.
+/// The view of the preview for `mode`.
 fn shown(mode: PreviewMode) -> PreviewView {
     match mode {
         PreviewMode::Shaded => PreviewView::Shaded,
@@ -99,7 +99,7 @@ fn shown(mode: PreviewMode) -> PreviewView {
     }
 }
 
-/// What the protocol calls `view`.
+/// The name of `view` in the protocol.
 fn named(view: PreviewView) -> PreviewMode {
     match view {
         PreviewView::Shaded => PreviewMode::Shaded,

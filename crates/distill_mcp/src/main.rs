@@ -1,11 +1,12 @@
-//! An MCP server for distill: it lets an MCP client, such as Claude Code or Claude Desktop,
-//! drive the running app. It holds no state and does nothing itself: but for `guide`, each
-//! tool is one call to the app's control server (the `remote` feature, localhost:15702 or
-//! `BRP_PORT`), described by `distill_protocol`'s types, and what the app cannot do, no
-//! tool can.
+//! An MCP server for distill. It lets an MCP client, such as Claude Code or Claude Desktop,
+//! control the running app.
 //!
-//! MCP over stdio, served by `rmcp`. The calls to the app block, so each tool runs on
-//! tokio's blocking threads, leaving the protocol free to answer meanwhile.
+//! The server holds no state and does no work itself. Every tool except `guide` is a call to the
+//! app's control server (the `remote` feature, on localhost:15702 or `BRP_PORT`), described by
+//! the types in `distill_protocol`. No tool can do anything that the app cannot.
+//!
+//! `rmcp` serves MCP over stdio. Calls to the app block, so each tool runs on one of tokio's
+//! blocking threads, and the server can keep answering in the meantime.
 
 use std::process::ExitCode;
 
@@ -30,7 +31,8 @@ mod reply;
 mod resources;
 mod tools;
 
-/// What the client is told about distill when it connects, for the model using the tools.
+/// What the client is told about distill when it connects. It is written for the model that uses
+/// the tools.
 const INSTRUCTIONS: &str = "\
 distill turns a mesh into a signed distance field (SDF), runs a pipeline of shader steps \
 over it in order, and shows the result; it exports the result as a \
@@ -97,7 +99,7 @@ async fn main() -> ExitCode {
     }
 }
 
-/// The server: it holds nothing, as every tool asks the app.
+/// The server. It holds nothing, because every tool asks the app.
 struct Distill;
 
 impl ServerHandler for Distill {

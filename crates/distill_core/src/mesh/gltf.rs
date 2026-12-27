@@ -1,9 +1,9 @@
-//! Reading glTF 2.0, as `.gltf` or `.glb`: the triangles of every mesh in the file's scene,
-//! where its nodes and skeletons place them, as one mesh. Materials, animation and other
-//! scenes are passed over.
+//! Reads glTF 2.0, as `.gltf` or `.glb`. The result is one mesh with the triangles of every mesh
+//! in the file's scene, placed by the scene's nodes and skeletons. Materials, animation and
+//! other scenes are ignored.
 //!
-//! Only the part of the format that says where triangles are is described here, and every
-//! index and size in it is checked, as the file may be broken.
+//! Only the part of the format that determines where triangles are is described here. The file
+//! may be broken, so every index and size in it is checked.
 
 use std::{cell::OnceCell, collections::HashMap, io};
 
@@ -17,21 +17,23 @@ use serde::{Deserialize, de::IgnoredAny};
 
 use super::{MOST_TRIANGLES, ReadMeshError, TriangleMesh, joined};
 
-/// The most elements an accessor may have that are not in the file, but zero.
+/// The most elements that an accessor may have when the file does not store them, which makes
+/// them all zero.
 const MOST_ZEROS: usize = 1 << 24;
 
-/// Reads base64 with or without the padding at its end, as some programs leave it off.
+/// Reads base64 with or without the padding at its end, as some programs leave the padding out.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
 impl TriangleMesh {
-    /// Reads the scene in a glTF file's `bytes` as one mesh, asking `read` for each other
-    /// file it needs by its path from this one. Corners in exactly the same place become one
-    /// vertex, as glTF repeats a vertex wherever its normal or texture changes.
+    /// Reads the scene in a glTF file's `bytes` as one mesh. `read` is called for each other
+    /// file that is needed, with its path relative to this one. Corners in exactly the same
+    /// place become one vertex, because glTF repeats a vertex wherever its normal or texture
+    /// changes.
     ///
-    /// A mesh with a skeleton is posed as the file has it, before any animation.
+    /// A mesh with a skeleton is posed as it is in the file, before any animation.
     pub fn read_gltf(
         bytes: &[u8],
         read: impl Fn(&str) -> io::Result<Vec<u8>>,
@@ -65,10 +67,12 @@ impl TriangleMesh {
     }
 }
 
-/// Whether a file that needs the extension `name` has the same triangles read without it.
+/// Whether a file that requires the extension `name` can be read without support for it and
+/// still give the same triangles.
 fn can_ignore(name: &str) -> bool {
     const IGNORED: [&str; 9] = [
-        // Read as any other positions are, and read, so neither is missed.
+        // The first two need no special support: quantized positions are read like any others,
+        // and a node's visibility is already read.
         "KHR_mesh_quantization",
         "KHR_node_visibility",
         "KHR_animation_pointer",
@@ -82,7 +86,7 @@ fn can_ignore(name: &str) -> bool {
     IGNORED.contains(&name) || name.contains("_materials_") || name.contains("_texture_")
 }
 
-/// The JSON of a binary file, and the buffer after it, if there is one.
+/// The JSON of a binary file, and the buffer that follows it, if there is one.
 fn glb_chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), ReadMeshError> {
     const JSON: &[u8] = b"JSON";
     const BINARY: &[u8] = b"BIN\0";
@@ -99,7 +103,7 @@ fn glb_chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), ReadMeshError> {
             )));
         }
     }
-    // A chunk is its length, its kind, then what it holds.
+    // A chunk is its length, then its kind, then its contents.
     let chunk = |at: usize| {
         let kind = bytes.get(at + 4..at + 8)?;
         let held = bytes.get(at + 8..)?.get(..number(at)?)?;
@@ -119,7 +123,7 @@ fn glb_chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), ReadMeshError> {
     Ok((json, (kind == BINARY).then_some(binary)))
 }
 
-/// A glTF file: its JSON, and its buffers as they are first needed.
+/// A glTF file: its JSON, and its buffers, which are read when first needed.
 struct File<R> {
     root: Root,
     buffers: Vec<OnceCell<Vec<u8>>>,
@@ -151,7 +155,7 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(corners)
     }
 
-    /// Where each node is in the scene, or `None` for one that is not in it.
+    /// Where each node is in the scene, or `None` for a node that is not in it.
     fn placed_nodes(&self) -> Result<Vec<Option<Placed>>, ReadMeshError> {
         let nodes = &self.root.nodes;
         let mut placed = vec![None; nodes.len()];
@@ -169,7 +173,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
                 transform: parent.transform * node.transform(),
                 visible: parent.visible && own.as_ref().is_none_or(|own| own.visible),
             };
-            // Nodes are a tree. One met twice could go round for ever.
+            // Nodes form a tree. If a node is met twice, the file has a loop, and following it
+            // might never end.
             if placed[index].replace(here).is_some() {
                 return Err(ReadMeshError::Malformed(format!(
                     "node {index} is in more than one place"
@@ -180,8 +185,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(placed)
     }
 
-    /// How each joint of the skin at `index` moves the vertices that follow it, with the
-    /// nodes where they are `placed`.
+    /// How each joint of the skin at `index` moves the vertices that follow it, when the nodes
+    /// are where `placed` says.
     fn joints(&self, index: usize, placed: &[Option<Placed>]) -> Result<Vec<Mat4>, ReadMeshError> {
         const MISSING: ReadMeshError = ReadMeshError::Missing("joint");
         let skin = (self.root.skins.get(index)).ok_or(ReadMeshError::Missing("skin"))?;
@@ -192,7 +197,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
             })
             .collect::<Result<Vec<Mat4>, _>>()?;
         if let Some(inverses) = skin.inverse_bind_matrices {
-            // From the mesh's space to the joint's, as they were when the two were bound.
+            // These matrices go from the mesh's space to each joint's space, as they were when
+            // the mesh was bound to the skeleton.
             let inverses = self.numbers::<16>(inverses, "MAT4")?;
             if inverses.len() < joints.len() {
                 return Err(MISSING);
@@ -204,14 +210,14 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(joints)
     }
 
-    /// How `joints` move each vertex of `primitive`: each by its share of the vertex's
-    /// weights. `None` if its vertices follow no joints.
+    /// How `joints` move each vertex of `primitive`, combined by the vertex's weights. The
+    /// result is `None` if the vertices follow no joints.
     fn poses(
         &self,
         primitive: &Primitive,
         joints: &[Mat4],
     ) -> Result<Option<Vec<Mat4>>, ReadMeshError> {
-        // Each vertex's joints and their weights, four in each pair of attributes.
+        // Each vertex's joints and their weights. Each pair of attributes holds four of them.
         let mut followed: Vec<Vec<(usize, f32)>> = Vec::new();
         for set in 0.. {
             let attribute = |name: &str| primitive.attributes.get(&format!("{name}_{set}"));
@@ -232,16 +238,17 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         let pose = |followed: &Vec<(usize, f32)>| {
             let mut pose = Mat4::ZERO;
             let mut total = 0.0;
-            // A joint of no weight is often one the skin does not have.
+            // Joints with no weight are skipped, as their index is often one that the skin does
+            // not have.
             for &(joint, weight) in followed.iter().filter(|(_, weight)| *weight != 0.0) {
                 pose += *joints.get(joint).ok_or(ReadMeshError::Missing("joint"))? * weight;
                 total += weight;
             }
-            // Weights rounded to be stored need not add up to one.
+            // The weights may not add up to one, as they are rounded when stored.
             Ok(if total > 0.0 {
                 pose * total.recip()
             } else {
-                // One that follows nothing goes with the skeleton all the same.
+                // A vertex that follows no joint still moves with the skeleton.
                 *joints.first().ok_or(ReadMeshError::Missing("joint"))?
             })
         };
@@ -252,8 +259,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
             .map(Some)
     }
 
-    /// The nodes at the top of the scene the file opens on, or of its first. A file need not
-    /// have scenes: then every node that is in no other.
+    /// The top nodes of the scene that the file opens on, or of its first scene. A file need not
+    /// have scenes; without any, these are the nodes that no other node contains.
     fn top_nodes(&self) -> Result<Vec<usize>, ReadMeshError> {
         let Root { scenes, nodes, .. } = &self.root;
         if scenes.is_empty() {
@@ -267,8 +274,9 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(scene.ok_or(ReadMeshError::Missing("scene"))?.nodes.clone())
     }
 
-    /// Adds the triangles of the mesh at `index` to `corners`, moved by its skin's `joints`, or
-    /// by `transform` if it has none, and shaped as the `node` it is at has it.
+    /// Adds the triangles of the mesh at `index` to `corners`. The skin's `joints` move them, or
+    /// `transform` does if there is no skin. The mesh has the shape given by the `node` that
+    /// holds it.
     fn add_mesh(
         &self,
         index: usize,
@@ -323,19 +331,20 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
                 _ => vertices.len().saturating_sub(2),
             };
             if corners.len() + count > MOST_TRIANGLES {
-                // A small file can place one mesh many times over, and each triangle takes
-                // 36 bytes here, so they are counted before they are read.
+                // A small file can place one mesh many times, and each triangle takes 36 bytes
+                // here, so the triangles are counted before they are read.
                 return Err(ReadMeshError::TooManyTriangles);
             }
             for i in 0..count {
                 let [a, b, c] = match primitive.mode {
                     TRIANGLES => [3 * i, 3 * i + 1, 3 * i + 2],
-                    // Every other triangle of a strip is the other way round.
+                    // Every second triangle of a strip is wound the other way.
                     TRIANGLE_STRIP => [i, i + 1 + i % 2, i + 2 - i % 2],
                     _ => [0, i + 1, i + 2],
                 };
                 let [a_at, b_at, c_at] = [corner(a)?, corner(b)?, corner(c)?];
-                // A mirrored mesh's triangles would face inwards.
+                // Mirroring a mesh would make its triangles face inwards, so they are turned
+                // round.
                 let mirrored = poses[vertices[a]].determinant() < 0.0;
                 corners.push(if mirrored {
                     [a_at, c_at, b_at]
@@ -347,7 +356,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(())
     }
 
-    /// The elements of the accessor at `index`, of `kind`: `N` numbers each.
+    /// The elements of the accessor at `index`, which must be of `kind` and have `N` numbers
+    /// each.
     fn numbers<const N: usize>(
         &self,
         index: usize,
@@ -376,7 +386,7 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(accessor)
     }
 
-    /// Each of `accessor`'s elements, `size` bytes long, as `decode` reads it.
+    /// Each of `accessor`'s elements, which are `size` bytes long, as read by `decode`.
     fn elements<T>(
         &self,
         accessor: &Accessor,
@@ -394,7 +404,7 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
             return Err(ReadMeshError::Missing("buffer view"));
         };
         if let Some(sparse) = &accessor.sparse {
-            // Some elements are given again, apart, by their indices.
+            // Some elements are replaced by values stored separately, listed by index.
             let Sparse {
                 count,
                 indices,
@@ -413,7 +423,8 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
         Ok(elements)
     }
 
-    /// `count` elements of `size` bytes in the buffer view `index`, from `offset` in it.
+    /// `count` elements of `size` bytes each, from the buffer view at `index`, starting at
+    /// `offset` within it.
     fn view_elements(
         &self,
         index: usize,
@@ -466,7 +477,7 @@ impl<R: Fn(&str) -> io::Result<Vec<u8>>> File<R> {
     }
 }
 
-/// The whole number in 1, 2 or 4 little-endian `bytes`.
+/// The whole number stored in 1, 2 or 4 little-endian `bytes`.
 fn whole_number(bytes: &[u8]) -> usize {
     (bytes.iter().rev()).fold(0, |number, &byte| number << 8 | usize::from(byte))
 }
@@ -525,14 +536,16 @@ struct Scene {
     nodes: Vec<usize>,
 }
 
-/// Where a node is in the scene, and whether it and all it is in are shown.
+/// Where a node is in the scene, and whether it is shown, which needs every node above it to be
+/// shown too.
 #[derive(Clone, Copy)]
 struct Placed {
     transform: Mat4,
     visible: bool,
 }
 
-/// A place in the scene, in its parent's: by `matrix`, or else by the other three.
+/// A node, and its position relative to its parent. The position is given by `matrix`, or else
+/// by the three other fields.
 #[derive(Deserialize)]
 struct Node {
     #[serde(default)]
@@ -544,7 +557,7 @@ struct Node {
     translation: [f32; 3],
     rotation: Option<[f32; 4]>,
     scale: Option<[f32; 3]>,
-    /// How much of each of its mesh's targets to add, in place of the mesh's own weights.
+    /// How much of each of the mesh's targets to add. These replace the mesh's own weights.
     weights: Option<Vec<f32>>,
     #[serde(default)]
     extensions: NodeExtensions,
@@ -554,7 +567,7 @@ struct Node {
 struct NodeExtensions {
     #[serde(rename = "KHR_node_visibility")]
     visibility: Option<Visibility>,
-    /// Draws the node's mesh many times over.
+    /// Present when the node's mesh is drawn many times.
     #[serde(rename = "EXT_mesh_gpu_instancing")]
     instancing: Option<IgnoredAny>,
 }
@@ -582,7 +595,7 @@ impl Node {
     }
 }
 
-/// A skeleton for meshes to follow: the nodes that are its joints.
+/// A skeleton that meshes follow, as the nodes that are its joints.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Skin {
@@ -603,7 +616,7 @@ struct Primitive {
     indices: Option<usize>,
     #[serde(default = "triangles")]
     mode: u32,
-    /// Other shapes, as what each adds to the attributes.
+    /// Other shapes the mesh can take, each given as what it adds to the attributes.
     #[serde(default)]
     targets: Vec<HashMap<String, usize>>,
 }
@@ -629,8 +642,8 @@ impl Accessor {
         component_size(self.component_type)
     }
 
-    /// The number in `bytes`, one component long. A normalized whole number is a fraction of
-    /// the greatest it could be.
+    /// The number stored in `bytes`, which hold one component. A normalized whole number is a
+    /// fraction of the largest value its type can hold.
     fn number(&self, bytes: &[u8]) -> f32 {
         let whole = whole_number(bytes);
         let (number, greatest) = match self.component_type {
@@ -683,7 +696,8 @@ struct BufferView {
     byte_stride: Option<usize>,
 }
 
-/// Bytes, in another file or in `uri` itself. Without one they are the binary file's own.
+/// The source of a buffer's bytes: another file, or data in `uri` itself. Without a `uri`, the
+/// buffer is the one inside the binary file.
 #[derive(Deserialize)]
 struct Buffer {
     uri: Option<String>,
@@ -695,8 +709,8 @@ mod tests {
 
     use super::*;
 
-    /// A file of one mesh: a unit square of two triangles in the xy plane, facing +z, in the
-    /// buffer `square.bin`. `nodes` place it.
+    /// A file with one mesh: a unit square of two triangles in the xy plane, facing +z, stored
+    /// in the buffer `square.bin`. `nodes` place it in the scene.
     fn square(nodes: Value) -> Value {
         json!({
             "asset": {"version": "2.0"},
@@ -762,7 +776,7 @@ mod tests {
         }
     }
 
-    /// Twice the area of `mesh`'s triangles, along their normals.
+    /// The sum of `mesh`'s triangle normals, each as long as twice the triangle's area.
     fn facing(mesh: &TriangleMesh) -> Vec3 {
         mesh.iter_triangles()
             .map(|t| (t.b - t.a).cross(t.c - t.a))
@@ -798,7 +812,7 @@ mod tests {
             {"mesh": 0},
         ])))
         .unwrap();
-        // The last node is in no scene.
+        // The last node is not in any scene.
         assert_eq!(mesh.triangles.len(), 4);
         for corner in [
             [10.0, 5.0, 0.0],
@@ -826,8 +840,9 @@ mod tests {
         assert!(mesh.positions.iter().all(|position| position.z == 3.0));
     }
 
-    /// The square bound to two joints: its left side to the first, its right to the second.
-    /// The joints were both a unit up the z axis when bound; the second has moved since.
+    /// The square bound to two joints, its left side to the first and its right side to the
+    /// second. Both joints were one unit up the z axis when it was bound, and the second has
+    /// moved since.
     fn skinned() -> (Value, Vec<u8>) {
         let mut file = square(json!([
             {"children": [1, 2, 3]},
@@ -851,7 +866,7 @@ mod tests {
             json!({"buffer": 0, "byteOffset": 92, "byteLength": 128}),
         ]);
         let mut bytes = square_bytes();
-        // Joint 9 is not there, and has no weight.
+        // Joint 9 does not exist, but has no weight.
         bytes.extend([[0, 1, 9, 9]; 4].as_flattened());
         bytes.extend(
             [
@@ -878,11 +893,11 @@ mod tests {
         let right = |bytes: &[u8]| read_with(&file, bytes.to_vec()).unwrap().positions;
         let [zero, x, y] = [Vec3::ZERO, Vec3::X, Vec3::Y];
         assert_eq!(right(&bytes), [zero, 4.0 * x, 4.0 * x + y, y]);
-        // The second vertex half by each joint, by weights that do not add up to one.
+        // The second vertex follows each joint by half, with weights that do not add up to one.
         bytes[80..84].copy_from_slice(&[100, 100, 0, 0]);
         let second = right(&bytes)[1];
         assert!(second.distance(2.5 * x) < 1e-6, "{second}");
-        // One that follows nothing goes with the first joint.
+        // A vertex that follows no joint moves with the first one.
         bytes[80..84].copy_from_slice(&[0; 4]);
         assert_eq!(right(&bytes)[1], x);
         let (mut file, _) = skinned();
@@ -918,7 +933,7 @@ mod tests {
             };
             assert_eq!(read_with(&file, bytes), Err(expected), "{at}");
         }
-        // Joints for fewer vertices than there are.
+        // There are joints for fewer vertices than the mesh has.
         let (mut file, bytes) = skinned();
         file["accessors"][2]["count"] = 3.into();
         assert_eq!(
@@ -931,7 +946,7 @@ mod tests {
     fn strips_and_fans_are_triangles_and_lines_are_nothing() {
         let mut file = square(json!([{"mesh": 0}]));
         let primitive = file["meshes"][0]["primitives"][0].as_object_mut().unwrap();
-        // Its vertices in turn: a fan of them is the square.
+        // Without indices, the vertices are used in order, and a fan of them makes the square.
         primitive.remove("indices");
         primitive.insert("mode".into(), TRIANGLE_FAN.into());
         assert_eq!(read(&file), Ok(unmoved()));
@@ -993,7 +1008,8 @@ mod tests {
         );
     }
 
-    /// The square's third corner moves by a target whose accessor is only what is not zero.
+    /// A target moves the square's third corner. The target's accessor stores only the values
+    /// that are not zero.
     #[test]
     fn a_mesh_has_the_shape_its_weights_give_it() {
         let mut file = square(json!([{"mesh": 0}]));
@@ -1017,7 +1033,7 @@ mod tests {
         assert_eq!(third(&file), 1.0);
         file["meshes"][0]["weights"] = json!([1]);
         assert_eq!(third(&file), 5.0);
-        // The node's own weights come first.
+        // The node's own weights take precedence.
         file["nodes"][0]["weights"] = json!([0.5]);
         assert_eq!(third(&file), 3.0);
     }
@@ -1062,7 +1078,7 @@ mod tests {
         }
     }
 
-    /// Each change breaks the file somewhere it could be trusted by mistake.
+    /// Each case breaks the file in a place that the reader might wrongly trust.
     #[test]
     fn a_broken_file_is_refused() {
         use ReadMeshError::{CutShort, Malformed, Missing, Unsupported};

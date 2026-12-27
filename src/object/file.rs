@@ -1,5 +1,6 @@
-//! Between an object file and the app: importing a mesh to start one from, and what its mesh
-//! and steps are in Bevy. The file itself is [`distill_core::object`]'s.
+//! Converts between an object file and the app. This includes importing a mesh to start an
+//! object from, and loading an object's mesh and steps into Bevy. The file itself is handled by
+//! [`distill_core::object`].
 
 use std::{
     path::{Component, Path},
@@ -19,7 +20,7 @@ use distill_core::{
 
 use crate::files;
 
-/// A [`SourceFile`] loaded.
+/// A [`SourceFile`] that has been loaded.
 #[derive(Debug)]
 pub enum Source {
     Mesh(Box<Mesh>),
@@ -44,8 +45,9 @@ pub enum ObjectError {
     ScriptNotLoaded,
 }
 
-/// The mesh file called `path`, holding `bytes`: an STL or a glTF if named as one, or else
-/// an OBJ. A glTF's other files are read from beside it.
+/// Imports the mesh file named `path`, whose content is `bytes`. It is read as an STL or a glTF
+/// if its name says so, and as an OBJ otherwise. If a glTF has other files, they are read from
+/// the same folder.
 pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
     let is = |extension: &str| {
         let named = path.extension();
@@ -58,8 +60,8 @@ pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
         let read = |file: &str| read_beside(folder, file);
         TriangleMesh::read_gltf(&bytes, read)?
     } else if is("ron") {
-        // Objects were once text with an OBJ in it, which would read as a mesh without
-        // its steps.
+        // Object files used to be text that contained an OBJ. This would be read as a mesh,
+        // without the steps.
         return Err(ObjectError::Discontinued);
     } else {
         let text = str::from_utf8(&bytes).map_err(|_| ObjectError::NotText)?;
@@ -68,7 +70,7 @@ pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
     Ok(SourceFile::Mesh(Arc::new(mesh)))
 }
 
-/// What `source` is in the app.
+/// Loads `source` for use in the app.
 pub fn load(source: &SourceFile) -> Source {
     match source {
         SourceFile::Mesh(mesh) => Source::Mesh(Box::new(shaded(mesh))),
@@ -76,8 +78,9 @@ pub fn load(source: &SourceFile) -> Source {
     }
 }
 
-/// Writes the values objects once kept beside their scripts into them, over whatever they
-/// give, so the steps do as they did. One the script has no parameter for goes.
+/// Objects used to store values separately from their scripts. This writes such values into the
+/// scripts, in place of what is there, so that the steps still do the same. If a script has no
+/// parameter for a value, the value is dropped.
 pub fn write_old_values(steps: &mut [StepFile]) {
     for step in steps {
         let name = step.label().unwrap_or("a step").to_string();
@@ -95,7 +98,7 @@ pub fn write_old_values(steps: &mut [StepFile]) {
     }
 }
 
-/// The step `file` describes, whose script, if it runs one, `source` gives the asset of.
+/// The step that `file` describes. If it runs a script, `source` returns the asset for it.
 pub fn step_of(
     file: &StepFile,
     source: impl FnOnce(&ScriptFile) -> Handle<ScriptSource>,
@@ -110,8 +113,9 @@ pub fn step_of(
     }
 }
 
-/// The file a mesh in `folder` names as `file`. The mesh may be from anyone, so only a plain
-/// file in the folder or one under it is read: not a device, nor a path to another machine.
+/// Reads a file that a mesh in `folder` refers to as `file`. The mesh could come from anyone, so
+/// this only reads plain files in the folder or in folders inside it. It does not read devices
+/// or paths to other machines.
 fn read_beside(folder: &Path, file: &str) -> std::io::Result<Vec<u8>> {
     let inside = |part| matches!(part, Component::Normal(_) | Component::CurDir);
     if !files::ON_DISK {
@@ -129,10 +133,12 @@ fn read_beside(folder: &Path, file: &str) -> std::io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
-/// The angle between two triangles, in radians, past which the edge they share is drawn sharp.
+/// The angle between two triangles, in radians, above which the edge that they share is drawn as
+/// a sharp edge.
 const SHARPEST: f32 = std::f32::consts::FRAC_PI_3;
 
-/// `mesh` as Bevy draws it, each triangle with corners of its own, as edges are shaded by.
+/// `mesh` in the form in which Bevy draws it. Each triangle has its own corners, so that edges
+/// can be shaded as sharp or smooth.
 fn shaded(mesh: &TriangleMesh) -> Mesh {
     let positions: Vec<_> = mesh
         .iter_triangles()
@@ -147,7 +153,8 @@ fn shaded(mesh: &TriangleMesh) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
-/// `pipeline`'s steps as written in a file, or an error if a script has not loaded.
+/// The steps of `pipeline` as they are written in a file, or an error if a script has not
+/// loaded.
 pub fn steps_of(
     pipeline: &Pipeline,
     sources: &Assets<ScriptSource>,
@@ -175,7 +182,7 @@ pub fn steps_of(
         .collect()
 }
 
-/// A pipeline of `steps`, each with a new script asset of its own.
+/// A pipeline with `steps`, each with a new script asset of its own.
 pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pipeline {
     Pipeline {
         steps: steps
@@ -224,7 +231,7 @@ mod tests {
         }
     }
 
-    /// One would otherwise be imported as the mesh in it, and its steps be lost.
+    /// Otherwise, such a file would be imported as the mesh in it, and its steps would be lost.
     #[test]
     fn an_object_in_the_text_format_of_before_is_refused() {
         let old = format!("(format: 1, steps: [], mesh: Obj(\"{TRIANGLE}\"))");
@@ -257,7 +264,7 @@ mod tests {
         }
     }
 
-    /// A `.gltf` leaves its positions in a file beside it.
+    /// A `.gltf` file stores its positions in a separate file next to it.
     #[test]
     fn a_gltf_is_imported_with_the_files_beside_it() {
         let folder = std::env::temp_dir().join(format!("distill-gltf-{}", std::process::id()));
@@ -304,7 +311,8 @@ mod tests {
         assert_eq!(steps_of(&pipeline, &sources).unwrap(), steps);
     }
 
-    /// Values were once kept beside a script, over its own, formulas too.
+    /// Values used to be stored separately from a script. They took the place of its own values,
+    /// and even of formulas.
     #[test]
     fn values_kept_beside_a_script_are_written_into_it() {
         let sdf = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - b; }";
@@ -320,7 +328,7 @@ mod tests {
         let now = step(Some("grow"), &script("0.25", "3.0"));
         assert_eq!(steps, [now, true_distances()]);
 
-        // Saved half-way through an edit.
+        // This was saved halfway through an edit.
         let broken = |a: &str| script(a, "1.0").replace("d - b", "d - ;");
         let mut old = step(None, &broken("0.5"));
         old.script_mut().unwrap().old_values = [("a".to_string(), 0.25)].into();
@@ -329,8 +337,8 @@ mod tests {
         assert_eq!(steps, [step(None, &broken("0.25"))]);
     }
 
-    /// Example and benchmark objects must keep opening as the format and the scripts'
-    /// library change.
+    /// The example and benchmark objects must still open when the format or the library for
+    /// scripts changes.
     #[test]
     fn the_example_and_benchmark_objects_open() {
         for folder in ["objects", "benchmark"] {

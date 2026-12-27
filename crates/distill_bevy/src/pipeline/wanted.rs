@@ -1,5 +1,5 @@
-//! What an entity's pipeline should compute now: what each step runs, from the pipeline and
-//! its scripts as they are, or why it cannot.
+//! What an entity's pipeline should compute now. From the current state of the pipeline and its
+//! scripts, this works out what each step runs, or why it cannot run.
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -16,23 +16,25 @@ use crate::{
     steps::{StepProgram, StepPrograms},
 };
 
-/// What a step computes, compared to decide whether it must run again.
+/// What a step computes. This is compared to decide whether the step has to run again.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub(super) enum StepKey {
-    /// Passes its input through: switched off, or unable to run.
+    /// Passes its input through, because it is switched off or cannot run.
     Pass,
     Script {
         script: AssetId<ScriptSource>,
         revision: u64,
-        /// Shared by versions that differ in values alone: see [`distill_gpu::Script::wording`].
+        /// Versions of a script that only differ in their values share this number: see
+        /// [`distill_gpu::Script::wording`].
         wording: u64,
-        /// Those it loads as it runs: others change its revision.
+        /// The values that the script loads as it runs. If any other value changes, the script
+        /// gets a new revision.
         values: ScriptValues,
     },
     BuiltIn(BuiltIn),
 }
 
-/// A number that changes whenever `keys`, what the steps compute, do.
+/// A number that changes whenever `keys`, which say what the steps compute, change.
 pub(super) fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
     let mut hasher = DefaultHasher::new();
     for key in keys {
@@ -41,8 +43,8 @@ pub(super) fn fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u6
     hasher.finish()
 }
 
-/// A number that changes whenever which scripts and operations run, and in what order, do,
-/// but not with their values.
+/// A number that changes whenever other scripts or operations run, or run in another order. It
+/// does not change with their values.
 pub(super) fn scripts_fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey>) -> u64 {
     let mut hasher = DefaultHasher::new();
     for key in keys {
@@ -57,26 +59,25 @@ pub(super) fn scripts_fingerprint<'a>(keys: impl IntoIterator<Item = &'a StepKey
     hasher.finish()
 }
 
-/// The steps an entity runs, as they were when a look, a forecast or a run of them was asked
-/// for.
+/// The steps that an entity runs, as they were when a look, a forecast or a run was asked for.
 #[derive(Clone, Debug)]
 pub(crate) struct StepSet {
     /// What they compute: see [`Wanted::fingerprint`].
     pub(super) fingerprint: u64,
-    /// The scripts and operations they are, whatever their values.
+    /// Which scripts and operations the steps are, whatever their values.
     pub(super) scripts: u64,
     /// The program of each step that runs, in order.
     pub(super) programs: Arc<[Arc<StepProgram>]>,
 }
 
-/// What a step does, and why not if it passes its input through.
+/// What a step does, or why it passes its input through.
 pub(super) enum StepPlan {
     Pass(Option<StepError>),
     Run(Arc<StepProgram>),
 }
 
 impl StepPlan {
-    /// What it runs, if it does not pass its input through.
+    /// What the step runs, or `None` if it passes its input through.
     pub(super) fn program(&self) -> Option<&Arc<StepProgram>> {
         match self {
             Self::Pass(_) => None,
@@ -85,22 +86,22 @@ impl StepPlan {
     }
 }
 
-/// What an entity's pipeline should compute now: nothing, without one.
+/// What an entity's pipeline should compute now. Without a pipeline, this is nothing.
 #[derive(Default)]
 pub(super) struct Wanted {
-    /// Why the pipeline itself cannot run, if it cannot.
+    /// Why the pipeline itself cannot run, if that is the case.
     pub(super) error: Option<StepError>,
     /// Each step's key and plan.
     pub(super) steps: Vec<(StepKey, StepPlan)>,
 }
 
 impl Wanted {
-    /// A number that changes whenever what the steps compute does.
+    /// A number that changes whenever what the steps compute changes.
     pub(super) fn fingerprint(&self) -> u64 {
         fingerprint(self.steps.iter().map(|(key, _)| key))
     }
 
-    /// The steps it runs.
+    /// The steps that run.
     pub(super) fn step_set(&self) -> StepSet {
         StepSet {
             fingerprint: self.fingerprint(),
@@ -120,7 +121,8 @@ impl Wanted {
         self.steps.iter().map(runs).collect()
     }
 
-    /// This with no step running, each that would refused for `error`.
+    /// The same, but with no step running. Each step that would have run gives `error` as the
+    /// reason.
     pub(super) fn refused(mut self, error: &StepError) -> Self {
         for (_, plan) in &mut self.steps {
             if plan.program().is_some() {
@@ -136,7 +138,7 @@ impl Wanted {
     }
 }
 
-/// Pipelines and their scripts, as loaded and compiled so far.
+/// The pipelines and scripts that have been loaded and compiled so far.
 #[derive(SystemParam)]
 pub(super) struct PipelineAssets<'w> {
     pipelines: Res<'w, Assets<Pipeline>>,
@@ -146,9 +148,9 @@ pub(super) struct PipelineAssets<'w> {
 }
 
 impl PipelineAssets<'_> {
-    /// What `pipeline` should compute now, or `None` while it or a script is still loading.
-    /// A step whose script has not changed keeps its pipelines in `programs`, which then hold
-    /// those of the steps as they are.
+    /// What `pipeline` should compute now, or `None` while it or one of its scripts is still
+    /// loading. If a step's script has not changed, its GPU pipelines are taken from `programs`.
+    /// Afterwards, `programs` holds those of the current steps.
     pub(super) fn wanted(
         &self,
         pipeline: &SdfPipeline,
@@ -190,7 +192,7 @@ impl PipelineAssets<'_> {
         }
     }
 
-    /// What a step running the script `source` should compute now, or `None` while that
+    /// What a step that runs the script `source` should compute now, or `None` while the script
     /// is still loading.
     fn wanted_script(
         &self,
@@ -203,14 +205,14 @@ impl PipelineAssets<'_> {
         let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
             return match compiled {
                 Some(_) => pass(StepError::NoVersionCompiles),
-                // Wait while a version may soon compile: the script is loading, or has
-                // loaded and compiles this frame.
+                // Wait if a version may compile soon. The script is either still loading, or it
+                // has loaded and compiles in this frame.
                 None if self.sources.contains(id)
                     || self.asset_server.load_state(id).is_loading() =>
                 {
                     None
                 }
-                // It failed to load, or was removed.
+                // The script failed to load, or was removed.
                 None => pass(StepError::ScriptNotLoaded),
             };
         };
@@ -228,8 +230,8 @@ impl PipelineAssets<'_> {
         Some((key, StepPlan::Run(Arc::new(program))))
     }
 
-    /// Whether every enabled step's script has compiled its current text, or failed to: a
-    /// script edited this frame compiles in a later one, and until then the steps run its
+    /// Whether the current text of every enabled step's script has compiled, or failed to. If a
+    /// script is edited in this frame, it compiles in a later one. Until then, the steps run its
     /// last version.
     pub(super) fn scripts_compiled(&self, pipeline: &SdfPipeline) -> bool {
         let Some(pipeline) = self.pipelines.get(&pipeline.pipeline) else {

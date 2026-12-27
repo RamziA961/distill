@@ -1,6 +1,6 @@
-//! The user's files: on disk, picked in the system's file dialogs; in a browser, uploaded and
-//! downloaded, where a path is only a file's name. Dialogs are open beside the app until they
-//! are answered.
+//! The user's files. On disk, they are picked in the system's file dialogs. In a browser, they
+//! are uploaded and downloaded, and a path is only a file's name. The app keeps running while a
+//! dialog is open.
 
 use std::path::Path;
 
@@ -18,19 +18,19 @@ pub mod scripted;
 
 pub use pack::Pack;
 
-// Each has the same functions.
+// Both modules have the same functions.
 #[cfg(target_family = "wasm")]
 pub use browser::*;
 #[cfg(not(target_family = "wasm"))]
 pub use disk::*;
-// In place of those that open the system's.
+// These replace the functions that open the system's dialogs.
 #[cfg(test)]
 pub use scripted::{pick_to_read, pick_to_write};
 
-/// Whether files are on disk, and not uploaded and downloaded.
+/// Whether files are on disk, as opposed to being uploaded and downloaded.
 pub const ON_DISK: bool = !cfg!(target_family = "wasm");
 
-/// A dialog showing `folder` first, or whichever the system picks.
+/// A dialog that starts in `folder`, or in a folder that the system picks.
 pub fn starting_in(folder: Option<&Path>) -> AsyncFileDialog {
     let dialog = AsyncFileDialog::new();
     match folder {
@@ -39,12 +39,12 @@ pub fn starting_in(folder: Option<&Path>) -> AsyncFileDialog {
     }
 }
 
-/// A dialog that is open, to pick a `T`.
+/// An open dialog in which the user picks a `T`.
 pub struct Picking<T>(Task<Option<T>>);
 
 impl<T: 'static> Picking<T> {
-    /// What was picked, or `None` within if it was cancelled, once it is answered. To be
-    /// asked no more after that.
+    /// What the user picked, once the dialog has been answered. The inner value is `None` if it
+    /// was cancelled. This must not be called again after it has returned an answer.
     pub fn answer(&mut self) -> Option<Option<T>> {
         block_on(poll_once(&mut self.0))
     }

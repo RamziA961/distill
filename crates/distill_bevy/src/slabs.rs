@@ -1,10 +1,10 @@
-//! Heavy GPU work split into slabs, each a short submission of its own spread over frames
-//! and sized from how long the one before took: a mesh's bricks, or the work of a pipeline's
-//! steps.
+//! Splits heavy GPU work into slabs, such as a mesh's bricks or the work of a pipeline's steps.
+//! Each slab is a short submission of its own. The slabs are spread over frames, and the size of
+//! each depends on how long the one before it took.
 //!
-//! While work is queued on the GPU nothing else is drawn, on the whole desktop: other
-//! programs' work waits behind everything submitted before it. So what matters is how much
-//! is in flight at once, not only how long each submission is.
+//! While the GPU has work queued, nothing else is drawn on the whole desktop, because the work
+//! of other programs waits for everything that was submitted before it. What matters is
+//! therefore how much is in flight at once, and not only how long each submission is.
 
 use std::{
     collections::VecDeque,
@@ -25,104 +25,122 @@ use distill_gpu::{BRICK_VOXELS, PassTimer, StepWork};
 
 use crate::{render_jobs::Encoder, steps::StepsWork};
 
-/// How long a slab should keep the GPU, timed on it. With [`SLABS_IN_FLIGHT`] of them, the
-/// desktop mostly waits about 11 ms for its turn, inside a 60 Hz frame. Shorter ones leave
-/// the GPU idle between frames, and it then slows its clocks: at 6 ms the example cow took
-/// twice as long to voxelize as at 10.
+/// How long a slab should keep the GPU busy, as timed on the GPU. With [`SLABS_IN_FLIGHT`] of
+/// these slabs, the desktop usually waits about 11 ms for its turn, which fits in a frame at 60
+/// Hz. With shorter slabs, the GPU is idle between frames, and then lowers its clock speed: at 6
+/// ms, voxelizing the example cow took twice as long as at 10.
 const SLAB_TIME: Duration = Duration::from_millis(10);
 
-/// How long a slab should take by the wall clock, whose times can include waiting for a
-/// frame or more, so that aiming at less than a few would shrink slabs for ever: well inside
-/// the two seconds the strictest driver watchdog allows one job.
+/// How long a slab should take when it can only be timed by the wall clock. Such times can
+/// include waiting for a frame or more. A target of less than a few frames would therefore make
+/// the slabs smaller and smaller. This is well below the two seconds that the strictest driver
+/// watchdog allows for one job.
 const WALL_SLAB_TIME: Duration = Duration::from_millis(100);
 
-/// Slabs in flight at once when timed on the GPU, each a submission of its own: one running
-/// and one to follow it. A third makes the desktop miss frames.
+/// The number of slabs in flight at once when they are timed on the GPU, each in its own
+/// submission. One is running, and one is ready to follow it. With a third, the desktop would
+/// miss frames.
 const SLABS_IN_FLIGHT: usize = 2;
 
-/// Small slabs in flight before any has been timed.
+/// The number of small slabs in flight before any slab has been timed.
 const UNTIMED_SLABS_IN_FLIGHT: usize = 2;
 
-/// Voxels in a grid's first slab, before any slab has been timed: a fraction of a second
-/// even for a mesh of millions of triangles, and half of one at 2 µs a voxel, many times
-/// what the heaviest mesh tried has cost.
+/// The number of voxels in a grid's first slab, before any slab has been timed. This takes a
+/// fraction of a second, even for a mesh with millions of triangles. At 2 µs per voxel, it would
+/// take half a second, and that is many times what the heaviest mesh tried so far has cost.
 const FIRST_SLAB_VOXELS: u64 = 1 << 18;
 
-/// Items of steps' work in one submission, at most, and in the first slab, before any has
-/// been timed. A slab's size is guessed from the one before, whose bricks may have been
-/// fewer than its items or its scripts lighter, so a slab can take many times what it
-/// should: made of submissions this small it only holds up the desktop, where one long
-/// submission would have the driver stop the app. A light script's take a small GPU about
-/// 40 ms, so one twenty times heavier stays inside a second.
+/// The most items of steps' work in one submission, and the size of the first slab, before any
+/// has been timed. For a light script, this many items take a small GPU about 40 ms, so a script
+/// twenty times heavier stays below a second.
+///
+/// The size of a slab is guessed from the slab before it. That slab may have had fewer bricks
+/// than items, or lighter scripts, so a slab can take many times as long as it should. If it is
+/// made of submissions this small, it only holds up the desktop. If it were a single long
+/// submission, the driver would stop the app.
 const SUBMISSION_ITEMS: u32 = 1 << 13;
 
-/// Voxels in the smallest slab: a slab takes the GPU a few milliseconds however little it
-/// holds, so one sized by its time alone could shrink to nothing and never finish.
+/// The number of voxels in the smallest slab. Every slab takes the GPU a few milliseconds,
+/// however little it holds. If only its time decided its size, it could shrink to nothing and
+/// the work would never finish.
 const LEAST_SLAB_VOXELS: u64 = 1 << 15;
 
-/// The most a slab grows or shrinks from the one before when timed by the wall clock, whose
-/// times can include waiting for a frame, so one odd timing cannot swing it.
+/// The most that a slab can grow or shrink compared to the one before, if it is timed by the
+/// wall clock. Such times can include waiting for a frame, so this keeps a single odd
+/// measurement from having a large effect.
 const MOST_SLAB_CHANGE: f64 = 4.0;
 
-/// The most a slab grows from the one before when timed on the GPU, which times it alone:
-/// enough that a light mesh's second slab is the rest of its grid. It may shrink any amount.
+/// The most that a slab can grow compared to the one before, if it is timed on the GPU, which
+/// measures only the slab itself. This is enough for the second slab of a light mesh to be the
+/// rest of its grid. A slab can shrink by any amount.
 const MOST_TIMED_SLAB_GROWTH: f64 = 64.0;
 
-/// The longest a slab may take when timed on the GPU, were each of its items as slow as the
-/// slowest slab's so far. Items are the most work there can be, and many can turn out to be
-/// none: a slab of those takes no time, and says nothing of the next.
+/// The longest that a slab may take, if it is timed on the GPU, assuming that each of its items
+/// is as slow as those of the slowest slab so far. The number of items is only the most work
+/// that there can be, and many may turn out to be empty. A slab of empty items takes no time,
+/// but says nothing about the next slab.
 const MOST_SLAB_TIME: Duration = Duration::from_millis(100);
 
-/// The fewest items of steps' work a slab's time is shared among to tell how slow each is. A
-/// slab can take 20 ms however little it holds, waiting behind the frame's drawing: shared
-/// among only its own items, that made each look slower the fewer there were, and the slabs
-/// after it smaller still, never to grow again. Items can so be taken for faster than they
-/// are, but a slab of them is still made of submissions of [`SUBMISSION_ITEMS`] at most.
+/// The number of items that a slab's time is always divided by, at the least, to tell how slow
+/// each item is.
+///
+/// A slab can take 20 ms however little it holds, because it waits behind the drawing of the
+/// frame. If that time were divided only by the slab's own items, a small slab would make each
+/// item look slow. The slabs after it would be even smaller, and would never grow again. With
+/// this minimum, items can seem faster than they are, but a slab is still made of submissions of
+/// at most [`SUBMISSION_ITEMS`] items.
 const LEAST_STEP_ITEMS_TIMED: u32 = 1 << 10;
 
-/// What a slab's time was read from.
+/// How a slab's time was measured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clock {
-    /// Timestamps the GPU wrote as the slab began and ended: its time alone.
+    /// With timestamps that the GPU wrote at the slab's start and end. This is the time of the
+    /// slab alone.
     Gpu,
-    /// From recording the slab until the GPU was next seen to be done with it, which can
-    /// include waiting for frames. For GPUs without timestamps.
+    /// From when the slab was recorded until the GPU was next seen to have finished it. This can
+    /// include waiting for frames. It is used for GPUs without timestamps.
     Wall,
 }
 
-/// What is known so far of how long a slab took.
+/// What is known so far about how long a slab took.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reading {
     /// The GPU has not run it yet.
     Pending,
     Took(Duration, Clock),
-    /// It ran, but its time could not be read: the next slab is the same size.
+    /// The slab ran, but its time could not be read. The next slab then has the same size.
     Unknown,
 }
 
 /// Reads how long a slab took.
 type Timing = Box<dyn Fn() -> Reading + Send + Sync>;
 
-/// Splits a part of the work, a run of items such as bricks or layers, into slabs, each
-/// sized from how long the last one run took. Timed on the GPU, several may be in flight, so
-/// the GPU need not wait a frame for the next; timed on the wall clock, whose times would
-/// then overlap, one.
+/// Splits a part of the work into slabs. The work consists of a number of items, such as bricks
+/// or layers. The size of each slab depends on how long the last one that ran took.
+///
+/// If slabs are timed on the GPU, several may be in flight, so that the GPU does not have to
+/// wait a frame for the next one. If they are timed by the wall clock, only one may be, as their
+/// times would overlap.
 pub(crate) struct Slabs {
-    /// The items to record.
+    /// The number of items to record.
     pub(crate) items: u32,
-    /// Voxels or points each item samples, which sizes the first slab.
+    /// The number of voxels or points that each item samples. This decides the size of the first
+    /// slab.
     item_voxels: u64,
-    /// The first item not yet recorded.
+    /// The first item that has not been recorded yet.
     next: u32,
-    /// Items the next slab holds.
+    /// The number of items in the next slab.
     size: u32,
-    /// The fewest items a slab's time is shared among: see [`LEAST_STEP_ITEMS_TIMED`].
+    /// The smallest number of items that a slab's time is divided by: see
+    /// [`LEAST_STEP_ITEMS_TIMED`].
     least_timed: u32,
-    /// The most seconds an item has taken, over the slabs timed on the GPU.
+    /// The longest time that an item has taken, in seconds, in any of the slabs timed on the
+    /// GPU.
     slowest: f64,
-    /// The most slabs in flight until one has been timed, then no limit of its own.
+    /// The most slabs that may be in flight until one has been timed. After that, this has no
+    /// effect.
     most_untimed: usize,
-    /// The slabs in flight, oldest first: their items, and how long each took.
+    /// The slabs in flight, oldest first, each with its number of items and its timing.
     in_flight: VecDeque<(u32, Timing)>,
 }
 
@@ -131,7 +149,8 @@ impl Slabs {
         Self::starting_with(items, item_voxels, FIRST_SLAB_VOXELS)
     }
 
-    /// Slabs the first of which holds about `voxels`, for work known to be light.
+    /// Slabs of which the first holds about `voxels`. This is for work that is known to be
+    /// light.
     pub(crate) fn starting_with(items: u32, item_voxels: u64, voxels: u64) -> Self {
         Self {
             items,
@@ -145,8 +164,8 @@ impl Slabs {
         }
     }
 
-    /// The next slab, or `None` while `most_in_flight` are still on the GPU, or fewer before
-    /// any has been timed.
+    /// The next slab. Returns `None` while `most_in_flight` slabs are still on the GPU. Before
+    /// any slab has been timed, the limit may be lower.
     fn next(&mut self, most_in_flight: usize) -> Option<Range<u32>> {
         while let Some((bricks, timing)) = self.in_flight.front() {
             match timing() {
@@ -174,8 +193,8 @@ impl Slabs {
         Some(slab)
     }
 
-    /// Items of steps' work, each a brick's worth: scripts can be light or heavy, so one slab
-    /// is in flight until one has been timed.
+    /// Slabs for the items of steps' work, each worth one brick. Scripts can be light or heavy,
+    /// so only one slab is in flight until one has been timed.
     pub(crate) fn of_steps(items: u32) -> Self {
         Self {
             most_untimed: 1,
@@ -185,7 +204,7 @@ impl Slabs {
         }
     }
 
-    /// Items in the smallest slab: see [`LEAST_SLAB_VOXELS`].
+    /// The number of items in the smallest slab: see [`LEAST_SLAB_VOXELS`].
     fn least(&self) -> u32 {
         (LEAST_SLAB_VOXELS / self.item_voxels.max(1)).clamp(1, u64::from(u32::MAX)) as u32
     }
@@ -195,22 +214,23 @@ impl Slabs {
         self.next >= self.items
     }
 
-    /// Voxels or points `slab` samples.
+    /// The number of voxels or points that `slab` samples.
     pub(crate) fn voxels(&self, slab: &Range<u32>) -> u64 {
         slab.len() as u64 * self.item_voxels
     }
 
-    /// Waits for `slab`, just recorded, to be run, then sizes the next from what `timing`
-    /// reads.
+    /// Takes in that `slab` has just been recorded. Once it has run, the time from `timing`
+    /// decides the size of the next one.
     fn sent(&mut self, slab: &Range<u32>, timing: Timing) {
         self.in_flight.push_back((slab.len() as u32, timing));
     }
 }
 
-/// The size, in items, for the next slab to take about as long as it should by `clock`
-/// ([`SLAB_TIME`] or [`WALL_SLAB_TIME`]), given that `items` took `took`: fewer than `size`
-/// when the slab ended the work. It changes `size` by at most [`MOST_SLAB_CHANGE`], or grows
-/// it by [`MOST_TIMED_SLAB_GROWTH`] when timed on the GPU.
+/// The size of the next slab, in items, for it to take about as long as it should by this
+/// `clock` ([`SLAB_TIME`] or [`WALL_SLAB_TIME`]), if `items` items took `took`. `items` can be
+/// less than `size`, for the last slab of the work. The size can change by a factor of at most
+/// [`MOST_SLAB_CHANGE`]. If it is timed on the GPU, it can grow by up to
+/// [`MOST_TIMED_SLAB_GROWTH`].
 fn resized(size: u32, items: u32, took: Duration, clock: Clock) -> u32 {
     let aim = match clock {
         Clock::Gpu => SLAB_TIME,
@@ -225,8 +245,8 @@ fn resized(size: u32, items: u32, took: Duration, clock: Clock) -> u32 {
     (wanted.clamp(least, most).round() as u32).max(1)
 }
 
-/// Reads `slab`'s time from `timer` once it has run, after the frame's encoder holding it
-/// is submitted.
+/// Reads a slab's time from `timer`, once the slab has run. The frame's encoder, which holds the
+/// slab, must have been submitted.
 fn gpu_timing(timer: PassTimer, encoder: &mut Encoder) -> Timing {
     let timer = Arc::new(timer);
     let reading = timer.clone();
@@ -241,7 +261,7 @@ fn gpu_timing(timer: PassTimer, encoder: &mut Encoder) -> Timing {
     })
 }
 
-/// Times a slab from now until the GPU is next seen to have run the frame's encoder.
+/// Times a slab from now until the GPU is next seen to have finished the frame's encoder.
 fn wall_timing(encoder: &mut Encoder) -> Timing {
     let recorded = Instant::now();
     let done = Arc::new(OnceLock::new());
@@ -253,7 +273,7 @@ fn wall_timing(encoder: &mut Encoder) -> Timing {
     })
 }
 
-/// `items` of steps' work, as those of each submission that holds them.
+/// Splits `items` of steps' work into the items for each submission.
 fn submissions(items: Range<u32>) -> impl Iterator<Item = Range<u32>> {
     let end = items.end;
     items
@@ -261,9 +281,9 @@ fn submissions(items: Range<u32>) -> impl Iterator<Item = Range<u32>> {
         .map(move |first| first..first.saturating_add(SUBMISSION_ITEMS).min(end))
 }
 
-/// Records as much of `work` as `slabs`, made for its items, may have in flight, calling
-/// `done` after the last item of each step's as [`StepsWork::record_part`] does. Returns
-/// whether all of it has now been recorded.
+/// Records as much of `work` as `slabs`, which were made for its items, may have in flight.
+/// Calls `done` after the last item of each step, as [`StepsWork::record_part`] does. Returns
+/// whether all of the work has now been recorded.
 pub(crate) fn record_steps(
     slabs: &mut Slabs,
     work: &StepsWork,
@@ -287,8 +307,8 @@ pub(crate) fn record_steps(
     })
 }
 
-/// Submits `work` to `queue` in parts none of which keeps a small GPU busy for long, for work
-/// something waits for: nothing is timed, or spread over frames.
+/// Submits `work` to `queue` in parts, none of which keeps a small GPU busy for long. This is
+/// for work that something is waiting for, so it is not timed or spread over frames.
 pub(crate) fn submit_in_parts(work: &StepWork, device: &RenderDevice, queue: &RenderQueue) {
     for part in submissions(0..work.items()) {
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
@@ -297,9 +317,9 @@ pub(crate) fn submit_in_parts(work: &StepWork, device: &RenderDevice, queue: &Re
     }
 }
 
-/// Records as many of `slabs` with `record` as may be in flight, each begun in a submission
-/// of its own, timed unless it is the last, as what reads the work is submitted after it. Returns
-/// whether every slab has now been recorded.
+/// Calls `record` for as many of `slabs` as may be in flight. Each slab starts in a submission
+/// of its own. All are timed except the last, because whatever reads the result is submitted
+/// after it. Returns whether every slab has now been recorded.
 pub(crate) fn record_slabs(
     slabs: &mut Slabs,
     device: &RenderDevice,
@@ -340,8 +360,8 @@ pub(crate) fn record_slabs(
 mod tests {
     use super::*;
 
-    /// Slabs, recorded as the GPU finishes each, from a GPU taking `per_voxel` a voxel,
-    /// timed on the wall clock.
+    /// The slabs that are recorded, one after the other, for a GPU that takes `per_voxel` for
+    /// each voxel and is timed by the wall clock.
     fn slabs(bricks: u32, per_voxel: Duration) -> Vec<Range<u32>> {
         timed_slabs(bricks, per_voxel, Clock::Wall)
     }
@@ -393,12 +413,12 @@ mod tests {
 
     #[test]
     fn slabs_grow_on_a_fast_gpu_and_shrink_on_a_slow_one() {
-        // At 2 µs a voxel a brick takes about 1.5 ms: slabs settle at about 69 bricks, each
-        // taking about `WALL_SLAB_TIME`.
+        // At 2 µs per voxel, a brick takes about 1.5 ms. The slabs settle at about 69 bricks,
+        // each slab taking about `WALL_SLAB_TIME`.
         let per_voxel = Duration::from_micros(2);
         let slow = slabs(100_000, per_voxel);
         let took = |slab: &Range<u32>| per_voxel * slab.len() as u32 * BRICK_VOXELS;
-        // The first, before any is timed, takes what `FIRST_SLAB_VOXELS` does.
+        // The first slab, before any has been timed, takes as long as `FIRST_SLAB_VOXELS` do.
         assert!(took(&slow[0]) < Duration::from_secs(1));
         let sizes: Vec<_> = slow.iter().map(|slab| slab.len()).collect();
         assert!(
@@ -409,7 +429,8 @@ mod tests {
         );
         let longest = slow[1..].iter().map(took).max().unwrap();
         assert!(longest <= WALL_SLAB_TIME * 2, "a slab took {longest:?}");
-        // At 1 ns a voxel, 100 ms is 100 million voxels: the slabs grow fourfold a time.
+        // At 1 ns per voxel, 100 ms is enough for 100 million voxels, so the slabs grow by a
+        // factor of four each time.
         let fast = slabs(1_000_000, Duration::from_nanos(1));
         let sizes: Vec<_> = fast.iter().map(|slab| slab.len()).collect();
         assert_eq!(&sizes[..3], &[359, 1436, 5744], "{sizes:?}");
@@ -424,8 +445,9 @@ mod tests {
         assert_eq!(resized(1, 1, WALL_SLAB_TIME * 100, Clock::Wall), 1);
     }
 
-    /// With two allowed in flight, a second slab is handed out while the first runs, and
-    /// a third only once the first is done, sized from its time.
+    /// If two slabs may be in flight, the second is given out while the first is running. The
+    /// third is only given out once the first is done, and its size depends on the first one's
+    /// time.
     #[test]
     fn two_slabs_may_be_in_flight() {
         let mut slabs = Slabs::new(100_000, u64::from(BRICK_VOXELS));
@@ -446,7 +468,8 @@ mod tests {
         assert_eq!(third.len(), 2 * first.len());
     }
 
-    /// Timed on the GPU, a slab grows sixty-four-fold at most, and shrinks straight to size.
+    /// If slabs are timed on the GPU, they grow by a factor of sixty-four at most, and shrink
+    /// straight to the right size.
     #[test]
     fn a_slab_timed_on_the_gpu_goes_straight_to_its_size() {
         assert_eq!(resized(10, 10, SLAB_TIME / 1000, Clock::Gpu), 640);
@@ -454,18 +477,19 @@ mod tests {
         assert_eq!(resized(100, 100, SLAB_TIME * 50, Clock::Gpu), 2);
     }
 
-    /// A light mesh timed on the GPU takes few slabs: a first small one, then ones of its time.
+    /// A light mesh that is timed on the GPU takes few slabs: a small one first, and then slabs
+    /// of the right length.
     #[test]
     fn a_light_mesh_timed_on_the_gpu_takes_few_slabs() {
         let gpu = timed_slabs(20_000, Duration::from_nanos(2), Clock::Gpu);
-        // 29 ms of work.
+        // This is 29 ms of work.
         assert_eq!(gpu.len(), 4, "{gpu:?}");
         let wall = timed_slabs(20_000, Duration::from_nanos(2), Clock::Wall);
         assert!(wall.len() > 2, "{wall:?}");
     }
 
-    /// After slabs with next to nothing in them, one is no larger than it may be with as much
-    /// in it as the slowest had.
+    /// If some slabs had almost nothing in them, the next one is still no larger than it may be
+    /// if its items are as slow as in the slowest slab.
     #[test]
     fn slabs_with_nothing_in_them_do_not_make_the_next_too_large() {
         let mut slabs = Slabs::of_steps(u32::MAX);
@@ -474,7 +498,7 @@ mod tests {
             slabs.sent(&slab, Box::new(move || Reading::Took(took, Clock::Gpu)));
             slab.len() as u32
         };
-        // A small GPU, with bricks in every item, then in none.
+        // A small GPU. At first every item has bricks, and then none do.
         let each = Duration::from_micros(5);
         let first = next(each * SUBMISSION_ITEMS);
         assert_eq!(first, SUBMISSION_ITEMS);
@@ -484,8 +508,8 @@ mod tests {
         }
     }
 
-    /// Small slabs that waited behind other work do not hold back the ones after them, which
-    /// have next to nothing in them.
+    /// If small slabs had to wait behind other work, this does not hold back the slabs after
+    /// them, which have almost nothing in them.
     #[test]
     fn slabs_grow_again_after_small_ones_that_waited() {
         let mut slabs = Slabs::of_steps(u32::MAX);
@@ -505,15 +529,15 @@ mod tests {
         assert!(items >= 4000, "{items} items");
     }
 
-    /// The short slab ending the bricks is timed by the bricks it held, not the size asked
-    /// for.
+    /// The last slab of the bricks can be shorter than the size asked for. Its time counts for
+    /// the bricks that it really held.
     #[test]
     fn a_short_slab_is_timed_by_the_bricks_it_held() {
         assert_eq!(resized(100, 20, WALL_SLAB_TIME / 5, Clock::Wall), 100);
         assert_eq!(resized(100, 20, WALL_SLAB_TIME, Clock::Wall), 25);
     }
 
-    /// A GPU that takes long however little a slab holds still gets through the work.
+    /// A GPU for which every slab takes long, however little it holds, still finishes the work.
     #[test]
     fn slabs_never_shrink_to_nothing() {
         let mut slabs = Slabs::new(10_000, u64::from(BRICK_VOXELS));
@@ -525,8 +549,8 @@ mod tests {
         assert!(count < 250, "{count} slabs");
     }
 
-    /// Steps go one slab at a time until one is timed, then as many items as their time
-    /// allows.
+    /// Steps go one slab at a time until one has been timed. After that, a slab holds as many
+    /// items as fit the time.
     #[test]
     fn steps_wait_until_a_slab_is_timed() {
         let mut slabs = Slabs::of_steps(1_000_000);

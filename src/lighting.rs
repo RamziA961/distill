@@ -1,13 +1,14 @@
-//! The lights the model is seen by: three, as in a photographer's studio, from directions
-//! rather than points, so a model of any size is lit the same. The scene's stay where they
-//! are, lighting the model's front the most, unless [`CameraLight`] has them follow the
-//! camera.
+//! The lights on the model. There are three, as in a photo studio. They shine from directions
+//! and not from points, so a model of any size is lit in the same way. Normally they stay in
+//! place in the scene, and light the front of the model the most. If [`CameraLight`] is on, they
+//! follow the camera.
 
 use bevy::prelude::*;
 
 use crate::camera::MainCamera;
 
-/// Whether the scene's lights follow the 3D view's camera, so whatever it faces is well lit.
+/// Whether the lights of the scene follow the camera of the 3D view, so that whatever it looks
+/// at is well lit.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CameraLight(pub bool);
 
@@ -15,7 +16,7 @@ pub struct CameraLight(pub bool);
 #[derive(Component)]
 struct SceneLight;
 
-/// Lights the scene, as [`CameraLight`] says.
+/// Lights the scene according to [`CameraLight`].
 pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
@@ -35,7 +36,8 @@ fn spawn_lights(mut commands: Commands) {
     }
 }
 
-/// Puts the scene's lights on the camera, or back where they shine on the model's front.
+/// Attaches the lights of the scene to the camera, or puts them back to light the front of the
+/// model.
 fn follow_camera(
     mut commands: Commands,
     camera_light: Res<CameraLight>,
@@ -43,7 +45,8 @@ fn follow_camera(
     lights: Query<Entity, With<SceneLight>>,
 ) {
     for light in &lights {
-        // Each keeps its own transform, now from the camera and now from the world.
+        // Each light keeps its own transform, which is relative to either the camera or the
+        // world.
         if camera_light.0 {
             commands.entity(light).insert(ChildOf(*camera));
         } else {
@@ -52,42 +55,42 @@ fn follow_camera(
     }
 }
 
-/// A light of the studio.
+/// One of the studio's lights.
 struct Light {
-    /// Where it shines from, towards the origin.
+    /// The place from which the light shines towards the origin.
     from: Vec3,
-    /// How bright, in lux.
+    /// The brightness, in lux.
     lux: f32,
 }
 
-/// The studio, for what faces +z: well to the side of the viewer, as light from straight
-/// ahead flattens a groove as much as no light does.
+/// The studio for something that faces +Z. The main light is well to the side of the viewer,
+/// because light from straight ahead flattens a groove as much as no light at all.
 const STUDIO: [Light; 3] = [
-    // The main light, from the front's upper left.
+    // The main light, from the upper left of the front.
     Light {
         from: Vec3::new(-0.8, 0.9, 0.8),
         lux: 2_600.0,
     },
-    // A softer one from the right, for what the main one leaves dark.
+    // A softer light from the right, for what the main light leaves dark.
     Light {
         from: Vec3::new(1.0, 0.1, 0.6),
         lux: 800.0,
     },
-    // A dim one from behind, which picks out edges and lights the back.
+    // A dim light from behind, which highlights edges and lights the back.
     Light {
         from: Vec3::new(0.4, 0.5, -1.0),
         lux: 1_000.0,
     },
 ];
 
-/// The studio's lights. Spawned as they are they light a model's front, and as children of a
-/// camera, which looks along its own -z, whatever it faces.
+/// The studio's lights. Spawned on their own, they light the front of a model. As children of a
+/// camera, which looks along its own -Z, they light whatever it looks at.
 pub fn studio() -> impl Iterator<Item = impl Bundle> {
     STUDIO.iter().map(|light| {
         (
             DirectionalLight {
                 illuminance: light.lux,
-                // The preview is drawn in a box, whose shadow would be the box's.
+                // The preview is drawn in a box, so its shadow would be that of the box.
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -100,7 +103,7 @@ pub fn studio() -> impl Iterator<Item = impl Bundle> {
 mod tests {
     use super::*;
 
-    /// How the main light shines, with the camera behind the model.
+    /// The direction of the main light, with the camera behind the model.
     #[test]
     fn the_lights_follow_the_camera_while_asked_to() {
         let mut app = App::new();

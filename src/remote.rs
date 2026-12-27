@@ -1,16 +1,18 @@
-//! A control server for driving the app from outside, such as from a coding agent: Bevy's
-//! remote protocol (JSON-RPC over HTTP on localhost:15702), with distill's own methods
-//! beside Bevy's. Built only with the `remote` feature, as anything on the machine can then
-//! change the app. `scripts/brp` calls a method from the shell. The methods' names,
-//! parameters and results are `distill_protocol`'s, which clients share.
+//! A control server, through which other programs such as a coding agent can use the app. It
+//! uses Bevy's remote protocol, which is JSON-RPC over HTTP on localhost:15702, and adds
+//! distill's own methods to Bevy's. It is only built with the `remote` feature, because any
+//! program on the machine can then change the app. `scripts/brp` calls a method from the shell.
+//! The names, parameters and results of the methods are defined in `distill_protocol`, which
+//! clients also use.
 //!
-//! - `command` carries out a [`Command`], and `action` takes a keymap action, as its key or
+//! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or
 //!   button would.
-//! - `status`, `measure` and `library` answer questions, of the open object, its field and
-//!   the modules scripts import.
-//! - `render` and `screenshot` write a PNG, of the model alone or of the whole window. It
-//!   appears a frame or more after the answer, whole: it is written beside and renamed.
-//! - `view` and `camera` set how the model is shown, and answer with how it is.
+//! - `status`, `measure` and `library` answer questions about the open object, its field, and
+//!   the modules that scripts can import.
+//! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window.
+//!   The file appears one or more frames after the answer. It is always complete, because it is
+//!   first written under another name and then renamed.
+//! - `view` and `camera` set how the model is shown, and answer with the current settings.
 
 use std::path::Path;
 
@@ -63,7 +65,7 @@ impl Plugin for DistillRemotePlugin {
     }
 }
 
-/// `params` read as `T`, with no params read as `{}`.
+/// Reads `params` as a `T`. If there are none, they are read as `{}`.
 fn parse<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {
     serde_json::from_value(params.unwrap_or_else(|| json!({})))
         .map_err(|error| invalid(error.to_string()))
@@ -77,7 +79,7 @@ fn invalid(message: String) -> BrpError {
     }
 }
 
-/// A request the app cannot do as things stand.
+/// The error for a request that the app cannot carry out in its current state.
 fn refused(message: &str) -> BrpError {
     BrpError {
         code: REFUSED,
@@ -109,8 +111,8 @@ fn screenshot(In(params): In<Option<Value>>, mut commands: Commands) -> BrpResul
     answer(Screenshot { path })
 }
 
-/// Writes `image` as an RGB PNG at `path`, through a file beside it, so that a reader never
-/// sees half of it.
+/// Writes `image` as an RGB PNG to `path`. It is first written to a file next to it, so that
+/// nobody ever sees an incomplete image.
 fn save_png(image: &Image, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let rgb = image.clone().try_into_dynamic()?.into_rgb8();
     let part = path.with_extension("png.part");

@@ -1,34 +1,35 @@
-//! The library modules scripts import, for a model to learn from and reuse.
+//! The library modules that scripts import, described so that a model can learn from them and
+//! reuse them.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The library: the modules a script may import, as `distill::<name>`.
+/// The library: the modules that a script can import, as `distill::<name>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Library {
     pub modules: Vec<LibraryModule>,
-    /// The steps that come ready made, to add by name.
+    /// The ready-made steps, which can be added by name.
     pub steps: Vec<LibraryStep>,
 }
 
-/// A step that comes ready made.
+/// A ready-made step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LibraryStep {
-    /// What `add_step` takes as `ready_made`.
+    /// The name to give `add_step` as `ready_made`.
     pub name: String,
     pub does: String,
-    /// When to use it, and what to know of it.
+    /// When to use the step, and what to know about it.
     pub when: String,
 }
 
-/// A library module, as a script author reads it.
+/// A library module, as described to a script's author.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LibraryModule {
-    /// The module's name: a script imports from it as `distill::<name>`.
+    /// The module's name. A script imports from it as `distill::<name>`.
     pub name: String,
-    /// What it is for: the first paragraph of its opening comment.
+    /// What the module is for, taken from the first paragraph of its opening comment.
     pub description: String,
-    /// How to import from it, its opening comment, and each item a script may use, with
-    /// its docs and signature.
+    /// How to import from the module, its opening comment, and every item that a script can use,
+    /// with its docs and signature.
     pub reference: String,
 }

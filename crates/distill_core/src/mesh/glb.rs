@@ -1,4 +1,4 @@
-//! Writing glTF 2.0 as one binary file, a `.glb`: positions and triangles only.
+//! Writes glTF 2.0 as a single binary file, a `.glb`, with positions and triangles only.
 
 use std::io::{self, Write};
 
@@ -7,25 +7,25 @@ use serde_json::json;
 
 use super::TriangleMesh;
 
-/// The kinds of number an accessor holds.
+/// The number types that an accessor can hold.
 const UNSIGNED_INT: u32 = 5125;
 const FLOAT: u32 = 5126;
 
-/// What the file starts with: `glTF`, its version and its length.
+/// The size of the file's header: `glTF`, the version and the file's length.
 const HEADER_BYTES: usize = 12;
-/// What each chunk starts with: its length and its kind.
+/// The size of each chunk's header: its length and its kind.
 const CHUNK_BYTES: usize = 8;
 
 impl TriangleMesh {
-    /// Writes the mesh as a `.glb` with one scene, holding one node with the mesh. Each number
-    /// is written exactly.
+    /// Writes the mesh as a `.glb` with one scene, in which a single node holds the mesh. Every
+    /// number is written exactly.
     pub fn write_glb(&self, mut out: impl Write) -> io::Result<()> {
         let indices: &[u8] = bytemuck::cast_slice(&self.triangles);
         let positions: Vec<[f32; 3]> = self.positions.iter().map(Vec3::to_array).collect();
         let positions: &[u8] = bytemuck::cast_slice(&positions);
         let binary = indices.len() + positions.len();
 
-        // The format asks for the box around the positions.
+        // The format requires the box around the positions.
         let (min, max) = (self.positions.iter())
             .map(|&p| (p, p))
             .reduce(|(min, max), (p, _)| (min.min(p), max.max(p)))
@@ -59,7 +59,7 @@ impl TriangleMesh {
             "buffers": [{ "byteLength": binary }],
         });
         let mut json = json.to_string().into_bytes();
-        // Chunks are whole numbers of four bytes.
+        // The length of a chunk must be a multiple of four bytes.
         json.resize(json.len().next_multiple_of(4), b' ');
 
         let number = |bytes: usize| {

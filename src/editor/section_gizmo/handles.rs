@@ -1,5 +1,5 @@
-//! The section handles' shapes: where each is on its plane, how far the cursor is from it,
-//! and drawing it.
+//! The shapes of the section's handles: where each is on its plane, how far the cursor is from
+//! it, and how it is drawn.
 
 use std::f32::consts::TAU;
 
@@ -10,24 +10,24 @@ use distill_core::SdfGrid;
 use super::SectionGizmos;
 use crate::camera::pointer::CameraView;
 
-/// The arrow's length, as a share of the grid's side.
+/// The length of the arrow, as a fraction of the grid's side.
 const ARROW_LENGTH: f32 = 0.3;
 
-/// The rings' radius, as a share of the grid's side.
+/// The radius of the rings, as a fraction of the grid's side.
 const RING_RADIUS: f32 = 0.2;
 
-/// Straight pieces each ring is drawn and picked with.
+/// The number of straight pieces that make up each ring, both for drawing and for grabbing it.
 const RING_SEGMENTS: usize = 48;
 
 const ARROW_COLOR: Color = Color::srgb(1.0, 0.8, 0.1);
 const RING_COLOR: Color = Color::srgb(0.3, 0.8, 1.0);
 const HOT_COLOR: Color = Color::WHITE;
 
-/// A handle on one plane.
+/// A handle of a plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     Arrow,
-    /// The ring that turns the plane about its first or second axis.
+    /// The ring that turns the plane around its first or second axis.
     Ring(usize),
 }
 
@@ -35,21 +35,22 @@ impl Part {
     pub(super) const ALL: [Self; 3] = [Self::Arrow, Self::Ring(0), Self::Ring(1)];
 }
 
-/// One plane's handles, in its grid's space.
+/// The handles of a plane, in the space of its grid.
 pub(super) struct Handles {
     pub(super) plane: Entity,
     pub(super) grid: SdfGrid,
-    /// Maps the grid's space to the world.
+    /// Converts from the grid's space to the world.
     pub(super) world_from_grid: GlobalTransform,
     pub(super) centre: Vec3,
     arrow_end: Vec3,
-    /// The plane's own two axes, square to the way it faces and to each other.
+    /// The plane's own two axes. They are perpendicular to the direction that it faces and to
+    /// each other.
     pub(super) axes: [Vec3; 2],
     radius: f32,
 }
 
 impl Handles {
-    /// The handles of `plane`, which shows `section` on `grid`, with `axes`.
+    /// The handles of `plane`, which shows `section` on `grid` and has these `axes`.
     pub(super) fn new(
         plane: Entity,
         grid: SdfGrid,
@@ -70,13 +71,13 @@ impl Handles {
         }
     }
 
-    /// `point`, in the grid's space, in the world.
+    /// Converts `point` from the grid's space to the world.
     pub(super) fn world(&self, point: Vec3) -> Vec3 {
         self.world_from_grid.transform_point(point)
     }
 
-    /// How far along the line through `origin` in the unit direction `axis`, both in the
-    /// grid's space, it passes nearest `ray`, in the world.
+    /// How far along a line it is to the point closest to `ray`, which is in the world. The line
+    /// goes through `origin` in the unit direction `axis`, both in the grid's space.
     pub(super) fn along_ray(&self, origin: Vec3, axis: Vec3, ray: Ray3d) -> Option<f32> {
         let grid_from_world = self.world_from_grid.affine().inverse();
         closest_along_line(
@@ -87,7 +88,7 @@ impl Handles {
         )
     }
 
-    /// How far `cursor` is from handle `part` on screen, if all of it is in view.
+    /// How far `cursor` is from the handle `part` on screen, if all of the handle is in view.
     pub(super) fn distance_to(
         &self,
         part: Part,
@@ -106,7 +107,8 @@ impl Handles {
             .min_by(f32::total_cmp)
     }
 
-    /// Draws them, `hot`, the one under the cursor or dragged, picked out.
+    /// Draws the handles. `hot`, the one that is under the cursor or being dragged, is
+    /// highlighted.
     pub(super) fn draw(
         &self,
         gizmos: &mut Gizmos<SectionGizmos>,
@@ -129,7 +131,7 @@ impl Handles {
         }
     }
 
-    /// The points `part` runs through, in the grid's space.
+    /// The points that make up `part`, in the grid's space.
     fn points(&self, part: Part, direction: Vec3) -> Vec<Vec3> {
         match part {
             Part::Arrow => vec![self.centre, self.arrow_end],
@@ -137,7 +139,7 @@ impl Handles {
         }
     }
 
-    /// The points of ring `ring`, closed, in the grid's space.
+    /// The points of the ring number `ring`, as a closed line, in the grid's space.
     fn ring_points(&self, ring: usize, direction: Vec3) -> Vec<Vec3> {
         let (first, second) = (direction, self.axes[ring].cross(direction));
         (0..=RING_SEGMENTS)
@@ -149,17 +151,17 @@ impl Handles {
     }
 }
 
-/// The plane's own two axes, square to the way it faces and to each other, kept from frame
-/// to frame.
+/// The plane's own two axes, kept from frame to frame. They are perpendicular to the direction
+/// that the plane faces and to each other.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PlaneAxes {
-    /// The way the plane faced when these were worked out.
+    /// The direction that the plane faced when these axes were computed.
     direction: Vec3,
     axes: [Vec3; 2],
 }
 
 impl PlaneAxes {
-    /// Axes for a plane facing `direction`, with nothing to keep them in step with.
+    /// New axes for a plane that faces `direction`, without any earlier axes to follow.
     pub(super) fn new(direction: Vec3) -> Self {
         let reference = if direction.y.abs() < 0.9 {
             Vec3::Y
@@ -169,8 +171,8 @@ impl PlaneAxes {
         Self::from_first(direction, reference.cross(direction))
     }
 
-    /// Axes for a plane facing `direction` whose first axis is `first`, or as near as is
-    /// square to `direction`.
+    /// The axes for a plane that faces `direction`, where the first one is `first`, or as close
+    /// to it as is possible for an axis perpendicular to `direction`.
     fn from_first(direction: Vec3, first: Vec3) -> Self {
         match first.reject_from_normalized(direction).try_normalize() {
             Some(first) => Self {
@@ -181,9 +183,10 @@ impl PlaneAxes {
         }
     }
 
-    /// The axes for the plane facing `direction` now: these, turned the shortest way from
-    /// the direction they were for. A tilt about a ring leaves that ring's axis where it
-    /// was, so the rings stay put while one is turned and after it is let go.
+    /// The axes for the plane, now that it faces `direction`. The old axes are turned the
+    /// shortest way from the old direction to the new one. If the plane was tilted with a ring,
+    /// the axis of that ring does not change. The rings therefore stay in place while one is
+    /// being turned, and after it is released.
     pub(super) fn follow(self, direction: Vec3) -> Self {
         if self.direction == direction {
             return self;
@@ -193,7 +196,7 @@ impl PlaneAxes {
     }
 }
 
-/// How far `point` is from the segment from `a` to `b`.
+/// How far `point` is from the line segment between `a` and `b`.
 fn distance_to_segment(point: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;
     let t = if ab.length_squared() > 0.0 {
@@ -204,9 +207,9 @@ fn distance_to_segment(point: Vec2, a: Vec2, b: Vec2) -> f32 {
     point.distance(a + ab * t)
 }
 
-/// How far along the line through `origin` in the unit direction `axis` it passes nearest the
-/// ray from `ray_origin` along `ray_direction`, or `None` when they are parallel, as when
-/// the axis points at the camera.
+/// How far along a line it is to the point closest to a ray. The line goes through `origin` in
+/// the unit direction `axis`, and the ray starts at `ray_origin` and goes along `ray_direction`.
+/// Returns `None` if they are parallel, for example if the axis points at the camera.
 fn closest_along_line(
     origin: Vec3,
     axis: Vec3,
@@ -240,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_ray_across_the_axis_meets_it_where_it_crosses() {
-        // The axis is X through the origin; the ray comes down through x = 2.
+        // The axis is X, through the origin. The ray comes down through x = 2.
         let along = closest_along_line(Vec3::ZERO, Vec3::X, vec3(2.0, 5.0, 1.0), -Vec3::Y);
         assert_eq!(along, Some(2.0));
     }

@@ -10,7 +10,7 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    /// A box containing nothing. Growing it by a point gives a box around that point.
+    /// A box that contains nothing. Growing it by a point gives a box around that point.
     pub const EMPTY: Self = Self {
         min: Vec3::INFINITY,
         max: Vec3::NEG_INFINITY,
@@ -20,7 +20,7 @@ impl Aabb {
         Self { min, max }
     }
 
-    /// True for a box that contains no points, such as [`Aabb::EMPTY`].
+    /// Whether the box contains no points, as [`Aabb::EMPTY`] does not.
     pub fn is_empty(&self) -> bool {
         self.min.cmpgt(self.max).any()
     }
@@ -49,12 +49,12 @@ impl Aabb {
         (self.min + self.max) * 0.5
     }
 
-    /// True if `other` lies entirely inside `self`. Shared faces count as inside.
+    /// Whether `other` lies entirely inside `self`. Shared faces count as inside.
     pub fn contains(&self, other: &Self) -> bool {
         self.min.cmple(other.min).all() && self.max.cmpge(other.max).all()
     }
 
-    /// Euclidean distance from `point` to the box; zero for points inside it.
+    /// The Euclidean distance from `point` to the box, which is zero for points inside it.
     pub fn distance_to(&self, point: Vec3) -> f32 {
         (self.min - point)
             .max(point - self.max)
@@ -93,7 +93,7 @@ impl Triangle {
 
     /// The point on the triangle closest to `p`.
     ///
-    /// Ericson, *Real-Time Collision Detection*, 5.1.5. Mirrors
+    /// The method is from Ericson, *Real-Time Collision Detection*, 5.1.5. It mirrors
     /// `closest_point_on_triangle` in distill_gpu's `distance_fns.wesl`.
     pub fn closest_point(&self, p: Vec3) -> Vec3 {
         let (a, b, c) = (self.a, self.b, self.c);
@@ -140,23 +140,23 @@ impl Triangle {
         a + ab * (vb * denom) + ac * (vc * denom)
     }
 
-    /// Distance from `p` to the closest point on the triangle.
+    /// The distance from `p` to the closest point on the triangle.
     pub fn distance_to(&self, p: Vec3) -> f32 {
         (self.closest_point(p) - p).length()
     }
 
-    /// The triangle's normal scaled by its area. It points to the side from which the
-    /// vertices wind counter-clockwise.
+    /// The triangle's normal, scaled by its area. It points to the side from which the vertices
+    /// run counter-clockwise.
     pub fn area_normal(&self) -> Vec3 {
         0.5 * (self.b - self.a).cross(self.c - self.a)
     }
 
-    /// The signed solid angle the triangle subtends at `p`, in steradians. Positive when
-    /// `p` is behind the triangle, on the side opposite [`Self::area_normal`], so the
-    /// angles of an outward-wound closed mesh sum to 4π inside it and 0 outside.
+    /// The signed solid angle that the triangle subtends at `p`, in steradians. It is positive
+    /// when `p` is behind the triangle, on the side opposite [`Self::area_normal`]. The angles
+    /// of a closed mesh wound outward therefore sum to 4π inside it and to 0 outside.
     ///
-    /// Van Oosterom and Strackee, *The solid angle of a plane triangle* (1983). Mirrors
-    /// `solid_angle` in distill_gpu's `voxelize.wesl`.
+    /// The method is from Van Oosterom and Strackee, *The solid angle of a plane triangle*
+    /// (1983). It mirrors `solid_angle` in distill_gpu's `voxelize.wesl`.
     pub fn solid_angle(&self, p: Vec3) -> f32 {
         let (a, b, c) = (self.a - p, self.b - p, self.c - p);
         let (la, lb, lc) = (a.length(), b.length(), c.length());
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn closest_point_in_each_region() {
         let t = unit_triangle();
-        // Above the face: projects straight down.
+        // Above the face, the closest point is straight below.
         assert_eq!(
             t.closest_point(Vec3::new(0.25, 0.25, 2.0)),
             Vec3::new(0.25, 0.25, 0.0)

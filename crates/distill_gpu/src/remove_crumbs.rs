@@ -19,22 +19,22 @@ use crate::{
 
 const LABEL: &str = "distill remove crumbs";
 
-/// Must match `@workgroup_size` of the passes over cells, and of those over parts, in
-/// `remove_crumbs.wesl`.
+/// Must match `@workgroup_size` in `remove_crumbs.wesl`, for both the passes over cells and the
+/// passes over parts.
 const CELLS_SIZE: u32 = 4;
 const PARTS_SIZE: u32 = 64;
 
-/// The work of a pass over the bricks, for each brick: at most this many times what a light script
-/// does.
+/// The work that a pass over the bricks does for each brick, as a multiple of what a light
+/// script does. This is an upper limit.
 const BRICK_ITEMS: u32 = 4;
 
-/// The same for writing the output, timed on a large GPU with crumbs near every brick. That is the
-/// slowest case.
+/// The same for the pass that writes the output. It was timed on a large GPU with crumbs near
+/// every brick, which is the slowest case.
 const WRITE_ITEMS: u32 = 16;
 
-/// A step that removes the pieces of a solid that are small next to the largest. Near a removed
-/// piece, the field becomes the distance to the remaining surface. Everywhere else it stays exactly
-/// as it was.
+/// A step that removes the pieces of a solid that are small compared to the largest one. Near a
+/// removed piece, the field becomes the distance to the remaining surface. Everywhere else, it
+/// stays exactly as it was.
 pub struct RemoveCrumbs {
     label: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
@@ -47,7 +47,7 @@ pub struct RemoveCrumbs {
     tell_corners: wgpu::ComputePipeline,
     corners: wgpu::ComputePipeline,
     bricks: wgpu::ComputePipeline,
-    /// What reads the input.
+    /// Bound by every pass that reads the input.
     read_layout: wgpu::BindGroupLayout,
     /// Bound by the passes that find the pieces and their sizes.
     pieces_layout: wgpu::BindGroupLayout,
@@ -60,7 +60,7 @@ pub struct RemoveCrumbs {
 }
 
 impl RemoveCrumbs {
-    /// Builds it to run on `runner`.
+    /// Builds the step to run on `runner`.
     pub fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
         let shader = shader(device, LABEL, shaders::compile(shaders::REMOVE_CRUMBS)?);
         let read_layout = SparseSdf::read_layout(device);
@@ -96,10 +96,11 @@ impl RemoveCrumbs {
         })
     }
 
-    /// Plans the work that writes `input` without its loose pieces into `output`, as
-    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid.
-    /// `true_distances` lends its passes that spread points of the surface. A piece is loose if its
-    /// volume is less than `least` of the largest one's, a share from 0 to 1.
+    /// Plans the work that writes `input` into `output` without its loose pieces, as
+    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid. A piece is
+    /// loose if its volume is less than `least` times that of the largest piece, where `least`
+    /// is from 0 to 1. The passes that spread points of the surface are borrowed from
+    /// `true_distances`.
     pub fn work(
         &self,
         device: &wgpu::Device,
@@ -157,7 +158,7 @@ impl RemoveCrumbs {
         let over_parts = |pipeline| {
             let parts = scratch.parents.size() / 4;
             let groups = workgroups(parts.div_ceil(u64::from(PARTS_SIZE)) as u32);
-            // This does far less than a script does at a brick's 512 voxels.
+            // This does far less work than a script does for the 512 voxels of a brick.
             dispatch(
                 pipeline,
                 &all,
@@ -182,8 +183,8 @@ impl RemoveCrumbs {
             found,
             each: [one, other],
         });
-        // The loose pieces go first. `tell_corners` copies their points to a texture, and then the
-        // kept surface's points are spread in the same buffers.
+        // Spread the loose pieces' points first. `tell_corners` then copies them to a texture,
+        // and the points of the remaining surface are spread in the same buffers.
         prepare.extend(true_distances.spread_found(device, field, &loose, &if_loose));
         let own = [
             (9, loose.last(field).as_entire_binding()),
@@ -201,7 +202,8 @@ impl RemoveCrumbs {
         let writer = Writer {
             corners: &self.corners,
             values: None,
-            // No need to check how far it reads: it copies its input, or measures from the surface.
+            // How far this step reads need not be checked, because it either copies its input or
+            // measures from the surface.
             nudge: 0.0,
             prepare,
             own: Some(group(device, LABEL, &self.known_layout, &known)),
@@ -214,18 +216,20 @@ impl RemoveCrumbs {
     }
 }
 
-/// The buffers and textures that the passes use. See their bindings in `remove_crumbs.wesl`.
+/// The buffers and textures that the passes use. Their bindings are described in
+/// `remove_crumbs.wesl`.
 struct Scratch {
     labels: wgpu::Buffer,
     parents: wgpu::Buffer,
     sizes: wgpu::Buffer,
     kept_found: wgpu::Buffer,
     loose_found: wgpu::Buffer,
-    /// The points that corners know. Each round of spreading reads one and writes the other.
+    /// The nearest point that each corner knows. Each round of spreading reads one buffer and
+    /// writes the other.
     points: [wgpu::Buffer; 2],
     loose_voxels: wgpu::TextureView,
     loose_corners: wgpu::TextureView,
-    /// The workgroups of the passes over corners. Stays 0 if no piece is loose.
+    /// The number of workgroups for the passes over corners. It stays 0 if no piece is loose.
     rounds: wgpu::Buffer,
 }
 

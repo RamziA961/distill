@@ -1,4 +1,4 @@
-//! Editing the steps and their scripts.
+//! Tests editing the steps and their scripts.
 
 use strum::IntoEnumIterator;
 
@@ -41,7 +41,7 @@ fn saving_straight_after_typing_saves_what_was_typed() {
     answer_next(Some(file.clone()));
     app.type_in_script(TYPED);
     app.press(egui::Key::S, CTRL);
-    // Opened again, as the file is packed.
+    // Open the file again, because it is packed.
     let app = TestApp::new(Some(First::File(file)));
     assert!(app.script().contains(TYPED));
     std::fs::remove_dir_all(dir).unwrap();
@@ -67,7 +67,8 @@ fn every_step_there_is_can_be_searched_for_and_added() {
             .iter()
             .any(|icon| app.shows(&format!("{}{step}", icon.glyph())));
         assert!(listed, "{name} was not added");
-        // Nothing is measured with no GPU, but an empty object's size is its box's.
+        // Without a GPU, nothing is measured, but the size of an empty object is that of its
+        // box.
         app.press(egui::Key::Z, CTRL);
     }
 }
@@ -102,7 +103,8 @@ fn the_arrows_pick_and_a_click_adds() {
     assert!(app.shows(&first("flat base")));
 }
 
-/// A step's values start from the model as last measured, or the box while it is empty.
+/// The initial values of a step depend on the size of the model when it was last measured, or on
+/// the box while it is empty.
 #[test]
 fn a_ready_made_step_starts_at_the_models_size() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
@@ -113,7 +115,7 @@ fn a_ready_made_step_starts_at_the_models_size() {
     assert!(started.contains("thickness: f32 = 0.04;"), "{started}");
 }
 
-/// What is under a dialog gets no keys: neither the step window's nor the app's.
+/// Nothing below a dialog gets any keys, neither the step window nor the app.
 #[test]
 fn only_the_dialog_on_top_has_the_keys() {
     let mut app = edited();
@@ -134,7 +136,7 @@ fn only_the_dialog_on_top_has_the_keys() {
     app.press(egui::Key::Escape, NONE);
     assert!(!app.shows("Discard") && app.shows("Hollow"));
 
-    // On top again, the keys are the step window's.
+    // The step window is on top again, so it gets the keys.
     app.click("Blank script");
     assert!(!app.shows("Hollow"));
     assert!(!app.quit);
@@ -169,7 +171,8 @@ fn run(app: &mut TestApp, command: crate::command::Command) {
     app.settle();
 }
 
-/// What was typed and has not gone in yet is neither lost nor put over the value.
+/// Text that was typed but has not been put in yet must not be lost, and must not overwrite the
+/// value.
 #[test]
 fn a_value_set_while_typing_keeps_what_was_typed() {
     let mut app = edited();
@@ -179,7 +182,7 @@ fn a_value_set_while_typing_keeps_what_was_typed() {
     let script = app.script();
     assert!(script.contains("radius: f32 = 0.75;"), "{script}");
     assert!(script.contains(TYPED), "{script}");
-    // Not by the key, which is the text field's while it is typed in.
+    // Do not use the key, which belongs to the text field while the user types in it.
     run(&mut app, crate::command::Command::Undo);
     let script = app.script();
     assert!(
@@ -190,7 +193,7 @@ fn a_value_set_while_typing_keeps_what_was_typed() {
     assert_eq!(app.script(), before);
 }
 
-/// Each is taken from the script as it is, not as it last compiled.
+/// The values are read from the current script, and not from the version that last compiled.
 #[test]
 fn a_value_set_while_the_script_does_not_compile_is_kept() {
     let mut app = edited();
@@ -202,7 +205,7 @@ fn a_value_set_while_the_script_does_not_compile_is_kept() {
     assert!(number_field(&app, 0.75).is_some());
 }
 
-/// As a person who knows what they want, but not what it is called.
+/// This is how someone searches who knows what they want, but not what it is called.
 #[test]
 fn a_function_is_found_by_what_it_is_for() {
     let mut app = edited();
@@ -222,7 +225,7 @@ fn a_function_is_found_by_what_it_is_for() {
     assert!(app.shows("Copy call"), "the only one found is open");
 }
 
-/// The pane goes with the script when it moves.
+/// The pane moves together with the script.
 #[test]
 fn the_functions_are_beside_a_script_in_its_own_window() {
     #[derive(Resource, Default)]
@@ -255,7 +258,7 @@ fn the_functions_are_beside_a_script_in_its_own_window() {
     app.click(&format!("{} Functions", Icon::Functions.glyph()));
     app.settle();
     app.click(Icon::PopOut.glyph());
-    // The panel slides shut.
+    // The panel closes with a sliding animation.
     app.run_until(|app| !app.shows("sphere"));
     let written = &app.app.world().resource::<Written>().0;
     let lines: Vec<&str> = written.lines().collect();
@@ -263,7 +266,7 @@ fn the_functions_are_beside_a_script_in_its_own_window() {
     assert!(written.contains("fn sdf"), "{written}");
 }
 
-/// Where the number field that shows `value` is.
+/// The position of the number field that shows `value`.
 fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
     let drawn = app.drawn();
     let mut fields = drawn.query_all_by_role(Role::SpinButton);
@@ -275,7 +278,8 @@ fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
     ))
 }
 
-/// However few frames it takes, before what it passed has compiled.
+/// This also works if the drag only takes a few frames, so that the values on the way have not
+/// been compiled yet.
 #[test]
 fn a_value_dragged_back_is_what_it_was() {
     let mut app = edited();
@@ -300,13 +304,14 @@ fn a_value_dragged_back_is_what_it_was() {
         app.send(egui::Event::PointerMoved(to));
     }
     app.send(button(at, false));
-    // The editor shows what the script was a frame ago.
+    // The editor shows the script as it was a frame ago.
     assert_eq!(app.script(), script.replace("3u", "5u"));
     app.settle();
     assert_eq!(app.script(), script);
 }
 
-/// The cow was saved when values were kept beside the script, which says 0.05.
+/// The cow was saved when values were stored separately from the script. The script itself says
+/// 0.05.
 #[test]
 fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
     let mut app = TestApp::new(Some(First::File(cow())));
@@ -317,7 +322,8 @@ fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
     assert!(app.quit, "it was opened with changes to save");
 }
 
-/// Choices a script names are picked by name, and the step's value is set.
+/// If a script gives its choices names, they are picked by name, and this sets the value of the
+/// step.
 #[test]
 fn a_choice_is_picked_from_a_list() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
@@ -329,7 +335,7 @@ fn a_choice_is_picked_from_a_list() {
         let list = lists.find(|list| list.0.value().as_deref() == Some(shown))?;
         list.0.bounding_box()
     };
-    // Its script tells what values it has once it has compiled.
+    // The choices of the script are known once it has compiled.
     app.run_until(|app| place(app, "Union").is_some());
     app.click_in(place(&app, "Union").unwrap());
     app.click("Subtraction");

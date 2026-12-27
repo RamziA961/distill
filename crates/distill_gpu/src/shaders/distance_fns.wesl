@@ -1,5 +1,5 @@
-/// The point on triangle abc closest to p. Ericson, Real-Time Collision Detection, 5.1.5.
-/// Mirrors Triangle::closest_point in distill_core.
+/// The point on the triangle abc that is closest to p. The method is from Ericson, Real-Time
+/// Collision Detection, 5.1.5. Mirrors Triangle::closest_point in distill_core.
 fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
     let ab = b - a;
     let ac = c - a;
@@ -42,7 +42,7 @@ fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f
         return b + w * (c - b);
     }
 
-    // Inside face region
+    // The closest point is inside the face.
     let denom = 1.0 / (va + vb + vc);
     return a + ab * (vb * denom) + ac * (vc * denom);
 }

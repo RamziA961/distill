@@ -6,17 +6,17 @@
 import distill::sdf::{combine, cylinder};
 import distill::space::upright;
 
-// What it does with the model.
+// How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How far the seam is rounded over, in model units: 0 leaves it sharp.
+// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
 @min(0.0)
 override blend: f32 = 0.0;
-// How wide it is from its middle, in model units.
+// The cylinder's radius, in model units.
 @starts_at(0.15 * size)
 @min(0.0)
 override radius: f32 = 0.25;
-// How long it is, in model units.
+// The cylinder's length, in model units.
 @starts_at(0.4 * size)
 @min(0.0)
 override height: f32 = 0.6;
@@ -27,7 +27,7 @@ override x: f32 = 0.0;
 override y: f32 = 1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
-// Which way its top points: up, +y, unless changed.
+// The direction that its top points in, which is up, +y, unless changed.
 @nudge(0.05)
 override direction_x: f32 = 0.0;
 @nudge(0.05)

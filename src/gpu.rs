@@ -8,9 +8,10 @@ use bevy::{
     },
 };
 
-/// Bevy's render plugin, taking GPU memory in small blocks. A block is given back only once
-/// all in it is freed, and a resize replaces fields of hundreds of MB: with wgpu's default,
-/// blocks of up to 256 MB, a few small buffers kept over 600 MB from being given back.
+/// Bevy's render plugin, set up to allocate GPU memory in small blocks. A block is only given
+/// back once everything in it has been freed. Changing the resolution replaces fields of
+/// hundreds of MB. With wgpu's default, where blocks can be as large as 256 MB, a few small
+/// buffers prevented over 600 MB from being given back.
 pub fn render_plugin() -> RenderPlugin {
     RenderPlugin {
         render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {

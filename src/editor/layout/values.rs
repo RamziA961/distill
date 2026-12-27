@@ -1,6 +1,6 @@
-//! The selected step's values: a field for each parameter its script declares, or each setting
-//! of a built-in step, to drag or type in. A script's are written into it, the only place they
-//! are kept.
+//! The values of the selected step. There is a field to drag or type in for each parameter that
+//! its script declares, or for each setting of a built-in step. The values of a script are
+//! written into its text, which is the only place where they are stored.
 
 use std::ops::RangeInclusive;
 
@@ -10,24 +10,27 @@ use distill_protocol::NewValue;
 
 use crate::{command::Command, ready_made::in_words};
 
-/// How much of itself a value changes by for each pixel dragged, as models come in any
-/// units.
+/// How much a value changes for each pixel dragged, as a fraction of itself, because models come
+/// in any units.
 const DRAG_RATE: f64 = 0.01;
 
-/// How much a whole number changes by for each pixel dragged.
+/// How much a whole number changes for each pixel dragged.
 const WHOLE_DRAG_RATE: f64 = 0.1;
 
-/// What was done to a step's values this frame.
+/// What the user did to a step's values in this frame.
 #[derive(Default)]
 pub(super) struct Edited {
     pub(super) command: Option<Command>,
-    /// Whether a value is being dragged, though it may not have changed.
+    /// Whether a value is being dragged, even if it has not changed.
     pub(super) dragging: bool,
 }
 
-/// Draws the values of step `index`, told from other steps by `id`. A script's `parameters` are
-/// to be read from its text as it is now: read from what last compiled, a value dragged back
-/// would be taken for one that never left. The model is `longest` along its longest side.
+/// Draws the values of the step number `index`. `id` distinguishes it from other steps. The
+/// model is `longest` along its longest side.
+///
+/// The `parameters` of a script must be read from its current text, and not from the version
+/// that last compiled. Otherwise, if a value is dragged back to where it was, this would look as
+/// if it had never changed.
 pub(super) fn values(
     ui: &mut egui::Ui,
     index: usize,
@@ -38,7 +41,8 @@ pub(super) fn values(
     let mut edited = Edited::default();
     for parameter in parameters {
         let name = &parameter.name;
-        // Fields of their own for each step, so text typed for one is not left for the next.
+        // Each step has fields of its own, so that text typed for one is not still there for the
+        // next.
         ui.push_id((id, name), |ui| {
             row(ui, name, parameter.about.as_deref(), |ui| {
                 if let Some(text) = &parameter.formula {
@@ -63,7 +67,8 @@ pub(super) fn values(
     edited
 }
 
-/// What a parameter is worked out from, which only the script changes.
+/// Shows the formula of a parameter that is computed from others. It can only be changed in the
+/// script.
 fn formula(ui: &mut egui::Ui, text: &str) {
     ui.add_enabled(false, egui::Button::new(text).truncate())
         .on_disabled_hover_text(format!(
@@ -71,8 +76,8 @@ fn formula(ui: &mut egui::Ui, text: &str) {
         ));
 }
 
-/// A row for the parameter `name`, telling `about` it if there is more to say, with `contents`
-/// laid out from the right.
+/// A row for the parameter `name`, with `contents` placed from the right. If there is more to
+/// say about it, pointing at the row shows `about`.
 fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -87,9 +92,9 @@ fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce
     });
 }
 
-/// A field for `parameter`, or a list of its choices if it has any: the value it was changed
-/// to by the user, and whether it is being dragged. One the script has and the parameter
-/// does not take is shown as it is: that is the script's to mend.
+/// A field for `parameter`, or a list if it has choices. Returns the value that the user changed
+/// it to, and whether it is being dragged. If the script has a value that the parameter does not
+/// accept, it is shown as it is, because it has to be corrected in the script.
 fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>, bool) {
     let shown = parameter.default;
     let hint = match shown {
@@ -109,17 +114,18 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>
     if !parameter.choices.is_empty() {
         return (choice(ui, parameter, shown), false);
     }
-    // How large the value was as its drag began: following it, a drag towards 0 would slow
-    // down and never get there.
+    // The size of the value when the drag began. If this followed the value, a drag towards 0
+    // would get slower and slower and never arrive.
     let size_id = ui.id().with("size");
     let dragged_from = ui.data(|data| data.get_temp::<f64>(size_id));
     let size = dragged_from.unwrap_or_else(|| drag_size(shown.unwrap_or(0.0), longest));
-    // What it changes by, for one that goes in steps.
+    // The step for a value that changes in steps.
     let step = match parameter.ty {
         ParameterType::F32 => limits.nudge,
         _ => Some(limits.nudge.unwrap_or(1.0)),
     };
-    // An arrow key adds the speed, which less than a half would round away again.
+    // An arrow key adds the drag speed. If that is less than a half, rounding would remove it
+    // again.
     let is_typing = ui.memory(|memory| memory.has_focus(ui.next_auto_id()));
     let whole_speed = step.unwrap_or(1.0) * if is_typing { 1.0 } else { WHOLE_DRAG_RATE };
     let before = shown.unwrap_or(0.0);
@@ -154,7 +160,7 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>
     });
     let value = match step {
         Some(step) if response.dragged() => (value / step).round() * step,
-        // Typed text counts once the field is left, so this was an arrow key.
+        // Typed text only counts once the field is left, so this was an arrow key.
         Some(step) if response.has_focus() => before + (value - before).signum() * step,
         _ => value,
     };
@@ -162,7 +168,7 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>
         ParameterType::F32 => value,
         ParameterType::I32 | ParameterType::U32 | ParameterType::Bool => value.round(),
     };
-    // An arrow key goes past the field's range.
+    // An arrow key can go past the field's range.
     let value = limits.nearest(value);
     (
         (response.changed() && Some(value) != shown).then_some(value),
@@ -170,24 +176,25 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>
     )
 }
 
-/// What of `range` is within `limits`.
+/// The part of `range` that is within `limits`.
 fn within(limits: Limits, range: RangeInclusive<f64>) -> RangeInclusive<f64> {
     let least = limits.min.unwrap_or(f64::MIN).max(*range.start());
     let most = limits.max.unwrap_or(f64::MAX).min(*range.end());
     least..=most
 }
 
-/// How large to take `value` as for a drag to change it by a part of that. One that is
-/// nothing, or next to it beside a model `longest` along its longest side, says nothing of how
-/// large it is to be: a tenth of the model, or 1 where that is less, as not all are lengths.
+/// The size to assume for `value`, so that a drag changes it by a fraction of that size. If the
+/// value is zero, or almost zero compared to a model that is `longest` along its longest side,
+/// it does not say how large it should be. The size is then a tenth of the model, or 1 if that
+/// is less, because not all values are lengths.
 fn drag_size(value: f64, longest: f32) -> f64 {
     let usual = (f64::from(longest) / 10.0).min(1.0);
     let value = value.abs();
     if value < usual / 100.0 { usual } else { value }
 }
 
-/// A list of the choices `parameter` has, the place of one in it being the value: the one
-/// picked, if another was.
+/// A list of the choices of `parameter`, whose value is the position in that list. Returns the
+/// choice that the user picked, if it is a different one.
 fn choice(ui: &mut egui::Ui, parameter: &Parameter, shown: Option<f64>) -> Option<f64> {
     let choices = &parameter.choices;
     let value = |index: usize| index as f64;
@@ -230,8 +237,8 @@ mod tests {
         }
     }
 
-    /// The values that pressing at `from`, moving to `to` over a few frames and letting go
-    /// give `parameter`, each taken in before the next frame.
+    /// The values that `parameter` gets from a drag: pressing at `from`, moving to `to` over a
+    /// few frames, and releasing. Each value is applied before the next frame.
     fn drag(parameter: Parameter, from: egui::Pos2, to: egui::Pos2) -> Vec<f64> {
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -252,7 +259,7 @@ mod tests {
         given(parameter, frames)
     }
 
-    /// The values that clicking the field and pressing `key` a few times give `parameter`.
+    /// The values that `parameter` gets from clicking its field and pressing `key` a few times.
     fn press(parameter: Parameter, key: egui::Key) -> Vec<f64> {
         let button = |pressed| egui::Event::PointerButton {
             pos: FIELD,
@@ -278,7 +285,8 @@ mod tests {
         given(parameter, frames)
     }
 
-    /// The values that `frames` of events give `parameter`, each taken in before the next.
+    /// The values that `parameter` gets from `frames` of events. Each value is applied before
+    /// the next frame.
     fn given(mut parameter: Parameter, frames: Vec<Vec<egui::Event>>) -> Vec<f64> {
         let ctx = egui::Context::default();
         let mut given = Vec::new();
@@ -310,7 +318,7 @@ mod tests {
         given
     }
 
-    /// The field in the first row.
+    /// The position of the field in the first row.
     const FIELD: egui::Pos2 = egui::pos2(205.0, 10.0);
 
     #[test]
@@ -385,7 +393,7 @@ mod tests {
         assert_eq!(press(blend, egui::Key::ArrowDown), Vec::<f64>::new());
     }
 
-    /// The script may hold what it likes, so looking at it changes nothing.
+    /// The script may contain any value, so only looking at it must not change anything.
     #[test]
     fn a_value_past_its_limits_is_left_until_it_is_dragged() {
         let past = Parameter {

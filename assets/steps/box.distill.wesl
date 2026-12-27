@@ -6,13 +6,13 @@
 import distill::sdf::{combine, round_box};
 import distill::space::upright;
 
-// What it does with the model.
+// How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How far the seam is rounded over, in model units: 0 leaves it sharp.
+// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
 @min(0.0)
 override blend: f32 = 0.0;
-// How long it is along x, y and z before it is turned, in model units.
+// The box's length along x, y and z before it is turned, in model units.
 @starts_at(0.3 * size)
 @min(0.0)
 override width: f32 = 0.5;
@@ -22,7 +22,7 @@ override height: f32 = 0.5;
 @starts_at(0.3 * size)
 @min(0.0)
 override depth: f32 = 0.5;
-// How far its edges are rounded over, in model units: at most half its shortest side.
+// The radius of its rounded edges, in model units. This can be at most half its shortest side.
 @min(0.0)
 override rounding: f32 = 0.0;
 // Where its middle is, in model units.
@@ -32,14 +32,14 @@ override x: f32 = 0.0;
 override y: f32 = 1.0;
 @starts_at(centre_z)
 override z: f32 = 0.0;
-// Which way its top points: up, +y, unless changed.
+// The direction that its top points in, which is up, +y, unless changed.
 @nudge(0.05)
 override direction_x: f32 = 0.0;
 @nudge(0.05)
 override direction_y: f32 = 1.0;
 @nudge(0.05)
 override direction_z: f32 = 0.0;
-// How far it is turned about that, in radians: 1.57 is a quarter turn.
+// How far it is turned around that direction, in radians. 1.57 is a quarter turn.
 @nudge(0.087266)
 override turn: f32 = 0.0;
 

@@ -1,4 +1,5 @@
-//! Commands: everything that can be done to the open object, as data, and what each did.
+//! Commands: everything that can be done to the open object, described as data, and the outcome
+//! of each.
 
 use std::path::PathBuf;
 
@@ -9,9 +10,9 @@ use strum::{EnumDiscriminants, EnumIter, EnumString, IntoStaticStr};
 
 use crate::Operation;
 
-/// One thing to do to the open object, with everything it needs: no dialog or question is
-/// left to ask. Written as JSON with its name in `command`, such as
-/// `{"command": "set_enabled", "step": 1, "enabled": false}`. Steps are counted from 0.
+/// One thing to do to the open object. It carries everything it needs, so no dialog or question
+/// follows. In JSON, its name is in `command`, such as `{"command": "set_enabled", "step": 1,
+/// "enabled": false}`. Steps are counted from 0.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, EnumDiscriminants)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 #[strum_discriminants(
@@ -21,17 +22,17 @@ use crate::Operation;
     strum(serialize_all = "snake_case")
 )]
 pub enum Command {
-    /// Starts an object with no mesh and no steps, for steps to add shapes to: the first
-    /// reads a field with nothing in it, the same large distance everywhere, so
-    /// `op_union(d, shape)` gives the shape. Refused while the open object has unsaved
-    /// changes, unless they are to be discarded.
+    /// Starts an object with no mesh and no steps, for steps to add shapes to. The first step
+    /// reads an empty field, which has the same large distance everywhere, so `op_union(d,
+    /// shape)` gives the shape. Refused while the open object has unsaved changes, unless they
+    /// are to be discarded.
     New {
-        /// The side of the box to work in, a cube about the origin, in model units: 2 by
-        /// default. It sets the voxels' size, so give it about the model's size. Shapes can
-        /// reach past it.
+        /// The side of the box to work in, a cube around the origin, in model units. The default
+        /// is 2. It determines the size of the voxels, so make it about as large as the model.
+        /// Shapes can reach past it.
         #[serde(default)]
         size: Option<f32>,
-        /// Starts it even though the open object has unsaved changes, losing them.
+        /// Starts the new object even if the open one has unsaved changes, which are lost.
         #[serde(default)]
         discard_unsaved: bool,
     },
@@ -40,7 +41,7 @@ pub enum Command {
     Open {
         /// The object file, relative to the folder the app runs in or absolute.
         path: PathBuf,
-        /// Opens even though the open object has unsaved changes, losing them.
+        /// Opens the file even if the open object has unsaved changes, which are lost.
         #[serde(default)]
         discard_unsaved: bool,
     },
@@ -49,70 +50,76 @@ pub enum Command {
     Import {
         /// The mesh file, relative to the folder the app runs in or absolute.
         path: PathBuf,
-        /// Imports even though the open object has unsaved changes, losing them.
+        /// Imports the mesh even if the open object has unsaved changes, which are lost.
         #[serde(default)]
         discard_unsaved: bool,
     },
     /// Saves the object, with its pipeline and every script, as one .distill file.
     Save {
-        /// Where to save it, given the .distill extension if it lacks it. By default,
-        /// where it was last saved.
+        /// Where to save the file. The .distill extension is added if it is missing. By default,
+        /// the object is saved where it was last saved.
         #[serde(default)]
         path: Option<PathBuf>,
     },
-    /// Sets the size of the box an object with no mesh is worked on in, and so its voxels'.
-    /// Shapes keep their sizes and places. Not a change to undo.
+    /// Sets the size of the box in which an object with no mesh is worked on, which also sets
+    /// the size of its voxels. Shapes keep their sizes and places. This cannot be undone with
+    /// `undo`.
     SetBoxSize {
         /// The box's side, in model units.
         size: f32,
     },
-    /// Meshes the result and writes it as a file. Answers with the file.
+    /// Makes a mesh of the result and writes it to a file. Answers with the file.
     ExportMesh {
-        /// The folder to write into, made if missing. By default a new folder in `temp/`.
+        /// The folder to write into, which is created if it does not exist. By default, a new
+        /// folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
-        /// What to call the file, without an extension. By default the object's file name
+        /// The name of the file, without an extension. By default, the object's own file name
         /// without its extension, such as `cow`.
         #[serde(default)]
         name: Option<String>,
-        /// The format to write. By default STL.
+        /// The file format. By default, STL.
         #[serde(default)]
         format: Option<MeshFormat>,
     },
-    /// Writes the result as a stack of PNG slices, one per layer of the grid, together in a
-    /// zip, or as a PNG for a kind that is one image. Answers with the file, or when `unzipped`
-    /// with the folder and how many slices it holds. To look at slices, ask for them unzipped.
+    /// Writes the result as a stack of PNG slices, one for each layer of the grid, in a single
+    /// zip. A kind that is only one image is written as a PNG. Answers with the file. With
+    /// `unzipped`, answers with the folder and the number of slices instead. To look at the
+    /// slices, ask for them unzipped.
     ExportSlices {
-        /// The folder to write into, made if missing. By default a new folder in `temp/`.
+        /// The folder to write into, which is created if it does not exist. By default, a new
+        /// folder in `temp/`.
         #[serde(default)]
         dir: Option<PathBuf>,
         /// What the slices show. By default, occupancy.
         #[serde(default)]
         kind: Option<SliceKind>,
-        /// What to start the names with: `name_<kind>.zip`, and `name_<kind>_<layer>.png` for
-        /// each slice. By default the object's file name without its extension, such as `cow`.
+        /// What the file names start with: `name_<kind>.zip`, and `name_<kind>_<layer>.png` for
+        /// each slice. By default, the object's own file name without its extension, such as
+        /// `cow`.
         #[serde(default)]
         name: Option<String>,
-        /// Write each slice as a file of its own, to be looked at, rather than in a zip.
+        /// Writes each slice as a separate file, so that it can be looked at, instead of putting
+        /// them in a zip.
         #[serde(default)]
         unzipped: bool,
     },
     /// Adds a step at the end of the pipeline. Answers with its index.
     AddStep {
-        /// The step's name. By default "step N", or what a built-in or ready-made step does.
+        /// The step's name. By default "step N", or the name of the built-in or ready-made step.
         #[serde(default)]
         name: Option<String>,
-        /// The step's WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
-        /// default a blank script that passes the distance through, or, as the first step of
-        /// an object with no mesh, one that adds a ball.
+        /// The step's WESL script, which defines `fn sdf(p: vec3<f32>, d: f32) -> f32`. By
+        /// default, a blank script that passes the distance through. For the first step of an
+        /// object with no mesh, the default is a script that adds a ball.
         #[serde(default)]
         script: Option<String>,
-        /// What a built-in step does, in place of a script.
+        /// The operation of a built-in step, used instead of a script.
         #[serde(default)]
         built_in: Option<Operation>,
-        /// The name of a step that comes ready made, such as `hollow`, in place of a script.
+        /// The name of a ready-made step, such as `hollow`, used instead of a script.
         /// distill://library/steps lists them. Its values start at sizes and places that suit
-        /// the model as it is, and it is a script like any other from then on.
+        /// the current model. Once added, it is a script like any other.
         #[serde(default)]
         ready_made: Option<String>,
     },
@@ -121,53 +128,54 @@ pub enum Command {
         /// The step, counted from 0.
         step: usize,
     },
-    /// Moves a step to another place, the steps between shifting along.
+    /// Moves a step to another place. The steps in between shift along.
     MoveStep {
         /// The step, counted from 0.
         step: usize,
-        /// Where it goes, counted from 0 in the list as it is now.
+        /// The step's new place, counted from 0 in the current list.
         to: usize,
     },
-    /// Switches a step on or off. A step off passes its input through.
+    /// Switches a step on or off. A step that is off passes its input through.
     SetEnabled {
         /// The step, counted from 0.
         step: usize,
         enabled: bool,
     },
-    /// Names a step.
+    /// Renames a step.
     RenameStep {
         /// The step, counted from 0.
         step: usize,
-        /// Its new name; an empty name leaves it going by its script's file.
+        /// The new name. With an empty name, the step is called by its script's file name.
         name: String,
     },
-    /// Replaces a step's script; a built-in step has none. It compiles over the next frames;
-    /// its compile error, if any, is in the status.
+    /// Replaces a step's script. A built-in step has none. The new script compiles over the next
+    /// few frames. If it does not compile, the error is in the status.
     SetScript {
         /// The step, counted from 0.
         step: usize,
-        /// The WESL script, defining `fn sdf(p: vec3<f32>, d: f32) -> f32`.
+        /// The WESL script, which defines `fn sdf(p: vec3<f32>, d: f32) -> f32`.
         script: String,
     },
-    /// Sets parameters of steps, one or several at once: writes each number into its `override`
-    /// declaration in the step's script, and changes nothing else there. The values of a built-in
-    /// step are set the same way. One change to undo.
-    /// If any is refused, none is set. A parameter the script works out, such as `a * 2.0`, is
-    /// refused, as is a value past the `min` or `max` it has in the status: change those with
-    /// set_script.
+    /// Sets the values of one or more parameters, in one or more steps. Each number is written
+    /// into its `override` declaration in the step's script, and nothing else in the script
+    /// changes. The values of a built-in step are set in the same way. The whole call is a
+    /// single change to undo, and if any value is refused, none is set. Two kinds of value are
+    /// refused: one for a parameter that the script works out, such as `a * 2.0`, and one past
+    /// the `min` or `max` given in the status. Use set_script for those.
     SetValue { values: Vec<NewValue> },
     /// Shows a step's output in the preview instead of the result.
     Preview {
-        /// The step, counted from 0. Left out, the preview shows the result.
+        /// The step, counted from 0. If left out, the preview shows the result.
         #[serde(default)]
         step: Option<usize>,
     },
-    /// Takes back the last change to the steps, whoever made it: added, removed, moved,
-    /// renamed or switched steps, scripts and values. Opening, saving, exporting and what is
-    /// previewed are not changes to undo. Answers with the change taken back.
+    /// Undoes the last change to the steps, whoever made it. That covers adding, removing,
+    /// moving, renaming and switching steps, and editing scripts and values. Opening, saving,
+    /// exporting and choosing what to preview cannot be undone. Answers with the change that was
+    /// undone.
     Undo,
-    /// Puts back the last change undone. Any other change since clears what can be redone.
-    /// Answers with the change put back.
+    /// Redoes the last change that was undone. Making any other change clears what can be
+    /// redone. Answers with the change that was redone.
     Redo,
 }
 
@@ -179,29 +187,29 @@ pub struct NewValue {
     pub step: usize,
     /// The parameter's name.
     pub name: String,
-    /// Its value: 0 or 1 for a `bool`.
+    /// The parameter's value. For a `bool`, 0 or 1.
     pub value: f64,
 }
 
-/// What a command bears on, and so what a client should look at once it is done.
+/// What a command affects, which tells a client what to look at once it is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Writes the object's file, whatever its steps are doing.
+    /// Writes the object's file, whatever its steps are doing at the time.
     Saves,
-    /// Writes the result, so every change before it should have run.
+    /// Writes the result, so every change made before it should have run first.
     Exports,
-    /// Changes a step, or what is previewed, and leaves every step's index as it was.
+    /// Changes a step, or what is previewed. Every step keeps its index.
     KeepsSteps,
-    /// Can change which steps there are, their order and all they hold.
+    /// Can change which steps there are, their order and everything in them.
     ReordersSteps,
-    /// Changes the grid the model is on.
+    /// Changes the grid that the model is on.
     ResizesGrid,
-    /// Puts another object in place of the open one.
+    /// Replaces the open object with another.
     ReplacesObject,
 }
 
 impl CommandKind {
-    /// Its name, as in `command`.
+    /// The command's name, as given in `command`.
     pub fn name(self) -> &'static str {
         self.into()
     }
@@ -223,28 +231,28 @@ impl CommandKind {
     }
 }
 
-/// What a command did.
+/// The outcome of a command.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Outcome {
-    /// Done, with nothing more to say.
+    /// The command is done, and there is nothing more to say.
     Done,
-    /// The step added.
+    /// The index of the step that was added.
     Step { step: usize },
     /// Where the object was saved.
     Saved { path: PathBuf },
-    /// The files written, and the folder they are in.
+    /// The files that were written, and the folder they are in.
     Written { dir: PathBuf, files: Vec<PathBuf> },
-    /// The folder slices were written into, named `<name>_<kind>_<layer>.png`, and how
-    /// many.
+    /// The folder that the slices were written into, and how many there are. They are named
+    /// `<name>_<kind>_<layer>.png`.
     Slices { dir: PathBuf, count: usize },
-    /// The change undo took back.
+    /// The change that was undone.
     Undone { undone: String },
-    /// The change redo put back.
+    /// The change that was redone.
     Redone { redone: String },
 }
 
-/// A file format a mesh is written in.
+/// A file format that a mesh can be written in.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
 )]
@@ -255,15 +263,15 @@ pub enum Outcome {
     value(rename_all = "snake_case")
 )]
 pub enum MeshFormat {
-    /// Binary STL: triangles alone, as slicers for 3D printers read.
+    /// Binary STL, which holds only triangles. Slicers for 3D printers read it.
     #[default]
     Stl,
-    /// Wavefront OBJ, as text: triangles that share their corners.
+    /// Wavefront OBJ, a text format whose triangles share their corners.
     Obj,
 }
 
 impl MeshFormat {
-    /// What the format is called where it is picked.
+    /// The format's name in menus.
     pub fn name(self) -> &'static str {
         match self {
             Self::Stl => "STL mesh",
@@ -271,7 +279,7 @@ impl MeshFormat {
         }
     }
 
-    /// The extension of a file in it.
+    /// The file extension of the format.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Stl => "stl",
@@ -280,7 +288,7 @@ impl MeshFormat {
     }
 }
 
-/// What PNG slices show, one image per layer of the grid.
+/// What PNG slices show. There is one image for each layer of the grid.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, EnumIter,
 )]
@@ -291,19 +299,19 @@ impl MeshFormat {
     value(rename_all = "snake_case")
 )]
 pub enum SliceKind {
-    /// White outside the surface, black inside.
+    /// Black inside the solid, white outside.
     #[default]
     Occupancy,
-    /// Blue inside, red outside, green near the surface.
+    /// Blue inside the solid, red outside, and green near the surface.
     SignedDistance,
-    /// The distance to the surface, from black near it to white far away.
+    /// The distance to the surface, from black close to it to white far away.
     AbsoluteDistance,
-    /// One image looking down the grid, brightest where the surface is.
+    /// A single image looking down through the grid, brightest where the surface is.
     MaximumSurfaceProjection,
 }
 
 impl SliceKind {
-    /// What the kind is called where it is picked.
+    /// The kind's name in menus.
     pub fn name(self) -> &'static str {
         match self {
             Self::Occupancy => "Occupancy",
@@ -314,7 +322,7 @@ impl SliceKind {
     }
 }
 
-/// One command, what it does and the schema of its fields, without `command`.
+/// A single command: what it does, and the schema of its fields, without `command`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandSchema {
     pub kind: CommandKind,
@@ -322,8 +330,8 @@ pub struct CommandSchema {
     pub fields: Value,
 }
 
-/// Every command, each described on its own from [`Command`]'s schema, so a client can
-/// offer each as a tool of its own.
+/// Every command, each described separately from [`Command`]'s schema, so that a client can
+/// offer each one as its own tool.
 pub fn command_schemas() -> Vec<CommandSchema> {
     let schema = crate::schema::<Command>();
     let variants = schema
@@ -473,7 +481,7 @@ mod tests {
         assert!(!text.contains("$ref"), "{text}");
     }
 
-    /// Every command a schema describes reads back as that command.
+    /// A command written as its schema describes reads back as that same command.
     #[test]
     fn what_a_schema_describes_is_what_the_app_reads() {
         let example = serde_json::json!({"command": "move_step", "step": 2, "to": 0});

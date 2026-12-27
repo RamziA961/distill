@@ -5,7 +5,7 @@ edition = "2024"
 description = "What can be asked of the running distill app and what it answers, shared by the app and its clients"
 
 [features]
-# Has the command line read what the app is asked in the same words.
+# Lets the command line parse the protocol's types, so that both use the same words.
 clap = ["dep:clap"]
 
 [dependencies]

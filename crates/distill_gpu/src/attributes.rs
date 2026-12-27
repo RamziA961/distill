@@ -1,15 +1,19 @@
-//! What a script says of its parameters besides their types and defaults, read from the
-//! parsed script: attributes of distill's own on their `override`s, and the comments above.
+//! What a script says about its parameters besides their types and default values. This is read
+//! from the parsed script: from the comments above its `override`s, and from distill's own
+//! attributes on them:
 //!
-//! - `@choices(Union, Subtraction)` names what the values 0, 1 and on of a whole number stand for.
-//! - `@starts_at(bottom + 0.02 * height)` says what the value starts at when the script is
-//!   added as a step, worked out from the model then by [`start_at`].
-//! - `@min(0.0)`, `@max(0.5 * size)` and `@nudge(0.05)` guide whoever sets the value: the least
-//!   and the most it is set to, and what it changes by as it is dragged. The script itself may
-//!   hold any value. One that depends on the model says nothing until the script is added.
+//! - `@choices(Union, Subtraction)` names what the values 0, 1 and so on of a whole number stand
+//!   for.
+//! - `@starts_at(bottom + 0.02 * height)` gives the value to start with when the script is added
+//!   as a step. [`start_at`] works it out from the size of the model at that time.
+//! - `@min(0.0)`, `@max(0.5 * size)` and `@nudge(0.05)` guide whoever sets the value. They give
+//!   its smallest and largest value, and how much it changes by as it is dragged. The script
+//!   itself may hold any value. If a limit depends on the model, it has no effect until the
+//!   script is added as a step.
 //!
-//! WGSL knows neither, so they are blanked out before a script is compiled, everything else
-//! staying where it was. Any other that WGSL does not know is refused.
+//! WGSL does not know these attributes, so they are replaced with spaces before a script is
+//! compiled. Everything else stays where it was. Any other attribute that WGSL does not know is
+//! refused.
 
 use wesl::syntax::{
     Attribute, BinaryOperator, Declaration, DeclarationKind, Expression, ExpressionNode,
@@ -24,21 +28,21 @@ const MIN: &str = "min";
 const MAX: &str = "max";
 const NUDGE: &str = "nudge";
 
-/// How far a model reaches, in model units: what a `@starts_at` is worked out from.
+/// How far a model reaches, in model units. `@starts_at` formulas are worked out from this.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Places {
     pub bottom: f64,
     pub top: f64,
     pub centre: [f64; 3],
     pub height: f64,
-    /// The longer of its sides across, along x or z.
+    /// The model's width: the longer of its two horizontal sides, along x or z.
     pub width: f64,
-    /// Its longest side.
+    /// The model's longest side.
     pub size: f64,
 }
 
 impl Places {
-    /// The place or size a script calls `name`.
+    /// The value of the place or size that scripts call `name`.
     fn named(&self, name: &str) -> Option<f64> {
         Some(match name {
             "bottom" => self.bottom,
@@ -53,7 +57,8 @@ impl Places {
         })
     }
 
-    /// The size a script calls `name`: no place, so what is worked out from it is a length.
+    /// The value of the size that scripts call `name`, or `None` if it is a place. A formula
+    /// that uses only sizes gives a length.
     fn length_named(&self, name: &str) -> Option<f64> {
         match name {
             "height" | "width" | "size" => self.named(name),
@@ -61,8 +66,9 @@ impl Places {
         }
     }
 
-    /// `value` rounded to about a thousandth of the size. A length keeps two digits however
-    /// small it is beside that, so one across a thin model never comes to 0.
+    /// Rounds `value` to about a thousandth of the model's size. A length always keeps two
+    /// digits, however small it is compared to the model, so that a length measured across a
+    /// thin model never becomes 0.
     fn rounded(&self, value: f64, is_length: bool) -> f64 {
         let of_size = 3.0 - self.size.log10().floor();
         let of_value = 1.0 - value.abs().log10().floor();
@@ -74,12 +80,12 @@ impl Places {
         let rounded: f64 = format!("{value:.decimals$}")
             .parse()
             .expect("it was written as a number");
-        // Not -0.
+        // Adding zero turns -0 into 0.
         rounded + 0.0
     }
 }
 
-/// What a script says of one of its parameters.
+/// What a script says about one of its parameters.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Said {
     pub(crate) name: String,
@@ -89,8 +95,8 @@ pub(crate) struct Said {
 }
 
 impl Said {
-    /// What `declaration`, parsed from `parsed_from` on in `source` and starting at `start`,
-    /// says.
+    /// Reads what `declaration` says about its parameter. `start` is where it starts in the text
+    /// that was parsed, which begins at `parsed_from` in `source`.
     pub(crate) fn of(
         source: &str,
         start: usize,
@@ -112,7 +118,8 @@ impl Said {
             match custom.name.as_str() {
                 CHOICES => said.choices = choices(source, at, arguments)?,
                 STARTS_AT => {
-                    // Worked out from any model, to tell that it can be.
+                    // Work it out for an arbitrary model, to check that it can be worked out at
+                    // all.
                     formula(source, at, STARTS_AT, arguments, &Places::default())?;
                 }
                 name @ (MIN | MAX | NUDGE) => {
@@ -127,7 +134,7 @@ impl Said {
                         .check()
                         .map_err(|message| wrong(source, at, message.to_string()))?;
                 }
-                // The compiler would refuse it too, but without saying where it is.
+                // The compiler would refuse this too, but would not say where it is.
                 name => {
                     let message = format!(
                         "a parameter has no `@{name}`; it may have `@{CHOICES}`, `@{STARTS_AT}`, \
@@ -141,8 +148,8 @@ impl Said {
     }
 }
 
-/// `source` without distill's own attributes, and what it says of its parameters. One that
-/// does not parse is given back as it is, for the compiler to say why.
+/// Returns `source` without distill's own attributes, and what they say about its parameters. A
+/// source that does not parse is returned unchanged, so that the compiler can say what is wrong.
 pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
     let Ok(unit) = source.parse::<TranslationUnit>() else {
         return Ok((source.to_string(), Vec::new()));
@@ -167,7 +174,8 @@ pub(crate) fn take(source: &str) -> Result<(String, Vec<Said>), ScriptError> {
     Ok((plain, said))
 }
 
-/// Adds what is `said` of them to `parameters`, refusing choices that do not suit theirs.
+/// Adds what was `said` about the parameters to `parameters`. Choices that do not suit their
+/// parameter are refused.
 pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<(), ScriptError> {
     for Said {
         name,
@@ -202,9 +210,9 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
     Ok(())
 }
 
-/// `source`, a script that compiles, for a model that reaches as far as `places`: each
-/// parameter with a `@starts_at` has what that comes to as its default, in its place, and its
-/// limits are the numbers they come to.
+/// Prepares `source`, a script that compiles, for a model that reaches as far as `places`. Each
+/// parameter with a `@starts_at` gets the value it works out to as its default. Limits are
+/// replaced with the numbers they work out to.
 pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
     let Ok(unit) = source.parse::<TranslationUnit>() else {
         return Ok(source.to_string());
@@ -226,7 +234,7 @@ pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
             match (custom.name.as_str(), &declaration.initializer) {
                 (STARTS_AT, Some(default)) => {
                     edits.push((default.span().range(), come_to(STARTS_AT)?));
-                    // With the rest of its line.
+                    // Include the rest of the line.
                     let after = &source[place.end..];
                     let space = after.len() - after.trim_start().len();
                     edits.push((place.start..place.end + space, String::new()));
@@ -238,7 +246,7 @@ pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
             }
         }
     }
-    // From the last, so the places of those before stay as they are.
+    // Edit from the last to the first, so that the positions of the earlier ones stay valid.
     edits.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
     let mut started = source.to_string();
     for (place, text) in edits {
@@ -247,7 +255,7 @@ pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
     Ok(started)
 }
 
-/// The parameters `unit` declares, each with where its declaration starts.
+/// The parameters that `unit` declares, each with the position where its declaration starts.
 pub(crate) fn overrides(unit: &TranslationUnit) -> impl Iterator<Item = (usize, &Declaration)> {
     unit.global_declarations
         .iter()
@@ -264,7 +272,7 @@ pub(crate) fn overrides(unit: &TranslationUnit) -> impl Iterator<Item = (usize, 
         })
 }
 
-/// The comment on the lines right above `offset` in `source`, as one line.
+/// The comment directly above `offset` in `source`, as a single line.
 fn comment_above(source: &str, offset: usize) -> Option<String> {
     let line_start = source[..offset].rfind('\n').map_or(0, |end| end + 1);
     let mut lines: Vec<&str> = source[..line_start]
@@ -277,7 +285,7 @@ fn comment_above(source: &str, offset: usize) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join(" "))
 }
 
-/// The names `@choices` at `at` gives.
+/// The names that the `@choices` attribute at `at` gives.
 fn choices(
     source: &str,
     at: usize,
@@ -291,7 +299,7 @@ fn choices(
     })
 }
 
-/// What the attribute `name` at `at` comes to for a model that reaches as far as `places`.
+/// The value of the attribute `name` at `at`, for a model that reaches as far as `places`.
 fn formula(
     source: &str,
     at: usize,
@@ -308,12 +316,12 @@ fn formula(
     })
 }
 
-/// What an attribute's `arguments` come to, if that is the same for any model.
+/// The value of an attribute's `arguments`, if it is the same for every model.
 fn number(arguments: &[ExpressionNode]) -> Option<f64> {
     come_to_number(arguments, &|_| None)
 }
 
-/// What an attribute's one argument comes to, with what `named` gives for each word in it.
+/// The value of an attribute's only argument. `named` gives the value of each word in it.
 fn come_to_number(
     arguments: &[ExpressionNode],
     named: &dyn Fn(&str) -> Option<f64>,
@@ -324,7 +332,7 @@ fn come_to_number(
     }
 }
 
-/// What `expression` comes to, with what `named` gives for each word in it.
+/// The value of `expression`. `named` gives the value of each word in it.
 fn worked_out(expression: &ExpressionNode, named: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
     Some(match expression.node() {
         Expression::Literal(LiteralExpression::AbstractInt(value)) => *value as f64,
@@ -347,7 +355,7 @@ fn worked_out(expression: &ExpressionNode, named: &dyn Fn(&str) -> Option<f64>) 
     })
 }
 
-/// `expression`, if it is a word on its own.
+/// `expression` as a word, if it is a single word.
 fn word(expression: &ExpressionNode) -> Option<String> {
     match expression.node() {
         Expression::TypeOrIdentifier(name)
@@ -402,7 +410,7 @@ mod tests {
         assert!(error.contains("0 (Union) or 1 (Subtraction)"), "{error}");
     }
 
-    /// Each mistake is told of on its own line, or by the parameter it is about.
+    /// Each mistake is reported on its own line, or with the name of the parameter it is about.
     #[test]
     fn a_mistake_in_an_attribute_is_told_of() {
         for (parameter, says) in [
@@ -437,7 +445,7 @@ mod tests {
         }
     }
 
-    /// The attributes leave every other error where it was.
+    /// The attributes do not change the position of any other error.
     #[test]
     fn an_error_after_an_attribute_keeps_its_place() {
         let script = "@starts_at(top) override a: f32 = nope;\n";
@@ -446,7 +454,7 @@ mod tests {
         assert_eq!((place.line, place.column), (1, 35), "{error}");
     }
 
-    /// What depends on the model says nothing until the script is added to one.
+    /// A limit that depends on the model has no effect until the script is added to one.
     #[test]
     fn limits_are_told_once_they_are_numbers() {
         let script = "// How.\n@min(0.0) @max(0.5 * size)\n@nudge(0.05)\n@starts_at(0.1 * size)\n\
@@ -488,7 +496,7 @@ mod tests {
         }
     }
 
-    /// Rounded by the longest side alone, it would come to 0.
+    /// If the rounding depended only on the longest side, this length would become 0.
     #[test]
     fn a_length_across_a_thin_model_is_never_rounded_to_nothing() {
         let script = format!(
@@ -508,7 +516,7 @@ mod tests {
         assert_eq!(parameter.limits.nudge, Some(0.0004));
     }
 
-    /// A script is its writer's, to do with as they like.
+    /// A script belongs to its writer, who can put any value in it.
     #[test]
     fn a_script_may_hold_a_value_past_its_limits() {
         let script = format!("@min(0.0) @max(1.0) override a: f32 = 5.0;{SDF}");

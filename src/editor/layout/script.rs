@@ -1,4 +1,4 @@
-//! The script editor: the selected step's script, and what is wrong with it.
+//! The script editor, with the script of the selected step and what is wrong with it.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -12,17 +12,17 @@ use crate::editor::{
     text_field::text_field,
 };
 
-/// Space between the end of a line and the note beside it, in logical pixels.
+/// The space between the end of a line and the note next to it, in logical pixels.
 const NOTE_GAP: f32 = 24.0;
 
-/// Space either side of the lines' numbers, in logical pixels.
+/// The space on both sides of the line numbers, in logical pixels.
 const NUMBERS_GAP: f32 = 8.0;
 
-/// The least room beside a line to write a note in, in logical pixels.
+/// A note is only written next to a line if there is at least this much room, in logical pixels.
 const NOTE_LEAST: f32 = 80.0;
 
-/// Draws the editor's contents, in its panel or its window. `now` is when a script
-/// typed in is edited.
+/// Draws the content of the editor, in its panel or its window. `now` is the time to store when
+/// the user edits the script.
 pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, now: f64) {
     let Some((index, step)) = model.selected(editor) else {
         ui.weak(match model.targets.is_empty() {
@@ -40,7 +40,7 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
     ui.horizontal(|ui| {
         ui.strong(step_title(index, step, &model.asset_server));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // A page has one window.
+            // In a browser, there is only one window.
             if !cfg!(target_family = "wasm") {
                 move_button(ui, &mut editor.script);
             }
@@ -72,7 +72,8 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
     });
 }
 
-/// Everything wrong with `open`, the script of step `index`, from loading it to running it.
+/// Everything that is wrong with `open`, the script of the step number `index`, from loading it
+/// to running it.
 fn problems(open: &OpenScript, index: usize, editor: &Editor, model: &Model) -> Problems {
     let compiled = model.scripts.get(&open.handle);
     let mut problems = Problems::of(
@@ -92,8 +93,8 @@ fn problems(open: &OpenScript, index: usize, editor: &Editor, model: &Model) -> 
     problems
 }
 
-/// The first of a script's notes beside its title, on one line, so it is seen when its place
-/// in the script is not. Whether it was clicked, to go there.
+/// Shows the first note about a script on one line next to its title, so that it is visible even
+/// if its place in the script is not. Returns whether it was clicked, to go to that place.
 fn first_note(ui: &mut egui::Ui, note: &Note) -> bool {
     let text = format!("{} {}", Icon::Failed.glyph(), first_line(&note.message));
     let text = egui::RichText::new(text).color(note.severity.color(ui.visuals()));
@@ -106,7 +107,7 @@ fn first_line(message: &str) -> &str {
     message.lines().next().unwrap_or("")
 }
 
-/// Moves the editor out to a window of its own, or back.
+/// A button that moves the editor to a separate window, or back.
 fn move_button(ui: &mut egui::Ui, place: &mut ScriptPlace) {
     let (icon, hint, to) = match *place {
         ScriptPlace::Window => (
@@ -126,7 +127,7 @@ fn move_button(ui: &mut egui::Ui, place: &mut ScriptPlace) {
     }
 }
 
-/// Shows the library's functions beside the script, or hides them.
+/// A button that shows or hides the library's functions next to the script.
 fn functions_button(ui: &mut egui::Ui, shown: &mut Option<functions::Functions>) {
     let text = format!("{} Functions", Icon::Functions.glyph());
     let button = ui.add(egui::Button::selectable(shown.is_some(), text).small());
@@ -141,8 +142,8 @@ fn functions_button(ui: &mut egui::Ui, shown: &mut Option<functions::Functions>)
     }
 }
 
-/// The script's text, coloured, with each of `notes` beside the line it is on. The first is
-/// scrolled to if `show_note`.
+/// Shows the script's text with colours, and each of `notes` next to its line. If `show_note` is
+/// set, scrolls to the first note.
 fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: bool, now: f64) {
     let id = script_id(open);
     let Some(text) = open.text.as_mut() else {
@@ -150,7 +151,8 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
         return;
     };
     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
-        // Typed in this frame, the text may be shorter than when the notes were placed.
+        // If the user typed in this frame, the text may now be shorter than when the notes were
+        // placed.
         let text = text.as_str();
         let fits = |note: &&Note| text.get(note.span.clone()).is_some();
         let notes: Vec<_> = notes.iter().filter(fits).cloned().collect();
@@ -178,7 +180,8 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
                 if text.get(note.span.clone()).is_none() {
                     continue;
                 }
-                // One beside a line is all there is room for; the word tells the rest.
+                // There is only room for one note next to a line. The others can be read by
+                // pointing at the word.
                 let line = note.line(text);
                 let beside = !noted_lines.contains(&line.start);
                 noted_lines.push(line.start);
@@ -195,19 +198,21 @@ fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: boo
     }
 }
 
-/// The width to leave left of a script of `lines` lines for their numbers.
+/// The width to leave for the line numbers, for a script with `lines` lines.
 fn numbers_width(ui: &egui::Ui, lines: usize) -> f32 {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let digit = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-    // Room for two from the start, so the text does not move at the tenth line.
+    // Leave room for two digits from the start, so that the text does not move when the tenth
+    // line is added.
     let digits = lines.to_string().len().max(2);
     (digits as f32 * digit + 2.0 * NUMBERS_GAP)
         .ceil()
         .min(f32::from(i8::MAX))
 }
 
-/// Writes the number of each line of `text`, drawn as `output`, left of it, in the colour of
-/// a note on the line if `notes` has one. A line wrapped over several rows has one number.
+/// Writes the number of each line of `text`, which was drawn as `output`, to the left of the
+/// line. If `notes` has a note on the line, the number has the note's colour. A line that wraps
+/// over several rows has one number.
 fn draw_numbers(
     ui: &egui::Ui,
     output: &egui::text_edit::TextEditOutput,
@@ -241,9 +246,9 @@ fn draw_numbers(
     }
 }
 
-/// Writes `note` after the end of its line in `text`, drawn as `output`, if it is to be
-/// `beside` it and there is room, and says all of it when hovered there or where it points.
-/// Gives where it points.
+/// Writes `note` after the end of its line in `text`, which was drawn as `output`. This only
+/// happens if it should be `beside` the line and there is room. Pointing at the note, or at the
+/// part that it is about, shows all of it. Returns where that part is.
 fn draw_note(
     ui: &mut egui::Ui,
     output: &egui::text_edit::TextEditOutput,
@@ -257,7 +262,7 @@ fn draw_note(
         place.translate(output.galley_pos.to_vec2())
     };
     let word = at(note.span.start).union(at(note.span.end));
-    // All of the script's box, not only what its text takes up.
+    // Use the whole area of the script, and not only the part that its text covers.
     let visible = output.response.rect.intersect(ui.clip_rect());
     let mut places = vec![word];
     let end = at(note.line(text).end);
@@ -288,9 +293,9 @@ fn draw_note(
     word
 }
 
-/// The script's text box's id, its own rather than one from its place in the panel: the
-/// errors above it come and go as the script is typed, and a text box whose id moved would
-/// lose its focus and cursor.
+/// The ID of the script's text box. It is fixed, and does not depend on the position in the
+/// panel. The errors above the text box come and go while the user types. If the ID changed with
+/// them, the text box would lose its focus and its cursor.
 fn script_id(open: &OpenScript) -> egui::Id {
     egui::Id::new(("script", open.handle.id()))
 }
@@ -300,7 +305,7 @@ mod tests {
     use super::*;
     use crate::editor::notes::Severity;
 
-    /// Draws one frame of the script, with an error above it or without, after `events`.
+    /// Draws one frame of the script after `events`, with or without an error above it.
     fn draw(ctx: &egui::Context, open: &mut OpenScript, error: bool, events: Vec<egui::Event>) {
         let input = egui::RawInput {
             events,
@@ -316,7 +321,7 @@ mod tests {
         output.textures_delta.clear();
     }
 
-    /// The primary button pressed or released at `pos`.
+    /// The event for the primary button being pressed or released at `pos`.
     fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
         egui::Event::PointerButton {
             pos,
@@ -331,7 +336,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut open = OpenScript::new(Handle::default());
         open.take_asset_text("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
-        // Click in the script, as a person does before typing.
+        // Click in the script, as a person would before typing.
         let inside = egui::pos2(100.0, 100.0);
         draw(
             &ctx,
@@ -358,8 +363,8 @@ mod tests {
         }
     }
 
-    /// A note is written beside its line, where it can be read in full if there is room, and
-    /// is scrolled to when asked for.
+    /// A note is written next to its line if there is enough room to read all of it there. The
+    /// editor scrolls to it when asked.
     #[test]
     fn a_note_is_beside_its_line_and_can_be_gone_to() {
         let text = format!("{}let wrong = 1;", "// a line\n".repeat(100));
@@ -396,11 +401,11 @@ mod tests {
         on_screen(false);
         assert!(!on_screen(false), "far down the script");
         on_screen(true);
-        // It scrolls there over a few frames.
+        // Scrolling there takes a few frames.
         assert!((0..5).any(|_| on_screen(false)));
     }
 
-    /// Lines are numbered as they are in the text, one that wraps once.
+    /// The line numbers match the text. A line that wraps has only one.
     #[test]
     fn each_line_has_one_number() {
         let ctx = egui::Context::default();

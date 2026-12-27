@@ -1,9 +1,10 @@
-//! Keeping the open object's unsaved changes safe from a crash: a copy of them is kept while
-//! there are any. One left behind is told of once, when the app next starts, and is in the
-//! Restore [`menu`] from then on, among the last few.
+//! Keeps the unsaved changes of the open object safe from a crash. While there are any, a copy
+//! of them is kept. If a copy is left behind, the user is told about it once, when the app next
+//! starts. From then on, it is in the Restore [`menu`] with the last few others.
 //!
-//! What there is to lose comes from [`Drafts`], and is put back through it; nothing else of
-//! objects is known here, nor is this known to them. The copies are the [`Store`]'s.
+//! The changes come from [`Drafts`], and are also restored through it. This module knows nothing
+//! else about objects, and they know nothing about it. The copies themselves are handled by the
+//! [`Store`].
 
 use std::{io, sync::Arc, time::Duration};
 
@@ -26,30 +27,31 @@ pub use place::Place;
 use store::{CopyFolder, Lost, MOST_KEPT, Store};
 use timing::Timing;
 
-// Each has the same functions.
+// Both modules have the same functions.
 #[cfg_attr(target_family = "wasm", path = "recovery/browser.rs")]
 #[cfg_attr(not(target_family = "wasm"), path = "recovery/disk.rs")]
 mod place;
 mod store;
 mod timing;
 
-/// How often changes are looked for, and so about the most that is lost.
+/// How often to look for changes. This is also about the most work that can be lost.
 pub const EVERY: Duration = Duration::from_secs(2);
 
-/// What the menu of copies left behind is called.
+/// The name of the menu with the copies that were left behind.
 const MENU: &str = "Restore";
-/// What the notice of them is about.
+/// The subject of the notice about them.
 const NOTICE: &str = "unsaved changes";
-/// How long it is shown for, in seconds.
+/// How long the notice is shown, in seconds.
 const NOTICE_SECONDS: f32 = 10.0;
 
-/// Keeps a copy of changes not saved, and offers those left behind.
+/// Keeps a copy of unsaved changes, and offers to restore copies that were left behind.
 pub struct RecoveryPlugin {
-    /// Where every running app's copies are.
+    /// Where the copies of every running app are.
     pub place: Place,
-    /// How often changes are looked for.
+    /// How often to look for changes.
     pub every: Duration,
-    /// Whether to look for copies left behind: not while the app has a job to do.
+    /// Whether to look for copies that were left behind. This is off while the app has a job to
+    /// do.
     pub offers: bool,
 }
 
@@ -57,8 +59,8 @@ impl Plugin for RecoveryPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Recovery::new(self.place.clone(), self.every))
             .add_systems(Update, (tend, keep).chain());
-        // A page is closed with no time for it. The browser asks first if there are changes to
-        // lose, and they are offered back.
+        // In a browser, there is no time for this when the page closes. The browser asks first
+        // if there are unsaved changes, and they are offered again later.
         if files::ON_DISK {
             app.add_systems(Last, forget_on_quitting);
         }
@@ -70,45 +72,46 @@ impl Plugin for RecoveryPlugin {
 
 #[derive(Resource)]
 pub struct Recovery {
-    /// Gone while it has work to do, as writing must not hold up a frame.
+    /// The store, or `None` while it is working. It works in the background, because writing
+    /// must not delay a frame.
     store: Option<Store>,
     work: Option<Task<(Store, Done)>>,
-    /// What there is a copy of, if any.
+    /// What the current copy contains, if there is one.
     kept: Option<Draft>,
     timing: Timing,
-    /// The copies left behind, the newest first.
+    /// The copies that were left behind, newest first.
     lost: Vec<Lost>,
-    /// The one being restored, until the window says what came of it.
+    /// The copy that is being restored, until the window says what happened to it.
     wanted: Option<Wanted>,
-    /// What was read of it, until it is asked to be opened.
+    /// The content of the copy, from when it has been read until the window is asked to open it.
     read: Option<Result<Draft, ObjectFileError>>,
-    /// Copies of what is now open, needed until there is one of this app's.
+    /// Copies of what is now open. They are needed until this app has a copy of its own.
     replaced: Vec<Arc<CopyFolder>>,
     /// Copies to remove.
     unwanted: Vec<Arc<CopyFolder>>,
-    /// Whether the window waits on the user for something else.
+    /// Whether the window is waiting for the user to answer something else.
     must_wait: bool,
 }
 
 struct Wanted {
     copy: Arc<CopyFolder>,
     taken: SystemTime,
-    /// Whether it has been asked of the store.
+    /// Whether the store has been asked to read it.
     is_read: bool,
 }
 
-/// What the store can be asked for, off the frame.
+/// What the store can be asked to do in the background.
 enum Work {
     Find,
-    /// Keep a copy of this as it was then, or none.
+    /// Keep a copy of this draft as it was at this time, or no copy.
     Keep(Option<Draft>, SystemTime),
     Read(Arc<CopyFolder>),
-    /// Note that the user was told of these.
+    /// Remember that the user has been told about these.
     Tell(Vec<Arc<CopyFolder>>),
     Discard(Vec<Arc<CopyFolder>>),
 }
 
-/// What came of it.
+/// The result of the work.
 enum Done {
     Found(io::Result<Vec<Lost>>),
     Kept(Option<Draft>, io::Result<()>),
@@ -155,7 +158,7 @@ impl Recovery {
         }
     }
 
-    /// Has the store do `work`, if it is not busy.
+    /// Makes the store do `work`, if it is not busy.
     fn start(&mut self, work: Work) {
         if let Some(mut store) = self.store.take() {
             self.work = Some(IoTaskPool::get().spawn(async move {
@@ -165,7 +168,7 @@ impl Recovery {
         }
     }
 
-    /// The store, once what it was doing is done: at once, if `wait`.
+    /// The store, once it has finished what it was doing. If `wait` is set, this waits for it.
     fn store(&mut self, wait: bool) -> Option<&mut Store> {
         if let Some(work) = &mut self.work {
             let (store, done) = if wait {
@@ -180,7 +183,7 @@ impl Recovery {
         self.store.as_mut()
     }
 
-    /// Whether the copy is of what is `unsaved`, or there is none and nothing to lose.
+    /// Whether the copy matches what is `unsaved`. If nothing is unsaved, there must be no copy.
     fn is_up_to_date(&self, unsaved: Option<&Draft>) -> bool {
         match (unsaved, &self.kept) {
             (Some(unsaved), Some(kept)) => unsaved.is(kept),
@@ -189,8 +192,8 @@ impl Recovery {
         }
     }
 
-    /// Has `copy`, one of those left behind, opened as soon as it can be, unless one is being
-    /// restored already.
+    /// Opens `copy`, which was left behind, as soon as possible, unless another one is already
+    /// being restored.
     fn restore(&mut self, copy: &Arc<CopyFolder>) {
         let lost = self.lost.iter().find(|lost| Arc::ptr_eq(&lost.copy, copy));
         if let (None, Some(lost)) = (&self.wanted, lost) {
@@ -202,12 +205,12 @@ impl Recovery {
         }
     }
 
-    /// Takes `copy` off those left behind.
+    /// Removes `copy` from the list of those that were left behind.
     fn take_off(&mut self, copy: &Arc<CopyFolder>) {
         self.lost.retain(|lost| !Arc::ptr_eq(&lost.copy, copy));
     }
 
-    /// Has `copy`, one of those left behind, removed, unless it is being restored.
+    /// Deletes `copy`, which was left behind, unless it is being restored.
     fn discard(&mut self, copy: Arc<CopyFolder>) {
         let wanted = self.wanted.as_ref();
         if !wanted.is_some_and(|wanted| Arc::ptr_eq(&wanted.copy, &copy)) {
@@ -216,7 +219,8 @@ impl Recovery {
         }
     }
 
-    /// The same, of the open object as it is. Not if that cannot be read yet.
+    /// The same as [`Self::is_up_to_date`], for the current state of the open object. This is
+    /// false if the object cannot be read yet.
     fn is_up_to_date_with(&self, drafts: &Drafts) -> bool {
         let unsaved = drafts.unsaved();
         unsaved.is_ok_and(|unsaved| self.is_up_to_date(unsaved.as_ref()))
@@ -237,7 +241,7 @@ impl Recovery {
                 self.timing.worked();
             }
             Done::Kept(_, Err(error)) => {
-                // What is there now is not known, so it is written again.
+                // It is not known what is there now, so write it again.
                 self.kept = None;
                 if self.timing.failed() {
                     error!("Could not keep a copy of unsaved changes: {error}");
@@ -247,13 +251,14 @@ impl Recovery {
     }
 }
 
-/// Looks for copies left behind, off the frame, as they may be large.
+/// Looks for copies that were left behind. This happens in the background, because they may be
+/// large.
 fn find_lost(mut recovery: ResMut<Recovery>) {
     recovery.start(Work::Find);
 }
 
-/// Tells of the copies left behind, and restores and removes those asked for, a step at a time
-/// as the store is free.
+/// Tells the user about copies that were left behind, and restores and deletes those that the
+/// user picks. This goes one step at a time, whenever the store is free.
 fn tend(
     mut recovery: ResMut<Recovery>,
     mut drafts: Drafts,
@@ -274,7 +279,8 @@ fn tend(
     if recovery.store(false).is_none() {
         return;
     }
-    // Not at once: what was restored is the open object from the next frame.
+    // Do not do this right away, because the restored object is only the open one from the next
+    // frame.
     if answer.is_none() && !recovery.replaced.is_empty() && recovery.is_up_to_date_with(&drafts) {
         recovery.unwanted.append(&mut recovery.replaced);
     }
@@ -314,7 +320,8 @@ fn tend(
     }
 }
 
-/// Tells of `new`, the copies not told of before, and where they are.
+/// A notice about `new`, the copies that the user has not been told about yet, which says where
+/// they are.
 fn notice_of(new: &[&Lost]) -> Notice {
     let whose = match new {
         [one] => one.name.clone().unwrap_or_else(|| "an object".to_string()),
@@ -329,9 +336,9 @@ fn notice_of(new: &[&Lost]) -> Notice {
     }
 }
 
-/// The menu of copies left behind, each to restore or discard. It is greyed out while there are
-/// none, or nowhere to keep them, and while one is being restored or the window waits on the
-/// user.
+/// The menu of the copies that were left behind. Each can be restored or discarded. The menu is
+/// greyed out if there are none, or no place to keep them. It is also greyed out while one is
+/// being restored, and while the window is waiting for the user.
 pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
     let Some(recovery) = recovery.filter(|recovery| !recovery.lost.is_empty()) else {
         ui.add_enabled(false, egui::Button::new(MENU))
@@ -380,18 +387,19 @@ pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
     }
 }
 
-/// Keeps the copy as the object is: written when it has changed, and gone once it is saved.
+/// Keeps the copy the same as the object. It is written when the object has changed, and removed
+/// once it is saved.
 fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
     let recovery = &mut *recovery;
     if recovery.store(false).is_none() {
         return;
     }
-    // Reading the object is not for every frame.
+    // Reading the object takes too long to do it in every frame.
     if !recovery.timing.is_due(true) && !recovery.timing.is_due(false) {
         return;
     }
     let taken = SystemTime::now();
-    // While it cannot be read, what there is a copy of may still be lost.
+    // While the object cannot be read, the changes in the copy may still be lost, so keep it.
     let Ok(unsaved) = drafts.unsaved() else {
         return;
     };
@@ -405,13 +413,13 @@ fn keep(mut recovery: ResMut<Recovery>, drafts: Drafts) {
     }
 }
 
-/// Looks for changes this often from now on, for tests to put the next look off.
+/// Changes how often to look for changes, so that tests can delay the next time.
 #[cfg(test)]
 pub fn look_every(world: &mut World, every: Duration) {
     world.resource_mut::<Recovery>().timing.set_every(every);
 }
 
-/// Whether there is nothing to do until something changes, for tests to wait for.
+/// Whether there is nothing to do until something changes. Tests wait for this.
 #[cfg(test)]
 pub fn is_at_rest(world: &mut World) -> bool {
     let at_rest = |recovery: Res<Recovery>, drafts: Drafts| {
@@ -424,8 +432,8 @@ pub fn is_at_rest(world: &mut World) -> bool {
     world.run_system_cached(at_rest).unwrap()
 }
 
-/// Leaves no copy when the app is closed as it should be, which asks about unsaved changes
-/// first. One stopped otherwise, as from its terminal, leaves its copy.
+/// Removes the copy when the app is closed normally, because this asks about unsaved changes
+/// first. If the app is stopped in another way, such as from its terminal, the copy remains.
 fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Recovery>) {
     if !exits.read().any(AppExit::is_success) {
         return;
@@ -440,9 +448,9 @@ fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Re
     }
 }
 
-/// How long ago `then` was, as it is said.
+/// How long ago `then` was, in words.
 fn ago(then: SystemTime) -> String {
-    // The clock may have been set back since.
+    // The clock may have been set back in the meantime.
     let age = SystemTime::now().duration_since(then).unwrap_or_default();
     let minutes = age.as_secs() / 60;
     let (count, unit) = match minutes {
@@ -464,7 +472,7 @@ mod tests {
 
     use super::*;
 
-    /// What was opened is taken off the list, so it must be the one asked for.
+    /// What was opened is removed from the list, so it must be the copy that was asked for.
     #[test]
     fn one_copy_is_restored_at_a_time() {
         let folder = std::env::temp_dir().join(format!("distill-one-{}", std::process::id()));

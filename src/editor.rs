@@ -1,10 +1,11 @@
-//! The model's pipeline built up step by step in one panel, and another to edit the selected
-//! step's script live. Edits go into the script's asset as they settle, the
-//! same path a changed file takes, so compiling, errors and keeping the last version that
-//! compiled are `distill_bevy`'s.
+//! The editor. One panel shows the model's pipeline, which is built step by step, and another
+//! edits the script of the selected step live. Once an edit settles, it goes into the script's
+//! asset, in the same way as when a file changes. Compiling, showing errors and keeping the last
+//! version that compiled are therefore up to `distill_bevy`.
 //!
-//! Edits to the pipeline are sent as commands; a step added gets a new script that lives
-//! only in memory, and saving the object keeps it, with the pipeline, in the object file.
+//! Changes to the pipeline are sent as commands. A step that is added gets a new script that
+//! only exists in memory. When the object is saved, the script is stored in the object file with
+//! the pipeline.
 
 use std::path::Path;
 
@@ -39,8 +40,8 @@ pub use library::BLANK;
 pub use measure::ModelTotals;
 use warnings::Warning;
 
-/// How long the text must rest before an edit is compiled, so errors do not flash up for
-/// every half-typed word.
+/// How long the text must stay unchanged before an edit is compiled, so that errors do not
+/// appear for every half-typed word.
 const SETTLE_SECONDS: f64 = 0.2;
 
 pub struct EditorPlugin;
@@ -54,9 +55,9 @@ impl Plugin for EditorPlugin {
             layout::ScriptWindowPlugin,
             library::LibraryPlugin,
         ))
-        // Input is not taken from the rest of the app while the editor wants it: the
-        // camera and the app's keys ask `EguiWantsInput` themselves. Taking it would end
-        // a camera drag as soon as it passed over a window.
+        // Input is not taken away from the rest of the app when the editor wants it. The camera
+        // and the app's keys check `EguiWantsInput` themselves. If the input were taken away, a
+        // camera drag would end as soon as it passed over a window.
         .insert_resource(EguiGlobalSettings {
             // The editor draws through its own camera; see `spawn_ui_camera`.
             auto_create_primary_context: false,
@@ -70,16 +71,16 @@ impl Plugin for EditorPlugin {
     }
 }
 
-/// A camera that draws only the editor, over the whole window. The editor cannot draw
-/// through the 3D camera: that camera's viewport shrinks to make room for a docked editor,
-/// and the editor would shrink with it.
+/// Spawns a camera that only draws the editor, over the whole window. The 3D camera cannot draw
+/// the editor, because its viewport shrinks to make room for docked panels, and the editor would
+/// shrink with it.
 fn spawn_ui_camera(mut commands: Commands) {
     commands.spawn((
         PrimaryEguiContext,
         Camera2d,
         RenderLayers::none(),
         Camera {
-            // After the 3D camera, blended over what it drew.
+            // Draw after the 3D camera, on top of what it drew.
             order: 1,
             output_mode: CameraOutputMode::Write {
                 blend_state: Some(BlendState::ALPHA_BLENDING),
@@ -91,7 +92,7 @@ fn spawn_ui_camera(mut commands: Commands) {
     ));
 }
 
-/// What a step is listed as when it has no name and no script file.
+/// What a step is called in the list if it has no name and no script file.
 const UNNAMED: &str = "(unnamed)";
 
 #[derive(Resource, Debug)]
@@ -102,10 +103,10 @@ pub struct Editor {
     /// Whether the pipeline's panel is shown.
     show_pipeline: bool,
     script: ScriptPlace,
-    /// The library's functions beside the script, while they are shown.
+    /// The list of the library's functions beside the script, while it is shown.
     functions: Option<Functions>,
     box_edit: Option<BoxEdit>,
-    /// What may be wrong with the model, as it last settled.
+    /// What may be wrong with the model, according to the last time it settled.
     warnings: Vec<Warning>,
     frame_rate: FrameRate,
 }
@@ -131,70 +132,72 @@ enum ScriptPlace {
     Hidden,
     /// Along the bottom of the app's window.
     Panel,
-    /// In a window of its own.
+    /// In a separate window.
     Window,
 }
 
-/// A size being typed or dragged in the work box's field, not yet set.
+/// A size that is being typed or dragged in the field for the work box, and has not been set
+/// yet.
 #[derive(Clone, Copy, Debug)]
 struct BoxEdit {
-    /// The model it is for: another's is not to take it.
+    /// The model that the size is for, so that no other model gets it.
     model: Entity,
     size: f32,
 }
 
-/// The script being edited: the selected step's.
+/// The script that is being edited, which is that of the selected step.
 #[derive(Debug)]
 struct OpenScript {
     handle: Handle<ScriptSource>,
-    /// What the editor shows. `None` until the asset has loaded.
+    /// The text that the editor shows. This is `None` until the asset has loaded.
     text: Option<String>,
-    /// The text last put in, or taken from, the asset.
+    /// The text that was last put into the asset or taken from it.
     applied: String,
-    /// When the text last changed, if it changed after `applied`.
+    /// When the text last changed, if that was after `applied`.
     edited_at: Option<f64>,
 }
 
 impl Editor {
-    /// Puts in edits that are still settling, for the object to be saved with them.
+    /// Puts in edits that are still settling, so that they are saved with the object.
     pub fn flush(&mut self, sources: &mut Assets<ScriptSource>) {
         if let Some(open) = self.open.as_mut() {
             put_settled_edit(open, f64::INFINITY, sources);
         }
     }
 
-    /// The script being typed in and its text, if any of it is still settling.
+    /// The script that is being typed in and its text, if any of it is still settling.
     pub fn typing(&self) -> Option<(AssetId<ScriptSource>, &str)> {
         let open = self.open.as_ref()?;
         open.edited_at?;
         Some((open.handle.id(), open.text.as_deref()?))
     }
 
-    /// Holds the size being typed or dragged for the work box of `model` until it is set.
+    /// Keeps the size that is being typed or dragged for the work box of `model`, until it is
+    /// set.
     pub fn hold_box_size(&mut self, model: Entity, size: f32) {
         self.box_edit = Some(BoxEdit { model, size });
     }
 
-    /// Takes the size still being typed or dragged for the work box of `model`, dropping one
-    /// left from another model.
+    /// Takes the size that is still being typed or dragged for the work box of `model`. If the
+    /// size is left over from another model, it is dropped.
     pub fn take_box_size(&mut self, model: Entity) -> Option<f32> {
         let edit = self.box_edit.take()?;
         (edit.model == model).then_some(edit.size)
     }
 
-    /// Starts again on the first step of an object just opened.
+    /// Goes back to the first step, for an object that has just been opened.
     pub fn object_replaced(&mut self) {
         self.selected = 0;
     }
 
-    /// The step whose script is open, counted from 0, for edits to the list of steps to
-    /// keep it open.
+    /// The step whose script is open, counted from 0. Changes to the list of steps update this,
+    /// so that the same step stays open.
     pub fn selected_mut(&mut self) -> &mut usize {
         &mut self.selected
     }
 }
 
-/// What `step` is listed as: what it goes by, or else its script's file name.
+/// What to call `step` in the list: its name or operation, or else the name of its script file.
 fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
     let file = || {
         let path = asset_server.get_path(step.script()?.id())?;
@@ -205,12 +208,12 @@ fn step_name(step: &PipelineStep, asset_server: &AssetServer) -> String {
         .unwrap_or_else(|| UNNAMED.to_string())
 }
 
-/// Step `index`, counted from 0, as it is listed: "2. ripple".
+/// How the step number `index`, counted from 0, is listed: "2. ripple".
 fn step_title(index: usize, step: &PipelineStep, asset_server: &AssetServer) -> String {
     format!("{}. {}", index + 1, step_name(step, asset_server))
 }
 
-/// The name of the script file at `path`: its file name without the extension.
+/// The name of the script file at `path`, without the extension.
 fn script_name(path: &Path) -> Option<&str> {
     let name = path.file_name()?.to_str()?;
     Some(
@@ -230,8 +233,8 @@ impl OpenScript {
         }
     }
 
-    /// Takes in the asset's text once it loads, and whenever it changes other than by the
-    /// editor, unless edits are waiting to go in.
+    /// Takes in the asset's text once it loads, and whenever something other than the editor
+    /// changes it. This does not happen while edits are waiting to go in.
     fn take_asset_text(&mut self, asset: &str) {
         if self.text.is_none() || (asset != self.applied && self.edited_at.is_none()) {
             self.text = Some(asset.to_string());
@@ -239,7 +242,8 @@ impl OpenScript {
         }
     }
 
-    /// The text to put in the asset at `now`, once it has rested for [`SETTLE_SECONDS`].
+    /// The text to put into the asset at the time `now`, once it has been unchanged for
+    /// [`SETTLE_SECONDS`].
     fn settled_edit(&mut self, now: f64) -> Option<String> {
         let edited_at = self.edited_at?;
         let text = self.text.as_ref()?;
@@ -255,8 +259,8 @@ impl OpenScript {
     }
 }
 
-/// Opens the selected step's script whenever it changes, and keeps the editor's text in
-/// step with the asset.
+/// Opens the script of the selected step whenever another step is selected, and keeps the
+/// editor's text and the asset the same.
 fn follow_target(
     mut editor: ResMut<Editor>,
     targets: Query<&SdfPipeline>,
@@ -274,7 +278,7 @@ fn follow_target(
     }
     let script = steps.get(selected).and_then(PipelineStep::script);
     if editor.open.as_ref().map(|open| open.handle.id()) != script.map(Handle::id) {
-        // Edits that have not settled yet go in now, so switching steps loses none.
+        // Put in edits that have not settled yet, so that nothing is lost when switching steps.
         editor.flush(&mut sources);
         editor.open = script.cloned().map(OpenScript::new);
     }
@@ -295,8 +299,9 @@ fn apply_settled_edit(
     }
 }
 
-/// Puts `open`'s edit into its asset if it has settled by `now`. Only then is the asset
-/// marked changed, as that recompiles the script and reruns the pipeline.
+/// Puts the edit in `open` into its asset, if it has settled by the time `now`. The asset is
+/// only marked as changed in that case, because this recompiles the script and runs the pipeline
+/// again.
 fn put_settled_edit(open: &mut OpenScript, now: f64, sources: &mut Assets<ScriptSource>) {
     if let Some(text) = open.settled_edit(now)
         && let Some(mut source) = sources.get_mut(&open.handle)

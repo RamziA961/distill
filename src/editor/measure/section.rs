@@ -1,4 +1,4 @@
-//! How large the solid is where the section cuts it: the rectangle around it, on the plane.
+//! The size of the solid where the section cuts it, as a rectangle around it on the plane.
 
 use std::sync::Arc;
 
@@ -11,12 +11,13 @@ use distill_core::Field;
 
 use super::{MeasureGizmos, ModelTotals, View};
 
-/// The colour of the rectangle around the solid the section cuts.
+/// The colour of the rectangle around the solid where the section cuts it.
 const SECTION_EXTENT_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);
 
-/// The rectangle around the solid the section cuts, as its corners in the model's grid
-/// space, kept for the section and the copy of the field it was found for; and a search
-/// for it on another thread, as it takes several milliseconds on a large grid.
+/// The rectangle around the solid where the section cuts it, as its corners in the space of the
+/// model's grid. It is kept together with the section and the copy of the field that it belongs
+/// to. On a large grid, finding it takes several milliseconds, so the search runs on another
+/// thread.
 #[derive(Default)]
 pub(super) struct SectionExtent {
     found_for: Option<ExtentKey>,
@@ -24,13 +25,15 @@ pub(super) struct SectionExtent {
     finding: Option<(ExtentKey, Task<Option<[Vec3; 4]>>)>,
 }
 
-/// The section and the copy of the field a rectangle is found for.
+/// The section and the copy of the field that a rectangle belongs to.
 type ExtentKey = (SectionView, u64);
 
-/// While the section is on, keeps the rectangle around the solid it cuts, found again on
-/// another thread when the section or the field changes, draws it on the plane and gives
-/// its size to the key. Until a search ends the last rectangle stays, and a new one starts
-/// only once the last has ended, so a drag does not pile them up.
+/// While the section is on, keeps the rectangle around the solid where it is cut. Draws it on
+/// the plane, and passes its size to the key.
+///
+/// When the section or the field changes, the rectangle is searched for again on another thread.
+/// The last rectangle stays until the search ends. A new search only starts once the last one
+/// has ended, so that they do not pile up during a drag.
 pub(super) fn section_extent(
     section: Res<SectionView>,
     view: View,
@@ -76,8 +79,8 @@ pub(super) fn section_extent(
     ));
 }
 
-/// The corners of the rectangle around the solid of `field` that `section` cuts, if it cuts
-/// any.
+/// The corners of the rectangle around the solid of `field` where `section` cuts it, or `None`
+/// if it does not.
 fn corners(section: &SectionView, field: &Field) -> Option<[Vec3; 4]> {
     let point = section.point(&field.grid);
     let (u, v) = plane_axes(section.direction);
@@ -91,12 +94,14 @@ fn corners(section: &SectionView, field: &Field) -> Option<[Vec3; 4]> {
     Some(corners.map(|(a, b)| point + u * a + v * b))
 }
 
-/// Two unit axes in the plane facing `direction`, square to each other: the model's other
-/// two axes when it faces along one, so the rectangle's sides follow them.
+/// Two unit axes in the plane that faces `direction`, perpendicular to each other. If the plane
+/// faces along one of the model's axes, these are the other two, so that the sides of the
+/// rectangle follow them.
 fn plane_axes(direction: Vec3) -> (Vec3, Vec3) {
     let normal = direction.normalize();
     let along = |axis: Vec3| normal.dot(axis).abs();
-    // The axis least along the normal, the first of any tied.
+    // Use the axis that is least aligned with the normal, or the first of several that are
+    // equal.
     let axis = [Vec3::X, Vec3::Y, Vec3::Z]
         .into_iter()
         .min_by(|a, b| along(*a).total_cmp(&along(*b)))

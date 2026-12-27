@@ -1,10 +1,12 @@
-//! A script's text as the place its parameters' values are kept: reading them, writing others
-//! in their place, and telling whether two scripts differ in nothing else.
+//! Reads and changes a script's text, which is where the values of its parameters are stored. It
+//! can read the values, write other values in their place, and tell whether two scripts differ
+//! only in their values.
 //!
-//! Everything that shows or changes a value goes by this reading. Each declaration is read on
-//! its own, so a script being edited, whose other code does not compile or even parse, still
-//! has its values. Only the compiler says whether a script is right: nothing here takes one
-//! for so but where it reads the same to the compiler as one that compiled.
+//! Everything that shows or changes a value uses this module. Each declaration is read
+//! separately, so a script that is being edited still has its values, even if the rest of its
+//! code does not compile or parse. Whether a script is correct is up to the compiler. This
+//! module only assumes so when the script reads the same, to the compiler, as one that has
+//! already compiled.
 
 use std::{
     collections::HashMap,
@@ -29,24 +31,24 @@ pub enum SetValueError {
     Formula { name: String, formula: String },
 }
 
-/// The value of a parameter, as its declaration gives it.
+/// The value of a parameter, as given in its declaration.
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
-    /// None: the step needs one.
+    /// There is no value, so the step needs one.
     Missing,
     Number(Number),
-    /// Anything but a number, as it is written.
+    /// Anything other than a number, as it is written.
     Formula(String),
 }
 
-/// A number, or `true` or `false`, and the type it is written as, if that is told.
+/// A number, or `true` or `false`, and the type that it is written as, if it shows one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Number {
     value: f64,
     ty: NumberType,
 }
 
-/// The kinds of number WGSL tells apart, by how they are written.
+/// The kinds of number that WGSL distinguishes by how they are written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum NumberType {
     Whole,
@@ -89,7 +91,7 @@ impl Number {
 }
 
 impl NumberType {
-    /// The type of a parameter whose declaration leaves it to its number.
+    /// The type of a parameter whose declaration has no type, only this kind of number.
     fn alone(self) -> ParameterType {
         match self {
             Self::Whole => ParameterType::I32,
@@ -99,20 +101,21 @@ impl NumberType {
     }
 }
 
-/// A parameter's declaration in a script.
+/// The declaration of a parameter in a script.
 struct Declared {
     said: Said,
-    /// Its type, if the script says: not where it is left to a formula, or imported.
+    /// The parameter's type, if the script gives it. It does not if the type follows from a
+    /// formula, or is imported.
     ty: Option<ParameterType>,
     value: Value,
-    /// Where its name and type end.
+    /// The position after its name and type.
     head_end: usize,
-    /// Where its value is, or would be.
+    /// The position of its value, or where the value would go.
     value_at: Range<usize>,
 }
 
 impl Declared {
-    /// The parameter, if it is one of type `ty`.
+    /// Turns this into the parameter, given that its type is `ty`.
     fn parameter(self, ty: ParameterType) -> Parameter {
         let Said {
             name,
@@ -147,16 +150,16 @@ impl Declared {
     }
 }
 
-/// Where a declaration is in a script.
+/// The position of a declaration in a script.
 struct Place {
-    /// Its attributes included.
+    /// The start of the declaration, including its attributes.
     start: usize,
-    /// Its semicolon included.
+    /// The end of the declaration, including its semicolon.
     end: usize,
     head_end: usize,
 }
 
-/// The parameters `source` declares, in order, but for any that cannot be read.
+/// The parameters that `source` declares, in order. Any that cannot be read are left out.
 fn declared(source: &str) -> Vec<Declared> {
     let tokens = tokens(source);
     let aliases = Aliases::of(&tokens);
@@ -166,7 +169,7 @@ fn declared(source: &str) -> Vec<Declared> {
         .collect()
 }
 
-/// The names a script gives types with `alias`, each with what it stands for.
+/// The names that a script gives to types with `alias`, each with the type it stands for.
 struct Aliases(HashMap<String, String>);
 
 impl Aliases {
@@ -184,10 +187,10 @@ impl Aliases {
         Self(aliases.collect())
     }
 
-    /// The type `name` means, if it is one a parameter can have.
+    /// The type that `name` stands for, if a parameter can have that type.
     fn meant_by(&self, name: &str) -> Option<ParameterType> {
         let mut name = name;
-        // As many steps as there are names, or they go round.
+        // This needs at most as many steps as there are names, unless the aliases form a loop.
         for _ in 0..=self.0.len() {
             match name {
                 "f32" => return Some(ParameterType::F32),
@@ -201,10 +204,11 @@ impl Aliases {
     }
 }
 
-/// A token, and where it starts and ends.
+/// A token, with the positions where it starts and ends.
 type Spanned = (usize, Token, usize);
 
-/// The tokens of `source` and where each starts and ends, passing over what is none.
+/// The tokens of `source`, with the positions where each starts and ends. Anything that is not a
+/// token is skipped.
 fn tokens(source: &str) -> Vec<Spanned> {
     let mut tokens = Vec::new();
     let mut from = 0;
@@ -216,7 +220,7 @@ fn tokens(source: &str) -> Vec<Spanned> {
                 Err((_, _, end)) => stopped = Some(from + end),
             }
         }
-        // The lexer ends at what it does not know.
+        // The lexer stops at anything it does not know.
         from = match stopped {
             Some(end) if end > from => end,
             _ => break,
@@ -225,7 +229,7 @@ fn tokens(source: &str) -> Vec<Spanned> {
     tokens
 }
 
-/// Where `tokens` declare parameters.
+/// The positions at which `tokens` declare parameters.
 fn places(tokens: &[Spanned]) -> Vec<Place> {
     let mut places = Vec::new();
     let mut attributes = None;
@@ -261,7 +265,7 @@ fn places(tokens: &[Spanned]) -> Vec<Place> {
     places
 }
 
-/// The declaration at `place` in `source`, read without the rest of the script.
+/// Reads the declaration at `place` in `source`, without the rest of the script.
 fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
     let unit: TranslationUnit = source[place.start..place.end].parse().ok()?;
     let (_, declaration) = attributes::overrides(&unit).next()?;
@@ -284,7 +288,7 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
         (None, _) => None,
     };
     if said.is_err() {
-        // The compiler tells what is wrong with its attributes.
+        // If its attributes are wrong, the compiler reports that.
         said = Ok(Said {
             name: declaration.ident.to_string(),
             about: None,
@@ -301,9 +305,9 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
     })
 }
 
-/// The parameters the script `source` declares, whether or not it compiles. Where its text
-/// does not tell the type of one, that is as in `compiled`, its last version that did, or the
-/// parameter is left out.
+/// The parameters that the script `source` declares, whether or not it compiles. If the text
+/// does not show a parameter's type, the type is taken from `compiled`, the script's last
+/// version that compiled. If that does not have it either, the parameter is left out.
 pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter> {
     let known = |name: &str| {
         let mut parameters = compiled?.parameters().iter();
@@ -316,8 +320,9 @@ pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter
     parameters.collect()
 }
 
-/// `source` with `value` as the value of its parameter `name`, all else in it as it was. One
-/// that is worked out is left to the script, and so is a value past its limits.
+/// Writes `value` as the value of the parameter `name` in `source`, and leaves everything else
+/// as it was. This returns an error if the script works out the parameter with a formula, which
+/// only an edit to the script can change, or if the value is outside the parameter's limits.
 pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValueError> {
     let declared = find(source, name)?;
     if let Value::Formula(formula) = declared.value {
@@ -329,7 +334,8 @@ pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValu
     Ok(write(source, declared, value, Parameter::check_limits)?)
 }
 
-/// As [`set_value`], over a formula and past the limits too.
+/// Does the same as [`set_value`], but also replaces a formula, and accepts a value outside the
+/// limits.
 pub fn replace_value(source: &str, name: &str, value: f64) -> Result<String, ScriptError> {
     write(source, find(source, name)?, value, |_, _| Ok(()))
 }
@@ -341,7 +347,8 @@ fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
         .ok_or_else(|| ScriptError::UnknownParameter(name.to_string()))
 }
 
-/// `source` with `value` as what is `declared`, if `check` too lets it take that.
+/// Writes `value` as the value of the parameter `declared` in `source`, if the parameter can
+/// take it and `check` accepts it.
 fn write(
     source: &str,
     declared: Declared,
@@ -350,7 +357,7 @@ fn write(
 ) -> Result<String, ScriptError> {
     let ty = match declared.ty {
         Some(ty) => ty,
-        // Only the compiler can tell.
+        // Only the compiler can tell what type this is.
         None => {
             let script = Script::compile(source)?;
             let name = &declared.said.name;
@@ -374,19 +381,19 @@ fn write(
     Ok(written)
 }
 
-/// `value`, which `ty` accepts, as WGSL writes it for a parameter of that type.
+/// `value` as WGSL for a parameter of type `ty`, which must accept it.
 fn literal(ty: ParameterType, value: f64) -> String {
     match ty {
-        // As short as reads back as the same f32. Never -0.
+        // Write the shortest number that reads back as the same f32, and never -0.
         ParameterType::F32 => format!("{:?}", value as f32 + 0.0),
         ParameterType::I32 => format!("{}", value as i32),
-        // So one whose type is not written stays a u32.
+        // The `u` keeps a parameter without a written type a u32.
         ParameterType::U32 => format!("{}u", value as u32),
         ParameterType::Bool => (value != 0.0).to_string(),
     }
 }
 
-/// The formula of each parameter of `source` that has one.
+/// The formula of each parameter in `source` that has one.
 pub(crate) fn formulas(source: &str) -> impl Iterator<Item = (String, String)> {
     let parameters = declared(source).into_iter();
     parameters.filter_map(|declared| match declared.value {
@@ -395,8 +402,8 @@ pub(crate) fn formulas(source: &str) -> impl Iterator<Item = (String, String)> {
     })
 }
 
-/// The parameters whose numbers differ between the scripts `old` and `new`, with those `new`
-/// gives, if the scripts differ in nothing else.
+/// If the scripts `old` and `new` differ only in the numbers of their parameters, returns the
+/// parameters whose numbers differ, with the numbers in `new`. Otherwise returns `None`.
 pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
     let (old, before) = without_numbers(old);
     let (new, after) = without_numbers(new);
@@ -412,19 +419,20 @@ pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
         .collect()
 }
 
-/// A number that changes with anything in `source` but its parameters' numbers.
+/// A hash of `source` without its parameters' numbers. It changes with anything else in the
+/// script.
 pub(crate) fn wording(source: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     without_numbers(source).0.hash(&mut hasher);
     hasher.finish()
 }
 
-/// `source` with each parameter that has a number, or no value, ending after its type, and
-/// those numbers, in order.
+/// Removes the values from `source`. Each parameter that has a number, or no value, then ends
+/// after its type. Returns the result and those values, in order.
 fn without_numbers(source: &str) -> (String, Vec<(String, Option<f64>)>) {
     let mut rest = source.to_string();
     let mut numbers = Vec::new();
-    // From the last, so the places of those before stay as they are.
+    // Edit from the last to the first, so that the positions of the earlier ones stay valid.
     for declared in declared(source).into_iter().rev() {
         let number = match declared.value {
             Value::Number(number) => Some(number.value),
@@ -438,14 +446,16 @@ fn without_numbers(source: &str) -> (String, Vec<(String, Option<f64>)>) {
     (rest, numbers)
 }
 
-/// A script as the compiler tells it from others: its text, with only what kind of number each
-/// parameter it loads as it runs is given. Scripts of one form compile alike, whatever those
-/// numbers are, if the parameters take them.
+/// A script as far as the compiler can tell it from others. This is its text, but for each
+/// parameter that it loads as it runs, only the kind of number is kept. Scripts with the same
+/// form compile to the same result, whatever those numbers are, as long as the parameters can
+/// take them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Form(String);
 
 impl Form {
-    /// That of `source`, which loads `loaded`, and the numbers it gives those.
+    /// The form of `source`, and the numbers that it gives to the parameters in `loaded`, which
+    /// are those it loads as it runs.
     pub(crate) fn of(source: &str, loaded: &[Parameter]) -> (Self, Vec<(String, f64)>) {
         let mut form = source.to_string();
         let mut numbers = Vec::new();
@@ -537,7 +547,7 @@ mod tests {
         assert!(set("override a: f32 = ;", "a", 1.0).is_err());
     }
 
-    /// As one being edited is.
+    /// A script that is being edited often does not parse.
     #[test]
     fn a_script_that_does_not_parse_still_has_its_values() {
         let source = "alias Real = Length; alias Length = f32; alias Round = Round;
@@ -566,7 +576,7 @@ mod tests {
         );
     }
 
-    /// The text is read as the compiler reads it.
+    /// This module must find the same parameters that the compiler does.
     #[test]
     fn parameters_read_are_those_compiled() {
         let source = format!(
@@ -578,7 +588,8 @@ mod tests {
         assert_eq!(read_parameters(&source, Some(&script)), script.parameters());
     }
 
-    /// Those that others are worked out from too, though it is then compiled again.
+    /// This also covers a parameter that others are worked out from, although the script then
+    /// has to be compiled again.
     #[test]
     fn a_scripts_wording_is_the_same_whatever_its_values() {
         let source = format!("override a: f32 = 1.0; override b: f32 = a * 0.8;{SDF}");

@@ -1,6 +1,6 @@
-//! A pipeline's steps run at cells' corners alone, in the render world: far cheaper than a
-//! run, as no brick is filled. A rough look finds where the result reaches from it, and a
-//! forecast how many bricks a run would take.
+//! Runs a pipeline's steps only at the corners of cells, in the render world. This is far
+//! cheaper than a full run, because no bricks are filled. A rough look uses it to find how far
+//! the result reaches, and a forecast to count how many bricks a run would take.
 
 use std::sync::Arc;
 
@@ -21,12 +21,12 @@ use crate::{
     voxelization::GpuVoxelizer,
 };
 
-/// The most corners the mesh is sampled at before any of it is timed: about as many as the
-/// largest rough look has, which a GPU does in a few milliseconds for most meshes. Only a
-/// finer grid is split, and pays for it in frames waited.
+/// The most corners at which to sample the mesh before any of that work has been timed. This is
+/// about as many as the largest rough look has, which a GPU does in a few milliseconds for most
+/// meshes. Only a finer grid is split up, which costs it a few frames of waiting.
 const FIRST_CORNERS: u64 = 1 << 22;
 
-/// What a run at corners is of.
+/// What to run at the corners.
 #[derive(Clone)]
 pub(super) struct CornersPlan {
     pub(super) source: FieldSource,
@@ -34,22 +34,22 @@ pub(super) struct CornersPlan {
     pub(super) programs: Arc<[Arc<StepProgram>]>,
     pub(super) grid: SdfGrid,
     pub(super) bands: Bands,
-    /// How far to nudge what the steps read to see whether it matters, or 0 not to: see
-    /// [`distill_gpu::StepRunner::corners_work`].
+    /// How much to move the values that the steps read, to see whether they matter. 0 means not
+    /// to check this. See [`distill_gpu::StepRunner::corners_work`].
     pub(super) nudge: f32,
 }
 
 /// How far from its surface each field of a run holds its values, in voxels.
 #[derive(Clone, Debug)]
 pub(super) struct Bands {
-    /// What the steps start from.
+    /// For the field that the steps start from.
     pub(super) source: Band,
-    /// The output of each step that runs, in order.
+    /// For the output of each step that runs, in order.
     pub(super) steps: Vec<Band>,
 }
 
 impl Bands {
-    /// The surface's band for each of `steps` steps.
+    /// Just the surface's band, for each of `steps` steps.
     pub(super) fn surface(steps: usize) -> Self {
         Self {
             source: Band::SURFACE,
@@ -58,7 +58,7 @@ impl Bands {
     }
 }
 
-/// The GPU, and what in the render world works on it.
+/// The GPU, and what the render world uses to work on it.
 pub(super) struct Gpu<'a> {
     pub(super) device: &'a RenderDevice,
     pub(super) queue: &'a RenderQueue,
@@ -66,29 +66,29 @@ pub(super) struct Gpu<'a> {
     pub(super) steps: &'a GpuSteps,
 }
 
-/// Steps run at corners alone, partly recorded.
+/// Steps that run only at the corners, partly recorded.
 pub(super) struct CornersRun {
     plan: CornersPlan,
     part: Part,
     tally: BrickTally,
 }
 
-/// The part of a [`CornersRun`] being recorded, in slabs.
+/// The part of a [`CornersRun`] that is being recorded, in slabs.
 #[derive(Default)]
 enum Part {
     #[default]
     Start,
-    /// The layers of corners the mesh is sampled at.
+    /// Sampling the mesh. The items are layers of corners.
     Mesh(Box<Voxelization>, Slabs),
     Steps(Box<Steps>),
 }
 
-/// The steps' part: its slabs' items are those of their work.
+/// Running the steps. The items of its slabs are those of the steps' work.
 struct Steps {
     slabs: Slabs,
     work: StepsWork,
-    /// What the steps start from, and one more field: each step reads the one the step
-    /// before wrote, and writes the other.
+    /// The field that the steps start from, and one more. Each step reads the field that the
+    /// step before it wrote, and writes the other one.
     fields: [SparseSdf; 2],
 }
 
@@ -102,8 +102,9 @@ impl CornersRun {
         }
     }
 
-    /// Records as much more of it as may be in flight, calling `done` after each step with
-    /// its index and what it wrote, and returns whether all of it now is.
+    /// Records as much more of the run as may be in flight, and returns whether all of it has
+    /// now been recorded. After each step, calls `done` with the step's index and the field that
+    /// it wrote.
     pub(super) fn record(
         &mut self,
         gpu: &Gpu,
@@ -170,7 +171,7 @@ impl CornersRun {
         }
     }
 
-    /// Plans the steps' work from `start`, just recorded.
+    /// Plans the steps' work, which begins with `start`, a field that has just been recorded.
     fn steps_from(&mut self, start: SparseSdf, gpu: &Gpu, encoder: &mut Encoder) -> Part {
         self.tally.record(encoder.get(), &start);
         let CornersPlan {
@@ -185,7 +186,7 @@ impl CornersRun {
         let fields = [start, other];
         let work = programs.iter().enumerate().map(|(step, program)| {
             let [input, output] = [step, step + 1].map(|field| &fields[field % 2]);
-            // An object with nothing in it is exact everywhere.
+            // An object without a mesh starts from a field that is exact everywhere.
             let blank = step == 0 && matches!(source, FieldSource::Blank(_));
             let nudge = if blank { 0.0 } else { *nudge };
             let output = output.banded(bands.steps[step]);
@@ -199,7 +200,7 @@ impl CornersRun {
         }))
     }
 
-    /// What the last step wrote, once all of it is recorded.
+    /// The field that the last step wrote, once all of the run has been recorded.
     pub(super) fn result(&self) -> &SparseSdf {
         match &self.part {
             Part::Steps(steps) => &steps.fields[steps.work.steps() % 2],
@@ -207,7 +208,7 @@ impl CornersRun {
         }
     }
 
-    /// Has what it counted read back, once all of it is recorded.
+    /// Starts reading back what the run counted, once all of it has been recorded.
     pub(super) fn counts(self, encoder: &mut Encoder) -> CornersCounts {
         let counts = self.tally.finish();
         let reading = counts.clone();
@@ -216,19 +217,19 @@ impl CornersRun {
     }
 }
 
-/// What steps run at corners counted, on its way back from the GPU.
+/// What steps that ran at the corners counted, on its way back from the GPU.
 pub(super) struct CornersCounts(StepCounts);
 
-/// What steps run at corners counted.
+/// What steps that ran at the corners counted.
 pub(super) struct Counted {
-    /// The bricks what they start from needs.
+    /// The number of bricks that the field they start from needs.
     pub(super) source: u32,
-    /// What each step that runs needs and read.
+    /// What each step that runs needs, and how far it read.
     pub(super) steps: Vec<StepCount>,
 }
 
 impl Counted {
-    /// The most bricks a field needs.
+    /// The largest number of bricks that any of the fields needs.
     pub(super) fn bricks(&self) -> u32 {
         let steps = self.steps.iter().map(|count| count.bricks);
         steps.fold(self.source, u32::max)
@@ -236,7 +237,7 @@ impl Counted {
 }
 
 impl CornersCounts {
-    /// The counts, once back, without waiting.
+    /// The counts, if they have arrived. This does not wait.
     pub(super) fn poll(&self, device: &RenderDevice) -> Option<Result<Counted, ReadbackError>> {
         let counts = self.0.poll(device.wgpu_device())?;
         Some(counts.map(|mut counts| Counted {

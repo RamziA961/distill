@@ -1,5 +1,5 @@
-//! A field with nothing in it: the same distance everywhere, which an object with no mesh
-//! starts from.
+//! An empty field, which has the same distance everywhere. An object with no mesh starts from
+//! one.
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
@@ -16,7 +16,7 @@ use crate::{
 /// Must match `@workgroup_size` of `fill` in `blank.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// `Blank` in `blank.wesl`.
+/// Mirrors `Blank` in `blank.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuBlank {
@@ -24,7 +24,7 @@ struct GpuBlank {
     value: f32,
 }
 
-/// Makes fields that hold one distance everywhere: see `blank.wesl`.
+/// Makes fields that have a single distance everywhere: see `blank.wesl`.
 pub struct BlankFields {
     fill: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
@@ -45,9 +45,11 @@ impl BlankFields {
         })
     }
 
-    /// A field on `grid` that is `distance`, in model units, everywhere. It has no bricks but
-    /// is exact all the same, so a step reads it with [`crate::Band::EVERYWHERE`]. Records
-    /// into `encoder`; the field is written once the encoder is submitted.
+    /// Makes a field on `grid` whose value is `distance`, in model units, everywhere. The work
+    /// is recorded into `encoder`, and the field is written once the encoder is submitted.
+    ///
+    /// The field has no bricks, but it is still exact, so a step reads it with
+    /// [`crate::Band::EVERYWHERE`].
     pub fn record(
         &self,
         device: &wgpu::Device,

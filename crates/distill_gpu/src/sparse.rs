@@ -1,6 +1,6 @@
-//! A sparse field on the GPU: a coarse grid holding the field at every cell's corners, and
-//! bricks of fine voxels in the cells near the surface. See `sparse.wesl`, and
-//! `distill_core::SparseField`, which reads the same field on the CPU.
+//! A sparse field on the GPU. A coarse grid holds the field at every corner of the cells, and
+//! bricks of fine voxels hold it in the cells near the surface. See `sparse.wesl`, and
+//! `distill_core::SparseField`, which reads the same kind of field on the CPU.
 
 use std::sync::Arc;
 
@@ -18,27 +18,27 @@ use crate::{
     },
 };
 
-/// Values a brick holds along each side: its own [`BRICK`]³ voxels and the next cell's
-/// first layer. Must match `SIDE` in `sparse.wesl`.
+/// The number of values a brick holds along each side: its own [`BRICK`] voxels, and the first
+/// layer of the next cell. Must match `SIDE` in `sparse.wesl`.
 pub const BRICK_SIDE: u32 = BRICK + 1;
 
-/// Values each brick holds.
+/// The number of values that each brick holds.
 pub const BRICK_VOXELS: u32 = BRICK_SIDE * BRICK_SIDE * BRICK_SIDE;
 
-/// Cells along each axis of `grid`.
+/// The number of cells along each axis of `grid`.
 pub(crate) fn cells(grid: &SdfGrid) -> UVec3 {
     (grid.resolution + BRICK - 1) / BRICK
 }
 
-/// Bytes of the largest buffer a field for `grid` keeps: its values at the cells' corners,
-/// or its marks, one for each cell.
+/// The size in bytes of the largest buffer that a field for `grid` keeps. This holds either its
+/// values at the corners of the cells, or its marks, of which there is one for each cell.
 fn largest_buffer_bytes(grid: &SdfGrid) -> u64 {
     let cells = cells(grid).as_u64vec3();
     let corners = (cells + 1).element_product() * 4;
     corners.max(MARKS_HEADER_BYTES + cells.element_product() * 4)
 }
 
-/// The bytes of the largest storage buffer `device` binds.
+/// The size in bytes of the largest storage buffer that `device` can bind.
 fn most_buffer_bytes(device: &wgpu::Device) -> u64 {
     let limits = device.limits();
     limits
@@ -46,23 +46,26 @@ fn most_buffer_bytes(device: &wgpu::Device) -> u64 {
         .min(limits.max_buffer_size)
 }
 
-/// Bytes of a field's counter: its count, flags, the first brick of the latest round of
-/// bricks given and of the part of it being written, how far its step read inside and
-/// outside its input's surface, and padding. Mirrors `Counter` in `sparse.wesl`.
+/// The size in bytes of a field's counter, which mirrors `Counter` in `sparse.wesl`. It holds:
+///
+/// - how many bricks were given out, and the flags
+/// - the first brick of the latest round, and of the part of it that is being written
+/// - how far the step read inside and outside its input's surface
+/// - padding
 const COUNTER_BYTES: u64 = 32;
 
-/// Bytes before a field's marks: how many cells the latest round of a step found leaks
-/// in, and padding. Mirrors `Marks` in `sparse.wesl`.
+/// The number of bytes before a field's marks, which mirrors `Marks` in `sparse.wesl`. They hold
+/// the number of cells that the surface leaked into in the latest round, and padding.
 const MARKS_HEADER_BYTES: u64 = 16;
 
-/// A sparse field, and how far from its surface it holds values in bricks.
+/// A sparse field, together with how far from its surface it holds values in bricks.
 #[derive(Clone, Copy, Debug)]
 pub struct Banded<'a> {
     pub field: &'a SparseSdf,
     pub band: Band,
 }
 
-/// Why a pool could not be made.
+/// Why a pool could not be created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{count} bricks are more than this GPU's largest 3D texture, {side} texels a side, holds")]
 pub struct TooManyBricks {
@@ -70,27 +73,29 @@ pub struct TooManyBricks {
     pub side: u32,
 }
 
-/// A field held sparsely on the GPU, for one grid: its coarse grid, its table of bricks and
-/// the pool they are in. Whatever writes it fills them; see [`crate::Voxelizer`].
+/// A field that is stored sparsely on the GPU, for one grid. It has a coarse grid, a table of
+/// bricks, and a pool that holds the bricks. They are filled in by whatever writes the field;
+/// see [`crate::Voxelizer`].
 pub struct SparseSdf {
     grid: SdfGrid,
     grid_uniform: wgpu::Buffer,
-    /// The field at the cells' corners, in voxels, `cells + 1` along each axis, x fastest.
+    /// The field at the corners of the cells, in voxels. There are `cells + 1` corners along
+    /// each axis, with x changing fastest.
     coarse: wgpu::Buffer,
-    /// Each cell's brick, or none.
+    /// The brick of each cell, or a marker for none.
     table: wgpu::Buffer,
-    /// Each brick's cell, as many as there are cells.
+    /// The cell of each brick. There is room for as many bricks as there are cells.
     brick_cells: wgpu::Buffer,
-    /// How many bricks were given out, which can pass the pool's capacity, and the flags
-    /// of the step that wrote it: see [`FieldFlags`].
+    /// How many bricks were given out, which can be more than the pool holds, and the flags of
+    /// the step that wrote the field: see [`FieldFlags`].
     counter: wgpu::Buffer,
-    /// The workgroups of an indirect dispatch over the bricks in the pool.
+    /// The number of workgroups for an indirect dispatch over the bricks in the pool.
     dispatch: wgpu::Buffer,
-    /// The cells a step writing it found its surface leaked into, and how many: see
-    /// `Marks` in `sparse.wesl`.
+    /// The cells that the surface leaked into while a step wrote the field, and how many there
+    /// are: see `Marks` in `sparse.wesl`.
     marks: wgpu::Buffer,
     pool: Pool,
-    /// Samples the pool linearly, within one brick at a time.
+    /// Samples the pool with linear interpolation, always within a single brick.
     sampler: wgpu::Sampler,
 }
 
@@ -103,18 +108,20 @@ impl std::fmt::Debug for SparseSdf {
     }
 }
 
-/// The bricks' pool: a 3D atlas of bricks, each [`BRICK_SIDE`]³ texels.
+/// The pool of bricks: a 3D texture used as an atlas, in which each brick takes [`BRICK_SIDE`]³
+/// texels.
 struct Pool {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// Bricks it holds: at least as many as were asked for, as an atlas is whole rows.
+    /// The number of bricks that the pool holds. This is at least as many as were asked for,
+    /// because an atlas consists of whole rows.
     capacity: u32,
-    /// Bricks it was asked to hold.
+    /// The number of bricks that were asked for.
     asked: u32,
 }
 
 impl SparseSdf {
-    /// A field for `grid` with room for `capacity` bricks, holding nothing yet.
+    /// Creates a field for `grid` with room for `capacity` bricks. It holds nothing yet.
     pub fn new(
         device: &wgpu::Device,
         grid: &SdfGrid,
@@ -127,7 +134,7 @@ impl SparseSdf {
             grid.resolution
         );
         let cells = cells(grid);
-        // Copied to read back, or written from the CPU.
+        // These buffers are copied to be read back, or are written from the CPU.
         let storage = wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
@@ -158,8 +165,7 @@ impl SparseSdf {
         })
     }
 
-    /// The field `field` holds, put on the GPU as half floats, with room for its bricks and
-    /// no more.
+    /// Puts `field` on the GPU as half floats, with just enough room for its bricks.
     pub fn upload(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -168,7 +174,7 @@ impl SparseSdf {
         let grid = field.grid();
         let count = u32::try_from(field.brick_count()).expect("fewer bricks than cells");
         let sdf = Self::new(device, &grid, count)?;
-        // In voxels, rounded to half floats as the GPU's own fields are.
+        // Convert to voxels and round to half floats, as the GPU's own fields are.
         let coarse: Vec<f32> = field
             .coarse()
             .iter()
@@ -221,7 +227,7 @@ impl SparseSdf {
         Ok(sdf)
     }
 
-    /// It, as a field holding values in bricks within `band` of its surface.
+    /// This field, marked as holding values in bricks within `band` of its surface.
     pub fn banded(&self, band: Band) -> Banded<'_> {
         Banded { field: self, band }
     }
@@ -230,18 +236,18 @@ impl SparseSdf {
         &self.grid
     }
 
-    /// Bricks the pool holds.
+    /// The number of bricks that the pool holds.
     pub fn capacity(&self) -> u32 {
         self.pool.capacity
     }
 
-    /// Bricks the pool was asked to hold, which [`Self::capacity`] rounds up: what tells
-    /// whether this field is as large as one made anew would be.
+    /// The number of bricks that the pool was asked to hold, before [`Self::capacity`] rounded
+    /// it up. Use this to tell whether the field is as large as a newly created one would be.
     pub fn asked_capacity(&self) -> u32 {
         self.pool.asked
     }
 
-    /// Bytes the pool takes on the GPU.
+    /// The number of bytes that the pool takes on the GPU.
     pub fn pool_bytes(&self) -> u64 {
         let size = self.pool.texture.size();
         u64::from(size.width)
@@ -250,7 +256,7 @@ impl SparseSdf {
             * u64::from(crate::SDF_TEXEL_BYTES)
     }
 
-    /// Makes the pool hold `capacity` bricks, dropping what it held.
+    /// Makes the pool hold `capacity` bricks. Its contents are lost.
     pub fn set_capacity(
         &mut self,
         device: &wgpu::Device,
@@ -260,8 +266,8 @@ impl SparseSdf {
         Ok(())
     }
 
-    /// Records reading back how many bricks the field's cells asked for, after the work
-    /// recorded before it in `encoder`. Start reading once the encoder is submitted.
+    /// Records reading back how many bricks the field's cells asked for, after the work already
+    /// recorded in `encoder`. Start the read once the encoder is submitted.
     pub fn record_count(
         &self,
         device: &wgpu::Device,
@@ -272,17 +278,17 @@ impl SparseSdf {
         BrickCount(Arc::new(WordProbe::new(readback)))
     }
 
-    /// Whether a field for `grid` fits `device`: whether the largest buffer it keeps, or
-    /// any step run on it takes, fits the GPU's largest storage binding. A field is made
-    /// only for a grid that fits.
+    /// Whether a field for `grid` fits on `device`. The largest buffer that the field keeps, and
+    /// the largest that any step run on it needs, must both fit in the GPU's largest storage
+    /// binding. Fields are only created for grids that fit.
     pub fn fits(device: &wgpu::Device, grid: &SdfGrid) -> bool {
         let most = most_buffer_bytes(device);
         largest_buffer_bytes(grid) <= most
             && step_scratch::fits(cells(grid), &device.limits(), most)
     }
 
-    /// The most bricks a pool on `device` holds: as many as its largest 3D texture does,
-    /// and as any step can run on.
+    /// The most bricks that a pool on `device` can hold. This is limited by the largest 3D
+    /// texture, and by the number of bricks that every step can run on.
     pub fn most_bricks(device: &wgpu::Device) -> u32 {
         let limits = device.limits();
         let most = limits.max_texture_dimension_3d / BRICK_SIDE;
@@ -294,19 +300,20 @@ impl SparseSdf {
         &self.grid_uniform
     }
 
-    /// The field at the cells' corners, which `sparse_field.wesl` binds as `field_coarse`.
-    /// This and [`Self::table`], [`Self::pool_view`] and [`Self::sampler`] are for a host
-    /// binding the field in a group of its own, under a `sparse_field` module of its own.
+    /// The field at the corners of the cells, which `sparse_field.wesl` binds as `field_coarse`.
+    ///
+    /// This method, [`Self::table`], [`Self::pool_view`] and [`Self::sampler`] are for programs
+    /// that bind the field in their own bind group, with their own `sparse_field` module.
     pub fn coarse(&self) -> &wgpu::Buffer {
         &self.coarse
     }
 
-    /// Each cell's brick: `field_table`.
+    /// The brick of each cell, bound as `field_table`.
     pub fn table(&self) -> &wgpu::Buffer {
         &self.table
     }
 
-    /// Samples the pool: `field_sampler`.
+    /// The sampler for the pool, bound as `field_sampler`.
     pub fn sampler(&self) -> &wgpu::Sampler {
         &self.sampler
     }
@@ -315,8 +322,8 @@ impl SparseSdf {
         &self.brick_cells
     }
 
-    /// Its counter, `COUNTER_BYTES` long: the bricks given out, and the flags of what the
-    /// step that wrote it found, as [`crate::FieldFlags`].
+    /// The field's counter, which is `COUNTER_BYTES` long. It holds the number of bricks given
+    /// out, and the flags that the step that wrote the field set, as [`crate::FieldFlags`].
     pub fn counter(&self) -> &wgpu::Buffer {
         &self.counter
     }
@@ -333,12 +340,13 @@ impl SparseSdf {
         &self.pool.texture
     }
 
-    /// The pool of bricks: `field_pool`.
+    /// The pool of bricks, bound as `field_pool`.
     pub fn pool_view(&self) -> &wgpu::TextureView {
         &self.pool.view
     }
 
-    /// The layout of the bind group [`Self::read_group`] makes: `sparse.wesl`'s group 0.
+    /// The layout of the bind group that [`Self::read_group`] creates, which is group 0 of
+    /// `sparse.wesl`.
     pub(crate) fn read_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         group_layout(
             device,
@@ -347,7 +355,7 @@ impl SparseSdf {
         )
     }
 
-    /// The bind group reading this field through `sparse.wesl`, in `layout` from
+    /// The bind group through which `sparse.wesl` reads this field. `layout` comes from
     /// [`Self::read_layout`].
     pub(crate) fn read_group(
         &self,
@@ -369,9 +377,10 @@ impl SparseSdf {
     }
 }
 
-/// The bricks along x, y and z of an atlas holding at least `capacity` bricks, one at the
-/// least, at most `most` along any axis: as few layers as it can be, then as few rows in
-/// each, then as few bricks in each row, so it holds less than a row more than asked.
+/// The size of an atlas for `capacity` bricks, in bricks along x, y and z. It has at least one
+/// brick, and at most `most` along any axis. It uses as few layers as possible, then as few rows
+/// in each layer, then as few bricks in each row. It therefore holds less than one row more than
+/// was asked for.
 fn atlas(capacity: u32, most: u32) -> (u32, u32, u32) {
     let capacity = capacity.max(1);
     let deep = capacity.div_ceil(most * most).max(1);
@@ -380,18 +389,18 @@ fn atlas(capacity: u32, most: u32) -> (u32, u32, u32) {
     (across, down, deep)
 }
 
-/// The most bricks that can be asked of [`atlas`] without getting more than `capacity`, as it rounds
-/// up. `most` is how many bricks fit along an axis.
+/// The most bricks that can be asked of [`atlas`] without it holding more than `capacity`, given
+/// that it rounds up. `most` is the number of bricks that fit along an axis.
 fn most_asked(capacity: u32, most: u32) -> u32 {
-    // Rounding up adds less than one brick to each row.
+    // Rounding up adds less than one brick for each row.
     let rows = capacity.div_ceil(most) + capacity.div_ceil(most.saturating_mul(most));
     let all = most.saturating_mul(most).saturating_mul(most);
     all.min(capacity.saturating_sub(rows)).max(1)
 }
 
 impl Pool {
-    /// A pool of at least `capacity` bricks, at least one, laid out as an atlas no wider than
-    /// the device's largest 3D texture along any axis.
+    /// Creates a pool for at least `capacity` bricks, and at least one. No side of its atlas is
+    /// larger than the device's largest 3D texture.
     fn new(device: &wgpu::Device, capacity: u32) -> Result<Self, TooManyBricks> {
         let side = device.limits().max_texture_dimension_3d;
         let most = (side / BRICK_SIDE).max(1);
@@ -406,10 +415,10 @@ impl Pool {
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST;
-        // A browser wipes a texture as it is first used. Chromium's have the GPU clear one that
-        // can be drawn to, but copy zeros into any other from the CPU's memory: for a large
-        // pool that takes about 60 ms, which also makes the work it is timed with seem slow,
-        // and what follows be cut into needlessly small parts.
+        // A browser clears every texture before its first use. Chromium does this on the GPU for
+        // textures that can be drawn to, but for all others it copies zeros from the CPU's
+        // memory. For a large pool, that takes about 60 ms. It also makes the work that is timed
+        // along with it look slow, so that the work after it is cut into needlessly small parts.
         if cfg!(target_arch = "wasm32") {
             usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
         }
@@ -441,7 +450,8 @@ mod tests {
     use super::*;
     use crate::shaders::{self, tests::binding_size};
 
-    /// Asking for up to the most that may be asked never gives an atlas larger than the limit.
+    /// However many bricks are asked for, up to the most that may be, the atlas is never larger
+    /// than the limit.
     #[test]
     fn an_atlas_rounds_up_to_no_more_than_the_steps_take() {
         for most in [28, 227, 1820] {
@@ -462,8 +472,8 @@ mod tests {
         }
     }
 
-    /// An atlas holds what it is asked for, and less than a row of its widest layer more:
-    /// one brick past a full layer takes a second layer of one row, not a whole one.
+    /// An atlas holds at least what it is asked for, and at most almost one row more. One brick
+    /// past a full layer, for example, adds a second layer with a single row, not a whole layer.
     #[test]
     fn an_atlas_holds_what_it_is_asked_for_and_little_more() {
         let most = 227;
@@ -494,7 +504,8 @@ mod tests {
 
     #[test]
     fn the_field_bindings_match_uploaded_layouts() {
-        // Imported, the field's bindings are renamed: check them in their own module.
+        // When the module is imported, the field's bindings are renamed, so check them in their
+        // own module.
         let sparse = shaders::LIBRARY
             .into_iter()
             .find(|file| file.name == "sparse_field")

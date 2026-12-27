@@ -1,19 +1,19 @@
-// The ray each fragment of the raymarcher marches, in the grid's space, and how a view
-// writes what it found along it: a colour and the depth of the point it stands for.
+// The ray that the raymarcher marches for each fragment, in the grid's space. Also how a view
+// writes what it found: a colour, and the depth of the point that the colour belongs to.
 
 import bevy_pbr::render::mesh_view_bindings::view;
 
-// Maps world space to the grid's space and back. Updated when the entity moves.
+// Converts from world space to the grid's space, and back. Updated when the entity moves.
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var<uniform> local_from_world: mat4x4<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var<uniform> world_from_local: mat4x4<f32>;
 
-// The ray from the camera through a fragment: `origin + dir * t`, in the grid's space. It
-// crosses the grid from `t_in` to `t_out`, and the section keeps `t_start` to `t_end` of
-// it, an empty part when `t_start > t_end`. `far` is the fragment itself, on the far side
-// of the proxy cuboid, where a view draws a ray that met nothing to stand at.
+// The ray from the camera through a fragment, `origin + dir * t`, in the grid's space. It is in
+// the grid from `t_in` to `t_out`. The section keeps the part from `t_start` to `t_end`, which
+// is empty if `t_start > t_end`. `far` is the fragment itself, on the far side of the box. A
+// view uses it as the position of a ray that met nothing.
 struct Ray {
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -33,8 +33,8 @@ struct Output {
     @builtin(frag_depth) depth: f32,
 }
 
-// `color` drawn at `p_local`, a point in the grid's space, so it hides what lies behind it
-// and is hidden by what lies in front.
+// Draws `color` at `p_local`, a point in the grid's space. It then covers what lies behind that
+// point, and is covered by what lies in front of it.
 fn drawn_at(color: vec4<f32>, p_local: vec3<f32>) -> Output {
     var out: Output;
     out.color = color;

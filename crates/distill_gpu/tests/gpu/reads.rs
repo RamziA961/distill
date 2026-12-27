@@ -1,6 +1,6 @@
-//! How far from its input's surface a step reads where it matters: noted by a run where its
-//! input did not hold what it read, and by a rough look, at cells' corners alone, before it
-//! runs.
+//! Tests finding how far from its input's surface a step reads values that matter. A run records
+//! this where its input did not hold what it read. A rough look finds it before the run, using
+//! only the corners of the cells.
 
 use distill_core::{Aabb, BRICK, Bvh, SdfGrid};
 use distill_gpu::{
@@ -11,7 +11,8 @@ use glam::{Quat, Vec3};
 
 use super::{gpu, record, voxelize::cube};
 
-/// A cube's half side, about the origin, tilted so no face lies along the grid.
+/// Half the length of the cube's side. The cube is centred on the origin and tilted, so that no
+/// face lies along the grid.
 const HALF: f32 = 0.75;
 
 fn bvh() -> Bvh {
@@ -19,7 +20,8 @@ fn bvh() -> Bvh {
     Bvh::build(&cube(Vec3::ZERO, HALF, tilt), 4).unwrap()
 }
 
-/// The grid the runs go over: the cube with room for a far shape, about 0.027 a voxel.
+/// The grid for the runs. It holds the cube and has room for a distant shape. Its voxels are
+/// about 0.027 wide.
 fn grid() -> SdfGrid {
     SdfGrid::fit(&Aabb::new(Vec3::splat(-2.5), Vec3::splat(2.5)), 192, 2).unwrap()
 }
@@ -38,8 +40,8 @@ fn step<T>(
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// How far `source`, with `values`, reads where it matters when run once from the cube
-/// voxelized to hold `input_band`, into a field holding the surface's band.
+/// How far `source`, with `values`, reads values that matter in a single run. Its input is the
+/// cube, voxelized to hold `input_band`, and its output holds the surface's band.
 fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
     let (device, queue) = gpu();
     let grid = grid();
@@ -70,9 +72,9 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
     counts.wait(&device).unwrap()[0].reads
 }
 
-/// How far `source`, with `values`, reads where it matters, as a rough look at the cube
-/// over a grid of cells about 0.094 a side finds it, for a run on a grid with voxels a
-/// tenth as wide.
+/// How far a rough look says that `source`, with `values`, reads values that matter. It looks at
+/// the cube over a grid with cells about 0.094 wide, on behalf of a run whose voxels are a tenth
+/// of that.
 fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let (device, queue) = gpu();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 512, 2).unwrap();
@@ -117,9 +119,9 @@ const FAR_BOX: &str = "import distill::sdf::box;
         return min(d, box(p - vec3<f32>(2.0, 0.0, 0.0), vec3<f32>(0.2)));
     }";
 
-/// A shell's inner wall lies 24 voxels in, past the band the cube holds: the run notes
-/// that it read that far inside, give or take the band, and nothing outside. Held that
-/// deep, it reads nothing it did not hold.
+/// A shell's inner wall is 24 voxels deep, past the band that the cube holds. The run records
+/// that it read that far inside, give or take the band, and nothing outside. If the cube holds
+/// values that deep, the run finds nothing missing.
 #[test]
 fn a_run_notes_how_far_it_read_past_its_input() {
     let grid = grid();
@@ -140,8 +142,9 @@ fn a_run_notes_how_far_it_read_past_its_input() {
     assert_eq!(run_reads(SHELL, &values, held), Reads::default());
 }
 
-/// A blur averages so many values that none matters much alone, and still the run notes how far
-/// it read, both ways. Held as far as it reaches, it reads nothing it did not hold.
+/// A blur averages so many values that no single one matters much. The run still records how far
+/// it read in both directions. If the input holds values as far as the blur reaches, the run
+/// finds nothing missing.
 #[test]
 fn a_run_notes_how_far_a_blur_read() {
     let radius = 16.0;
@@ -164,16 +167,16 @@ fn a_run_notes_how_far_a_blur_read() {
     assert_eq!(run_reads(blur, &values, held), Reads::default());
 }
 
-/// Where a box far from the cube is the surface, the step reads the cube's field far out,
-/// outside its bricks, but its result does not depend on it there: the run notes nothing.
+/// Where the surface is that of a box far from the cube, the step reads the cube's field far
+/// outside its bricks. The result does not depend on it there, so the run records nothing.
 #[test]
 fn a_run_notes_nothing_it_does_not_depend_on() {
     assert_eq!(run_reads(FAR_BOX, &[], Band::SURFACE), Reads::default());
 }
 
-/// A step that reads the difference of two values 20 voxels apart, both outside the cube's
-/// bricks: nudged up or down together they cancel, so only nudging them apart shows that
-/// they matter.
+/// This step reads the difference between two values that are 20 voxels apart, both outside the
+/// cube's bricks. If both are moved up or down together, the changes cancel out. Only moving
+/// them separately shows that they matter.
 #[test]
 fn a_run_notes_values_that_matter_through_their_difference() {
     let reads = run_reads(
@@ -188,11 +191,12 @@ fn a_run_notes_values_that_matter_through_their_difference() {
     assert!(reads.inside > 0.0 || reads.outside > 0.0, "{reads:?}");
 }
 
-/// Rounding the corners' values to half floats moves a reading by about this much.
+/// About how much a measured distance can change because the corners' values are rounded to half
+/// floats.
 const ROUGH_SLACK: f32 = 0.01;
 
-/// An offset moves the surface outward by what it reads: the look finds it reads that far
-/// outside, and nothing inside.
+/// An offset moves the surface outward. The rough look finds that it reads as far outside as it
+/// moves the surface, and nothing inside.
 #[test]
 fn a_look_finds_how_far_an_offset_reads() {
     let reads = look_reads(OFFSET, &[("amount", 0.3)]);
@@ -200,8 +204,8 @@ fn a_look_finds_how_far_an_offset_reads() {
     assert!(reads.inside < ROUGH_SLACK, "{reads:?}");
 }
 
-/// A shell's walls lie its thickness inside and outside its input's surface: the look finds
-/// it reads that far each way.
+/// This shell's walls lie its thickness inside and outside its input's surface. The rough look
+/// finds that it reads that far in both directions.
 #[test]
 fn a_look_finds_how_far_a_shell_reads() {
     let reads = look_reads(
@@ -213,8 +217,9 @@ fn a_look_finds_how_far_a_shell_reads() {
     assert!((reads.outside - 0.1).abs() < ROUGH_SLACK, "{reads:?}");
 }
 
-/// A union with a shape far from the model, and a move, read the model's field only where
-/// it is the surface, as far out as their own: neither reads further.
+/// A union with a distant shape and a move both read the model's field only where it forms the
+/// surface, and only as far out as their own band. The rough look finds that neither reads
+/// further.
 #[test]
 fn a_look_finds_a_union_and_a_move_read_no_further() {
     for source in [
@@ -230,8 +235,9 @@ fn a_look_finds_a_union_and_a_move_read_no_further() {
     }
 }
 
-/// Steps run at corners alone on the grid of a run count the bricks the run gives: the
-/// mesh's, and each step's to hold a band deeper than the surface's.
+/// When steps run only at the corners of a run's grid, they count the bricks that the run would
+/// give out. This includes the mesh's bricks, and those of each step whose band is deeper than
+/// the surface's.
 #[test]
 fn corners_count_the_bricks_a_run_gives() {
     let (device, queue) = gpu();

@@ -1,8 +1,8 @@
-//! Handles on the section plane, drawn over the model: an arrow from the plane's centre
-//! towards the side cut away, which a drag slides along the way the plane faces, and two
-//! rings around the centre, which a drag turns about the plane's own axes to tilt it. The
-//! plane stays through the same point as it tilts. The camera does not orbit while the
-//! pointer is on a handle.
+//! The handles on the section plane, drawn on top of the model. An arrow goes from the plane's
+//! centre towards the side that is cut away. Dragging it slides the plane in the direction that
+//! it faces. Two rings around the centre tilt the plane. Dragging one turns the plane around one
+//! of its own axes, while its centre stays in place. The camera does not orbit while the pointer
+//! is on a handle.
 
 use std::f32::consts::{PI, TAU};
 
@@ -17,18 +17,18 @@ use handles::{Handles, Part, PlaneAxes};
 
 mod handles;
 
-/// How near the cursor must come to a handle to take it, in logical pixels.
+/// How close the cursor must be to a handle to grab it, in logical pixels.
 const GRAB_PIXELS: f32 = 10.0;
 
-/// The section handles' lines: drawn over the model, so the plane can be grabbed wherever
-/// it is.
+/// The group for the lines of the section's handles. They are drawn on top of the model, so that
+/// the plane can always be grabbed.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct SectionGizmos;
 
 pub struct SectionGizmoPlugin;
 
-/// The system that moves the section with its handles. What else takes the pointer in the
-/// view runs after, and gives way to it.
+/// The system that moves the section with its handles. Anything else in the view that uses the
+/// pointer runs after this, and only gets it if the handles do not need it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SectionHandles;
 
@@ -52,36 +52,38 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 3.0;
 }
 
-/// A handle being dragged.
+/// A handle that is being dragged.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
-    /// The plane it is on.
+    /// The plane that the handle is on.
     plane: Entity,
     part: Part,
     drag: Drag,
 }
 
-/// What a drag started from. Positions and directions are in the plane's grid space.
+/// The state at the start of a drag. Positions and directions are in the space of the plane's
+/// grid.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
     Slide {
-        /// The point on the plane nearest the grid's centre, when the drag began.
+        /// The point on the plane that was closest to the grid's centre when the drag began.
         point: Vec3,
-        /// Where along the way the plane faces the cursor took the arrow.
+        /// Where the cursor grabbed the arrow, as a distance in the direction that the plane
+        /// faces.
         along: f32,
     },
     Tilt {
-        /// The point the plane turns about and stays through.
+        /// The point around which the plane turns, and which stays on it.
         centre: Vec3,
-        /// The axis it turns about.
+        /// The axis around which the plane turns.
         axis: Vec3,
-        /// The way the plane faced when the drag began.
+        /// The direction that the plane faced when the drag began.
         direction: Vec3,
-        /// Whether the axis points towards the camera, which decides which way a turn of
-        /// the cursor on screen turns the plane. Fixed for the drag, so a ring seen edge-on
-        /// does not swap ways halfway.
+        /// Whether the axis points towards the camera. This decides in which direction the plane
+        /// turns when the cursor moves around on screen. It does not change during the drag, so
+        /// that a ring seen edge-on does not suddenly turn the other way.
         towards_camera: bool,
-        /// The cursor's angle on screen around the plane's centre, last frame.
+        /// The angle of the cursor on screen around the plane's centre in the last frame.
         last: f32,
         /// How far the plane has turned since the drag began.
         turned: f32,
@@ -89,7 +91,8 @@ enum Drag {
 }
 
 impl Grab {
-    /// Takes handle `part` of `handles`, whose plane faces `direction`, at `cursor`.
+    /// Grabs the handle `part` of `handles` with the cursor at `cursor`. Their plane faces
+    /// `direction`.
     fn take(
         handles: &Handles,
         part: Part,
@@ -123,7 +126,8 @@ impl Grab {
         })
     }
 
-    /// Moves `section` as the cursor, now at `cursor`, drags the handle.
+    /// Moves `section` along with the handle that is being dragged, now that the cursor is at
+    /// `cursor`.
     fn follow(
         &mut self,
         handles: &Handles,
@@ -132,8 +136,8 @@ impl Grab {
         cursor: Vec2,
     ) -> Option<()> {
         match &mut self.drag {
-            // Measured from where the drag began, not from the plane's centre now: that
-            // moves with the drag, and measuring from it would feed each move into the next.
+            // Measure from where the drag began, and not from the plane's current centre. The
+            // centre moves during the drag, so each movement would affect the next one.
             Drag::Slide { point, along } => {
                 let direction = section.direction;
                 let now = handles.along_ray(*point, direction, view.ray(cursor)?)?;
@@ -160,7 +164,8 @@ impl Grab {
     }
 }
 
-/// Draws each section plane's handles, and moves or tilts the section while one is dragged.
+/// Draws the handles of each section plane, and moves or tilts the section while one of them is
+/// dragged.
 #[allow(clippy::too_many_arguments)]
 fn drag_section(
     mut section: ResMut<SectionView>,
@@ -227,7 +232,7 @@ fn drag_section(
     }
 }
 
-/// The handle under `cursor`, the nearest if several are.
+/// The handle under `cursor`, or the closest one if there are several.
 fn nearest<'a>(
     handles: &'a [Handles],
     direction: Vec3,
@@ -245,19 +250,20 @@ fn nearest<'a>(
         .map(|(handles, part, _)| (handles, part))
 }
 
-/// The angle of `offset` on screen, from the right towards the bottom.
+/// The angle of `offset` on screen, which goes from the right towards the bottom.
 fn screen_angle(offset: Vec2) -> f32 {
     offset.y.atan2(offset.x)
 }
 
-/// `angle` brought into -π..π, so a step across the angle's seam is a small step.
+/// `angle`, brought into the range from -π to π, so that a small movement across the jump in the
+/// angle is still a small change.
 fn wrap_angle(angle: f32) -> f32 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
-/// How far the plane turns about the ring's axis for a turn of the cursor on screen.
-/// Seen from the side the axis points to, a positive turn about it is anticlockwise; on
-/// screen, whose y runs down, that is a falling angle.
+/// How far to turn the plane around the ring's axis when the cursor turns by `on_screen`. Seen
+/// from the side that the axis points to, a positive turn around it is anticlockwise. On screen,
+/// y goes downwards, so the angle gets smaller.
 fn turn_for(on_screen: f32, towards_camera: bool) -> f32 {
     if towards_camera {
         -on_screen
@@ -278,13 +284,13 @@ mod tests {
 
     #[test]
     fn turning_the_cursor_turns_the_plane_the_way_it_looks() {
-        // Seen down -Z, with screen x along world x and screen y along world -y, a ring
-        // about +Z (towards the camera): the cursor turned from screen right to screen top
-        // must take the plane's X towards Y.
+        // The camera looks down -Z, so x on screen is x in the world, and y on screen is -y in
+        // the world. The ring is around +Z, which points towards the camera. If the cursor turns
+        // from the right of the screen to the top, the plane's X must move towards Y.
         let on_screen = wrap_angle(screen_angle(vec2(0.0, -1.0)) - screen_angle(vec2(1.0, 0.0)));
         let turned = Quat::from_axis_angle(Vec3::Z, turn_for(on_screen, true)) * Vec3::X;
         assert!(turned.abs_diff_eq(Vec3::Y, 1e-6));
-        // The same ring seen from behind turns the other way.
+        // Seen from behind, the same ring turns the other way.
         let turned = Quat::from_axis_angle(-Vec3::Z, turn_for(on_screen, false)) * Vec3::X;
         assert!(turned.abs_diff_eq(Vec3::Y, 1e-6));
     }

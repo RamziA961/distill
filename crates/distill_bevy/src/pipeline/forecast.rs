@@ -1,10 +1,11 @@
-//! How many bricks a run of an entity's steps would take, counted at cells' corners alone
-//! on the very grid it would run on, in the render world: the corners are what a run gives
-//! bricks by. So the mesh is voxelized at a resolution its steps fit at the first time,
-//! rather than run there to find that they do not.
+//! Counts how many bricks a run of an entity's steps would take, in the render world. The steps
+//! run only at the corners of the cells, on the same grid that the run would use, as a run
+//! decides by the corners which cells get bricks. The mesh can then be voxelized right away at a
+//! resolution where its steps fit, instead of running them first to find out that they do not.
 //!
-//! Bricks a run gives past its corners, for detail finer than a cell, are not counted, so a
-//! run is still checked, and the mesh voxelized again should it take too many.
+//! A run also gives out bricks that the corners do not show, for detail finer than a cell. These
+//! are not counted, so each run is still checked, and if it takes too many bricks, the mesh is
+//! voxelized again.
 
 use bevy::{
     ecs::system::{
@@ -28,12 +29,12 @@ use crate::{
     voxelization::{FittedGrid, GpuVoxelizer, fits_gpu},
 };
 
-/// The most resolutions tried: each is fitted to the count before, so the second mostly
-/// fits.
+/// The largest number of resolutions to try. Each is chosen using the count before it, so the
+/// second one usually fits.
 const MOST_TRIES: u32 = 6;
 
-/// The least fine the resolution the mesh has may be and be kept, as a fraction of the one
-/// its steps' bricks ask for.
+/// The mesh keeps its resolution if that is at least this fraction of the resolution that the
+/// steps' bricks ask for.
 const KEPT_FROM: f64 = 0.9;
 
 pub(super) struct ForecastPlugin;
@@ -44,27 +45,30 @@ impl Plugin for ForecastPlugin {
     }
 }
 
-/// Asks for a forecast of the bricks an entity's steps take, until it is in.
+/// Asks for a forecast of how many bricks an entity's steps take. Stays on the entity until the
+/// forecast has arrived.
 #[derive(Component, Clone)]
 pub(super) struct Forecast {
     pub(super) request: RequestId,
     pub(super) steps: StepSet,
-    /// What the grid is to be fitted to.
+    /// What to fit the grid to.
     pub(super) needs: Needs,
-    /// The band to voxelize the mesh with, at least as deep as its first step needs: deeper,
-    /// as it may be now, only if that fits.
+    /// The band to voxelize the mesh with. It is at least as deep as the first step needs. It
+    /// may be deeper, as it already is now, but only if that fits.
     pub(super) holds: MeshBand,
-    /// The resolution the mesh is voxelized at now, kept if the steps fit there about as
-    /// finely as anywhere, so a value dragged does not voxelize it again on every change.
+    /// The resolution that the mesh is voxelized at now. It is kept if the steps fit there and
+    /// it is about as fine as possible, so that dragging a value does not voxelize the mesh
+    /// again on every change.
     pub(super) now: Option<u32>,
-    /// How many times the bricks counted a run is thought to take.
+    /// How many times the counted bricks a run is expected to take.
     pub(super) unseen: f32,
-    /// Whether they are counted again for a run that took clearly fewer.
+    /// Whether this is a recount, made because a run took clearly fewer bricks.
     pub(super) recounted: bool,
 }
 
 impl Forecast {
-    /// The resolution to try after the steps took `bricks` on `fitted`, too many.
+    /// The resolution to try next, after the steps took `bricks` on `fitted`, which was too
+    /// many.
     fn coarser(&self, fitted: &FittedGrid, bricks: u32) -> u32 {
         let deep = (self.needs.bands.iter().chain([&self.holds]))
             .map(|band| band.deep_cells(&fitted.grid))
@@ -77,25 +81,25 @@ impl Forecast {
     }
 }
 
-/// Room for `bricks` and a little more, as a run gives some that no count at corners sees,
-/// and so a value dragged a little further fits too.
+/// Room for `bricks` and a few more. A run gives out some bricks that no count at the corners
+/// sees, and this also leaves room for a value that is dragged a little further.
 pub(super) fn with_slack(bricks: u32) -> u32 {
     bricks.saturating_add(bricks / 4)
 }
 
-/// Counting the bricks an entity's steps take.
+/// Counts the bricks that an entity's steps take.
 pub(super) struct ForecastJob;
 
 pub(super) struct Job {
     source: FieldSource,
     forecast: Forecast,
-    /// What the resolutions tried so far have found: the one to have it coarsened to.
+    /// The coarser resolution found so far, by the resolutions already tried.
     coarsened: Option<Coarsened>,
     tries: u32,
     stage: Stage,
 }
 
-/// How far a [`Job`]'s count at one resolution has got.
+/// The progress of a [`Job`]'s count at one resolution.
 #[derive(Default)]
 enum Stage {
     #[default]
@@ -104,10 +108,10 @@ enum Stage {
     Sent(CornersCounts, FittedGrid),
 }
 
-/// Where an entity's steps fit.
+/// The grid that an entity's steps fit on.
 pub(super) struct Fit {
     pub(super) count: Count,
-    /// What the mesh is coarsened to, unless it fits as set.
+    /// What the mesh is coarsened to, or `None` if it fits at the resolution that is set.
     pub(super) coarsened: Option<Coarsened>,
     /// The band to voxelize the mesh with.
     pub(super) holds: MeshBand,
@@ -118,7 +122,7 @@ impl RenderJob for ForecastJob {
     type Filter = ();
     type Key = RequestId;
     type Job = Job;
-    /// Where they fit, or `None` if the bricks could not be counted.
+    /// The grid where the steps fit, or `None` if the bricks could not be counted.
     type Done = Option<Fit>;
     type Param = (
         Option<SRes<GpuVoxelizer>>,
@@ -178,7 +182,7 @@ impl RenderJob for ForecastJob {
                     holds: job.forecast.holds,
                 }));
             }
-            // Depth no step needs goes before detail does.
+            // Give up depth that no step needs before giving up detail.
             if job.forecast.holds != job.forecast.needs.mesh_band {
                 job.forecast.holds = job.forecast.needs.mesh_band;
             } else {
@@ -211,7 +215,7 @@ impl RenderJob for ForecastJob {
 }
 
 impl Job {
-    /// The grid the mesh would be voxelized on, coarsened as found so far.
+    /// The grid that the mesh would be voxelized on, with the coarsening found so far.
     fn fitted(&self, device: &RenderDevice) -> Option<FittedGrid> {
         let Needs {
             room, resolution, ..
@@ -221,7 +225,7 @@ impl Job {
         FittedGrid::new(&self.source.bounds(), room, *resolution, coarsened, fits).ok()
     }
 
-    /// The steps run at the corners of `grid`.
+    /// The steps, to run at the corners of `grid`.
     fn plan(&self, grid: SdfGrid) -> CornersPlan {
         let Forecast {
             steps,
@@ -237,7 +241,7 @@ impl Job {
                 source: holds.on(&grid),
                 steps: needs.bands.iter().map(|band| band.on(&grid)).collect(),
             },
-            // What they read is known.
+            // How far they read is already known.
             nudge: 0.0,
         }
     }

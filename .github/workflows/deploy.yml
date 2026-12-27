@@ -1,4 +1,4 @@
-# Puts the app and its code's documentation on GitHub Pages, once CI passes on main.
+# Publishes the app and the documentation of its code on GitHub Pages, once CI passes on main.
 name: Deploy
 
 on:
@@ -8,7 +8,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One at a time, letting one under way finish.
+# Only run one at a time, and let one that has started finish.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -19,7 +19,8 @@ env:
 jobs:
   build:
     name: Build the website
-    # A pull request from a fork's own main also counts as main: only what was pushed here.
+    # A pull request from the main branch of a fork also counts as main, so check that this was
+    # pushed here.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
@@ -29,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The commit CI passed on.
+          # The commit on which CI passed.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: ./.github/actions/setup
       - run: mise run web-build

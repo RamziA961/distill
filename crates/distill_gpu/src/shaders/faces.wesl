@@ -1,34 +1,36 @@
-// Where a field reaches its grid's edge: the lowest value on each of the grid's six faces,
-// the lowest it heads for a voxel past each, and the box of voxels inside the solid, to
-// tell how much room a result needs.
+// Checks where a field reaches the edge of its grid, which shows how much room a result needs.
+// It finds the lowest value on each of the grid's six faces, the lowest value that the field
+// would have one voxel past each face, and the box of voxels inside the solid.
 //
-// Only the sign of a value is read for the box, not its size: a field can be steeper or
-// shallower than a distance, and far from its surface can depend on the grid itself, but
-// which voxels are inside is what the result is.
+// The box only depends on the sign of each value. The size of the values is less reliable: a
+// field can be steeper or shallower than a distance, and far from its surface it can depend on
+// the grid itself. Which voxels are inside, on the other hand, is exactly what the result is.
 
 import package::sparse::field_at;
 import package::sparse_field::grid;
 
-/// What both passes find, in a buffer cleared to zero, which stands for nothing found yet.
+/// What both passes find. The buffer is first cleared to zero, which means that nothing has been
+/// found yet.
 struct Found {
-    /// Each face's lowest value, in the order -x, +x, -y, +y, -z, +z, as `order_key`,
-    /// complemented so that the lowest value is the largest.
+    /// The lowest value on each face, in the order -x, +x, -y, +y, -z, +z. The values are stored
+    /// as `order_key`s with all bits inverted, so that the lowest value has the largest number.
     lowest: array<atomic<u32>, 6>,
-    /// Each face's lowest value one voxel past it, carried on from the face and the voxel
-    /// inside it, kept as `lowest` is.
+    /// The lowest value one voxel past each face, stored in the same way as `lowest`. It is
+    /// estimated by continuing in a straight line from the voxel inside the face through the one
+    /// on it.
     past: array<atomic<u32>, 6>,
-    /// The lowest index of a voxel inside along each axis, complemented so that the lowest
-    /// is the largest.
+    /// The lowest index of any voxel inside the solid, along each axis. The bits are inverted,
+    /// so that the lowest index has the largest number.
     solid_min: array<atomic<u32>, 3>,
-    /// The highest index of a voxel inside along each axis, plus one.
+    /// The highest index of any voxel inside the solid along each axis, plus one.
     solid_max: array<atomic<u32>, 3>,
 }
 
 @group(1) @binding(0)
 var<storage, read_write> found: Found;
 
-/// `value`'s bits, reordered so that unsigned integers sort as the floats do. `extent.wesl`
-/// keeps its box with it too.
+/// The bits of `value`, rearranged so that they sort as unsigned integers in the same order as
+/// the floats. `extent.wesl` uses this too.
 fn order_key(value: f32) -> u32 {
     let bits = bitcast<u32>(value);
     if (bits & 0x80000000u) != 0u {
@@ -37,7 +39,7 @@ fn order_key(value: f32) -> u32 {
     return bits | 0x80000000u;
 }
 
-// One invocation per voxel of a face; `id.z` is the face.
+// There is one invocation for each voxel of a face. `id.z` is the number of the face.
 @compute @workgroup_size(8, 8, 1)
 fn faces(@builtin(global_invocation_id) id: vec3<u32>) {
     let face = id.z;
@@ -66,12 +68,12 @@ fn faces(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicMax(&found.past[face], ~order_key(2.0 * value - inside));
 }
 
-// The box of the workgroup's voxels inside, kept as `Found` keeps it, so that each
-// workgroup touches the buffer once rather than each voxel.
+// The box of the voxels inside the solid that this workgroup finds, stored in the same way as in
+// `Found`. With this, each workgroup writes to the buffer once, instead of once for each voxel.
 var<workgroup> group_min: array<atomic<u32>, 3>;
 var<workgroup> group_max: array<atomic<u32>, 3>;
 
-// One invocation per voxel of the grid.
+// There is one invocation for each voxel of the grid.
 @compute @workgroup_size(4, 4, 4)
 fn solid(
     @builtin(global_invocation_id) id: vec3<u32>,

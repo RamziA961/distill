@@ -1,20 +1,20 @@
-//! Where the camera stands: around a target, some way off, turned and tilted.
+//! The camera's position: it is some distance away from a target, turned and tilted around it.
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 
-/// How far the camera may tilt above or below level, in radians, so it never flips over
+/// How far the camera may tilt up or down from level, in radians, so that it never flips over
 /// the top.
 pub(super) const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
 
-/// How close to its target the camera may go, and how far from it, in world units.
+/// The smallest and the largest distance between the camera and its target, in world units.
 pub(super) const MIN_DISTANCE: f32 = 0.2;
 pub(super) const MAX_DISTANCE: f32 = 1000.0;
 
-/// A camera that circles a target point: it looks at `target` from `distance` away, turned
-/// `yaw` about the world's Y axis and tilted `pitch` about its own X axis. Negative pitch
-/// looks down from above.
+/// A camera that circles around a target point. It looks at `target` from `distance` away,
+/// turned by `yaw` around the world's Y axis and tilted by `pitch` around its own X axis. With a
+/// negative pitch, it looks down from above.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
     pub target: Vec3,
@@ -24,7 +24,7 @@ pub struct OrbitCamera {
 }
 
 impl OrbitCamera {
-    /// The orbit that puts the camera at `eye`, looking at `target`.
+    /// The orbit for which the camera is at `eye` and looks at `target`.
     pub fn looking_from(eye: Vec3, target: Vec3) -> Self {
         let offset = eye - target;
         let distance = offset.length();
@@ -56,14 +56,14 @@ impl OrbitCamera {
         Transform::from_translation(self.eye()).with_rotation(self.rotation())
     }
 
-    /// Turns the camera around the target by `yaw` and `pitch`, in radians, as far
-    /// as [`PITCH_LIMIT`] lets it tilt.
+    /// Turns the camera around the target by `yaw` and `pitch`, in radians. The tilt stays
+    /// within [`PITCH_LIMIT`].
     pub fn orbit(&mut self, yaw: f32, pitch: f32) {
         self.yaw = (self.yaw + yaw).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + pitch).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
-    /// It with its tilt within [`PITCH_LIMIT`].
+    /// The same orbit, with its tilt limited to [`PITCH_LIMIT`].
     pub(super) fn tilted(mut self) -> Self {
         self.orbit(0.0, 0.0);
         self
@@ -74,9 +74,10 @@ impl OrbitCamera {
         self.target += offset;
     }
 
-    /// Scales the camera's distance by `factor` about `point`: the camera and its target move
-    /// towards `point` (away for a factor above 1), so a point under the cursor stays under
-    /// it. The distance stays from [`MIN_DISTANCE`] to [`MAX_DISTANCE`].
+    /// Zooms by multiplying the camera's distance by `factor`, relative to `point`. The camera
+    /// and its target move towards `point`, or away from it for a factor above 1, so that a
+    /// point under the cursor stays there. The distance stays between [`MIN_DISTANCE`] and
+    /// [`MAX_DISTANCE`].
     pub fn zoom_about(&mut self, point: Vec3, factor: f32) {
         let distance = (self.distance * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
         if self.distance <= 0.0 {
@@ -88,8 +89,8 @@ impl OrbitCamera {
         self.distance = distance;
     }
 
-    /// Where `ray` meets the plane through the target facing the camera, if it meets it in
-    /// front of the camera.
+    /// Where `ray` meets the plane that goes through the target and faces the camera, or `None`
+    /// if that is not in front of the camera.
     pub fn focal_point(&self, ray: Ray3d) -> Option<Vec3> {
         let normal = self.rotation() * Vec3::Z;
         let plane = InfinitePlane3d::new(normal);

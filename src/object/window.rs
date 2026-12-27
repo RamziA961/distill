@@ -1,5 +1,5 @@
-//! The open object in the app's window: the file dialogs, the questions about unsaved
-//! changes, the window's title and closing it.
+//! The open object in the app's window. This covers the file dialogs, the questions about
+//! unsaved changes, the window's title, and closing the window.
 
 use std::path::PathBuf;
 
@@ -24,17 +24,17 @@ use crate::{
     output::ExportPanel,
 };
 
-/// What the window adds: the object or mesh to open first, the file dialogs, questions
-/// about unsaved changes, the window's title and closing it.
+/// What the window adds: opening a first object or mesh, the file dialogs, the questions about
+/// unsaved changes, the window's title, and closing the window.
 pub struct ObjectWindowPlugin {
     /// What to open first, from the command line.
     pub first: Option<First>,
 }
 
-/// What the window opens on.
+/// What the window opens with.
 #[derive(Clone, Debug)]
 pub enum First {
-    /// An object with no mesh, in a work box `size` model units a side.
+    /// An object without a mesh, in a work box whose sides are `size` model units long.
     Blank { size: f32 },
     /// The object or mesh in a file.
     File(PathBuf),
@@ -65,23 +65,24 @@ impl Plugin for ObjectWindowPlugin {
                     show_title,
                 )
                     .chain()
-                    // An edit ended by the click that saves is part of what is saved.
+                    // If the click that saves also ends an edit, the edit is part of what is
+                    // saved.
                     .after(run_sent),
             )
             .add_systems(EguiPrimaryContextPass, draw_prompts);
     }
 }
 
-/// A [`FileCommand`] asked for in the window.
+/// A [`FileCommand`] that was asked for in the window.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct FileRequest(pub FileCommand);
 
-/// What the window waits on the user for, and what went wrong.
+/// What the window is waiting for the user to answer, and what went wrong.
 #[derive(Resource, Default)]
 pub(super) struct Prompts {
     asking: Asking,
     error: Option<String>,
-    /// A draft asked for, and how far it has got.
+    /// A draft that was asked for, and how far it has got.
     restoring: Restoring,
 }
 
@@ -89,17 +90,17 @@ pub(super) struct Prompts {
 enum Restoring {
     #[default]
     Nothing,
-    /// Until nothing else waits on the user.
+    /// Waiting until the user has nothing else to answer.
     Waiting(RestoreDraft),
-    /// Asked about, if need be.
+    /// The user has been asked about it, if that was necessary.
     Asked,
     Opened,
 }
 
-/// Whether the window waits on the user, or will once a draft is opened.
+/// Whether the window is waiting for the user, or will be once a draft is opened.
 #[derive(SystemParam)]
 pub(super) struct Waiting<'w> {
-    // Neither is there without a window.
+    // Neither of these exists without a window.
     prompts: Option<Res<'w, Prompts>>,
     exporting: Option<Res<'w, ExportPanel>>,
 }
@@ -112,12 +113,12 @@ impl Waiting<'_> {
     }
 }
 
-/// One thing at a time.
+/// What the user is being asked. This is only one thing at a time.
 #[derive(Default)]
 enum Asking {
     #[default]
     Nothing,
-    /// The file to open, with Open or ImportMesh.
+    /// Which file to open, for Open or ImportMesh.
     FileToOpen(FileCommand, Picking<Picked>),
     WhereToSave(Picking<PathBuf>),
     /// What to do with unsaved changes, which `next` would lose.
@@ -127,14 +128,15 @@ enum Asking {
     },
 }
 
-/// What replaces or closes the open object. Unsaved changes are asked about only here, when
-/// all else is known, so the answer is about the object as it is.
+/// Something that replaces or closes the open object. The user is asked about unsaved changes
+/// only at this point, when everything else is known, so that the answer applies to the current
+/// state of the object.
 enum Next {
     Quit,
     New,
-    /// The file picked, with Open or ImportMesh.
+    /// Open the file that was picked, for Open or ImportMesh.
     Open(FileCommand, Picked),
-    /// Changes that were not saved, from before.
+    /// Restore changes from earlier that were not saved.
     Restore(Box<RestoreDraft>),
 }
 
@@ -144,7 +146,7 @@ enum Answer {
     Discard,
 }
 
-/// The open object in its window, and what replaces, saves and closes it there.
+/// The open object in its window, and what is needed to replace, save and close it there.
 #[derive(SystemParam)]
 struct Desk<'w, 's> {
     prompts: ResMut<'w, Prompts>,
@@ -154,7 +156,7 @@ struct Desk<'w, 's> {
 }
 
 impl Desk<'_, '_> {
-    /// Does `next`, or first asks about the changes it would lose.
+    /// Does `next`. If it would lose changes, asks about them first.
     fn go_on(&mut self, next: Next) {
         self.models.flush_editor(self.object.as_deref_mut());
         let object = self.object.as_deref();
@@ -178,14 +180,15 @@ impl Desk<'_, '_> {
             }
             Next::Open(command, picked) => {
                 let path = picked.path.clone();
-                // Not before now: the open object may just have been saved there.
+                // Only read the file now, because the open object may just have been saved
+                // there.
                 (self.models.load(command, &path, picked.read(), object))
                     .map_err(|error| failure(command, &path, &error))
             }
             Next::Restore(restore) => {
                 let RestoreDraft { mut draft, taken } = *restore;
-                // Not before now: its file may just have been saved. Saved there in turn, the
-                // draft would write over newer work.
+                // Only check this now, because the draft's file may just have been saved. If the
+                // draft were saved there later, it would overwrite newer work.
                 draft.path = draft.path.filter(|path| !is_written_since(path, taken));
                 self.models.replace(object, draft, false);
                 self.prompts.restoring = Restoring::Opened;
@@ -197,8 +200,8 @@ impl Desk<'_, '_> {
         }
     }
 
-    /// Saves the object at `path`, or where it was last. Gives whether it could, and tells
-    /// the user if not.
+    /// Saves the object at `path`, or where it was last saved. Returns whether this worked, and
+    /// tells the user if it did not.
     fn save(&mut self, path: Option<PathBuf>) -> bool {
         self.models.flush_editor(self.object.as_deref_mut());
         let saved = save(self.object.as_deref_mut(), path, &self.models);
@@ -209,7 +212,7 @@ impl Desk<'_, '_> {
     }
 }
 
-/// Opens what the command line asks for. With nothing asked, the app starts with nothing
+/// Opens what the command line asks for. If it asks for nothing, the app starts with nothing
 /// open.
 fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Prompts>) {
     let path = match &first.0 {
@@ -232,7 +235,7 @@ fn open_first(first: Res<OpenFirst>, mut models: Models, mut prompts: ResMut<Pro
     }
 }
 
-/// Closing the app's window asks to quit, so unsaved changes are not lost.
+/// Turns closing the app's window into a request to quit, so that unsaved changes are not lost.
 fn ask_to_quit(
     mut closing: MessageReader<WindowCloseRequested>,
     window: Single<Entity, With<PrimaryWindow>>,
@@ -280,7 +283,8 @@ fn handle_requests(
     }
 }
 
-/// Opens a draft asked for, once the window waits on the user for nothing else.
+/// Opens a draft that was asked for, once the window is not waiting for the user to answer
+/// anything else.
 fn restore_draft(
     mut drafts: MessageReader<RestoreDraft>,
     mut desk: Desk,
@@ -301,7 +305,8 @@ fn restore_draft(
     }
 }
 
-/// Says what came of a draft asked for, however the question about it went away.
+/// Reports what happened to a draft that was asked for, no matter how the question about it was
+/// closed.
 fn answer_restore(mut prompts: ResMut<Prompts>, mut answers: MessageWriter<DraftAnswered>) {
     let is_open = match (&prompts.restoring, &prompts.asking) {
         (Restoring::Nothing | Restoring::Waiting(_), _) => return,
@@ -319,18 +324,18 @@ fn answer_restore(mut prompts: ResMut<Prompts>, mut answers: MessageWriter<Draft
     answers.write(DraftAnswered { is_open });
 }
 
-/// The system's dialogs, which start in the open object's folder.
+/// A dialog of the system, which starts in the folder of the open object.
 fn dialog_beside(object: Option<&OpenObject>) -> rfd::AsyncFileDialog {
     starting_in(object.and_then(|object| object.path.as_deref()?.parent()))
 }
 
-/// Asks for the file to open with `command`: Open or ImportMesh.
+/// Asks which file to open with `command`, which is Open or ImportMesh.
 fn pick_to_open(command: FileCommand, object: Option<&OpenObject>) -> Picking<Picked> {
     let dialog = dialog_beside(object);
     files::pick_to_read(if command == FileCommand::Open {
         dialog.add_filter("distill object", &[OBJECT_EXTENSION])
     } else {
-        // Some desktops tell the cases apart.
+        // On some desktops, upper and lower case make a difference.
         dialog.add_filter(
             "Mesh",
             &["obj", "stl", "glb", "gltf", "OBJ", "STL", "GLB", "GLTF"],
@@ -344,7 +349,7 @@ fn pick_where_to_save(object: &OpenObject) -> Picking<PathBuf> {
     files::pick_to_write(dialog, name)
 }
 
-/// Does what the file dialog was opened for, once it is answered.
+/// Does what the file dialog was opened for, once the user has answered it.
 fn finish_dialog(mut desk: Desk) {
     match &mut desk.prompts.asking {
         Asking::FileToOpen(command, picking) => {
@@ -370,8 +375,8 @@ fn finish_dialog(mut desk: Desk) {
     }
 }
 
-/// Saves the unsaved changes asked about, or not, then does what waited on that. If they
-/// cannot be saved it is not done, as they would be lost.
+/// Saves the unsaved changes or not, as the user answered, and then does what was waiting for
+/// that. If the changes cannot be saved, it is not done, because they would be lost.
 fn act_on_answer(mut desk: Desk) {
     let Asking::Unsaved {
         answer: Some(answer),
@@ -392,14 +397,14 @@ fn act_on_answer(mut desk: Desk) {
     }
 }
 
-/// Shows why a command sent from the editor or the keys could not be carried out.
+/// Shows why a command from the editor or the keys could not be carried out.
 fn show_failures(mut failures: MessageReader<CommandFailed>, mut prompts: ResMut<Prompts>) {
     if let Some(CommandFailed(error)) = failures.read().last() {
         prompts.error = Some(error.to_string());
     }
 }
 
-/// "cow.obj * — distill", the star while there are unsaved changes.
+/// The title is "cow.obj * — distill". The star is shown while there are unsaved changes.
 fn show_title(
     object: Option<Res<OpenObject>>,
     mut pipeline_events: MessageReader<AssetEvent<Pipeline>>,
@@ -427,7 +432,7 @@ fn show_title(
     }
 }
 
-/// Asks what to do with unsaved changes, and shows what went wrong opening or saving.
+/// Asks what to do with unsaved changes, and shows errors from opening or saving.
 fn draw_prompts(
     mut contexts: EguiContexts,
     mut prompts: ResMut<Prompts>,
@@ -436,7 +441,7 @@ fn draw_prompts(
     let ctx = contexts.ctx_mut()?.clone();
     if let Asking::Unsaved { answer, .. } = &mut prompts.asking {
         let name = object.as_ref().map_or("The object", |object| &object.name);
-        // A download may yet be cancelled, and the object would be gone.
+        // The user could still cancel a download, and the object would then be gone.
         let can_save =
             files::ON_DISK && object.as_ref().is_some_and(|object| object.path.is_some());
         let (title, body) = if can_save {

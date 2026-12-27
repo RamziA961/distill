@@ -1,21 +1,23 @@
-//! Voxelizes meshes with distill_gpu inside Bevy's render world, into a sparse field of
-//! their own that script steps then read. Nothing here comes back to the CPU but the
-//! count of its bricks.
+//! Voxelizes meshes with distill_gpu inside Bevy's render world. Each mesh gets its own sparse
+//! field, which script steps then read. The only thing that comes back to the CPU is the number
+//! of its bricks.
 //!
-//! The mesh is sampled sparsely: at every cell's corners, then finely only in the cells
-//! near its surface, its bricks, which the GPU counts first: as far from it as its
-//! [`MeshBand`] says, which its pipeline's first step reads. A heavy mesh on a fine grid
-//! can still take the GPU seconds, longer than drivers let one job run before they reset
-//! the GPU, and nothing else on the desktop is drawn while a job runs. So each part is
-//! recorded in slabs over many frames, each a short submission of its own, sized from how
-//! long the one before took.
+//! The mesh is sampled sparsely. First, it is sampled at the corners of all cells. The GPU then
+//! counts the cells near the surface, which get bricks, and samples the mesh finely only in
+//! those. How near depends on how far the pipeline's first step reads, which the mesh's
+//! [`MeshBand`] says.
 //!
-//! The grid grows around the mesh in whole cells, its voxels where they were, so a mesh
-//! voxelized again for more room or a deeper band copies the bricks it had, its
-//! [`HeldBricks`], and samples only the rest.
+//! A heavy mesh on a fine grid can still take the GPU seconds. Drivers reset the GPU if a single
+//! job takes that long, and nothing else on the desktop is drawn while a job runs. Each part is
+//! therefore recorded in slabs over many frames. Each slab is a short submission of its own, and
+//! its size depends on how long the one before it took.
 //!
-//! An object with no mesh takes the same way with a field that is the same everywhere, made
-//! at once.
+//! The grid grows around the mesh by whole cells, so its voxels stay in the same places. If a
+//! mesh is voxelized again for more room or a deeper band, it copies the bricks that it had, its
+//! [`HeldBricks`], and only samples the rest.
+//!
+//! An object without a mesh is handled in the same way, but its field has the same value
+//! everywhere and is made right away.
 
 use std::sync::Arc;
 
@@ -50,14 +52,14 @@ use crate::{
     },
 };
 
-/// Marks an entity whose SDF has been requested but not yet written.
+/// Marks an entity whose SDF has been asked for but not written yet.
 #[derive(Component)]
 struct AwaitingSdf;
 
 #[derive(Resource)]
 pub(crate) struct GpuVoxelizer {
     pub(crate) meshes: Voxelizer,
-    /// What makes the field of an object with no mesh.
+    /// Makes the field of an object without a mesh.
     pub(crate) blanks: BlankFields,
 }
 
@@ -71,11 +73,12 @@ impl GpuVoxelizer {
     }
 }
 
-/// Present in the main world when the voxelizer could not be built.
+/// Exists in the main world if the voxelizer could not be built.
 #[derive(Resource)]
 struct VoxelizerUnavailable;
 
-/// Voxelizing an entity's mesh into its [`VoxelizedSdf`]'s field, while it awaits it.
+/// Voxelizes an entity's mesh into the field of its [`VoxelizedSdf`], while the entity is
+/// waiting for it.
 struct Voxelize;
 
 struct Job {
@@ -83,44 +86,44 @@ struct Job {
     grid: SdfGrid,
     band: Band,
     field: FieldHandle,
-    /// The field to copy bricks from.
+    /// The field from which to copy bricks.
     held: Option<FieldHandle>,
-    /// The most bricks the budget allows.
+    /// The most bricks that the budget allows.
     most_bricks: u32,
     stage: Stage,
 }
 
 /// How a [`Job`] ended.
 enum Voxelized {
-    /// Its field is now in [`SparseFields`], and took these bricks.
+    /// The field is now in [`SparseFields`], and took this many bricks.
     Done(ChosenBricks),
-    /// Its cells near the surface took more bricks than the budget or the GPU allow.
+    /// The cells near the surface need more bricks than the budget or the GPU allow.
     TooManyBricks { bricks: u32, most: u32 },
-    /// The GPU's count of its bricks could not be read back; it is not voxelized.
+    /// The number of bricks could not be read back from the GPU, so the mesh is not voxelized.
     Failed(ReadbackError),
 }
 
-/// How far a [`Job`] has got. Each part of the work that can be heavy is recorded in slabs
-/// over many frames.
+/// The progress of a [`Job`]. Each part of the work that can be heavy is recorded in slabs over
+/// many frames.
 #[derive(Default)]
 enum Stage {
     #[default]
     Start,
-    /// The coarse grid's layers recorded so far.
+    /// Recording the layers of the coarse grid.
     Coarse(Voxelization, Slabs),
-    /// The cells given bricks, waiting for the GPU to say how many.
+    /// The cells have been given bricks. Waiting for the GPU to say how many.
     Counting(Voxelization, BrickChoice),
-    /// The bricks given a pool, and those held before copied so far.
+    /// The bricks have a pool. Copying those that the earlier field already holds.
     Copies(Voxelization, Slabs, ChosenBricks),
-    /// The bricks to sample recorded so far.
+    /// Recording the bricks that have to be sampled.
     Bricks(Voxelization, Slabs, ChosenBricks),
 }
 
-/// Where recording a [`Stage`] leaves its [`Job`].
+/// What to do with a [`Job`] after recording a [`Stage`].
 enum Recorded {
-    /// At a stage to go on with in a later frame, as slabs or a count are on the GPU.
+    /// Continue with this stage in a later frame, because slabs or a count are still on the GPU.
     Later(Stage),
-    /// At a stage to go on with at once.
+    /// Continue with this stage right away.
     Next(Stage),
     Ended(Voxelized),
 }
@@ -132,7 +135,7 @@ impl RenderJob for Voxelize {
         Option<Read<HeldBricks>>,
     );
     type Filter = With<AwaitingSdf>;
-    /// Each field is voxelized once: a new grid comes with a new field.
+    /// Each field is voxelized once. A new grid comes with a new field.
     type Key = FieldId;
     type Job = Job;
     type Done = Voxelized;
@@ -166,7 +169,7 @@ impl RenderJob for Voxelize {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        // Without a voxelizer the main world never asks; see `queue_voxelization`.
+        // Without a voxelizer, the main world never asks: see `queue_voxelization`.
         let voxelizer = voxelizer.as_ref()?;
         let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
@@ -210,8 +213,8 @@ impl RenderJob for Voxelize {
                 }
                 Stage::Counting(voxelization, count) => match count.poll(wgpu_device) {
                     None => Recorded::Later(Stage::Counting(voxelization, count)),
-                    // As with every readback, a failure means the GPU is in trouble:
-                    // starting again would only repeat the work each frame.
+                    // As for every readback, a failure means that the GPU is in trouble.
+                    // Starting again would only repeat the work in every frame.
                     Some(Err(error)) => Recorded::Ended(Voxelized::Failed(error)),
                     Some(Ok(chosen)) => job.give_pool(voxelizer, device, voxelization, chosen),
                 },
@@ -253,8 +256,9 @@ impl RenderJob for Voxelize {
 }
 
 impl Job {
-    /// Gives the bricks `chosen` for `voxelization` a pool, ready to copy and sample, unless
-    /// they are more than the budget or the GPU allow.
+    /// Makes a pool for the bricks that were `chosen` for `voxelization`, so that they can be
+    /// copied and sampled. If there are more than the budget or the GPU allow, this ends the job
+    /// instead.
     fn give_pool(
         &self,
         voxelizer: &Voxelizer,
@@ -286,8 +290,8 @@ impl Job {
     }
 }
 
-/// Voxels a brick to copy counts as in sizing slabs: copying one takes the GPU a small part
-/// of what sampling it does.
+/// How many voxels a brick that is copied counts as, for the size of slabs. Copying a brick
+/// takes the GPU only a small part of the time that sampling it does.
 const COPIED_BRICK_VOXELS: u64 = BRICK_VOXELS as u64 / 64;
 
 pub struct GpuVoxelizePlugin;
@@ -326,7 +330,7 @@ impl Plugin for GpuVoxelizePlugin {
     }
 }
 
-/// What `queue_voxelization` reads of each entity.
+/// The components that `queue_voxelization` reads.
 type Unvoxelized<'a> = (
     Entity,
     &'a FieldSource,
@@ -337,8 +341,8 @@ type Unvoxelized<'a> = (
     Option<&'a Fitting>,
 );
 
-/// Gives each entity with a [`FieldSource`] a grid and a field for the render world to fill:
-/// one with a pipeline, once its grid has been fitted to its steps.
+/// Gives each entity with a [`FieldSource`] a grid, and a field for the render world to fill. If
+/// the entity has a pipeline, this waits until its grid has been fitted to its steps.
 fn queue_voxelization(
     mut commands: Commands,
     meshes: Query<Unvoxelized, (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
@@ -389,7 +393,7 @@ fn queue_voxelization(
             "Voxelizing entity {entity:?}."
         );
         let blank = matches!(source, FieldSource::Blank(_));
-        // Of no use, and memory held, where the voxels differ.
+        // If the voxels are not the same, the old field is of no use and only takes up memory.
         if held.is_some_and(|held| grid.cells_from(&held.grid).is_none()) {
             commands.entity(entity).remove::<HeldBricks>();
         }
@@ -401,7 +405,7 @@ fn queue_voxelization(
                 resolution,
                 most_bricks: budget.bricks(),
                 bricks: ChosenBricks::default(),
-                // A blank field has no surface to hold values about.
+                // A blank field has no surface around which to hold values.
                 band: band.copied().filter(|_| !blank).unwrap_or_default(),
                 blank,
                 progress: Progress::Waiting,
@@ -411,16 +415,17 @@ fn queue_voxelization(
     }
 }
 
-/// Takes how each mesh's voxelization ended: its bricks, or having it voxelized coarser if
-/// it took too many.
+/// Takes in how the voxelization of each mesh ended. Stores the number of its bricks or, if it
+/// took too many, has it voxelized coarser.
 fn receive_voxelized(
     mut commands: Commands,
     done: Res<JobsDone<Voxelize>>,
     mut query: Query<&mut VoxelizedSdf>,
 ) {
     for (entity, field, done) in done.take() {
-        // The entity may have been despawned meanwhile, or its grid replaced, as the room
-        // its steps need changed; the new field is voxelized by a job of its own.
+        // In the meantime, the entity may have been despawned. Its grid may also have been
+        // replaced because its steps need other room. The new field is then voxelized by a job
+        // of its own.
         let Ok(mut data) = query.get_mut(entity) else {
             continue;
         };

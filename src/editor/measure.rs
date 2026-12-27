@@ -1,9 +1,11 @@
-//! Measuring the model in the 3D view, with one tool at a time, picked in the toolbar: the
-//! ruler measures between two points on the surface, and the gauge measures the wall at a
-//! point on it and the gaps either side. Both work on the surface the preview draws, past
-//! the part a section cuts away, in model units. The model's size and volume are worked out
-//! too, for the key. All of it comes from a copy of the field the preview draws, read back
-//! from the GPU when it changes and the pipeline settles.
+//! Measures the model in the 3D view. Only one tool is on at a time, chosen in the toolbar. The
+//! ruler measures between two points on the surface. The gauge measures the wall at a point on
+//! the surface, and the gaps on both sides of it.
+//!
+//! Both work in model units, and on the surface that the preview draws, so they ignore the part
+//! that a section cuts away. The model's size and volume are also computed here, for the key.
+//! All of this uses a copy of the field that the preview draws. It is read back from the GPU
+//! after a change, once the pipeline has settled.
 
 mod field;
 mod gauge;
@@ -18,11 +20,11 @@ use crate::source_view::result_is_shown;
 pub use field::ModelTotals;
 use view::{Frame, Labels, Surface, View};
 
-/// How far the cursor may move between pressing and letting go for a click, rather than a
-/// drag, in logical pixels.
+/// How far the cursor may move between pressing and releasing the button for this to be a click
+/// and not a drag, in logical pixels.
 const CLICK_PIXELS: f32 = 4.0;
 
-/// The colour of a mark at the point under the cursor.
+/// The colour of the mark at the point under the cursor.
 const HOVER_COLOR: Color = Color::WHITE;
 
 /// A measuring tool.
@@ -36,7 +38,8 @@ pub enum Tool {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Measure(pub Option<Tool>);
 
-/// The tools' lines: drawn over the model, so they show through it.
+/// The group for the tools' lines. They are drawn on top of the model, so they are visible
+/// through it.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct MeasureGizmos;
 
@@ -56,7 +59,7 @@ impl Plugin for MeasurePlugin {
                 Update,
                 (
                     view::clear_labels,
-                    // There is none in tests of the editor alone.
+                    // There is no GPU device in tests of the editor alone.
                     field::read_field.run_if(resource_exists::<RenderDevice>),
                     (section::section_extent, ruler::measure, gauge::measure)
                         .chain()
@@ -76,17 +79,18 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 2.0;
 }
 
-/// A press of the left button that becomes a click if let go near where it started.
+/// A press of the left button. It becomes a click if the button is released near where it was
+/// pressed.
 #[derive(Debug, Default)]
 struct Click(Option<Vec2>);
 
 impl Click {
-    /// Starts a press at `cursor`.
+    /// Starts a press with the cursor at `cursor`.
     fn press(&mut self, cursor: Option<Vec2>) {
         self.0 = cursor;
     }
 
-    /// Whether the press was let go this frame as a click.
+    /// Whether the button was released in this frame and the press was a click.
     fn clicked(&mut self, buttons: &ButtonInput<MouseButton>, cursor: Option<Vec2>) -> bool {
         let clicked = buttons.just_released(MouseButton::Left)
             && self
@@ -100,7 +104,7 @@ impl Click {
     }
 }
 
-/// `value` to four significant figures, without an exponent.
+/// `value` with four significant figures, without an exponent.
 pub(super) fn number(value: f32) -> String {
     if value == 0.0 || !value.is_finite() {
         return format!("{value}");
@@ -109,7 +113,7 @@ pub(super) fn number(value: f32) -> String {
     format!("{value:.decimals$}")
 }
 
-/// The decimals that give `value` four significant figures, from none to six.
+/// The number of decimals that gives `value` four significant figures, from none to six.
 pub(super) fn decimals(value: f32) -> usize {
     if value == 0.0 || !value.is_finite() {
         return 0;

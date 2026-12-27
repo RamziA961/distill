@@ -1,5 +1,6 @@
-//! What is written over the 3D view: the key in its corner, with the colours of the view mode
-//! and the model's size and volume, and whether the model is still being worked out.
+//! What is written over the 3D view. In the corner, there is a key with the colours of the view
+//! mode and the model's size and volume. A spinner shows whether the model is still being
+//! computed.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -14,16 +15,16 @@ use super::{
     warnings::{self, Warning},
 };
 
-/// How long the spinner takes to fade in and out, in seconds: long enough that a change done
-/// in a few frames hardly shows it.
+/// How long the spinner takes to fade in and out, in seconds. This is long enough for the
+/// spinner to be barely visible during a change that only takes a few frames.
 const SPINNER_FADE: f32 = 0.3;
 
-/// How wide the spinner is, in logical pixels.
+/// The width of the spinner, in logical pixels.
 const SPINNER_SIZE: f32 = 22.0;
 
-/// Draws the key at the bottom left of `view`, the part of the window the 3D view covers: the
-/// `warnings` of the model, and the colours of the view mode, if it has a scale of them, over
-/// the model's size and volume.
+/// Draws the key at the bottom left of `view`, the part of the window that the 3D view covers.
+/// From top to bottom, it has the `warnings` about the model, the colours of the view mode if it
+/// has a colour scale, and the model's size and volume.
 pub(super) fn draw_legends(
     ctx: &egui::Context,
     view: egui::Rect,
@@ -36,7 +37,7 @@ pub(super) fn draw_legends(
         .show(ctx, |ui| {
             warnings::list(ui, warnings);
             match *shown.preview {
-                // The mesh is in its own colour.
+                // The mesh has its own colour.
                 _ if shown.source.on => {}
                 PreviewView::Shaded => {}
                 PreviewView::StepCount => step_count_legend(ui),
@@ -51,7 +52,7 @@ pub(super) fn draw_legends(
         });
 }
 
-/// Says in the middle of `view` that the object has nothing in it yet, and what to do.
+/// Says in the middle of `view` that the object is still empty, and what to do.
 pub(super) fn draw_empty(ctx: &egui::Context, view: egui::Rect) {
     egui::Area::new(egui::Id::new("nothing yet"))
         .pivot(egui::Align2::CENTER_CENTER)
@@ -64,8 +65,8 @@ pub(super) fn draw_empty(ctx: &egui::Context, view: egui::Rect) {
         });
 }
 
-/// Turns a spinner in the bottom right corner of `view` while the model is `settling`: what
-/// is drawn may then still be the model as it was before the last change.
+/// Shows a spinner in the bottom right corner of `view` while the model is `settling`. What is
+/// drawn may then still be the model from before the last change.
 pub(super) fn draw_spinner(ctx: &egui::Context, view: egui::Rect, settling: bool) {
     let id = egui::Id::new("settling");
     let opacity = ctx.animate_bool_with_time(id, settling, SPINNER_FADE);
@@ -82,7 +83,8 @@ pub(super) fn draw_spinner(ctx: &egui::Context, view: egui::Rect, settling: bool
         });
 }
 
-/// Three quarters of a circle, turning once a second. egui's own shrinks to a dot as it turns.
+/// Three quarters of a circle that turn once per second. egui's own spinner shrinks to a dot as
+/// it turns.
 fn spinner(ui: &mut egui::Ui) {
     const POINTS: usize = 32;
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SPINNER_SIZE), egui::Sense::hover());
@@ -98,9 +100,9 @@ fn spinner(ui: &mut egui::Ui) {
     ui.ctx().request_repaint();
 }
 
-/// The model's size and volume, in model units, and the size of the solid the section cuts:
-/// a size's numbers to the decimals that give the largest four significant figures. They are
-/// dimmed while they are worked out again.
+/// Shows the model's size and volume, in model units, and the size of the solid where the
+/// section cuts it. All numbers of a size have as many decimals as give the largest one four
+/// significant figures. The numbers are dimmed while they are being computed again.
 fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
     let Some(found) = totals.totals else {
         return;
@@ -130,7 +132,7 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals) {
     );
 }
 
-/// The colours the section plane is drawn in, each saying what it marks when hovered.
+/// The colours in which the section plane is drawn. Pointing at one shows what it means.
 pub(super) fn section_swatches(ui: &mut egui::Ui) {
     for (color, side) in [
         (SECTION_INSIDE_COLOR, "Inside the solid"),
@@ -143,25 +145,25 @@ pub(super) fn section_swatches(ui: &mut egui::Ui) {
     }
 }
 
-/// A scale of colour from `from` to `to`, explained by `hint` when hovered.
+/// A colour scale from `from` to `to`. Pointing at it shows `hint`.
 fn scale(ui: &mut egui::Ui, from: &str, to: String, hint: &str, color: impl Fn(f32) -> [f32; 3]) {
     ui.small(from);
     ramp(ui, color).on_hover_text(hint);
     ui.small(to);
 }
 
-/// The step-count ramp, from blue to red.
+/// The colour scale for the step count, from blue to red.
 fn step_count_legend(ui: &mut egui::Ui) {
     let hint = "How many times each ray sampled the field: red is costly to draw";
     ui.horizontal(|ui| {
-        // The shader's: blue, through green, to red.
+        // These are the same as in the shader: blue, through green, to red.
         let color = |h| [h, 4.0 * h * (1.0 - h), 1.0 - h];
         scale(ui, "0", format!("{STEP_COUNT_SCALE}+ samples"), hint, color);
     });
 }
 
-/// The sign view's ramp, from a little inside the solid to a lot, and its colour for a sign
-/// error.
+/// The colour scale of the sign view, from a little to a lot inside the solid, and its colour
+/// for a wrong sign.
 fn sign_legend(ui: &mut egui::Ui) {
     let voxels = 3.0 * SIGN_SCALE_VOXELS;
     let color = |along: f32| {
@@ -176,7 +178,7 @@ fn sign_legend(ui: &mut egui::Ui) {
     });
 }
 
-/// The thin-wall ramp, from red for the thinnest to yellow near the threshold.
+/// The colour scale for thin walls, from red for the thinnest to yellow near the threshold.
 fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32) {
     let hint = "Walls thinner than this are marked, red where thinnest";
     ui.horizontal(|ui| {
@@ -191,14 +193,14 @@ fn swatch(ui: &mut egui::Ui, color: [f32; 3]) -> egui::Response {
     response
 }
 
-/// A strip of `color` at 0 to 1 along it.
+/// A strip with the colours that `color` returns, from 0 to 1 along it.
 fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) -> egui::Response {
     const PARTS: u32 = 24;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 8.0), egui::Sense::hover());
     let width = rect.width() / PARTS as f32;
     for i in 0..PARTS {
         let left = rect.left() + width * i as f32;
-        // A little over the next part, so no gap shows between them.
+        // Overlap the next part slightly, so that no gap shows between them.
         let part = egui::Rect::from_min_max(
             egui::pos2(left, rect.top()),
             egui::pos2(left + width + 0.5, rect.bottom()),
@@ -217,14 +219,14 @@ fn rgb([r, g, b]: [f32; 3]) -> egui::Color32 {
 mod tests {
     use super::*;
 
-    /// The spinner fades in while the model settles, inside the view, and leaves nothing
-    /// drawn once it has.
+    /// The spinner fades in while the model settles. It is inside the view, and nothing of it is
+    /// left once the model has settled.
     #[test]
     fn the_spinner_turns_only_while_the_model_settles() {
         let ctx = egui::Context::default();
         let view = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(400.0, 300.0));
         let mut seconds = 0.0;
-        // Past the fade, a tenth of a second a frame.
+        // Go past the fade, at a tenth of a second per frame.
         let mut drawn = |settling| {
             let mut rects = Vec::new();
             for _ in 0..10 {

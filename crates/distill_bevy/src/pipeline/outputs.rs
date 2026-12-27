@@ -1,5 +1,5 @@
-//! The fields an entity's runs write, from run to run: which are shown, which are spare for
-//! the next, and how steep each is.
+//! The fields that an entity's runs write. This keeps track, from run to run, of which fields
+//! are shown, which are spare for the next run, and how steep each is.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -20,20 +20,20 @@ use crate::{
     sdf::{FieldHandle, FieldId, SdfData},
 };
 
-/// What a run is asked for, compared to decide whether the steps must run again.
+/// What a run is asked for. This is compared to decide whether the steps have to run again.
 #[derive(Debug, PartialEq)]
 pub(super) struct Asked {
     /// What each step computes.
     pub(super) keys: Vec<StepKey>,
     /// How far from its surface each step's output holds values in bricks, by step.
     pub(super) bands: Vec<Band>,
-    /// The step whose output is kept for the preview, if it needs one kept.
+    /// The step whose output is kept for the preview, if one has to be.
     pub(super) preview: Option<usize>,
 }
 
 impl Asked {
-    /// Whether a run asked for this gives all that `wanted` asks for. One that kept an
-    /// output no longer previewed does.
+    /// Whether a run that was asked for this provides everything that `wanted` asks for. It may
+    /// also have kept an output that is no longer previewed.
     pub(super) fn covers(&self, wanted: &Self) -> bool {
         self.keys == wanted.keys
             && self.bands == wanted.bands
@@ -41,79 +41,85 @@ impl Asked {
     }
 }
 
-/// The fields an entity's runs write, and how steep they are.
+/// The fields that an entity's runs write, and how steep they are.
 #[derive(Component, Default)]
 pub(super) struct StepOutputs {
-    /// The grid the fields are for; a new grid needs new fields.
+    /// The grid that the fields are for. A new grid needs new fields.
     pub(super) grid: Option<SdfGrid>,
-    /// The result of the last run shown, if a step wrote it.
+    /// The result of the last run that was shown, if a step wrote it.
     pub(super) result: Option<FieldHandle>,
-    /// Fields nothing shows or reads, for the next run to write: a run is spread over
-    /// frames, so it never writes one that is shown. Let go of once settled.
+    /// Fields that nothing shows or reads, for the next run to write. A run is spread over
+    /// frames, so it must never write a field that is shown. These are dropped once the pipeline
+    /// has settled.
     pub(super) spare: Vec<FieldHandle>,
-    /// Fields a run replaced, wrote on its way, or wrote without room for all of it, spare
-    /// once nothing shows them.
+    /// Fields that a run replaced, only used on its way, or wrote without enough room. They
+    /// become spare once nothing shows them.
     pub(super) released: Vec<FieldHandle>,
-    /// Which steps run, as last asked for.
+    /// Which steps run, as they were last asked for.
     pub(super) running: Vec<bool>,
-    /// What the last run was asked for; `None` for the steps to run again whatever it was.
+    /// What the last run was asked for. If this is `None`, the steps run again in any case.
     pub(super) asked: Option<Asked>,
-    /// The bricks that run took, if more than the limit then, so that it was not shown.
+    /// The number of bricks that the last run took, if that was more than the limit at the time.
+    /// The run was then not shown.
     pub(super) past_limit: Option<u32>,
-    /// The step whose output the preview field holds after the last run shown, and the
-    /// field.
+    /// The step whose output the preview field has held since the last run that was shown, and
+    /// the field.
     pub(super) previewed: Option<(usize, FieldHandle)>,
-    /// The voxelized mesh the last run shown started from, on the SDF's grid: the mesh
-    /// being voxelized again may be half written, or on another grid.
+    /// The voxelized mesh that the last run that was shown started from, on the SDF's grid. If
+    /// the mesh is being voxelized again, the new one may be only half written, or on another
+    /// grid.
     pub(super) mesh: Option<FieldHandle>,
-    /// How steep each field a step wrote is, as last measured, which the status reports.
-    /// The voxelized mesh is a true distance, so it is not measured.
+    /// How steep each field written by a step is, as it was last measured. The status reports
+    /// this. The voxelized mesh is a true distance, so it is not measured.
     pub(super) steepness: HashMap<FieldId, f32>,
-    /// The fields a run has been asked to write since they were last measured, whose
-    /// measure says nothing of what they now hold. The preview marches them as carefully
-    /// as any field until a measure of what they hold comes back.
+    /// The fields that a run has been asked to write since they were last measured. Their last
+    /// measurement says nothing about what they hold now. The preview marches them as carefully
+    /// as it does any unknown field, until a new measurement comes back.
     pub(super) unmeasured: HashSet<FieldId>,
-    /// Counts the runs asked for, so a measure can be told from one of an older run.
+    /// Counts the runs that were asked for, so that a measurement from an older run can be
+    /// recognised.
     pub(super) generation: u64,
-    /// The run that last wrote each field, by its generation.
+    /// The number of the run that last wrote each field.
     pub(super) written: HashMap<FieldId, u64>,
-    /// Measures of how steep the fields runs wrote are, on their way back from the GPU,
-    /// each with its run's generation and the fields in the order it measures them.
+    /// Measurements of how steep the fields are that runs wrote, on their way back from the GPU.
+    /// Each comes with the number of its run, and with the fields in the order in which they are
+    /// measured.
     pub(super) measuring: Vec<(u64, SteepnessProbe, Vec<FieldId>)>,
-    /// The bricks a step's output may hold, once a run has needed more than the first
-    /// guess.
+    /// How many bricks a step's output may hold. This is set once a run has needed more than the
+    /// first guess.
     pub(super) capacity: Option<u32>,
-    /// The bricks each step's output of the last run asked for held.
+    /// How many bricks each step's output had room for in the last run that was asked for.
     pub(super) asked_capacity: u32,
-    /// The runs not shown yet, oldest first, until what their steps asked for and found is
-    /// back from the GPU.
+    /// The runs that are not shown yet, oldest first. They wait until what their steps asked for
+    /// and found is back from the GPU.
     pub(super) counting: VecDeque<Counting>,
 }
 
 impl StepOutputs {
-    /// Starts anew for a mesh voxelized on `grid`, unless it is the grid the fields are
-    /// for: every step runs again, into fields of its size.
+    /// Starts again for a mesh voxelized on `grid`, unless the fields are already for that grid.
+    /// Every step then runs again, into fields of the new size.
     pub(super) fn start_on(&mut self, grid: SdfGrid) {
         if self.grid != Some(grid) {
             *self = Self {
                 grid: Some(grid),
                 generation: self.generation,
-                // The old grid's, still shown.
+                // These are from the old grid, and still shown.
                 released: std::mem::take(&mut self.released),
                 ..default()
             };
         }
     }
 
-    /// Whether the last run gives all that `wanted` asks for, with at most `most` bricks
-    /// allowed: not if it was dropped for taking more than were, and now they are.
+    /// Whether the last run provides everything that `wanted` asks for, if at most `most` bricks
+    /// are allowed. It does not if it was dropped for taking more bricks than were allowed then,
+    /// and that many are allowed now.
     pub(super) fn covers(&self, wanted: &Asked, most: u32) -> bool {
         self.asked.as_ref().is_some_and(|last| last.covers(wanted))
             && self.past_limit.is_none_or(|bricks| bricks > most)
     }
 
-    /// Counts a new run, which from now on the GPU may be writing `kept` for, and returns
-    /// its generation.
+    /// Counts a new run, and returns its number. From now on, the GPU may be writing the fields
+    /// `kept`.
     pub(super) fn start_run(&mut self, kept: impl Iterator<Item = FieldId>) -> u64 {
         self.generation += 1;
         for field in kept {
@@ -123,10 +129,10 @@ impl StepOutputs {
         self.generation
     }
 
-    /// Takes the fields `run` wrote in place of those of the run before, which are released.
+    /// Puts the fields that `run` wrote in place of those of the run before, which are released.
     pub(super) fn replace(&mut self, run: &PendingRun) {
         let result = (!run.passes.is_empty()).then(|| run.result.clone());
-        // Reported as last measured until its own measure is back.
+        // Report the last measurement until the field's own is back.
         if let (Some(old), Some(new)) = (&self.result, &result)
             && let Some(&steepness) = self.steepness.get(&old.id())
             && self.unmeasured.contains(&new.id())
@@ -140,7 +146,7 @@ impl StepOutputs {
         self.mesh = Some(run.source.clone());
     }
 
-    /// Releases the fields `run` wrote, which are not to be shown.
+    /// Releases the fields that `run` wrote, because they are not going to be shown.
     pub(super) fn drop_run(&mut self, run: &PendingRun) {
         let result = (!run.passes.is_empty()).then(|| run.result.clone());
         self.released.extend(result);
@@ -148,13 +154,14 @@ impl StepOutputs {
             .extend(run.preview.clone().map(|(_, field)| field));
     }
 
-    /// Whether every measure and count of the runs asked for is back.
+    /// Whether the measurements and counts of all runs that were asked for are back.
     pub(super) fn is_read_back(&self) -> bool {
         self.measuring.is_empty() && self.counting.is_empty()
     }
 
-    /// Takes how steep `fields`, written by run `generation`, are: `None` where they could
-    /// not be measured. Only a measure of what a field holds now counts.
+    /// Takes in how steep `fields` are, which the run with the number `generation` wrote.
+    /// `found` is `None` if they could not be measured. Only a measurement of what a field holds
+    /// now counts.
     pub(super) fn measured(
         &mut self,
         generation: u64,
@@ -165,8 +172,8 @@ impl StepOutputs {
             if self.written.get(field) != Some(&generation) {
                 continue;
             }
-            // Not measured: left marched as carefully as any field, and reported as last
-            // measured.
+            // If it was not measured, the field is still marched as carefully as any unknown
+            // field, and its last measurement is still reported.
             if let Some(&steepness) = found.as_ref().and_then(|found| found.get(index)) {
                 self.steepness.insert(*field, steepness);
                 self.unmeasured.remove(field);
@@ -175,11 +182,13 @@ impl StepOutputs {
     }
 }
 
-/// Lets go of the fields of an entity whose mesh is to be voxelized again, on a grid grown
-/// for its steps' room or refitted for their bricks, but for the one its
-/// preview draws until the new grid's first run is back: the voxelized mesh's, the steps'
-/// outputs, and those kept to compute them again. So while it is voxelized again the GPU
-/// holds the new grid's fields and that one, not every field of both.
+/// Lets go of the fields of an entity whose mesh is about to be voxelized again on another grid,
+/// either because its steps need more room or because their bricks were refitted.
+///
+/// This covers the voxelized mesh's field, the steps' outputs, and those that were kept for
+/// computing them again. The only exception is the field that the preview draws, which stays
+/// until the first run on the new grid is back. The GPU then holds only that field and those of
+/// the new grid, instead of all the fields of both.
 pub(super) fn forget_old_grid(
     mut commands: Commands,
     mut removed: RemovedComponents<VoxelizedSdf>,
@@ -193,20 +202,20 @@ pub(super) fn forget_old_grid(
         sdf.fields.retain(|id, _| *id == preview);
         sdf.replay = None;
         sdf.kept.clear();
-        // Its handles name the old grid's fields, which the render world then forgets:
-        // all but the one still shown, let go of once it no longer is.
+        // These handles refer to the old grid's fields. The render world forgets those once the
+        // handles are gone, except for the one that is still shown, which is dropped later.
         *outputs = StepOutputs {
             generation: outputs.generation,
             released: vec![sdf.preview.clone()],
             ..default()
         };
-        // A run on the old grid not yet back is not wanted.
+        // If a run on the old grid is not back yet, it is no longer wanted.
         commands.entity(entity).remove::<PendingRun>();
     }
 }
 
-/// Reads back each measure of how steep a run's fields are that has arrived. A field whose
-/// measure cannot be read stays marched as carefully as any field is.
+/// Reads back the measurements of how steep a run's fields are, once they have arrived. If one
+/// cannot be read, its field is still marched as carefully as any unknown field.
 pub(super) fn read_steepness(
     device: Option<Res<RenderDevice>>,
     mut query: Query<(Entity, &mut StepOutputs)>,
@@ -236,10 +245,12 @@ pub(super) fn read_steepness(
     }
 }
 
-/// Points the preview at the chosen step's output, once a run has kept it, and says how
-/// steep it and the result are. A field a run has been asked to write since it was last
-/// measured is marched as carefully as any field is, and reported as last measured, or as
-/// a distance before its first measure.
+/// Points the preview at the output of the chosen step, once a run has kept it, and says how
+/// steep it and the result are.
+///
+/// If a run has been asked to write a field since it was last measured, the field is marched as
+/// carefully as any unknown field. What is reported is its last measurement or, before the first
+/// one, the steepness of a distance.
 pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
     for (mut sdf, outputs, pipeline) in query.iter_mut() {
         let asked = pipeline.and_then(|pipeline| pipeline.preview);
@@ -248,11 +259,12 @@ pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Optio
             Shown::Mesh => outputs.mesh.clone().unwrap_or_else(|| sdf.preview.clone()),
             Shown::Step(step) => match &outputs.previewed {
                 Some((kept, field)) if *kept == step => field.clone(),
-                // Until a run keeps it, the preview shows what it showed.
+                // Until a run has kept it, the preview stays as it was.
                 _ => sdf.preview.clone(),
             },
         };
-        // Not measured: the voxelized mesh, which is a true distance, or not back yet.
+        // If there is no measurement, this is either the voxelized mesh, which is a true
+        // distance, or a field whose measurement is not back yet.
         let measured = |field: &FieldHandle| *outputs.steepness.get(&field.id()).unwrap_or(&1.0);
         let result = measured(&sdf.sdf);
         let previewed = if outputs.unmeasured.contains(&preview.id()) {
@@ -270,9 +282,10 @@ pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Optio
     }
 }
 
-/// Makes the fields runs replaced spare once nothing shows them, for the next run to write,
-/// and lets go of the spare ones once settled: so a value dragged writes the same few
-/// fields over, and a pipeline left alone holds only what it shows.
+/// Makes the fields that runs replaced spare once nothing shows them, so that the next run can
+/// write them. Once the pipeline has settled, the spare fields are dropped. While a value is
+/// dragged, the same few fields are therefore written over and over, and a pipeline that is left
+/// alone only holds what it shows.
 pub(super) fn release_fields(mut query: Query<(&mut SdfData, &mut StepOutputs, &PipelineStatus)>) {
     for (mut sdf, mut outputs, status) in query.iter_mut() {
         if !outputs.released.is_empty() {
@@ -308,13 +321,13 @@ pub(super) fn release_fields(mut query: Query<(&mut SdfData, &mut StepOutputs, &
 mod tests {
     use super::*;
 
-    /// A field's name, kept by nothing.
+    /// The ID of a field that nothing keeps.
     fn field() -> FieldId {
         FieldHandle::new().id()
     }
 
-    /// `outputs` once run `generation` has been asked to write `fields`, as `queue_runs`
-    /// leaves them.
+    /// Changes `outputs` in the same way as `queue_runs` does when it asks the run with the
+    /// number `generation` to write `fields`.
     fn ask_to_write(outputs: &mut StepOutputs, generation: u64, fields: &[FieldId]) {
         assert_eq!(outputs.start_run(fields.iter().copied()), generation);
     }
@@ -328,13 +341,13 @@ mod tests {
         assert_eq!(outputs.steepness, HashMap::from([(a, 1.0), (b, 2.0)]));
         assert!(outputs.unmeasured.is_empty());
 
-        // Run 2 rewrites `a` only. Until its measure is back, `a` is unmeasured but keeps
-        // its last measure for the status; `b` is untouched.
+        // Run 2 only writes `a` again. Until its measurement is back, `a` counts as unmeasured
+        // but keeps its last measurement for the status. `b` does not change.
         ask_to_write(&mut outputs, 2, &[a]);
         assert_eq!(outputs.unmeasured, HashSet::from([a]));
         assert_eq!(outputs.steepness[&a], 1.0);
 
-        // A measure from run 1 arriving late says nothing of what run 2 wrote.
+        // A late measurement from run 1 says nothing about what run 2 wrote.
         outputs.measured(1, &[a], Some(vec![5.0]));
         assert_eq!(outputs.unmeasured, HashSet::from([a]));
         assert_eq!(outputs.steepness[&a], 1.0);
@@ -344,8 +357,8 @@ mod tests {
         assert_eq!(outputs.steepness, HashMap::from([(a, 4.0), (b, 2.0)]));
     }
 
-    /// A run dropped for the limit is asked for again once the limit allows it, and not
-    /// before.
+    /// A run that was dropped because of the limit is asked for again once the limit allows it,
+    /// but not before.
     #[test]
     fn a_run_past_the_limit_runs_again_once_the_limit_allows_it() {
         let asked = || Asked {

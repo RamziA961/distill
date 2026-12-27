@@ -1,23 +1,24 @@
-// Twists the model about an upright line, its bottom staying where it is.
+// Twists the model around an upright line, while its bottom stays where it is.
 //
-// Twisting distorts the distances: add True distances after it, before a Hollow or anything
-// else that measures from the surface.
+// Twisting distorts the distances, so add True distances after this step, before Hollow or any
+// other step that measures from the surface.
 
 import distill::script::sample_sdf;
 import distill::space::twist;
 
-// How far the top is turned, in radians: 1.57 is a quarter turn. Counterclockwise from
-// above, or clockwise if negative.
+// How far the top is turned, in radians. 1.57 is a quarter turn. The turn is counterclockwise
+// seen from above, or clockwise if the value is negative.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
 // Where the twist starts on y, in model units.
 @starts_at(bottom)
 override bottom: f32 = -1.0;
-// How far above that it has turned all the way, in model units. It goes on turning past it.
+// The height above that at which the model has made the whole turn, in model units. Past it, the
+// model keeps turning.
 @starts_at(height)
 @min(0.01 * height)
 override height: f32 = 2.0;
-// The line it twists about, in model units.
+// The line that the model is twisted around, in model units.
 @starts_at(centre_x)
 override centre_x: f32 = 0.0;
 @starts_at(centre_z)

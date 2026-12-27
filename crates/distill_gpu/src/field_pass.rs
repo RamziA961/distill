@@ -1,6 +1,6 @@
-//! What the checks that read a field have in common: a compute pass over a sparse field
-//! that gathers what it finds into a few words of a buffer cleared to zero, copied out to
-//! be read back without waiting.
+//! The shared part of the checks that read a field. Each check is a compute pass over a sparse
+//! field that writes what it finds into a few words. The words start at zero, and are copied out
+//! so that they can be read back without waiting.
 
 use glam::UVec3;
 
@@ -13,11 +13,12 @@ use crate::{
     },
 };
 
-/// A shader's entry points, each run over a sparse field bound as `sparse_field.wesl`
-/// binds it, with a buffer of words at group 1, binding 0, to write what it finds into.
+/// The entry points of a shader that checks a sparse field. The field is bound as
+/// `sparse_field.wesl` binds it. The buffer of words to write results into is at group 1,
+/// binding 0.
 pub(crate) struct FieldPass {
     label: &'static str,
-    /// The words each field's passes find.
+    /// The number of words that the passes find for each field.
     words: usize,
     pipelines: Vec<wgpu::ComputePipeline>,
     read_layout: wgpu::BindGroupLayout,
@@ -25,7 +26,7 @@ pub(crate) struct FieldPass {
 }
 
 impl FieldPass {
-    /// Builds a pipeline for each of `entry_points` of `file`, which find `words` words
+    /// Builds a pipeline for each of `entry_points` in `file`. Together they find `words` words
     /// for each field.
     pub(crate) fn new(
         device: &wgpu::Device,
@@ -51,15 +52,15 @@ impl FieldPass {
         })
     }
 
-    /// A buffer to copy what is found of `fields` fields into and read it back from.
+    /// A buffer that the results for `fields` fields are copied into, to be read back.
     pub(crate) fn readback(&self, device: &wgpu::Device, fields: usize) -> wgpu::Buffer {
         let bytes = fields * self.words * size_of::<u32>();
         readback_buffer(device, self.label, bytes as u64)
     }
 
-    /// Records each entry point over `field` in turn, the one at index `i` in
-    /// `workgroups[i]` workgroups, into words cleared to zero, then copies them into
-    /// `readback` as the `slot`th field's.
+    /// Runs every entry point on `field`, in order, using `workgroups[i]` workgroups for entry
+    /// point `i`. The results are written into words cleared to zero, then copied into
+    /// `readback` at the place for field number `slot`.
     pub(crate) fn record(
         &self,
         device: &wgpu::Device,
@@ -80,7 +81,7 @@ impl FieldPass {
                 | wgpu::BufferUsages::COPY_DST,
         );
         let group = buffer_group(device, self.label, &self.layout, &[(0, &found)]);
-        // Zero stands for nothing found yet in each check's shader.
+        // In every check's shader, zero means that nothing has been found yet.
         encoder.clear_buffer(&found, 0, None);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {

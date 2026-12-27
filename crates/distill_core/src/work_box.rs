@@ -1,12 +1,12 @@
-//! What an object with no mesh is worked on in.
+//! The space in which an object with no mesh is worked on.
 
 use glam::Vec3;
 
 use crate::Aabb;
 
-/// The cube about the origin that a blank object is worked on in, by its side in model
-/// units. It stands in for a mesh's bounds, so it sets the voxels' size; like them, steps
-/// can reach past it.
+/// The cube around the origin in which a blank object is worked on, given by the length of its
+/// sides in model units. It takes the place of a mesh's bounds, so it determines the size of the
+/// voxels. As with a mesh's bounds, steps can reach past it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkBox(f32);
 
@@ -19,23 +19,25 @@ pub struct WorkBox(f32);
 )]
 pub struct WorkBoxError(f32);
 
-/// The distance a blank field is everywhere, in sides of its work box. The largest grid, with
-/// all the room it may have, is 5 sides across, so no shape in it is this far from any point
-/// of it. Finite, as steps that blend compute with it, and no larger, as adding a small
-/// distance to a huge one would round it away.
+/// The distance that a blank field has everywhere, in multiples of the work box's side. The
+/// largest grid, with all the room it may have, is 5 sides across, so no shape in it is ever
+/// this far from a point in it.
+///
+/// The distance is finite because steps that blend compute with it. It is no larger than this
+/// because adding a small distance to a huge one would round the small one away.
 const BLANK_DISTANCE: f32 = 10.0;
 
 impl WorkBox {
-    /// The smallest and largest side a work box may have.
+    /// The smallest and the largest side that a work box may have.
     pub const SIDES: std::ops::RangeInclusive<f32> = 1e-3..=1e6;
 
-    /// A work box `side` model units a side, which must be within [`Self::SIDES`].
+    /// A work box with sides of `side` model units, which must be within [`Self::SIDES`].
     pub fn new(side: f32) -> Result<Self, WorkBoxError> {
         let within = Self::SIDES.contains(&side);
         within.then_some(Self(side)).ok_or(WorkBoxError(side))
     }
 
-    /// Its side, in model units.
+    /// The length of the box's sides, in model units.
     pub fn side(self) -> f32 {
         self.0
     }
@@ -45,14 +47,14 @@ impl WorkBox {
         Aabb::new(-half, half)
     }
 
-    /// The distance a blank field in it is everywhere, in model units.
+    /// The distance that a blank field in this box has everywhere, in model units.
     pub fn blank_distance(self) -> f32 {
         BLANK_DISTANCE * self.0
     }
 }
 
 impl Default for WorkBox {
-    /// Two model units a side.
+    /// A box with sides of two model units.
     fn default() -> Self {
         Self(2.0)
     }

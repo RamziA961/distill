@@ -1,5 +1,5 @@
-//! How far from its surface each field holds its values in bricks: as far as the step after
-//! it is measured to read, worked out from the result back to the voxelized mesh.
+//! How far from its surface each field holds its values in bricks. This is as far as the next
+//! step was measured to read, and is worked out backwards from the result to the voxelized mesh.
 
 use std::{borrow::Borrow, sync::Arc};
 
@@ -12,9 +12,9 @@ use super::{
 };
 use crate::{MeshBand, VoxelizedSdf, steps::StepProgram};
 
-/// How much further from its surface than the band every field holds each step's output
-/// holds its values in bricks, by step, and the voxelized mesh, as [`program_bands`] says of
-/// those that run. The rest hold no output of their own.
+/// The bands for each step's output, and for the voxelized mesh. A band says how much further
+/// from the surface a field holds its values in bricks than every field does anyway. For steps
+/// that run, these come from [`program_bands`]. The other steps have no output of their own.
 pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<MeshBand>, MeshBand) {
     let programs: Vec<_> = steps
         .iter()
@@ -29,13 +29,15 @@ pub(super) fn bands(steps: &[(StepKey, StepPlan)], reads: &[Reads]) -> (Vec<Mesh
     (by_step.collect(), read)
 }
 
-/// How much further from its surface than the band every field holds the output of each of
-/// `programs`, the steps that run, in order, holds its values in bricks, and the voxelized
-/// mesh, in model units, given how far each reads past its output's band. From the
-/// result back: the result holds only the surface's band, and each field as far as the
-/// step after it reads, which is where its output's band is and as far again as it reads
-/// past that. A step that reads its input at the surface alone, or not at all, asks no more
-/// of it.
+/// The bands for the output of each of `programs`, the steps that run, in order, and for the
+/// voxelized mesh, in model units. They say how much further from the surface a field holds its
+/// values in bricks than every field does anyway. `reads` says how far each step reads past its
+/// output's band.
+///
+/// This is worked out backwards from the result, which only needs the band around its surface.
+/// Each earlier field must reach as far as the next step reads: as far as that step's output
+/// band, plus how far it reads past that. A step that reads its input only at the surface, or
+/// not at all, needs nothing more from it.
 pub(super) fn program_bands(
     programs: &[impl Borrow<Arc<StepProgram>>],
     reads: &[Reads],
@@ -58,24 +60,26 @@ pub(super) fn program_bands(
     (bands, read)
 }
 
-/// How far each step of `wanted` that runs reads past its output's band, as `reads` knows
-/// it for these steps.
+/// How far each step of `wanted` that runs reads past its output's band, according to what
+/// `reads` knows about these steps.
 pub(super) fn reads_of(reads: &mut StepReads, wanted: &Wanted) -> Vec<Reads> {
     reads.set_steps(wanted.fingerprint(), wanted.programs().count());
     reads.reads()
 }
 
-/// Voxels by which the voxelized mesh's band may hold more than its first step reads
-/// before it is voxelized again to hold less: two cells, so a value dragged back and
-/// forth does not voxelize it on every change.
+/// How much more than its first step reads the voxelized mesh's band may hold, in voxels, before
+/// the mesh is voxelized again to hold less. This is two cells, so that dragging a value back
+/// and forth does not voxelize the mesh again on every change.
 const BAND_SLACK: f32 = 2.0 * distill_core::BRICK as f32;
 
-/// The band a voxelized mesh on `grid` holding `held` should hold for its first step to
-/// read `wanted`, if it should change: when it holds less, or more than [`BAND_SLACK`]
-/// more. Rounded up to whole cells, which bricks are given by.
+/// The band that a mesh voxelized on `grid` should change to, if it holds `held` and its first
+/// step reads `wanted`. Returns `None` if the band can stay. It has to change if it holds too
+/// little, or if it holds more than [`BAND_SLACK`] too much. The new band is rounded up to whole
+/// cells, because bricks cover whole cells.
 fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<MeshBand> {
     let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
-    // Within a hundredth of a voxel, as a band rounded to cells comes back from voxels.
+    // Allow a hundredth of a voxel, because a band that was rounded to cells is not quite the
+    // same after converting it back from voxels.
     let side = |held: f32, wanted: f32| {
         let (held, wanted) = (voxels(held), voxels(wanted));
         held < wanted - 0.01 || held > wanted + BAND_SLACK
@@ -92,8 +96,8 @@ fn wanted_mesh_band(held: MeshBand, grid: &SdfGrid, wanted: MeshBand) -> Option<
     (band != held).then_some(band)
 }
 
-/// The band to voxelize a mesh with for its first step to read `wanted`, given how it is
-/// `voxelized` now: as it is, if that does.
+/// The band to voxelize a mesh with, so that its first step can read `wanted`. If the band of
+/// the current `voxelized` mesh will do, it is kept.
 pub(super) fn band_to_hold(voxelized: Option<&VoxelizedSdf>, wanted: MeshBand) -> MeshBand {
     voxelized.map_or(wanted, |voxelized| {
         let held = voxelized.band;
@@ -139,9 +143,9 @@ mod tests {
         MeshBand { inside, outside }
     }
 
-    /// Each field holds as far as the step after it reads, adding up back to the mesh; a
-    /// step that makes a shape of its own asks nothing of the field before it, and a step
-    /// switched off passes on what the step after asks.
+    /// Each field holds values as far as the next step reads, and this adds up on the way back
+    /// to the mesh. A step that makes a shape of its own needs nothing from the field before it.
+    /// A step that is switched off passes on what the step after it needs.
     #[test]
     fn each_field_holds_as_far_as_the_step_after_reads() {
         let none = MeshBand::default();
@@ -160,7 +164,8 @@ mod tests {
         assert_eq!(fields, [band(1.0, 0.0), none, none]);
         assert_eq!(mesh, band(1.0, 1.5));
 
-        // Measured again from the surface, the field before need hold no more than that.
+        // This step measures distances again from the surface, so the field before it does not
+        // need to hold more than that.
         let true_distances = StepProgram::TrueDistances;
         let true_distances = (StepKey::Pass, StepPlan::Run(Arc::new(true_distances)));
         let (fields, mesh) = bands(
@@ -170,7 +175,7 @@ mod tests {
         assert_eq!(fields, [none, band(1.0, 0.0), none]);
         assert_eq!(mesh, band(0.0, 0.5));
 
-        // On a grid, past the surface's band.
+        // This is on a grid, and past the surface's band.
         let (_, mesh) = bands(&[run(SHELL, &[])], &[reads(2.0, 0.0)]);
         assert_eq!(
             mesh.on(&grid()),
@@ -181,20 +186,21 @@ mod tests {
         );
     }
 
-    /// The mesh is voxelized again for a band it does not hold, rounded up to whole cells,
-    /// and for one more than two cells shallower than it holds, not for one a little less.
+    /// The mesh is voxelized again if it needs a band that it does not hold, and the new band is
+    /// rounded up to whole cells. It is also voxelized again if the band could be more than two
+    /// cells smaller, but not if the difference is less.
     #[test]
     fn the_meshs_band_grows_at_once_and_shrinks_with_slack() {
         let grid = grid();
         let none = MeshBand::default();
         assert_eq!(wanted_mesh_band(none, &grid, none), None);
-        // A voxel in, at 0.1 a voxel: a cell.
+        // One voxel further in, at 0.1 per voxel, needs a whole cell.
         let grown = wanted_mesh_band(none, &grid, band(0.1, 0.0)).unwrap();
         assert!((grown.inside - 0.8).abs() < 1e-5, "{grown:?}");
         assert_eq!(grown.outside, 0.0);
         assert_eq!(wanted_mesh_band(grown, &grid, band(0.1, 0.0)), None);
         assert_eq!(wanted_mesh_band(grown, &grid, band(0.8, 0.0)), None);
-        // Two cells shallower is within the slack.
+        // Two cells smaller is within the slack.
         assert_eq!(wanted_mesh_band(grown, &grid, none), None);
         let deeper = wanted_mesh_band(grown, &grid, band(2.0, 0.0)).unwrap();
         assert!((deeper.inside - 2.4).abs() < 1e-5, "{deeper:?}");

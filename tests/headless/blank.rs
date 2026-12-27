@@ -1,4 +1,4 @@
-//! Objects with no mesh, run without a window.
+//! Tests objects without a mesh, run without a window.
 
 use std::path::PathBuf;
 
@@ -9,7 +9,8 @@ use distill_core::{
 
 use crate::{distill, folder, measure};
 
-/// An object in a box of 2 with `steps` and no mesh, written to a folder named `name`.
+/// An object with `steps` and no mesh, in a box whose sides are 2 long. It is written to a
+/// folder with the name `name`.
 fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
     let file = folder(name).join("blank.distill");
     let source = SourceFile::Blank(WorkBox::default());
@@ -28,7 +29,7 @@ fn shapes_alone_make_an_object() {
     assert!((volume / expected - 1.0).abs() < 0.01, "{volume}");
 }
 
-/// With nothing in it, an export says so and writes nothing.
+/// If the object is empty, an export says so and writes nothing.
 #[test]
 fn an_empty_object_is_not_exported() {
     let file = blank("blank-empty", Vec::new());

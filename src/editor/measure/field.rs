@@ -1,5 +1,5 @@
-//! A copy of the field the preview draws, read back from the GPU for the tools, and the
-//! model's size and volume worked out from it.
+//! A copy of the field that the preview draws, read back from the GPU for the tools, and the
+//! model's size and volume, which are computed from it.
 
 use std::sync::Arc;
 
@@ -13,43 +13,44 @@ use distill_core::SparseField;
 use super::Measure;
 use crate::measure::{Reading, Totals};
 
-/// What was last read of the field the preview draws: which model and step, a copy of it
-/// while a tool is on, and whether it has changed since; and a read on its way.
+/// What was last read of the field that the preview draws. This includes which model and step it
+/// is, a copy of it while a tool is on, whether it has changed since, and any read that is still
+/// on its way.
 #[derive(Resource, Default)]
 pub(super) struct ModelField {
     read: Option<(Entity, FieldAt)>,
     pub(super) copy: Option<FieldCopy>,
-    /// Set when the field has changed since it was last asked for: asked for again once
-    /// the pipeline settles.
+    /// Set if the field has changed since it was last read. It is read again once the pipeline
+    /// settles.
     stale: bool,
-    /// Whether the last read failed: it is tried again only once the field changes.
+    /// Whether the last read failed. It is only tried again once the field changes.
     failed: bool,
     reading: Option<Reading>,
-    /// How many copies have been taken, which numbers each.
+    /// How many copies have been made. This gives each one its number.
     copies: u64,
 }
 
 pub(super) struct FieldCopy {
     pub(super) model: Entity,
     pub(super) field: Arc<SparseField>,
-    /// Which copy this is, to tell it from the one before.
+    /// The number of this copy, to distinguish it from the one before.
     pub(super) number: u64,
 }
 
 /// The [`Totals`] of the open model.
 #[derive(Resource, Default)]
 pub struct ModelTotals {
-    /// `None` until they are first worked out, and while no model is open.
+    /// `None` until they have been computed for the first time, and while no model is open.
     pub totals: Option<Totals>,
-    /// Whether they are being worked out again, for a field that has changed.
+    /// Whether they are being computed again because the field has changed.
     pub updating: bool,
-    /// While the section is on, the size of the rectangle around the solid it cuts.
+    /// While the section is on, the size of the rectangle around the solid where it is cut.
     pub section: Option<Vec2>,
 }
 
 impl ModelField {
-    /// Moves the read on its way along, if there is one, and gives the field's totals once
-    /// it is in, keeping a copy of the field if `keep`.
+    /// Continues a read that is on its way, if there is one. Once it has arrived, returns the
+    /// field's totals, and keeps a copy of the field if `keep` is set.
     fn advance(&mut self, model: Entity, keep: bool, device: &RenderDevice) -> Option<Totals> {
         match self.reading.take()?.advance(device) {
             Err(reading) => self.reading = Some(reading),
@@ -73,9 +74,9 @@ impl ModelField {
     }
 }
 
-/// Reads the field the preview draws back from the GPU when it has changed and the
-/// pipeline has settled, to work out its [`Totals`] and, while a tool or the section is on,
-/// keep a copy in [`ModelField`].
+/// Reads back the field that the preview draws, when it has changed and the pipeline has
+/// settled. Its [`Totals`] are computed from it. While a tool or the section is on, a copy is
+/// also kept in [`ModelField`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_field(
     measure: Res<Measure>,
@@ -88,12 +89,12 @@ pub(super) fn read_field(
     mut totals: ResMut<ModelTotals>,
 ) {
     let field = field.as_mut();
-    // A run landing, or another step previewed, changes it.
+    // The field changes when a run finishes, or when another step is previewed.
     if !changed.is_empty() {
         field.stale = true;
         field.failed = false;
     }
-    // The copy is for the tools, and for the section's extent.
+    // The tools need the copy, and so does the section for the size of the cut.
     let keep = measure.0.is_some() || section.enabled;
     if !keep {
         field.copy = None;
@@ -104,7 +105,7 @@ pub(super) fn read_field(
         return;
     };
     let at = pipeline.preview.map_or(FieldAt::Result, FieldAt::Step);
-    // Another model or step is asked for at once, dropping a read of the last one.
+    // If another model or step is shown, read it right away and drop any read of the last one.
     if field.read != Some((model, at)) {
         *field = ModelField::default();
         *totals = ModelTotals::default();
@@ -114,7 +115,8 @@ pub(super) fn read_field(
     }
 
     let settled = status.is_none_or(PipelineStatus::is_settled);
-    // Read before, a field may not be whole, or is about to be replaced.
+    // Wait until the pipeline has settled. Before that, a field may be incomplete or about to be
+    // replaced.
     let wanted = settled && (field.read.is_none() || field.stale || (keep && field.copy.is_none()));
     if wanted
         && field.reading.is_none()
@@ -123,7 +125,7 @@ pub(super) fn read_field(
     {
         field.reading = Some(Reading::new(pending));
         field.read = Some((model, at));
-        // A change from here on is after this read.
+        // Any change from now on comes after this read.
         field.stale = false;
     }
     totals.updating = field.reading.is_some();

@@ -1,4 +1,4 @@
-//! Opening and saving, and what is asked about unsaved changes.
+//! Tests opening and saving, and the questions about unsaved changes.
 
 use super::*;
 use crate::{
@@ -45,7 +45,7 @@ fn a_new_object_is_saved_where_picked_then_there_again() {
     assert_eq!(app.title(), "mine.distill — distill");
     let first = std::fs::read(&file).unwrap();
 
-    // With no answer given, a dialog would fail the test.
+    // No answer is prepared, so a dialog would make the test fail.
     add_step(&mut app);
     assert_eq!(app.title(), "mine.distill * — distill");
     app.press(egui::Key::S, CTRL);
@@ -65,7 +65,7 @@ fn a_file_that_cannot_be_read_is_told_of() {
     assert!(!app.shows("OK"));
     assert_eq!(app.title(), COW);
 
-    // The next one opens as ever.
+    // The next one opens as usual.
     answer_next(Some(cow()));
     app.press(egui::Key::O, CTRL);
     assert!(!app.shows("OK"));
@@ -80,7 +80,8 @@ fn unsaved_changes_are_asked_about_before_another_object_opens() {
     app.click("Cancel");
     assert_eq!(app.title(), title);
 
-    // With no answer given, a dialog would fail the test: the question is all there is.
+    // No answer is prepared, so a dialog would make the test fail. There must only be the
+    // question.
     answer_next(Some(cow()));
     app.press(egui::Key::O, CTRL);
     app.press(egui::Key::S, CTRL);
@@ -93,7 +94,7 @@ fn unsaved_changes_are_asked_about_before_another_object_opens() {
 fn closing_the_window_asks_about_unsaved_changes() {
     let mut app = edited();
     app.close_window();
-    // There is no file to save to without a dialog.
+    // Without a dialog, there is no file to save to.
     assert!(!app.shows("Save"));
     app.click("Cancel");
     assert!(!app.quit);
@@ -123,7 +124,8 @@ fn saving_when_asked_saves_then_goes_on() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// What waits on a save goes on only if it worked, or the changes would be lost.
+/// If something is waiting for a save, it only continues if the save worked. Otherwise the
+/// changes would be lost.
 #[test]
 fn a_save_that_fails_stops_what_waits_on_it() {
     let dir = folder("cannot-save");
@@ -140,7 +142,8 @@ fn a_save_that_fails_stops_what_waits_on_it() {
     assert_eq!(app.title(), "mine.distill * — distill");
 }
 
-/// The app can be used, and an agent can change the object, while the system's dialog is open.
+/// While the system's dialog is open, the app can still be used, and an agent can change the
+/// object.
 #[test]
 fn changes_made_while_picking_a_file_are_asked_about() {
     let mut app = TestApp::new(Some(First::File(cow())));
@@ -153,7 +156,7 @@ fn changes_made_while_picking_a_file_are_asked_about() {
     assert!(!app.shows("OK"));
 }
 
-/// What was read as it was picked is older than what was then saved.
+/// The file was read when it was picked, which is before the changes were saved to it.
 #[test]
 fn the_open_file_picked_again_keeps_what_was_saved_when_asked() {
     let dir = folder("same-file");
@@ -170,7 +173,8 @@ fn the_open_file_picked_again_keeps_what_was_saved_when_asked() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Adds a step while the dialog that then picks `path` is open, up to the question.
+/// Opens a dialog that will pick `path`, and adds a step while it is open. Continues until the
+/// question appears.
 fn change_while_picking(app: &mut TestApp, path: &Path) {
     let pick = answer_later(path.to_path_buf());
     app.press(egui::Key::O, CTRL);
@@ -184,7 +188,7 @@ fn change_while_picking(app: &mut TestApp, path: &Path) {
     app.settle();
 }
 
-/// An agent, or another program, may write it while the question is open.
+/// An agent or another program may write the file while the question is open.
 #[test]
 fn a_picked_file_is_opened_as_it_is_when_the_question_is_answered() {
     let dir = folder("written-since");

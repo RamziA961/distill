@@ -1,6 +1,6 @@
-//! A rough look at a pipeline's result over a large grid: a mesh voxelized at its cells'
-//! corners alone, steps run at corners alone, and where the result reaches found from
-//! them.
+//! Tests the rough look at a pipeline's result over a large grid. A mesh is voxelized only at
+//! the corners of the cells, the steps run only at the corners, and this shows how far the
+//! result reaches.
 
 use distill_core::{Aabb, Bvh, SdfGrid};
 use distill_gpu::{
@@ -10,16 +10,17 @@ use glam::{Quat, Vec3};
 
 use super::{gpu, record, voxelize::cube};
 
-/// A cube's centre and half its side.
+/// The cube's centre, and half the length of its side.
 const CENTER: Vec3 = Vec3::new(0.3, 0.0, -0.2);
 const HALF: f32 = 0.5;
 
-/// A grid much larger than the cube, as a rough look's is: cells about 0.19 a side.
+/// A grid much larger than the cube, as it is for a rough look, with cells about 0.19 wide.
 fn grid() -> SdfGrid {
     SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap()
 }
 
-/// Where the result of `scripts`, run at corners from the cube voxelized at corners, reaches.
+/// How far the result of `scripts` reaches. They run at the corners only, on a cube that was
+/// voxelized at the corners only.
 fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     let (device, queue) = gpu();
     let grid = grid();
@@ -50,7 +51,7 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     (probe.wait(&device).unwrap(), grid)
 }
 
-/// Whether `inner` lies within `outer`, give or take `slack` on every side.
+/// Whether `inner` lies within `outer`, allowing for `slack` on every side.
 fn within(inner: &Aabb, outer: &Aabb, slack: f32) -> bool {
     (inner.min - outer.min).min_element() >= -slack
         && (outer.max - inner.max).min_element() >= -slack
@@ -60,10 +61,10 @@ fn cube_bounds(center: Vec3, half: f32) -> Aabb {
     Aabb::new(center - half, center + half)
 }
 
-/// Rounding the corners' values to half floats moves a crossing by this much at most.
+/// The most that a crossing can move because the corners' values are rounded to half floats.
 const SLACK: f32 = 1e-3;
 
-/// The mesh alone: its flat faces are found where they are, to within rounding.
+/// For the mesh alone, the flat faces are found where they are, except for rounding.
 #[test]
 fn a_mesh_seen_at_its_corners_is_boxed() {
     let (extent, _) = extent(&[]);
@@ -74,8 +75,8 @@ fn a_mesh_seen_at_its_corners_is_boxed() {
     assert!((0..6).all(|face| !extent.touches(face)), "{extent:?}");
 }
 
-/// Steps that grow and move the solid without declaring how far move its extent with it:
-/// the rough look finds where the result is, which no reach told it.
+/// If steps grow and move the solid, the extent changes with it. The steps do not declare how
+/// far they reach; the rough look finds it by itself.
 #[test]
 fn steps_run_at_corners_move_the_extent() {
     let (extent, grid) = extent(&[
@@ -83,10 +84,11 @@ fn steps_run_at_corners_move_the_extent() {
         "import distill::script::sample_sdf;
          fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(p - vec3<f32>(0.0, 1.5, 0.0)); }",
     ]);
-    // The grown cube's faces reach its box, flat where they do; its edges are rounded.
+    // The faces of the grown cube reach its box, where they are flat. Its edges are rounded.
     let moved = cube_bounds(CENTER + Vec3::Y * 1.5, HALF + 0.4);
     let solid = extent.solid.unwrap();
-    // Read through corners by the step that moves it, so within a voxel or so.
+    // The step that moves the cube reads it interpolated between corners, so this is only right
+    // to about a voxel.
     let voxel = grid.voxel_size;
     assert!(within(&solid, &moved, voxel), "{solid:?} past {moved:?}");
     assert!(
@@ -96,8 +98,8 @@ fn steps_run_at_corners_move_the_extent() {
     assert!((0..6).all(|face| !extent.touches(face)), "{extent:?}");
 }
 
-/// A sphere bulges between the edges its surface crosses, by little: about a cell's
-/// square over four times its radius.
+/// A sphere bulges out a little between the edges that its surface crosses. The bulge is about
+/// the square of a cell's width, divided by four times the radius.
 #[test]
 fn a_curved_surface_is_found_nearly_where_it_is() {
     let (extent, grid) =
@@ -112,18 +114,18 @@ fn a_curved_surface_is_found_nearly_where_it_is() {
     );
 }
 
-/// A solid that runs on past the grid, as a ground plane does, touches the faces it
-/// crosses, and only those.
+/// A solid that continues past the grid, like a ground plane, touches the faces that it crosses,
+/// and no others.
 #[test]
 fn a_solid_past_the_grid_touches_its_faces() {
     let (extent, _) =
         extent(&["fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, p.y + 2.0); }"]);
     let touched: Vec<_> = (0..6).filter(|&face| extent.touches(face)).collect();
-    // All but +y: the plane fills the bottom of the grid.
+    // These are all faces except +y, because the plane fills the bottom of the grid.
     assert_eq!(touched, [0, 1, 2, 4, 5], "{extent:?}");
 }
 
-/// A field with nothing inside gives no box, and nothing near.
+/// If nothing is inside, the field has no box, and nothing is near a surface.
 #[test]
 fn nothing_inside_gives_no_box() {
     let (extent, _) = extent(&["fn sdf(p: vec3<f32>, d: f32) -> f32 { return 10.0; }"]);
@@ -134,8 +136,8 @@ fn nothing_inside_gives_no_box() {
     );
 }
 
-/// A rod too thin for any corner to be inside is not in the solid's box, but is in the box
-/// near a surface.
+/// A rod so thin that no corner is inside it is not in the solid's box. It is in the box of the
+/// corners near a surface.
 #[test]
 fn a_part_between_the_corners_is_in_the_box_near_a_surface() {
     let (extent, grid) = extent(&["import distill::sdf::capsule;

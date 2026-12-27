@@ -1,31 +1,34 @@
-//! How far each of an entity's steps reads its input past its output's band, so each field
-//! holds values in bricks as far from its surface as the step after it reads: measured, not
-//! declared. A rough look at the steps' result measures it first, from cells' corners; a
-//! run whose step read values its input did not hold, where its result depends on them,
-//! raises it, and is run again. For the same steps it only grows, so runs settle.
+//! How far each of an entity's steps reads its input past its output's band. Each field can then
+//! hold values in bricks as far from its surface as the next step reads.
+//!
+//! This is measured, and not declared by the steps. A rough look at the result measures it
+//! first, from the corners of cells. If a step then reads values in a run that its input did not
+//! hold, and its result depends on them, the distance is raised and the steps run again. For the
+//! same steps it can only grow, so the runs settle.
 
 use bevy::prelude::*;
 use distill_core::SdfGrid;
 use distill_gpu::{Band, Reads};
 
-/// How far each of an entity's steps that run reads its input past its output's band, in
-/// model units, in the order they run.
+/// How far each step that runs reads its input past its output's band, in model units, in the
+/// order in which they run.
 #[derive(Component, Debug, Default)]
 pub(crate) struct StepReads {
-    /// What the steps compute, as [`super::wanted::Wanted::fingerprint`] gives it.
+    /// What the steps compute, as given by [`super::wanted::Wanted::fingerprint`].
     steps: Option<u64>,
-    /// What a rough look at these steps found, once it is in.
+    /// What a rough look at these steps found, once it has arrived.
     from_look: Option<Vec<Reads>>,
-    /// Until then, what the steps before read, if as many ran.
+    /// Until then, how far the previous steps read, if the same number of them ran.
     from_before: Vec<Reads>,
-    /// What runs of these steps found they read past what they were given.
+    /// How far past what they were given the steps read, according to runs of them.
     from_runs: Vec<Reads>,
 }
 
 impl StepReads {
-    /// Sets what the steps compute, as a number that changes with it, and how many run.
-    /// New steps keep what the steps before read, if as many ran, until a look at them is
-    /// in: a value dragged reads about as far as it did.
+    /// Sets what the steps compute, as a number that changes when they do, and how many of them
+    /// run. New steps start with what the previous steps read, if the same number of them ran,
+    /// until the look at the new steps has arrived. While a value is dragged, a step reads about
+    /// as far as it did before.
     pub(crate) fn set_steps(&mut self, steps: u64, running: usize) {
         if self.steps == Some(steps) {
             return;
@@ -51,8 +54,8 @@ impl StepReads {
             .collect()
     }
 
-    /// How far each of `running` steps reads past its output's band, or nothing known of
-    /// them if another number run.
+    /// How far each of `running` steps reads past its output's band. If the number of steps has
+    /// changed, nothing is known about them.
     pub(crate) fn of(&self, running: usize) -> Vec<Reads> {
         let mut reads = self.reads();
         if reads.len() != running {
@@ -61,8 +64,9 @@ impl StepReads {
         reads
     }
 
-    /// Takes what a rough look at `steps` found each step that runs reads, in model units. If
-    /// they have changed since, it is what the steps before read, if as many ran.
+    /// Takes in how far each step that runs reads, in model units, as found by a rough look at
+    /// `steps`. If the steps have changed since, this is used as what the previous steps read,
+    /// if the same number of them ran.
     pub(crate) fn take_look(&mut self, steps: u64, found: &[Reads]) {
         if found.len() != self.from_runs.len() {
             return;
@@ -74,10 +78,10 @@ impl StepReads {
         }
     }
 
-    /// Takes what a run of `steps` found its `step`th step that runs read past its input,
-    /// on `grid`, where its output held `band`: as far from its input's surface as its
-    /// input should hold values, in model units, or none. Returns whether the step now
-    /// reads further, if they are still the steps.
+    /// Takes in what a run of `steps` on `grid` found for the step at position `step` among
+    /// those that run, whose output held `band`. `found` says how far from its input's surface
+    /// the step read values that its input did not hold, in model units, if any. Returns whether
+    /// the step now reads further. This is only possible if these are still the current steps.
     pub(crate) fn take_run(
         &mut self,
         steps: u64,
@@ -93,9 +97,9 @@ impl StepReads {
         let Some(from_run) = self.from_runs.get_mut(step) else {
             return false;
         };
-        // The input should hold a voxel past the furthest value read. A step's input holds
-        // its output's band, either way, and as far again as the step reads (see
-        // `super::bands::program_bands`).
+        // The input should hold values one voxel past the furthest value that was read. It
+        // already holds as much as the output's band on either side, plus as far as the step was
+        // known to read (see `super::bands::program_bands`).
         let given = band.inside.max(band.outside) * grid.voxel_size;
         let past = |units: f32| {
             if units > 0.0 {
@@ -133,24 +137,27 @@ mod tests {
         assert_eq!(steps.reads(), vec![Reads::default(); 2]);
         steps.take_look(1, &[reads(1.0, 0.0), reads(0.0, 2.0)]);
         assert_eq!(steps.reads(), vec![reads(1.0, 0.0), reads(0.0, 2.0)]);
-        // A value dragged: as far as before, till its look is in, which may say less.
+        // While a value is dragged, this stays as it was until the new look has arrived, which
+        // may find less.
         steps.set_steps(2, 2);
         assert_eq!(steps.reads(), vec![reads(1.0, 0.0), reads(0.0, 2.0)]);
         steps.take_look(2, &[reads(0.5, 0.0), reads(0.0, 2.0)]);
         assert_eq!(steps.reads(), vec![reads(0.5, 0.0), reads(0.0, 2.0)]);
-        // A look at the steps before says how far they read, until these have their own.
+        // A look at the previous steps shows how far these read, until they have a look of their
+        // own.
         steps.set_steps(4, 2);
         steps.take_look(2, &[reads(0.25, 0.0), reads(0.0, 1.0)]);
         assert_eq!(steps.reads(), vec![reads(0.25, 0.0), reads(0.0, 1.0)]);
-        // Another number of steps starts from nothing; a look at as many as before is ignored.
+        // If the number of steps changes, nothing is known. A look at the previous number of
+        // steps is ignored.
         steps.set_steps(3, 1);
         assert_eq!(steps.reads(), vec![Reads::default()]);
         steps.take_look(2, &[reads(4.0, 4.0), reads(4.0, 4.0)]);
         assert_eq!(steps.reads(), vec![Reads::default()]);
     }
 
-    /// A run that read 4 inside its input, past an output band of 3 voxels, needs its
-    /// input to hold a voxel more than that, of which the output's band is given anyway.
+    /// This run read 4 inside its input, past an output band of 3 voxels. Its input has to hold
+    /// one voxel more than that, and the output's band is already part of it.
     #[test]
     fn a_run_raises_what_a_step_reads_and_only_ever_raises_it() {
         let mut steps = StepReads::default();
@@ -160,13 +167,13 @@ mod tests {
         assert!(steps.take_run(1, 0, reads(4.0, 0.0), output, &GRID));
         let raised = 4.0 + GRID.voxel_size - 3.0 * GRID.voxel_size;
         assert_eq!(steps.reads(), vec![reads(raised, 0.0)]);
-        // Less, or nothing, leaves it.
+        // If a run reads less, or nothing, this does not change.
         assert!(!steps.take_run(1, 0, reads(2.0, 0.0), output, &GRID));
         assert!(!steps.take_run(1, 0, Reads::default(), output, &GRID));
         // A later look does not lower it for the same steps.
         steps.take_look(1, &[reads(0.0, 0.0)]);
         assert_eq!(steps.reads(), vec![reads(raised, 0.0)]);
-        // A run of steps gone counts for nothing.
+        // A run of steps that are gone does not count.
         assert!(!steps.take_run(2, 0, reads(9.0, 9.0), output, &GRID));
     }
 }

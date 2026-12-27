@@ -1,5 +1,5 @@
-//! The app as it runs in its window, with neither a window nor a GPU: tests press its buttons
-//! and keys, and read what it says. Nothing is drawn and no steps run, but in `gpu`.
+//! Tests the app as it runs in its window, but with neither a window nor a GPU. The tests press
+//! its buttons and keys, and read its text. Nothing is drawn and no steps run, except in `gpu`.
 
 mod export;
 mod files;
@@ -38,16 +38,16 @@ use crate::{
     object::First,
 };
 
-/// The app running for a test.
+/// The app, running for a test.
 struct TestApp {
     app: App,
-    /// The entity the editor draws through.
+    /// The entity through which the editor draws.
     context: Entity,
-    /// Whether it has asked to close.
+    /// Whether the app has asked to close.
     quit: bool,
 }
 
-/// Ctrl, as a shortcut has it.
+/// The Ctrl key, as shortcuts use it.
 const CTRL: egui::Modifiers = egui::Modifiers {
     ctrl: true,
     command: true,
@@ -58,7 +58,7 @@ const CTRL: egui::Modifiers = egui::Modifiers {
 #[derive(Resource, Default)]
 struct Drawn(Option<State>);
 
-/// Something drawn, to be found by its name.
+/// Something that was drawn, which can be found by its name.
 #[derive(Clone)]
 struct Node<'a>(AccessKitNode<'a>);
 
@@ -90,7 +90,7 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-/// Rendering with no GPU, which draws nothing.
+/// Rendering without a GPU, which draws nothing.
 fn no_gpu() -> RenderPlugin {
     RenderPlugin {
         render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
@@ -109,7 +109,7 @@ fn add_step(app: &mut TestApp) {
     app.click(BLANK);
 }
 
-/// The app on a new object with a step added, never saved.
+/// The app with a new object to which a step has been added, and which has never been saved.
 fn edited() -> TestApp {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     add_step(&mut app);
@@ -118,17 +118,17 @@ fn edited() -> TestApp {
 }
 
 impl TestApp {
-    /// The app opened on `first`, or on nothing.
+    /// The app, started with `first`, or with nothing open.
     fn new(first: Option<First>) -> Self {
         Self::rendering(first, no_gpu())
     }
 
-    /// The same, drawing as `render` has it.
+    /// The same as [`Self::new`], but draws with `render`.
     fn rendering(first: Option<First>, render: RenderPlugin) -> Self {
         Self::start(Self::build(first, render))
     }
 
-    /// The app before it starts, for a test to add to.
+    /// The app before it starts, so that a test can add to it.
     fn build(first: Option<First>, render: RenderPlugin) -> App {
         let mut app = App::new();
         app.add_plugins(
@@ -136,7 +136,7 @@ impl TestApp {
                 .set(render)
                 .set(crate::window_plugin())
                 .disable::<WinitPlugin>()
-                // Each test would set the one there is.
+                // Every test would set the same global logger.
                 .disable::<LogPlugin>(),
         )
         .add_plugins(crate::editing(first))
@@ -154,7 +154,8 @@ impl TestApp {
     fn start(mut app: App) -> Self {
         app.finish();
         app.cleanup();
-        // On this thread, which `files::scripted` keeps a test's answers for.
+        // Run the systems on this thread, because `files::scripted` keeps the answers of a test
+        // for its thread.
         for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
             schedule.set_executor(SingleThreadedExecutor::new());
         }
@@ -179,15 +180,15 @@ impl TestApp {
         self.quit |= self.app.should_exit().is_some();
     }
 
-    /// Runs frames enough for what was done to show.
+    /// Runs enough frames for an action to become visible.
     fn settle(&mut self) {
         for _ in 0..4 {
             self.frame();
         }
     }
 
-    /// Runs the app until `done`, for what is worked out off its frames. The time allowed is
-    /// only for a test that would never end: a busy machine may be slow.
+    /// Runs the app until `done` returns true, for work that happens in the background. The time
+    /// limit is only there for a test that would never end, because a busy machine may be slow.
     fn run_until(&mut self, done: impl Fn(&mut Self) -> bool) {
         let started = Instant::now();
         while !done(self) {
@@ -200,13 +201,13 @@ impl TestApp {
         }
     }
 
-    /// The whole of what is drawn.
+    /// Everything that is drawn.
     fn drawn(&self) -> Node<'_> {
         let drawn = self.app.world().resource::<Drawn>();
         Node(drawn.0.as_ref().expect("the editor has drawn").root())
     }
 
-    /// Whether something called `label` is drawn.
+    /// Whether something with the text `label` is drawn.
     fn shows(&self, label: &str) -> bool {
         self.drawn().query_all_by_label(label).next().is_some()
     }
@@ -218,7 +219,8 @@ impl TestApp {
         windows.single(world).unwrap().title.clone()
     }
 
-    /// Clicks what is called `label`, which must be there once and not greyed out.
+    /// Clicks the item with the text `label`. There must be exactly one, and it must not be
+    /// greyed out.
     fn click(&mut self, label: &str) {
         let drawn = self.drawn();
         let node = drawn.get_by_label(label).0;
@@ -227,14 +229,14 @@ impl TestApp {
         self.click_in(place);
     }
 
-    /// The script editor's text.
+    /// The text in the script editor.
     fn script(&self) -> String {
         let drawn = self.drawn();
         let script = drawn.get_by_role(Role::MultilineTextInput);
         script.0.value().unwrap_or_default()
     }
 
-    /// Clicks in the script editor and types `text` there.
+    /// Clicks in the script editor and types `text`.
     fn type_in_script(&mut self, text: &str) {
         let drawn = self.drawn();
         let script = drawn.get_by_role(Role::MultilineTextInput);
@@ -266,7 +268,7 @@ impl TestApp {
         self.settle();
     }
 
-    /// Closes the app's window, as its title bar does.
+    /// Closes the app's window, as the button in its title bar does.
     fn close_window(&mut self) {
         let world = self.app.world_mut();
         let mut windows = world.query_filtered::<Entity, With<PrimaryWindow>>();
@@ -289,7 +291,7 @@ impl TestApp {
         self.settle();
     }
 
-    /// Has `event` happen, in a frame of its own.
+    /// Sends `event` in a frame of its own.
     fn send(&mut self, event: egui::Event) {
         let context = self.context;
         self.app

@@ -1,7 +1,7 @@
-//! The open object: a model and its pipeline, opened from an object file, imported from a
-//! mesh or started from nothing, and saved as an object file. One object is open at a time. Its scripts and pipeline
-//! live only in memory until the object is saved; there are no script or pipeline files to
-//! save on their own.
+//! The open object: a model and its pipeline. It can be opened from an object file, imported
+//! from a mesh, or started empty, and is saved as an object file. Only one object is open at a
+//! time. Its scripts and its pipeline only exist in memory until the object is saved. They have
+//! no files of their own.
 
 use std::path::{Path, PathBuf};
 
@@ -36,25 +36,26 @@ impl Plugin for ObjectPlugin {
             .add_systems(PostUpdate, history::note_other_changes)
             .add_systems(
                 Last,
-                // There is none in tests without a GPU.
+                // There is no GPU device in tests that run without one.
                 size::measure_result.run_if(resource_exists::<RenderDevice>),
             );
     }
 }
 
-/// The object being edited.
+/// The object that is being edited.
 #[derive(Resource)]
 pub struct OpenObject {
-    /// Where the object is saved; `None` until it is.
+    /// Where the object is saved, or `None` if it has not been saved yet.
     path: Option<PathBuf>,
-    /// What the window's title calls it: its file name.
+    /// The name that the window's title shows, which is the object's file name.
     name: String,
     source: SourceFile,
     pipeline: Handle<Pipeline>,
-    /// The steps as last opened or saved, to tell whether there is anything to save; `None` if
-    /// there is whatever they are, as in an object restored.
+    /// The steps as they were last opened or saved, to tell whether there is anything to save.
+    /// If this is `None`, there is always something to save, as for an object that has been
+    /// restored.
     saved: Option<Vec<StepFile>>,
-    /// The work box's size as last opened or saved, if there is no mesh.
+    /// The size of the work box as it was last opened or saved, if there is no mesh.
     saved_size: Option<f32>,
     model: Entity,
 }
@@ -71,29 +72,30 @@ impl OpenObject {
         }
     }
 
-    /// What the window's title calls the object: its file name.
+    /// The name that the window's title shows, which is the object's file name.
     #[cfg(feature = "remote")]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Where the object is saved; `None` until it is.
+    /// Where the object is saved, or `None` if it has not been saved yet.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
-    /// What files made from it are named by default: the object's file name without its extension,
-    /// `cow` for `cow.distill` or `cow.obj`.
+    /// The default name for files that are made from the object. This is its file name without
+    /// the extension: `cow` for `cow.distill` or `cow.obj`.
     pub fn export_name(&self) -> &str {
         stem(&self.name)
     }
 
-    /// The entity its pipeline runs on, a new one whenever its mesh or work box is replaced.
+    /// The entity on which the pipeline runs. There is a new one whenever the mesh or the work
+    /// box is replaced.
     pub fn model(&self) -> Entity {
         self.model
     }
 
-    /// The size of the box it is worked on in, if it has no mesh.
+    /// The size of the box in which the object is worked on, if it has no mesh.
     pub fn box_size(&self) -> Option<f32> {
         self.source.box_size()
     }

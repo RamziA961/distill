@@ -1,10 +1,10 @@
-//! Meshes imported from files, run without a window.
+//! Tests meshes that are imported from files, run without a window.
 
 use distill_core::TriangleMesh;
 
 use crate::{asset, folder, measure};
 
-/// A mesh is the same model whichever format it comes in.
+/// A mesh gives the same model in every format.
 #[test]
 fn an_stl_makes_what_its_obj_does() {
     let obj = asset("models/cow.obj");

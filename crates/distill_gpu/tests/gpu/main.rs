@@ -1,7 +1,7 @@
 //! Runs distill_gpu's passes on a GPU.
 //!
-//! Built only with the `gpu-tests` feature (`mise run test-gpu`), and fails without a GPU.
-//! CI has no GPU, so these run only locally.
+//! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
+//! without a GPU. CI has no GPU, so they only run locally.
 
 mod bands;
 mod examples;
@@ -24,8 +24,8 @@ use glam::UVec3;
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let adapter = adapter();
-    // What SDF textures need, as the app's device has from Bevy, and timestamps where
-    // the adapter has them, as the app's device does.
+    // The features that SDF textures need, which Bevy also gives the app's device. As in the
+    // app, timestamps are used if the adapter has them.
     device(
         &adapter,
         SDF_FEATURE | adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
@@ -57,8 +57,8 @@ fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, work: &Step
     work.record_part(device, encoder, 0..work.items());
 }
 
-/// The field `script` gives on `grid`, then what the work `then` plans makes of it, each held in
-/// one of `bands`.
+/// The field that `script` makes on `grid`, followed by what the work planned by `then` makes of
+/// it. Each field holds the matching one of `bands`.
 fn script_then(
     grid: &SdfGrid,
     script: &str,
@@ -71,7 +71,7 @@ fn script_then(
     let step = ScriptStep::new(&device, &runner, &script, script.values(&[]).unwrap())
         .unless_refused()
         .unwrap_or_else(|e| panic!("{e}"));
-    // Room for a brick in every cell, so none runs out.
+    // Make room for a brick in every cell, so that the pool never runs out.
     let cells = grid.resolution.map(|n| n.div_ceil(distill_core::BRICK));
     let [blank, one, other] =
         [(); 3].map(|()| SparseSdf::new(&device, grid, cells.element_product()).unwrap());

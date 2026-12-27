@@ -1,5 +1,5 @@
-//! What the app is asked to do from the command line: what to open, and a job to do on it,
-//! such as exporting its result, in the window or without one.
+//! What the command line asks the app to do. This is what to open, and possibly a job to carry
+//! out on it, such as exporting its result, with or without a window.
 
 use std::path::PathBuf;
 
@@ -7,13 +7,13 @@ use clap::{ArgGroup, Parser, Subcommand};
 use distill_core::WorkBox;
 use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
-/// Runs shader steps over a mesh's signed distance field, and exports the result.
+/// Runs shader steps on the signed distance field of a mesh, and exports the result.
 ///
-/// The result is written as a mesh or as PNG slices. An object can also start from nothing,
-/// its steps adding the shapes.
+/// The result is written as a mesh or as PNG slices. An object can also start empty, with steps
+/// that add its shapes.
 ///
-/// Every command opens the window; with no command it opens with nothing in it. `export` and
-/// `measure` do without the window, and exit once done, with `--headless`.
+/// Every command opens the window. Without a command, the window opens with nothing in it. With
+/// `--headless`, `export` and `measure` run without a window and exit once they are done.
 #[derive(Parser, Debug, PartialEq)]
 #[command(name = "distill", version)]
 pub struct Launch {
@@ -23,9 +23,10 @@ pub struct Launch {
 
 #[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum LaunchCommand {
-    /// Starts an object with no mesh, whose steps add its shapes.
+    /// Starts an object without a mesh, whose steps add its shapes.
     New {
-        /// The side of the box to work in, in model units: about the model's size is best.
+        /// The side of the box to work in, in model units. It is best to choose about the size
+        /// of the model.
         #[arg(
             long,
             value_parser = work_box,
@@ -34,30 +35,30 @@ pub enum LaunchCommand {
         )]
         size: f32,
     },
-    /// Opens a .distill object, or an OBJ, STL or glTF mesh as an object with no steps.
+    /// Opens a .distill object, or an OBJ, STL or glTF mesh as an object without steps.
     Open { file: PathBuf },
     #[command(flatten)]
     Job(Job),
 }
 
-/// Something to do on an object once its pipeline has run. It fails, saying why on stderr, if
-/// a step that is on does not compile or run.
+/// Something to do with an object once its pipeline has run. If a step that is switched on does
+/// not compile or run, the job fails and says why on stderr.
 #[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Writes the result as a mesh, and as PNG slices if asked for.
+    /// Writes the result as a mesh, and also as PNG slices if asked for.
     ///
-    /// Prints each file written, one a
-    /// line, or the folder for unzipped slices; writes nothing if anything fails.
+    /// Prints each file that was written on its own line, or the folder for unzipped slices. If
+    /// anything fails, nothing is written.
     Export(ExportArgs),
     /// Measures the result.
     ///
-    /// Prints the answer as one line of JSON, as the control server's `distill/measure` gives
-    /// it.
+    /// Prints the answer as one line of JSON, in the same form as the control server's
+    /// `distill/measure`.
     Measure(MeasureArgs),
 }
 
 impl Job {
-    /// The object it is done on.
+    /// The object that the job works on.
     pub fn object(&self) -> &ObjectArgs {
         match self {
             Self::Export(args) => &args.object,
@@ -66,16 +67,16 @@ impl Job {
     }
 }
 
-/// What every job takes: the object, whether to do without a window, and how long its
+/// The options of every job: the object, whether to run without a window, and how long its
 /// pipeline may take.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ObjectArgs {
-    /// The .distill object, or an OBJ, STL or glTF mesh as an object with no steps.
+    /// The .distill object, or an OBJ, STL or glTF mesh as an object without steps.
     pub file: PathBuf,
-    /// Opens no window, and exits once done: with 0, or 1 if anything failed.
+    /// Runs without a window and exits once done. The exit code is 0, or 1 if anything failed.
     #[arg(long)]
     pub headless: bool,
-    /// How many seconds the pipeline may take to run before the job is given up.
+    /// How many seconds the pipeline may take to run before the job gives up.
     #[arg(
         long,
         value_name = "SECONDS",
@@ -85,31 +86,32 @@ pub struct ObjectArgs {
     pub timeout: u64,
 }
 
-/// Writing the result.
+/// The options for writing the result.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 pub struct ExportArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
-    /// The folder to write into, made if missing.
+    /// The folder to write into. It is created if it does not exist.
     pub dir: PathBuf,
-    /// What to name the files written, without an extension. By default the object's file
-    /// name without its extension, such as `cow`.
+    /// The name of the written files, without an extension. The default is the file name of the
+    /// object without its extension, such as `cow`.
     #[arg(long)]
     pub name: Option<String>,
-    /// The format to write the mesh in.
+    /// The format of the mesh.
     #[arg(long, value_name = "FORMAT", default_value = "stl")]
     pub format: MeshFormat,
-    /// Writes a PNG for each layer of the grid too, showing this, together in a zip.
+    /// Also writes a PNG for each layer of the grid, which shows this. All of them go into one
+    /// zip.
     #[arg(long, value_name = "KIND")]
     pub slices: Option<SliceKind>,
-    /// Writes each slice as a file of its own, rather than in a zip.
+    /// Writes each slice as a separate file, and not in a zip.
     #[arg(long, requires = "slices")]
     pub unzipped: bool,
 }
 
-/// Measuring the result. Each flag asks one thing, and each but `--shape`, `--volume` and `--step`
-/// may be given again for more; the answer lists them in the order given. At least one must
-/// ask something.
+/// The options for measuring the result. Each flag asks for one thing, and at least one is
+/// needed. All of them except `--shape`, `--volume` and `--step` can be given several times. The
+/// answers are in the same order as the flags.
 #[derive(clap::Args, Clone, Debug, PartialEq)]
 #[command(group = ArgGroup::new("asked")
     .args(["shape", "volume", "points", "rays", "extents"])
@@ -118,22 +120,21 @@ pub struct ExportArgs {
 pub struct MeasureArgs {
     #[command(flatten)]
     pub object: ObjectArgs,
-    /// Measures the model as this step, counted from 0, leaves it, rather than the
-    /// pipeline's result.
+    /// Measures the model after this step, counted from 0, instead of the final result.
     #[arg(long, allow_negative_numbers = true)]
     pub step: Option<usize>,
-    /// What the solid is like as a whole: its pieces, what it rests on, and its size at
+    /// Describes the solid as a whole: its pieces, what it rests on, and its size at several
     /// heights from bottom to top.
     #[arg(long)]
     pub shape: bool,
     /// The solid's volume, in cubic model units.
     #[arg(long)]
     pub volume: bool,
-    /// The distance to the surface at a point, negative inside.
+    /// The distance from a point to the surface, which is negative inside.
     #[arg(long = "point", value_name = "X,Y,Z", value_parser = vector, allow_hyphen_values = true)]
     pub points: Vec<[f32; 3]>,
-    /// Every place a ray crosses the surface, nearest first, with the surface's normal
-    /// there. The direction need not be of unit length.
+    /// Every place where a ray crosses the surface, nearest first, with the surface's normal
+    /// there. The direction does not need to have a length of 1.
     #[arg(
         long = "ray",
         num_args = 2,
@@ -142,15 +143,15 @@ pub struct MeasureArgs {
         allow_hyphen_values = true
     )]
     pub rays: Vec<[f32; 3]>,
-    /// The box around the solid within a region: `all`, or a range on each axis that
-    /// limits it, either end left open, such as `y=0.12..` (everything above 0.12) or
-    /// `x=-1..1,z=..0`.
+    /// The box around the part of the solid within a region. The region is `all`, or a range on
+    /// each axis that should be limited. Either end can be left open, as in `y=0.12..`
+    /// (everything above 0.12) or `x=-1..1,z=..0`.
     #[arg(long = "extent", value_name = "REGION", value_parser = region, allow_hyphen_values = true)]
     pub extents: Vec<Region>,
 }
 
 impl MeasureArgs {
-    /// The request, as the control server's `distill/measure` takes it.
+    /// The request, in the form that the control server's `distill/measure` takes.
     pub fn request(&self) -> MeasureParams {
         MeasureParams {
             step: self.step,
@@ -170,7 +171,7 @@ impl MeasureArgs {
     }
 }
 
-/// The side of a work box, within what one can be.
+/// The side of a work box, if it is within the allowed range.
 fn work_box(text: &str) -> Result<f32, String> {
     let size: f32 = text
         .parse()
@@ -179,7 +180,7 @@ fn work_box(text: &str) -> Result<f32, String> {
     Ok(work_box.side())
 }
 
-/// `x,y,z`.
+/// Reads `x,y,z`.
 fn vector(text: &str) -> Result<[f32; 3], String> {
     let numbers: Vec<&str> = text.split(',').collect();
     let [x, y, z] = numbers[..] else {
@@ -193,8 +194,8 @@ fn vector(text: &str) -> Result<[f32; 3], String> {
     Ok([number(x)?, number(y)?, number(z)?])
 }
 
-/// `all`, or `axis=low..high` for any of x, y and z, separated by commas, either end left
-/// open.
+/// Reads `all`, or `axis=low..high` for any of x, y and z, separated by commas. Either end can
+/// be left open.
 fn region(text: &str) -> Result<Region, String> {
     let mut region = Region::default();
     if text == "all" {
@@ -245,7 +246,7 @@ mod tests {
         assert!(read("cow.distill").is_err());
     }
 
-    /// What is wrong is named, not hidden behind an argument taken for something else.
+    /// The message names the actual mistake, and does not complain about some other argument.
     #[test]
     fn a_mistake_is_answered_with_what_is_wrong() {
         for (line, says) in [

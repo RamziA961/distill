@@ -1,38 +1,39 @@
-//! What a command that changes the object answers with: what it did and what needs
-//! attention, rather than the whole status, which grows with every step.
+//! The answer to a command that changes the object. It says what the command did and what needs
+//! attention, instead of giving the whole status, which grows with every step.
 
 use distill_protocol::{Coarsened, CompileError, Effect, ModelStatus, Status, StepStatus};
 use serde::Serialize;
 use serde_json::Value;
 
-/// A command's answer, once its change has run. Anything with nothing to say is left out.
+/// The answer to a command, given once its change has run. Any field with nothing to say is left
+/// out.
 #[derive(Debug, Serialize)]
 pub struct Reply {
     #[serde(skip_serializing_if = "Value::is_null")]
     outcome: Value,
-    /// False only if the change was still running when it was answered.
+    /// Whether the change has finished running. It is false only if the wait for it ran out.
     settled: bool,
-    /// How steep the result is, to two decimals: 1 is a true distance.
+    /// How steep the result is, to two decimals. A true distance is 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     steepness: Option<f64>,
-    /// Every step's name in order, none for one without, after a command that can renumber
-    /// them.
+    /// Every step's name in order, or none for a step without a name. This is given after a
+    /// command that can renumber the steps.
     #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<Option<String>>>,
-    /// Which of `steps` are off, if any are.
+    /// The indices of the steps that are off, if any are.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     steps_off: Vec<usize>,
     /// The model and its grid, after a command that replaces or resizes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<ModelStatus>,
-    /// The step renders show in place of the result.
+    /// The step that renders show instead of the result.
     #[serde(skip_serializing_if = "Option::is_none")]
     preview: Option<usize>,
     #[serde(flatten)]
     trouble: Trouble,
 }
 
-/// What is wrong, whichever change it came from.
+/// Everything that is wrong, whichever change caused it.
 #[derive(Debug, Default, Serialize)]
 struct Trouble {
     /// Why the pipeline could not run at all.
@@ -40,7 +41,7 @@ struct Trouble {
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing_steps: Vec<FailingStep>,
-    /// The faces of the grid the result is cut off at.
+    /// The faces of the grid where the result is cut off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cut: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,8 +63,8 @@ struct FailingStep {
 }
 
 impl Reply {
-    /// The answer to a command with `effect`, which did `outcome` and left the app at
-    /// `status`.
+    /// The answer to a command with this `effect`, given its `outcome` and the app's `status`
+    /// afterwards.
     pub fn new(effect: Effect, outcome: Value, status: Status) -> Self {
         let renumbers = matches!(effect, Effect::ReordersSteps | Effect::ReplacesObject);
         let remodels = matches!(effect, Effect::ResizesGrid | Effect::ReplacesObject);
@@ -132,7 +133,7 @@ mod tests {
 
     use super::*;
 
-    /// The app's status with the steps "body" and "hollow", changed by `change`.
+    /// A status of the app with the steps "body" and "hollow", modified by `change`.
     fn status(change: impl FnOnce(&mut Value)) -> Status {
         let step = |name: &str| {
             json!({

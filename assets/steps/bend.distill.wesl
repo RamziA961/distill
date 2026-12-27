@@ -1,20 +1,21 @@
-// Bends the model into an arc, as a straight bar into a bow or a ring.
+// Bends the model into an arc, for example a straight bar into a bow or a ring.
 //
-// Along the line through the middle it keeps its length: past that, its outside stretches and
-// its inside is squeezed. That distorts the distances: add True distances after it, before a
-// Hollow or anything else that measures from the surface.
+// The line through the middle keeps its length. The outside of the bend is stretched, and the
+// inside is squeezed. This distorts the distances, so add True distances after this step, before
+// Hollow or any other step that measures from the surface.
 
 import distill::script::sample_sdf;
 import distill::space::bend;
 
-// Which way the line that bends runs. Its ends go up, +y, or for Y to the front, +z.
+// The direction of the line that bends. Its ends go up, towards +y, or for Y to the front,
+// towards +z.
 @choices(X, Y, Z)
 override along: u32 = 0u;
-// How far one end is turned from the other, in radians: 1.57 is a quarter turn, and 6.28 a
-// ring. Negative bends it the other way.
+// How far one end is turned compared to the other, in radians. 1.57 is a quarter turn, and 6.28
+// makes a ring. A negative value bends the model the other way.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
-// How long the part is that takes that turn, in model units. It goes on bending past it.
+// The length of the part that makes this turn, in model units. Past it, the model keeps bending.
 @starts_at(size)
 @min(0.01 * size)
 override span: f32 = 2.0;
@@ -30,7 +31,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
     let middle = vec3<f32>(x, y, z);
     let q = p - middle;
     let rate = turn / span;
-    // `bend` bends what runs along x towards y: swap the axes round it for the others.
+    // `bend` bends what runs along x towards y, so swap the axes for the other directions.
     if along == 1u {
         return sample_sdf(middle + bend(q.yzx, rate).zxy);
     } else if along == 2u {

@@ -1,5 +1,5 @@
-//! Pipelines of several steps: chaining, rerunning from the step that changed, steps that
-//! pass their input through, the preview, and loading from a file.
+//! Tests pipelines with several steps: how steps follow each other, how they run again after a
+//! change, steps that pass their input through, the preview, and loading from a file.
 
 use bevy::{
     prelude::*,
@@ -20,12 +20,12 @@ use super::{
     take_amount_out, try_read_back_at, update, update_until,
 };
 
-/// Slabs across x, an eighth of a unit apart: surface in every cell of a grid about the
-/// unit sphere.
+/// Slabs across x, an eighth of a unit apart. They put surface in every cell of a grid around
+/// the unit sphere.
 const SLABS: &str =
     "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 8.0) - 0.5) / 8.0 - 0.01; }";
 
-/// A sphere running two offset steps, by `first` then by `second`.
+/// A sphere with two offset steps, the first by `first` and the second by `second`.
 fn two_offsets(app: &mut App, first: f64, second: f64) -> (Entity, Handle<Pipeline>) {
     let steps = [first, second].map(|amount| step_with(app, OFFSET, &[("amount", amount)]));
     let pipeline = add_pipeline(app, steps.into());
@@ -45,8 +45,8 @@ fn changing_a_step_reruns_the_pipeline() {
     let mut app = headless_app();
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
 
-    // Values that reach about as far, so the grid keeps its room and is not voxelized
-    // again.
+    // These values reach about equally far, so the grid keeps its room and the mesh is not
+    // voxelized again.
     set_values(&mut app, &pipeline, 1, &[("amount", 0.4)]);
     update_until(&mut app, "the second step's change to run", |world| {
         is_offset(world, piped, 0.65)
@@ -72,7 +72,7 @@ fn a_step_switched_off_passes_its_input_through() {
     });
 }
 
-/// A step that cannot run is reported, passes its input through, and the steps after it
+/// If a step cannot run, this is reported and its input is passed through. The steps after it
 /// still run.
 #[test]
 fn steps_after_one_that_cannot_run_still_run() {
@@ -88,8 +88,8 @@ fn steps_after_one_that_cannot_run_still_run() {
     assert!(status.step_error(1).is_none());
 }
 
-/// Steps that pass their input through need no run when one takes another's place, but
-/// each must still say why it does.
+/// If a step that passes its input through is replaced by another such step, no run is needed.
+/// Each must still say why it does so.
 #[test]
 fn a_steps_error_follows_it_when_nothing_runs_again() {
     let mut app = headless_app();
@@ -111,8 +111,8 @@ fn a_steps_error_follows_it_when_nothing_runs_again() {
     });
 }
 
-/// A step the GPU refuses, here for an array of no elements, passes its input
-/// through and says why, and runs once its value is one the GPU takes.
+/// The GPU refuses this step, because its array has no elements. The step passes its input
+/// through and says why. It runs once its value is one that the GPU accepts.
 #[test]
 fn a_step_the_gpu_refuses_passes_its_input_through() {
     let mut app = headless_app();
@@ -151,8 +151,8 @@ fn adding_and_removing_steps_reruns_the_pipeline() {
     let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
     let added = step_with(&mut app, OFFSET, &[("amount", -0.125)]);
 
-    // A step that shrinks, so the grid keeps its room and is not voxelized again, which
-    // would rerun every step.
+    // This step shrinks the shape. The grid then keeps its room and the mesh is not voxelized
+    // again, which would run every step again.
     edit_pipeline(&mut app, &pipeline, |p| p.steps.push(added));
     update_until(&mut app, "the added step to run", |world| {
         is_offset(world, piped, 0.625)
@@ -166,7 +166,7 @@ fn adding_and_removing_steps_reruns_the_pipeline() {
     });
 }
 
-/// The preview can show any step's output; export keeps reading the last step's.
+/// The preview can show the output of any step. Export still reads the output of the last step.
 #[test]
 fn the_preview_shows_the_chosen_step() {
     let mut app = headless_app();
@@ -199,7 +199,8 @@ fn the_preview_shows_the_chosen_step() {
     assert_offset(app.world(), piped, 0.75);
 }
 
-/// Each step's result, and the voxelized mesh, can be read back as well as the pipeline's.
+/// The output of each step and the voxelized mesh can be read back, as well as the pipeline's
+/// result.
 #[test]
 fn each_steps_field_reads_back() {
     let mut app = headless_app();
@@ -255,8 +256,8 @@ fn is_settled(world: &mut World, entity: Entity) -> bool {
     status(world, entity).is_settled()
 }
 
-/// A changed value unsettles the pipeline until its rerun is done; settled, the SDF is the
-/// new one.
+/// After a value changes, the pipeline is not settled until it has run again. Once it is
+/// settled, the SDF is the new one.
 #[test]
 fn the_pipeline_settles_once_a_change_has_run() {
     let mut app = headless_app();
@@ -277,8 +278,8 @@ fn the_pipeline_settles_once_a_change_has_run() {
     assert_offset(app.world(), piped, 0.35);
 }
 
-/// An edited script runs its last version until the edit compiles, so the pipeline is not
-/// settled until the edit has compiled and run.
+/// When a script is edited, its last version runs until the new one has compiled. The pipeline
+/// is therefore not settled until the edit has compiled and run.
 #[test]
 fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     let mut app = headless_app();
@@ -298,11 +299,12 @@ fn an_edited_script_unsettles_the_pipeline_until_it_has_compiled_and_run() {
     update_until(&mut app, "the edit to settle", |world| {
         is_settled(world, piped)
     });
-    // Twice 0.25, then 0.5.
+    // This is 0.25 twice, and then 0.5.
     assert_offset(app.world(), piped, 1.0);
 }
 
-/// How many fields the render world holds: the voxelized mesh and the steps' outputs.
+/// The number of fields that the render world holds: the voxelized mesh and the outputs of
+/// steps.
 fn fields(app: &mut App) -> usize {
     app.sub_app(RenderApp)
         .world()
@@ -310,8 +312,8 @@ fn fields(app: &mut App) -> usize {
         .len()
 }
 
-/// A long pipeline keeps its result, not an output a step, and computes the others again
-/// when they are read.
+/// A long pipeline only keeps its result, and not the output of every step. The other outputs
+/// are computed again when they are read.
 #[test]
 fn a_long_pipeline_keeps_few_fields() {
     let mut app = headless_app();
@@ -324,8 +326,8 @@ fn a_long_pipeline_keeps_few_fields() {
         status(world, piped).is_settled()
     });
     assert_offset(app.world(), piped, 0.5);
-    // The voxelized mesh and the result: the fields steps between took turns with are let
-    // go of once settled, a frame later.
+    // These are the voxelized mesh and the result. The fields that the steps in between wrote in
+    // turn are dropped once the pipeline has settled, one frame later.
     update(&mut app);
     assert_eq!(fields(&mut app), 2);
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
@@ -339,8 +341,8 @@ fn a_long_pipeline_keeps_few_fields() {
     );
 }
 
-/// A value dragged on a step, changed every frame, so each run is asked for before the
-/// last is heard of, ends with the last value's result.
+/// A value is dragged, so that it changes in every frame and each run is asked for before the
+/// last one has reported back. The end result must be that of the last value.
 fn drag_a_value(app: &mut App) {
     let steps = (0..3)
         .map(|_| step_with(app, OFFSET, &[("amount", 0.125)]))
@@ -348,7 +350,7 @@ fn drag_a_value(app: &mut App) {
     let pipeline = add_pipeline(app, steps);
     let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
     for frame in 0..12 {
-        // Shrinking, so the grid keeps its room.
+        // The shape shrinks, so that the grid keeps its room.
         let amount = 0.125 - 0.005 * f64::from(frame);
         set_values(app, &pipeline, 2, &[("amount", amount)]);
         update(app);
@@ -364,16 +366,16 @@ fn a_value_dragged_every_frame_ends_with_its_last_result() {
     drag_a_value(&mut headless_app());
 }
 
-/// As the window has it: the render world runs a frame behind the main world, so a run is
-/// heard of a frame later still.
+/// The same, but as in the real app: the render world runs one frame behind the main world, so
+/// each run reports back another frame later.
 #[test]
 fn a_value_dragged_with_pipelined_rendering_ends_with_its_last_result() {
     drag_a_value(&mut super::pipelined_headless_app());
 }
 
-/// Previewing a step whose output needs no field of its own, the last step's, which is the
-/// result, or one before any step that runs, which is the voxelized mesh, shows it at once,
-/// without waiting for a run.
+/// Previewing some steps needs no field of their own. The output of the last step is the result,
+/// and before any step that runs, it is the voxelized mesh. These are shown right away, without
+/// waiting for a run.
 #[test]
 fn previewing_the_result_or_the_mesh_needs_no_run() {
     let mut app = headless_app();
@@ -395,8 +397,8 @@ fn previewing_the_result_or_the_mesh_needs_no_run() {
     let (shown, result) = preview(&mut app, Some(1));
     assert_eq!(shown, result);
 
-    // Step 0 switched off: previewing it shows the voxelized mesh, neither the result nor
-    // the field step 0 had.
+    // Step 0 is switched off. Previewing it shows the voxelized mesh, and not the result or the
+    // field that step 0 had before.
     edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
     update_until(&mut app, "the first step to be skipped", |world| {
         is_offset(world, piped, 0.5)
@@ -405,9 +407,9 @@ fn previewing_the_result_or_the_mesh_needs_no_run() {
     assert!(shown != result && shown != step_0);
 }
 
-/// A step that puts surface in every cell takes far more bricks than the sphere it reads,
-/// more than its first pools hold: it runs again with room for them, and its result holds
-/// what it computes at every voxel near the surface.
+/// This step puts surface in every cell, so it takes far more bricks than the sphere that it
+/// reads, and more than its first pools hold. It runs again with enough room, and its result has
+/// the right value at every voxel near the surface.
 #[test]
 fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
     let mut app = headless_app();
@@ -426,7 +428,7 @@ fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
             for x in 0..n.x {
                 let voxel = UVec3::new(x, y, z);
                 let p = grid.voxel_center(voxel);
-                // WGSL's fract is x - floor(x), Rust's keeps the sign.
+                // In WGSL, fract is x - floor(x). In Rust, it keeps the sign.
                 let fract = p.x * 8.0 - (p.x * 8.0).floor();
                 let expected = (fract - 0.5).abs() / 8.0 - 0.01;
                 if expected.abs() > band {
@@ -442,15 +444,14 @@ fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
     }
 }
 
-/// A tunnel through a sphere, too thin for any cell's corners to see, leaks past its
-/// bricks further than the rounds that give it more can follow: each gives bricks a cell
-/// further in from each end. The status says so of its step, by its index in the pipeline,
-/// and not of the step switched off before it, which runs nothing and is counted by
-/// nothing.
+/// A tunnel through a sphere is too thin for the corners of any cell to see. It leaks past its
+/// bricks further than the extra rounds can follow, as each round only adds the next cell at
+/// each end. The status must say so for this step, by its position in the pipeline. It must not
+/// say so for the step before it, which is switched off and so has nothing to count.
 #[test]
 fn a_step_that_leaks_past_its_bricks_says_so() {
     let mut app = headless_app();
-    // Fine enough that the sphere is many more cells across than the rounds reach.
+    // This is fine enough for the sphere to be many more cells wide than the rounds can reach.
     app.insert_resource(VoxelResolution(256));
     let off = add_script(
         &mut app,
@@ -468,7 +469,7 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     off.enabled = false;
     let pipeline = add_pipeline(&mut app, vec![off, tunnel]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
-    // On the middle voxel of a cell across, so no corner is in the tunnel.
+    // The tunnel is on the middle voxel of a cell, so that no corner is inside it.
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let first = grid.voxel_center(UVec3::ZERO);
     let middle = (-first / grid.voxel_size).round().as_uvec3() / 8 * 8 + 4;
@@ -494,8 +495,8 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     });
 }
 
-/// A mesh voxelized again keeps the old grid's preview on show until the new grid's is
-/// there, and then lets go of it.
+/// When a mesh is voxelized again, the preview from the old grid stays until that of the new
+/// grid is ready. It is then dropped.
 #[test]
 fn a_resized_grid_leaves_no_field_behind() {
     let mut app = headless_app();
@@ -506,12 +507,12 @@ fn a_resized_grid_leaves_no_field_behind() {
     update_until(&mut app, "the grid to grow", |world| {
         settled(world, sphere) && world.get::<SdfData>(sphere).unwrap().grid != before
     });
-    // What is dropped is freed a frame or two later.
+    // What has been dropped is freed a frame or two later.
     for _ in 0..5 {
         update(&mut app);
     }
     let device = app.world().resource::<RenderDevice>().wgpu_device();
-    // Not every backend reports what it has allocated.
+    // Not every backend reports how much memory it has allocated.
     let Some(report) = device.generate_allocator_report() else {
         return;
     };
@@ -523,8 +524,8 @@ fn a_resized_grid_leaves_no_field_behind() {
     assert_eq!(pools, 2, "the voxelized mesh's and the result's");
 }
 
-/// A sphere under `steps` offsets that add nothing, but for the first, whose amount is
-/// `edit_first`'s to change.
+/// A sphere with `steps` offset steps that add nothing, except the first, whose amount
+/// `edit_first` can change.
 fn long_pipeline(app: &mut App, steps: usize) -> (Entity, Handle<Pipeline>) {
     let steps = (0..steps)
         .map(|_| step_with(app, OFFSET, &[("amount", 0.0)]))
@@ -544,8 +545,8 @@ fn settled(world: &World, entity: Entity) -> bool {
         .is_some_and(PipelineStatus::is_settled)
 }
 
-/// Steps write the same few fields in turn, in runs and in rough looks, so a longer pipeline
-/// needs no more GPU memory, even while it runs.
+/// Steps write the same few fields in turn, both in runs and in rough looks. A longer pipeline
+/// therefore needs no more GPU memory, even while it runs.
 #[test]
 fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
     let peak = |steps| {
@@ -554,7 +555,7 @@ fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
         let mut peak = 0;
         for amount in [0.01, 0.02] {
             edit_first(&mut app, &pipeline, amount);
-            // The change is seen in the first frame.
+            // The change is noticed in the first frame.
             app.update();
             for frame in 0.. {
                 let device = app.world().resource::<RenderDevice>().wgpu_device();
@@ -564,13 +565,14 @@ fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
                     break;
                 }
                 assert!(frame < 2000, "the steps never settle");
-                // Not waiting for the GPU, which would free what is dropped at once.
+                // Do not wait for the GPU, because that would immediately free what has been
+                // dropped.
                 app.update();
             }
         }
         Some(peak)
     };
-    // Not every backend reports what it has allocated.
+    // Not every backend reports how much memory it has allocated.
     let (Some(short), Some(long)) = (peak(3), peak(12)) else {
         return;
     };
@@ -580,19 +582,20 @@ fn a_longer_pipeline_takes_no_more_memory_at_its_peak() {
     );
 }
 
-/// A run spread over frames never writes a field that is shown: read at any frame, the
-/// result is the last run's or the new one's, whole.
+/// A run that is spread over several frames never writes a field that is shown. In every frame,
+/// what can be read is either the complete last result or the complete new one.
 #[test]
 fn a_result_being_replaced_stays_whole() {
     let mut app = headless_app();
     let (sphere, pipeline) = long_pipeline(&mut app, 6);
-    // Within the band the mesh holds, so the first run is exact.
+    // This is within the band that the mesh holds, so the first run is exact.
     edit_first(&mut app, &pipeline, 0.02);
     let mut old_frames = 0;
     for _ in 0..200 {
         update(&mut app);
         let world = app.world();
-        // Nothing to read while the mesh is voxelized again, to hold what the step reads.
+        // There is nothing to read while the mesh is being voxelized again to hold what the step
+        // reads.
         let readable = try_read_back_at(world, sphere, FieldAt::Result).is_some();
         if readable && is_offset(world, sphere, 0.0) {
             old_frames += 1;
@@ -608,8 +611,8 @@ fn a_result_being_replaced_stays_whole() {
     assert!(old_frames > 1, "the run was not spread over frames");
 }
 
-/// A value dragged changes every frame, faster than a long pipeline's runs: each run is
-/// finished rather than dropped for the next, so the preview follows.
+/// A dragged value changes in every frame, which is faster than a long pipeline can run. Each
+/// run is still finished, and not dropped for the next one, so that the preview follows.
 #[test]
 fn a_value_dragged_shows_as_it_goes() {
     let mut app = headless_app();

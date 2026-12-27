@@ -1,4 +1,4 @@
-//! `distill/measure`: measures the model's field, as `crate::measure` does.
+//! `distill/measure`: measures the field of the model, using `crate::measure`.
 
 use bevy::{
     prelude::*,

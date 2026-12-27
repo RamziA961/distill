@@ -1,4 +1,4 @@
-//! `distill export`: what it writes and prints, and how it fails.
+//! Tests `distill export`: what it writes and prints, and how it fails.
 
 use std::{
     ffi::OsStr,
@@ -37,11 +37,11 @@ fn an_object_runs_and_its_result_is_written() {
         .map(PathBuf::from)
         .collect();
     let mesh: Vec<_> = printed.iter().filter(|path| path.is_file()).collect();
-    // Named after the object.
+    // The mesh is named after the object.
     assert_eq!(mesh, [&export.join("cow.obj")]);
     let obj = std::fs::read_to_string(mesh[0]).unwrap();
     assert!(obj.lines().filter(|line| line.starts_with("f ")).count() > 1000);
-    // The slices' folder, a PNG for each layer.
+    // This is the folder of the slices, with a PNG for each layer.
     assert!(printed.contains(&export), "{printed:?}");
     let slices = std::fs::read_dir(&export)
         .unwrap()
@@ -106,7 +106,7 @@ fn a_run_out_of_time_fails_and_writes_nothing() {
     assert!(!export.exists());
 }
 
-/// Left without `--headless`, a job on a server says what is missing.
+/// If a job on a server is run without `--headless`, the message says what is missing.
 #[cfg(target_os = "linux")]
 #[test]
 fn with_no_display_a_window_is_refused_and_headless_named() {

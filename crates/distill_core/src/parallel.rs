@@ -1,10 +1,10 @@
-//! Sharing work between threads where there are any: a browser offers none, and there the
-//! work is done in turn.
+//! Shares work between threads. In a browser there are no threads to use, so there the work is
+//! done one part after another.
 
 /// Whether threads can be started.
 const THREADS: bool = !cfg!(target_family = "wasm");
 
-/// What `first` and `second` give, worked out side by side.
+/// Runs `first` and `second` side by side, and returns both results.
 pub fn both<A, B: Send>(first: impl FnOnce() -> A, second: impl FnOnce() -> B + Send) -> (A, B) {
     if !THREADS {
         return (first(), second());
@@ -16,8 +16,8 @@ pub fn both<A, B: Send>(first: impl FnOnce() -> A, second: impl FnOnce() -> B + 
     })
 }
 
-/// What `item` gives for each number under `count`, in order, worked out on every thread the
-/// CPU offers.
+/// Calls `item` for each number below `count`, on every thread the CPU offers, and returns the
+/// results in order.
 pub fn each<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
     if !THREADS {
         return (0..count).map(item).collect();

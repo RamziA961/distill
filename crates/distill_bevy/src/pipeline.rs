@@ -1,6 +1,7 @@
-//! Pipelines: steps run one after another on each voxelized mesh, giving its
-//! [`crate::SdfData`]. Each step is a script with its values. A change reruns every step
-//! from the voxelized mesh, keeping only the result and the previewed step's output.
+//! Pipelines: steps that run one after another on each voxelized mesh, and produce its
+//! [`crate::SdfData`]. Each step is a script with its values. After a change, every step runs
+//! again, starting from the voxelized mesh. Only the result and the output of the previewed step
+//! are kept.
 
 use bevy::prelude::*;
 
@@ -23,9 +24,9 @@ pub use assets::{Pipeline, PipelineStep, StepKind};
 pub(crate) use fitting::Fitting;
 pub use status::{PipelineStatus, StepError};
 
-/// Gives every voxelized mesh its [`crate::SdfData`]: the result of its [`SdfPipeline`], or
-/// the voxelized mesh itself without one. Reruns pipelines whenever they or
-/// their scripts change. Needs [`crate::ScriptPlugin`].
+/// Gives every voxelized mesh its [`crate::SdfData`]. This is the result of its [`SdfPipeline`],
+/// or the voxelized mesh itself if it has none. A pipeline runs again whenever it or its scripts
+/// change. Needs [`crate::ScriptPlugin`].
 pub struct PipelinePlugin;
 
 impl Plugin for PipelinePlugin {
@@ -39,13 +40,13 @@ impl Plugin for PipelinePlugin {
     }
 }
 
-/// Runs a pipeline on an entity's SDF. The entity also needs a
-/// [`crate::VoxelizeTargetMarker`]. Without this component the SDF is the voxelized mesh.
+/// Runs a pipeline on an entity's SDF. The entity also needs a [`crate::VoxelizeTargetMarker`].
+/// Without this component, the SDF is the voxelized mesh.
 ///
-/// Its grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says: as
-/// far as a rough look finds their result reaches, and more on any side a run's result
-/// comes close to. Each field holds exact values as far from its surface as the step after
-/// it is measured to read.
+/// The grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says. A rough
+/// look finds how far the result reaches, and this sets the room. If the result of a run then
+/// comes close to a side, that side gets more. Each field holds exact values as far from its
+/// surface as the next step was measured to read.
 #[derive(Component, Clone, Debug)]
 #[require(
     crate::GridRoom,
@@ -55,8 +56,8 @@ impl Plugin for PipelinePlugin {
 )]
 pub struct SdfPipeline {
     pub pipeline: Handle<Pipeline>,
-    /// The step whose output the preview draws, counted from 0; the last step's if `None`
-    /// or past the end. Export always takes the last step's.
+    /// The step whose output the preview draws, counted from 0. If this is `None` or past the
+    /// end, it is the last step. Export always uses the output of the last step.
     pub preview: Option<usize>,
 }
 

@@ -1,5 +1,6 @@
-//! The mesh the object was made from, drawn as it is in place of the result while asked for:
-//! where one was, the other is, so going from one to the other shows what the steps changed.
+//! The mesh that the object was made from, drawn unchanged in place of the result while the user
+//! asks for it. Both are in the same place, so switching between them shows what the steps
+//! changed.
 
 use bevy::{
     camera::visibility::{RenderLayers, VisibilitySystems},
@@ -10,37 +11,41 @@ use distill_bevy::{RaymarchRenderTarget, SectionPlane};
 
 use crate::{camera::pointer::ViewPointerTaken, keymap::Action};
 
-/// The mesh's colour and its edges', cooler than the result's to tell them apart.
+/// The colours of the mesh and of its edges. They are cooler than that of the result, so that
+/// the two can be told apart.
 const COLOR: Color = Color::srgb(0.42, 0.52, 0.66);
 const EDGE_COLOR: Color = Color::srgb(0.2, 0.26, 0.35);
 
-/// The render layer the window's camera draws. A render's camera draws others, so what is
-/// taken off this one is still there for a render.
+/// The render layer that the window's camera draws. The camera of a render draws other layers,
+/// so what is removed from this one is still there for a render.
 const WINDOW: usize = 0;
 
-/// The open object's mesh, a child of the model's entity, which is not drawn itself.
+/// The mesh of the open object. This is a child of the model's entity, which is not drawn
+/// itself.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct SourceView {
-    /// How long its longest side is, in model units.
+    /// The length of its longest side, in model units.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub longest: f32,
 }
 
-/// Which of the mesh and the result the window shows.
+/// Whether the window shows the mesh or the result.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShowSource {
-    /// Whether the mesh is shown, rather than the result.
+    /// Whether the mesh is shown, as opposed to the result.
     pub on: bool,
     /// Whether the open object has a mesh.
     pub available: bool,
 }
 
-/// Whether the window shows the result, for what works on it in the view.
+/// Whether the window shows the result. This is a condition for everything that works on the
+/// result in the view.
 pub fn result_is_shown(show: Res<ShowSource>) -> bool {
     !show.on
 }
 
-/// What draws the source `mesh` of `model`, `longest` model units along its longest side.
+/// The components that draw the source `mesh` of `model`, which is `longest` model units long
+/// along its longest side.
 pub fn source_view(
     model: Entity,
     mesh: Handle<Mesh>,
@@ -61,7 +66,7 @@ pub fn source_view(
     )
 }
 
-/// Shows the source mesh in place of the result, or the result again.
+/// Allows showing the source mesh in place of the result.
 pub struct SourceViewPlugin;
 
 impl Plugin for SourceViewPlugin {
@@ -83,17 +88,18 @@ fn toggle(
     for action in actions.read() {
         if *action == Action::ShowSource {
             show.on = !show.on && show.available;
-            // What had the pointer in the view, such as the section's handles, is gone.
+            // Whatever was using the pointer in the view, such as the section's handles, is
+            // gone.
             taken.0 = false;
         }
     }
 }
 
-/// What the window draws of the result.
+/// The parts of the result that the window draws.
 type ResultParts = Or<(With<RaymarchRenderTarget>, With<SectionPlane>)>;
 
-/// Has the window show the source mesh or the result, whichever [`ShowSource`] says; the
-/// result if there is no mesh.
+/// Makes the window show either the source mesh or the result, according to [`ShowSource`]. If
+/// there is no mesh, the result is shown.
 fn show_one(
     mut commands: Commands,
     mut show: ResMut<ShowSource>,
@@ -127,7 +133,8 @@ fn show_one(
 mod tests {
     use super::*;
 
-    /// An app with a result on a render's layer too, and with a source mesh if `meshed`.
+    /// An app with a result that is also on the layer of a render. If `meshed` is set, there is
+    /// also a source mesh.
     fn app(meshed: bool) -> (App, Entity) {
         let mut app = App::new();
         app.add_message::<Action>()
@@ -147,7 +154,8 @@ mod tests {
         (app, result)
     }
 
-    /// Asks for the other, and says whether the window shows the mesh and the result.
+    /// Switches between the two. Returns whether the window then shows the mesh, and whether it
+    /// shows the result.
     fn press(app: &mut App, result: Entity) -> (bool, bool) {
         app.world_mut().write_message(Action::ShowSource);
         app.update();

@@ -1,31 +1,32 @@
-//! How a field's values are stored on the GPU: the texels of its bricks, and its grid as
-//! shaders read it.
+//! How a field's values are stored on the GPU: the texels of its bricks, and its grid as shaders
+//! read it.
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
 
-/// Whether a texel is a whole float rather than a half: only in a browser, where wgpu cannot
-/// ask to write half floats from shaders. It takes twice the memory, for values the shaders
-/// round to a half float's either way. The shaders' `whole_floats`.
+/// Whether texels are whole floats instead of half floats. This is only the case in a browser,
+/// where wgpu has no way to ask for writing half floats from shaders. It takes twice the memory,
+/// but gives the same values, as the shaders round them to half floats either way. Shaders call
+/// this `whole_floats`.
 pub(crate) const WHOLE_FLOATS: bool = cfg!(target_family = "wasm");
 
-/// Texel format of SDF textures: one float per voxel, half or whole (`WHOLE_FLOATS`),
-/// holding the field in voxels rather than model units (see [`sdf_texels`]). Shaders write it
-/// as a storage texture and sample it, which needs [`SDF_FEATURE`].
+/// The texel format of SDF textures: one half or whole float for each voxel (see
+/// `WHOLE_FLOATS`). The field is stored in voxels, not in model units (see [`sdf_texels`]).
+/// Shaders both write it as a storage texture and sample it, which requires [`SDF_FEATURE`].
 pub const SDF_FORMAT: wgpu::TextureFormat = if WHOLE_FLOATS {
     wgpu::TextureFormat::R32Float
 } else {
     wgpu::TextureFormat::R16Float
 };
 
-/// What a device needs for shaders to write and sample [`SDF_FORMAT`].
+/// The feature that a device needs before shaders can write and sample [`SDF_FORMAT`].
 pub const SDF_FEATURE: wgpu::Features = if WHOLE_FLOATS {
     wgpu::Features::FLOAT32_FILTERABLE
 } else {
     wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
 };
 
-/// Why a GPU cannot hold SDF textures: shaders could not write or sample them.
+/// Why a GPU cannot hold SDF textures: its shaders could not write them or sample them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SdfFormatError {
     #[error("the device lacks {SDF_FEATURE:?}, which using {SDF_FORMAT:?} textures needs")]
@@ -34,9 +35,9 @@ pub enum SdfFormatError {
     Unsupported,
 }
 
-/// Whether `device`, from `adapter`, can write [`SDF_FORMAT`] textures from shaders and
-/// sample them, as voxelizing, running scripts and the preview do. Without it, building their
-/// pipelines fails.
+/// Checks whether shaders on `device`, which comes from `adapter`, can write and sample
+/// [`SDF_FORMAT`] textures. Voxelizing, running scripts and drawing the preview all do this, and
+/// their pipelines cannot be built without it.
 pub fn check_sdf_format(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
@@ -57,14 +58,17 @@ pub fn check_sdf_format(
     Ok(())
 }
 
-/// Bytes of one texel of [`SDF_FORMAT`].
+/// The number of bytes in a texel of [`SDF_FORMAT`].
 pub const SDF_TEXEL_BYTES: u32 = if WHOLE_FLOATS { 4 } else { 2 };
 
-/// The texels of an SDF texture for `grid` holding `values`, in model units: each value in
-/// voxels, rounded to a half float. A half float is finest near zero, where the surface is:
-/// it rounds a value by at most 1/2048 of itself. In voxels, its range (65504) holds any
-/// grid's distances, and its finest values any surface's, whatever the mesh's units.
-/// Mirrors `sdf_to_texel` in `common_types.wesl`.
+/// Turns `values`, in model units, into the texels of an SDF texture for `grid`. Each value is
+/// converted to voxels and rounded to a half float. This mirrors `sdf_to_texel` in
+/// `common_types.wesl`.
+///
+/// Half floats are most precise near zero, which is where the surface is: rounding changes a
+/// value by at most 1/2048 of itself. Because the values are in voxels, they fit whatever the
+/// mesh's units are. The range of a half float (up to 65504) covers the distances of any grid,
+/// and its smallest steps are fine enough for any surface.
 pub fn sdf_texels(grid: &SdfGrid, values: &[f32]) -> Vec<u8> {
     let halves = (values.iter()).map(|&value| half::f16::from_f32(value / grid.voxel_size));
     if WHOLE_FLOATS {
@@ -76,8 +80,8 @@ pub fn sdf_texels(grid: &SdfGrid, values: &[f32]) -> Vec<u8> {
     }
 }
 
-/// The values, in model units, that texels of an SDF texture for `grid` hold: the reverse
-/// of [`sdf_texels`].
+/// The values, in model units, that the texels of an SDF texture for `grid` hold. This is the
+/// reverse of [`sdf_texels`].
 pub(crate) fn sdf_values(grid: &SdfGrid, texels: &[u8], values: &mut Vec<f32>) {
     if WHOLE_FLOATS {
         let (texels, _) = texels.as_chunks::<4>();
@@ -90,7 +94,7 @@ pub(crate) fn sdf_values(grid: &SdfGrid, texels: &[u8], values: &mut Vec<f32>) {
     }
 }
 
-/// `SdfGrid` in the layout of `SdfGrid` in `common_types.wesl`.
+/// An `SdfGrid`, laid out like `SdfGrid` in `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuSdfGrid {
@@ -118,7 +122,7 @@ mod tests {
     use super::*;
     use crate::shaders::{self, STEP, VOXELIZE};
 
-    /// Half floats hold a field in half the memory; whole ones are for browsers alone.
+    /// Half floats take half the memory, so whole ones should only be used in browsers.
     #[test]
     fn a_desktop_holds_fields_as_half_floats() {
         assert_eq!(SDF_FORMAT, wgpu::TextureFormat::R16Float);

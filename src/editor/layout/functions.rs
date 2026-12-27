@@ -1,40 +1,41 @@
-//! The library's functions beside the script: found by typing a few letters of what is
-//! wanted, each with what it does, how to call it and examples.
+//! The list of the library's functions, beside the script. Typing a few letters finds a
+//! function. Each is shown with what it does, how to call it, and examples.
 
 use bevy_egui::egui;
 use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
 
 use crate::editor::{highlight, search::found, text_field::text_field};
 
-/// Its starting and least widths, in logical pixels.
+/// The list's initial and smallest width, in logical pixels.
 const WIDTH: f32 = 460.0;
 const LEAST_WIDTH: f32 = 220.0;
 
-/// The most of the script's width it takes.
+/// The largest part of the script's width that the list may take.
 const MOST_OF_SCRIPT: f32 = 0.7;
 
-/// Space round what is in it, and round what is in a card or a piece of code.
+/// The space around the list's content, and around that of a card or a piece of code.
 const MARGIN: i8 = 12;
 const CARD_MARGIN: i8 = 10;
 const CODE_MARGIN: i8 = 8;
 
-/// Space between one thing and the next, and above a module's heading.
+/// The space between one thing and the next, and above the heading of a module.
 const GAP: f32 = 8.0;
 const HEADING_GAP: f32 = 16.0;
 
-/// How tall a function's row is, and the space at its ends and between its name and what it
-/// does.
+/// The height of a function's row, and the space at its ends and between its name and its
+/// description.
 const ROW_HEIGHT: f32 = 24.0;
 const ROW_MARGIN: f32 = 8.0;
 const COLUMN_GAP: f32 = 16.0;
 
-/// How wide the names' column is. What a longer one does starts after it.
+/// The width of the column with the names. If a name is longer, its description starts after it.
 const NAMES_WIDTH: f32 = 110.0;
 
-/// How strongly what a function does is written, beside its name.
+/// How strongly a function's description is written, next to its name.
 const ABOUT_STRENGTH: f32 = 0.85;
 
-/// How strongly the accent colours what is behind the function pointed at or open.
+/// How strongly the accent colour tints the background of the function that is open or under the
+/// pointer.
 const TINT: f32 = 0.08;
 
 const ROUNDING: f32 = 6.0;
@@ -42,15 +43,15 @@ const ROUNDING: f32 = 6.0;
 const COPY_CALL: &str = "Copy call";
 const COPY_EXAMPLE: &str = "Copy example";
 
-/// The functions' pane, while it is shown.
+/// The pane with the functions, while it is shown.
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Functions {
     search: String,
-    /// The one shown in full, by where it is in [`functions`].
+    /// The function that is shown in full, as its position in [`functions`].
     open: Option<usize>,
 }
 
-/// Draws the pane at the right of `ui`.
+/// Draws the pane on the right side of `ui`.
 pub(super) fn pane(ui: &mut egui::Ui, shown: &mut Functions) {
     egui::Panel::right("functions")
         .resizable(true)
@@ -61,7 +62,8 @@ pub(super) fn pane(ui: &mut egui::Ui, shown: &mut Functions) {
 }
 
 fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
-    // Its own id rather than one from its place, as the script's is, for the same reason.
+    // This has a fixed ID, and not one that depends on its position, for the same reason as the
+    // script's text box.
     let search = egui::TextEdit::singleline(&mut shown.search)
         .hint_text("Search functions, such as round or hole")
         .margin(egui::Margin::symmetric(8, 5))
@@ -75,7 +77,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
         |(_, function)| format!("{} {}", function.about, function.examples.join(" ")),
     );
     if searched {
-        // More than one are listed, to choose from.
+        // If there is more than one, list them to choose from.
         shown.open = match found[..] {
             [(index, _)] if searching => Some(index),
             _ => None,
@@ -89,7 +91,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
         }
         let mut module = "";
         for (index, function) in found {
-            // Found, they are in order of how well they fit.
+            // Search results are ordered by how well they match, not by module.
             if !searching && function.module != module {
                 if !module.is_empty() {
                     ui.add_space(HEADING_GAP);
@@ -109,7 +111,8 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
     });
 }
 
-/// The colour of what stands out: the headings, and the function pointed at or open.
+/// The colour for what should stand out: the headings, and the function that is open or under
+/// the pointer.
 fn accent(ui: &egui::Ui) -> egui::Color32 {
     ui.visuals().hyperlink_color
 }
@@ -118,15 +121,15 @@ fn tint(ui: &egui::Ui) -> egui::Color32 {
     accent(ui).gamma_multiply(TINT)
 }
 
-/// Where scripts import the functions below it from.
+/// The heading for a module, which shows where scripts import the functions below it from.
 fn heading(ui: &mut egui::Ui, module: &str) {
     let text = egui::RichText::new(format!("{PACKAGE}::{module}"));
     ui.label(text.color(accent(ui)).strong());
     ui.add_space(0.5 * GAP);
 }
 
-/// The name of `function`, and what it does beside it unless it is `open`, with that below. The
-/// whole row is there to click.
+/// A row with the name of `function` and, next to it, what it does. If it is `open`, the
+/// description is below instead. The whole row can be clicked.
 fn row(ui: &mut egui::Ui, function: &Function, open: bool) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -143,7 +146,7 @@ fn row(ui: &mut egui::Ui, function: &Function, open: bool) -> egui::Response {
         true => accent(ui),
         false => visuals.strong_text_color(),
     };
-    // Open, it is the heading of its card.
+    // When it is open, the row is the heading of its card.
     if lit && !open {
         ui.painter().rect_filled(rect, ROUNDING, tint(ui));
     }
@@ -158,7 +161,8 @@ fn row(ui: &mut egui::Ui, function: &Function, open: bool) -> egui::Response {
     response
 }
 
-/// Writes `text` on one line at the left of `rect`, cut short at its right. How wide it is.
+/// Writes `text` on one line at the left of `rect`, cut off at its right side. Returns the width
+/// of the text.
 fn write(ui: &egui::Ui, rect: egui::Rect, text: &str, color: egui::Color32) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
@@ -170,7 +174,7 @@ fn write(ui: &egui::Ui, rect: egui::Rect, text: &str, color: egui::Color32) -> f
     size.x
 }
 
-/// Writes `text`, with what is between backticks in it as code.
+/// Writes `text`. Parts between backticks are shown as code.
 fn prose(ui: &mut egui::Ui, text: &str) {
     let style = ui.style();
     let words = egui::TextStyle::Body.resolve(style);
@@ -187,7 +191,7 @@ fn prose(ui: &mut egui::Ui, text: &str) {
     ui.label(job);
 }
 
-/// `contents` on a panel of their own.
+/// Shows `contents` on a panel of its own.
 fn card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(tint(ui))
@@ -204,7 +208,7 @@ fn search_id() -> egui::Id {
     egui::Id::new("functions search")
 }
 
-/// What `function` does and how to use it.
+/// Shows what `function` does and how to use it.
 fn details(ui: &mut egui::Ui, function: &Function) {
     prose(ui, &function.about);
     code(ui, &function.signature());
@@ -224,7 +228,7 @@ fn details(ui: &mut egui::Ui, function: &Function) {
     }
 }
 
-/// Code to read, coloured as in the script.
+/// Shows code to read, with the same colours as in the script.
 fn code(ui: &mut egui::Ui, text: &str) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
@@ -262,7 +266,7 @@ mod tests {
         }
     }
 
-    /// Errors above it come and go as the steps run.
+    /// The errors above the search field come and go as the steps run.
     #[test]
     fn the_search_keeps_its_focus_as_an_error_comes_and_goes() {
         let ctx = egui::Context::default();
@@ -285,8 +289,8 @@ mod tests {
         }
     }
 
-    /// Draws the pane after `events`. Gives what is written in it, each with its middle, and
-    /// what was copied.
+    /// Draws the pane after `events`. Returns each text in it with the position of its middle,
+    /// and what was copied.
     fn draw(
         ctx: &egui::Context,
         shown: &mut Functions,
@@ -317,9 +321,9 @@ mod tests {
         (written.collect(), copied)
     }
 
-    /// Clicks what is called `label`, and gives what that copies.
+    /// Clicks the item with the text `label`, and returns what this copies.
     fn click(ctx: &egui::Context, shown: &mut Functions, label: &str) -> Option<String> {
-        // Once for each to take its size.
+        // Draw a few frames first, so that everything has its size.
         draw(ctx, shown, Vec::new());
         let (written, _) = draw(ctx, shown, Vec::new());
         let at = written.iter().find(|(text, _)| text == label);
