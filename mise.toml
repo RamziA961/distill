@@ -16,10 +16,6 @@ RUST_LOG = "info,wgpu=warn,naga=warn"
 description = "Run the app with developer overlays"
 run = "cargo run --"
 
-[tasks.run-remote]
-description = "Run the app with developer overlays and its control server (scripts/brp)"
-run = "cargo run --features remote --"
-
 [tasks.run-release]
 description = "Run an optimized build without developer overlays"
 run = "cargo run --release --no-default-features --"
@@ -80,7 +76,7 @@ run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D 
 [tasks.test]
 description = "Run the tests that need no GPU"
 usage = 'arg "[area]" var=#true help="Only run the tests of these modules, such as recovery or history"'
-run = 'cargo test --workspace --features remote,trace -- $(printf " %s::" ${usage_area:-} | sed "s/^ ::$//")'
+run = 'cargo test --workspace --features trace -- $(printf " %s::" ${usage_area:-} | sed "s/^ ::$//")'
 
 [tasks.test-gpu]
 description = "Run the tests that need a GPU, one at a time so the desktop stutters less"

@@ -8,7 +8,7 @@ flowchart LR
     editor["Editor and keys"] --> run["command::run"]
     cli["Command line"] --> run
     client["MCP client<br/>e.g. Claude Code"] -->|"stdio"| mcp["distill_mcp"]
-    mcp -->|"HTTP"| server["Control server"]
+    mcp -->|"local socket"| server["Control server"]
     server --> run
     run --> object["Open object<br/>model and pipeline"]
     run --> output["Exports"]
@@ -129,8 +129,13 @@ nothing to do without one. [CLI.md](../CLI.md) describes each command.
 
 ## Control server
 
-The `remote` feature adds Bevy's remote protocol on localhost:15702, with `distill/` methods
-alongside Bevy's own. Their parameters and answers are the types in `distill_protocol`.
+Every window has a control server, so that an agent can join in what a person has open. It
+listens on a local socket and not on a network port, because any web page that is open on
+the computer could reach a port. The sockets of all windows are in one folder that only the
+user can open, which is also how clients find the windows.
+
+Bevy's remote protocol runs the methods, but only distill's own can be called. Bevy's could
+change anything in the app. The parameters and answers are the types in `distill_protocol`.
 [DRIVING.md](../DRIVING.md) lists the methods.
 
 The status reports where a field is not exact: it names each step that leaked past its
@@ -174,5 +179,5 @@ clients, and the sub-agents of others, cannot read resources.
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
-| Control server | `src/remote.rs`, with its larger methods in `src/remote/` |
+| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_protocol/src/connection.rs` |
 | MCP server | tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |

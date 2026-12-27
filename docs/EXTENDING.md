@@ -125,8 +125,8 @@ existing ones are `distill export` and `distill measure`.
    degrees. Say the unit in the comment.
 3. Add the step to `READY_MADE` in `src/ready_made.rs`, in its category.
 4. Create the step's picture. Describe how to draw it in `scripts/step-pictures`, then run
-   that script while the app is running through `mise run run-remote`. Build the app again
-   to see the picture.
+   that script while the app is running through `mise run run`. Build the app again to see
+   the picture.
 5. Test what the step does to a ball in `src/ui_tests/gpu.rs`.
 
 ## A modelling guide, recipe or eval

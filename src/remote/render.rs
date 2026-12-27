@@ -5,13 +5,13 @@ use bevy::{
     camera::{RenderTarget, primitives::Aabb, visibility::RenderLayers},
     ecs::system::SystemParam,
     prelude::*,
-    remote::{BrpError, BrpResult},
     render::{
         render_resource::TextureFormat,
         renderer::{RenderDevice, RenderQueue},
         view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
     },
 };
+use bevy_remote::{BrpError, BrpResult};
 use distill_bevy::{FieldAt, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
 use distill_core::Field;
 use distill_protocol::{Lighting, Region, RenderParams, Screenshot, Subject};

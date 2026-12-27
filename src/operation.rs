@@ -14,7 +14,7 @@ pub fn from_client(operation: Named) -> Operation {
 }
 
 /// What clients call `operation`.
-#[cfg(feature = "remote")]
+#[cfg(not(target_family = "wasm"))]
 pub fn for_client(operation: Operation) -> Named {
     match operation {
         Operation::TrueDistances => Named::TrueDistances,

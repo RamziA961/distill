@@ -1,9 +1,8 @@
-//! A control server, through which other programs such as a coding agent can use the app. It
-//! uses Bevy's remote protocol, which is JSON-RPC over HTTP on localhost:15702, and adds
-//! distill's own methods to Bevy's. It is only built with the `remote` feature, because any
-//! program on the machine can then change the app. `scripts/brp` calls a method from the shell.
-//! The names, parameters and results of the methods are defined in `distill_protocol`, which
-//! clients also use.
+//! The control server, through which other programs on this computer, such as a coding agent, can
+//! use the app. Every window has one, on a [`socket`] of its own, unless `DISTILL_NO_AGENTS` is
+//! set. Bevy's remote protocol runs the methods. `scripts/call` calls one from the shell. The
+//! names, parameters and results of the methods are defined in `distill_protocol`, which clients
+//! also use.
 //!
 //! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or
 //!   button would.
@@ -18,12 +17,12 @@ use std::path::Path;
 
 use bevy::{
     prelude::*,
-    remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin},
     render::view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
 };
+use bevy_remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use distill_protocol::{
     COMMAND_FAILED, CameraParams, CameraState, NOT_READY, REFUSED, Screenshot, ScreenshotParams,
-    method,
+    connection::Windows, method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +38,7 @@ use crate::{
 mod library;
 mod measure;
 mod render;
+mod socket;
 mod status;
 mod view;
 
@@ -59,7 +59,9 @@ impl Plugin for DistillRemotePlugin {
                     answer(library::library())
                 })
                 .with_method_main(method::STATUS, status::status),
-            RemoteHttpPlugin::default(),
+            socket::SocketPlugin {
+                windows: Windows::users(),
+            },
         ))
         .add_systems(Update, (render::layer_subjects, render::capture_renders));
     }
@@ -73,7 +75,7 @@ fn parse<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {
 
 fn invalid(message: String) -> BrpError {
     BrpError {
-        code: bevy::remote::error_codes::INVALID_PARAMS,
+        code: error_codes::INVALID_PARAMS,
         message,
         data: None,
     }

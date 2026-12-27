@@ -12,7 +12,7 @@ use distill_protocol::{
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
-use crate::{base64, brp, guides, reply::Reply, resources};
+use crate::{app, base64, guides, reply::Reply, resources};
 
 /// The fixed views that the camera tool can turn to, and the keymap action for each.
 const VIEWS: [(&str, &str); 4] = [
@@ -173,9 +173,9 @@ pub fn call(name: &str, arguments: Value) -> CallToolResult {
         "status" => status(arguments).map(CallToolResult::structured),
         "screenshot" => image_of(method::SCREENSHOT, Map::new()),
         "render" => render(arguments),
-        "view" => brp::call(method::VIEW, arguments).map(text),
+        "view" => app::call(method::VIEW, arguments).map(text),
         "measure" => settled()
-            .and_then(|_| brp::call(method::MEASURE, arguments))
+            .and_then(|_| app::call(method::MEASURE, arguments))
             .map(CallToolResult::structured),
         "camera" => camera(arguments),
         _ => match name.parse() {
@@ -214,7 +214,7 @@ fn guide(arguments: &Value) -> CallToolResult {
 /// How long a tool waits for the pipeline to settle.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn status(mut arguments: Value) -> Result<Value, brp::CallError> {
+fn status(mut arguments: Value) -> Result<Value, app::CallError> {
     let wait = arguments
         .as_object_mut()
         .and_then(|fields| fields.remove("wait"))
@@ -222,15 +222,15 @@ fn status(mut arguments: Value) -> Result<Value, brp::CallError> {
     if wait {
         settled()?;
     }
-    brp::call(method::STATUS, arguments)
+    app::call(method::STATUS, arguments)
 }
 
 /// Waits for the pipeline to settle and returns the status. After [`SETTLE_TIMEOUT`], it returns
 /// the status as it is, with `settled` still false. It does not wait if no object is open.
-fn settled() -> Result<Value, brp::CallError> {
+fn settled() -> Result<Value, app::CallError> {
     let start = std::time::Instant::now();
     loop {
-        let status = brp::call(method::STATUS, json!({}))?;
+        let status = app::call(method::STATUS, json!({}))?;
         let pipeline = &status["pipeline"];
         if pipeline.is_null() || pipeline["settled"] == true || start.elapsed() > SETTLE_TIMEOUT {
             return Ok(status);
@@ -242,7 +242,7 @@ fn settled() -> Result<Value, brp::CallError> {
 /// Runs the command `kind`. An export first waits for the pipeline to settle, so that it
 /// includes every change made before it. A command that changes the object answers with a
 /// [`Reply`] once its change has run, so that the reply can include any errors.
-fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::CallError> {
+fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, app::CallError> {
     let mut command = match arguments {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -256,17 +256,17 @@ fn command(kind: CommandKind, arguments: Value) -> Result<CallToolResult, brp::C
         return Ok(text(outcome));
     }
     let status = serde_json::from_value(settled()?)
-        .map_err(|error| brp::CallError::Broken(error.to_string()))?;
+        .map_err(|error| app::CallError::Broken(error.to_string()))?;
     let reply = json!(Reply::new(kind.effect(), outcome, status));
     Ok(text(reply))
 }
 
 /// Sends `command`. If the app is not ready for it, tries again for up to [`SETTLE_TIMEOUT`].
-fn when_ready(command: &Value) -> Result<Value, brp::CallError> {
+fn when_ready(command: &Value) -> Result<Value, app::CallError> {
     let start = std::time::Instant::now();
     loop {
-        match brp::call(method::COMMAND, command.clone()) {
-            Err(brp::CallError::NotReady(_)) if start.elapsed() < SETTLE_TIMEOUT => {
+        match app::call(method::COMMAND, command.clone()) {
+            Err(app::CallError::NotReady(_)) if start.elapsed() < SETTLE_TIMEOUT => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             answer => return answer,
@@ -307,7 +307,7 @@ fn render_schema() -> Value {
     schema
 }
 
-fn render(arguments: Value) -> Result<CallToolResult, brp::CallError> {
+fn render(arguments: Value) -> Result<CallToolResult, app::CallError> {
     let mut params = match arguments {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -322,7 +322,7 @@ fn render(arguments: Value) -> Result<CallToolResult, brp::CallError> {
 fn image_of(
     method: &str,
     mut params: Map<String, Value>,
-) -> Result<CallToolResult, brp::CallError> {
+) -> Result<CallToolResult, app::CallError> {
     let path = std::env::temp_dir().join(format!(
         "distill-mcp-{}-{}.png",
         std::process::id(),
@@ -331,7 +331,7 @@ fn image_of(
             .map_or(0, |time| time.as_nanos())
     ));
     params.insert("path".into(), json!(path));
-    brp::call(method, Value::Object(params))?;
+    app::call(method, Value::Object(params))?;
     let bytes = wait_for(&path)?;
     _ = std::fs::remove_file(&path);
     Ok(CallToolResult::success(vec![ContentBlock::image(
@@ -342,20 +342,20 @@ fn image_of(
 
 /// Waits for the app to write the file at `path`, which takes a frame or two, and returns its
 /// contents.
-fn wait_for(path: &PathBuf) -> Result<Vec<u8>, brp::CallError> {
+fn wait_for(path: &PathBuf) -> Result<Vec<u8>, app::CallError> {
     for _ in 0..100 {
         if let Ok(bytes) = std::fs::read(path) {
             return Ok(bytes);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(brp::CallError::Broken(format!(
+    Err(app::CallError::Broken(format!(
         "the image was not written to {} within 10 seconds",
         path.display()
     )))
 }
 
-fn camera(mut arguments: Value) -> Result<CallToolResult, brp::CallError> {
+fn camera(mut arguments: Value) -> Result<CallToolResult, app::CallError> {
     if let Some(view) = arguments
         .as_object_mut()
         .and_then(|fields| fields.remove("view"))
@@ -363,11 +363,11 @@ fn camera(mut arguments: Value) -> Result<CallToolResult, brp::CallError> {
         let Some((_, action)) = VIEWS.iter().find(|(name, _)| view == *name) else {
             return Ok(error(format!("There is no view {view}.")));
         };
-        brp::call(method::ACTION, json!({ "action": action }))?;
+        app::call(method::ACTION, json!({ "action": action }))?;
         // Give the app time to turn the camera in its next frame.
         std::thread::sleep(Duration::from_millis(100));
     }
-    brp::call(method::CAMERA, arguments).map(text)
+    app::call(method::CAMERA, arguments).map(text)
 }
 
 #[cfg(test)]

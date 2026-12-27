@@ -55,7 +55,12 @@ wgsl-parse = { workspace = true }
 zip = { workspace = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-channel = "2.5"
+bevy = { workspace = true, features = ["png"] }
+# Its default features are for HTTP, which any web page could reach. See `src/remote/socket.rs`.
+bevy_remote = { version = "0.20.1", default-features = false }
 dirs = "7.0"
+distill_protocol = { path = "crates/distill_protocol", features = ["connection"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["webgpu"] }
@@ -108,9 +113,6 @@ opt-level = 3
 [features]
 # Wireframes and asset hot reload.
 distill-dev = ["bevy/file_watcher"]
-# The control server on localhost:15702. It lets any program on this machine change the app,
-# so it is never on by default.
-remote = ["bevy/bevy_remote", "bevy/png"]
 # Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]
 # Builds the tests that need a GPU, which run as set out in docs/DEVELOPING.md.

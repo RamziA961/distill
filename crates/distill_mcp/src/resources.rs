@@ -8,7 +8,7 @@ use rmcp::model::{Resource, ResourceContents};
 use serde_json::json;
 
 use crate::{
-    brp::{self, CallError},
+    app::{self, CallError},
     guides,
 };
 
@@ -26,7 +26,7 @@ fn guides() -> impl Iterator<Item = Resource> {
 }
 
 fn library() -> Result<Library, CallError> {
-    let library = brp::call(method::LIBRARY, json!({}))?;
+    let library = app::call(method::LIBRARY, json!({}))?;
     serde_json::from_value(library).map_err(|error| CallError::Broken(error.to_string()))
 }
 
@@ -34,7 +34,7 @@ fn library() -> Result<Library, CallError> {
 /// as they come from the app.
 pub fn list() -> Result<Vec<Resource>, CallError> {
     let library = match library() {
-        Err(CallError::NotRunning { .. }) => return Ok(guides().collect()),
+        Err(CallError::NotRunning) => return Ok(guides().collect()),
         other => other?,
     };
     Ok(guides()

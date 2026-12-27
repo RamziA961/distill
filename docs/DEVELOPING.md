@@ -9,7 +9,6 @@ This page explains how to build, check and profile distill.
 | Task | What it does |
 | --- | --- |
 | `mise run run` | Runs the app with wireframes and hot reload |
-| `mise run run-remote` | Runs the app with developer overlays and the control server |
 | `mise run run-release` | Runs an optimized build without developer overlays |
 | `mise run profile` | Profiles an optimized build with developer overlays in samply |
 | `mise run web` | Serves the app as a web page on this computer and rebuilds it when files change |
@@ -108,5 +107,4 @@ under `docs/`. The workflow runs when CI passes on `main`, and can also be start
 | --- | --- | --- |
 | `distill-dev` | Yes | Shows wireframes of the grid's box and the source mesh, and reloads files that change outside the app |
 | `trace` | No | Adds Bevy's tracing spans for profiling, for example with Tracy |
-| `remote` | No | The [control server](DRIVING.md#control-server) |
 | `gpu-tests` | No | Builds the tests that need a GPU |

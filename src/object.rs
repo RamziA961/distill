@@ -73,7 +73,7 @@ impl OpenObject {
     }
 
     /// The name that the window's title shows, which is the object's file name.
-    #[cfg(feature = "remote")]
+    #[cfg(not(target_family = "wasm"))]
     pub fn name(&self) -> &str {
         &self.name
     }

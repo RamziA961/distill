@@ -8,8 +8,8 @@ use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     ecs::{query::QueryData, system::SystemParam},
     prelude::*,
-    remote::BrpResult,
 };
+use bevy_remote::BrpResult;
 use distill_bevy::{
     FACE_NAMES, FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep,
     ScriptSource, Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Calls a method on the control server of the open distill window, and prints the result as JSON.
+#
+#   scripts/call distill/status
+#   scripts/call distill/action '{"action": "FrameAll"}'
+#   scripts/call distill/screenshot
+#
+# For distill/screenshot and distill/render, it waits up to 10 seconds for the PNG.
+#
+# If several windows are open, set DISTILL_WINDOW to the number of one of them.
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+fi
+
+manifest=$(dirname "$0")/../Cargo.toml
+result=$(cargo run --quiet --manifest-path "$manifest" --package distill_mcp -- call "$@")
+echo "$result"
+
+if [[ $1 == distill/screenshot || $1 == distill/render ]]; then
+  path=$(jq --raw-output '.path' <<<"$result")
+  for _ in $(seq 100); do
+    [[ -f $path ]] && exit 0
+    sleep 0.1
+  done
+  echo "The image was not written to $path" >&2
+  exit 1
+fi

@@ -1,6 +1,7 @@
 //! `distill/view`: how the preview draws the result, and the section through it.
 
-use bevy::{prelude::*, remote::BrpResult};
+use bevy::prelude::*;
+use bevy_remote::BrpResult;
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 use distill_protocol::{Axis, PreviewMode, SectionParams, SectionState, ViewParams, ViewState};
 use serde_json::Value;

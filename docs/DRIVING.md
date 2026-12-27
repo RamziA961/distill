@@ -4,28 +4,27 @@ A script or a coding agent can control the running app. It can do what a person 
 window, and see what they see. To work on an object without the app running, use the
 [command line](CLI.md).
 
-- [Control server](#control-server): JSON-RPC over HTTP, for scripts.
+- [Control server](#control-server): JSON over a local socket, for scripts.
 - [MCP server](#mcp-server): the same features as tools, for agents.
 
 ## Control server
 
+Every open window of the app has a control server. It listens on a local socket of its own
+(a named pipe on Windows), and answers one line of JSON with another. Any program that you
+run on the same computer can connect to it and change the app, but web pages, other
+computers and other users cannot. To run the app without it, set `DISTILL_NO_AGENTS=1`. The
+website and `--headless` jobs never have one.
+
+`scripts/call` calls a method and prints its result. If several windows are open, set
+`DISTILL_WINDOW` to the number of one of them. The error without it lists the numbers.
+
 ```sh
-mise run run-remote -- open assets/objects/cow.distill
-```
-
-When built with the `remote` feature, the app answers Bevy's remote protocol, which is
-JSON-RPC over HTTP, on localhost:15702. Any program on the machine can then change the app,
-so the feature is never on by default.
-
-`scripts/brp` calls a method and prints its result. It needs `curl` and `jq`:
-
-```sh
-scripts/brp distill/status
-scripts/brp distill/command '{"command": "set_value", "values": [{"step": 0, "name": "amount", "value": 0.1}]}'
-scripts/brp distill/render '{"subject": "both"}'
-scripts/brp distill/render '{"region": {"min": [null, 0.5, null]}, "yaw": 0, "pitch": 0}'
-scripts/brp distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
-scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "direction": [0, 0, -1]}]}'
+scripts/call distill/status
+scripts/call distill/command '{"command": "set_value", "values": [{"step": 0, "name": "amount", "value": 0.1}]}'
+scripts/call distill/render '{"subject": "both"}'
+scripts/call distill/render '{"region": {"min": [null, 0.5, null]}, "yaw": 0, "pitch": 0}'
+scripts/call distill/view '{"section": {"enabled": true, "axis": "x", "position": 0.5}}'
+scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "direction": [0, 0, -1]}]}'
 ```
 
 | Method | What it does |
@@ -48,15 +47,16 @@ scripts/brp distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "di
   after the answer that names them.
 
 The parameters and answers of every method, and every command, are defined in
-`crates/distill_protocol/src/` with their JSON schemas. Bevy's own methods, such as
-`world.query`, work too.
+`crates/distill_protocol/src/` with their JSON schemas. The sockets and the form of the
+messages are in `connection.rs` there.
 
 ## MCP server
 
 `crates/distill_mcp` is an MCP server that runs over stdio. It gives an MCP client, such as
 Claude Code, tools that call the control server. There is one tool for each command, and one
-for each way to look at the model, measure it or change how it is shown. The app has to be
-running with the `remote` feature.
+for each way to look at the model, measure it or change how it is shown. A window of the app
+has to be open. If there are several, `DISTILL_WINDOW` in the server's environment says
+which one to use.
 
 `.mcp.json` registers the server for Claude Code in this folder. For other clients, have
 them run this command from the folder:

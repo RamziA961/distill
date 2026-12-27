@@ -2,8 +2,11 @@
 //! control the running app.
 //!
 //! The server holds no state and does no work itself. Every tool except `guide` is a call to the
-//! app's control server (the `remote` feature, on localhost:15702 or `BRP_PORT`), described by
-//! the types in `distill_protocol`. No tool can do anything that the app cannot.
+//! app's control server, described by the types in `distill_protocol`. No tool can do anything
+//! that the app cannot.
+//!
+//! `distill-mcp call <method> [params]` calls a method of the control server instead, and prints
+//! its result. `scripts/call` uses this.
 //!
 //! `rmcp` serves MCP over stdio. Calls to the app block, so each tool runs on one of tokio's
 //! blocking threads, and the server can keep answering in the meantime.
@@ -22,8 +25,8 @@ use rmcp::{
 };
 use serde_json::Value;
 
+mod app;
 mod base64;
-mod brp;
 #[cfg(test)]
 mod evals;
 mod guides;
@@ -83,6 +86,17 @@ about two voxels are lost.";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((first, call)) = arguments.split_first() {
+        return match (first.as_str(), call) {
+            ("call", [method]) => print_call(method, "{}"),
+            ("call", [method, params]) => print_call(method, params),
+            _ => {
+                eprintln!("Usage: distill-mcp [call <method> [params as JSON]]");
+                ExitCode::from(2)
+            }
+        };
+    }
     let server = match Distill.serve(stdio()).await {
         Ok(server) => server,
         Err(error) => {
@@ -94,6 +108,23 @@ async fn main() -> ExitCode {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("distill-mcp stopped: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Calls `method` with `params`, which is JSON, and prints its result as JSON.
+fn print_call(method: &str, params: &str) -> ExitCode {
+    let result = serde_json::from_str(params)
+        .map_err(|error| format!("The parameters are not JSON: {error}"))
+        .and_then(|params| app::call(method, params).map_err(|error| error.to_string()));
+    match result {
+        Ok(result) => {
+            println!("{result:#}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
     }
