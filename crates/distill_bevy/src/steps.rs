@@ -12,8 +12,8 @@ use bevy::{
 };
 use distill_core::object::Operation;
 use distill_gpu::{
-    Banded, Building, LookStep, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
-    StepRunner, StepWork, TrueDistances,
+    Banded, Building, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues,
+    SparseSdf, StepRunner, StepWork, TrueDistances,
 };
 
 /// A script's GPU pipelines. Building them takes from milliseconds to seconds, so each is
@@ -56,7 +56,7 @@ impl StepProgram {
     pub(crate) fn needs_whole_surface(&self) -> bool {
         match self {
             Self::Script(_) => false,
-            Self::BuiltIn(Operation::TrueDistances) => true,
+            Self::BuiltIn(Operation::TrueDistances | Operation::RemoveCrumbs) => true,
         }
     }
 
@@ -66,6 +66,8 @@ impl StepProgram {
         match self {
             Self::Script(program) => program.pipelines.script.reads_input(),
             Self::BuiltIn(Operation::TrueDistances) => false,
+            // It copies most of its input, so the input must hold all that the next step reads.
+            Self::BuiltIn(Operation::RemoveCrumbs) => true,
         }
     }
 }
@@ -170,6 +172,7 @@ pub(crate) struct GpuSteps {
     identity: ScriptStep,
     identity_look: LookStep,
     true_distances: TrueDistances,
+    remove_crumbs: RemoveCrumbs,
 }
 
 impl GpuSteps {
@@ -188,11 +191,13 @@ impl GpuSteps {
                 })
                 .map_err(|e| e.to_string())?;
         let true_distances = TrueDistances::new(device, &runner).map_err(|e| e.to_string())?;
+        let remove_crumbs = RemoveCrumbs::new(device, &runner).map_err(|e| e.to_string())?;
         Ok(Self {
             runner,
             identity,
             identity_look,
             true_distances,
+            remove_crumbs,
         })
     }
 
@@ -246,6 +251,16 @@ impl GpuSteps {
                     .work(wgpu_device, &self.runner, input, output);
                 (work, None)
             }
+            StepProgram::BuiltIn(Operation::RemoveCrumbs) => {
+                let Self {
+                    runner,
+                    true_distances,
+                    ..
+                } = self;
+                let work =
+                    (self.remove_crumbs).work(wgpu_device, runner, true_distances, input, output);
+                (work, None)
+            }
         }
     }
 
@@ -275,6 +290,11 @@ impl GpuSteps {
             StepProgram::BuiltIn(Operation::TrueDistances) => {
                 self.true_distances
                     .corners_work(wgpu_device, &self.runner, input, output)
+            }
+            // The corners cannot show which pieces are separate, so a rough look keeps everything.
+            StepProgram::BuiltIn(Operation::RemoveCrumbs) => {
+                self.runner
+                    .corners_work(wgpu_device, &self.identity_look, input, output, nudge)
             }
         }
     }

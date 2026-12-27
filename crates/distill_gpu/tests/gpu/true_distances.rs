@@ -8,7 +8,7 @@ use distill_gpu::{
 };
 use glam::{UVec3, Vec3};
 
-use super::{gpu, record, voxels};
+use super::{gpu, record, script_then, voxels};
 
 /// A grid of `resolution` voxels along the box from -1.5 to 1.5, and room about it.
 fn grid(resolution: u32) -> SdfGrid {
@@ -57,36 +57,11 @@ impl Setup {
 /// The field `script` gives on `grid`, held as far from its surface as a surface needs, then
 /// its distances measured again, held in `band`.
 fn measured_again(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
-    let setup = Setup::new();
-    let Setup {
-        device,
-        queue,
-        runner,
-        true_distances,
-        blanks,
-    } = &setup;
-    let step = setup.step(ScriptStep::new, script);
-
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let blank = blanks.record(device, &mut encoder, grid, 10.0);
-    // Room for a brick in every cell, so neither runs out.
-    let cells = grid.resolution.map(|n| n.div_ceil(distill_core::BRICK));
-    let field = || SparseSdf::new(device, grid, cells.element_product()).unwrap();
-    let (distorted, output) = (field(), field());
-    let input = distorted.banded(Band::SURFACE);
-    let blank = blank.banded(Band::EVERYWHERE);
-    record(
-        device,
-        &mut encoder,
-        &runner.work(device, &step, blank, input),
-    );
-    record(
-        device,
-        &mut encoder,
-        &true_distances.work(device, runner, input, output.banded(band)),
-    );
-    queue.submit([encoder.finish()]);
-    [&distorted, &output].map(|field| read_sparse(device, queue, field).unwrap())
+    let bands = [Band::SURFACE, band];
+    script_then(grid, script, bands, |device, runner, input, output| {
+        let distances = TrueDistances::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
+        distances.work(device, runner, input, output)
+    })
 }
 
 /// Points about `spacing` apart on the unit sphere, each moved by `place`.

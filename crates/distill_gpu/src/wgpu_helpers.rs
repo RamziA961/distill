@@ -87,6 +87,57 @@ pub(crate) fn write_pool(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
+/// A 2D texture of `u32` that the shader reads.
+pub(crate) fn read_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    entry(
+        binding,
+        wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+    )
+}
+
+/// A 2D texture of `u32` that the shader writes.
+pub(crate) fn write_words(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    entry(
+        binding,
+        wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: wgpu::TextureFormat::R32Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+        },
+    )
+}
+
+/// A 2D texture with room for `count` values of `u32`, all 0. It is as wide as `device` allows, and
+/// meant to be filled row by row.
+pub(crate) fn words_texture(device: &wgpu::Device, label: &str, count: u64) -> wgpu::TextureView {
+    let most = device.limits().max_texture_dimension_2d;
+    let width = count.clamp(1, u64::from(most)) as u32;
+    let mut usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+    // This makes browsers clear it on the GPU, which is faster. See `Pool::new` in `sparse.rs`.
+    if cfg!(target_arch = "wasm32") {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height: count.div_ceil(u64::from(width)).max(1) as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R32Uint,
+        usage,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
+}
+
 /// What samples a pool of bricks.
 pub(crate) fn sampler(binding: u32) -> wgpu::BindGroupLayoutEntry {
     entry(
@@ -174,6 +225,14 @@ pub(crate) fn pipeline(
         },
         cache: None,
     })
+}
+
+/// The most workgroups a dispatch has along an axis, as WebGPU's default limits allow.
+const MAX_WORKGROUPS: u32 = 65_535;
+
+/// At least `count` workgroups, spread over x and y if there are too many for x alone.
+pub(crate) fn workgroups(count: u32) -> glam::UVec3 {
+    glam::UVec3::new(count.min(MAX_WORKGROUPS), count.div_ceil(MAX_WORKGROUPS), 1)
 }
 
 /// Dispatches enough workgroups of `size`³ points to cover `n`.

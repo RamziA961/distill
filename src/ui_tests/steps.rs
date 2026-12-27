@@ -148,6 +148,7 @@ fn a_category_shows_its_steps_alone_and_a_search_looks_in_all() {
     assert!(app.shows("Hollow") && !app.shows("Ball") && !app.shows("True distances"));
     app.click("Repair");
     assert!(app.shows("True distances") && !app.shows("Hollow"));
+    assert!(app.shows("Remove crumbs"));
     app.send(egui::Event::Text("doughnut".to_string()));
     app.settle();
     assert!(app.shows("Torus") && !app.shows("True distances"));

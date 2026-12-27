@@ -12,6 +12,7 @@ is and where to find its code:
 | --- | --- |
 | [Voxelizing](architecture/VOXELIZING.md) | From a mesh to a sparse field: the grid, the room around the mesh, bricks and their budget. |
 | [Pipelines](architecture/PIPELINES.md) | Scripts, and running the steps over the field. |
+| [Built-in steps](architecture/BUILT_IN_STEPS.md) | How True distances and Remove crumbs work. |
 | [Preview](architecture/PREVIEW.md) | Drawing the field, cutting it and measuring it in the 3D view. |
 | [App](architecture/APP.md) | The open object, commands, the editor, exports, the command line, the control server and the MCP server. |
 

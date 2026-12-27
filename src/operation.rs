@@ -8,6 +8,7 @@ use distill_protocol::Operation as Named;
 pub fn from_client(operation: Named) -> Operation {
     match operation {
         Named::TrueDistances => Operation::TrueDistances,
+        Named::RemoveCrumbs => Operation::RemoveCrumbs,
     }
 }
 
@@ -16,6 +17,7 @@ pub fn from_client(operation: Named) -> Operation {
 pub fn for_client(operation: Operation) -> Named {
     match operation {
         Operation::TrueDistances => Named::TrueDistances,
+        Operation::RemoveCrumbs => Named::RemoveCrumbs,
     }
 }
 
@@ -42,6 +44,14 @@ pub fn about(operation: Operation) -> About {
                    twist, a bend, ripples or a smooth join. Without it the wall comes out \
                    uneven. It takes longer than most scripts and softens sharp edges a little.",
             picture: include_bytes!("../assets/steps/true_distances.png"),
+        },
+        Operation::RemoveCrumbs => About {
+            title: "Remove crumbs",
+            does: "Removes small loose pieces, which touch nothing else, and leaves the rest as it is.",
+            when: "Add it after a web, a lattice or a cut that leaves crumbs, or first on a mesh \
+                   with stray parts. A piece goes if it is under a hundredth of the largest \
+                   one's volume, so a model's own separate parts stay unless they are tiny.",
+            picture: include_bytes!("../assets/steps/remove_crumbs.png"),
         },
     }
 }

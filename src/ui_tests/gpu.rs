@@ -465,6 +465,34 @@ fn a_tapered_pattern_runs_out_at_the_tips() {
     }
 }
 
+/// Runs `commands` in order. Each is tried until it is accepted, as some are refused until the model
+/// has been measured.
+fn run_all(app: &mut TestApp, commands: &[&str]) {
+    for asked in commands {
+        let asked: Command = serde_json::from_str(asked).unwrap();
+        app.run_until(|app| command::run(app.app.world_mut(), asked.clone()).is_ok());
+        app.settle();
+    }
+}
+
+/// Crumbs are removed, and a later offset does not bring them back.
+#[test]
+fn crumbs_are_removed_for_good() {
+    let crumbs = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.6, 0.0, 0.0)) - 0.05)";
+    let mut app = with_step(crumbs, "offset", &[("distance", 0.0)]);
+    let steps = [
+        r#"{"command": "add_step", "built_in": "remove_crumbs"}"#,
+        r#"{"command": "move_step", "step": 2, "to": 1}"#,
+        r#"{"command": "set_value", "values": [{"step": 2, "name": "distance", "value": 0.05}]}"#,
+    ];
+    run_all(&mut app, &steps);
+    let [min, max] = bounds(&mut app);
+    for axis in 0..3 {
+        assert!((max[axis] - 0.45).abs() < 0.01, "{max:?}");
+        assert!((min[axis] + 0.45).abs() < 0.01, "{min:?}");
+    }
+}
+
 /// A half that runs on past the plane, its distances made true again once mirrored, hollows
 /// into one cavity, with no wall across its middle.
 #[test]
@@ -476,12 +504,7 @@ fn a_mirrored_half_hollows_as_a_whole() {
         r#"{"command": "add_step", "ready_made": "hollow"}"#,
         r#"{"command": "set_value", "values": [{"step": 3, "name": "thickness", "value": 0.1}]}"#,
     ];
-    for step in steps {
-        let step: Command = serde_json::from_str(step).unwrap();
-        // Refused until the model is measured.
-        app.run_until(|app| command::run(app.app.world_mut(), step.clone()).is_ok());
-        app.settle();
-    }
+    run_all(&mut app, &steps);
     let walls = 1.2 * 0.8 * 0.8 - 1.0 * 0.6 * 0.6;
     let volume = volume(&mut app);
     assert!(

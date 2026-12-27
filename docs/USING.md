@@ -85,11 +85,11 @@ Subtraction cuts it away, and Intersection keeps only the part of the model insi
 shape. You can therefore use the same step for a peg and for the hole it fits into. A new
 shape starts at the top of the model, where you can see it. Set `x`, `y` and `z` to move it.
 
-All of these steps are ready-made scripts except **True distances**, which is built in
-because a script cannot do what it does. The icon next to each step shows which kind it is.
-A ready-made step starts with sizes and positions that suit the model at that moment, and
-they do not adjust if the model changes later. Once you have added a step, you can change
-its values and its script as you like.
+All of these steps are ready-made scripts except **True distances** and **Remove crumbs**,
+which are built in because a script cannot do what they do. The icon next to each step shows
+which kind it is. A ready-made step starts with sizes and positions that suit the model at
+that moment, and they do not adjust if the model changes later. Once you have added a step,
+you can change its values and its script as you like.
 
 ## Scripts
 

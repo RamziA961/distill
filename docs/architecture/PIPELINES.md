@@ -16,7 +16,7 @@ flowchart LR
 - [Scripts](#scripts)
 - [Pipelines](#pipelines)
 - [Runs](#runs)
-- [Distances made true again](#distances-made-true-again)
+- [Built-in steps](#built-in-steps)
 - [A step's bricks](#a-steps-bricks)
 - [Exact values where steps read](#exact-values-where-steps-read)
 - [What a run reports](#what-a-run-reports)
@@ -100,21 +100,15 @@ order of the steps, the previewed step or the voxelized mesh.
 The main world refers to each field with a `FieldHandle`. The render world holds the fields
 in `SparseFields`, and drops a field when all of its handles are gone.
 
-## Distances made true again
+## Built-in steps
 
-A step that twists, bends, stretches or displaces a shape puts the surface in the right
-place, but the distances around it are wrong. A hollow or an offset after such a step comes
-out uneven. The built-in `TrueDistances` operation fixes this by measuring the distances
-again from the surface. It reads its input only at the surface, so the field before it does
-not need to hold more than that.
+Two steps need to see more of the model than the one point a script works out, so they are
+built in. The user adds them like any other step. [Built-in steps](BUILT_IN_STEPS.md)
+explains how they work.
 
-The user adds this operation as a step, and it does not run automatically after every step.
-It takes several times as long as a script, it softens sharp edges slightly, and only steps
-that rely on distances need it.
-
-It cannot see past the grid. The grid makes room for the whole shape that is measured, but
-this is not possible for an endless shape, such as a tilted ground plane. In that case,
-distances near the edge of the grid can be too large.
+- `TrueDistances` measures a field's distances again from its surface, for the steps after
+  one that bent or displaced it.
+- `RemoveCrumbs` removes small pieces that are not attached to the model.
 
 ## A step's bricks
 
@@ -181,6 +175,7 @@ way as in its run.
 | Programs | `crates/distill_bevy/src/steps.rs`, told by `crates/distill_gpu/src/building.rs` whether the GPU takes them |
 | One step on the GPU, and its work in parts | `crates/distill_gpu/src/step.rs` and `crates/distill_gpu/src/step_work.rs`, with `script_entry.wesl`, `script.wesl` and `step.wesl` in `crates/distill_gpu/src/shaders/` |
 | Measuring distances again from the surface | `crates/distill_gpu/src/true_distances.rs`, with `true_distances.wesl` in `crates/distill_gpu/src/shaders/` |
+| Removing crumbs | `crates/distill_gpu/src/remove_crumbs.rs`, with `remove_crumbs.wesl` in `crates/distill_gpu/src/shaders/` |
 | Bands and reads | `crates/distill_bevy/src/pipeline/bands.rs`, `crates/distill_bevy/src/pipeline/reads.rs` |
 | Bricks used, and running again | `crates/distill_bevy/src/pipeline/counts.rs` |
 | Fields and `SdfData` | `crates/distill_bevy/src/sdf.rs` |

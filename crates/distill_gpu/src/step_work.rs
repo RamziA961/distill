@@ -37,6 +37,9 @@ pub(crate) struct Dispatch {
 pub(crate) enum Over {
     /// This many workgroups, all at once, as so many items.
     Workgroups(UVec3, u32),
+    /// The number of workgroups that the GPU has written to this buffer by then, all at once. An
+    /// earlier pass can so skip this one. The items are for when it is not skipped.
+    Written(wgpu::Buffer, u32),
     /// The bricks of the latest round given, any part of them at a time.
     Bricks(Bricks),
 }
@@ -59,7 +62,22 @@ pub(crate) struct Bricks {
 /// Where [`Bricks::arguments`] binds the part it is for.
 const PART_GROUP: u32 = 2;
 
+/// How many bricks each dispatch of [`Over::batches`] goes over, and the `@workgroup_size` that its
+/// passes must have.
+const BATCH: u32 = 2048;
+const BATCH_WORKGROUP_SIZE: u32 = 64;
+
 impl Over {
+    /// Splits a pass over `bricks` into several dispatches, each with the first brick it is for. The
+    /// pass has one invocation a brick, which takes as long as `items` items.
+    pub(crate) fn batches(bricks: u32, items: u32) -> impl Iterator<Item = (u32, Self)> {
+        (0..bricks).step_by(BATCH as usize).map(move |first| {
+            let some = BATCH.min(bricks - first);
+            let groups = UVec3::new(some.div_ceil(BATCH_WORKGROUP_SIZE), 1, 1);
+            (first, Self::Workgroups(groups, some * items))
+        })
+    }
+
     /// The workgroups `size` invocations a side that cover `n`.
     pub(crate) fn grid(size: u32, n: UVec3) -> Self {
         let groups = n.map(|n| n.div_ceil(size));
@@ -73,9 +91,9 @@ impl Over {
         Self::Workgroups(UVec3::ONE, 1)
     }
 
-    fn items(&self) -> u32 {
+    pub(crate) fn items(&self) -> u32 {
         match self {
-            Self::Workgroups(_, items) => *items,
+            Self::Workgroups(_, items) | Self::Written(_, items) => *items,
             Self::Bricks(bricks) => bricks.items,
         }
     }
@@ -145,6 +163,12 @@ impl Dispatch {
                 if part.start == 0 {
                     set(pass, &self.pipeline, &self.groups);
                     pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+                }
+            }
+            Over::Written(workgroups, _) => {
+                if part.start == 0 {
+                    set(pass, &self.pipeline, &self.groups);
+                    pass.dispatch_workgroups_indirect(workgroups, 0);
                 }
             }
             Over::Bricks(bricks) => {

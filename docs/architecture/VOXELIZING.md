@@ -84,7 +84,7 @@ The room follows these rules:
   the grid itself, which could make it grow and shrink forever.
 - If the result is endless on one side, such as a ground plane, that side gets no room and
   is reported as cut.
-- Some steps need the whole surface of their input, such as `TrueDistances`. They get room
+- Some steps need the whole surface of their input, such as the built-in ones. They get room
   for that input too, even if later steps trim it, because any surface outside the grid
   would be missed. If the input is endless on one side, that side gets no room.
 - The check after a run can add room, but it does not take back room that the look gave. A

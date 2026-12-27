@@ -73,6 +73,9 @@ const ARRIVED: f32 = 0.03;
 // too.
 const NEAR: f32 = 3.0;
 
+// The `@workgroup_size` of the passes over corners, which it must match.
+const CORNERS_SIZE: u32 = 4u;
+
 // Further than any point: no distance found.
 const NOWHERE: f32 = 1e9;
 
@@ -265,39 +268,67 @@ fn spread(@builtin(global_invocation_id) corner: vec3<u32>) {
     learned[corner_index_of(corner, n)] = best.point;
 }
 
-// The least distance found from `voxel` to the surface, in voxels, or `least` if that is
-// less: moving from `start` onto the surface and along it towards the point nearest
-// `voxel`, both at once. Only places the surface is seen to pass count, as a field can come
-// near zero with none there, unless the start is `trusted` to be near it: then those within a
-// voxel of it as the field tells do too.
+// Offsets to four samples around a place. Their differences give the field's slope there.
+const TETRAHEDRON = array<vec3<f32>, 4>(
+    vec3<f32>(0.5, -0.5, -0.5),
+    vec3<f32>(-0.5, -0.5, 0.5),
+    vec3<f32>(-0.5, 0.5, -0.5),
+    vec3<f32>(0.5, 0.5, 0.5),
+);
+
+// The result of one move of a slide. A slide looks for the point of the surface nearest a voxel by
+// moving onto the surface and along it at the same time.
+struct Slide {
+    // Where to go next, and whether the place it moved from was already the nearest point.
+    at: vec3<f32>,
+    arrived: bool,
+    // About the place it moved from: whether the surface passes between the four samples, how far
+    // from the surface it is according to the field, and the most that the surface can be away
+    // from the voxel.
+    passes: bool,
+    off: f32,
+    away: f32,
+}
+
+// Moves from `at` towards the point of the surface nearest `voxel`.
+fn slide_on(voxel: vec3<f32>, at: vec3<f32>) -> Slide {
+    // The field's value and slope here.
+    let a = field_sample(at + TETRAHEDRON[0]);
+    let b = field_sample(at + TETRAHEDRON[1]);
+    let c = field_sample(at + TETRAHEDRON[2]);
+    let d = field_sample(at + TETRAHEDRON[3]);
+    let slope =
+        TETRAHEDRON[0] * a + TETRAHEDRON[1] * b + TETRAHEDRON[2] * c + TETRAHEDRON[3] * d;
+    let steepness = max(length(slope), 1e-3);
+    let normal = slope / steepness;
+    let off = field_sample(at) / steepness;
+    let passes = min(min(a, b), min(c, d)) < 0.0 && max(max(a, b), max(c, d)) > 0.0;
+    let away = voxel - at;
+    var along = away - normal * dot(away, normal);
+    let length_along = length(along);
+    let arrived = length_along < ARRIVED && abs(off) < ARRIVED;
+    along *= min(1.0, LONGEST_MOVE / max(length_along, 1e-6));
+    let next = at + along - normal * clamp(off, -1.0, 1.0);
+    // The surface is up to `off` away from this place, so add that to be safe.
+    return Slide(next, arrived, passes, off, length(away) + abs(off));
+}
+
+// The distance from `voxel` to the surface, in voxels, or `least` if that is less. It slides
+// along the surface from `start`. A place counts only if the surface is seen to pass there, because
+// a field can be near zero where there is no surface. If `trusted`, the surface is known to be near
+// `start`, and places within a voxel of it according to the field count too.
 fn slide(voxel: vec3<f32>, start: vec3<f32>, trusted: bool, least: f32) -> f32 {
     var best = least;
     var at = start;
     for (var moved = 0u; moved <= MOVES; moved++) {
-        // The field's value and slope here, and whether the surface passes among the four
-        // samples the slope is taken from.
-        let e = vec2<f32>(0.5, -0.5);
-        let a = field_sample(at + e.xyy);
-        let b = field_sample(at + e.yyx);
-        let c = field_sample(at + e.yxy);
-        let d = field_sample(at + e.xxx);
-        let slope = e.xyy * a + e.yyx * b + e.yxy * c + e.xxx * d;
-        let steepness = max(length(slope), 1e-3);
-        let normal = slope / steepness;
-        let off = field_sample(at) / steepness;
-        let passes = min(min(a, b), min(c, d)) < 0.0 && max(max(a, b), max(c, d)) > 0.0;
-        if (passes || (trusted && abs(off) < 1.0)) {
-            // It may lie as much further from the surface as this point is off it.
-            best = min(best, distance(voxel, at) + abs(off));
+        let slide = slide_on(voxel, at);
+        if (slide.passes || (trusted && abs(slide.off) < 1.0)) {
+            best = min(best, slide.away);
         }
-        let away = voxel - at;
-        var along = away - normal * dot(away, normal);
-        let length_along = length(along);
-        if (length_along < ARRIVED && abs(off) < ARRIVED) {
+        if (slide.arrived) {
             break;
         }
-        along *= min(1.0, LONGEST_MOVE / max(length_along, 1e-6));
-        at += along - normal * clamp(off, -1.0, 1.0);
+        at = slide.at;
     }
     return best;
 }
@@ -369,12 +400,9 @@ fn add_start(starts: ptr<function, Starts>, voxel: vec3<f32>, point: vec3<f32>) 
     }
 }
 
-// The distance from voxel `id`, in `cell`, to the surface, in model units, negative inside,
-// where the field is `d`; or `d` in a field with no surface.
-fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
+// The points nearest `voxel` among those that the corners of `cell` know.
+fn starts_about(voxel: vec3<f32>, cell: vec3<u32>) -> Starts {
     let n = cells_of(grid.resolution);
-    let voxel = vec3<f32>(id);
-    // From the points the cell's corners know of.
     var starts: Starts;
     for (var i = 0u; i < STARTS; i++) {
         starts.away[i] = NOWHERE;
@@ -385,6 +413,15 @@ fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
             add_start(&starts, voxel, place(point));
         }
     }
+    return starts;
+}
+
+// The distance from voxel `id`, in `cell`, to the surface, in model units, negative inside,
+// where the field is `d`; or `d` in a field with no surface.
+fn true_distance(id: vec3<u32>, cell: vec3<u32>, d: f32) -> f32 {
+    let voxel = vec3<f32>(id);
+    // From the points the cell's corners know of.
+    var starts = starts_about(voxel, cell);
     if (starts.away[0] >= NOWHERE) {
         return d;
     }

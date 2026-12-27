@@ -1,0 +1,253 @@
+//! Removes the small separate pieces of a solid, such as crumbs that a pattern leaves or stray
+//! parts of a mesh. `remove_crumbs.wesl` lists the passes and explains the words used here.
+
+use distill_core::SdfGrid;
+
+use crate::{
+    Banded, SparseSdf, StepRunner, TrueDistances,
+    shaders::{self, ShaderError},
+    sparse,
+    step::{BrickWriter, Writer},
+    step_scratch,
+    step_work::{Dispatch, Over, StepWork},
+    true_distances::{Points, over_corners},
+    wgpu_helpers::{
+        buffer, group, group_layout, pipeline, pipeline_layout, read, read_words, read_write,
+        shader, uniform, uniform_buffer, words_texture, workgroups, write_words,
+    },
+};
+
+const LABEL: &str = "distill remove crumbs";
+
+/// Must match `@workgroup_size` of the passes over cells, and of those over parts, in
+/// `remove_crumbs.wesl`.
+const CELLS_SIZE: u32 = 4;
+const PARTS_SIZE: u32 = 64;
+
+/// The work of a pass over the bricks, for each brick: at most this many times what a light script
+/// does.
+const BRICK_ITEMS: u32 = 4;
+
+/// The same for writing the output, timed on a large GPU with crumbs near every brick. That is the
+/// slowest case.
+const WRITE_ITEMS: u32 = 16;
+
+/// A step that removes the pieces of a solid that are far smaller than the largest. `LEAST` in
+/// `remove_crumbs.wesl` says how much smaller. Near a removed piece, the field becomes the distance
+/// to the remaining surface. Everywhere else it stays exactly as it was.
+pub struct RemoveCrumbs {
+    label: wgpu::ComputePipeline,
+    cells: wgpu::ComputePipeline,
+    link: wgpu::ComputePipeline,
+    link_cells: wgpu::ComputePipeline,
+    gather: wgpu::ComputePipeline,
+    largest: wgpu::ComputePipeline,
+    judge: wgpu::ComputePipeline,
+    find_apart: wgpu::ComputePipeline,
+    tell_corners: wgpu::ComputePipeline,
+    corners: wgpu::ComputePipeline,
+    bricks: wgpu::ComputePipeline,
+    /// What reads the input.
+    read_layout: wgpu::BindGroupLayout,
+    /// Bound by the passes that find the pieces and their sizes.
+    pieces_layout: wgpu::BindGroupLayout,
+    /// Bound by `find_apart`.
+    points_layout: wgpu::BindGroupLayout,
+    /// Bound by `tell_corners`.
+    tell_layout: wgpu::BindGroupLayout,
+    /// Bound by the passes that write the output.
+    known_layout: wgpu::BindGroupLayout,
+}
+
+impl RemoveCrumbs {
+    /// Builds it to run on `runner`.
+    pub fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
+        let shader = shader(device, LABEL, shaders::compile(shaders::REMOVE_CRUMBS)?);
+        let read_layout = SparseSdf::read_layout(device);
+        let shared = [read(0), read(1), read_write(2), read_write(3), uniform(7)];
+        let with = |own: &[_]| group_layout(device, LABEL, &[&shared, own].concat());
+        let pieces_layout = with(&[read_write(4), read_write(8)]);
+        let points_layout = with(&[read_write(5), write_words(6), read_write(11)]);
+        let tell_layout = with(&[read(9), write_words(10)]);
+        let known = [read(0), read_words(1), read_words(2)];
+        let known_layout = group_layout(device, LABEL, &known);
+        let layout = |own| pipeline_layout(device, LABEL, &[Some(&read_layout), Some(own)]);
+        let (pieces, points) = (layout(&pieces_layout), layout(&points_layout));
+        let tell = layout(&tell_layout);
+        let write = runner.writer_layout(device, &known_layout);
+        let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
+        Ok(Self {
+            label: pipeline("label", &pieces),
+            cells: pipeline("cells", &pieces),
+            link: pipeline("link", &pieces),
+            link_cells: pipeline("link_cells", &pieces),
+            gather: pipeline("gather", &pieces),
+            largest: pipeline("largest", &pieces),
+            judge: pipeline("judge", &pieces),
+            find_apart: pipeline("find_apart", &points),
+            tell_corners: pipeline("tell_corners", &tell),
+            corners: pipeline("corners", &write),
+            bricks: pipeline("write_bricks", &write),
+            read_layout,
+            pieces_layout,
+            points_layout,
+            tell_layout,
+            known_layout,
+        })
+    }
+
+    /// Plans the work that writes `input` without its loose pieces into `output`, as
+    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid.
+    /// `true_distances` lends its passes that spread points of the surface.
+    pub fn work(
+        &self,
+        device: &wgpu::Device,
+        runner: &StepRunner,
+        true_distances: &TrueDistances,
+        input: Banded,
+        output: Banded,
+    ) -> StepWork {
+        let field = input.field;
+        let grid = field.grid();
+        let cells = sparse::cells(grid);
+        let bricks = field.capacity().max(1);
+        let scratch = Scratch::new(device, grid, bricks);
+        let own_group = |own: &[(u32, wgpu::BindingResource)], layout, first_brick: u32| {
+            let first_brick = uniform_buffer(device, LABEL, &[first_brick, 0, 0, 0]);
+            let shared = [
+                (0, field.brick_cells().as_entire_binding()),
+                (1, field.counter().as_entire_binding()),
+                (2, scratch.labels.as_entire_binding()),
+                (3, scratch.parents.as_entire_binding()),
+                (7, first_brick.as_entire_binding()),
+            ];
+            group(device, LABEL, layout, &[&shared, own].concat())
+        };
+        let view = wgpu::BindingResource::TextureView;
+        let to_tell_pieces = |first| {
+            let own = [
+                (4, scratch.sizes.as_entire_binding()),
+                (8, scratch.rounds.as_entire_binding()),
+            ];
+            own_group(&own, &self.pieces_layout, first)
+        };
+        let to_find_points = |first| {
+            let own = [
+                (5, scratch.kept_found.as_entire_binding()),
+                (6, view(&scratch.loose_voxels)),
+                (11, scratch.loose_found.as_entire_binding()),
+            ];
+            own_group(&own, &self.points_layout, first)
+        };
+        let read = field.read_group(device, &self.read_layout);
+        let dispatch = |pipeline: &wgpu::ComputePipeline, group: &wgpu::BindGroup, over| Dispatch {
+            pipeline: pipeline.clone(),
+            groups: vec![(0, read.clone()), (1, group.clone())],
+            over,
+        };
+        let over_bricks = |pipeline, group: &dyn Fn(u32) -> wgpu::BindGroup| -> Vec<_> {
+            Over::batches(bricks, BRICK_ITEMS)
+                .map(|(first, over)| dispatch(pipeline, &group(first), over))
+                .collect()
+        };
+        let all = to_tell_pieces(0);
+        let over_cells = |pipeline, group| dispatch(pipeline, group, Over::grid(CELLS_SIZE, cells));
+        let over_parts = |pipeline| {
+            let parts = scratch.parents.size() / 4;
+            let groups = workgroups(parts.div_ceil(u64::from(PARTS_SIZE)) as u32);
+            // This does far less than a script does at a brick's 512 voxels.
+            dispatch(
+                pipeline,
+                &all,
+                Over::Workgroups(groups, bricks.div_ceil(16)),
+            )
+        };
+
+        let mut prepare = over_bricks(&self.label, &to_tell_pieces);
+        prepare.push(over_cells(&self.cells, &all));
+        prepare.extend(over_bricks(&self.link, &to_tell_pieces));
+        prepare.extend([
+            over_cells(&self.link_cells, &all),
+            over_parts(&self.gather),
+            over_parts(&self.largest),
+            over_parts(&self.judge),
+        ]);
+        prepare.extend(over_bricks(&self.find_apart, &to_find_points));
+        // The passes over corners are skipped if no piece is loose.
+        let if_loose = || Over::Written(scratch.rounds.clone(), over_corners(grid).items());
+        let [one, other] = &scratch.points;
+        let [loose, kept] = [&scratch.loose_found, &scratch.kept_found].map(|found| Points {
+            found,
+            each: [one, other],
+        });
+        // The loose pieces go first. `tell_corners` copies their points to a texture, and then the
+        // kept surface's points are spread in the same buffers.
+        prepare.extend(true_distances.spread_found(device, field, &loose, &if_loose));
+        let own = [
+            (9, loose.last(field).as_entire_binding()),
+            (10, view(&scratch.loose_corners)),
+        ];
+        let to_tell_corners = own_group(&own, &self.tell_layout, 0);
+        prepare.push(dispatch(&self.tell_corners, &to_tell_corners, if_loose()));
+        prepare.extend(true_distances.spread_found(device, field, &kept, &if_loose));
+
+        let known = [
+            (0, kept.last(field).as_entire_binding()),
+            (1, view(&scratch.loose_corners)),
+            (2, view(&scratch.loose_voxels)),
+        ];
+        let writer = Writer {
+            corners: &self.corners,
+            values: None,
+            // No need to check how far it reads: it copies its input, or measures from the surface.
+            nudge: 0.0,
+            prepare,
+            own: Some(group(device, LABEL, &self.known_layout, &known)),
+        };
+        let bricks = BrickWriter {
+            pipeline: &self.bricks,
+            items: WRITE_ITEMS,
+        };
+        runner.write(device, writer, bricks, input, output)
+    }
+}
+
+/// The buffers and textures that the passes use. See their bindings in `remove_crumbs.wesl`.
+struct Scratch {
+    labels: wgpu::Buffer,
+    parents: wgpu::Buffer,
+    sizes: wgpu::Buffer,
+    kept_found: wgpu::Buffer,
+    loose_found: wgpu::Buffer,
+    /// The points that corners know. Each round of spreading reads one and writes the other.
+    points: [wgpu::Buffer; 2],
+    loose_voxels: wgpu::TextureView,
+    loose_corners: wgpu::TextureView,
+    /// The workgroups of the passes over corners. Stays 0 if no piece is loose.
+    rounds: wgpu::Buffer,
+}
+
+impl Scratch {
+    fn new(device: &wgpu::Device, grid: &SdfGrid, bricks: u32) -> Self {
+        let cells = sparse::cells(grid);
+        let storage = |bytes| buffer(device, LABEL, bytes, wgpu::BufferUsages::STORAGE);
+        let words = |count| words_texture(device, LABEL, count);
+        let parts = step_scratch::parts(cells, bricks);
+        Self {
+            labels: storage(step_scratch::label_bytes(bricks)),
+            parents: storage(parts * 4),
+            sizes: storage(parts * 4),
+            kept_found: storage(step_scratch::found_bytes(bricks)),
+            loose_found: storage(step_scratch::found_bytes(bricks)),
+            points: [(); 2].map(|()| storage(step_scratch::points_bytes(cells))),
+            loose_voxels: words(step_scratch::loose_voxel_texels(bricks)),
+            loose_corners: words(step_scratch::loose_corner_texels(cells)),
+            rounds: buffer(
+                device,
+                LABEL,
+                12,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+            ),
+        }
+    }
+}

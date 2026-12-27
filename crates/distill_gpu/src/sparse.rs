@@ -276,17 +276,18 @@ impl SparseSdf {
     /// any step run on it takes, fits the GPU's largest storage binding. A field is made
     /// only for a grid that fits.
     pub fn fits(device: &wgpu::Device, grid: &SdfGrid) -> bool {
-        let taken = step_scratch::points_bytes(cells(grid));
-        largest_buffer_bytes(grid).max(taken) <= most_buffer_bytes(device)
+        let most = most_buffer_bytes(device);
+        largest_buffer_bytes(grid) <= most
+            && step_scratch::fits(cells(grid), &device.limits(), most)
     }
 
     /// The most bricks a pool on `device` holds: as many as its largest 3D texture does,
     /// and as any step can run on.
     pub fn most_bricks(device: &wgpu::Device) -> u32 {
-        let most = device.limits().max_texture_dimension_3d / BRICK_SIDE;
-        most.saturating_mul(most)
-            .saturating_mul(most)
-            .min(step_scratch::most_bricks(most_buffer_bytes(device)))
+        let limits = device.limits();
+        let most = limits.max_texture_dimension_3d / BRICK_SIDE;
+        let steps = step_scratch::most_bricks(&limits, most_buffer_bytes(device));
+        most_asked(steps, most.max(1))
     }
 
     pub(crate) fn grid_uniform(&self) -> &wgpu::Buffer {
@@ -379,6 +380,15 @@ fn atlas(capacity: u32, most: u32) -> (u32, u32, u32) {
     (across, down, deep)
 }
 
+/// The most bricks that can be asked of [`atlas`] without getting more than `capacity`, as it rounds
+/// up. `most` is how many bricks fit along an axis.
+fn most_asked(capacity: u32, most: u32) -> u32 {
+    // Rounding up adds less than one brick to each row.
+    let rows = capacity.div_ceil(most) + capacity.div_ceil(most.saturating_mul(most));
+    let all = most.saturating_mul(most).saturating_mul(most);
+    all.min(capacity.saturating_sub(rows)).max(1)
+}
+
 impl Pool {
     /// A pool of at least `capacity` bricks, at least one, laid out as an atlas no wider than
     /// the device's largest 3D texture along any axis.
@@ -430,6 +440,27 @@ impl Pool {
 mod tests {
     use super::*;
     use crate::shaders::{self, tests::binding_size};
+
+    /// Asking for up to the most that may be asked never gives an atlas larger than the limit.
+    #[test]
+    fn an_atlas_rounds_up_to_no_more_than_the_steps_take() {
+        for most in [28, 227, 1820] {
+            for limit in [1_000, 131_072, 414_252, 524_288, 6_628_035] {
+                let asked = most_asked(limit, most);
+                let few = asked.min(3_000);
+                for capacity in (asked - few + 1..=asked).chain([1, asked / 2, asked / 3 + 1]) {
+                    let (across, down, deep) = atlas(capacity, most);
+                    let held = across * down * deep;
+                    assert!(
+                        (capacity.max(1)..=limit).contains(&held),
+                        "{capacity}: {held}"
+                    );
+                }
+                let all = limit.min(most.saturating_pow(3));
+                assert!(f64::from(asked) > 0.95 * f64::from(all), "{asked} of {all}");
+            }
+        }
+    }
 
     /// An atlas holds what it is asked for, and less than a row of its widest layer more:
     /// one brick past a full layer takes a second layer of one row, not a whole one.

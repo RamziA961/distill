@@ -155,6 +155,10 @@ pub enum Operation {
     /// where it is. For before a shell or an offset, after a step that bent them: a twist, a
     /// bend, ripples, noise, a smooth join, `ellipsoid` or a wrong scale.
     TrueDistances,
+    /// Removes small separate pieces of the solid, such as crumbs left by a web, a cut or a
+    /// lattice, or stray parts of an imported mesh. A piece is removed if it has less than a
+    /// hundredth of the largest one's volume. The surface of the rest stays as it is.
+    RemoveCrumbs,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

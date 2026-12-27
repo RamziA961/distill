@@ -43,7 +43,8 @@ Each step is a WESL script with `fn sdf(p: vec3<f32>, d: f32) -> f32`, run at ea
 returning the new distance (negative inside). Its parameters are `override` declarations \
 such as `override amount: f32 = 0.1;`, whose numbers set_value changes in the script. A step \
 can instead be built in, for what no script can do: `true_distances` makes `d` a distance \
-again after a step that bent it, before one that hollows or offsets.
+again after a step that bent it, before one that hollows or offsets, and \
+`remove_crumbs` removes crumbs and stray parts that touch nothing else.
 
 Before modelling, read distill://skill/modelling, with the `guide` tool: the coordinates, and how to plan, build and \
 check a model. It lists further guides and recipes with when to read each: read those the \
