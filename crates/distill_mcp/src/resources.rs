@@ -1,7 +1,7 @@
-//! The pages an agent reads: the modelling guides, at `distill://skill/<name>`, and the library
-//! modules scripts import, as the app serves them, at `distill://library/<name>`. They are
-//! resources, and the `guide` tool gives the same ones to agents whose client has no way to
-//! read a resource.
+//! The pages that an agent reads: the modelling guides, at `distill://skill/<name>`, and the
+//! library modules that scripts import, which the app provides, at `distill://library/<name>`.
+//! They are served as resources. The `guide` tool gives the same pages to agents whose client
+//! cannot read resources.
 
 use distill_protocol::{Library, LibraryStep, method};
 use rmcp::model::{Resource, ResourceContents};
@@ -13,7 +13,7 @@ use crate::{
 };
 
 const PREFIX: &str = "distill://library/";
-/// The page of ready-made steps.
+/// The address of the page of ready-made steps.
 const STEPS: &str = "distill://library/steps";
 
 fn guides() -> impl Iterator<Item = Resource> {
@@ -30,8 +30,8 @@ fn library() -> Result<Library, CallError> {
     serde_json::from_value(library).map_err(|error| CallError::Broken(error.to_string()))
 }
 
-/// The guides, and the library's modules, which are left out while the app is not running:
-/// there is nothing to read them from.
+/// The guides and the library's modules. While the app is not running, the modules are left out,
+/// as they come from the app.
 pub fn list() -> Result<Vec<Resource>, CallError> {
     let library = match library() {
         Err(CallError::NotRunning { .. }) => return Ok(guides().collect()),
@@ -51,7 +51,7 @@ pub fn list() -> Result<Vec<Resource>, CallError> {
         .collect())
 }
 
-/// The page at `uri` as a resource, or why it cannot be read.
+/// The page at `uri` as a resource, or the reason it cannot be read.
 pub fn read(uri: &str) -> Result<ResourceContents, String> {
     let kind = match uri.starts_with(guides::PREFIX) {
         true => "text/markdown",
@@ -60,7 +60,7 @@ pub fn read(uri: &str) -> Result<ResourceContents, String> {
     Ok(ResourceContents::text(page(uri)?, uri).with_mime_type(kind))
 }
 
-/// The text of the page at `uri`, or why it cannot be read.
+/// The text of the page at `uri`, or the reason it cannot be read.
 pub fn page(uri: &str) -> Result<String, String> {
     if let Some(name) = uri.strip_prefix(guides::PREFIX) {
         return guides::read(name).ok_or_else(|| format!("There is no guide {name}."));
@@ -80,7 +80,7 @@ pub fn page(uri: &str) -> Result<String, String> {
         .ok_or_else(|| format!("There is no library module {name}."))
 }
 
-/// The page listing `steps`.
+/// The page that lists `steps`.
 fn steps(steps: &[LibraryStep]) -> String {
     let mut page = String::from(
         "Steps that come ready made. Add one with add_step and its name as `ready_made`; its \

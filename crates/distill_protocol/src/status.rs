@@ -1,4 +1,4 @@
-//! The app's status: the open object and how its pipeline went.
+//! The app's status: the open object, and the results of running its pipeline.
 
 use std::path::PathBuf;
 
@@ -6,54 +6,55 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
-/// What to put in the status beyond what it always holds.
+/// What to include in the status besides what it always contains.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusParams {
-    /// Each step's whole script, which can be long.
+    /// Whether to include each step's whole script, which can be long.
     #[serde(default)]
     pub scripts: bool,
 }
 
-/// The open object, its model's size, its pipeline and the frame time.
+/// The open object, the size of its model, its pipeline and the frame time.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
     /// The open object, if one is open.
     pub object: Option<ObjectStatus>,
-    /// The open object's model and the grid its SDF is sampled on, once it is there.
+    /// The open object's model and the grid that its SDF is sampled on, once they are ready.
     pub model: Option<ModelStatus>,
-    /// The open object's pipeline, once its model is there.
+    /// The open object's pipeline, once its model is ready.
     pub pipeline: Option<PipelineStatus>,
-    /// How long between frames, smoothed, in milliseconds: about 100 while nothing changes, as
-    /// the window is then drawn only ten times a second.
+    /// The time between frames in milliseconds, smoothed. It is about 100 while nothing changes,
+    /// because the window is then drawn only ten times a second.
     pub frame_time_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ObjectStatus {
-    /// Its file name.
+    /// The object's file name.
     pub name: String,
-    /// Where it is saved; none until it is.
+    /// Where the object is saved, or none if it has not been saved yet.
     pub path: Option<PathBuf>,
-    /// Whether its steps differ from those last opened or saved.
+    /// Whether the steps have changed since the object was last opened or saved.
     pub unsaved: bool,
-    /// The change `undo` would take back, if there is one.
+    /// The change that `undo` would undo, if there is one.
     pub undo: Option<String>,
-    /// The change `redo` would put back, if there is one.
+    /// The change that `redo` would redo, if there is one.
     pub redo: Option<String>,
 }
 
-/// Sizes are in model units: the mesh's own, in which scripts work and meshes export. The
-/// view scales the model to fit, which changes none of them.
+/// The size of the model and its grid. Sizes are in model units, which are the units of the mesh
+/// itself. Scripts work in these units, and meshes are exported in them. The view scales the
+/// model to fit, but that does not change any of these values.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelStatus {
-    /// The source mesh's bounds, or the work box's of an object with no mesh.
+    /// The bounds of the source mesh, or of the work box for an object with no mesh.
     pub bounds: Bounds,
-    /// The side of the box an object with no mesh is worked on in; left out for one with a
-    /// mesh.
+    /// The side of the box in which an object with no mesh is worked on. Left out for an object
+    /// with a mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_box: Option<f32>,
-    /// The grid the SDF is sampled on, once the mesh is voxelized.
+    /// The grid that the SDF is sampled on, once the mesh is voxelized.
     pub grid: Option<Grid>,
 }
 
@@ -75,51 +76,53 @@ impl Bounds {
     }
 }
 
-/// A box of cubic voxels around the mesh, with room on each side for steps that grow it.
-/// Details finer than a voxel are lost, and a wall thinner than about two voxels may break
-/// up. More room means larger voxels, as the grid keeps its number of voxels.
+/// A box of cubic voxels around the mesh, with room on each side for steps that make it larger.
+/// Details finer than a voxel are lost, and a wall thinner than about two voxels may break up.
+/// The number of voxels stays the same, so more room means larger voxels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Grid {
     pub min: [f32; 3],
     pub max: [f32; 3],
-    /// Voxels along each axis.
+    /// The number of voxels along each axis.
     pub resolution: [u32; 3],
-    /// A voxel's side.
+    /// The length of a voxel's sides.
     pub voxel_size: f32,
-    /// The room left beyond the mesh's bounds on each side, in model units: as far as the
-    /// result goes past them, found before the mesh is voxelized by a rough look at the
-    /// result, or after a run for detail finer than the look sees, which then runs again on
+    /// The room beyond the mesh's bounds on each side, in model units, which is as far as the
+    /// result reaches past them. It is found by a rough look at the result before the mesh is
+    /// voxelized. If a run then finds finer detail that reaches further, the steps run again on
     /// a larger grid. More room means larger voxels.
     pub room: Sides,
-    /// Faces the result still reaches with all the room a side may have, such as "-x" or
-    /// "+y", or reached again after being given it: the result is cut off there. A result
-    /// that runs on for ever past a side, such as a ground plane, is cut there with no room:
-    /// bound it with a box to keep it in the grid.
+    /// The faces of the grid at which the result is cut off, such as "-x" or "+y". The result
+    /// still reaches these faces even with the most room a side can have, or it reached them
+    /// again after getting more room. A result that never ends on some side, such as a ground
+    /// plane, is cut off there without getting any room. Bound it with a box to keep it in the
+    /// grid.
     pub cut: Vec<String>,
-    /// Set when the mesh is voxelized coarser than the resolution set, as its exact values
-    /// near the surface, or those its steps hold, would pass the memory allowed for them.
-    /// Its voxels are then larger, and details finer than one are lost.
+    /// Set when the mesh is voxelized more coarsely than the resolution setting asks for. This
+    /// happens when the exact values near the surface, for the mesh or for its steps, would need
+    /// more memory than is allowed. The voxels are then larger, and details finer than a voxel
+    /// are lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coarsened: Option<Coarsened>,
 }
 
-/// Why and how far a mesh is voxelized coarser than the resolution set. Steps that read
-/// `d` deep inside the surface or far outside it, as a thick shell or a large offset does,
-/// take more memory the further they read.
+/// Why a mesh is voxelized more coarsely than the resolution setting asks for, and by how much.
+/// Steps that read `d` deep inside the surface or far outside it, such as a thick shell or a
+/// large offset, take more memory the further they read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Coarsened {
-    /// Voxels along the grid's longest side, as set.
+    /// The number of voxels along the grid's longest side, as set.
     pub resolution_set: u32,
-    /// Voxels along its longest side, as used instead.
+    /// The number of voxels along the grid's longest side that is used instead.
     pub resolution_used: u32,
-    /// The bricks of exact values the mesh or its steps took at the resolution before,
-    /// and the most allowed.
+    /// The number of bricks of exact values that the mesh or its steps took at the previous
+    /// resolution, and the most that are allowed.
     pub bricks: u32,
     pub most_bricks: u32,
 }
 
-/// A distance on each side of a box, in model units: `low` below its minimum on each axis,
-/// `high` above its maximum.
+/// A distance on each side of a box, in model units. `low` is below the box's minimum on each
+/// axis, and `high` is above its maximum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Sides {
     pub low: [f32; 3],
@@ -128,63 +131,66 @@ pub struct Sides {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PipelineStatus {
-    /// Whether the SDF is what the pipeline now asks for: every script compiled as it
-    /// stands and every step run. After a change it is false for a frame or more; read
-    /// errors and look once it is true.
+    /// Whether the SDF is up to date with the pipeline: every script has compiled and every step
+    /// has run. After a change, this is false for at least a frame. Wait until it is true before
+    /// reading errors or looking at the result.
     pub settled: bool,
-    /// The steps, in the order they run, counted from 0.
+    /// The steps, in the order in which they run, counted from 0.
     pub steps: Vec<StepStatus>,
-    /// The step whose output the preview shows; none for the result.
+    /// The step whose output the preview shows, or none if it shows the result.
     pub preview: Option<usize>,
-    /// Why the pipeline could not run at all, if it could not.
+    /// Why the pipeline could not run at all, if that happened.
     pub error: Option<String>,
-    /// How steep the result is: the most its value changes per voxel width, between
-    /// neighbouring voxels or along its gradient. A true distance is about 1. Over 1, a step made
-    /// the field steeper than a distance, by scaling it, twisting or bending space, or
-    /// displacing the surface: the surface is where it is, but steps that read `d` as a
-    /// distance (offsets, shells, smooth blends) come out uneven, and the preview draws it
-    /// more slowly. Past 8 it may show holes.
+    /// How steep the result is: the most that its value changes over the width of a voxel,
+    /// either between neighbouring voxels or along its gradient. A true distance has a steepness
+    /// of about 1. More than 1 means that a step made the field steeper than a distance, by
+    /// scaling it, twisting or bending space, or displacing the surface. The surface is still in
+    /// the right place, but steps that use `d` as a distance (offsets, shells, smooth blends)
+    /// give uneven results, and the preview is drawn more slowly. Above 8, the preview may show
+    /// holes.
     pub steepness: f32,
 }
 
-/// What a built-in step does: work no script can, as a script runs at each point on its own.
+/// What a built-in step does. These are operations that a script cannot do, as a script works on
+/// each point separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
-    /// Measures the distances again from the surface as the steps before left it, which stays
-    /// where it is. For before a shell or an offset, after a step that bent them: a twist, a
-    /// bend, ripples, noise, a smooth join, `ellipsoid` or a wrong scale.
+    /// Measures every distance again from the surface that the steps before left, without moving
+    /// that surface. Use it before a shell or an offset, when an earlier step has bent the
+    /// distances: a twist, a bend, ripples, noise, a smooth join, `ellipsoid` or a wrong scale.
     TrueDistances,
     /// Removes small separate pieces of the solid, such as crumbs left by a web, a cut or a
-    /// lattice, or stray parts of an imported mesh. A piece is removed if it has less than
-    /// `percent` of the largest one's volume: 1 to start with, and at 100 only the largest stays.
-    /// The surface of the rest stays as it is.
+    /// lattice, or stray parts of an imported mesh. A piece is removed if its volume is less
+    /// than `percent` of the largest piece's volume. `percent` starts at 1, and at 100 only the
+    /// largest piece stays. The surface of the remaining pieces does not change.
     RemoveCrumbs,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StepStatus {
     pub name: Option<String>,
-    /// What it does, if it is built in; otherwise it runs a script.
+    /// The operation of a built-in step. A step without one runs a script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub built_in: Option<Operation>,
-    /// A step off passes its input through.
+    /// Whether the step is on. A step that is off passes its input through.
     pub enabled: bool,
-    /// Why its script's latest version does not compile. The last version that compiled
+    /// Why the latest version of the script does not compile. The last version that compiled
     /// keeps running.
     pub compile_error: Option<CompileError>,
-    /// Why it could not run with its values; it then passes its input through.
+    /// Why the step could not run with its current values. The step then passes its input
+    /// through.
     pub step_error: Option<String>,
-    /// Whether its surface came further from its input's surface than the field holds
-    /// exact values, even after giving it more: there its output is interpolated from
-    /// values 8 voxels apart, so its surface may sit off by a voxel or more, or have holes,
+    /// Whether the step moved the surface further than the field holds exact values for, even
+    /// after it was given more of them. Where that happens, the output is interpolated from
+    /// values 8 voxels apart. The surface there may be off by a voxel or more, or have holes,
     /// and measurements there are approximate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaked: bool,
-    /// The parameters its script declares, whether or not it compiles, or the values that a
-    /// built-in step has.
+    /// The parameters that the script declares, whether or not it compiles, or the values of a
+    /// built-in step.
     pub parameters: Vec<Parameter>,
-    /// Its script, when asked for.
+    /// The step's script, if asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
 }
@@ -193,25 +199,27 @@ pub struct StepStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Parameter {
     pub name: String,
-    /// Its WGSL type: `f32`, `i32`, `u32` or `bool` (0 or 1).
+    /// The parameter's WGSL type: `f32`, `i32`, `u32` or `bool` (0 or 1).
     #[serde(rename = "type")]
     pub ty: String,
-    /// Its value, unless there is none or it is worked out from other parameters.
+    /// The parameter's value. Left out if it has none, or if it is worked out from other
+    /// parameters.
     pub value: Option<f64>,
-    /// How the script works its value out, such as `a * 2.0`, if it is not written as a
-    /// number: change it in the script.
+    /// The formula that the script uses to work out the value, such as `a * 2.0`. Left out if
+    /// the value is written as a number. To change a formula, edit the script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula: Option<String>,
-    /// Whether it has no value, so the step cannot run until it is given one.
+    /// Whether the parameter still needs a value. The step cannot run until it is given one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
-    /// What the values 0, 1 and on are called, if it is a choice between them.
+    /// The names of the values 0, 1 and so on, if the parameter is a choice between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
-    /// The least that `set_value` sets it to, if there is one. The script may hold any value.
+    /// The smallest value that `set_value` accepts, if there is a limit. The script itself can
+    /// hold any value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
-    /// The most that `set_value` sets it to, if there is one.
+    /// The largest value that `set_value` accepts, if there is a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
 }
@@ -219,7 +227,7 @@ pub struct Parameter {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CompileError {
     pub message: String,
-    /// The line of the script it is on, counted from 1, when it is in the script's own
-    /// code.
+    /// The line of the script that declares the parameter, counted from 1. Left out if it is not
+    /// declared in the script itself.
     pub line: Option<u32>,
 }

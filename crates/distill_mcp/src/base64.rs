@@ -1,4 +1,4 @@
-//! Standard base64 with padding, for images sent to the client.
+//! Standard base64 with padding, used for images sent to the client.
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
