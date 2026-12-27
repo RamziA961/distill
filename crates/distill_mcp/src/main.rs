@@ -25,6 +25,8 @@ use rmcp::{
 };
 use serde_json::Value;
 
+use crate::app::App;
+
 mod app;
 mod base64;
 #[cfg(test)]
@@ -117,7 +119,11 @@ async fn main() -> ExitCode {
 fn print_call(method: &str, params: &str) -> ExitCode {
     let result = serde_json::from_str(params)
         .map_err(|error| format!("The parameters are not JSON: {error}"))
-        .and_then(|params| app::call(method, params).map_err(|error| error.to_string()));
+        .and_then(|params| {
+            App::find()
+                .and_then(|app| app.call(method, params))
+                .map_err(|error| error.to_string())
+        });
     match result {
         Ok(result) => {
             println!("{result:#}");
@@ -171,8 +177,7 @@ impl ServerHandler for Distill {
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         match tokio::task::spawn_blocking(resources::list).await {
-            Ok(Ok(resources)) => Ok(ListResourcesResult::with_all_items(resources)),
-            Ok(Err(error)) => Err(ErrorData::internal_error(error.to_string(), None)),
+            Ok(resources) => Ok(ListResourcesResult::with_all_items(resources)),
             Err(error) => Err(ErrorData::internal_error(error.to_string(), None)),
         }
     }

@@ -26,6 +26,9 @@ pub enum CallError {
         "Several distill windows are open: {0}. Set {WINDOW} to one of them, or close the others."
     )]
     Several(String),
+    /// What says which window to use is not the number of one.
+    #[error("{WINDOW} is set to {0:?}, which is not the number of a window.")]
+    NotAWindow(String),
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
@@ -43,19 +46,48 @@ impl From<io::Error> for CallError {
     }
 }
 
-/// Calls `method` with `params` and returns its result.
-pub fn call(method: &str, params: Value) -> Result<Value, CallError> {
-    let windows = Windows::users().ok_or(CallError::NotRunning)?;
-    let asked = std::env::var(WINDOW).ok().and_then(|id| id.parse().ok());
-    let mut window = windows.connect(choose(asked, &windows.open()?)?)?;
-    let request = Request {
-        method: method.to_string(),
-        params: Some(params),
-    };
-    match window.call(&request, PATIENCE)? {
-        Answer::Result(result) => Ok(result),
-        Answer::Error(error) if error.code == NOT_READY => Err(CallError::NotReady(error.message)),
-        Answer::Error(error) => Err(CallError::App(error.message)),
+/// A window of the app. One tool call may need several requests, which should all go to the same
+/// window even if others open or close in the meantime.
+pub struct App {
+    windows: Windows,
+    window: WindowId,
+}
+
+impl App {
+    /// The window to use now: the one that `DISTILL_WINDOW` names, or else the only one.
+    pub fn find() -> Result<Self, CallError> {
+        let asked = asked(std::env::var(WINDOW).ok().as_deref())?;
+        let windows = Windows::users().ok_or(CallError::NotRunning)?;
+        let window = choose(asked, &windows.open()?)?;
+        Ok(Self { windows, window })
+    }
+
+    /// Calls `method` with `params` and returns its result.
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
+        let request = Request {
+            method: method.to_string(),
+            params: Some(params),
+        };
+        let connection = self.windows.connect(self.window)?;
+        match connection.call(request, PATIENCE)? {
+            Answer::Result(result) => Ok(result),
+            Answer::Error(error) if error.code == NOT_READY => {
+                Err(CallError::NotReady(error.message))
+            }
+            Answer::Error(error) => Err(CallError::App(error.message)),
+        }
+    }
+}
+
+/// The window that `value`, from the environment, asks for. A value that names none is an error,
+/// as the changes would otherwise go to a window that was not meant.
+fn asked(value: Option<&str>) -> Result<Option<WindowId>, CallError> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(id) => id
+            .parse()
+            .map(Some)
+            .map_err(|_| CallError::NotAWindow(id.to_string())),
     }
 }
 
@@ -84,6 +116,10 @@ mod tests {
         assert_eq!(choose(Some(two), &[one, two]).unwrap(), two);
         let error = choose(None, &[one, two]).unwrap_err().to_string();
         assert!(error.contains("1, 2"), "{error}");
+        assert_eq!(asked(None).unwrap(), None);
+        assert_eq!(asked(Some("")).unwrap(), None);
+        assert_eq!(asked(Some(" 2 ")).unwrap(), Some(two));
+        assert!(matches!(asked(Some("2,")), Err(CallError::NotAWindow(_))));
         // A window that was asked for and has closed is not swapped for another.
         assert!(matches!(
             choose(Some(gone), &[one]),

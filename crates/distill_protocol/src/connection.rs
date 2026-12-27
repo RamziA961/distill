@@ -14,6 +14,8 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     str::FromStr,
+    sync::mpsc,
+    thread,
     time::Duration,
 };
 
@@ -77,7 +79,7 @@ pub struct Windows(PathBuf);
 impl Windows {
     /// The user's folder for this, if the platform has one.
     pub fn users() -> Option<Self> {
-        let folder = dirs::runtime_dir().or_else(dirs::data_local_dir)?;
+        let folder = runtime_folder().or_else(dirs::data_local_dir)?;
         Some(Self(folder.join("distill/windows")))
     }
 
@@ -123,7 +125,8 @@ impl Windows {
             };
             match self.connect(id) {
                 Ok(_) => open.push(id),
-                Err(error) if is_gone(&error) => remove(&file.path())?,
+                // It is not a window, whether or not the file can be removed.
+                Err(error) if is_gone(&error) => _ = remove(&file.path()),
                 // It is there, but cannot answer now.
                 Err(_) => open.push(id),
             }
@@ -141,6 +144,22 @@ impl Windows {
     fn file(&self, id: WindowId) -> PathBuf {
         self.0.join(id.to_string())
     }
+}
+
+/// The folder that Linux keeps for what the user's programs need while they run. `XDG_RUNTIME_DIR`
+/// names it, but is not used. MCP clients often start servers without it, and those have to look
+/// in the same folder as the app.
+#[cfg(target_os = "linux")]
+fn runtime_folder() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let user = fs::metadata("/proc/self").ok()?.uid();
+    let folder = PathBuf::from(format!("/run/user/{user}"));
+    folder.is_dir().then_some(folder)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn runtime_folder() -> Option<PathBuf> {
+    None
 }
 
 /// Whether `error` says that no window listens any more.
@@ -214,12 +233,19 @@ impl Drop for Listed {
 pub struct Connection(BufReader<Stream>);
 
 impl Connection {
-    /// Sends `request` and waits for the answer, for at most `patience`.
-    pub fn call(&mut self, request: &Request, patience: Duration) -> io::Result<Answer> {
-        self.0.get_ref().set_recv_timeout(Some(patience))?;
-        self.send(request)?;
-        self.receive()?
-            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
+    /// Sends `request` and waits for the answer, for at most `patience`. The waiting is done on
+    /// another thread, because named pipes have no time limit of their own.
+    pub fn call(mut self, request: Request, patience: Duration) -> io::Result<Answer> {
+        let (answered, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let answer = self.send(&request).and_then(|()| self.receive());
+            // Nobody is there to hear it if it took too long.
+            _ = answered.send(answer);
+        });
+        match answer.recv_timeout(patience) {
+            Ok(answer) => answer?.ok_or_else(|| io::ErrorKind::UnexpectedEof.into()),
+            Err(_) => Err(io::ErrorKind::TimedOut.into()),
+        }
     }
 
     /// Sends a [`Request`] or an [`Answer`].
@@ -274,8 +300,38 @@ mod tests {
             method: "test".into(),
             params: Some(params),
         };
-        let mut window = windows.connect(WindowId(id)).unwrap();
-        window.call(&request, Duration::from_secs(10)).unwrap()
+        let window = windows.connect(WindowId(id)).unwrap();
+        window.call(request, Duration::from_secs(10)).unwrap()
+    }
+
+    #[test]
+    fn a_window_that_does_not_answer_is_not_waited_for_forever() {
+        let windows = windows("silent");
+        let _silent = windows.listen(WindowId(5)).unwrap();
+        let request = Request {
+            method: "test".into(),
+            params: None,
+        };
+        let window = windows.connect(WindowId(5)).unwrap();
+        let error = window.call(request, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// The clean-up may fail, such as in a sandbox that can only read the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_window_is_found_beside_a_crashed_one_that_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let windows = windows("read-only");
+        drop(windows.listen(WindowId(6)).unwrap());
+        let _open = open(&windows, 7);
+        let allow = |mode| {
+            fs::set_permissions(&windows.0, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o500);
+        let found = windows.open();
+        allow(0o700);
+        assert_eq!(found.unwrap(), [WindowId(7)]);
     }
 
     #[test]

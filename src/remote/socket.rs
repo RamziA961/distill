@@ -144,13 +144,13 @@ mod tests {
         let client = thread::spawn({
             let windows = windows.clone();
             move || {
-                let mut window = windows.connect(WindowId::own()).unwrap();
                 ["distill/status", "distill/nope", "world.query"].map(|method| {
                     let request = Request {
                         method: method.into(),
                         params: Some(json!(1)),
                     };
-                    window.call(&request, Duration::from_secs(10)).unwrap()
+                    let window = windows.connect(WindowId::own()).unwrap();
+                    window.call(request, Duration::from_secs(10)).unwrap()
                 })
             }
         });
