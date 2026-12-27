@@ -3,6 +3,8 @@
 name: GPU tests
 
 on:
+  push:
+    branches: [ci/gpu-tests]
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
