@@ -5,7 +5,11 @@
 //! unit, so each crate also keeps files that were saved in each format, and tests that they open
 //! as they should.
 
-use std::{collections::BTreeSet, env, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use schemars::JsonSchema;
 use serde_json::{Map, Value, json};
@@ -70,16 +74,36 @@ pub fn check(formats: &[Description], released: u32, folder: &Path) {
     }
 }
 
-/// The file at `path`, which was saved in the format `number`. It shows that files with this format
-/// can still be opened.
+/// The path and the contents of a sample in each format, from the first to the newest, which is
+/// `T`. They show that files with these formats can still be opened. `path` gives the path of the
+/// sample in the format with a number.
 ///
-/// With the environment variable `UPDATE_FORMATS`, it is first saved again with `save`, unless the
-/// format is `released`. After that it must stay as that version of distill saved it.
-pub fn sample(path: &Path, number: u32, released: u32, save: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
-    if number > released && env::var_os(UPDATE).is_some() {
-        fs::write(path, save()).expect("the sample can be written");
+/// With the environment variable `UPDATE_FORMATS`, the sample in the newest format is first saved
+/// again with `save`, unless that format is `released`. Those in older formats always stay as they
+/// were saved, because distill can no longer save such files.
+pub fn samples<T: Format>(
+    released: u32,
+    path: impl Fn(u32) -> PathBuf,
+    save: impl FnOnce() -> Vec<u8>,
+) -> Vec<(PathBuf, Vec<u8>)> {
+    if env::var_os(UPDATE).is_some() {
+        update_sample::<T>(released, &path, save);
     }
-    fs::read(path).unwrap_or_else(|error| panic!("{} is missing: {error}", path.display()))
+    let read = |path: PathBuf| match fs::read(&path) {
+        Ok(contents) => (path, contents),
+        Err(error) => panic!("{} cannot be read: {error}", path.display()),
+    };
+    (1..=T::NUMBER).map(path).map(read).collect()
+}
+
+fn update_sample<T: Format>(
+    released: u32,
+    path: impl Fn(u32) -> PathBuf,
+    save: impl FnOnce() -> Vec<u8>,
+) {
+    if T::NUMBER > released {
+        fs::write(path(T::NUMBER), save()).expect("the sample can be written");
+    }
 }
 
 /// The parts of a schema that hold other schemas by name.
@@ -316,6 +340,38 @@ mod tests {
         assert!(released.contains("add a new format"), "{released}");
         let not_released = message(&[format(1, &old), format(2, &old)], 1).unwrap();
         assert!(not_released.contains("update-formats"), "{not_released}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn only_the_sample_in_the_newest_format_is_saved_again() {
+        #[derive(Deserialize, JsonSchema)]
+        struct Old {}
+        #[derive(Deserialize, JsonSchema)]
+        struct New {}
+        impl From<Old> for New {
+            fn from(Old {}: Old) -> Self {
+                Self {}
+            }
+        }
+        crate::formats! {
+            type Newest;
+            1 => Old,
+            2 => New,
+        }
+        assert_eq!(descriptions().len(), 2);
+
+        let folder = env::temp_dir().join(format!("distill-samples-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = |number: u32| folder.join(number.to_string());
+        let contents = || [1, 2].map(|number| fs::read_to_string(path(number)).unwrap());
+        for number in [1, 2] {
+            fs::write(path(number), "before").unwrap();
+        }
+        update_sample::<Newest>(2, path, || b"after".to_vec());
+        assert_eq!(contents(), ["before", "before"]);
+        update_sample::<Newest>(0, path, || b"after".to_vec());
+        assert_eq!(contents(), ["before", "after"]);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

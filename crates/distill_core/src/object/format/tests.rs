@@ -18,12 +18,9 @@ fn the_formats_are_as_described() {
 
 /// Checks that the sample `name` of every format opens as `object`.
 fn check_samples(name: &str, object: &ObjectFile) {
-    for number in 1..=Newest::NUMBER {
-        let path = format!("{FOLDER}/samples/v{number}-{name}.distill");
-        let bytes = check::sample(Path::new(&path), number, RELEASED, || {
-            object.write().unwrap()
-        });
-        assert_eq!(&ObjectFile::read(&bytes).unwrap(), object, "{path}");
+    let path = |number| format!("{FOLDER}/samples/v{number}-{name}.distill").into();
+    for (path, bytes) in check::samples::<Newest>(RELEASED, path, || object.write().unwrap()) {
+        assert_eq!(&ObjectFile::read(&bytes).unwrap(), object, "{path:?}");
     }
 }
 

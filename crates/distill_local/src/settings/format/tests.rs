@@ -24,15 +24,10 @@ fn saved_settings_are_read() {
             max_windows: 9,
         },
     };
-    for number in 1..=Newest::NUMBER {
-        let path = format!("{FOLDER}/samples/v{number}.json");
-        let text = check::sample(Path::new(&path), number, RELEASED, || {
-            Stored::from(&settings).text().unwrap()
-        });
-        assert_eq!(
-            Stored::read(&text).unwrap().settings().unwrap(),
-            settings,
-            "{path}"
-        );
+    let path = |number| format!("{FOLDER}/samples/v{number}.json").into();
+    let save = || Stored::from(&settings).text().unwrap();
+    for (path, text) in check::samples::<Newest>(RELEASED, path, save) {
+        let read = Stored::read(&text).unwrap().settings().unwrap();
+        assert_eq!(read, settings, "{path:?}");
     }
 }

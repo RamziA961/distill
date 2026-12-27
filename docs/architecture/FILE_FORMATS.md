@@ -92,7 +92,8 @@ still get fields that can be left out. **Raise `RELEASED` with the first release
 a new format.**
 
 For a format that is not released yet, run `mise run update-formats` after a change, and
-commit what it writes. The change is then visible in the pull request.
+commit what it writes. The change is then visible in the pull request. Samples in older
+formats are never saved again.
 
 No test can tell that a value has another meaning or unit in distill, unless a sample shows
 it. Think of this yourself when you review a change to a `format` module.
