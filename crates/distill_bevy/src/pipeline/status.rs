@@ -1,11 +1,11 @@
-//! How an entity's pipeline went: whether it has settled, and why a step could not run.
+//! How an entity's pipeline is doing: whether it has settled, and why a step could not run.
 
 use bevy::prelude::*;
 use distill_gpu::ScriptError;
 
 use super::wanted::{StepPlan, Wanted};
 
-/// Why a step, or the pipeline, could not run. A step that cannot run passes its input
+/// Why a step or the whole pipeline could not run. A step that cannot run passes its input
 /// through.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum StepError {
@@ -13,61 +13,61 @@ pub enum StepError {
     PipelineNotLoaded,
     #[error("the script could not be loaded; see the log")]
     ScriptNotLoaded,
-    /// The script's compile error is in [`crate::Scripts`].
+    /// No version of the script compiles. The compile error is in [`crate::Scripts`].
     #[error("no version of the script compiles")]
     NoVersionCompiles,
     #[error(transparent)]
     Script(#[from] ScriptError),
-    /// What runs steps could not be built on this GPU; the error is in the log.
+    /// The passes that run steps could not be built on this GPU. The error is in the log.
     #[error("no step can run on this GPU; see the log")]
     Unavailable,
 }
 
-/// How an entity's pipeline went.
+/// How an entity's pipeline is doing.
 #[derive(Component, Debug, Default)]
 pub struct PipelineStatus {
-    /// Why the pipeline itself could not run, if it could not.
+    /// Why the pipeline itself could not run, if that is the case.
     error: Option<StepError>,
     /// Why each step could not run, by step.
     steps: Vec<Option<StepError>>,
-    /// Whether each step's surface still reached past its bricks after its rounds, by
-    /// step, as the latest run's counts found; empty until they are back.
+    /// Whether the surface of each step still reached past its bricks after all rounds, by step,
+    /// according to the counts of the latest run. This is empty until the counts are back.
     leaked: Vec<bool>,
     /// Whether the SDF is what the pipeline now asks for; see [`Self::is_settled`].
     settled: bool,
 }
 
 impl PipelineStatus {
-    /// Why the pipeline could not run at all, if it could not. The SDF is then the
-    /// voxelized mesh.
+    /// Why the pipeline could not run at all, if that is the case. The SDF is then the voxelized
+    /// mesh.
     pub fn error(&self) -> Option<&StepError> {
         self.error.as_ref()
     }
 
-    /// Why step `step` could not run with its values, if it could not; it passes its input
-    /// through. Compile errors are in [`crate::Scripts`]: a script that does not compile
-    /// keeps running its last version that did.
+    /// Why the step number `step` could not run with its values, if that is the case. It then
+    /// passes its input through. Compile errors are in [`crate::Scripts`]: if a script does not
+    /// compile, its last version that did keeps running.
     pub fn step_error(&self, step: usize) -> Option<&StepError> {
         self.steps.get(step)?.as_ref()
     }
 
-    /// Whether step `step`'s surface still reached past its bricks after the rounds that
-    /// give it more, in the latest run whose counts are back. Its output's values there
-    /// are its cells' corners interpolated, so the surface may have holes or sit off where
-    /// it is finer than a cell.
+    /// Whether the surface of the step number `step` still reached past its bricks after the
+    /// rounds that give it more. This is about the latest run whose counts are back. The output
+    /// is interpolated from the corners of its cells there, so where the surface has detail
+    /// finer than a cell, it may have holes or be in the wrong place.
     pub fn leaked(&self, step: usize) -> bool {
         self.leaked.get(step).copied().unwrap_or(false)
     }
 
-    /// Whether the SDF is what the pipeline now asks for: the mesh is voxelized, every
-    /// enabled step's script has compiled its current text (or failed to), and the last
-    /// run asked for is done. A change to the pipeline, a script or a value unsettles it
-    /// until its run is done, a frame or more later.
+    /// Whether the SDF is what the pipeline now asks for. For this, the mesh must be voxelized,
+    /// the current text of every enabled step's script must have compiled or failed to, and the
+    /// last run that was asked for must be done. If the pipeline, a script or a value changes,
+    /// this is false until the new run is done, one or more frames later.
     pub fn is_settled(&self) -> bool {
         self.settled
     }
 
-    /// Takes why the pipeline or any step of `wanted`, which is about to run, cannot.
+    /// Stores why the pipeline, or any step of `wanted`, cannot run. `wanted` is about to run.
     pub(super) fn start(&mut self, wanted: Wanted) {
         self.error = wanted.error;
         self.steps = wanted
@@ -81,7 +81,7 @@ impl PipelineStatus {
         self.leaked.clear();
     }
 
-    /// Takes why the GPU refused step `step`.
+    /// Stores why the GPU refused the step number `step`.
     pub(super) fn refuse(&mut self, step: usize, error: ScriptError) {
         if let Some(slot) = self.steps.get_mut(step) {
             *slot = Some(error.into());
@@ -89,17 +89,18 @@ impl PipelineStatus {
     }
 }
 
-/// Sets whether `status` is settled, marking it changed only if that changes, as it is
-/// asked every frame.
+/// Sets whether `status` is settled. This is called every frame, so it only marks the status as
+/// changed if the value changes.
 pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
     if status.settled != settled {
         status.settled = settled;
     }
 }
 
-/// Takes why the pipeline or any step of `wanted` cannot run where that changes without
-/// anything to run again, as when a step that cannot run is switched off: both pass their
-/// input through. What a step that runs last heard from the GPU stays.
+/// Stores why the pipeline, or any step of `wanted`, cannot run, in cases where this changes but
+/// nothing has to run again. For example, a step that cannot run may be switched off, and it
+/// passes its input through either way. For steps that do run, the last error from the GPU is
+/// kept.
 pub(super) fn explain(status: &mut Mut<PipelineStatus>, wanted: Wanted) {
     if status.error != wanted.error {
         status.error = wanted.error;
@@ -113,7 +114,7 @@ pub(super) fn explain(status: &mut Mut<PipelineStatus>, wanted: Wanted) {
     }
 }
 
-/// Sets which steps leaked past their bricks, marking `status` changed only if that changes.
+/// Sets which steps leaked past their bricks. Only marks `status` as changed if this changes.
 pub(super) fn set_leaked(status: &mut Mut<PipelineStatus>, leaking: impl Iterator<Item = usize>) {
     let mut leaked = vec![false; status.steps.len()];
     for step in leaking {
@@ -137,12 +138,12 @@ mod tests {
         let settle_it = world.register_system(|mut statuses: Query<&mut PipelineStatus>| {
             settle(&mut statuses.single_mut().unwrap(), true);
         });
-        // Whether the status changed since this last ran.
+        // Whether the status has changed since this system last ran.
         let changed = world
             .register_system(|statuses: Query<(), Changed<PipelineStatus>>| !statuses.is_empty());
         world.run_system(settle_it).unwrap();
         assert!(world.run_system(changed).unwrap());
-        // Settled again, as every frame asks, it is not changed.
+        // Every frame asks for this again, which must not mark it as changed.
         world.run_system(settle_it).unwrap();
         assert!(!world.run_system(changed).unwrap());
         assert!(world.get::<PipelineStatus>(entity).unwrap().is_settled());

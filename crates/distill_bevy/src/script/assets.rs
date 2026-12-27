@@ -1,5 +1,5 @@
-//! Scripts as Bevy assets: `.distill.wesl` files loaded as text and compiled whenever their
-//! text changes, keeping the last version that compiled.
+//! Scripts as Bevy assets: `.distill.wesl` files that are loaded as text and compiled whenever
+//! the text changes. If a new version does not compile, the last one that did is kept.
 
 use std::sync::Arc;
 
@@ -10,12 +10,12 @@ use bevy::{
 };
 use distill_gpu::{Script, ScriptError};
 
-/// The extension script files are loaded by. Bevy's shader loader claims plain `.wesl`, and
-/// Bevy picks the loader for the longest matching extension, so scripts need their own.
+/// The file extension of scripts. Bevy's shader loader already uses plain `.wesl`. Bevy picks
+/// the loader with the longest matching extension, so scripts need a longer one.
 pub const SCRIPT_EXTENSION: &str = "distill.wesl";
 
-/// A script's source text. Loading only reads it: a script that does not compile still
-/// loads, so the last version that did keeps running and the error can be shown.
+/// The source text of a script. Loading only reads the text, so a script that does not compile
+/// still loads. Its last version that did compile keeps running, and the error can be shown.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct ScriptSource {
     pub text: String,
@@ -27,32 +27,34 @@ impl ScriptSource {
     }
 }
 
-/// What became of a script's latest source.
+/// The result of compiling a script's latest source.
 #[derive(Debug, Default)]
 pub struct CompiledScript {
     /// The last version that compiled.
     script: Option<Arc<Script>>,
-    /// Counts the versions that compiled, but for those that differ from the one before only
-    /// in numbers loaded as it runs.
+    /// Counts the versions that compiled. A version is not counted if it differs from the one
+    /// before only in numbers that are loaded as the script runs.
     revision: u64,
-    /// Why the latest version did not compile, if it did not.
+    /// Why the latest version did not compile, if that is the case.
     error: Option<ScriptError>,
-    /// The text last compiled, so an event that leaves it unchanged does not rerun steps.
+    /// The text that was last compiled. It is compared, so that an event that does not change
+    /// the text does not run the steps again.
     text: String,
 }
 
 impl CompiledScript {
-    /// The last version that compiled, which is what runs.
+    /// The last version that compiled. This is the one that runs.
     pub fn script(&self) -> Option<&Script> {
         self.script.as_deref()
     }
 
-    /// Why the latest version did not compile. The last version that did keeps running.
+    /// Why the latest version did not compile, if that is the case. The last version that did
+    /// compile keeps running.
     pub fn error(&self) -> Option<&ScriptError> {
         self.error.as_ref()
     }
 
-    /// The text last compiled, whether or not it compiled.
+    /// The text that was last given to the compiler, whether or not it compiled.
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
@@ -62,7 +64,7 @@ impl CompiledScript {
     }
 }
 
-/// Every loaded script, compiled.
+/// All scripts that have been loaded, with the results of compiling them.
 #[derive(Resource, Debug, Default)]
 pub struct Scripts(HashMap<AssetId<ScriptSource>, CompiledScript>);
 
@@ -104,7 +106,7 @@ impl AssetLoader for ScriptLoader {
     }
 }
 
-/// Compiles each script when it loads or changes, whether from its file or in memory.
+/// Compiles each script when it loads or changes, whether that happens in its file or in memory.
 pub(super) fn compile_scripts(
     mut events: MessageReader<AssetEvent<ScriptSource>>,
     sources: Res<Assets<ScriptSource>>,

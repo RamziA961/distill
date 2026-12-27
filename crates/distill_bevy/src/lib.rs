@@ -1,10 +1,13 @@
-//! Bevy plugins for distill: a BVH for each marked mesh, its SDF computed in the render
-//! world, a pipeline of scripts run on it, and a raymarched preview of the result.
+//! Bevy plugins for distill. They build a BVH for each marked mesh, compute its SDF in the
+//! render world, run a pipeline of scripts on it, and draw a raymarched preview of the result.
 //!
-//! [`DistillPlugins`] adds them all. Each stage is its own plugin and component:
-//! [`BvhPlugin`] gives a mesh's [`FieldSource`], [`VoxelizationPlugin`] a [`VoxelizedSdf`],
-//! [`PipelinePlugin`] the [`SdfData`] everything downstream reads, and [`PreviewPlugin`]
-//! draws it. [`ScriptPlugin`] loads and compiles the scripts pipelines run.
+//! [`DistillPlugins`] adds them all. Each stage has its own plugin and component:
+//!
+//! - [`BvhPlugin`] gives a mesh its [`FieldSource`].
+//! - [`VoxelizationPlugin`] turns that into a [`VoxelizedSdf`].
+//! - [`PipelinePlugin`] makes the [`SdfData`] that everything after it reads.
+//! - [`PreviewPlugin`] draws the result.
+//! - [`ScriptPlugin`] loads and compiles the scripts that pipelines run.
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
@@ -44,7 +47,7 @@ pub use voxelization::{
     VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
 };
 
-/// Every distill plugin: BVHs, voxelization, scripts, pipelines and the preview.
+/// All of distill's plugins: BVHs, voxelization, scripts, pipelines and the preview.
 pub struct DistillPlugins;
 
 impl PluginGroup for DistillPlugins {

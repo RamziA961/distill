@@ -1,12 +1,12 @@
-//! Pipelines as Bevy assets: their steps, which run scripts or built-in operations. They are
-//! made in memory; [`distill_core::object`] is how they are saved.
+//! Pipelines as Bevy assets. A pipeline is a list of steps, which run scripts or built-in
+//! operations. These assets only exist in memory; [`distill_core::object`] saves them.
 
 use bevy::prelude::*;
 use distill_core::object::{BuiltIn, Operation, step_label};
 
 use crate::ScriptSource;
 
-/// Steps run one after another on an SDF, each reading what the one before wrote.
+/// Steps that run one after another on an SDF. Each reads what the one before it wrote.
 #[derive(Asset, TypePath, Clone, Debug, Default)]
 pub struct Pipeline {
     pub steps: Vec<PipelineStep>,
@@ -15,10 +15,10 @@ pub struct Pipeline {
 /// One step of a [`Pipeline`].
 #[derive(Clone, Debug)]
 pub struct PipelineStep {
-    /// What the step is called, if it is named; otherwise it goes by its script's file, or
-    /// its operation. Changing it does not rerun the pipeline.
+    /// The step's name, if it has one. Without a name, the step is shown by its script's file or
+    /// its operation. Changing the name does not run the pipeline again.
     pub name: Option<String>,
-    /// A step switched off passes its input through.
+    /// A step that is switched off passes its input through.
     pub enabled: bool,
     pub kind: StepKind,
 }
@@ -32,7 +32,7 @@ pub enum StepKind {
 }
 
 impl PipelineStep {
-    /// A step running `script`.
+    /// A step that runs `script`.
     pub fn new(script: Handle<ScriptSource>) -> Self {
         Self {
             name: None,
@@ -41,7 +41,7 @@ impl PipelineStep {
         }
     }
 
-    /// A step doing `operation`, with the values that a new one has.
+    /// A step that does `operation`, with the values that a new one starts with.
     pub fn built_in(operation: Operation) -> Self {
         Self {
             name: None,
@@ -50,7 +50,7 @@ impl PipelineStep {
         }
     }
 
-    /// Its script, if it runs one.
+    /// The step's script, if it runs one.
     pub fn script(&self) -> Option<&Handle<ScriptSource>> {
         match &self.kind {
             StepKind::Script(script) => Some(script),
@@ -58,7 +58,7 @@ impl PipelineStep {
         }
     }
 
-    /// What it does, if it is built in.
+    /// The step's operation, if it is built in.
     pub fn operation(&self) -> Option<Operation> {
         match &self.kind {
             StepKind::Script(_) => None,
@@ -66,12 +66,12 @@ impl PipelineStep {
         }
     }
 
-    /// What it goes by: see [`step_label`].
+    /// What to call the step: see [`step_label`].
     pub fn label(&self) -> Option<&str> {
         step_label(self.name.as_deref(), self.operation())
     }
 
-    /// Names it `name`, or clears its name if that is blank.
+    /// Names the step `name`, or removes its name if `name` is blank.
     pub fn rename(&mut self, name: String) {
         self.name = (!name.trim().is_empty()).then_some(name);
     }
@@ -86,7 +86,8 @@ impl PipelineStep {
 mod tests {
     use super::*;
 
-    /// A step goes by its name, or else its operation; a blank name is none.
+    /// A step is called by its name or, without one, by its operation. A blank name counts as
+    /// none.
     #[test]
     fn a_step_goes_by_its_name_or_its_operation() {
         let mut step = PipelineStep::built_in(Operation::TrueDistances);

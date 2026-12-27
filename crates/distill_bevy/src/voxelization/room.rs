@@ -1,35 +1,47 @@
-//! The room a grid leaves around its mesh for the steps that grow it.
+//! The room that a grid leaves around its mesh, for steps that make the model larger. It comes
+//! in steps of [`ROOM_STEP`].
 //!
-//! Before the grid is fitted, and whenever the steps change, a rough look finds where
-//! their result reaches: the mesh voxelized at the corners of cells a 32nd of its longest
-//! side apart, over the largest box the grid may take, the steps run there at corners, and
-//! the box of the corners inside the solid and of where its surface crosses the edges
-//! between them read back. Each side gets room for that box, and a side whose face the
-//! solid reaches is unbounded, such as under a ground plane: it gets none and is reported
-//! as cut. A part thinner than those cells, such as a horn's tip, can lie between their
-//! corners, so a closer look follows, its corners `looks::CLOSER` times closer together, over
-//! only the box where the first found a surface near. So a step that grows or moves the
-//! model needs to say nothing for the grid to fit it, and the mesh is voxelized once.
+//! # Before a run: the looks
 //!
-//! After each run on the fitted grid, a check of its faces finds the result's solid there:
-//! the voxels inside it, which are what the result is however steep its field and wherever
-//! its values away from the surface come from. A side whose face the solid does not reach
-//! gets as much room as keeps the solid `fitted::CLEAR_VOXELS` from it, set straight to that, up
-//! or down. The looks see only corners, so detail finer than a cell can reach a face
-//! they did not: that side goes straight to all the room a side may have, once for these
-//! steps, and if the solid reaches it again, it is unbounded too, gives the room back, and
-//! is cut. Room comes in steps of [`ROOM_STEP`], and shrinks only once it is two steps
-//! more than needed, so a value dragged back and forth rarely voxelizes the mesh again. Nor
-//! does the check take back room the look gave: a little too much costs nothing, and the
-//! mesh would be voxelized and the steps run again for it.
-//! The grid's margin beyond the room holds a small reach by itself, so reach that fits in
-//! it takes no room.
+//! Before the grid is fitted, and whenever the steps change, a rough look finds how far their
+//! result reaches. The mesh is voxelized only at the corners of cells, over the largest box that
+//! the grid may take. These corners are 1/32 of the mesh's longest side apart. The steps run at
+//! the same corners. What is read back is the box around the corners inside the solid and the
+//! points where the surface crosses an edge between two corners.
 //!
-//! A part wholly outside the grid leaves no voxel inside it for the check to find. Where
-//! the field heads below zero within a voxel past a face, as it does towards such a part,
-//! the face is reported ([`GridRoom::heads_past`]) rather than grown: values outside the
-//! solid can come from the grid itself, and room grown from them can grow and shrink for
-//! ever. The rough look finds such a part when it is larger than a cell.
+//! Each side gets room for that box. If the solid reaches the face on a side, as a ground plane
+//! does, it has no end there. That side gets no room and is reported as cut.
+//!
+//! A part thinner than those cells, such as the tip of a horn, can lie between their corners. A
+//! closer look therefore follows, with corners `looks::CLOSER` times closer together, only over
+//! the box where the first look found a surface nearby. This way, a step that grows or moves the
+//! model does not have to say so, and the mesh is only voxelized once.
+//!
+//! # After a run: the check of the faces
+//!
+//! After each run on the fitted grid, a check of the grid's faces finds the voxels inside the
+//! result's solid. Unlike the values away from the surface, these do not depend on how steep the
+//! field is or where its values come from.
+//!
+//! - If the solid does not reach a side's face, the side gets just enough room to keep the solid
+//!   `fitted::CLEAR_VOXELS` away from it. The room can grow or shrink for this.
+//! - If the solid does reach it, there is detail finer than a cell, which the looks did not see.
+//!   The side gets the most room that a side can have, but only once for the same steps. If the
+//!   solid reaches it again, the side has no end either, so it gives the room back and is cut.
+//!
+//! Room only shrinks if there are at least two steps more than needed, so that dragging a value
+//! back and forth rarely voxelizes the mesh again. The check also does not take away room that a
+//! look gave. A little too much costs nothing, but taking it away would voxelize the mesh and
+//! run the steps again. The grid has a margin beyond the room, so a result that reaches only
+//! slightly past the mesh needs no room at all.
+//!
+//! # Parts outside the grid
+//!
+//! If a part lies completely outside the grid, no voxel is inside it, so the check cannot find
+//! it. The field then heads below zero within a voxel past a face. This is only reported
+//! ([`GridRoom::heads_past`]), and the grid does not grow for it. Values outside the solid can
+//! depend on the grid itself, so room that follows them could grow and shrink forever. The rough
+//! look finds such a part if it is larger than a cell.
 
 use bevy::prelude::*;
 use distill_core::{Aabb, SdfGrid};
@@ -37,98 +49,103 @@ use distill_gpu::{CornerExtent, FaceProbe, FaceReport};
 
 use super::Sides;
 
-/// Room grows and shrinks in steps of this fraction of the mesh's longest side.
+/// The step in which room grows and shrinks, as a fraction of the mesh's longest side.
 const ROOM_STEP: f32 = 1.0 / 16.0;
-/// Rounding error a reach may carry and still fill a whole number of steps.
+/// How much rounding error a reach may have and still count as a whole number of steps.
 const STEP_SLACK: f32 = 1e-4;
-/// The most room on any side, as a multiple of the mesh's longest side, so a step that
-/// fills the whole grid, whatever its size, does not grow it for ever.
+/// The most room on any side, as a multiple of the mesh's longest side. Without a limit, a step
+/// that fills the whole grid, whatever its size, would make it grow forever.
 pub(super) const MAX_ROOM: f32 = 2.0;
-/// The room an entity's grid leaves around its mesh, from how far a rough look finds its
-/// steps' result reaches, and how far it did once run. An entity without one is voxelized
-/// with no room.
+/// The room that an entity's grid leaves around its mesh. It depends on how far the result of
+/// the steps reaches, first according to a rough look and then according to the runs. An entity
+/// without this component is voxelized without room.
 #[derive(Component, Debug, Default)]
 pub struct GridRoom {
-    /// The room the grid is fitted to: `None` until it is known where the steps' result
-    /// reaches.
+    /// The room that the grid is fitted to, or `None` until it is known how far the steps'
+    /// result reaches.
     applied: Option<Sides>,
-    /// How far the result reaches past the mesh on each side, which the room holds.
+    /// How far the result reaches past the mesh on each side. The room must contain this.
     reached: Sides,
-    /// How far past the mesh the grid must reach on each side for steps that need all of
-    /// their input's surface within it, whatever the steps after leave of it.
+    /// How far the grid must reach past the mesh on each side because some steps need the whole
+    /// surface of their input within it, whatever later steps leave of that.
     held: Sides,
-    /// Faces the result is unbounded past, in [`Sides::face`] order: the result is cut off
-    /// there, and the side grows no more until the result leaves it or the steps change.
+    /// The faces past which the result has no end, in the order of [`Sides::face`]. The result
+    /// is cut off there. The side does not grow again until the result no longer reaches it or
+    /// the steps change.
     cut: [bool; 6],
-    /// The room each side had before a check of the faces found the result reaching it
-    /// and gave it all the room a side may have, in [`Sides::face`] order, kept till the
-    /// steps change: the side jumps once, and is given that room back and cut if the
-    /// result reaches it again. That much room can make the voxels coarser, so detail that
-    /// reached the face can vanish on the larger grid and come back on the smaller.
+    /// The room that each side had before it was given the most room that a side can have,
+    /// because a check of the faces found that the result reached it. In the order of
+    /// [`Sides::face`], and kept until the steps change.
+    ///
+    /// A side is only enlarged like this once. If the result reaches it again, it goes back to
+    /// this room and is cut. So much room can make the voxels coarser. The detail that reached
+    /// the face could then vanish on the larger grid and come back on the smaller one, over and
+    /// over.
     before_most: [Option<f32>; 6],
-    /// Faces the field heads below zero within a voxel past, without reaching them, in
-    /// [`Sides::face`] order, as last checked: a part may lie outside the grid there.
+    /// The faces that the field does not reach, but where it heads below zero within a voxel
+    /// past them, according to the last check. In the order of [`Sides::face`]. A part may lie
+    /// outside the grid there.
     heads_past: [bool; 6],
-    /// What the steps compute, as [`Self::set_steps`] was last given it.
+    /// What the steps compute, as last given to [`Self::set_steps`].
     steps: Option<u64>,
-    /// A check of the last result's faces, on its way back from the GPU, with its grid.
+    /// A check of the last result's faces that is on its way back from the GPU, with the grid
+    /// that it is for.
     probe: Option<(FaceProbe, SdfGrid)>,
-    /// Whether a look has seen where the steps' result reaches, or it is known without: if
-    /// not, a part wholly outside the grid may be missed.
+    /// Whether it is known how far the steps' result reaches, from a look or because no look was
+    /// needed. If not, a part completely outside the grid may be missed.
     seen: bool,
 }
 
 impl GridRoom {
-    /// The room the grid is fitted to, or `None` until it is known.
+    /// The room that the grid is fitted to, or `None` until it is known.
     pub fn applied(&self) -> Option<Sides> {
         self.applied
     }
 
-    /// How far the result reaches past the mesh on each side, as last found.
+    /// How far the result reaches past the mesh on each side, as it was last found.
     pub fn reached(&self) -> Sides {
         self.reached
     }
 
-    /// Faces the result reaches with all the room a side may have, in the order -x, +x,
-    /// -y, +y, -z, +z: the result is cut off there.
+    /// The faces that the result reaches even with the most room that a side can have, in the
+    /// order -x, +x, -y, +y, -z, +z. The result is cut off there.
     pub fn cut(&self) -> [bool; 6] {
         self.cut
     }
 
-    /// Faces the field heads below zero within a voxel past, without reaching them, in the
-    /// order -x, +x, -y, +y, -z, +z, as last checked: a part may lie outside the grid
-    /// there, lost to the result, which more room would not find unless a step says how
-    /// far it reaches.
+    /// The faces that the field does not reach, but where it heads below zero within a voxel
+    /// past them, in the order -x, +x, -y, +y, -z, +z, according to the last check. A part may
+    /// lie outside the grid there and be missing from the result.
     pub fn heads_past(&self) -> [bool; 6] {
         self.heads_past
     }
 
-    /// Whether the room is what the last run's result needs: no check of its faces is on
-    /// its way.
+    /// Whether the room is what the result of the last run needs. It is not while a check of the
+    /// faces is on its way.
     pub fn is_settled(&self) -> bool {
         self.probe.is_none()
     }
 
     /// Works out the room for how far the result reaches, for a mesh whose longest side is
-    /// `longest`, less `free`, the reach the grid's margin holds without any (see
-    /// `fitted::free_reach`). Returns whether the room changed.
+    /// `longest`. `free` is how far a result can reach without any room, because of the grid's
+    /// margin (see `fitted::free_reach`). Returns whether the room changed.
     pub(crate) fn fit(&mut self, longest: f32, free: f32) -> bool {
         let step = ROOM_STEP * longest;
         let most = MAX_ROOM * longest;
         let wanted = self
             .reached
-            // None around a mesh with no size, which has no steps of room.
+            // A mesh with no size has no steps of room, so it gets none.
             .map(|reached| match step > 0.0 {
                 true => ((reached - free).max(0.0) / step - STEP_SLACK).ceil() * step,
                 false => 0.0,
             })
-            // Adding 0 turns the -0 that rounding a reach of zero up gives into 0.
+            // Rounding up a reach of zero can give -0. Adding 0 turns that into 0.
             .map(|room| room.clamp(0.0, most) + 0.0);
         let Some(applied) = self.applied else {
             self.applied = Some(wanted);
             return true;
         };
-        // Grow at once; shrink once two steps more than wanted are left.
+        // Grow right away, but only shrink if there are at least two steps more than wanted.
         let room = applied.zip(wanted, |applied, wanted| {
             if wanted > applied || applied - wanted > 1.5 * step {
                 wanted
@@ -141,21 +158,21 @@ impl GridRoom {
         changed
     }
 
-    /// Sets what the steps compute, as a number that changes with it. When it changes, a
-    /// check on its way is of a result that is gone.
+    /// Sets what the steps compute, as a number that changes when they do. If it changes, any
+    /// check that is on its way is for a result that no longer exists.
     pub(crate) fn set_steps(&mut self, steps: u64) {
         if self.steps.replace(steps) != Some(steps) {
             self.probe = None;
         }
     }
 
-    /// What the steps compute, as [`Self::set_steps`] was last given it.
+    /// What the steps compute, as last given to [`Self::set_steps`].
     pub(crate) fn steps(&self) -> Option<u64> {
         self.steps
     }
 
-    /// Goes without a rough look, as one that cannot be made: room follows the
-    /// checks of the faces alone, which find the new steps' cut sides afresh.
+    /// Continues without a rough look, because it could not be made. The room then only follows
+    /// the checks of the faces, which find again which sides of the new steps are cut.
     pub(crate) fn look_failed(&mut self) {
         self.seen = false;
         self.held = Sides::ZERO;
@@ -163,28 +180,31 @@ impl GridRoom {
         self.before_most = [None; 6];
     }
 
-    /// Sets the room for steps whose result is the mesh itself, as when none run: none,
-    /// and no side cut.
+    /// Sets the room for steps whose result is the mesh itself, for example because none run.
+    /// There is no room, and no side is cut.
     pub(crate) fn mesh_alone(&mut self) {
         self.look_failed();
         self.seen = true;
         self.reached = Sides::ZERO;
     }
 
-    /// Sets how far the grid must reach on each side from `extent`, a rough look at the
-    /// result, and from `inputs`, one at each step's input the grid must hold all of, over
-    /// the grid `looks::rough_grid` gave for the mesh's bounds `mesh`, and the room from
-    /// that, less `free` as for [`Self::fit`]: at once, so a check of the faces of a run on
-    /// the grid it replaces is seen to be of another room, and dropped.
+    /// Sets the room from a rough look at the result, `extent`, and from looks at each input
+    /// that must lie completely in the grid, `inputs`. The looks were made on the grid that
+    /// `looks::rough_grid` returned for the mesh's bounds, `mesh`. `free` has the same meaning
+    /// as for [`Self::fit`]. The room is set right away. If a check of the faces is still on its
+    /// way for a run on the old grid, it can then be recognised as being for other room, and is
+    /// dropped.
     ///
-    /// A side whose face the solid does not reach gets as much room as the solid reaches
-    /// past the mesh, as the look places it: flat faces where they are, and curved ones
-    /// short of their bulge by about a cell's square over four times their radius, which
-    /// the room's rounding up to a step mostly holds. Where it does not, the check of the
-    /// faces after the run grows the room. A side whose face the solid reaches, with all the
-    /// room a side may have, is unbounded: it gets none and is cut, and an input unbounded
-    /// there asks for none either. The checks of the faces after each run then go on from
-    /// there.
+    /// If the solid does not reach a side's face, the side gets as much room as the solid
+    /// reaches past the mesh, according to the look. Flat faces are placed exactly. A curved
+    /// surface can bulge past what the look found by about the square of a cell's width divided
+    /// by four times its radius. Rounding the room up to a whole step usually covers this. If it
+    /// does not, the check of the faces after the run enlarges the room.
+    ///
+    /// If the solid reaches the face, even though the look's grid has the most room that a side
+    /// can have, it has no end there. The side gets no room and is cut. An input with no end on
+    /// that side does not ask for room there either. The checks of the faces after each run then
+    /// continue from this state.
     pub(crate) fn rough(
         &mut self,
         extent: &CornerExtent,
@@ -195,7 +215,7 @@ impl GridRoom {
         self.seen = true;
         let longest = (mesh.max - mesh.min).max_element();
         let most = MAX_ROOM * longest;
-        // How far what a look found reaches past the mesh on a side, if it ends there.
+        // How far something that a look found reaches past the mesh on a side, if it ends there.
         let past = |extent: &CornerExtent, face: usize| match extent.solid {
             Some(solid) if !extent.touches(face) => Sides::reached(&solid, mesh).face(face),
             _ => 0.0,
@@ -212,34 +232,37 @@ impl GridRoom {
         self.fit(longest, free);
     }
 
-    /// Keeps `probe`, checking the faces of a result on `grid`, until it is back.
+    /// Keeps `probe`, a check of the faces of a result on `grid`, until its result is back.
     pub(crate) fn probe(&mut self, probe: FaceProbe, grid: SdfGrid) {
         self.probe = Some((probe, grid));
     }
 
-    /// The check of the faces on its way, if one is, with the grid it checks.
+    /// The check of the faces that is on its way, if there is one, with the grid that it is for.
     pub(crate) fn pending_probe(&self) -> Option<&(FaceProbe, SdfGrid)> {
         self.probe.as_ref()
     }
 
-    /// Sets how far the result reaches on each side from where the solid is, as `report`,
-    /// from the check on its way, found it on `grid`; the mesh's bounds are `mesh`.
+    /// Sets how far the result reaches on each side, based on `report`, the result of the check
+    /// that was on its way. It says where the solid is on `grid`. The mesh's bounds are `mesh`.
     ///
-    /// A side whose face the solid does not reach gets as much room as the solid reaches
-    /// past the mesh, which with the grid's margin keeps it more than `fitted::CLEAR_VOXELS`
-    /// from the face: more if the solid comes closer; and less if it lies further, but only
-    /// where no look has seen it or the side had been given all the room it may have, as
-    /// much room can make the voxels coarse. The solid is what the result is, whatever the grid, so room set to
-    /// hold it is still right on the grid it makes: values away from the surface would not
-    /// be, as a step that reads past the grid's edge or scales its field down has them
-    /// depend on the grid, and room set from them could grow and shrink in turn for ever.
+    /// If the solid does not reach a side's face, the side gets as much room as the solid
+    /// reaches past the mesh. Together with the grid's margin, this keeps the solid more than
+    /// `fitted::CLEAR_VOXELS` away from the face. The room grows if the solid comes closer than
+    /// that. It shrinks if the solid is further away, but only if no look has seen the side, or
+    /// if the side was given the most room that it can have, because so much room can make the
+    /// voxels coarse.
     ///
-    /// A side whose face the solid reaches, which the rough look did not find it reaching,
-    /// holds detail finer than the look's cells: how far it goes past the face is unknown,
-    /// so the side gets all the room a side may have, [`MAX_ROOM`], once for these steps. A
-    /// side the solid reaches again is unbounded, as the look finds a ground plane: the
-    /// room is given back, and the face is cut until the solid leaves it or the steps
-    /// change.
+    /// The solid is the same whatever the grid is, so room that was set to contain it is still
+    /// right on the new grid. This would not be true for values away from the surface. They
+    /// depend on the grid if a step reads past the grid's edge or scales its field down, so room
+    /// that follows them could grow and shrink forever.
+    ///
+    /// If the solid reaches a side's face but the rough look did not find this, there is detail
+    /// finer than the look's cells. How far it goes past the face is not known, so the side gets
+    /// the most room that a side can have, [`MAX_ROOM`], but only once for these steps. If the
+    /// solid reaches the side again, it has no end there, as when a look finds a ground plane.
+    /// The room is given back, and the face stays cut until the solid no longer reaches it or
+    /// the steps change.
     pub(crate) fn probed(&mut self, report: FaceReport, grid: &SdfGrid, mesh: &Aabb) {
         self.probe = None;
         let Some(applied) = self.applied else {
@@ -254,21 +277,21 @@ impl GridRoom {
             let reached = self.reached.face_mut(face);
             if !report.touches(face) {
                 self.cut[face] = false;
-                // To the centres of the solid's outermost voxels. The grid's margin keeps
-                // the surface beyond those centres, within a voxel of them, clear of the
-                // face (see `free_reach`).
+                // This is the distance to the centres of the solid's outermost voxels. The
+                // surface lies up to a voxel beyond those centres, and the grid's margin keeps
+                // it clear of the face (see `free_reach`).
                 let past = solid.map_or(f32::NEG_INFINITY, |solid| {
                     solid.face(face) - 0.5 * grid.voxel_size
                 });
                 let past = past.clamp(0.0, most).max(self.held.face(face));
-                // What the look saw is room enough, and running again for less gains nothing.
+                // The room from the look is enough, and running again with less gains nothing.
                 *reached = if self.seen && self.before_most[face].is_none() {
                     past.max(*reached)
                 } else {
                     past
                 };
             } else if self.cut[face] {
-                // Unbounded, as found before.
+                // The solid has no end on this side, as was found before.
             } else if let Some(before) = self.before_most[face] {
                 *reached = before;
                 self.cut[face] = true;
@@ -281,7 +304,7 @@ impl GridRoom {
         }
     }
 
-    /// Forgets the check on its way, as one that cannot be read.
+    /// Forgets the check that is on its way, because it cannot be read.
     pub(crate) fn drop_probe(&mut self) {
         self.probe = None;
     }
@@ -295,8 +318,8 @@ mod tests {
         std::array::from_fn(|face| sides.face(face))
     }
 
-    /// Fits `room` to a result reaching `reached` past a mesh 16 long on every side, less
-    /// `free`, returning whether its room changed.
+    /// Fits `room` to a result that reaches `reached` past a mesh that is 16 long on every side,
+    /// with the given `free`. Returns whether the room changed.
     fn reach(room: &mut GridRoom, reached: f32, free: f32) -> bool {
         room.reached = Sides::splat(reached);
         room.fit(16.0, free)
@@ -307,9 +330,9 @@ mod tests {
         let mut room = GridRoom::default();
         assert!(room.applied().is_none());
         assert!(reach(&mut room, 0.1, 0.0));
-        // Steps of a sixteenth of the longest side: 1.0 here.
+        // Room comes in steps of a sixteenth of the longest side, which is 1.0 here.
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
-        // Still inside that step: nothing to voxelize again.
+        // This is still within that step, so nothing has to be voxelized again.
         assert!(!reach(&mut room, 0.9, 0.0));
         assert!(!reach(&mut room, 1.0, 0.0));
         assert!(reach(&mut room, 1.5, 0.0));
@@ -320,14 +343,15 @@ mod tests {
     fn room_shrinks_to_what_is_needed_once_it_is_two_steps_more() {
         let mut room = GridRoom::default();
         reach(&mut room, 3.0, 0.0);
-        // A step more than needed, which a value dragged back would want again.
+        // This is one step more than needed. If the value is dragged back, that step would be
+        // needed again.
         assert!(!reach(&mut room, 1.5, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(3.0)));
-        // Two steps more: down to what is needed.
+        // This is two steps more than needed, so the room shrinks to what is needed.
         assert!(reach(&mut room, 0.5, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
         assert!(!reach(&mut room, 0.0, 0.0));
-        // Back up a step grows at once.
+        // When a step is needed again, the room grows right away.
         assert!(reach(&mut room, 1.5, 0.0));
         assert_eq!(room.applied(), Some(Sides::splat(2.0)));
         assert!(reach(&mut room, 0.0, 0.0));
@@ -339,7 +363,7 @@ mod tests {
         let mut room = GridRoom::default();
         assert!(reach(&mut room, 0.3, 0.5));
         assert_eq!(room.applied(), Some(Sides::ZERO));
-        // Past it, only what is left over is rounded up to a whole step.
+        // Only the part past the free reach is rounded up to a whole step.
         assert!(reach(&mut room, 1.4, 0.5));
         assert_eq!(room.applied(), Some(Sides::splat(1.0)));
     }
@@ -351,39 +375,39 @@ mod tests {
         assert!(room.applied().unwrap().low.x.is_sign_positive());
     }
 
-    /// The mesh the tests' rooms are around: 16 on a side.
+    /// The mesh that the tests' rooms are around. It is 16 long on every side.
     const MESH: Aabb = Aabb {
         min: Vec3::ZERO,
         max: Vec3::splat(16.0),
     };
 
-    /// A grid of half-unit voxels around [`MESH`], with plenty of room.
+    /// A grid around [`MESH`] with voxels half a unit wide and plenty of room.
     const GRID: SdfGrid = SdfGrid {
         min: Vec3::splat(-40.0),
         voxel_size: 0.5,
         resolution: UVec3::splat(192),
     };
 
-    /// What a check finds of a result whose lowest value on each face is `lowest` and whose
-    /// voxels inside fill `solid`, in model units, on [`GRID`].
+    /// What a check finds on [`GRID`] for a result whose lowest value on each face is `lowest`
+    /// and whose inside voxels fill `solid`, in model units.
     fn report(lowest: [f32; 6], solid: Option<Aabb>) -> FaceReport {
         let index = |p: Vec3| ((p - GRID.min) / GRID.voxel_size).round().as_uvec3();
         FaceReport {
             lowest,
-            // Rising past each face, as a distance from a solid inside does.
+            // The values rise past each face, like the distance from a solid inside the grid.
             past: lowest.map(|value| value + GRID.voxel_size),
             solid: solid.map(|solid| (index(solid.min), index(solid.max))),
         }
     }
 
-    /// A side the solid reaches, which no rough look found, gets all the room a side may
-    /// have at once; the others hold the solid.
+    /// If the solid reaches a side that no rough look found it to reach, the side gets the most
+    /// room that it can have right away. The other sides get enough room to contain the solid.
     #[test]
     fn a_side_the_solid_reaches_gets_the_most_room_and_the_others_hold_the_solid() {
         let mut room = GridRoom::default();
         room.fit(16.0, 0.0);
-        // The solid reaches -x, and goes 1.5 past the mesh on +y without reaching it: to
-        // 1.25 past it, the centre of its last voxel.
+        // The solid reaches -x. On +y, it goes 1.5 past the mesh without reaching the face. The
+        // centre of its last voxel is 1.25 past the mesh.
         let solid = Aabb::new(Vec3::new(-40.0, 0.0, 0.0), Vec3::new(16.0, 17.5, 16.0));
         room.probed(
             report([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], Some(solid)),
@@ -397,7 +421,7 @@ mod tests {
             [32.0, 0.0, 0.0, 2.0, 0.0, 0.0]
         );
         assert_eq!(room.cut(), [false; 6]);
-        // With that room the solid fits.
+        // With this room, the solid fits.
         room.fit(16.0, 0.0);
         room.probed(
             report([2.0, 5.0, 3.0, 5.0, 9.0, 1.5], Some(solid)),
@@ -407,25 +431,26 @@ mod tests {
         assert_eq!(faces(room.reached()), [32.0, 0.0, 0.0, 1.25, 0.0, 0.0]);
     }
 
-    /// Room set from the solid is the same however the result's values away from it
-    /// change with the grid, as they do for a step that scales its field down or reads
-    /// past the grid's edge: it does not grow and shrink in turn.
+    /// The room follows the solid, whatever the values away from the solid do. For a step that
+    /// scales its field down or reads past the grid's edge, those values change with the grid.
+    /// The room must not grow and shrink in turn because of that.
     #[test]
     fn room_follows_the_solid_not_the_values_around_it() {
         let mut room = GridRoom::default();
         room.fit(16.0, 0.0);
-        // 2.75 past the mesh on -x, to the centre of its last voxel.
+        // The solid goes 2.75 past the mesh on -x, up to the centre of its last voxel.
         let solid = Aabb::new(Vec3::new(-3.0, 0.0, 0.0), Vec3::new(16.0, 16.0, 16.0));
-        // Faces just over zero, as a field scaled down far from its surface has them, then
-        // well clear: the solid decides.
+        // The values at the faces are first just above zero, as in a field that was scaled down
+        // far from its surface, and then well above it. Only the solid must count.
         for lowest in [0.01, 6.0, 0.01, 6.0] {
             room.probed(report([lowest; 6], Some(solid)), &GRID, &MESH);
             assert_eq!(faces(room.reached()), [2.75, 0.0, 0.0, 0.0, 0.0, 0.0]);
         }
-        // Gone, as after a script caught halfway through an edit: taken back.
+        // The part is gone, as when a script was caught halfway through an edit. The room is
+        // taken back.
         room.probed(report([6.0; 6], Some(MESH)), &GRID, &MESH);
         assert_eq!(room.reached(), Sides::ZERO);
-        // Nothing solid at all needs no room.
+        // If there is no solid at all, no room is needed.
         room.probed(report([6.0; 6], None), &GRID, &MESH);
         assert_eq!(room.reached(), Sides::ZERO);
     }
@@ -434,16 +459,17 @@ mod tests {
     fn a_side_the_result_reaches_with_all_its_room_is_given_back_and_cut() {
         let mut room = GridRoom::default();
         room.fit(16.0, 0.0);
-        // A ground plane under the mesh, which no rough look found: inside all along -y,
-        // and across the sides below it.
+        // A ground plane under the mesh that no rough look found. All of -y is inside, and the
+        // sides are inside below the plane.
         let plane = report([-1.0, -1.0, -1.0, 5.0, -1.0, -1.0], Some(MESH));
-        // The sides it reaches get all the room a side may have, twice the mesh's longest
-        // side.
+        // The sides that it reaches get the most room that a side can have, which is twice the
+        // mesh's longest side.
         room.probed(plane, &GRID, &MESH);
         room.fit(16.0, 0.0);
         assert_eq!(faces(room.reached()), [32.0, 32.0, 32.0, 0.0, 32.0, 32.0]);
         assert_eq!(room.cut(), [false; 6]);
-        // Reached with all of it: given back, and cut while the plane is there.
+        // The plane reaches them even with that room. The room is given back, and they are cut
+        // for as long as the plane is there.
         let cut = [true, true, true, false, true, true];
         for _ in 0..2 {
             room.probed(plane, &GRID, &MESH);
@@ -452,7 +478,8 @@ mod tests {
             assert_eq!(room.applied(), Some(Sides::ZERO));
             assert_eq!(room.cut(), cut);
         }
-        // A side jumps once for the same steps: left and reached again, it is cut again.
+        // A side is only enlarged like this once for the same steps. If the solid leaves it and
+        // reaches it again, it is cut again.
         room.probed(report([5.0; 6], Some(MESH)), &GRID, &MESH);
         assert_eq!(room.cut(), [false; 6]);
         room.probed(plane, &GRID, &MESH);
@@ -460,8 +487,8 @@ mod tests {
         assert_eq!(room.cut(), cut);
     }
 
-    /// New steps without a rough look, as when it cannot be made, find their cut sides
-    /// afresh: a side cut for the old steps may grow.
+    /// If no rough look can be made at new steps, the cut sides are found again: a side that was
+    /// cut for the old steps may grow.
     #[test]
     fn a_failed_look_finds_cut_sides_afresh() {
         let mut room = GridRoom::default();
@@ -490,23 +517,23 @@ mod tests {
         assert_eq!(room.reached().face(0), 32.0);
     }
 
-    /// A part just outside the grid, which no voxel is inside, is reported, not grown:
-    /// values outside the solid could as well come from the grid itself.
+    /// A part just outside the grid, with no voxel inside it, is reported, but the grid does not
+    /// grow for it. Values outside the solid could also come from the grid itself.
     #[test]
     fn a_side_the_field_heads_past_is_reported_not_grown() {
         let mut room = GridRoom::default();
         room.fit(16.0, 0.0);
-        // Heading below zero half a voxel past +x.
+        // The field heads below zero half a voxel past +x.
         let mut heading = report([5.0, 0.25, 5.0, 5.0, 5.0, 5.0], Some(MESH));
         heading.past[1] = -0.25;
         room.probed(heading, &GRID, &MESH);
         assert_eq!(room.reached(), Sides::ZERO);
         assert_eq!(room.heads_past(), [false, true, false, false, false, false]);
         assert_eq!(room.cut(), [false; 6]);
-        // Gone once the field no longer heads there.
+        // This is no longer reported once the field does not head there any more.
         room.probed(report([5.0; 6], Some(MESH)), &GRID, &MESH);
         assert_eq!(room.heads_past(), [false; 6]);
-        // A face the solid reaches is grown, not reported.
+        // If the solid reaches a face, the side grows and is not reported.
         let mut reached = report([5.0, -0.5, 5.0, 5.0, 5.0, 5.0], Some(MESH));
         reached.past[1] = -1.0;
         room.probed(reached, &GRID, &MESH);
@@ -514,8 +541,8 @@ mod tests {
         assert_eq!(room.reached().face(1), 32.0);
     }
 
-    /// What a rough look finds of a result whose lowest corner value on each face is
-    /// `lowest` and which fills `solid`.
+    /// What a rough look finds for a result that fills `solid` and whose lowest corner value on
+    /// each face is `lowest`.
     fn rough_look(lowest: [f32; 6], solid: Option<Aabb>) -> CornerExtent {
         CornerExtent {
             lowest,
@@ -528,7 +555,7 @@ mod tests {
     fn the_room_follows_a_rough_look() {
         let mut room = GridRoom::default();
         room.set_steps(1);
-        // The solid goes 1.5 past the mesh on +y, and runs out of the box on -x.
+        // The solid goes 1.5 past the mesh on +y, and leaves the box on -x.
         let solid = Aabb::new(Vec3::new(-40.0, 0.0, 0.0), Vec3::new(16.0, 17.5, 16.0));
         room.rough(
             &rough_look([-2.0, 5.0, 3.0, 0.5, 9.0, 1.5], Some(solid)),
@@ -538,7 +565,7 @@ mod tests {
         );
         assert_eq!(faces(room.reached()), [0.0, 0.0, 0.0, 1.5, 0.0, 0.0]);
         assert_eq!(room.cut(), [true, false, false, false, false, false]);
-        // Applied as the look lands: nothing left to change.
+        // The room was set as soon as the look arrived, so there is nothing left to change.
         assert!(!room.fit(16.0, 0.0));
         assert_eq!(
             faces(room.applied().unwrap()),
@@ -546,8 +573,9 @@ mod tests {
         );
     }
 
-    /// The check of the faces after a run goes on from where the look left the room: a side
-    /// the look found unbounded stays cut rather than growing, and one it missed grows.
+    /// The check of the faces after a run continues from the room that the look set. A side
+    /// where the look found no end stays cut and does not grow, and a side that reaches further
+    /// than the look saw does grow.
     #[test]
     fn checks_after_a_rough_look_go_on_from_it() {
         let mut room = GridRoom::default();
@@ -562,8 +590,8 @@ mod tests {
         );
         assert_eq!(room.reached(), Sides::ZERO);
         assert_eq!(room.cut(), [true, true, true, false, true, true]);
-        // Detail the look missed reaches +y on the run: it gets all the room a side may
-        // have.
+        // In the run, detail that the look missed reaches +y. That side gets the most room that
+        // it can have.
         room.probed(
             report([-0.5, -0.5, -0.5, -0.5, -0.5, -0.5], Some(MESH)),
             &GRID,
@@ -572,8 +600,8 @@ mod tests {
         assert_eq!(room.reached().face(3), 32.0);
     }
 
-    /// Steps that run none compute the mesh itself: no look, no room beyond what they
-    /// state, and nothing cut.
+    /// If no steps run, the result is the mesh itself. There is no look, no room, and no side is
+    /// cut.
     #[test]
     fn steps_without_a_look_leave_the_mesh_alone() {
         let mut room = GridRoom::default();
@@ -588,8 +616,9 @@ mod tests {
         assert_eq!(room.applied(), Some(Sides::ZERO));
     }
 
-    /// A step that needs all of its input's surface keeps the room that holds it, though the
-    /// steps after trim the result to the mesh; not on a side it is unbounded on.
+    /// A step that needs the whole surface of its input keeps the room for it, even if later
+    /// steps trim the result to the mesh. This does not apply to a side where the input has no
+    /// end.
     #[test]
     fn a_step_keeps_the_room_that_holds_its_input() {
         let mut room = GridRoom::default();
@@ -600,10 +629,10 @@ mod tests {
         let held = [0.0, 4.0, 3.0, 4.0, 3.0, 4.0];
         assert_eq!(faces(room.reached()), held);
         assert_eq!(room.cut(), [false; 6]);
-        // The check of the result's faces finds only the trimmed solid.
+        // The check of the result's faces only finds the trimmed solid.
         room.probed(report([5.0; 6], Some(MESH)), &GRID, &MESH);
         assert_eq!(faces(room.reached()), held);
-        // Steps that need no such room give it back.
+        // When the steps no longer need this room, it is given back.
         room.rough(&trimmed, &[], &MESH, 0.0);
         assert_eq!(room.reached(), Sides::ZERO);
     }

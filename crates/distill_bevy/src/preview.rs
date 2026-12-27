@@ -1,5 +1,5 @@
-//! The raymarched preview: each entity's SDF drawn by sphere tracing it inside a cuboid
-//! over its grid, where the mesh is.
+//! The raymarched preview. Each entity's SDF is drawn where its mesh is, by sphere tracing it
+//! inside a box around its grid.
 
 use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 
@@ -45,8 +45,8 @@ impl Plugin for PreviewPlugin {
         app.add_systems(
             Update,
             (
-                // The plane is spawned in the same frame as its preview, so it sees the
-                // preview's first move into place.
+                // The plane is spawned in the same frame as its preview, so that it follows when
+                // the preview first moves into place.
                 (
                     raymarch::spawn_raymarch_render_targets,
                     section_plane::spawn_section_planes,
@@ -78,14 +78,14 @@ impl Plugin for PreviewPlugin {
     }
 }
 
-/// `distill::sparse_field`, bound in a material's group.
+/// `distill::sparse_field`, with its bindings in a material's bind group.
 const SPARSE_FIELD: distill_gpu::shaders::ShaderFile = distill_gpu::shaders::ShaderFile {
     name: "sparse_field",
     source: include_str!("shaders/sparse_field.wesl"),
 };
 
-/// The raymarcher's own modules, which it imports as `distill_bevy::raymarch::<name>`: its
-/// name and source.
+/// The name and source of each of the raymarcher's own modules, which it imports as
+/// `distill_bevy::raymarch::<name>`.
 const RAYMARCH_MODULES: [(&str, &str); 5] = [
     ("field", include_str!("shaders/raymarch/field.wesl")),
     ("march", include_str!("shaders/raymarch/march.wesl")),
@@ -94,10 +94,11 @@ const RAYMARCH_MODULES: [(&str, &str); 5] = [
     ("views", include_str!("shaders/raymarch/views.wesl")),
 ];
 
-/// Keeps distill_gpu's shared WESL modules and the raymarcher's own modules loaded, so
-/// `import distill::...` resolves in the raymarcher and in any other shader the app loads,
-/// and `import distill_bevy::raymarch::...` in the raymarcher. `distill::sparse_field` is
-/// the app's own, binding the sparse field in a material's group.
+/// Keeps shader modules loaded, so that imports of them can be resolved. These are distill_gpu's
+/// shared WESL modules, for `import distill::...` in the raymarcher and in any other shader that
+/// the app loads, and the raymarcher's own modules, for `import distill_bevy::raymarch::...`.
+/// The module `distill::sparse_field` is the app's own version, which binds the sparse field in
+/// a material's bind group.
 #[derive(Resource)]
 struct ShaderLibrary(#[allow(dead_code)] Vec<Handle<Shader>>);
 
@@ -128,8 +129,8 @@ fn load_shader_library(app: &mut App) {
 mod tests {
     use super::*;
 
-    /// The app's `sparse_field` takes the place of one of distill_gpu's library, so a module
-    /// renamed there is not loaded beside it.
+    /// The app's `sparse_field` replaces a module of distill_gpu's library. If the library
+    /// renamed that module, both would be loaded, which this test catches.
     #[test]
     fn the_apps_sparse_field_replaces_the_librarys() {
         let replaced = distill_gpu::shaders::LIBRARY

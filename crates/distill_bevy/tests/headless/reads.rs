@@ -1,6 +1,6 @@
-//! How far each step reads its input, measured rather than declared: a step that reads
-//! deep inside or far outside its input's surface reads exact values there, and the mesh is
-//! voxelized once, as deep as the steps need.
+//! Tests measuring how far each step reads its input, which the steps do not declare. A step
+//! that reads deep inside or far outside its input's surface must read exact values there. The
+//! mesh must only be voxelized once, as deep as the steps need.
 
 use bevy::prelude::*;
 use distill_bevy::{MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline, VoxelizedSdf};
@@ -8,8 +8,8 @@ use distill_core::SdfGrid;
 
 use super::{add_pipeline, add_script, headless_app, read_back, spawn_mesh, update_until};
 
-/// Updates until `entity`'s pipeline settles, counting the times its mesh is voxelized: on
-/// a new grid, or as deep as a new band.
+/// Runs frames until `entity`'s pipeline settles. Returns how many times its mesh is voxelized,
+/// either on a new grid or with a deeper band.
 fn settle_counting_voxelizes(app: &mut App, entity: Entity, what: &str) -> usize {
     let mut seen: Vec<(SdfGrid, MeshBand)> = Vec::new();
     update_until(app, what, |world| {
@@ -26,18 +26,19 @@ fn settle_counting_voxelizes(app: &mut App, entity: Entity, what: &str) -> usize
     seen.len()
 }
 
-/// A cube of half side 1, tilted so no face lies along the grid.
+/// A cube that reaches 1 from its centre along each axis, tilted so that no face lies along the
+/// grid.
 fn tilted_cube(app: &mut App) -> (Entity, Quat) {
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let mesh = Cuboid::from_length(2.0).mesh().build().rotated_by(tilt);
     (spawn_mesh(app, mesh), tilt)
 }
 
-/// A shell that says nothing of how deep it reads: its inner wall, 0.3 inside a tilted
-/// cube, many voxels past the band about the surface, is where the exact distance puts it,
-/// creases and all, as if the field held exact values everywhere, and the mesh is
-/// voxelized once. Read off the cube's corners, the creases inside it would be a voxel or
-/// more off.
+/// This shell does not say how deep it reads. Its inner wall is 0.3 inside a tilted cube, many
+/// voxels past the band around the surface. The wall must be exactly where the true distance
+/// puts it, including its creases, as if the field held exact values everywhere. The mesh must
+/// only be voxelized once. If the wall were read from the corners of the cube's cells, its
+/// creases would be wrong by a voxel or more.
 #[test]
 fn a_shell_that_declares_nothing_reads_exact_values() {
     let mut app = headless_app();
@@ -60,7 +61,8 @@ fn a_shell_that_declares_nothing_reads_exact_values() {
     for v in grid.indices() {
         let p = grid.voxel_center(v);
         let local = tilt.inverse() * p;
-        // Inside the cube, where the inner wall is: minus the distance to the nearest face.
+        // Inside the cube, where the inner wall is, this is minus the distance to the nearest
+        // face.
         let d = (local.abs() - 1.0).max_element();
         let expected = d.max(-d - 0.3);
         if d > -0.15 || expected.abs() > 2.0 * grid.voxel_size {

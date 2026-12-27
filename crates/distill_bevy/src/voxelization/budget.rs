@@ -1,20 +1,21 @@
-//! How fine meshes are voxelized, how much memory their fields may take, and what gives way
-//! when they would take more.
+//! How fine meshes are voxelized, how much memory their fields may use, and what to give up if
+//! they would use more.
 
 use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
 use distill_core::SdfGrid;
 use distill_gpu::SparseSdf;
 
-/// How fine every mesh's voxels are: as many as a cube this many voxels a side are spent on
-/// the box around the mesh. The room its steps need adds more of the same size, up to eight
-/// times as many in all, past which they are coarser. Meshes with a
-/// pipeline are fitted again when it changes, others as they are voxelized next.
+/// How fine the voxels of every mesh are. The box around the mesh gets as many voxels as a cube
+/// with this many voxels along each side. The room that the steps need adds more voxels of the
+/// same size, up to eight times as many in total. Beyond that, the voxels get coarser. If this
+/// changes, meshes with a pipeline are fitted again. Other meshes use it the next time they are
+/// voxelized.
 ///
-/// One budget for every mesh until it is chosen per mesh, from its size and finest features.
-/// Fields keep fine voxels only near the surface, so what a resolution costs is its bricks,
-/// which go with its square, and the [`BrickBudget`] bounds them: past it a mesh is
-/// voxelized coarser. The default, 512, fits a typical model's bricks well inside the
-/// budget.
+/// All meshes share this setting until it can be chosen for each mesh, based on its size and its
+/// finest features. Fields only have fine voxels near the surface, so the cost of a resolution
+/// is its bricks, whose number grows with its square. The [`BrickBudget`] limits them, and a
+/// mesh that would exceed it is voxelized coarser. With the default of 512, the bricks of a
+/// typical model are well within the budget.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoxelResolution(pub u32);
 
@@ -24,14 +25,15 @@ impl Default for VoxelResolution {
     }
 }
 
-/// The most memory a mesh's field may spend on bricks, the fine voxels near its surface, in
-/// bytes. A mesh whose bricks, or whose steps' bricks, would pass it is voxelized again on
-/// coarser voxels, as far as it needs, and keeps a [`Coarsened`] saying so. Meshes
-/// with a pipeline are fitted again when it changes, others as they are voxelized next.
+/// The most memory that a mesh's field may use for bricks, the fine voxels near its surface, in
+/// bytes. If the bricks of a mesh or of its steps would exceed this, the mesh is voxelized again
+/// with coarser voxels, as coarse as necessary, and gets a [`Coarsened`] that says so. If the
+/// budget changes, meshes with a pipeline are fitted again. Other meshes use it the next time
+/// they are voxelized.
 ///
-/// The default, 256 MiB, about 180,000 bricks, is a start rather than measured: a pipeline
-/// holds about four fields, so about 1 GiB, what an 8 GB machine can spare. A GPU with more
-/// memory can be given more.
+/// The default is 256 MiB, or about 180,000 bricks. This is a starting point and not the result
+/// of measurements. A pipeline has about four fields, so it uses about 1 GiB, which a machine
+/// with 8 GB can spare. A GPU with more memory can be given more.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrickBudget(pub u64);
 
@@ -42,14 +44,14 @@ impl Default for BrickBudget {
 }
 
 impl BrickBudget {
-    /// The most bricks it holds.
+    /// The most bricks that fit in this budget.
     pub fn bricks(self) -> u32 {
         (self.0 / BRICK_BYTES).min(u64::from(u32::MAX)) as u32
     }
 }
 
-/// The most bricks a field may take: as many as the [`BrickBudget`] and the GPU's largest
-/// pool hold, and at least one.
+/// The most bricks that a field may take. This is limited by the [`BrickBudget`] and by the
+/// GPU's largest pool, and is at least one.
 #[derive(SystemParam)]
 pub(crate) struct BrickLimit<'w> {
     budget: Res<'w, BrickBudget>,
@@ -64,60 +66,63 @@ impl BrickLimit<'_> {
         self.budget.bricks().min(gpu).max(1)
     }
 
-    /// The GPU's device, in the main world, if there is one.
+    /// The GPU's device, if there is one in the main world.
     pub(crate) fn device(&self) -> Option<&RenderDevice> {
         self.device.as_deref()
     }
 }
 
-/// Whether a field for `grid` fits the GPU's buffers (see [`SparseSdf::fits`]): any grid
-/// does without a GPU.
+/// Whether a field for `grid` fits the GPU's buffers (see [`SparseSdf::fits`]). Without a GPU,
+/// every grid does.
 pub(crate) fn fits_gpu(device: Option<&RenderDevice>, grid: &SdfGrid) -> bool {
     device.is_none_or(|device| SparseSdf::fits(device.wgpu_device(), grid))
 }
 
-/// Bytes a brick takes: its voxels, as half floats.
+/// The size of a brick in bytes. Its voxels are half floats.
 pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 
-/// On an entity whose mesh, or the steps run on it, took more bricks than the
-/// [`BrickBudget`] or the GPU allow at [`VoxelResolution`]: the resolution it is voxelized
-/// at instead, as it last needed. It goes once the entity's steps are
+/// Added to an entity if its mesh, or the steps that run on it, took more bricks at
+/// [`VoxelResolution`] than the [`BrickBudget`] or the GPU allow. It holds the resolution to use
+/// instead, according to the last time it was needed. It is removed once the entity's steps are
 /// found to fit at [`VoxelResolution`].
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Coarsened {
-    /// The resolution its mesh is voxelized at.
+    /// The resolution at which the mesh is voxelized.
     pub resolution: u32,
-    /// The bricks it took at the resolution before, and the most it could have.
+    /// How many bricks it took at the previous resolution, and how many it was allowed.
     pub bricks: u32,
     pub most: u32,
 }
 
 impl Coarsened {
-    /// The resolution an entity is voxelized at, given [`VoxelResolution`].
+    /// The resolution at which to voxelize an entity, given [`VoxelResolution`].
     pub fn resolution(coarsened: Option<&Self>, resolution: VoxelResolution) -> u32 {
         coarsened.map_or(resolution.0, |coarsened| {
             coarsened.resolution.min(resolution.0)
         })
     }
 
-    /// The resolution at which `bricks`, taken at `resolution`, fit in `most`, and always
-    /// coarser: see [`Self::finest`].
+    /// The resolution at which a field fits in `most` bricks, if it took `bricks` at
+    /// `resolution`. This is always coarser: see [`Self::finest`].
     pub fn refit(resolution: u32, bricks: u32, most: u32, deep: f32) -> u32 {
         Self::finest(resolution, bricks, most, deep).clamp(1, resolution.saturating_sub(1).max(1))
     }
 
-    /// The finest resolution at which `bricks`, taken at `resolution`, fit in `most`, where
-    /// a band `deep` cells deeper than the surface's holds them. Bricks cover the surface,
-    /// so they go as the square of the resolution; a band as deep in model units is that
-    /// many more cells deep at a finer one, so its bricks go as the cube. A little under,
-    /// so that one change is enough.
+    /// The finest resolution at which a field fits in `most` bricks, if it took `bricks` at
+    /// `resolution`. `deep` says how many cells its band is deeper than the surface's.
+    ///
+    /// Bricks cover the surface, so their number grows with the square of the resolution. If a
+    /// band has a fixed depth in model units, it is also more cells deep at a finer resolution,
+    /// so its bricks grow with the cube. The result is slightly lower than necessary, so that a
+    /// single change is enough.
     pub fn finest(resolution: u32, bricks: u32, most: u32, deep: f32) -> u32 {
-        // Cells across the surface's band, about the surface.
+        // The thickness of the surface's band, in cells.
         const SURFACE: f64 = 2.0;
         let deep = f64::from(deep.max(0.0));
         let grows = |scale: f64| scale * scale * (SURFACE + deep * scale) / (SURFACE + deep);
         let wanted = f64::from(most) / f64::from(bricks.max(1));
-        // Between the square root and 1: past 1 the band only adds to the square.
+        // The answer lies between the square root and 1, because the band makes the number of
+        // bricks change faster than the square of the resolution.
         let (mut low, mut high) = (wanted.sqrt().min(1.0), wanted.sqrt().max(1.0));
         for _ in 0..64 {
             let middle = (low + high) / 2.0;
@@ -145,16 +150,16 @@ mod tests {
         assert_eq!(BrickBudget::default().bricks(), 184_112);
     }
 
-    /// A band far deeper than the surface's goes nearly as the cube of the resolution, so
-    /// fitting it takes less coarsening than the square would ask.
+    /// For a band much deeper than the surface's, the number of bricks grows almost with the
+    /// cube of the resolution. It therefore needs less coarsening than the square would suggest.
     #[test]
     fn coarsening_fits_a_deep_band_as_nearly_the_cube_of_the_resolution() {
         let square = Coarsened::refit(512, 400_000, 100_000, 0.0);
         let deep = Coarsened::refit(512, 400_000, 100_000, 40.0);
-        // About the cube root of a quarter, a little under.
+        // This is slightly below the cube root of a quarter.
         assert!((295..=310).contains(&deep), "{deep}");
         assert!(deep > square, "{deep} against {square}");
-        // Each fits: the bricks its estimate gives are within the budget.
+        // Each of these fits: the estimated number of bricks is within the budget.
         let scale = f64::from(deep) / 512.0;
         let estimate = 400_000.0 * scale * scale * (2.0 + 40.0 * scale) / 42.0;
         assert!(estimate <= 100_000.0, "{estimate}");
@@ -162,9 +167,9 @@ mod tests {
 
     #[test]
     fn coarsening_fits_the_bricks_as_the_square_of_the_resolution() {
-        // Four times the bricks allowed: half the resolution, a little under.
+        // With four times the allowed bricks, this is slightly below half the resolution.
         assert_eq!(Coarsened::refit(512, 400_000, 100_000, 0.0), 243);
-        // Just over: still coarser.
+        // With just one brick too many, it is still coarser.
         assert_eq!(Coarsened::refit(512, 100_001, 100_000, 0.0), 486);
         assert_eq!(Coarsened::refit(2, 9, 1, 0.0), 1);
         let coarsened = Coarsened {
@@ -176,7 +181,7 @@ mod tests {
             Coarsened::resolution(Some(&coarsened), VoxelResolution(512)),
             243
         );
-        // Set coarser since, the resolution wins.
+        // If a coarser resolution has been set since, that one is used.
         assert_eq!(
             Coarsened::resolution(Some(&coarsened), VoxelResolution(128)),
             128

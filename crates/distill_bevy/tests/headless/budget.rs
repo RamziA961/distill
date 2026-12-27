@@ -1,5 +1,6 @@
-//! Meshes voxelized coarser for the bricks their steps take, as fine as those allow, and as
-//! few times as it takes to find out.
+//! Tests voxelizing meshes coarser when their steps need too many bricks. The mesh should be as
+//! fine as the budget allows, and should not be voxelized more often than necessary to find that
+//! out.
 
 use bevy::prelude::*;
 use distill_bevy::{
@@ -12,14 +13,15 @@ use super::{
     step_with, update, update_until,
 };
 
-/// The resolution follows the bricks the steps need: a step needing more than the budget
-/// has the mesh voxelized coarser, and switching it off voxelizes it again at the
-/// resolution set, where the mesh alone fits.
+/// The resolution follows the number of bricks that the steps need. If a step needs more than
+/// the budget, the mesh is voxelized coarser. When the step is switched off, the mesh alone
+/// fits, and is voxelized again at the resolution that is set.
 #[test]
 fn the_resolution_follows_the_bricks_the_steps_need() {
     let mut app = headless_app();
-    // More than the sphere's surface takes at the tests' resolution, fewer than slabs
-    // through every cell of the box about it, clear of the grid's faces, do.
+    // This is more than the sphere's surface takes at the resolution of the tests. It is less
+    // than the slabs take, which go through every cell of the box around the sphere, without
+    // touching the grid's faces.
     app.insert_resource(BrickBudget(2500 * BRICK_BYTES));
     let script = add_script(
         &mut app,
@@ -35,13 +37,13 @@ fn the_resolution_follows_the_bricks_the_steps_need() {
         .entity_mut(piped)
         .insert(SdfPipeline::new(pipeline.clone()));
     let voxel_size = |world: &World| world.get::<SdfData>(piped).unwrap().grid.voxel_size;
-    // The mesh alone, at the resolution set.
+    // This is the mesh alone, at the resolution that is set.
     edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
     update_until(&mut app, "the mesh to be voxelized", |world| {
         is_computed(world, piped) && status(world, piped).is_settled()
     });
     let fine = voxel_size(app.world());
-    // As often as the steps ask for it, not only the first time.
+    // This works every time that the steps need it, and not only the first time.
     for _ in 0..2 {
         edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = true);
         update_until(&mut app, "the steps to coarsen the mesh", |world| {
@@ -59,14 +61,14 @@ fn the_resolution_follows_the_bricks_the_steps_need() {
     }
 }
 
-/// A mesh whose room alone makes its voxels coarser is coarsened for its bricks from there,
-/// not by its room a second time, and gets back what its room allows once they fit.
+/// If the room alone makes a mesh's voxels coarser, it is coarsened for its bricks starting from
+/// there, so the room does not count twice. Once the bricks fit, the mesh gets back the
+/// resolution that its room allows.
 #[test]
 fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
     let mut app = headless_app();
     app.insert_resource(BrickBudget(1000 * BRICK_BYTES));
-    // Balls far out on every side, for the room, and slabs in the box about the mesh, for
-    // the bricks.
+    // Balls far out on every side need room, and slabs in the box around the mesh need bricks.
     let script = add_script(
         &mut app,
         "override slabs: f32 = 0.0;
@@ -95,7 +97,8 @@ fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
     assert_eq!(coarsened, None);
     let (cut, coarsened) = settled(1.0);
     let coarsened = coarsened.expect("the slabs take more than the budget");
-    // As its bricks need, going as the square of the resolution, and little more.
+    // The mesh is as coarse as its bricks need, which goes with the square of the resolution,
+    // and only slightly coarser.
     let needed = (coarsened.bricks as f32 / coarsened.most as f32).sqrt();
     assert!(
         cut > roomy && cut < roomy * needed * 1.3,
@@ -104,8 +107,8 @@ fn room_and_bricks_do_not_coarsen_a_mesh_twice_over() {
     assert_eq!(settled(0.0), (roomy, None));
 }
 
-/// Slabs through every cell of a box larger than the sphere, so that both the room and the
-/// resolution its mesh needs change with it.
+/// Slabs through every cell of a box larger than the sphere. Both the room and the resolution
+/// that the mesh needs change with them.
 const SLABS: &str = "
     fn sdf(p: vec3<f32>, d: f32) -> f32 {
         let q = abs(p) - vec3<f32>(1.5);
@@ -114,8 +117,8 @@ const SLABS: &str = "
     }
 ";
 
-/// A step that needs a coarser mesh has it voxelized once when switched on, there, and gives
-/// the same result however often it is switched off and on.
+/// A step that needs a coarser mesh has it voxelized once each time it is switched on, at the
+/// right resolution. The result is the same however often the step is switched off and on.
 #[test]
 fn a_heavy_step_switched_off_and_on_voxelizes_the_mesh_once_a_time() {
     let mut app = headless_app();
@@ -145,8 +148,9 @@ fn a_heavy_step_switched_off_and_on_voxelizes_the_mesh_once_a_time() {
     }
 }
 
-/// A step switched faster than its runs finish ends as it does when switched slowly, however
-/// far the round of fitting and the run it leaves behind had got: they are of other steps.
+/// If a step is switched faster than its runs finish, the end result is the same as if it were
+/// switched slowly. The round of fitting and the run that it leaves behind are for other steps,
+/// however far they had got.
 #[test]
 fn a_step_switched_quickly_ends_as_one_switched_slowly() {
     let mut app = headless_app();
@@ -171,7 +175,7 @@ fn a_step_switched_quickly_ends_as_one_switched_slowly() {
 
     for frames in 0..12 {
         for (last, expected) in [(true, on), (false, off)] {
-            // From settled on `last`, away and back.
+            // Start settled on `last`, then switch away and back.
             switch(&mut app, last);
             settle(&mut app, piped, "the step to be switched");
             switch(&mut app, !last);
@@ -185,8 +189,8 @@ fn a_step_switched_quickly_ends_as_one_switched_slowly() {
     }
 }
 
-/// Steps switched to from heavier ones the mesh was coarsened for run at the resolution set,
-/// where they fit, though only just.
+/// If the mesh was coarsened for heavy steps and is then given lighter ones, they run at the
+/// resolution that is set, even if they only just fit.
 #[test]
 fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
     let app_with = |budget: u32| {
@@ -199,11 +203,11 @@ fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
     };
     let coarsened =
         |app: &App, piped: Entity| app.world().get::<Coarsened>(piped).map(|c| c.bricks);
-    // The bricks the step takes, from a budget it does not fit in.
+    // This finds how many bricks the step takes, using a budget that it does not fit in.
     let (app, _, piped) = app_with(3000);
     let bricks = coarsened(&app, piped).expect("the step takes more than the budget");
 
-    // Just enough for it.
+    // This is just enough for the step.
     let (mut app, pipeline, piped) = app_with(bricks + bricks / 50);
     assert_eq!(coarsened(&app, piped), None);
     let heavier = add_script(&mut app, SLABS);
@@ -226,8 +230,8 @@ fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
     assert_eq!(switch(true, false), None);
 }
 
-/// Steps coarsened to fit are voxelized finely again once the budget is larger, and stay so
-/// when switched off and on.
+/// If the mesh was coarsened so that its steps fit, it is voxelized finely again once the budget
+/// is larger. It stays fine when the steps are switched off and on.
 #[test]
 fn a_larger_budget_restores_the_resolution_at_once() {
     let mut app = headless_app();
@@ -252,8 +256,9 @@ fn a_larger_budget_restores_the_resolution_at_once() {
     assert_eq!(app.world().get::<Coarsened>(piped), None);
 }
 
-/// Steps never run before that take more than the budget are voxelized once, where they
-/// fit, rather than at the resolution set to find that they do not.
+/// If new steps take more than the budget, the mesh is voxelized once, at a resolution where
+/// they fit. It is not first voxelized at the resolution that is set, only to find that they do
+/// not.
 #[test]
 fn new_steps_past_the_budget_voxelize_the_mesh_once() {
     let mut app = headless_app();
@@ -272,14 +277,15 @@ fn new_steps_past_the_budget_voxelize_the_mesh_once() {
     assert!(app.world().get::<Coarsened>(piped).is_some());
 }
 
-/// Steps whose runs take a few more bricks than their corners show, near the budget, are not
-/// voxelized as finely as the corners would have it each time a value changes.
+/// These steps are near the budget, and their runs take slightly more bricks than their corners
+/// show. The mesh must not be voxelized too finely, as the corners alone would suggest, each
+/// time a value changes.
 #[test]
 fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
     let app_with = |budget: u32| {
         let mut app = headless_app();
         app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
-        // Tunnels too thin for a cell's corners to see.
+        // Tunnels that are too thin for a cell's corners to see.
         let script = add_script(
             &mut app,
             "override x: f32 = 0.0;
@@ -294,7 +300,7 @@ fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
         (app, pipeline, piped)
     };
     let coarsened = |app: &App, piped: Entity| app.world().get::<Coarsened>(piped).copied();
-    // What the corners show, from a forecast that does not fit.
+    // This is what the corners show, from a forecast that does not fit.
     let (app, _, piped) = app_with(1000);
     let counted = coarsened(&app, piped).expect("more than the budget").bricks;
 
@@ -310,8 +316,8 @@ fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
     }
 }
 
-/// Tunnels all through the mesh, `width` in radius, `across` to a unit: thin ones take more bricks than their
-/// cells' corners show.
+/// Tunnels all through the mesh, with a radius of `width` and `across` of them per unit. Thin
+/// ones take more bricks than the corners of their cells show.
 const TUNNELS: &str = "
     override width: f32 = 0.03;
     override across: f32 = 6.0;
@@ -322,8 +328,8 @@ const TUNNELS: &str = "
     }
 ";
 
-/// An app allowed `budget` bricks, in which a sphere has just been given [`TUNNELS`] of
-/// `width`.
+/// An app with a budget of `budget` bricks, in which a sphere has just been given [`TUNNELS`]
+/// with this `width`.
 fn tunnelled(budget: u32, width: f64) -> (App, Handle<Pipeline>, Entity) {
     let mut app = headless_app();
     app.insert_resource(BrickBudget(u64::from(budget) * BRICK_BYTES));
@@ -336,7 +342,8 @@ fn tunnelled(budget: u32, width: f64) -> (App, Handle<Pipeline>, Entity) {
     (app, pipeline, piped)
 }
 
-/// The bricks [`TUNNELS`] of `width` are counted to take, from a budget they do not fit in.
+/// The number of bricks counted for [`TUNNELS`] with this `width`, using a budget that they do
+/// not fit in.
 fn tunnels_counted(width: f64) -> u32 {
     let (mut app, _, piped) = tunnelled(1000, width);
     settle(&mut app, piped, "the tunnels to run");
@@ -344,11 +351,12 @@ fn tunnels_counted(width: f64) -> u32 {
     coarsened.expect("more than the budget").bricks
 }
 
-/// Steps with detail the corners miss had the mesh coarsened; once a value takes that detail
-/// away it is as fine as set again, though the forecast for the value still expected it.
+/// The mesh was coarsened because the steps have detail that the corners miss. If a new value
+/// removes that detail, the mesh is as fine as set again, even though the forecast for that
+/// value still expected the detail.
 #[test]
 fn detail_taken_away_gives_the_resolution_back() {
-    // Just enough for no tunnels.
+    // This is just enough for the mesh without tunnels.
     let plain = tunnels_counted(0.0);
     let (mut app, pipeline, piped) = tunnelled(plain + plain / 50, 0.03);
     settle(&mut app, piped, "the tunnels to run");
@@ -358,8 +366,8 @@ fn detail_taken_away_gives_the_resolution_back() {
     assert_eq!(app.world().get::<Coarsened>(piped), None);
 }
 
-/// Detail that coarse voxels show to take fewer bricks than finer ones do has the mesh
-/// voxelized finer and back once, not on every change.
+/// This detail takes fewer bricks on coarse voxels than on finer ones. The mesh may be voxelized
+/// finer and back once because of that, but not on every change.
 #[test]
 fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
     let values = |change: u32| {
@@ -389,11 +397,12 @@ fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
     assert!(back_and_forth <= 1, "grids for each change: {grids:?}");
 }
 
-/// A budget raised at any point about when a run is found to take more than the last allowed
-/// ends as if it had been that all along: the run dropped is made again.
+/// The budget is raised around the time when a run is found to take more bricks than were
+/// allowed. Whenever exactly that happens, the result is the same as if the budget had always
+/// been that large: the run that was dropped is repeated.
 #[test]
 fn a_budget_raised_as_a_run_is_dropped_shows_it() {
-    // The forecast fits, and the run does not.
+    // The forecast fits this budget, but the run does not.
     let counted = tunnels_counted(0.03);
     let mut fine = None;
     for frames in 0..10 {
@@ -413,8 +422,8 @@ fn a_budget_raised_as_a_run_is_dropped_shows_it() {
     }
 }
 
-/// An entity whose pipeline is removed has its mesh back as fine as set, though its steps
-/// had it coarser.
+/// If an entity's pipeline is removed, its mesh is as fine as set again, even if the steps had
+/// made it coarser.
 #[test]
 fn removing_the_pipeline_restores_the_resolution() {
     let mut app = headless_app();
@@ -431,8 +440,8 @@ fn removing_the_pipeline_restores_the_resolution() {
     });
 }
 
-/// Steps whose corners show all their bricks are not voxelized coarser for detail the steps
-/// before them had: they get the resolution they would alone.
+/// The corners show all the bricks of these steps, so the mesh is not voxelized coarser because
+/// of detail in the steps before them. They get the same resolution as they would alone.
 #[test]
 fn steps_after_finer_ones_are_as_fine_as_alone() {
     let app_with = |first: Option<&str>, budget: u32| {
@@ -450,7 +459,7 @@ fn steps_after_finer_ones_are_as_fine_as_alone() {
     let bricks = app_with(None, 3000).expect("more than the budget").bricks;
     let just_enough = bricks + bricks / 50;
     assert_eq!(app_with(None, just_enough), None);
-    // Pits in the surface too thin for a cell's corners to see.
+    // Pits in the surface that are too thin for a cell's corners to see.
     let pits = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
         let q = fract((p.xz - vec2<f32>(0.06)) * 3.0) / 3.0;
         return select(d, -d, length(q) < 0.03 && d < 0.0);

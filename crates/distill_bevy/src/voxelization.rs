@@ -1,5 +1,5 @@
-//! Voxelizing: the grid each mesh is sampled on, and the voxelizer run in the render
-//! world into a sparse field.
+//! Voxelizing: chooses the grid on which each mesh is sampled, and runs the voxelizer in the
+//! render world, which writes a sparse field.
 
 use bevy::prelude::*;
 
@@ -22,8 +22,8 @@ pub use sides::{FACE_NAMES, Sides};
 pub(crate) use voxelized::Progress;
 pub use voxelized::{MeshBand, VoxelizedSdf};
 
-/// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU once it has a BVH,
-/// into a [`VoxelizedSdf`] that [`crate::ScriptPlugin`] turns into the entity's
+/// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU, once it has a BVH. The
+/// result is a [`VoxelizedSdf`], which [`crate::PipelinePlugin`] turns into the entity's
 /// [`crate::SdfData`].
 pub struct VoxelizationPlugin;
 
@@ -35,12 +35,13 @@ impl Plugin for VoxelizationPlugin {
     }
 }
 
-/// Marks an entity whose mesh should get an SDF. It also needs a [`crate::BvhTargetMarker`],
-/// or a blank [`crate::FieldSource`] in place of a mesh.
+/// Marks an entity whose mesh should get an SDF. The entity also needs a
+/// [`crate::BvhTargetMarker`] or, if it has no mesh, a blank [`crate::FieldSource`].
 #[derive(Debug, Clone, Component)]
 pub struct VoxelizeTargetMarker;
 
-/// The main-world systems that queue voxelization and hear back from the render world.
-/// Systems that react to a mesh being voxelized run after them to do so in the same frame.
+/// The systems in the main world that ask for voxelization and receive the answers of the render
+/// world. Systems that react when a mesh is voxelized should run after these, to do so in the
+/// same frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoxelizationSystems;

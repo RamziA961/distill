@@ -1,13 +1,16 @@
-// Draws the SDF stored in a 3D texture by marching it inside a proxy cuboid that covers
-// the grid. Runs on the cuboid's back faces (front faces are culled), so it works with the
-// camera both outside and inside the cuboid, and each view writes the depth of what it
-// draws rather than of the cuboid. With the section on, only the part of each ray the
-// section keeps is marched.
+// Draws an SDF by marching rays through it, inside a box that covers the grid. This runs on the
+// box's back faces, as its front faces are culled, so it works with the camera outside or inside
+// the box. Each view writes the depth of what it draws, not that of the box. If the section is
+// on, only the part of each ray that it keeps is marched.
 //
-// This module only finds each fragment's ray and hands it to the view: the field and its
-// sampling are in `raymarch::field`, the marches in `raymarch::march`, the section's clip
-// in `raymarch::section`, the ray and how a view writes its colour and depth in
-// `raymarch::ray`, and the views themselves in `raymarch::views`.
+// This module only finds the ray for each fragment and passes it to the view. The rest is in
+// these modules:
+//
+// - `raymarch::field`: the field, and how it is sampled.
+// - `raymarch::march`: the marches.
+// - `raymarch::section`: how the section shortens a ray.
+// - `raymarch::ray`: the ray, and how a view writes its colour and depth.
+// - `raymarch::views`: the views themselves.
 
 import distill::common_types::Box3;
 import distill::util_fns::ray_aabb_intersect;

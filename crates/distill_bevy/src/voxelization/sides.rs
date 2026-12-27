@@ -3,11 +3,11 @@
 use bevy::prelude::*;
 use distill_core::Aabb;
 
-/// The names of a grid's faces, in the order [`Sides::face`] takes them.
+/// The names of a grid's faces, in the order that [`Sides::face`] uses.
 pub const FACE_NAMES: [&str; 6] = ["-x", "+x", "-y", "+y", "-z", "+z"];
 
-/// A distance on each side of a box: `low` below its minimum on each axis, `high` above
-/// its maximum.
+/// A distance on each side of a box. `low` is below its minimum on each axis, and `high` is
+/// above its maximum.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sides {
     pub low: Vec3,
@@ -24,12 +24,13 @@ impl Sides {
         }
     }
 
-    /// `bounds` with this much added on each side.
+    /// `bounds`, enlarged by this much on each side.
     pub fn around(&self, bounds: &Aabb) -> Aabb {
         Aabb::new(bounds.min - self.low, bounds.max + self.high)
     }
 
-    /// How far `solid` reaches past `mesh` on each side: negative where it stops short.
+    /// How far `solid` reaches past `mesh` on each side. This is negative on a side where it
+    /// ends before the mesh does.
     pub(super) fn reached(solid: &Aabb, mesh: &Aabb) -> Self {
         Self {
             low: mesh.min - solid.min,
@@ -37,8 +38,8 @@ impl Sides {
         }
     }
 
-    /// The distance on face `face`, in the order -x, +x, -y, +y, -z, +z of
-    /// [`distill_gpu::FaceReport::lowest`].
+    /// The distance on the face number `face`, in the same order as
+    /// [`distill_gpu::FaceReport::lowest`]: -x, +x, -y, +y, -z, +z.
     pub fn face(&self, face: usize) -> f32 {
         let side = if face.is_multiple_of(2) {
             self.low

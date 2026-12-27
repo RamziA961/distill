@@ -1,5 +1,5 @@
-//! Scripts run as one-step pipelines on voxelized spheres, checked against the voxelized
-//! sphere they started from.
+//! Tests scripts, run as pipelines with a single step on voxelized spheres. The results are
+//! compared with the voxelized sphere that they started from.
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline};
@@ -9,7 +9,7 @@ use super::{
     set_values, step_with, take_amount_out, update, update_until,
 };
 
-/// A sphere running `step` as its pipeline's only step.
+/// A sphere whose pipeline has `step` as its only step.
 fn one_step(app: &mut App, step: PipelineStep) -> (Entity, Handle<Pipeline>) {
     let pipeline = add_pipeline(app, vec![step]);
     let piped = piped_sphere(app, SdfPipeline::new(pipeline.clone()));
@@ -45,7 +45,7 @@ fn values_set_parameters_and_changing_them_reruns() {
     });
 }
 
-/// A parameter left without a value is reported, and the step passes its input through.
+/// If a parameter has no value, this is reported and the step passes its input through.
 #[test]
 fn a_missing_value_passes_the_input_through() {
     let mut app = headless_app();
@@ -58,7 +58,7 @@ fn a_missing_value_passes_the_input_through() {
     });
 }
 
-/// Changing the script's source, as saving its file does, runs the new version.
+/// If the script's source changes, as when its file is saved, the new version runs.
 #[test]
 fn editing_the_script_reruns_it() {
     let mut app = headless_app();
@@ -75,7 +75,8 @@ fn editing_the_script_reruns_it() {
     });
 }
 
-/// A version that does not compile is reported, and the last one that did keeps running.
+/// If a new version does not compile, this is reported and the last version that did compile
+/// keeps running.
 #[test]
 fn a_broken_edit_keeps_the_last_version() {
     let mut app = headless_app();
@@ -112,8 +113,8 @@ fn a_script_that_never_compiles_passes_the_input_through() {
     assert_offset(app.world(), piped, 0.0);
 }
 
-/// A script removed while a step still names it gives way to the step's input, rather than
-/// leaving its last result with nothing to say why.
+/// If a script is removed while a step still refers to it, the step passes its input through.
+/// Otherwise its last result would stay, with nothing to explain why.
 #[test]
 fn removing_the_script_asset_passes_the_input_through() {
     let mut app = headless_app();
@@ -128,8 +129,8 @@ fn removing_the_script_asset_passes_the_input_through() {
     });
 }
 
-/// The examples load from `.distill.wesl` files through the script loader, not Bevy's
-/// shader loader, which claims plain `.wesl`.
+/// The examples are loaded from `.distill.wesl` files by the script loader. Bevy's own shader
+/// loader handles plain `.wesl` files.
 #[test]
 fn an_example_script_loads_from_its_file() {
     let mut app = headless_app();
@@ -138,6 +139,6 @@ fn an_example_script_loads_from_its_file() {
         .resource::<AssetServer>()
         .load("scripts/offset.distill.wesl");
     let (piped, _) = one_step(&mut app, PipelineStep::new(script));
-    // The example's default.
+    // This is the default value of the example.
     assert_offset(app.world(), piped, 0.05);
 }

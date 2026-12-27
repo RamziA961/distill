@@ -1,5 +1,6 @@
-//! Grids fitted to steps as those change: no more often than they must be, never behind a
-//! value for long, and given back with the pipeline.
+//! Tests fitting grids to steps while the steps change. The mesh must not be voxelized more
+//! often than necessary, the grid must not lag behind a value for long, and everything must be
+//! given back when the pipeline is removed.
 
 use bevy::prelude::*;
 use distill_bevy::{
@@ -12,8 +13,8 @@ use super::{
     settle_counting_grids, spawn_mesh, step_with, update, update_until,
 };
 
-/// Values put back and forth that one grid holds do not voxelize the mesh again, though
-/// each alone would have less room.
+/// If one grid has room for several values, switching between them does not voxelize the mesh
+/// again, even though each value alone would get less room.
 #[test]
 fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
     let mut app = headless_app();
@@ -34,8 +35,9 @@ fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
     }
 }
 
-/// A value dragged is still shown as it goes, however fast it changes, though the mesh must
-/// be voxelized again on the way: it is there for the steps to run on throughout.
+/// A value that is being dragged is shown along the way, however fast it changes, even if the
+/// mesh has to be voxelized again in the meantime. The mesh is always there for the steps to run
+/// on.
 #[test]
 fn a_value_dragged_is_shown_as_it_goes() {
     for frames_each in [1, 4] {
@@ -69,7 +71,7 @@ fn a_value_dragged_is_shown_as_it_goes() {
     }
 }
 
-/// A mesh with no size is given up as one that cannot be voxelized, not asked about for ever.
+/// A mesh with no size cannot be voxelized. It is given up, and not asked about forever.
 #[test]
 fn a_mesh_with_no_size_is_given_up() {
     let mut app = headless_app();
@@ -86,8 +88,8 @@ fn a_mesh_with_no_size_is_given_up() {
     });
 }
 
-/// A value dragged that outgrows the grid has the grid follow it: what is shown is not cut
-/// off at the grid it started on until the drag ends.
+/// If a dragged value outgrows the grid, the grid follows it. What is shown is not cut off at
+/// the original grid until the drag ends.
 #[test]
 fn a_grid_follows_a_value_dragged_past_it() {
     for frames_each in [1, 3, 5] {
@@ -115,7 +117,7 @@ fn a_grid_follows_a_value_dragged_past_it() {
     }
 }
 
-/// A mesh voxelized deep for its first step has no more than its surface's band again once
+/// If a mesh was voxelized deep for its first step, it only holds its surface's band again once
 /// the pipeline is removed.
 #[test]
 fn removing_the_pipeline_takes_back_the_meshs_band() {

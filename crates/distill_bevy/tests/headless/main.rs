@@ -1,7 +1,7 @@
 //! Runs distill_bevy's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
-//! Built only with the `gpu-tests` feature (`mise run test-gpu`), and fails without a GPU.
-//! CI has no GPU, so these run only locally.
+//! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
+//! without a GPU. CI has no GPU, so they only run locally.
 
 mod blank;
 mod budget;
@@ -38,29 +38,31 @@ use distill_bevy::{
 use distill_core::{Field, SdfGrid, SparseField};
 
 /// How many frames to wait for something before giving up on it. This only stops a test that
-/// would wait for ever, so it is far more than any wait needs: the slower the GPU is, the more
-/// frames its work is spread over.
+/// would otherwise wait forever, so it is far more than any wait needs. The slower the GPU is,
+/// the more frames its work is spread over.
 const MAX_FRAMES: u32 = 1000;
 
-/// distill_bevy's plugins, without a window or pipelined rendering, so each `update` runs
-/// one main-world and one render-world frame. Logs go to stderr as `DISTILL_TEST_LOG`
-/// asks: see [`log_as_asked`].
+/// distill_bevy's plugins, without a window or pipelined rendering. Each `update` therefore runs
+/// one frame of the main world and one of the render world. Logs go to stderr if
+/// `DISTILL_TEST_LOG` asks for them: see [`log_as_asked`].
 fn headless_app() -> App {
     app(false)
 }
 
-/// [`headless_app`] with pipelined rendering, as the window has it: the render world runs
-/// on its own thread, a frame behind the main world.
+/// The same as [`headless_app`], but with pipelined rendering, as in the real app. The render
+/// world runs on its own thread, one frame behind the main world.
 fn pipelined_headless_app() -> App {
     app(true)
 }
 
-/// Sends logs to stderr, filtered by `DISTILL_TEST_LOG` as `RUST_LOG` would filter them,
-/// once for every test in the binary: Bevy's `LogPlugin` would set the global subscriber
-/// again for each test's app. Not `RUST_LOG`, which `mise.toml` sets for every command, so
-/// tests stay quiet unless asked. Written to stderr directly, which the test harness does
-/// not capture: run one test, or with `--test-threads=1`, to keep a test's logs together,
-/// as in `DISTILL_TEST_LOG=distill_bevy=debug cargo test ... -- --test-threads=1`.
+/// Sends logs to stderr, filtered by `DISTILL_TEST_LOG` in the same way as `RUST_LOG` would.
+/// This is set up once for all tests in the binary, because Bevy's `LogPlugin` would set the
+/// global subscriber again for each test's app. `RUST_LOG` itself is not used, because
+/// `mise.toml` sets it for every command, and tests should stay quiet unless asked.
+///
+/// The logs are written directly to stderr, which the test harness does not capture. To keep the
+/// logs of a test together, run a single test or use `--test-threads=1`, as in
+/// `DISTILL_TEST_LOG=distill_bevy=debug cargo test ... -- --test-threads=1`.
 fn log_as_asked() {
     use bevy::log::tracing_subscriber::{EnvFilter, fmt};
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -83,7 +85,7 @@ fn app(pipelined: bool) -> App {
             exit_condition: ExitCondition::DontExit,
             ..default()
         })
-        // The app's assets, for the example scripts.
+        // Use the app's assets, for the example scripts.
         .set(AssetPlugin {
             file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(),
             ..default()
@@ -100,10 +102,10 @@ fn app(pipelined: bool) -> App {
         plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
     };
     app.add_plugins((plugins, DistillPlugins));
-    // The resolution the tests' limits were measured at: their probes and the facets of
-    // their spheres are sized in voxels of it.
+    // The limits in the tests were measured at this resolution. Their probes and the facets of
+    // their spheres have sizes in voxels of it.
     app.insert_resource(VoxelResolution(128));
-    // A colour the tests can tell the surface by.
+    // A colour by which the tests can recognise the surface.
     app.insert_resource(SurfaceColor(Color::linear_rgb(0.0, 1.0, 0.0)));
     app.finish();
     app.cleanup();
@@ -123,9 +125,10 @@ fn update(app: &mut App) {
         .unwrap();
 }
 
-/// Whether `value`, voxelized, is close to `expected`, the true distance: within a voxel in
-/// the band about the surface, where bricks sample the mesh, and past it on the same side
-/// and within a cell, where the field is a cell's corners interpolated.
+/// Whether `value`, from a voxelized field, is close to `expected`, the true distance. In the
+/// band around the surface, bricks sample the mesh, and the value must be right to within a
+/// voxel. Past the band, the field is interpolated from the corners of its cells, so the value
+/// only has to be on the same side of the surface and right to within a cell.
 fn matches_distance(grid: &distill_core::SdfGrid, value: f32, expected: f32) -> bool {
     let h = grid.voxel_size;
     if expected.abs() <= distill_core::sparse::BAND_VOXELS * h {
@@ -136,7 +139,7 @@ fn matches_distance(grid: &distill_core::SdfGrid, value: f32, expected: f32) -> 
     }
 }
 
-/// Updates until `done` holds, panicking with `what` after [`MAX_FRAMES`].
+/// Runs frames until `done` returns true. Panics with `what` after [`MAX_FRAMES`].
 fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> bool) {
     for _ in 0..MAX_FRAMES {
         update(app);
@@ -147,15 +150,15 @@ fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> b
     panic!("gave up after {MAX_FRAMES} frames waiting for {what}");
 }
 
-/// Spawns a sphere to be voxelized. Its centre is baked into the mesh, so it is also the
-/// centre in the SDF's space.
+/// Spawns a sphere to be voxelized. Its centre is part of the mesh, so it is also the centre in
+/// the SDF's space.
 fn spawn_sphere(app: &mut App, center: Vec3, radius: f32) -> Entity {
     let mesh = Sphere::new(radius)
         .mesh()
-        // Fine enough that its flat facets, which the field follows and the analytic sphere
-        // and the reference mesh's smooth normals do not, sag inside the sphere by a few
-        // thousandths of a voxel. At 7 subdivisions they sagged a tenth of a voxel, which was
-        // most of what the raymarcher's tests measured.
+        // The sphere needs enough facets. The field follows the flat facets, while the exact
+        // sphere and the smooth normals of the reference mesh do not. Here, the facets lie
+        // inside the sphere by a few thousandths of a voxel. With 7 subdivisions it was a tenth
+        // of a voxel, which was most of the error that the raymarcher's tests measured.
         .ico(40)
         .unwrap()
         .translated_by(center);
@@ -170,17 +173,17 @@ fn spawn_mesh(app: &mut App, mesh: Mesh) -> Entity {
         .id()
 }
 
-/// A square image for a camera to draw into, `size` pixels a side.
+/// A square image for a camera to draw into, with `size` pixels on each side.
 fn new_image(world: &mut World, size: u32) -> Handle<Image> {
     let mut image = Image::new_target_texture(size, size, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     world.resource_mut::<Assets<Image>>().add(image)
 }
 
-/// Where [`capture`] delivers an image.
+/// Where [`capture`] puts an image.
 type Slot = Arc<Mutex<Option<Image>>>;
 
-/// Asks for a copy of `image` once this frame is drawn, delivered into `slot`.
+/// Asks for a copy of `image` once this frame has been drawn. The copy is put into `slot`.
 fn capture(world: &mut World, image: &Handle<Image>, slot: &Slot) {
     let slot = slot.clone();
     world
@@ -201,13 +204,13 @@ fn read_back(world: &World, entity: Entity) -> Vec<f32> {
     read_back_at(world, entity, FieldAt::Result)
 }
 
-/// Copies an entity's field `at` back to the CPU, as its value at every voxel.
+/// Copies an entity's field `at` back to the CPU, and returns its value at every voxel.
 fn read_back_at(world: &World, entity: Entity, at: FieldAt) -> Vec<f32> {
     try_read_back_at(world, entity, at).expect("the field is computed and whole")
 }
 
-/// Copies an entity's field `at` back to the CPU, as its value at every voxel; `None` while
-/// [`try_read_sparse_at`] gives none.
+/// Copies an entity's field `at` back to the CPU, and returns its value at every voxel. Returns
+/// `None` if [`try_read_sparse_at`] does.
 fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f32>> {
     let read = try_read_sparse_at(world, entity, at)?;
     let field = Field::sparse(&read);
@@ -220,8 +223,9 @@ fn try_read_back_at(world: &World, entity: Entity, at: FieldAt) -> Option<Vec<f3
     Some(parts.concat())
 }
 
-/// Copies an entity's field `at` back to the CPU; `None` while its mesh is voxelized again,
-/// or a run that ran out of bricks, or leaked past them, is still being done again.
+/// Copies an entity's field `at` back to the CPU. Returns `None` while the mesh is being
+/// voxelized again, or while a run is being repeated because it ran out of bricks or leaked past
+/// them.
 fn try_read_sparse_at(world: &World, entity: Entity, at: FieldAt) -> Option<SparseField> {
     let read = world.get::<SdfData>(entity).unwrap().read_back_at(
         at,
@@ -234,7 +238,7 @@ fn try_read_sparse_at(world: &World, entity: Entity, at: FieldAt) -> Option<Spar
     }
 }
 
-/// Grows the shape by `amount`, 0.25 unless set.
+/// Grows the shape by `amount`, which is 0.25 by default.
 const OFFSET: &str = "
     override amount: f32 = 0.25;
     fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }
@@ -246,7 +250,7 @@ fn add_script(app: &mut App, text: &str) -> Handle<ScriptSource> {
         .add(ScriptSource::new(text))
 }
 
-/// A step running a script of its own: `text`, with `values` written into it.
+/// A step that runs a script of its own: `text`, with `values` written into it.
 fn step_with(app: &mut App, text: &str, values: &[(&str, f64)]) -> PipelineStep {
     PipelineStep::new(add_script(app, &with_values(text, values)))
 }
@@ -257,12 +261,13 @@ fn with_values(text: &str, values: &[(&str, f64)]) -> String {
     })
 }
 
-/// Writes `values` into the script of step `step` of `pipeline`, as the editor does.
+/// Writes `values` into the script of the step number `step` of `pipeline`, as the editor does.
 fn set_values(app: &mut App, pipeline: &Handle<Pipeline>, step: usize, values: &[(&str, f64)]) {
     edit_script(app, pipeline, step, |text| with_values(text, values));
 }
 
-/// Takes the value of `amount`, 0.25, out of step `step`'s script, so the step cannot run.
+/// Removes the value of `amount`, 0.25, from the script of the step number `step`, so that the
+/// step cannot run.
 fn take_amount_out(app: &mut App, pipeline: &Handle<Pipeline>, step: usize) {
     edit_script(app, pipeline, step, |text| text.replace(" = 0.25", ""));
 }
@@ -298,7 +303,7 @@ fn edit_pipeline(app: &mut App, pipeline: &Handle<Pipeline>, edit: impl FnOnce(&
     );
 }
 
-/// A sphere running `pipeline`, computed.
+/// A sphere that runs `pipeline`, once it has been computed.
 fn piped_sphere(app: &mut App, pipeline: SdfPipeline) -> Entity {
     let piped = spawn_sphere(app, Vec3::ZERO, 1.0);
     app.world_mut().entity_mut(piped).insert(pipeline);
@@ -319,8 +324,8 @@ fn settle(app: &mut App, entity: Entity, what: &str) {
     });
 }
 
-/// Settles `entity`'s pipeline as [`settle`] does, giving each grid its mesh was voxelized
-/// on, in turn.
+/// Waits until `entity`'s pipeline settles, as [`settle`] does. Returns every grid that its mesh
+/// was voxelized on, in order.
 fn settle_counting_grids(app: &mut App, entity: Entity, what: &str) -> Vec<SdfGrid> {
     let mut grids: Vec<SdfGrid> = Vec::new();
     update_until(app, what, |world| {
@@ -340,9 +345,8 @@ fn status(world: &World, entity: Entity) -> &PipelineStatus {
     world.get::<PipelineStatus>(entity).unwrap()
 }
 
-/// Whether the piped SDF is the voxelized mesh it started from minus `amount` at every
-/// voxel. Asked every frame until it is, so it looks no further than the first voxel that is
-/// not.
+/// Whether the SDF of `piped` is its voxelized mesh minus `amount` at every voxel. This is
+/// checked in every frame until it is true, so it stops at the first voxel that does not match.
 fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
     let read = |at| try_read_sparse_at(world, piped, at);
     let Some((plain, piped)) = read(FieldAt::Source).zip(read(FieldAt::Result)) else {
@@ -358,8 +362,8 @@ fn is_offset(world: &World, piped: Entity, amount: f32) -> bool {
         .all(|same| same)
 }
 
-/// What `each` makes of the layers of `grid` along z, shared out between the CPU's cores, in
-/// order: fields have millions of voxels, and tests read many.
+/// Calls `each` for the layers of `grid` along z, divided between the CPU's cores, and returns
+/// the results in order. Fields have millions of voxels, and the tests read many of them.
 fn on_every_core<T: Send>(grid: &SdfGrid, each: impl Fn(Range<u32>) -> T + Sync) -> Vec<T> {
     let depth = grid.resolution.z;
     let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
@@ -376,13 +380,13 @@ fn on_every_core<T: Send>(grid: &SdfGrid, each: impl Fn(Range<u32>) -> T + Sync)
     })
 }
 
-/// The voxels of `grid`'s layers `z`, in its storage order.
+/// The voxels in the layers `z` of `grid`, in its storage order.
 fn layers(grid: &SdfGrid, z: Range<u32>) -> impl Iterator<Item = UVec3> {
     let n = grid.resolution;
     z.flat_map(move |z| (0..n.y).flat_map(move |y| (0..n.x).map(move |x| UVec3::new(x, y, z))))
 }
 
-/// [`layers`] goes over a grid as its own indices do.
+/// [`layers`] visits the voxels in the same order as the grid's own indices.
 #[test]
 fn layers_are_in_storage_order() {
     let grid = SdfGrid {
@@ -407,13 +411,14 @@ fn assert_offset(world: &World, piped: Entity, amount: f32) {
     }
 }
 
-/// Whether `s` is `p` less `amount`, as fields on `grid` store them. Within the band about
-/// the surface, where bricks hold them, each step rounds its values to half floats, by up
-/// to 1/2048 of each, so two steps that offset `p` by `amount` between them can be out by
-/// up to 1/1024 of `p`'s size and `amount` together; within a voxel where `p` lies past the
-/// band, as a step between may have read its input where that was interpolated. Past the
-/// band, where a field is its cells' corners interpolated, on the same side and within a
-/// cell.
+/// Whether `s` is `p` minus `amount`, considering how fields on `grid` store them.
+///
+/// Within the band around the surface, bricks hold both values. Each step rounds its values to
+/// half floats, which changes them by up to 1/2048. Two steps that together offset `p` by
+/// `amount` can therefore be wrong by up to 1/1024 of the sum of `p`'s size and `amount`. If `p`
+/// lies past the band, a step in between may have read an interpolated value, so the result only
+/// has to be right to within a voxel. Past the band, a field is interpolated from the corners of
+/// its cells, so it only has to be on the same side and right to within a cell.
 fn offset_by(grid: &distill_core::SdfGrid, p: f32, amount: f32, s: f32) -> bool {
     let h = grid.voxel_size;
     let band = distill_core::sparse::BAND_VOXELS * h;

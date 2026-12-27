@@ -1,5 +1,6 @@
-//! The room a grid leaves around its mesh: as far as a rough look finds the steps' result
-//! reaches, and more on any side a run's result comes close to.
+//! Tests the room that a grid leaves around its mesh. A rough look finds how far the result of
+//! the steps reaches, which sets the room, and any side that a run's result comes close to gets
+//! more.
 
 use bevy::prelude::*;
 use distill_bevy::{
@@ -15,7 +16,7 @@ fn room(world: &World, entity: Entity) -> &GridRoom {
     world.get::<GridRoom>(entity).unwrap()
 }
 
-/// Each face's lowest value in `values`, a field on `entity`'s grid, in the order -x, +x,
+/// The lowest value on each face in `values`, a field on `entity`'s grid, in the order -x, +x,
 /// -y, +y, -z, +z.
 fn face_minimums(world: &World, entity: Entity, values: &[f32]) -> [f32; 6] {
     let grid = world.get::<SdfData>(entity).unwrap().grid;
@@ -36,7 +37,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     let pipeline = add_pipeline(&mut app, vec![step]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     settle(&mut app, sphere, "the pipeline to settle");
-    // A sphere 2 across grown by 1 on every side: room in steps of an eighth of it.
+    // A sphere 2 wide, grown by 1 on every side. Room comes in steps of an eighth of a unit
+    // here.
     let world = app.world();
     assert_eq!(room(world, sphere).applied(), Some(Sides::splat(1.0)));
     assert!(is_offset(world, sphere, 1.0));
@@ -45,8 +47,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     let minimums = face_minimums(world, sphere, &read_back(world, sphere));
     assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
 
-    // Reaching less, the room shrinks to what it needs, the voxels stay as they were, and
-    // the result is still the offset sphere.
+    // The result now reaches less far. The room shrinks to what is needed, the voxels stay in
+    // the same places, and the result is still the offset sphere.
     set_values(&mut app, &pipeline, 0, &[("amount", 0.0)]);
     update_until(&mut app, "the room to shrink", |world| {
         room(world, sphere).applied() == Some(Sides::ZERO)
@@ -59,8 +61,8 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
     assert!(shrunk.cells_from(&grid).is_some(), "{shrunk:?} of {grid:?}");
 }
 
-/// A mesh voxelized again for more room or less, or for a first step that reads further,
-/// samples only bricks it did not hold.
+/// If a mesh is voxelized again because it needs more or less room, or because its first step
+/// reads further, only the bricks that it does not have yet are sampled.
 #[test]
 fn a_mesh_voxelized_again_keeps_its_bricks() {
     let mut app = headless_app();
@@ -84,8 +86,9 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
         regrown += u32::from(now != grid);
         deepened += u32::from(now_band != band);
         if grids.len() == 1 {
-            // Its first field holds most bricks of the smaller of the two: all but some chosen
-            // on one grid and not the other, about one in nine here.
+            // The first field holds most of the bricks of the smaller of the two fields. The
+            // exceptions are bricks that were chosen on one grid but not on the other, here
+            // about one in nine.
             assert!(
                 bricks.held * 20 >= held.min(bricks.count()) * 17,
                 "at {amount}: {bricks:?}, of {held} held"
@@ -96,8 +99,8 @@ fn a_mesh_voxelized_again_keeps_its_bricks() {
     assert!(regrown > 0 && deepened > 0, "{regrown} {deepened}");
 }
 
-/// A rod lying along x, stood upright by a step that turns it. The result reaches the
-/// grid's faces on ±y, which grow until it fits, then shrink to just hold it.
+/// A rod that lies along x is stood upright by a step that turns it. The result reaches the
+/// grid's faces on ±y. These sides grow until it fits, and then shrink to just contain it.
 #[test]
 fn a_rod_stood_upright_comes_out_whole() {
     let mut app = headless_app();
@@ -119,8 +122,8 @@ fn a_rod_stood_upright_comes_out_whole() {
     let world = app.world();
     let room = room(world, rod);
     assert_eq!(room.cut(), [false; 6]);
-    // Room on ±y, where it reaches 0.4 past the mesh's bounds, so the grid holds it with
-    // about two voxels to spare, and none on ±x.
+    // There must be room on ±y, where the result reaches 0.4 past the mesh's bounds, so that the
+    // grid contains it with about two voxels to spare. There must be none on ±x.
     let applied = room.applied().unwrap();
     let grid = world.get::<SdfData>(rod).unwrap().grid;
     let spare = 1.5 * grid.voxel_size;
@@ -143,8 +146,9 @@ fn a_rod_stood_upright_comes_out_whole() {
     );
 }
 
-/// A step that fills the grid, however large, grows it once, finds the extra room makes no
-/// difference, takes it back and says the result is cut off on every side.
+/// This step fills the grid, however large it is. The grid grows once. The extra room turns out
+/// to make no difference, so it is taken back, and the result is reported as cut off on every
+/// side.
 #[test]
 fn a_result_that_fills_the_grid_does_not_grow_it() {
     let mut app = headless_app();
@@ -160,9 +164,9 @@ fn a_result_that_fills_the_grid_does_not_grow_it() {
     assert_eq!(room.applied(), Some(Sides::ZERO));
 }
 
-/// A ground plane under the model runs out of every side but the top, however large the
-/// grid: those sides are cut, the top is not, and the grid stays fitted to the mesh. Moved
-/// towards one of those sides instead, the model gets room there after all.
+/// A ground plane under the model reaches out of every side except the top, however large the
+/// grid is. Those sides are cut, the top is not, and the grid stays fitted to the mesh. If the
+/// model is then moved towards one of those sides, it does get room there.
 #[test]
 fn a_ground_plane_leaves_the_grid_as_it_was() {
     let mut app = headless_app();
@@ -195,8 +199,9 @@ fn a_ground_plane_leaves_the_grid_as_it_was() {
     assert_eq!(room(app.world(), sphere).cut(), [false; 6]);
 }
 
-/// A script caught halfway through an edit that moves the model grows the side it moves
-/// towards; once the edit is done, the room it no longer needs is taken back.
+/// A script is caught halfway through an edit, in a state that moves the model. The side that
+/// the model moves towards grows. Once the edit is finished, that room is no longer needed and
+/// is taken back.
 #[test]
 fn room_a_passing_edit_grew_is_taken_back() {
     let mut app = headless_app();
@@ -210,7 +215,8 @@ fn room_a_passing_edit_grew_is_taken_back() {
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the moved sphere to settle");
-    // Room for the 1 it moved, to within the voxel the grid's margin holds.
+    // This is the room for the distance of 1 that it moved, to within the voxel that the grid's
+    // margin holds.
     let reached = room(app.world(), sphere).reached();
     let voxel = app.world().get::<SdfData>(sphere).unwrap().grid.voxel_size;
     assert!(reached.high.x >= 1.0 - voxel, "{reached:?}");
@@ -221,7 +227,7 @@ fn room_a_passing_edit_grew_is_taken_back() {
         .get_mut(&script)
         .unwrap()
         .text = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }".into();
-    // Back to within an eighth of the sphere's width.
+    // This is back to within an eighth of the sphere's width.
     update_until(&mut app, "the grown room to be taken back", |world| {
         room(world, sphere).reached().high.max_element() <= 0.25
     });
@@ -229,9 +235,10 @@ fn room_a_passing_edit_grew_is_taken_back() {
     assert!(is_offset(app.world(), sphere, 0.0));
 }
 
-/// An offset changed every frame, as a dragged value does, changes the room while the mesh
-/// is being voxelized and its result checked. Once it settles, the result is still the
-/// voxelized mesh, not a texture left unfilled, and the room is what the last offset asks.
+/// An offset changes in every frame, like a value that is being dragged. The room then changes
+/// while the mesh is still being voxelized and its result is being checked. Once everything
+/// settles, the result must still match the voxelized mesh, and not a texture that was never
+/// filled. The room must be what the last offset needs.
 #[test]
 fn a_room_changed_every_frame_settles_on_the_mesh() {
     let mut app = headless_app();
@@ -243,7 +250,7 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
     for frame in 0..40 {
-        // Up and down by more than the band a room shrinks within.
+        // Change it up and down by more than the slack within which room does not shrink.
         let amount = [0.0, 0.6, 1.2, 0.3][frame % 4];
         set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
         super::update(&mut app);
@@ -252,7 +259,8 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     settle(&mut app, sphere, "the pipeline to settle");
     let world = app.world();
     assert!(is_offset(world, sphere, 0.0), "the result is not its input");
-    // The input itself is the sphere: a texture left unfilled would be its input too.
+    // Check that the input itself is the sphere too. If a texture had not been filled, it would
+    // be the step's input as well.
     let grid = world.get::<SdfData>(sphere).unwrap().grid;
     let values = read_back(world, sphere);
     for v in grid.indices() {
@@ -267,19 +275,19 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
     assert_eq!(room(world, sphere).reached(), Sides::ZERO);
 }
 
-/// A body with a thin plate on top, moved up past the grid and then shrunk: the shrink
-/// thins the plate to nothing, leaving values just over zero where it was, past the solid.
-/// Grown room cut back to the solid alone put those values at a face, which counted as
-/// near and grew it again, round after round.
+/// A body with a thin plate on top is moved up past the grid and then shrunk. Shrinking makes
+/// the plate vanish, but leaves values just above zero where it was, outside the solid. When the
+/// room was cut back to the solid alone, those values lay on a face, which counted as close and
+/// made the room grow again, over and over.
 #[test]
 fn a_part_shrunk_to_nothing_after_a_move_settles() {
     let mut app = headless_app();
-    // A unit cube with a plate 0.18 thick standing 1.5 above it.
+    // A unit cube, with a plate 0.18 thick that is 1.5 above it.
     let mut mesh = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
     let plate = Mesh::from(Cuboid::new(0.6, 1.5, 0.18)).translated_by(Vec3::new(0.0, 1.25, 0.0));
     mesh.merge(&plate).unwrap();
     let model = spawn_mesh(&mut app, mesh);
-    // Moved up without saying how far, so the grid grows to fit it.
+    // This moves the model up without saying how far, and the grid must grow to fit it.
     let up = add_script(
         &mut app,
         "import distill::script::sample_sdf;
@@ -287,8 +295,9 @@ fn a_part_shrunk_to_nothing_after_a_move_settles() {
              return sample_sdf(p - vec3<f32>(0.0, 1.5, 0.0));
          }",
     );
-    // Shrunk by more than the plate's half thickness, 0.09, so the plate goes, but by
-    // little enough that it leaves values within two voxels of the surface.
+    // This shrinks the model by more than half the plate's thickness, 0.09, so that the plate
+    // vanishes. It is little enough to leave values there that are within two voxels of a
+    // surface.
     let shrink = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.1; }",
@@ -309,11 +318,11 @@ fn a_part_shrunk_to_nothing_after_a_move_settles() {
     assert_eq!(room(app.world(), model).cut(), [false; 6]);
 }
 
-/// A model squashed flat with its field scaled down to match, which reads past the grid's
-/// edge above it and keeps only a quarter of every distance, so its values at the faces
-/// are small and depend on the grid's room. Room judged from those values grew for a
-/// solid nowhere near the faces, and grew and shrank in turn for ever; the solid needs
-/// none.
+/// This model is squashed flat, and its field is scaled down to match. The step reads past the
+/// grid's edge above the model and only keeps a quarter of every distance, so the values at the
+/// faces are small and depend on the grid's room. When the room followed those values, it grew
+/// for a solid that was nowhere near the faces, and then grew and shrank forever. The solid does
+/// not need any room.
 #[test]
 fn a_result_whose_values_depend_on_the_room_settles() {
     let mut app = headless_app();
@@ -335,12 +344,13 @@ fn a_result_whose_values_depend_on_the_room_settles() {
     }
     assert_eq!(room(app.world(), sphere).applied(), settled);
     assert!(room(app.world(), sphere).is_settled());
-    // Its values are small at the faces, but rise or hold past them: no part is lost.
+    // The values at the faces are small, but they rise or stay the same past them, so no part is
+    // lost.
     assert_eq!(room(app.world(), sphere).heads_past(), [false; 6]);
 }
 
-/// A part a step puts wholly outside the grid, just past a face, leaves no voxel inside it
-/// for room to follow. The face is reported, and the room stays as it was.
+/// A step puts a part completely outside the grid, just past a face. No voxel is inside it, so
+/// there is nothing for the room to follow. The face is reported, and the room stays as it was.
 #[test]
 fn a_part_just_past_the_grid_is_reported() {
     let mut app = headless_app();
@@ -355,7 +365,7 @@ fn a_part_just_past_the_grid_is_reported() {
     let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let applied = room(app.world(), sphere).applied();
 
-    // Solid beyond a plane 0.4 voxels past the +x face.
+    // Everything beyond a plane 0.4 voxels past the +x face is solid.
     let at = grid.min.x + grid.extent().x + 0.4 * grid.voxel_size;
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
@@ -373,14 +383,14 @@ fn a_part_just_past_the_grid_is_reported() {
     assert_eq!(room(app.world(), sphere).applied(), applied);
 }
 
-/// A stud standing on a plate, half a unit above the plate's mesh, added by a step. A rough
-/// look at the result finds the stud before the grid is fitted, so the mesh is voxelized
-/// once, on a grid that holds it.
+/// A step adds a stud on a plate, half a unit higher than the plate's mesh. A rough look at the
+/// result finds the stud before the grid is fitted, so the mesh is only voxelized once, on a
+/// grid that contains it.
 #[test]
 fn a_step_growing_the_model_voxelizes_it_once() {
     let mut app = headless_app();
     let plate = spawn_mesh(&mut app, Cuboid::new(4.0, 1.0, 4.0).into());
-    // A cylinder of radius 0.4 from y = 0.4 to 1.0, on the plate's top at 0.5.
+    // A cylinder with a radius of 0.4, from y = 0.4 to 1.0. The top of the plate is at 0.5.
     let stud = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {
@@ -403,7 +413,7 @@ fn a_step_growing_the_model_voxelizes_it_once() {
         "{:?}",
         grid.bounds()
     );
-    // Room only above, where the stud is.
+    // There is only room at the top, where the stud is.
     let applied = room.applied().unwrap();
     assert!(applied.high.y >= 0.5, "{applied:?}");
     assert_eq!(
@@ -415,8 +425,9 @@ fn a_step_growing_the_model_voxelizes_it_once() {
     assert!(minimums.iter().all(|&m| m > 0.0), "{minimums:?}");
 }
 
-/// A ground plane is found to run out of the largest grid before the mesh is voxelized:
-/// the mesh is voxelized once, on a grid fitted to it, and those sides are cut.
+/// Before the mesh is voxelized, the look finds that a ground plane reaches out of even the
+/// largest grid. The mesh is then voxelized once, on a grid fitted to it, and those sides are
+/// cut.
 #[test]
 fn a_ground_plane_is_cut_without_growing_the_grid() {
     let mut app = headless_app();
@@ -436,9 +447,10 @@ fn a_ground_plane_is_cut_without_growing_the_grid() {
     assert_eq!(room.applied(), Some(Sides::ZERO));
 }
 
-/// An edit that moves the model past the grid is run on the old grid while a rough look
-/// at it is on its way. That run's check of the faces is of a grid the look replaces, so
-/// it grows nothing: the mesh is voxelized once more, on the grid the look asks for.
+/// After an edit that moves the model past the grid, the steps run on the old grid while a rough
+/// look is on its way. The check of that run's faces is for a grid that the look replaces, so it
+/// must not make anything grow. The mesh is only voxelized once more, on the grid that the look
+/// asks for.
 #[test]
 fn an_edit_moving_the_model_voxelizes_it_once_more() {
     let mut app = headless_app();
@@ -463,12 +475,13 @@ fn an_edit_moving_the_model_voxelizes_it_once_more() {
     assert!(room(app.world(), sphere).applied().unwrap().high.x >= 1.0);
 }
 
-/// A spike a step adds, thinner than the cells of a rough look and standing between their
-/// corners, is found by a closer look: the mesh is voxelized once, on a grid that holds it.
+/// A step adds a spike that is thinner than the cells of a rough look and stands between their
+/// corners. A closer look finds it, so the mesh is only voxelized once, on a grid that contains
+/// it.
 #[test]
 fn a_part_thinner_than_a_rough_looks_cells_voxelizes_the_mesh_once() {
     let mut app = headless_app();
-    // 0.03 wide, up to about y = 1.6, with cells about 0.06 a side.
+    // The spike is 0.03 wide and reaches up to about y = 1.6. The cells are about 0.06 wide.
     let spike = add_script(
         &mut app,
         "import distill::sdf::capsule;
@@ -491,13 +504,13 @@ fn a_part_thinner_than_a_rough_looks_cells_voxelizes_the_mesh_once() {
     assert_eq!(applied.high.x + applied.low.y, 0.0, "{applied:?}");
 }
 
-/// A run without room for every brick it asks for is run again, and what it left out is no
-/// reason to take room away: the grid stays as the rough look had it.
+/// A run without enough room for its bricks is repeated. What is missing from it must not take
+/// any room away: the grid stays as the rough look set it.
 #[test]
 fn a_run_short_of_bricks_does_not_change_the_room() {
     let mut app = headless_app();
-    // A ball well past the sphere, full of thin slabs, for many times the bricks the
-    // sphere has the steps given at first.
+    // A ball well outside the sphere, full of thin slabs. It needs many times the bricks that
+    // the steps get at first, based on the sphere.
     let slabs = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {
@@ -514,12 +527,12 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
     assert_eq!(sizes.len(), 1, "{sizes:?}");
 }
 
-/// Another budget has bricks counted again, not the result looked at again: a side found cut
-/// by its runs, which no look saw, stays cut.
+/// If the budget changes, the bricks are counted again, but there is no new look at the result.
+/// A side that the runs found to be cut, and that no look saw, stays cut.
 #[test]
 fn a_side_found_cut_stays_cut_under_another_budget() {
     let mut app = headless_app();
-    // Endless, and too thin for the looks.
+    // This rod has no end, and is too thin for the looks.
     let rod = add_script(
         &mut app,
         "fn sdf(p: vec3<f32>, d: f32) -> f32 {

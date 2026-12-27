@@ -1,6 +1,6 @@
-//! The section, drawn into images: a plane through the middle of a voxelized sphere, square
-//! to the view, seen from the side that is cut away and from the side that is kept, and a
-//! plane tilted across the view.
+//! Tests the section by drawing it into images. A plane through the middle of a voxelized sphere
+//! is seen straight on, both from the side that is cut away and from the side that is kept.
+//! Another plane is tilted relative to the view.
 
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
@@ -14,21 +14,21 @@ use distill_bevy::{RaymarchRenderTarget, SdfData, SectionView};
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
 const MIDDLE: (u32, u32) = (IMAGE_SIZE / 2, IMAGE_SIZE / 2);
-/// How far the camera is from the sphere's centre, along +Z.
+/// The distance from the camera to the sphere's centre, along +Z.
 const DISTANCE: f32 = 4.0;
 const FOV: f32 = std::f32::consts::FRAC_PI_4;
-/// Neither the sphere nor either side of the plane can be this colour.
+/// Neither the sphere nor either side of the plane can have this colour.
 const CLEAR: Color = Color::srgb(1.0, 0.0, 1.0);
 
-/// Where the ray through pixel `(x, y)` meets the plane through the sphere's centre square
-/// to Z, relative to that centre. Image rows run downward.
+/// Where the ray through pixel `(x, y)` meets the plane through the sphere's centre that is
+/// perpendicular to Z, relative to that centre. The rows of an image go downwards.
 fn on_plane(x: u32, y: u32) -> Vec2 {
     let ndc = |i: u32| (i as f32 + 0.5) / IMAGE_SIZE as f32 * 2.0 - 1.0;
     Vec2::new(ndc(x), -ndc(y)) * reach()
 }
 
-/// The ray through pixel `(x, y)`, from the camera, relative to the sphere's centre. Image
-/// rows run downward.
+/// The ray from the camera through pixel `(x, y)`, relative to the sphere's centre. The rows of
+/// an image go downwards.
 fn ray(x: u32, y: u32) -> (Vec3, Vec3) {
     let ndc = |i: u32| (i as f32 + 0.5) / IMAGE_SIZE as f32 * 2.0 - 1.0;
     let slope = (FOV / 2.0).tan();
@@ -38,21 +38,21 @@ fn ray(x: u32, y: u32) -> (Vec3, Vec3) {
     )
 }
 
-/// Half the width the image covers on the plane.
+/// Half the width that the image covers on the plane.
 fn reach() -> f32 {
     DISTANCE * (FOV / 2.0).tan()
 }
 
-/// How far from the sphere's outline and the grid's edge pixels are left out of the checks:
-/// the surface line is drawn two pixels wide, and the field is interpolated between voxels.
+/// Pixels closer than this to the sphere's outline or the grid's edge are not checked. The line
+/// on the surface is two pixels wide, and the field is interpolated between voxels.
 fn margin(voxel: f32) -> f32 {
     let pixel = 2.0 * reach() / IMAGE_SIZE as f32;
     3.0 * pixel.max(voxel)
 }
 
-/// Voxelizes a sphere, puts a section through its centre facing `direction`, cutting away
-/// the side it points to unless `flipped`, and draws it from +Z. Returns the image, the
-/// voxel size and the half-width of the grid.
+/// Voxelizes a sphere, and draws it from +Z with a section through its centre that faces
+/// `direction`. The side that the plane points to is cut away, or the other side if `flipped` is
+/// true. Returns the image, the size of a voxel, and half the width of the grid.
 fn render(direction: Vec3, flipped: bool) -> (Image, f32, f32) {
     let mut app = headless_app();
     app.insert_resource(ClearColor(CLEAR))
@@ -79,7 +79,7 @@ fn render(direction: Vec3, flipped: bool) -> (Image, f32, f32) {
     };
     section.position = section.position_through(&grid, Vec3::ZERO);
     world.insert_resource(section);
-    // The source mesh sits right behind the preview; keep it out of the image.
+    // The source mesh is directly behind the preview, so keep it out of the image.
     world.entity_mut(sphere).insert(RenderLayers::layer(1));
 
     let image = new_image(world, IMAGE_SIZE);
@@ -103,7 +103,8 @@ fn render(direction: Vec3, flipped: bool) -> (Image, f32, f32) {
         Transform::default().looking_to(Vec3::new(-0.5, -0.5, -1.0), Vec3::Y),
     ));
 
-    // A pixel of the plane outside the sphere, and the middle, show once both are drawn.
+    // Once both the plane and the sphere are drawn, they are visible at these two pixels: one on
+    // the plane outside the sphere, and the one in the middle.
     let half = grid.extent().x / 2.0;
     let beside = (0..IMAGE_SIZE)
         .map(|x| (x, IMAGE_SIZE / 2))
@@ -137,8 +138,8 @@ fn pixels() -> impl Iterator<Item = (u32, u32)> {
     (0..IMAGE_SIZE).flat_map(|y| (0..IMAGE_SIZE).map(move |x| (x, y)))
 }
 
-/// The pixels for which `wrong` holds, of those whose rays meet the plane square to Z at a
-/// point `selected`, as a message, or `None` if there are none.
+/// The pixels for which `wrong` returns true, as a message, or `None` if there are none. Only
+/// looks at pixels whose rays meet the plane perpendicular to Z at a point that is `selected`.
 fn failures(
     what: &str,
     selected: impl Fn(Vec2) -> bool,
@@ -148,7 +149,8 @@ fn failures(
     failures_at(what, |(x, y)| selected(on_plane(x, y)), wrong, image)
 }
 
-/// The pixels `selected` for which `wrong` holds, as a message, or `None` if there are none.
+/// The pixels among those `selected` for which `wrong` returns true, as a message, or `None` if
+/// there are none.
 fn failures_at(
     what: &str,
     selected: impl Fn((u32, u32)) -> bool,
@@ -163,8 +165,8 @@ fn failures_at(
     (!bad.is_empty()).then(|| format!("{} pixels {what}, e.g. {:?}", bad.len(), &bad[..1]))
 }
 
-/// Outside the sphere but on the grid, the plane is partly see-through: the clear colour
-/// shows through it, tinted. Off the grid there is no plane.
+/// Outside the sphere but within the grid, the plane is partly transparent, so the background
+/// colour shows through it, tinted. Outside the grid, there is no plane.
 fn assert_plane_around_the_sphere(image: &Image, voxel: f32, half: f32) {
     let margin = margin(voxel);
     let around = |p: Vec2| p.length() > RADIUS + margin && p.abs().max_element() < half - margin;
@@ -189,8 +191,8 @@ fn assert_plane_around_the_sphere(image: &Image, voxel: f32, half: f32) {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
-/// Seen from the side cut away, the plane shows where it crosses the solid, opaque, in
-/// place of the half of the sphere in front of it.
+/// Seen from the side that is cut away, the plane shows where it crosses the solid. It is
+/// opaque, and is seen in place of the half of the sphere in front of it.
 #[test]
 fn the_cut_shows_from_the_side_cut_away() {
     let (image, voxel, half) = render(Vec3::Z, false);
@@ -206,8 +208,8 @@ fn the_cut_shows_from_the_side_cut_away() {
     assert_plane_around_the_sphere(&image, voxel, half);
 }
 
-/// Seen from the side that is kept, the half of the sphere in front of the plane hides it,
-/// and the plane shows only around the sphere.
+/// Seen from the side that is kept, the half of the sphere in front of the plane hides it, and
+/// the plane is only visible around the sphere.
 #[test]
 fn the_kept_side_hides_the_cut() {
     let (image, voxel, half) = render(Vec3::Z, true);
@@ -223,18 +225,20 @@ fn the_kept_side_hides_the_cut() {
     assert_plane_around_the_sphere(&image, voxel, half);
 }
 
-/// A plane tilted 45° about X, through the sphere's centre, cutting away the side above it
-/// and towards the camera. Every ray reaches the plane, through the part cut away or from
-/// the side kept behind it, so wherever the plane crosses the solid it shows, opaque and
-/// blue; where a ray crosses the plane outside the sphere and goes on into the side kept,
-/// the sphere shows through it. The plane is made big enough to cross the grid however it
-/// is tilted; off the grid it is not drawn.
+/// A plane through the sphere's centre, tilted by 45° around X. The side above it, towards the
+/// camera, is cut away. Every ray reaches the plane, either through the part that is cut away or
+/// from the side that is kept behind it.
+///
+/// Wherever the plane crosses the solid, it is visible, opaque and blue. If a ray crosses the
+/// plane outside the sphere and continues into the side that is kept, the sphere shows through
+/// the plane. The plane is large enough to cross the grid at any angle, but is not drawn outside
+/// the grid.
 #[test]
 fn a_tilted_cut_shows_where_it_crosses_the_solid() {
     let normal = Vec3::new(0.0, 1.0, 1.0).normalize();
     let (image, voxel, half) = render(normal, false);
     let margin = margin(voxel);
-    // Where the ray through a pixel meets the plane, and how near it passes the centre.
+    // Where the ray through a pixel meets the plane, and how close to the centre the ray passes.
     let meets = |(x, y)| {
         let (origin, towards) = ray(x, y);
         origin - towards * normal.dot(origin) / normal.dot(towards)
@@ -243,17 +247,17 @@ fn a_tilted_cut_shows_where_it_crosses_the_solid() {
         let (origin, towards) = ray(x, y);
         origin.cross(towards).length() / towards.length()
     };
-    // The plane is slanted to the view, so a pixel covers more of it than of a plane
-    // square to the view, and the line on the surface is wider: leave out three pixels'
-    // worth of plane, as measured where each pixel lands.
+    // The plane is tilted relative to the view. A pixel therefore covers more of it than of a
+    // plane seen straight on, and the line on the surface is wider. Leave out as much of the
+    // plane as three pixels cover, measured where each pixel meets it.
     let margin_at = |(x, y): (u32, u32)| {
         let here = meets((x, y));
         let across = meets((x + 1, y)).distance(here);
         let down = meets((x, y + 1)).distance(here);
         3.0 * across.max(down).max(voxel)
     };
-    // Whether the ray through a pixel crosses the plane outside the sphere and then goes on
-    // through the sphere, so all of what it passes through there is on the side kept.
+    // Whether the ray through a pixel crosses the plane outside the sphere and then goes through
+    // the sphere. All of the sphere that it passes through is then on the side that is kept.
     let kept_behind = |pixel: (u32, u32)| {
         let (origin, towards) = ray(pixel.0, pixel.1);
         let towards = towards.normalize();

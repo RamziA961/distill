@@ -1,5 +1,5 @@
-//! Running a pipeline's steps on the GPU: each step's [`StepProgram`], its script with its
-//! values and what the GPU built from them, and [`GpuSteps`], which runs them.
+//! Runs a pipeline's steps on the GPU. Each step has a [`StepProgram`]: its script with its
+//! values, and what the GPU built from them. [`GpuSteps`] runs these.
 
 use std::{
     ops::Range,
@@ -16,11 +16,13 @@ use distill_gpu::{
     SparseSdf, StepRunner, StepWork, TrueDistances,
 };
 
-/// A script's GPU pipelines. Building them takes from milliseconds to seconds, so each is
-/// built once, when first needed, and shared by every [`ScriptProgram`] it can run.
+/// The GPU pipelines of a script. Building them takes anywhere from milliseconds to seconds.
+/// Each is therefore built once, when it is first needed, and shared by every [`ScriptProgram`]
+/// that it can run.
 struct Pipelines {
     script: Arc<Script>,
-    /// The values they are built with, though they run any that share them.
+    /// The values that the pipelines are built with. They can also run other values, as long as
+    /// the built-in ones are the same.
     values: ScriptValues,
     step: OnceLock<Building<ScriptStep>>,
     look: OnceLock<Building<LookStep>>,
@@ -36,7 +38,8 @@ impl Pipelines {
         }
     }
 
-    /// Whether they run `script`, which they do whatever numbers it loads, with `values`.
+    /// Whether these pipelines can run `script` with `values`. Numbers that the script loads as
+    /// it runs do not matter.
     fn run(&self, script: &Script, values: &ScriptValues) -> bool {
         self.script.shares_programs(script) && self.values.share_pipelines(values)
     }
@@ -46,10 +49,10 @@ impl Pipelines {
 #[derive(Debug)]
 pub(crate) enum StepProgram {
     Script(ScriptProgram),
-    // What runs the built-in ones is built once, in [`GpuSteps`].
+    // What runs the built-in steps is only built once, in [`GpuSteps`].
     TrueDistances,
     RemoveCrumbs {
-        /// How large a piece must be to stay, as a share of the largest.
+        /// How large a piece must be to stay, as a fraction of the largest piece.
         least: f32,
     },
 }
@@ -68,8 +71,8 @@ impl StepProgram {
         }
     }
 
-    /// Whether it must find its input's whole surface within the grid, not only what the
-    /// steps after leave of it.
+    /// Whether the step has to find the whole surface of its input within the grid, and not just
+    /// the part that later steps leave of it.
     pub(crate) fn needs_whole_surface(&self) -> bool {
         match self {
             Self::Script(_) => false,
@@ -77,19 +80,20 @@ impl StepProgram {
         }
     }
 
-    /// Whether it may read its input past the surface: how far its input holds values in
-    /// bricks then follows from how far its output does.
+    /// Whether the step may read its input away from the surface. How far its input holds values
+    /// in bricks then depends on how far its output does.
     pub(crate) fn reads_past_surface(&self) -> bool {
         match self {
             Self::Script(program) => program.pipelines.script.reads_input(),
             Self::TrueDistances => false,
-            // It copies most of its input, so the input must hold all that the next step reads.
+            // This copies most of its input, so the input must hold everything that the next
+            // step reads.
             Self::RemoveCrumbs { .. } => true,
         }
     }
 }
 
-/// A script built for the GPU, with its values. The pipelines last as long as any program
+/// A script built for the GPU, with its values. The pipelines exist for as long as any program
 /// holds them.
 pub(crate) struct ScriptProgram {
     pipelines: Arc<Pipelines>,
@@ -104,7 +108,7 @@ impl ScriptProgram {
         }
     }
 
-    /// What runs it, or why the GPU refuses it, once the GPU has said.
+    /// What runs the script, or why the GPU refuses it. `None` until the GPU has answered.
     fn step(
         &self,
         device: &RenderDevice,
@@ -122,7 +126,8 @@ impl ScriptProgram {
         Some(step.map(|step| step.with_values(self.values.clone())))
     }
 
-    /// What takes a rough look at it, or why the GPU refuses it, once the GPU has said.
+    /// What takes a rough look at the script, or why the GPU refuses it. `None` until the GPU
+    /// has answered.
     fn look(
         &self,
         device: &RenderDevice,
@@ -149,14 +154,15 @@ impl std::fmt::Debug for ScriptProgram {
     }
 }
 
-/// The programs of an entity's steps as they are now, so a run or a rough look builds only
-/// those of steps whose scripts changed.
+/// The programs of an entity's current steps. With these, a run or a rough look only has to
+/// build the steps whose scripts have changed.
 #[derive(Component, Default)]
 pub(crate) struct StepPrograms(Vec<Arc<StepProgram>>);
 
 impl StepPrograms {
-    /// The program running `script` with `values`: with the pipelines of one held, if they
-    /// run it, or new ones, held once [`Self::hold`] is given it.
+    /// The program that runs `script` with `values`. If one of the programs held here has
+    /// pipelines that can run it, those are used. Otherwise it gets new ones, which are held
+    /// once the program is given to [`Self::hold`].
     pub(crate) fn get(&self, script: &Arc<Script>, values: ScriptValues) -> ScriptProgram {
         let held = self
             .0
@@ -175,17 +181,17 @@ impl StepPrograms {
         }
     }
 
-    /// Holds `programs`, those the steps now run, and lets go of the rest.
+    /// Holds `programs`, which the steps now run, and lets go of all others.
     pub(crate) fn hold(&mut self, programs: impl Iterator<Item = Arc<StepProgram>>) {
         self.0 = programs.collect();
     }
 }
 
-/// What runs steps from one sparse field into another.
+/// Runs steps from one sparse field into another.
 pub(crate) struct GpuSteps {
     runner: StepRunner,
-    /// What a step that cannot run does instead: pass its input through, in a run and in
-    /// a rough look.
+    /// A step that passes its input through. This is used in place of a step that cannot run,
+    /// both in a run and in a rough look.
     identity: ScriptStep,
     identity_look: LookStep,
     true_distances: TrueDistances,
@@ -218,8 +224,8 @@ impl GpuSteps {
         })
     }
 
-    /// Whether each of `programs` is built, or refused, for [`Self::work`] to be given it.
-    /// Has any not yet begun built.
+    /// Whether each of `programs` has been built or refused, so that it can be given to
+    /// [`Self::work`]. Starts building any that have not been started yet.
     pub(crate) fn are_built<'a>(
         &self,
         device: &RenderDevice,
@@ -230,7 +236,7 @@ impl GpuSteps {
         })
     }
 
-    /// As [`Self::are_built`], for [`Self::corners_work`].
+    /// The same as [`Self::are_built`], but for [`Self::corners_work`].
     pub(crate) fn looks_are_built<'a>(
         &self,
         device: &RenderDevice,
@@ -241,12 +247,12 @@ impl GpuSteps {
         })
     }
 
-    /// The work running `program` from `input` into `output`. A script the GPU refuses
-    /// passes its input through, and its error is given.
+    /// The work that runs `program` from `input` into `output`. If the GPU refuses a script, the
+    /// work passes its input through, and the error is returned.
     ///
     /// # Panics
     ///
-    /// Before [`Self::are_built`] says it is built.
+    /// If [`Self::are_built`] has not yet said that the program is built.
     pub(crate) fn work(
         &self,
         device: &RenderDevice,
@@ -287,13 +293,14 @@ impl GpuSteps {
         }
     }
 
-    /// The work running `program` from `input` into `output` at their cells' corners alone,
-    /// nudging what it reads by `nudge`: see [`StepRunner::corners_work`]. A script the GPU
-    /// refuses passes its input through, as in a run, which reports it.
+    /// The work that runs `program` from `input` into `output`, only at the corners of their
+    /// cells. The values that it reads are moved by `nudge`: see [`StepRunner::corners_work`].
+    /// If the GPU refuses a script, the work passes its input through, as it does in a run,
+    /// which reports the error.
     ///
     /// # Panics
     ///
-    /// Before [`Self::looks_are_built`] says it is built.
+    /// If [`Self::looks_are_built`] has not yet said that the program is built.
     pub(crate) fn corners_work(
         &self,
         device: &RenderDevice,
@@ -325,8 +332,8 @@ impl GpuSteps {
 
 const BUILT_FIRST: &str = "steps wait for what runs them to be built";
 
-/// Whether `is_built` says so of every script of `programs`, asking of each, as that has it
-/// built.
+/// Whether `is_built` returns true for every script of `programs`. It is always called for each
+/// of them, because calling it also starts building the script.
 fn all_built<'a>(
     programs: impl Iterator<Item = &'a Arc<StepProgram>>,
     is_built: impl Fn(&ScriptProgram) -> bool,
@@ -337,7 +344,7 @@ fn all_built<'a>(
     })
 }
 
-/// The work of several steps, one after another: its items are all of theirs, in order.
+/// The work of several steps, one after another. Its items are those of all the steps, in order.
 pub(crate) struct StepsWork(Vec<StepWork>);
 
 impl StepsWork {
@@ -345,18 +352,18 @@ impl StepsWork {
         Self(steps)
     }
 
-    /// How many steps' work it is.
+    /// The number of steps.
     pub(crate) fn steps(&self) -> usize {
         self.0.len()
     }
 
-    /// How many items it has.
+    /// The number of items.
     pub(crate) fn items(&self) -> u32 {
         self.0.iter().map(StepWork::items).sum()
     }
 
-    /// Records `part` of its items, calling `done` after the last of each step's with the
-    /// step's index: the next step may write over what it wrote.
+    /// Records `part` of the items. After the last item of each step, calls `done` with the
+    /// step's index, because the next step may write over what that step wrote.
     pub(crate) fn record_part(
         &self,
         device: &RenderDevice,
@@ -387,8 +394,8 @@ impl std::fmt::Debug for GpuSteps {
     }
 }
 
-/// The render world's [`GpuSteps`], shared with the main world, which reads back steps'
-/// outputs that were not kept.
+/// The render world's [`GpuSteps`]. The main world has them too, to read back outputs of steps
+/// that were not kept.
 #[derive(Resource, Clone)]
 pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
 
@@ -403,13 +410,13 @@ mod tests {
         Arc::new(Script::compile(SOURCE).unwrap_or_else(|e| panic!("{e}")))
     }
 
-    /// The program running `script` with `value` for its `amount`.
+    /// The program that runs `script` with `amount` set to `value`.
     fn amount(programs: &StepPrograms, script: &Arc<Script>, value: f64) -> ScriptProgram {
         programs.get(script, script.values(&[("amount", value)]).unwrap())
     }
 
-    /// A step keeps its pipelines whatever its values become and wherever it moves among
-    /// the steps; the same text compiled again gets new ones.
+    /// A step keeps its pipelines when its values change and when it moves to another position.
+    /// If the same text is compiled again, it gets new ones.
     #[test]
     fn a_step_keeps_its_pipelines_until_its_script_changes() {
         let script = script();
@@ -435,8 +442,8 @@ mod tests {
         assert!(!Arc::ptr_eq(&again.pipelines, &pipelines));
     }
 
-    /// Pipelines no step runs any more go, so a script edited does not gather them for each
-    /// version it passed.
+    /// Pipelines are dropped when no step uses them any more. Editing a script therefore does
+    /// not leave behind the pipelines of every version.
     #[test]
     fn pipelines_go_once_no_step_runs_them() {
         let mut programs = StepPrograms::default();

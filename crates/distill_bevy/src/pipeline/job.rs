@@ -1,5 +1,5 @@
-//! Recording a run on the GPU, in the render world: its steps, in order, spread over frames
-//! as they are long, then the checks of what they wrote.
+//! Records a run on the GPU, in the render world. The steps are recorded in order, followed by
+//! the checks of what they wrote. A long run is spread over several frames.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -47,7 +47,8 @@ impl Plugin for RunJobPlugin {
         let device = render_app.world().resource::<RenderDevice>().clone();
         render_app.init_resource::<SparseFields>().add_systems(
             Render,
-            // Before any job takes the fields it reads, or adds those it writes.
+            // Do this before any job takes the fields that it reads, or adds those that it
+            // writes.
             forget_fields
                 .after(RenderSystems::PrepareAssets)
                 .before(RecordJobs)
@@ -88,50 +89,54 @@ impl Plugin for RunJobPlugin {
     }
 }
 
-/// Forgets the sparse fields no handle names any more, as a new grid or a step previewed
-/// in place of another leaves them.
+/// Forgets the sparse fields that no handle refers to any more. These are left behind by a new
+/// grid, or when another step is previewed.
 fn forget_fields(mut fields: ResMut<SparseFields>) {
     fields.forget_dropped();
 }
 
-/// In the main world when what runs steps could not be built on the GPU: no step runs, and
-/// each pipeline's result is its voxelized mesh.
+/// Exists in the main world if the passes that run steps could not be built on the GPU. No step
+/// runs then, and the result of each pipeline is its voxelized mesh.
 #[derive(Resource)]
 pub(super) struct StepsUnavailable;
 
-/// A run the main world wants, until the render world reports back.
+/// A run that the main world wants. It stays until the render world reports back.
 #[derive(Component, Clone)]
 pub(super) struct PendingRun {
     pub(super) grid: SdfGrid,
-    /// Whether to check the result's faces: only for an entity whose grid makes room.
+    /// Whether to check the result's faces. This is only done for an entity whose grid makes
+    /// room.
     check_faces: bool,
     pub(super) passes: Vec<Pass>,
     /// What each step computes.
     pub(super) recipe: Arc<[StepRecipe]>,
-    /// The pipeline's result: the last step's, or the voxelized mesh without steps.
+    /// The pipeline's result: the output of the last step, or the voxelized mesh if there are no
+    /// steps.
     pub(super) result: FieldHandle,
-    /// The step whose output it keeps for the preview, and the field.
+    /// The step whose output is kept for the preview, and the field for it.
     pub(super) preview: Option<(usize, FieldHandle)>,
-    /// The fields it keeps, by the step whose output each holds, for reading back.
+    /// The fields that are kept for reading back, by the step whose output each holds.
     pub(super) kept: Vec<(usize, FieldId)>,
-    /// The field steps between write, if any does.
+    /// The field that the steps in between write, if there are any.
     pub(super) scratch: Option<FieldHandle>,
-    /// The fields it keeps, to measure how steep they are.
+    /// The fields that are kept and whose steepness is measured.
     pub(super) measure: Vec<FieldId>,
-    /// The voxelized mesh the pipeline starts from, and how far from its surface it holds
+    /// The voxelized mesh that the pipeline starts from, and how far from its surface it holds
     /// values in bricks.
     pub(super) source: FieldHandle,
     pub(super) source_band: Band,
-    /// Which run this is, as [`StepOutputs::generation`] counts them.
+    /// The number of this run, as counted by [`StepOutputs::generation`].
     pub(super) generation: u64,
-    /// The bricks each step's output holds, within the budget and what the GPU holds.
+    /// The number of bricks that each step's output holds. It stays within the budget and within
+    /// what the GPU can hold.
     pub(super) capacity: u32,
 }
 
 impl PendingRun {
-    /// A run of `wanted`'s steps from the mesh `voxelized`, giving what `asked` says into
-    /// fields of `outputs`, which counts it: each with room for the bricks `expected` of it,
-    /// if known, and at most `most_bricks`.
+    /// A run of the steps of `wanted`, starting from the mesh `voxelized`. It produces what
+    /// `asked` says, and writes it into fields of `outputs`, which also counts the run. Each
+    /// field has room for the bricks that are `expected`, if that is known, and for at most
+    /// `most_bricks`.
     pub(super) fn new(
         wanted: &Wanted,
         asked: &Asked,
@@ -150,7 +155,7 @@ impl PendingRun {
 
         let schedule = schedule(&wanted.running(), asked.preview);
         let fields = RunFields::take(&schedule, source.clone(), &mut outputs.spare);
-        // Each pass reads what the one before wrote, the first the voxelized mesh.
+        // Each pass reads what the one before it wrote. The first reads the voxelized mesh.
         let mut input_band = source_band;
         let passes = schedule
             .iter()
@@ -205,35 +210,39 @@ impl PendingRun {
 pub(super) struct Pass {
     pub(super) step: usize,
     program: Arc<StepProgram>,
-    /// How far from its surface its output holds values in bricks.
+    /// How far from its surface the pass's output holds values in bricks.
     pub(super) band: Band,
     input: FieldId,
-    /// How far from its surface its input holds values in bricks.
+    /// How far from its surface the pass's input holds values in bricks.
     input_band: Band,
-    /// Held while the run is, so the field it writes is not forgotten meanwhile.
+    /// Kept for as long as the run exists, so that the field that it writes is not forgotten in
+    /// the meantime.
     output: FieldHandle,
 }
 
-/// Running an entity's [`PendingRun`]: its passes, in order, spread over frames as they are
-/// long.
+/// Carries out an entity's [`PendingRun`]. Its passes run in order, and a long run is spread
+/// over several frames.
 pub(super) struct Run;
 
-/// What the main world hears once a run is submitted.
+/// What the main world is told once a run has been submitted.
 pub(super) struct RunDone {
-    /// The fields it kept, by the step whose output each holds.
+    /// The fields that the run kept, by the step whose output each holds.
     pub(super) kept: Vec<(usize, Arc<SparseSdf>)>,
-    /// Steps the GPU refused, which passed their input through instead.
+    /// The steps that the GPU refused to run. They passed their input through instead.
     pub(super) errors: Vec<(usize, ScriptError)>,
-    /// The check of the result's faces, if one was asked for, to read back once submitted.
+    /// The check of the result's faces, if one was asked for. It can be read back once the run
+    /// has been submitted.
     pub(super) faces: Option<FaceProbe>,
-    /// How steep each field the run wrote is, to read back once submitted, with the fields.
+    /// How steep each field that the run wrote is, together with those fields. It can be read
+    /// back once the run has been submitted.
     pub(super) steepness: Option<(SteepnessProbe, Vec<FieldId>)>,
-    /// What each step asked for and found, in the order they ran, to read back once
-    /// submitted.
+    /// What each step asked for and found, in the order in which they ran. It can be read back
+    /// once the run has been submitted.
     pub(super) count: StepCounts,
-    /// How it computed its steps' outputs, to compute again those it did not keep.
+    /// How the run computed the outputs of its steps, for computing those again that it did not
+    /// keep.
     pub(super) replay: Replay,
-    /// The voxelized mesh's field and each it kept.
+    /// The voxelized mesh's field, and each field that the run kept.
     pub(super) fields: HashMap<FieldId, Arc<SparseSdf>>,
 }
 
@@ -247,18 +256,18 @@ pub(super) struct RunJob {
     kept: Vec<(usize, FieldId)>,
     measure: Vec<FieldId>,
     capacity: u32,
-    /// What is recorded so far, until all of it is.
+    /// What has been recorded so far, until everything has been.
     recording: Option<Recording>,
 }
 
-/// A run partly recorded: its slabs' items are those of its passes' work.
+/// A run that is partly recorded. The items of its slabs are those of its passes' work.
 struct Recording {
     slabs: Slabs,
     work: StepsWork,
-    /// What each pass writes.
+    /// The field that each pass writes.
     outputs: Vec<Arc<SparseSdf>>,
     tally: BrickTally,
-    /// Steps the GPU refused, which passed their input through instead.
+    /// The steps that the GPU refused to run. They passed their input through instead.
     errors: Vec<(usize, ScriptError)>,
 }
 
@@ -273,7 +282,7 @@ pub(super) struct GpuSteepnessCheck(SteepnessCheck);
 impl RenderJob for Run {
     type Request = Read<PendingRun>;
     type Filter = ();
-    /// A run asked for later replaces one not yet extracted.
+    /// If a later run is asked for before this one has been extracted, it replaces this one.
     type Key = u64;
     type Job = RunJob;
     type Done = RunDone;
@@ -312,9 +321,9 @@ impl RenderJob for Run {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
-        // Without it, `queue_runs` plans no pass.
+        // Without this, `queue_runs` plans no passes.
         let steps = steps.as_ref().map(|steps| steps.0.clone());
-        // Not before the voxelizer has given the mesh's field.
+        // Wait until the voxelizer has made the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
         if !job.passes.is_empty() && steps.is_none() {
@@ -380,8 +389,9 @@ impl RenderJob for Run {
 }
 
 impl RunJob {
-    /// Its passes' work, by `steps`, without which it has none, none of it recorded yet. The
-    /// mesh's field is one of `fields`, and those the passes write join them.
+    /// Plans the work of the passes, using `steps`; without them, there is no work. Nothing is
+    /// recorded yet. The mesh's field is one of `fields`, and the fields that the passes write
+    /// are added to them.
     fn plan(
         &self,
         steps: Option<&GpuSteps>,
@@ -403,8 +413,8 @@ impl RunJob {
                 input.banded(pass.input_band),
                 output.banded(pass.band),
             );
-            // Checked before it got here, so an error is the GPU refusing the script, which
-            // passes its input through.
+            // The script was checked before it got here, so an error means that the GPU refused
+            // it. The step then passes its input through.
             errors.extend(error.map(|error| (pass.step, error)));
             work.push(step);
             outputs.push(output);
@@ -421,8 +431,9 @@ impl RunJob {
 }
 
 impl Pass {
-    /// The field it writes. Made exactly as large as the run says, so a step computed again
-    /// gives the bricks it did here; and one so made is written again, not made anew.
+    /// The field that the pass writes. It is made exactly as large as the run says, so that a
+    /// step that is computed again gives out the same bricks as it did here. If there already is
+    /// a field of that size, it is written again.
     fn output_field(
         &self,
         device: &RenderDevice,

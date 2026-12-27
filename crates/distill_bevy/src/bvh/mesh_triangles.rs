@@ -19,7 +19,7 @@ pub enum MeshTrianglesError {
     IndexOutOfRange { index: usize, vertex_count: usize },
 }
 
-/// Reads the triangles of a triangle-list mesh, indexed or not.
+/// Reads the triangles of a triangle-list mesh, with or without indices.
 pub fn mesh_triangles(mesh: &Mesh) -> Result<Vec<Triangle>, MeshTrianglesError> {
     let topology = mesh.primitive_topology();
     if topology != PrimitiveTopology::TriangleList {
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn reads_unindexed_triangles_and_ignores_a_partial_one() {
-        // Four vertices: one whole triangle, one left over.
+        // There are four vertices: one whole triangle, and one vertex left over.
         let triangles = mesh_triangles(&mesh(PrimitiveTopology::TriangleList)).unwrap();
         assert_eq!(triangles.len(), 1);
     }

@@ -1,9 +1,10 @@
-//! The types the preview's shaders read, laid out as the WESL declares them.
+//! The types that the preview's shaders read, with the same layout as in the WESL code.
 
 use bevy::{prelude::*, render::render_resource::ShaderType};
 use distill_core::SdfGrid;
 
-/// An [`SdfGrid`] passed to shaders as `SdfGrid` (see distill_gpu's `common_types.wesl`).
+/// An [`SdfGrid`], in the form that shaders read it: `SdfGrid` in distill_gpu's
+/// `common_types.wesl`.
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
 pub struct GpuSdfGrid {
     pub min: Vec3,

@@ -1,5 +1,5 @@
-//! A BVH over each mesh's triangles, which voxelizing walks to find the closest triangle
-//! and the winding number.
+//! A BVH over the triangles of each mesh. Voxelizing searches it for the closest triangle and
+//! for the winding number.
 
 use bevy::prelude::*;
 use distill_core::{Bvh, BvhError};
@@ -40,7 +40,7 @@ pub struct BvhTargetMarker;
 
 type AwaitingBvh = (With<BvhTargetMarker>, Without<FieldSource>);
 
-/// Builds a BVH for each mesh that awaits one, once it has loaded.
+/// Builds a BVH for each mesh that is waiting for one, once the mesh has loaded.
 fn bvh_system(
     mut commands: Commands,
     mesh_handles: Query<(Entity, &Mesh3d), AwaitingBvh>,

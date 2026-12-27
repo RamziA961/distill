@@ -1,5 +1,5 @@
-//! The main world's systems that take a grid through its rounds of fitting, each asking
-//! the render world for the next look or forecast and taking what the last found.
+//! The systems in the main world that take a grid through its rounds of fitting. Each asks the
+//! render world for the next look or forecast, and takes in what the last one found.
 
 use bevy::{ecs::query::QueryData, prelude::*, render::renderer::RenderDevice};
 use distill_core::Aabb;
@@ -38,15 +38,15 @@ impl Plugin for FittingPlugin {
             )
                 .chain()
                 .after(ScriptSystems)
-                // So a mesh is voxelized on the grid fitted for it.
+                // Run first, so that a mesh is voxelized on the grid that was fitted for it.
                 .before(VoxelizationSystems),
         );
     }
 }
 
-/// Leaves an entity whose [`SdfPipeline`] was removed as one that never had one: its mesh is
-/// voxelized again, with no room, as fine as set and no deeper than its surface, if its
-/// steps had it otherwise.
+/// Resets an entity whose [`SdfPipeline`] was removed, as if it had never had one. The mesh is
+/// voxelized again with no extra room, at the resolution that is set, and no deeper than its
+/// surface needs, unless it already is.
 fn forget_pipelines(
     mut commands: Commands,
     mut removed: RemovedComponents<SdfPipeline>,
@@ -67,7 +67,7 @@ fn forget_pipelines(
     }
 }
 
-/// What `take_looks` reads and writes of each entity.
+/// The components that `take_looks` reads and writes.
 type Looking<'a> = (
     &'a mut Fitting,
     &'a mut GridRoom,
@@ -77,8 +77,8 @@ type Looking<'a> = (
     Option<&'a Coarsened>,
 );
 
-/// Takes what each rough look that has arrived found: the room its steps need, and how far
-/// each reads.
+/// Takes in what each rough look found, once it has arrived: the room that the steps need, and
+/// how far each step reads.
 fn take_looks(
     mut commands: Commands,
     done: Res<JobsDone<Look>>,
@@ -86,7 +86,7 @@ fn take_looks(
     mut query: Query<Looking>,
 ) {
     for (entity, request, found) in done.take() {
-        // The entity may have been despawned meanwhile, or its pipeline removed.
+        // In the meantime, the entity may have been despawned, or its pipeline removed.
         let Ok((mut fitting, mut room, mut reads, look, source, coarsened)) = query.get_mut(entity)
         else {
             continue;
@@ -126,11 +126,10 @@ fn take_looks(
     }
 }
 
-/// Fits `room` to what a rough look at `steps` found, over a mesh with bounds `mesh` and
-/// `free` reach, and takes how far it found each step reads into `reads`. Where
-/// the result reaches does not wait on how far the steps read: if that could not be read
-/// back, the room is fitted all the same, `reads` keeps what it had, and the error is
-/// returned.
+/// Fits `room` to what a rough look at `steps` found, for a mesh with the bounds `mesh` and
+/// `free` reach. Also stores in `reads` how far each step reads. The room does not depend on how
+/// far the steps read. If that could not be read back, the room is fitted anyway, `reads` stays
+/// as it was, and the error is returned.
 fn take_look(
     room: &mut GridRoom,
     reads: &mut StepReads,
@@ -144,7 +143,7 @@ fn take_look(
     Ok(())
 }
 
-/// What `take_forecasts` reads and writes of each entity.
+/// The components that `take_forecasts` reads and writes.
 type Forecasting<'a> = (
     &'a mut Fitting,
     &'a Forecast,
@@ -152,15 +151,15 @@ type Forecasting<'a> = (
     Option<&'a Coarsened>,
 );
 
-/// Ends the round of each forecast that has arrived: the mesh is voxelized again, if its
-/// grid, its resolution or its band is not the one fitted, or it could not be.
+/// Ends the round of each forecast that has arrived. The mesh is voxelized again if its grid,
+/// its resolution or its band differs from what was fitted, or if voxelizing it failed.
 fn take_forecasts(
     mut commands: Commands,
     done: Res<JobsDone<ForecastJob>>,
     mut query: Query<Forecasting>,
 ) {
     for (entity, request, fit) in done.take() {
-        // The entity may have been despawned meanwhile, or its pipeline removed.
+        // In the meantime, the entity may have been despawned, or its pipeline removed.
         let Ok((mut fitting, forecast, voxelized, was)) = query.get_mut(entity) else {
             continue;
         };
@@ -168,7 +167,8 @@ fn take_forecasts(
             continue;
         }
         let mut entity = commands.entity(entity);
-        // Not counted: as fine as set, for the runs to say whether it is too fine.
+        // The bricks could not be counted. Use the resolution that is set, and let the runs show
+        // whether it is too fine.
         let (count, coarsened, holds) = fit.map_or((None, None, forecast.holds), |fit| {
             (Some(fit.count), fit.coarsened, fit.holds)
         });
@@ -220,7 +220,7 @@ fn take_forecasts(
     }
 }
 
-/// What `read_face_checks` reads and writes of each entity.
+/// The components that `read_face_checks` reads and writes.
 type Checking<'a> = (
     Entity,
     &'a mut GridRoom,
@@ -229,15 +229,15 @@ type Checking<'a> = (
     Option<&'a VoxelizedSdf>,
 );
 
-/// Reads back each check of a result's faces that has arrived, fitting each side's room to
-/// the solid it found.
+/// Reads back each check of a result's faces that has arrived, and fits the room on each side to
+/// the solid that it found.
 fn read_face_checks(device: Option<Res<RenderDevice>>, mut rooms: Query<Checking>) {
     let Some(device) = device else {
         return;
     };
     for (entity, mut room, fitting, source, voxelized) in rooms.iter_mut() {
-        // Read once the grid has been fitted to its steps, as it goes on from the room that
-        // gives.
+        // Only read this once the grid has been fitted to its steps, because it adjusts the room
+        // that the fitting gives.
         if !(room.steps()).is_some_and(|steps| fitting.is_fitted_to(steps)) {
             continue;
         }
@@ -245,8 +245,8 @@ fn read_face_checks(device: Option<Res<RenderDevice>>, mut rooms: Query<Checking
             continue;
         };
         let grid = *grid;
-        // A check of a grid since replaced says nothing of the room the new one needs; the
-        // new grid's run is checked in turn.
+        // If the check was for a grid that has since been replaced, it says nothing about the
+        // room that the new grid needs. The new grid's run is checked in turn.
         if voxelized.is_none_or(|voxelized| {
             voxelized.grid != grid || Some(voxelized.room) != room.applied()
         }) {
@@ -268,8 +268,9 @@ fn read_face_checks(device: Option<Res<RenderDevice>>, mut rooms: Query<Checking
     }
 }
 
-/// Warns of faces the field newly heads below zero just past, as a part lying outside the
-/// grid would have it, once each, not on every check while it stays.
+/// Warns about faces where the field newly heads below zero just past the grid, which suggests
+/// that a part lies outside it. Each is warned about once, and not on every check for as long as
+/// it stays that way.
 fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
     let new: Vec<_> = (FACE_NAMES.iter().zip(before.iter().zip(now)))
         .filter(|(_, (before, now))| *now && !**before)
@@ -284,7 +285,7 @@ fn warn_heads_past(entity: Entity, before: [bool; 6], now: [bool; 6]) {
     }
 }
 
-/// What `fit_grids` reads and writes of each entity.
+/// The components that `fit_grids` reads and writes.
 #[derive(QueryData)]
 #[query_data(mutable)]
 struct ToFit {
@@ -301,10 +302,13 @@ struct ToFit {
     coarsened: Option<&'static Coarsened>,
 }
 
-/// Begins a round of fitting for each entity whose steps have changed, goes on with one
-/// whose look is in, and has bricks counted again when anything else the grid is fitted to
-/// changes, or a run shows a coarsened mesh's steps to take clearly fewer. A mesh a run took
-/// too many bricks on is voxelized coarser.
+/// Moves the fitting of every entity along:
+///
+/// - Begins a round if its steps have changed.
+/// - Continues a round once its look has arrived.
+/// - Has bricks counted again if anything else that the grid is fitted to has changed, or if a
+///   run showed that the steps on a coarsened mesh take clearly fewer.
+/// - Voxelizes the mesh coarser if a run took too many bricks on it.
 fn fit_grids(
     mut commands: Commands,
     assets: PipelineAssets,
@@ -327,7 +331,7 @@ fn fit_grids(
         coarsened,
     } in query.iter_mut()
     {
-        // Until every script has loaded, what the grid needs is not known.
+        // What the grid needs is only known once every script has loaded.
         let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
             continue;
         };
@@ -353,7 +357,8 @@ fn fit_grids(
                 continue;
             }
             Stage::Looked(steps) => steps,
-            // The grid of the last round is not shown yet, or not known not to fit.
+            // The grid of the last round is not shown yet, and it is not yet known to be
+            // unsuitable.
             Stage::Idle if fitting.has_fitted() && !is_shown(voxelized, shown, &fitting, most) => {
                 continue;
             }
@@ -396,7 +401,7 @@ fn fit_grids(
             });
         } else if let Some(voxelized) = voxelized
             && let Some(ran) = fitting.overran(voxelized.field.id(), most)
-            // Another is on its way otherwise.
+            // Otherwise, another run is on its way.
             && ran.is_of(&needs)
         {
             fitting_on();
@@ -405,8 +410,9 @@ fn fit_grids(
     }
 }
 
-/// Whether an entity's mesh, `voxelized`, is on the grid `shown`, or will not be: it could
-/// not be voxelized, or a run on it took more than `most` bricks.
+/// Whether `voxelized`, the mesh of an entity, is on the grid `shown`, or never will be. The
+/// latter is the case if it could not be voxelized, or if a run on it took more than `most`
+/// bricks.
 fn is_shown(
     voxelized: Option<&VoxelizedSdf>,
     shown: Option<&SdfData>,
@@ -427,9 +433,11 @@ fn longest(source: &FieldSource) -> f32 {
     (bounds.max - bounds.min).max_element()
 }
 
-/// The rough look to take at what `steps`, new to an entity, make of `source`, voxelized at
-/// about `resolution`; or `None`, with `room` fitted to the mesh alone, where none run, or
-/// left to the runs, where there is nothing to look around.
+/// The rough look to take at the result of `steps`, which are new to an entity, on `source`,
+/// voxelized at about `resolution`.
+///
+/// Returns `None` if no look is needed. If no steps run, `room` is fitted to the mesh alone. If
+/// there is nothing to look around, the room is left to the runs.
 fn look_at(
     steps: &StepSet,
     room: &mut GridRoom,
@@ -467,9 +475,9 @@ mod tests {
     use super::*;
     use crate::voxelization::Progress;
 
-    /// A look whose readings could not be read back still fits the room to where the result
-    /// reaches, and leaves the readings as they were; one whose readings came back takes
-    /// them.
+    /// If a look's readings of how far steps read could not be read back, the room is still
+    /// fitted to how far the result reaches, and the readings stay as they were. If they did
+    /// come back, they are used.
     #[test]
     fn a_look_fits_the_room_whether_or_not_its_readings_came_back() {
         let mesh = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
@@ -511,8 +519,8 @@ mod tests {
         assert_eq!(reads.reads(), vec![found]);
     }
 
-    /// A mesh being voxelized is waited for; one that could not be is not, so that new steps
-    /// have it tried again.
+    /// The fitting waits for a mesh that is being voxelized. It does not wait for one that could
+    /// not be voxelized, so that new steps get another try.
     #[test]
     fn a_mesh_that_failed_to_voxelize_is_not_waited_for() {
         let grid = SdfGrid {

@@ -1,20 +1,29 @@
-//! Fitting each entity's grid to its steps: the room it leaves around the mesh, how fine
-//! its voxels are, and how deep the voxelized mesh holds its values.
+//! Fits the grid of each entity to its steps. This decides how much room the grid leaves around
+//! the mesh, how fine its voxels are, and how deep the voxelized mesh holds its values.
 //!
-//! It goes in rounds, each for one set of steps. A rough look finds where their result
-//! reaches, which gives the room, and how far each step reads, which gives the bands. A
-//! forecast then counts the bricks they take in that room, which gives the resolution. Only
-//! then is the mesh voxelized, once, on a grid with all three.
+//! Fitting goes in rounds, each for one set of steps:
 //!
-//! A round begun is finished though the steps change meanwhile, and the next is for the
-//! steps as they then are; nor does one begin before the grid of the last is shown. So a
-//! value dragged has its grid follow it, a round behind, however fast it changes.
+//! 1. A rough look finds how far the result of the steps reaches, which gives the room. It also
+//!    finds how far each step reads, which gives the bands.
+//! 2. A forecast counts the bricks that the steps take in that room, which gives the resolution.
+//! 3. The mesh is voxelized, just once, on a grid with all three.
 //!
-//! Runs check what a round found, as corners miss detail finer than a cell: a run says how
-//! far the result reaches, how far its steps read and how many bricks they took. More room
-//! or deeper bands are counted again; too many bricks have the mesh voxelized coarser; and
-//! clearly fewer than a coarsened mesh was fitted for are counted again. A run says so only
-//! of what it ran: its steps, its bands and the voxelized mesh it started from.
+//! A round is always finished, even if the steps change in the meantime. The next round is for
+//! the steps as they are then, and only begins once the grid of the last round is shown. So
+//! while a value is dragged, the grid follows it, one round behind, however fast the value
+//! changes.
+//!
+//! Corners miss detail that is finer than a cell, so runs check what a round found. A run says
+//! how far the result reaches, how far its steps read and how many bricks they took. This has
+//! the following effects:
+//!
+//! - If more room or deeper bands are needed, the bricks are counted again.
+//! - If there are too many bricks, the mesh is voxelized coarser.
+//! - If a coarsened mesh was fitted for clearly more bricks than the run took, they are counted
+//!   again.
+//!
+//! A run only says something about what it ran: its steps, its bands, and the voxelized mesh
+//! that it started from.
 
 use bevy::prelude::*;
 use distill_core::SdfGrid;
@@ -27,14 +36,14 @@ mod systems;
 
 pub(super) use systems::FittingPlugin;
 
-/// The most times the bricks counted a run is thought to take.
+/// A run is never assumed to take more than this many times the bricks that were counted.
 const MOST_UNSEEN: f32 = 2.0;
 
-/// How much smaller a run must show [`Unseen::times`] to be for bricks to be counted again:
-/// less would not make the mesh much finer.
+/// Bricks are only counted again if a run shows that [`Unseen::times`] is smaller by at least
+/// this factor. A smaller difference would not make the mesh much finer.
 const CLEARLY_FEWER: f32 = 0.9;
 
-/// How far fitting an entity's grid to its steps has got: see the [module](self).
+/// The progress of fitting an entity's grid to its steps: see the [module](self).
 #[derive(Component, Default)]
 pub(crate) struct Fitting {
     stage: Stage,
@@ -45,101 +54,104 @@ pub(crate) struct Fitting {
     unseen: Option<Unseen>,
 }
 
-/// Where a round of fitting is.
+/// The stage that a round of fitting is in.
 #[derive(Default)]
 enum Stage {
-    /// None is under way.
+    /// No round is under way.
     #[default]
     Idle,
     /// Waiting for a rough look.
     Looking(RequestId),
-    /// The look at these steps is in: their bricks are to be counted.
+    /// The rough look at these steps has arrived. The next thing is to count their bricks.
     Looked(StepSet),
     /// Waiting for a forecast.
     Counting(RequestId),
 }
 
-/// All that a grid is fitted to: it is fitted again when any of it changes.
+/// Everything that a grid is fitted to. If any of it changes, the grid is fitted again.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Needs {
-    /// What the steps compute, by their fingerprint.
+    /// What the steps compute, as a fingerprint.
     pub(super) steps: u64,
-    /// The room the grid leaves around the mesh.
+    /// The room that the grid leaves around the mesh.
     pub(super) room: Sides,
-    /// How much further than the surface's band the voxelized mesh holds, and the output of
-    /// each step that runs.
+    /// How much further than the surface's band the voxelized mesh holds its values, and the
+    /// same for the output of each step that runs.
     pub(super) mesh_band: MeshBand,
     pub(super) bands: Vec<MeshBand>,
-    /// The resolution set, and the most bricks a field may take.
+    /// The resolution that is set, and the most bricks that a field may take.
     pub(super) resolution: u32,
     pub(super) most: u32,
 }
 
-/// A grid fitted.
+/// A grid that has been fitted.
 struct Fitted {
     needs: Needs,
-    /// What the forecast found, unless the bricks could not be counted.
+    /// What the forecast found, or `None` if the bricks could not be counted.
     count: Option<Count>,
-    /// How many times the bricks counted a run was thought to take.
+    /// How many times the counted bricks a run was assumed to take.
     unseen: f32,
-    /// Whether they were counted again for a run that took clearly fewer.
+    /// Whether this was a recount, made because a run took clearly fewer bricks.
     recounted: bool,
 }
 
-/// What a forecast counted at the resolution it chose.
+/// What a forecast counted at the resolution that it chose.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Count {
     pub(super) resolution: u32,
-    /// The bricks the field that takes the most needs, as its corners show.
+    /// The number of bricks needed by the field that takes the most, judging by its corners.
     pub(super) corners: u32,
-    /// Those a run is thought to take.
+    /// The number of bricks that a run is expected to take.
     pub(super) expected: u32,
 }
 
-/// The bricks a run took, and all that they follow from.
+/// The number of bricks that a run took, and everything that this number depends on.
 pub(super) struct Ran {
-    /// The fingerprints of its steps, and of their scripts.
+    /// The fingerprints of the run's steps and of their scripts.
     pub(super) steps: u64,
     pub(super) scripts: u64,
-    /// The band the output of each step that ran held.
+    /// The band that the output of each step held.
     pub(super) bands: Vec<Band>,
-    /// The voxelized mesh it started from, its grid and its resolution.
+    /// The voxelized mesh that the run started from, its grid and its resolution.
     pub(super) mesh: FieldId,
     pub(super) grid: SdfGrid,
     pub(super) resolution: u32,
-    /// The most bricks a field of it took.
+    /// The largest number of bricks that one of its fields took.
     pub(super) bricks: u32,
 }
 
 impl Ran {
-    /// Whether it ran the steps `needs` is of, each output held as deep as it says. One that
-    /// ran none, as where the GPU cannot, holds no outputs, and is of the mesh's bricks.
+    /// Whether this run had the steps that `needs` describes, with each output held as deep as
+    /// it says. If the GPU cannot run steps, the run has none. It then has no outputs, and its
+    /// bricks are those of the mesh.
     fn is_of(&self, needs: &Needs) -> bool {
         let bands = needs.bands.iter().map(|band| band.on(&self.grid));
         self.steps == needs.steps && (self.bands.is_empty() || self.bands.iter().copied().eq(bands))
     }
 }
 
-/// How many times the bricks counted a run took, more than 1 where detail is finer than a
-/// cell, and the scripts it was of. Forecasts of the same scripts go by it, so a value
-/// dragged near the limit does not have the mesh voxelized too finely, and then coarser,
-/// on every change.
+/// How many times the counted bricks a run took, and which scripts it ran. This is more than 1
+/// if there is detail finer than a cell. Forecasts for the same scripts use this number.
+/// Otherwise, dragging a value near the limit would voxelize the mesh too finely and then
+/// coarser again, on every change.
 struct Unseen {
     scripts: u64,
     times: f32,
-    /// Whether a run on coarse voxels has shown fewer than one on finer voxels then took: it
-    /// is not believed again, or every change would have the mesh voxelized finer and back.
+    /// Set if a run on coarse voxels suggested fewer bricks than a run on finer voxels then
+    /// took. Such a run is not believed again for these scripts. Otherwise, every change would
+    /// voxelize the mesh finer and then coarser again.
     misled: bool,
 }
 
 impl Fitting {
-    /// Whether the grid has been fitted to some steps, so that the mesh can be voxelized.
+    /// Whether the grid has been fitted to any steps yet. The mesh can only be voxelized after
+    /// that.
     pub(crate) fn has_fitted(&self) -> bool {
         self.fitted.is_some()
     }
 
-    /// Whether the grid is fitted to the steps of fingerprint `steps`, with nothing under
-    /// way.
+    /// Whether the grid is fitted to the steps with the fingerprint `steps`, and no round is
+    /// under way.
     pub(super) fn is_fitted_to(&self, steps: u64) -> bool {
         matches!(self.stage, Stage::Idle) && self.fitted_to(steps).is_some()
     }
@@ -148,31 +160,33 @@ impl Fitting {
         (self.fitted.as_ref()).filter(|fitted| fitted.needs.steps == steps)
     }
 
-    /// The bricks a run of the steps of fingerprint `steps` is thought to take, if counted.
+    /// The number of bricks that a run of the steps with the fingerprint `steps` is expected to
+    /// take, if they were counted.
     pub(super) fn expected(&self, steps: u64) -> Option<u32> {
         Some(self.fitted_to(steps)?.count?.expected)
     }
 
-    /// Takes what a run took.
+    /// Takes in what a run took.
     pub(super) fn ran(&mut self, ran: Ran) {
         self.ran = Some(ran);
         self.learn();
     }
 
-    /// Ends a round with the grid `fitted`. The last run says nothing of it unless the
+    /// Ends a round, with the grid `fitted`. The last run only says something about it if the
     /// voxelized mesh is `kept`.
     fn fit(&mut self, fitted: Fitted, kept: bool) {
         self.stage = Stage::Idle;
         self.fitted = Some(fitted);
         if kept {
-            // It may have run these steps while their bricks were counted.
+            // The last run may have had these steps, and ended while their bricks were being
+            // counted.
             self.learn();
         } else {
             self.ran = None;
         }
     }
 
-    /// How many times the bricks counted the last run took, if it is of what was counted.
+    /// How many times the counted bricks the last run took, if it was a run of what was counted.
     fn shown(&self) -> Option<f32> {
         let (ran, fitted) = (self.ran.as_ref()?, self.fitted.as_ref()?);
         let count = fitted.count?;
@@ -182,7 +196,7 @@ impl Fitting {
         })
     }
 
-    /// Has forecasts go by what the last run took, if it is of what was counted.
+    /// Makes later forecasts use what the last run took, if it was a run of what was counted.
     fn learn(&mut self) {
         let (Some(times), Some(ran), Some(fitted)) = (self.shown(), &self.ran, &self.fitted) else {
             return;
@@ -201,14 +215,13 @@ impl Fitting {
         });
     }
 
-    /// The last run, if it started from the voxelized `mesh` and took more than `most`
-    /// bricks.
+    /// The last run, if it started from the voxelized `mesh` and took more than `most` bricks.
     fn overran(&self, mesh: FieldId, most: u32) -> Option<&Ran> {
         (self.ran.as_ref()).filter(|ran| ran.mesh == mesh && ran.bricks > most)
     }
 
-    /// Whether a run from the voxelized `mesh` has shown the steps fitted to take clearly
-    /// fewer bricks than their grid was fitted for, and may be believed.
+    /// Whether a run from the voxelized `mesh` has shown that the steps take clearly fewer
+    /// bricks than their grid was fitted for, and can be believed.
     fn takes_clearly_fewer(&self, mesh: FieldId) -> bool {
         let of_mesh = self.ran.as_ref().is_some_and(|ran| ran.mesh == mesh);
         let misled = self.unseen.as_ref().is_some_and(|unseen| unseen.misled);
@@ -219,13 +232,13 @@ impl Fitting {
         of_mesh && !misled && self.fitted.as_ref().is_some_and(fewer)
     }
 
-    /// Whether the bricks of the steps of fingerprint `steps` were counted again for a run
-    /// that took clearly fewer.
+    /// Whether the bricks of the steps with the fingerprint `steps` were counted again because a
+    /// run took clearly fewer.
     fn was_recounted(&self, steps: u64) -> bool {
         self.fitted_to(steps).is_some_and(|fitted| fitted.recounted)
     }
 
-    /// How many times the bricks counted of `steps` a run of them is thought to take.
+    /// How many times the counted bricks a run of `steps` is expected to take.
     fn unseen(&self, steps: &StepSet) -> f32 {
         (self.unseen.as_ref())
             .filter(|unseen| unseen.scripts == steps.scripts)
@@ -259,8 +272,8 @@ mod tests {
         outside: 0.0,
     };
 
-    /// Fitted to steps 1, whose one output holds the surface's band, with 800 bricks counted
-    /// at 512 and a run thought to take `unseen` times that.
+    /// A grid fitted to steps 1, whose single output holds the surface's band. 800 bricks were
+    /// counted at a resolution of 512, and a run is expected to take `unseen` times that.
     fn fitted(unseen: f32) -> Fitting {
         Fitting {
             fitted: Some(Fitted {
@@ -284,7 +297,7 @@ mod tests {
         }
     }
 
-    /// A run of steps 1, of scripts 7, from `mesh`.
+    /// A run of steps 1, with scripts 7, starting from `mesh`.
     fn run(mesh: &FieldHandle, band: MeshBand, resolution: u32, bricks: u32) -> Ran {
         Ran {
             steps: 1,
@@ -297,14 +310,15 @@ mod tests {
         }
     }
 
-    /// What a run took past its forecast counts for the same scripts with other values, not
-    /// for others, whose detail is their own.
+    /// If a run takes more bricks than its forecast said, later forecasts take this into account
+    /// for the same scripts with other values. It does not apply to other scripts, which have
+    /// detail of their own.
     #[test]
     fn detail_a_forecast_missed_is_expected_of_the_same_scripts_alone() {
         let mesh = FieldHandle::new();
         let mut fitting = fitted(1.0);
-        // At another resolution than was counted, or with other bands, a run says nothing of
-        // the count.
+        // If the resolution or the bands differ from what was counted, the run says nothing
+        // about the count.
         fitting.ran(run(&mesh, MeshBand::default(), 256, 1200));
         assert_eq!(fitting.unseen(&steps(1, 7)), 1.0);
         fitting.ran(run(&mesh, DEEP, 512, 1200));
@@ -314,8 +328,8 @@ mod tests {
         assert_eq!(fitting.unseen(&steps(3, 8)), 1.0);
     }
 
-    /// A run counts against the voxelized mesh it started from alone, and against needs only
-    /// if its steps and their bands are theirs.
+    /// A run only counts against the voxelized mesh that it started from. It only counts against
+    /// needs that have the same steps and bands.
     #[test]
     fn a_run_says_nothing_of_another_mesh_or_other_bands() {
         let (mesh, again) = (FieldHandle::new(), FieldHandle::new());
@@ -335,8 +349,8 @@ mod tests {
         assert!(run(&mesh, MeshBand::default(), 512, 1200).is_of(&needs));
     }
 
-    /// Bricks are counted again once a run shows clearly fewer than were expected, not a few
-    /// fewer, nor more.
+    /// Bricks are counted again if a run took clearly fewer than expected. They are not if it
+    /// took slightly fewer, or more.
     #[test]
     fn clearly_fewer_bricks_than_expected_are_noticed() {
         let mesh = FieldHandle::new();
@@ -348,8 +362,9 @@ mod tests {
         }
     }
 
-    /// A run of the steps before, back while these are counted, does not say these take fewer;
-    /// one of these does, though it came back before they were counted.
+    /// If a run of the previous steps comes back while the new steps are being counted, it does
+    /// not show that the new steps take fewer bricks. A run of the new steps does, even if it
+    /// came back before they were counted.
     #[test]
     fn only_a_run_of_the_steps_fitted_shows_them_to_take_fewer() {
         let mesh = FieldHandle::new();
@@ -370,13 +385,13 @@ mod tests {
         fitting.fit(next(2), true);
         assert!(fitting.takes_clearly_fewer(mesh.id()));
         assert!(!fitting.takes_clearly_fewer(FieldHandle::new().id()));
-        // On another mesh, it says nothing.
+        // For another mesh, it says nothing.
         fitting.fit(next(2), false);
         assert!(!fitting.takes_clearly_fewer(mesh.id()));
     }
 
-    /// Once a recount has had a run take too many, runs that show fewer are not believed of
-    /// those scripts, whatever their values.
+    /// If a recount leads to a run that takes too many bricks, later runs that show fewer are no
+    /// longer believed for those scripts, whatever their values.
     #[test]
     fn scripts_that_misled_a_recount_are_not_recounted() {
         let mesh = FieldHandle::new();
@@ -391,7 +406,7 @@ mod tests {
         assert_eq!(fitting.unseen(&steps(2, 8)), 1.0);
     }
 
-    /// Where the GPU cannot run steps, a run is of none, and still counts for the mesh.
+    /// If the GPU cannot run steps, a run has none, but still counts for the mesh.
     #[test]
     fn a_run_of_no_steps_counts_for_the_mesh() {
         let mesh = FieldHandle::new();

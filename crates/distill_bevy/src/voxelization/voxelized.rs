@@ -1,5 +1,5 @@
-//! What a voxelized mesh's entity holds: its grid and field, how far from its surface the
-//! field holds values in bricks, and the field it was voxelized into before.
+//! What the entity of a voxelized mesh holds: its grid and field, how far from its surface the
+//! field holds values in bricks, and the field that the mesh was voxelized into before.
 
 use bevy::prelude::*;
 use distill_core::{BRICK, SdfGrid};
@@ -8,46 +8,46 @@ use distill_gpu::{Band, ChosenBricks};
 use super::{Coarsened, Sides};
 use crate::sdf::FieldHandle;
 
-/// An entity's mesh, voxelized: the grid it covers, in the mesh's space, and its field.
+/// The voxelized mesh of an entity: the grid that it covers, in the mesh's space, and its field.
 /// Script steps read it to write the entity's [`crate::SdfData`].
 #[derive(Component, Debug)]
 pub struct VoxelizedSdf {
     pub grid: SdfGrid,
-    /// The room left around the mesh's bounds, which the grid was fitted to.
+    /// The room around the mesh's bounds that the grid was fitted to.
     pub(crate) room: Sides,
-    /// The resolution the grid was fitted with, and the most bricks it may take.
+    /// The resolution that the grid was fitted with, and the most bricks that it may take.
     pub(super) resolution: u32,
     pub(super) most_bricks: u32,
-    /// The bricks it took, once voxelized.
+    /// The number of bricks that it took, once it has been voxelized.
     pub(super) bricks: ChosenBricks,
-    /// How far from its surface its field holds values in bricks, in model units: the
-    /// entity's [`MeshBand`] as it was voxelized.
+    /// How far from its surface the field holds values in bricks, in model units. This is the
+    /// entity's [`MeshBand`] at the time it was voxelized.
     pub(crate) band: MeshBand,
-    /// Whether it is of no mesh, and so exact everywhere with no bricks.
+    /// Whether there is no mesh. The field is then exact everywhere, and has no bricks.
     pub(crate) blank: bool,
     pub(crate) field: FieldHandle,
     pub(super) progress: Progress,
 }
 
-/// How far voxelizing a mesh into its field has got.
+/// The progress of voxelizing a mesh into its field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Progress {
     #[default]
     Waiting,
     /// The field has been submitted to the GPU.
     Done,
-    /// It could not be voxelized; it is tried again when its grid is next fitted.
+    /// The mesh could not be voxelized. This is tried again the next time its grid is fitted.
     Failed,
 }
 
 impl VoxelizedSdf {
-    /// How far from its surface its field holds values in bricks, past the band every field
-    /// holds, in model units: as far as the pipeline's first step reads it.
+    /// How far from its surface the field holds values in bricks, beyond the band that every
+    /// field holds, in model units. This is as far as the pipeline's first step reads.
     pub fn band(&self) -> MeshBand {
         self.band
     }
 
-    /// How far from its surface its field is exact, for the pipeline's first step to read.
+    /// How far from its surface the field is exact, for the pipeline's first step to read.
     pub(crate) fn exact_band(&self) -> Band {
         if self.blank {
             Band::EVERYWHERE
@@ -60,20 +60,21 @@ impl VoxelizedSdf {
         self.progress == Progress::Done
     }
 
-    /// Whether voxelizing it failed, so nothing will run on it.
+    /// Whether voxelizing failed, so that nothing will run on it.
     pub(crate) fn has_failed(&self) -> bool {
         self.progress == Progress::Failed
     }
 
-    /// The bricks it took, once voxelized: those sampled, and those copied from the field
-    /// its mesh was voxelized into before.
+    /// The number of bricks that it took, once it has been voxelized: those that were sampled,
+    /// and those that were copied from the field that the mesh was voxelized into before.
     pub fn bricks(&self) -> ChosenBricks {
         self.bricks
     }
 
-    /// How many bricks to give each step's output at first, before a run has shown what they
-    /// take: twice the mesh's, as steps that add surface need more, or as many as the grid's
-    /// faces have cells with no mesh, enough for a shape about its size.
+    /// How many bricks to give each step's output at first, before a run has shown how many it
+    /// takes. This is twice as many as the mesh has, because steps that add surface need more.
+    /// Without a mesh, it is the number of cells on the grid's faces, which is enough for a
+    /// shape of about that size.
     pub(crate) fn first_capacity(&self) -> u32 {
         if self.blank {
             let cells = self.grid.resolution.map(|n| n.div_ceil(BRICK));
@@ -83,14 +84,15 @@ impl VoxelizedSdf {
         }
     }
 
-    /// The resolution its voxels are of: that asked for, or coarser for a grid too large
-    /// at it.
+    /// The resolution that its voxel size belongs to. This is the one that was asked for, or a
+    /// coarser one if the grid would be too large.
     pub(crate) fn resolution(&self) -> u32 {
         self.resolution
     }
 
-    /// Has `entity`'s mesh, voxelized as this, voxelized again, for another room or band,
-    /// from the bricks it holds. One not voxelized yet leaves those it was to start from.
+    /// Has the mesh of `entity`, which was voxelized as this, voxelized again with other room or
+    /// another band, using the bricks that it holds. If it has not been voxelized yet, the
+    /// bricks that it was going to start from are kept.
     pub(crate) fn voxelize_again(&self, entity: &mut EntityCommands) {
         if self.is_voxelized() {
             entity.insert(HeldBricks {
@@ -101,8 +103,9 @@ impl VoxelizedSdf {
         entity.remove::<VoxelizedSdf>();
     }
 
-    /// Has `entity`'s mesh, voxelized as this, voxelized again as coarse as `bricks`, which it
-    /// or its steps turned out to take, need to fit in `most`.
+    /// Has the mesh of `entity`, which was voxelized as this, voxelized again with a coarser
+    /// grid. It or its steps turned out to take `bricks`, and the new grid is coarse enough for
+    /// them to fit in `most`.
     pub(crate) fn coarsen(&self, entity: &mut EntityCommands, bricks: u32, most: u32) {
         let deep = self.band.deep_cells(&self.grid);
         let resolution = Coarsened::refit(self.resolution, bricks, most, deep);
@@ -122,19 +125,18 @@ impl VoxelizedSdf {
     }
 }
 
-/// On an entity whose mesh is voxelized again, the field it was voxelized into before,
-/// until it is: its bricks are copied rather than sampled again where the voxels are the
-/// same.
+/// The field that an entity's mesh was voxelized into before, kept while the mesh is voxelized
+/// again. Where the voxels are the same, its bricks are copied instead of sampled again.
 #[derive(Component)]
 pub(super) struct HeldBricks {
     pub(super) grid: SdfGrid,
     pub(super) field: FieldHandle,
 }
 
-/// How much further from its surface than the band every field holds an entity's voxelized
-/// mesh holds its values in bricks, in model units, inside and outside: as far as its
-/// pipeline's first step reads it. Its pipeline sets it before the mesh is first voxelized,
-/// and voxelizes the mesh again when it changes.
+/// How much further from its surface an entity's voxelized mesh holds its values in bricks than
+/// every field does, in model units, inside and outside. This is as far as its pipeline's first
+/// step reads. The pipeline sets it before the mesh is first voxelized, and voxelizes the mesh
+/// again when it changes.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct MeshBand {
     pub inside: f32,
@@ -142,13 +144,13 @@ pub struct MeshBand {
 }
 
 impl MeshBand {
-    /// How many cells deeper than the surface's its band is on `grid`, inside and outside
+    /// How many cells deeper than the surface's band this is on `grid`, inside and outside
     /// together.
     pub(crate) fn deep_cells(self, grid: &SdfGrid) -> f32 {
         (self.inside.max(0.0) + self.outside.max(0.0)) / grid.voxel_size / BRICK as f32
     }
 
-    /// Its band on `grid`, in voxels: the surface's, and as far again as it says.
+    /// The whole band on `grid`, in voxels: the surface's band, plus what this adds.
     pub(crate) fn on(self, grid: &SdfGrid) -> Band {
         let voxels = |units: f32| units.max(0.0) / grid.voxel_size;
         Band {
@@ -160,7 +162,7 @@ impl MeshBand {
 
 #[cfg(test)]
 impl VoxelizedSdf {
-    /// A mesh on `grid` at `resolution`, as far voxelized as `progress` says.
+    /// A mesh on `grid` at `resolution`, with the given `progress`.
     pub(crate) fn at(grid: SdfGrid, resolution: u32, progress: Progress) -> Self {
         Self {
             grid,
