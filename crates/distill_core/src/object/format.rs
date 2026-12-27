@@ -16,6 +16,8 @@ use super::{
 };
 use crate::{TriangleMesh, WorkBox};
 
+#[cfg(test)]
+mod tests;
 mod v1;
 
 distill_format::formats! {

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Object {
     pub format: u32,
     pub source: Source,
@@ -14,6 +15,7 @@ pub struct Object {
 
 /// What the steps start from.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub enum Source {
     /// The name of the `.glb` file in the zip that holds the mesh.
     Mesh(String),
@@ -23,6 +25,7 @@ pub enum Source {
 
 /// A step, with either `script` or `built_in` set.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -30,7 +33,8 @@ pub struct Step {
     pub enabled: bool,
     #[serde(
         default,
-        with = "distill_format::bare",
+        serialize_with = "distill_format::bare::serialize",
+        deserialize_with = "distill_format::bare::deserialize",
         skip_serializing_if = "Option::is_none"
     )]
     pub built_in: Option<Operation>,
@@ -41,7 +45,8 @@ pub struct Step {
     /// The script comes last, so that a step's settings can be read before it.
     #[serde(
         default,
-        with = "distill_format::bare",
+        serialize_with = "distill_format::bare::serialize",
+        deserialize_with = "distill_format::bare::deserialize",
         skip_serializing_if = "Option::is_none"
     )]
     pub script: Option<String>,
@@ -52,6 +57,7 @@ fn enabled() -> bool {
 }
 
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub enum Operation {
     TrueDistances,
     RemoveCrumbs,

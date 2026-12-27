@@ -18,3 +18,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+distill_format = { path = "../distill_format", features = ["check"] }
+schemars = { workspace = true }
