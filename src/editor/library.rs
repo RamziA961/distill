@@ -21,15 +21,17 @@ use crate::{
     ready_made::{Category, READY_MADE, ReadyMade, in_words},
 };
 
+use crate::theme::{self, PRIMARY, padding, space};
+
 /// The button that adds a step with a blank script.
 pub const BLANK: &str = "Blank script";
 
 const COLUMNS: usize = 5;
 const PICTURE: egui::Vec2 = egui::vec2(104.0, 78.0);
 /// The space around a card's picture. There is also space for its title under the picture.
-const CARD_MARGIN: f32 = 4.0;
+const CARD_MARGIN: f32 = space::SMALL;
 const TITLE_HEIGHT: f32 = 22.0;
-const GAP: f32 = 8.0;
+const GAP: f32 = space::MEDIUM;
 /// The width of the list of categories.
 const CATEGORIES_WIDTH: f32 = 84.0;
 /// The height that everything in the window except the cards needs.
@@ -164,7 +166,7 @@ fn draw(
     };
     let measuring = (size.of(&object, &pipeline.steps)).is_err_and(|error| error.is_not_ready());
     let ctx = contexts.ctx_mut()?;
-    let (chosen, left) = dialog::modal(ctx, "library", dialog::MARGIN, |ui, on_top| {
+    let (chosen, left) = dialog::modal(ctx, "library", |ui, on_top| {
         contents(ui, open, on_top, model.is_empty())
     });
     open.chosen = open.chosen.take().or(chosen);
@@ -188,7 +190,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     let cards_width = columns * card_width + (columns - 1.0) * GAP;
     // Leave room next to the cards for a scroll bar.
     ui.set_width(CATEGORIES_WIDTH + GAP + cards_width + GAP);
-    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+    theme::spaced(ui);
 
     // Do this before the search field takes the keys.
     let (moved, enter) = ui.input_mut(|input| {
@@ -206,10 +208,10 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
         (moved, pressed(egui::Key::Enter))
     });
 
-    ui.label(egui::RichText::new("Add a step").size(15.0).strong());
+    theme::title(ui, "Add a step");
     let search = egui::TextEdit::singleline(&mut open.search)
         .hint_text("Search")
-        .margin(egui::vec2(8.0, 6.0))
+        .margin(padding::FIELD)
         .desired_width(f32::INFINITY);
     let search = text_field(ui, egui::Id::new("step search"), search).response;
     // Do this after drawing the field, so that the key that opened the window is not typed into
@@ -289,7 +291,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
             }
             Some(card) => {
                 ui.label(&card.does);
-                ui.label(egui::RichText::new(&card.when).color(dialog::QUIET));
+                theme::quiet(ui, &card.when);
             }
             None => {
                 ui.label("Nothing like that yet. Try another word, or write it yourself.");
@@ -319,12 +321,10 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
 fn categories(ui: &mut egui::Ui, shown: &mut Option<Category>) {
     ui.vertical(|ui| {
         ui.set_width(CATEGORIES_WIDTH);
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = space::SMALL;
         for category in std::iter::once(None).chain(Category::iter().map(Some)) {
             let name = category.map_or("All", |category| category.into());
-            let row = egui::Button::selectable(*shown == category, name)
-                .min_size(egui::vec2(CATEGORIES_WIDTH, 24.0));
-            if ui.add(row).clicked() {
+            if theme::tab(ui, *shown == category, name) {
                 *shown = category;
             }
         }
@@ -340,11 +340,11 @@ fn draw_card(ui: &mut egui::Ui, card: &Card, picked: bool) -> egui::Response {
     });
     let visuals = ui.visuals();
     let (fill, text) = match picked {
-        true => (visuals.selection.bg_fill, visuals.selection.stroke.color),
+        true => (PRIMARY.fill, PRIMARY.on_fill),
         false => (visuals.faint_bg_color, visuals.text_color()),
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, dialog::ROUNDING, fill);
+    painter.rect_filled(rect, theme::ROUNDING, fill);
     let picture = egui::Rect::from_min_size(rect.min + egui::Vec2::splat(CARD_MARGIN), PICTURE);
     let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     painter.image(card.picture.id(), picture, whole, egui::Color32::WHITE);

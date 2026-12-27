@@ -40,6 +40,7 @@ mod scene;
 #[cfg(not(target_family = "wasm"))]
 mod settings;
 mod source_view;
+mod theme;
 #[cfg(test)]
 mod ui_tests;
 mod warnings;

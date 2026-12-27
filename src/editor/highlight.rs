@@ -14,6 +14,8 @@ use wgsl_parse::lexer::{Lexer, Token};
 
 use super::notes::Note;
 
+use crate::theme::script;
+
 /// How strongly the line of a note is tinted in the note's colour.
 const MARKED_LINE: f32 = 0.15;
 
@@ -130,9 +132,9 @@ fn is_type_name(name: &str) -> bool {
 /// and the part that it is about is underlined.
 pub(super) fn layout(ui: &egui::Ui, text: &str, notes: &[Note]) -> LayoutJob {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let palette = Palette::new(ui.visuals());
+    let plain = ui.visuals().text_color();
     let marks: Vec<_> = (notes.iter())
-        .map(|note| (note, note.line(text), note.severity.color(ui.visuals())))
+        .map(|note| (note, note.line(text), note.severity.color()))
         .collect();
     let cuts: Vec<usize> = (marks.iter())
         .flat_map(|(note, line, _)| [line.start, line.end, note.span.start, note.span.end])
@@ -153,7 +155,7 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, notes: &[Note]) -> LayoutJob {
                 byte_range: ByteIndex(range.start)..ByteIndex(range.end),
                 format: TextFormat {
                     font_id: font.clone(),
-                    color: palette.colour(kind),
+                    color: colour(kind, plain),
                     background: on_line.map_or(Color32::TRANSPARENT, |(.., color)| {
                         color.gamma_multiply(MARKED_LINE)
                     }),
@@ -168,30 +170,15 @@ pub(super) fn layout(ui: &egui::Ui, text: &str, notes: &[Note]) -> LayoutJob {
     job
 }
 
-struct Palette {
-    dark: bool,
-    text: Color32,
-}
-
-impl Palette {
-    fn new(visuals: &egui::Visuals) -> Self {
-        Self {
-            dark: visuals.dark_mode,
-            text: visuals.text_color(),
-        }
-    }
-
-    fn colour(&self, kind: Kind) -> Color32 {
-        let (dark, light) = match kind {
-            Kind::Comment => ((130, 130, 130), (120, 120, 120)),
-            Kind::Keyword => ((198, 120, 221), (150, 40, 170)),
-            Kind::Type => ((86, 182, 194), (20, 120, 140)),
-            Kind::Number => ((209, 154, 102), (170, 90, 20)),
-            Kind::Attribute => ((229, 192, 123), (140, 110, 0)),
-            Kind::Plain => return self.text,
-        };
-        let (r, g, b) = if self.dark { dark } else { light };
-        Color32::from_rgb(r, g, b)
+/// The colour of `kind`. Plain text has the colour `text`.
+fn colour(kind: Kind, text: Color32) -> Color32 {
+    match kind {
+        Kind::Comment => script::COMMENT,
+        Kind::Keyword => script::KEYWORD,
+        Kind::Type => script::TYPE,
+        Kind::Number => script::NUMBER,
+        Kind::Attribute => script::ATTRIBUTE,
+        Kind::Plain => text,
     }
 }
 

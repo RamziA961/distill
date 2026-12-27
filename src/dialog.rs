@@ -1,20 +1,15 @@
-//! The look that is shared by everything that opens over the window: questions and errors in the
-//! middle, and the Export panel.
+//! What opens in the middle of the window and has to be closed first, such as questions and
+//! errors.
 
 use bevy_egui::egui;
 
-use crate::editor::Icon;
-
-/// The space around the content of a dialog.
-pub const MARGIN: i8 = 14;
-pub const ROUNDING: u8 = 6;
-/// The colour of explanations. It is quieter than other text, but still easy to read.
-pub const QUIET: egui::Color32 = egui::Color32::from_gray(150);
-pub const FAILED: egui::Color32 = egui::Color32::from_rgb(240, 120, 105);
+use crate::{
+    editor::Icon,
+    theme::{self, padding, space},
+};
 
 /// The width of a dialog without its margins, in logical pixels.
 const WIDTH: f32 = 340.0;
-const BUTTON: egui::Vec2 = egui::vec2(84.0, 30.0);
 
 /// Shows `contents` in the middle of the window, above everything else, which gets no clicks or
 /// keys until it is closed. Everything that asks the user something in this way uses this
@@ -26,10 +21,9 @@ const BUTTON: egui::Vec2 = egui::vec2(84.0, 30.0);
 pub fn modal<T>(
     ctx: &egui::Context,
     id: &str,
-    margin: i8,
     contents: impl FnOnce(&mut egui::Ui, bool) -> T,
 ) -> (T, bool) {
-    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(margin);
+    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(padding::DIALOG);
     let modal = egui::Modal::new(egui::Id::new(id)).frame(frame);
     let layer = modal.area.layer();
     let on_top = ctx.memory(|memory| memory.top_modal_layer().is_none_or(|top| top == layer));
@@ -55,27 +49,28 @@ pub fn show<T>(
     body: &str,
     buttons: impl FnOnce(&mut egui::Ui, bool) -> T,
 ) -> (T, bool) {
-    modal(ctx, id, MARGIN + 4, |ui, on_top| {
+    modal(ctx, id, |ui, on_top| {
         ui.set_width(WIDTH);
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        theme::spaced(ui);
         ui.horizontal_top(|ui| {
             ui.label(
                 egui::RichText::new(Icon::Failed.glyph())
-                    .size(20.0)
-                    .color(FAILED),
+                    .size(theme::ICON_SIZE)
+                    .color(theme::ERROR.color),
             );
             ui.vertical(|ui| {
-                ui.add_space(1.0);
-                ui.add(egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap());
+                theme::title(ui, title);
                 if !body.is_empty() {
-                    quiet(ui, body);
+                    theme::quiet(ui, body);
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(space::MEDIUM);
         let row = egui::Layout::right_to_left(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(WIDTH, BUTTON.y), row, |ui| buttons(ui, on_top))
-            .inner
+        ui.allocate_ui_with_layout(egui::vec2(WIDTH, theme::BUTTON_HEIGHT), row, |ui| {
+            buttons(ui, on_top)
+        })
+        .inner
     })
 }
 
@@ -84,7 +79,7 @@ pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
     let (title, body) = what_and_why(error);
     let (closed, left) = show(ctx, "error", title, &body, |ui, on_top| {
         let enter = on_top && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        main_button(ui, "OK") || enter
+        theme::main_button(ui, "OK") || enter
     });
     closed || left
 }
@@ -101,37 +96,6 @@ fn what_and_why(error: &str) -> (&str, String) {
         why.push('.');
     }
     (what, why)
-}
-
-/// Draws `text` as an explanation.
-pub fn quiet(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(egui::RichText::new(text).color(QUIET)).wrap());
-}
-
-/// The button that the user most likely wants, with a filled background. Returns whether it was
-/// clicked.
-pub fn main_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let look = ui.visuals().selection;
-    let text = egui::RichText::new(text).color(look.stroke.color);
-    add_button(ui, egui::Button::new(text).fill(look.bg_fill))
-}
-
-/// A button for another choice. Returns whether it was clicked.
-pub fn button(ui: &mut egui::Ui, text: &str) -> bool {
-    add_button(ui, egui::Button::new(text))
-}
-
-/// A button for a choice that loses something. Returns whether it was clicked.
-pub fn losing_button(ui: &mut egui::Ui, text: &str) -> bool {
-    add_button(
-        ui,
-        egui::Button::new(egui::RichText::new(text).color(FAILED)),
-    )
-}
-
-fn add_button(ui: &mut egui::Ui, button: egui::Button) -> bool {
-    ui.add(button.corner_radius(ROUNDING).min_size(BUTTON))
-        .clicked()
 }
 
 #[cfg(test)]

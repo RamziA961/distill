@@ -4,8 +4,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContext, egui};
 use egui_phosphor::regular;
 
-/// The size of the toolbar's icons, in logical pixels.
-const TOOLBAR_SIZE: f32 = 18.0;
+use crate::theme;
 
 /// What an icon stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter)]
@@ -106,7 +105,7 @@ impl Icon {
 
     /// The icon at the size for the toolbar.
     pub(super) fn large(self) -> egui::RichText {
-        egui::RichText::new(self.glyph()).size(TOOLBAR_SIZE)
+        egui::RichText::new(self.glyph()).size(theme::ICON_SIZE)
     }
 }
 
@@ -117,11 +116,13 @@ fn fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// Adds the icon font to each window in which the editor draws. This takes effect in egui's next
-/// frame.
-pub(super) fn add_icon_font(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
+/// Gives each window in which the editor draws the icon font and the app's look. This takes
+/// effect in egui's next frame.
+pub(super) fn style_windows(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
     for mut context in &mut contexts {
-        context.get_mut().set_fonts(fonts());
+        let context = context.get_mut();
+        context.set_fonts(fonts());
+        theme::apply(context);
     }
 }
 

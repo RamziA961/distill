@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 
 use super::{icon::Icon, toolbar::MARGIN};
-use crate::{camera::turn::Turn, keymap::Action};
+use crate::{camera::turn::Turn, keymap::Action, theme};
 
 /// Half the length of the cube's side, in logical pixels.
 const HALF: f32 = 27.0;
@@ -49,9 +49,9 @@ const SIDES: [Side; 6] = [
 
 /// The model's axes, drawn along the cube's edges from its left, bottom, back corner.
 const AXES: [(&str, Vec3, egui::Color32); 3] = [
-    ("X", Vec3::X, egui::Color32::from_rgb(225, 80, 80)),
-    ("Y", Vec3::Y, egui::Color32::from_rgb(110, 190, 90)),
-    ("Z", Vec3::Z, egui::Color32::from_rgb(90, 140, 240)),
+    ("X", Vec3::X, theme::axis::X),
+    ("Y", Vec3::Y, theme::axis::Y),
+    ("Z", Vec3::Z, theme::axis::Z),
 ];
 
 /// How far an axis goes past the cube, and where its letter is, in units of half the cube's
@@ -218,7 +218,7 @@ fn paint(ui: &egui::Ui, seen: &Seen, marked: Option<IVec3>) {
         painter.add(egui::Shape::convex_polygon(all, fill, edge));
         if let Some(part) = marked.and_then(|part| part_of(side, part)) {
             let (from, to) = (part.map(|at| span(at).0), part.map(|at| span(at).1));
-            let lit = visuals.selection.bg_fill.gamma_multiply(0.9);
+            let lit = theme::PRIMARY.fill.gamma_multiply(0.9);
             let shape = quad(from, to);
             painter.add(egui::Shape::convex_polygon(shape, lit, egui::Stroke::NONE));
         }

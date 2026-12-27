@@ -21,12 +21,13 @@ use strum::IntoEnumIterator;
 use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export};
 use crate::{
     command::{CommandError, Outcome, run_sent},
-    dialog::{self, FAILED, MARGIN, QUIET, ROUNDING},
+    dialog,
     editor::Icon,
     files::{self, Picking, starting_in},
     keymap::Action,
     notice::{Kind, Notice, Notices},
     object::OpenObject,
+    theme::{self, PRIMARY, ROUNDING, Tone, padding, space},
     warnings::{self, ModelWarnings, Warning},
 };
 
@@ -339,8 +340,6 @@ fn saved_with(warnings: &[Warning]) -> Notice {
 const WARNINGS: &str = "export warnings";
 /// The width of the panel without its margins, in logical pixels.
 const WIDTH: f32 = 272.0;
-/// The space between the parts of the panel.
-const GAP: f32 = 12.0;
 /// How long to show the notice about what was saved, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
 /// How long to show the notice about what may be wrong with it, in seconds.
@@ -366,7 +365,7 @@ fn area(ctx: &egui::Context, name: &str) -> (egui::Area, egui::Rect) {
 }
 
 fn frame(ui: &egui::Ui) -> egui::Frame {
-    egui::Frame::window(ui.style()).inner_margin(MARGIN)
+    egui::Frame::window(ui.style()).inner_margin(padding::PANEL)
 }
 
 fn draw_panel(
@@ -412,21 +411,21 @@ fn draw_panel(
         frame(ui)
             .show(ui, |ui| {
                 ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = GAP;
+                ui.spacing_mut().item_spacing.y = space::LARGE;
                 ui.add_enabled_ui(doing.is_none(), |ui| {
                     format_cards(ui, &mut panel.format);
                     if panel.format == Format::Slices {
                         slice_kinds(ui, &mut panel.slices);
                     }
                     let about = about(panel.format, panel.slices);
-                    ui.label(egui::RichText::new(about).color(QUIET));
+                    theme::quiet(ui, about);
                 });
                 // They do not stop an export, as the model may be meant to be so.
                 if let Some(warnings) = warnings.now() {
                     warnings::boxed(ui, &warnings);
                 }
                 if let Some(error) = &panel.error {
-                    ui.colored_label(FAILED, error.to_string());
+                    theme::message(ui, Tone::Error, &error.to_string());
                 }
                 let text = match (doing, &object, panel.format) {
                     (Some(doing), ..) => doing,
@@ -435,7 +434,7 @@ fn draw_panel(
                     (None, _, Format::Mesh(MeshFormat::Obj)) => "Export OBJ…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
-                main_button(ui, text, ready)
+                theme::wide_button(ui, text, ready)
             })
             .inner
     });
@@ -485,7 +484,7 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
         (Format::Mesh(MeshFormat::Obj), Icon::ObjMesh, "OBJ"),
         (Format::Slices, Icon::Slices, "PNG slices"),
     ];
-    const BETWEEN: f32 = 8.0;
+    const BETWEEN: f32 = space::MEDIUM;
     let width = (WIDTH - 2.0 * BETWEEN) / 3.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = BETWEEN;
@@ -500,21 +499,20 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
                 *picked = format;
             }
             let look = ui.style().interact(&card);
-            let accent = ui.visuals().selection;
             // Only draw an outline, because the filled button is the one below.
             let (fill, stroke, color) = if *picked == format {
-                let outline = egui::Stroke::new(1.5, accent.stroke.color);
-                (
-                    accent.bg_fill.gamma_multiply(0.45),
-                    outline,
-                    accent.stroke.color,
-                )
+                let outline = egui::Stroke::new(1.5, PRIMARY.on_fill);
+                (PRIMARY.fill.gamma_multiply(0.45), outline, PRIMARY.on_fill)
             } else {
                 (look.weak_bg_fill, look.bg_stroke, look.text_color())
             };
             let painter = ui.painter();
             painter.rect(rect, ROUNDING, fill, stroke, egui::StrokeKind::Inside);
-            for (up, size, text) in [(9.0, 24.0, icon.glyph()), (-18.0, 13.0, name)] {
+            let name_size = egui::TextStyle::Body.resolve(ui.style()).size;
+            for (up, size, text) in [
+                (9.0, theme::LARGE_ICON_SIZE, icon.glyph()),
+                (-18.0, name_size, name),
+            ] {
                 painter.text(
                     rect.center() - egui::vec2(0.0, up),
                     egui::Align2::CENTER_CENTER,
@@ -530,7 +528,7 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
 /// A list to pick what the slices show.
 fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = 28.0;
+        ui.spacing_mut().interact_size.y = theme::ROW_HEIGHT;
         egui::ComboBox::from_id_salt("slice kind")
             .width(WIDTH)
             .selected_text(picked.name())
@@ -540,22 +538,6 @@ fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
                 }
             });
     });
-}
-
-/// The panel's only button that starts something, which is as wide as the panel. Returns whether
-/// it was clicked.
-fn main_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
-    let look = ui.visuals().selection;
-    let button = egui::Button::new(
-        egui::RichText::new(text)
-            .size(14.0)
-            .color(look.stroke.color),
-    )
-    .fill(look.bg_fill)
-    .corner_radius(ROUNDING)
-    .min_size(egui::vec2(WIDTH, 34.0));
-    ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
-        .inner
 }
 
 #[cfg(test)]

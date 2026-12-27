@@ -8,6 +8,8 @@ use distill_bevy::StepError;
 use distill_gpu::{ENTRY_FUNCTION, ScriptError, SourceLocation};
 use wgsl_parse::lexer::{Lexer, Token};
 
+use crate::theme;
+
 /// How serious a note is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Severity {
@@ -18,10 +20,10 @@ pub(super) enum Severity {
 }
 
 impl Severity {
-    pub(super) fn color(self, visuals: &egui::Visuals) -> egui::Color32 {
+    pub(super) fn color(self) -> egui::Color32 {
         match self {
-            Self::Error => visuals.error_fg_color,
-            Self::Warning => visuals.warn_fg_color,
+            Self::Error => theme::ERROR.color,
+            Self::Warning => theme::WARNING.color,
         }
     }
 }

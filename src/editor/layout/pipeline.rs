@@ -12,6 +12,8 @@ use crate::{
     operation,
 };
 
+use crate::theme;
+
 /// Shows the pipeline's steps in order, what is wrong with the pipeline as a whole, and a button
 /// to add a step.
 pub(super) fn steps(
@@ -57,7 +59,7 @@ pub(super) fn steps(
                     .extend(preview_button(ui, index, previewed));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let selected = index == editor.selected;
-                    let text = step_text(ui, index, step, status, &model.asset_server);
+                    let text = step_text(index, step, status, &model.asset_server);
                     let row = ui
                         .add(egui::Button::selectable(selected, text).truncate())
                         .on_hover_text("Show this step below, and its script");
@@ -104,7 +106,7 @@ pub(super) fn selected_step(
         });
     });
     if let Some(error) = model.step_error(index) {
-        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+        ui.colored_label(theme::ERROR.color, error.to_string());
     }
     let parameters = match &step.kind {
         StepKind::Script(script) => model.parameters(script),
@@ -177,7 +179,6 @@ fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize) -> Option<Command>
 /// The text for a step, such as "2. ripple", after an icon for its kind. It is marked if the
 /// step is switched off or fails.
 fn step_text(
-    ui: &egui::Ui,
     index: usize,
     step: &PipelineStep,
     status: Option<&PipelineStatus>,
@@ -192,13 +193,13 @@ fn step_text(
     match (step.enabled, failed) {
         (false, _) => egui::RichText::new(label).weak(),
         (true, true) => egui::RichText::new(format!("{label} {}", Icon::Failed.glyph()))
-            .color(ui.visuals().error_fg_color),
+            .color(theme::ERROR.color),
         (true, false) => egui::RichText::new(label),
     }
 }
 
 fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {
     if let Some(error) = status.and_then(PipelineStatus::error) {
-        ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+        ui.colored_label(theme::ERROR.color, error.to_string());
     }
 }
