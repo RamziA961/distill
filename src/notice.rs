@@ -51,6 +51,8 @@ pub struct Notice {
 pub enum Kind {
     /// Something has been done.
     Done,
+    /// Something may be wrong.
+    Warning,
     /// There is something that the user may want to do.
     Reminder,
 }
@@ -59,6 +61,7 @@ impl Kind {
     fn look(self) -> (Icon, egui::Color32) {
         match self {
             Self::Done => (Icon::Done, egui::Color32::from_rgb(110, 200, 130)),
+            Self::Warning => (Icon::Failed, egui::Color32::from_rgb(240, 160, 60)),
             Self::Reminder => (Icon::History, egui::Color32::from_rgb(240, 180, 80)),
         }
     }

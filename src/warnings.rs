@@ -1,16 +1,53 @@
 //! What may be wrong with the model that is shown, even though every step ran: parts that are
-//! cut off, lost detail, or holes. This is shown in the corner of the 3D view, above the model's
-//! size, and in the Export panel.
+//! cut off, lost detail, or holes. This is the only place that works it out for the window. It is
+//! shown in the corner of the 3D view, in the Export panel, and once an export is saved.
 
+use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
-use distill_bevy::{Coarsened, FACE_NAMES, GridRoom, PipelineStatus, VoxelResolution};
+use distill_bevy::{
+    Coarsened, FACE_NAMES, GridRoom, Pipeline, PipelineStatus, SdfPipeline, VoxelResolution,
+};
 
-use super::icon::Icon;
-use crate::dialog::ROUNDING;
+use crate::{dialog::ROUNDING, editor::Icon};
+
+/// The components of the model's entity that say what may be wrong with it.
+type Checked = (
+    &'static SdfPipeline,
+    Option<&'static PipelineStatus>,
+    Option<&'static GridRoom>,
+    Option<&'static Coarsened>,
+);
+
+/// Gives the warnings about the open object's model.
+#[derive(SystemParam)]
+pub struct ModelWarnings<'w, 's> {
+    models: Query<'w, 's, Checked>,
+    resolution: Res<'w, VoxelResolution>,
+    pipelines: Res<'w, Assets<Pipeline>>,
+}
+
+impl ModelWarnings<'_, '_> {
+    /// What may be wrong with the model as it is now. This is `None` while the model settles,
+    /// because it is not known yet.
+    pub fn now(&self) -> Option<Vec<Warning>> {
+        let Some((pipeline, status, room, coarsened)) = self.models.iter().next() else {
+            return Some(Vec::new());
+        };
+        let status = status.filter(|status| status.is_settled())?;
+        let steps = self.pipelines.get(&pipeline.pipeline)?.steps.len();
+        Some(Warning::of(
+            room,
+            coarsened,
+            *self.resolution,
+            status,
+            steps,
+        ))
+    }
+}
 
 /// Something that may be wrong with the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Warning {
+pub enum Warning {
     /// The model continues past these sides of the grid, and is cut off there.
     CutOff(Vec<&'static str>),
     /// Parts of the model may be completely outside these sides of the grid, and be missing.
@@ -23,7 +60,7 @@ pub(super) enum Warning {
 
 impl Warning {
     /// What may be wrong with a model that has settled.
-    pub(super) fn of(
+    fn of(
         room: Option<&GridRoom>,
         coarsened: Option<&Coarsened>,
         VoxelResolution(set): VoxelResolution,
@@ -45,12 +82,12 @@ impl Warning {
 
     /// Whether this says that the surface after the step number `step`, counted from 0, may have
     /// holes.
-    pub(super) fn is_holes_after(&self, step: usize) -> bool {
+    pub fn is_holes_after(&self, step: usize) -> bool {
         matches!(self, Self::Holes(steps) if steps.contains(&step))
     }
 
     /// The warning in a few words.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         match self {
             Self::CutOff(sides) => format!("Cut off {}", at(sides)),
             Self::MayGoOn(sides) => match sides.len() {
@@ -107,7 +144,7 @@ fn faces(faces: [bool; 6]) -> Vec<&'static str> {
 }
 
 /// Lists `warnings`. Pointing at one explains it.
-pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
+pub fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
     for warning in warnings {
         let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
         let text = egui::RichText::new(text).color(ui.visuals().warn_fg_color);
@@ -118,7 +155,7 @@ pub(super) fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
 
 /// Lists `warnings` in a box of their own, for a panel. Only the icons are in the colour of a
 /// warning, so that the box does not look like an error. Pointing at one explains it.
-pub(super) fn boxed(ui: &mut egui::Ui, warnings: &[Warning]) {
+pub fn boxed(ui: &mut egui::Ui, warnings: &[Warning]) {
     if warnings.is_empty() {
         return;
     }

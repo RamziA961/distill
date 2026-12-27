@@ -42,6 +42,7 @@ mod settings;
 mod source_view;
 #[cfg(test)]
 mod ui_tests;
+mod warnings;
 
 fn main() -> AppExit {
     // In a browser, there is no command line.

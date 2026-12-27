@@ -22,11 +22,12 @@ use super::{ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_expo
 use crate::{
     command::{CommandError, Outcome, run_sent},
     dialog::{self, FAILED, MARGIN, QUIET, ROUNDING},
-    editor::{Editor, Icon},
+    editor::Icon,
     files::{self, Picking, starting_in},
     keymap::Action,
     notice::{Kind, Notice, Notices},
     object::OpenObject,
+    warnings::{self, ModelWarnings, Warning},
 };
 
 pub struct ExportPanelPlugin;
@@ -76,6 +77,7 @@ impl Default for ExportPanel {
     }
 }
 
+/// From when the model is read on, this has what may be wrong with that model.
 enum Stage {
     /// The user is picking a format.
     Choosing,
@@ -88,9 +90,9 @@ enum Stage {
     /// picked.
     Settling { path: PathBuf, model: Entity },
     /// Reading the result back from the GPU.
-    Reading(Exporting),
+    Reading(Exporting, Vec<Warning>),
     /// Writing the result on another thread.
-    Writing(Task<Result<Outcome, CommandError>>),
+    Writing(Task<Result<Outcome, CommandError>>, Vec<Warning>),
 }
 
 impl ExportPanel {
@@ -239,9 +241,14 @@ fn export(world: &mut World) {
     let mut panel = world.resource_mut::<ExportPanel>();
     match result {
         Ok(ControlFlow::Continue(stage)) => panel.stage = Some(stage),
-        Ok(ControlFlow::Break(outcome)) => {
+        Ok(ControlFlow::Break((outcome, warnings))) => {
+            let mut notices = world.resource_mut::<Notices>();
             if let Some(notice) = saved(&outcome) {
-                world.resource_mut::<Notices>().show(notice);
+                notices.show(notice);
+            }
+            notices.dismiss(WARNINGS);
+            if !warnings.is_empty() {
+                notices.show(saved_with(&warnings));
             }
         }
         Err(error) => {
@@ -253,15 +260,18 @@ fn export(world: &mut World) {
 
 /// Lets files that are being written finish before the app closes.
 fn finish_writing(mut panel: ResMut<ExportPanel>) {
-    if let Some(Stage::Writing(task)) = panel.stage.take()
+    if let Some(Stage::Writing(task, _)) = panel.stage.take()
         && let Err(error) = block_on(task)
     {
         error!("{error}");
     }
 }
 
+/// What an export wrote, and what may be wrong with the model that it wrote.
+type Done = (Outcome, Vec<Warning>);
+
 /// The next stage for an export that is at `stage`, or what it wrote if it is done.
-fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage>, CommandError> {
+fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, CommandError> {
     let stage = match stage {
         Stage::Settling { path, model } => {
             let is_open = |object: &OpenObject| object.model() == model;
@@ -273,21 +283,24 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Outcome, Stage
             }
             let request = world.resource::<ExportPanel>().request(&path)?;
             if crate::job::settled(world) {
-                Stage::Reading(start_export(world, request)?)
+                let warnings = world.run_system_cached(|warnings: ModelWarnings| warnings.now());
+                let warnings = warnings.ok().flatten().unwrap_or_default();
+                Stage::Reading(start_export(world, request)?, warnings)
             } else {
                 Stage::Settling { path, model }
             }
         }
-        Stage::Reading(exporting) => {
+        Stage::Reading(exporting, warnings) => {
             if exporting.is_ready(world.resource::<RenderDevice>())? {
-                Stage::Writing(AsyncComputeTaskPool::get().spawn(exporting.write()))
+                let task = AsyncComputeTaskPool::get().spawn(exporting.write());
+                Stage::Writing(task, warnings)
             } else {
-                Stage::Reading(exporting)
+                Stage::Reading(exporting, warnings)
             }
         }
-        Stage::Writing(mut task) => match block_on(poll_once(&mut task)) {
-            Some(written) => return written.map(ControlFlow::Break),
-            None => Stage::Writing(task),
+        Stage::Writing(mut task, warnings) => match block_on(poll_once(&mut task)) {
+            Some(written) => return Ok(ControlFlow::Break((written?, warnings))),
+            None => Stage::Writing(task, warnings),
         },
         stage => stage,
     };
@@ -309,12 +322,29 @@ fn saved(outcome: &Outcome) -> Option<Notice> {
     })
 }
 
+/// A notice of the `warnings` about the model that was saved.
+fn saved_with(warnings: &[Warning]) -> Notice {
+    let texts: Vec<_> = warnings.iter().map(Warning::text).collect();
+    let text = texts.join(". ");
+    Notice {
+        about: WARNINGS,
+        kind: Kind::Warning,
+        more: format!("This may be wrong with the model that was saved: {text}."),
+        text,
+        seconds: WARNED_SECONDS,
+    }
+}
+
+/// The subject of the notice of what may be wrong with the model that was saved.
+const WARNINGS: &str = "export warnings";
 /// The width of the panel without its margins, in logical pixels.
 const WIDTH: f32 = 272.0;
 /// The space between the parts of the panel.
 const GAP: f32 = 12.0;
 /// How long to show the notice about what was saved, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
+/// How long to show the notice about what may be wrong with it, in seconds.
+const WARNED_SECONDS: f32 = 10.0;
 
 fn button_id() -> egui::Id {
     egui::Id::new("export button")
@@ -343,7 +373,7 @@ fn draw_panel(
     mut contexts: EguiContexts,
     mut panel: ResMut<ExportPanel>,
     object: Option<Res<OpenObject>>,
-    editor: Res<Editor>,
+    warnings: ModelWarnings,
     statuses: Query<&PipelineStatus>,
     mut was_open: Local<bool>,
 ) -> Result {
@@ -373,7 +403,7 @@ fn draw_panel(
         Some(Stage::Settling { .. }) if !statuses.iter().all(PipelineStatus::is_settled) => {
             Some("Waiting for the steps…")
         }
-        Some(Stage::Settling { .. } | Stage::Reading(_) | Stage::Writing(_)) => Some("Saving…"),
+        Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..)) => Some("Saving…"),
         _ => None,
     };
     let ready = doing.is_none() && object.is_some();
@@ -392,7 +422,9 @@ fn draw_panel(
                     ui.label(egui::RichText::new(about).color(QUIET));
                 });
                 // They do not stop an export, as the model may be meant to be so.
-                editor.list_warnings(ui);
+                if let Some(warnings) = warnings.now() {
+                    warnings::boxed(ui, &warnings);
+                }
                 if let Some(error) = &panel.error {
                     ui.colored_label(FAILED, error.to_string());
                 }

@@ -58,10 +58,19 @@ fn what_may_be_wrong_with_the_model_is_said_before_exporting() {
         ready_made: None,
     };
     command::run(app.app.world_mut(), plane).unwrap();
+    // The steps have not run yet, so the panel cannot know. The notice after saving says it.
+    let dir = folder("export-warnings");
+    app.click("Export");
+    answer_next(Some(dir.join("ball.stl")));
+    app.click("Export STL…");
+    wait_for(&mut app, SAVED);
     let warnings = |app: &TestApp| {
         let drawn = app.drawn();
         drawn.query_all_by_label_contains("Cut off at").count()
     };
+    assert_eq!(warnings(&app), 2, "in the 3D view and in the notice");
+    std::fs::remove_dir_all(dir).unwrap();
+
     app.run_until(|app| warnings(app) == 1);
     app.click("Export");
     assert_eq!(warnings(&app), 2, "in the 3D view and in the panel");

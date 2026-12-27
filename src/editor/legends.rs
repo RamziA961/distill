@@ -12,8 +12,8 @@ use distill_bevy::{
 use super::{
     measure::{ModelTotals, decimals, number},
     toolbar::{MARGIN, Shown},
-    warnings::{self, Warning},
 };
+use crate::warnings::{self, Warning};
 
 /// How long the spinner takes to fade in and out, in seconds. This is long enough for the
 /// spinner to be barely visible during a change that only takes a few frames.
