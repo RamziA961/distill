@@ -46,6 +46,9 @@ pub enum LaunchCommand {
     /// Calls a method of an open window's control server, and prints the answer as JSON.
     #[cfg(not(target_family = "wasm"))]
     Call {
+        /// The number of the window to call, if several are open. The error without it lists them.
+        #[arg(long, value_name = "NUMBER")]
+        window: Option<distill_protocol::connection::WindowId>,
         /// The method, such as `distill/status`.
         method: String,
         /// Its parameters, as JSON.
@@ -306,12 +309,25 @@ mod tests {
                 "{\"scripts\":true}",
             ),
         ] {
-            let Some(LaunchCommand::Call { method, params }) = read(line).unwrap().command else {
+            let Some(LaunchCommand::Call {
+                window,
+                method,
+                params,
+            }) = read(line).unwrap().command
+            else {
                 panic!("not a call: {line}");
             };
+            assert_eq!(window, None);
             assert_eq!((&*method, &*params), ("distill/status", given));
         }
-        assert!(read("call").is_err());
+        let line = "call --window 12 distill/status";
+        assert!(matches!(
+            read(line).unwrap().command,
+            Some(LaunchCommand::Call { window: Some(window), .. }) if window == 12.into()
+        ));
+        for line in ["call", "call --window cow distill/status"] {
+            assert!(read(line).is_err(), "{line}");
+        }
     }
 
     #[test]

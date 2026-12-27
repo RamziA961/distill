@@ -53,7 +53,11 @@ fn main() -> AppExit {
         #[cfg(not(target_family = "wasm"))]
         Some(LaunchCommand::Mcp) => exit(distill_mcp::serve(remote::library())),
         #[cfg(not(target_family = "wasm"))]
-        Some(LaunchCommand::Call { method, params }) => exit(distill_mcp::call(&method, &params)),
+        Some(LaunchCommand::Call {
+            window,
+            method,
+            params,
+        }) => exit(distill_mcp::call(window, &method, &params)),
         None => window(None, None),
     }
 }

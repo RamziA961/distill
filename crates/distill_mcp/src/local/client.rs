@@ -8,9 +8,6 @@ use distill_protocol::{
 };
 use serde_json::Value;
 
-/// Says which window to use when several are open.
-const WINDOW: &str = "DISTILL_WINDOW";
-
 /// How long to wait for an answer. An export reads the field back from the GPU and writes files
 /// before it answers.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -33,13 +30,10 @@ pub enum CallError {
     Launch(String),
     /// Several windows are open, and nothing says which one to use.
     #[error(
-        "Several distill windows are open: {0}. Choose one with the tool `windows`, or by setting \
-         {WINDOW} to its number."
+        "Several distill windows are open: {0}. Choose one with the tool `windows`, or with \
+         `--window` in `distill call`."
     )]
     Several(String),
-    /// What says which window to use is not the number of one.
-    #[error("{WINDOW} is set to {0:?}, which is not the number of a window.")]
-    NotAWindow(String),
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
@@ -66,10 +60,10 @@ pub struct App {
 }
 
 impl App {
-    /// The window that `DISTILL_WINDOW` names, or else the only one.
-    pub fn find() -> Result<Self, CallError> {
+    /// The window `asked` for, or else the only one.
+    pub fn find(asked: Option<WindowId>) -> Result<Self, CallError> {
         let windows = Windows::users().ok_or(CallError::NotRunning)?;
-        let window = choose(asked_for()?, &windows.open()?)?;
+        let window = choose(asked, &windows.open()?)?;
         Ok(Self { windows, window })
     }
 
@@ -109,23 +103,6 @@ fn current_folder() -> Option<PathBuf> {
         .filter(|folder| folder.to_str().is_some())
 }
 
-/// The window that `DISTILL_WINDOW` asks for, if it is set.
-pub(super) fn asked_for() -> Result<Option<WindowId>, CallError> {
-    asked(env::var(WINDOW).ok().as_deref())
-}
-
-/// The window that `value`, from the environment, asks for. A value that names none is an error,
-/// as the changes would otherwise go to a window that was not meant.
-fn asked(value: Option<&str>) -> Result<Option<WindowId>, CallError> {
-    match value.map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(id) => id
-            .parse()
-            .map(Some)
-            .map_err(|_| CallError::NotAWindow(id.to_string())),
-    }
-}
-
 /// The window to use of those that are `open`: the one `asked` for, or else the only one.
 pub(super) fn choose(asked: Option<WindowId>, open: &[WindowId]) -> Result<WindowId, CallError> {
     match (asked, open) {
@@ -152,10 +129,6 @@ mod tests {
         assert_eq!(choose(Some(two), &[one, two]).unwrap(), two);
         let error = choose(None, &[one, two]).unwrap_err().to_string();
         assert!(error.contains("1, 2"), "{error}");
-        assert_eq!(asked(None).unwrap(), None);
-        assert_eq!(asked(Some("")).unwrap(), None);
-        assert_eq!(asked(Some(" 2 ")).unwrap(), Some(two));
-        assert!(matches!(asked(Some("2,")), Err(CallError::NotAWindow(_))));
         // A window that was asked for and has closed is not swapped for another.
         assert!(matches!(
             choose(Some(gone), &[one]),

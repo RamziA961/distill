@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    client::{App, CallError, asked_for, choose},
+    client::{App, CallError, choose},
     launch,
 };
 use crate::tools::object;
@@ -90,15 +90,10 @@ impl Session {
         }
     }
 
-    /// The window to use: the same one as before, or else the one that `DISTILL_WINDOW` names or
-    /// the only one that is open. If none is open, `opens` says whether to open one.
+    /// The window to use: the same one as before, or else the only one that is open. If none is open, `opens` says whether to open one.
     pub fn app(&self, opens: bool) -> Result<App, CallError> {
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
-        let asked = match *used {
-            Some(window) => Some(window),
-            None => asked_for()?,
-        };
-        let window = match choose(asked, &self.windows.open()?) {
+        let window = match choose(*used, &self.windows.open()?) {
             Err(CallError::NotRunning) if opens => self.launch()?,
             Err(CallError::Several(_)) => {
                 return Err(CallError::Several(self.described()?));

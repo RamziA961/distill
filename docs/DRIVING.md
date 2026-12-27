@@ -16,8 +16,8 @@ computers and other users cannot. To run the app without it, set `DISTILL_NO_AGE
 website and `--headless` jobs never have one.
 
 `distill call` calls a method and prints its result. In a checkout, `scripts/call` builds
-and runs it. If several windows are open, set `DISTILL_WINDOW` to the number of one of them.
-The error without it lists the numbers.
+and runs it. If several windows are open, choose one with `--window`. The error without it
+lists the numbers.
 
 ```sh
 scripts/call distill/status
@@ -73,8 +73,7 @@ The client starts the server, and distill does not have to be open:
   one. It stays open when the agent leaves.
 - **If one is open,** the tools use it, with the object that is open in it.
 - **If several are open,** the agent chooses one with the `windows` tool, which lists them
-  with their objects. It can also open another. `DISTILL_WINDOW` in the server's environment
-  chooses one from the start.
+  with their objects. It can also open another.
 
 An agent keeps the window it has used, even if others open. If that window closes, the tools
 say so and do not change to another. Relative paths start at the folder the server runs in.

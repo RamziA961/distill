@@ -14,7 +14,10 @@
 
 use std::{process::ExitCode, sync::Arc};
 
-use distill_protocol::{Library, connection::Windows};
+use distill_protocol::{
+    Library,
+    connection::{WindowId, Windows},
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -132,12 +135,13 @@ pub async fn serve(library: Library) -> ExitCode {
     }
 }
 
-/// Calls `method` with `params`, which is JSON, and prints its result as JSON.
-pub fn call(method: &str, params: &str) -> ExitCode {
+/// Calls `method` of `window`, or of the only one that is open, with `params`, which is JSON, and
+/// prints its result as JSON.
+pub fn call(window: Option<WindowId>, method: &str, params: &str) -> ExitCode {
     let result = serde_json::from_str(params)
         .map_err(|error| format!("The parameters are not JSON: {error}"))
         .and_then(|params| {
-            App::find()
+            App::find(window)
                 .and_then(|app| app.call(method, params))
                 .map_err(|error| error.to_string())
         });
