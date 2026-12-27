@@ -11,7 +11,7 @@ use bevy::tasks::IoTaskPool;
 use distill_core::parallel;
 use rfd::{AsyncFileDialog, FileHandle};
 
-use super::Picking;
+use super::{Mark, Picking, writer::Marking};
 
 /// A file that was picked for reading.
 pub struct Picked {
@@ -50,24 +50,30 @@ pub fn is_written_since(path: &Path, then: SystemTime) -> bool {
     written.is_ok_and(|written| written > then)
 }
 
-/// Writes `contents` to `path` in the same way as [`write_whole`].
+/// Writes `contents` to `path`, which is a file of the app itself, in the same way as
+/// [`write_whole`].
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_whole(path, |file| file.write_all(contents))
+    write_whole(path, |file| file.write_all(contents)).map(|_| ())
 }
 
 /// Writes the output of `write` to `path`. It first goes into a file next to it, which is then
 /// moved to `path`. If writing fails, the file that was there before is still intact.
-fn write_whole(
+/// The user's files are written with a [`super::Writer`] instead, which calls this.
+pub(super) fn write_whole(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Mark> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let written = || {
-        let mut file = BufWriter::new(File::create(&partial)?);
+        let mut file = Marking::new(BufWriter::new(File::create(&partial)?));
         write(&mut file)?;
         file.flush()?;
-        std::fs::rename(&partial, path)
+        let (file, mark) = file.finish();
+        // The time of the last write is only final once the file is closed.
+        drop(file);
+        std::fs::rename(&partial, path)?;
+        Ok(mark)
     };
     written().inspect_err(|_| _ = std::fs::remove_file(&partial))
 }
@@ -86,29 +92,9 @@ pub async fn each_while_drawing<T: Send>(count: u32, item: impl Fn(u32) -> T + S
     parallel::each(count, item)
 }
 
-/// A folder that files are written into.
-pub struct Folder(PathBuf);
-
-impl Folder {
-    /// The folder at `path`, which is created if it does not exist.
-    pub fn create(path: PathBuf) -> io::Result<Self> {
-        std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// Writes the file `name`, with the content that `write` produces. Several files can be
-    /// written at the same time.
-    pub fn write(
-        &self,
-        name: &str,
-        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> io::Result<()> {
-        write_whole(&self.0.join(name), write)
-    }
+/// Creates the folder `path` if it does not exist.
+pub fn create_folder(path: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(path)
 }
 
 #[cfg(test)]
@@ -118,9 +104,9 @@ mod tests {
     #[test]
     fn a_write_that_fails_leaves_the_file_as_it_was() {
         let dir = std::env::temp_dir().join(format!("distill-whole-{}", std::process::id()));
-        let folder = Folder::create(dir.clone()).unwrap();
-        folder.write("a", |out| out.write_all(b"before")).unwrap();
-        let failed = folder.write("a", |out| {
+        create_folder(&dir).unwrap();
+        replace(&dir.join("a"), b"before").unwrap();
+        let failed = write_whole(&dir.join("a"), |out| {
             out.write_all(b"half")?;
             Err(io::Error::other("no more room"))
         });

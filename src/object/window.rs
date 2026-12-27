@@ -13,14 +13,14 @@ use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
 use super::{
-    DraftAnswered, FileCommand, OpenObject,
+    Actor, DraftAnswered, FileCommand, OpenObject,
     drafts::RestoreDraft,
     files::{Models, failure, is_object_file, not_started, save},
 };
 use crate::{
     command::{CommandFailed, run_sent},
     dialog,
-    files::{self, Picked, Picking, is_written_since, starting_in},
+    files::{self, Mark, Picked, Picking, is_written_since, starting_in},
     output::ExportPanel,
 };
 
@@ -190,7 +190,8 @@ impl Desk<'_, '_> {
                 // Only check this now, because the draft's file may just have been saved. If the
                 // draft were saved there later, it would overwrite newer work.
                 draft.path = draft.path.filter(|path| !is_written_since(path, taken));
-                self.models.replace(object, draft, false);
+                let mark = draft.path.as_deref().and_then(Mark::of_file);
+                self.models.replace(object, draft, mark, false);
                 self.prompts.restoring = Restoring::Opened;
                 Ok(())
             }
@@ -204,7 +205,13 @@ impl Desk<'_, '_> {
     /// tells the user if it did not.
     fn save(&mut self, path: Option<PathBuf>) -> bool {
         self.models.flush_editor(self.object.as_deref_mut());
-        let saved = save(self.object.as_deref_mut(), path, &self.models);
+        let saved = save(
+            self.object.as_deref_mut(),
+            path,
+            &self.models,
+            Actor::You,
+            false,
+        );
         if let Err(error) = &saved {
             self.prompts.error = Some(error.to_string());
         }

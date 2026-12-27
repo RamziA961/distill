@@ -1,5 +1,7 @@
 //! Writes the result as a mesh, in the OBJ or STL format.
 
+use std::path::Path;
+
 use bevy::prelude::*;
 use distill_core::{Field, surface_nets};
 use distill_protocol::MeshFormat;
@@ -7,16 +9,20 @@ use distill_protocol::MeshFormat;
 use super::{ReadBack, cannot_write};
 use crate::{
     command::{CommandError, Outcome},
-    files::Folder,
+    files::Writer,
 };
 
 /// Turns each of `fields` into a mesh, and writes it into `folder` under its name, in the given
 /// `format`. The mesh is in the local space of the source mesh.
 pub(super) fn write_meshes(
-    folder: Folder,
+    folder: &Path,
+    writer: &mut Writer,
     format: MeshFormat,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
+    let fields: Vec<(ReadBack, String)> = fields.collect();
+    let path = |name: &str| folder.join(format!("{name}.{}", format.extension()));
+    writer.claim(fields.iter().map(|(_, name)| path(name)))?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
     for ((entity, read), name) in fields {
@@ -25,14 +31,13 @@ pub(super) fn write_meshes(
             problems.push(format!("The result has no surface to write as {name}."));
             continue;
         }
-        let file = format!("{name}.{}", format.extension());
-        let path = folder.path().join(&file);
-        let written = folder.write(&file, |out| match format {
+        let path = path(&name);
+        let written = writer.write(&path, |out| match format {
             MeshFormat::Stl => mesh.write_stl(out),
             MeshFormat::Obj => mesh.write_obj(out),
         });
         match written {
-            Ok(()) => {
+            Ok(_) => {
                 info!(
                     vertices = mesh.positions.len(),
                     triangles = mesh.triangles.len(),
@@ -53,6 +58,6 @@ pub(super) fn write_meshes(
     for problem in problems {
         warn!("{problem}");
     }
-    let dir = folder.path().to_path_buf();
+    let dir = folder.to_path_buf();
     Ok(Outcome::Written { dir, files })
 }

@@ -13,7 +13,7 @@ use distill_core::{
 };
 
 use super::{
-    OpenObject,
+    Actor, OpenObject,
     drafts::Draft,
     file::{self, ObjectError, Source},
     file_name,
@@ -21,6 +21,7 @@ use super::{
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
+    files::{Mark, Writer},
     source_view::source_view,
 };
 
@@ -125,19 +126,20 @@ impl Models<'_, '_> {
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
         let bytes = contents?;
-        let (path_saved, file) = if command == FileCommand::Open {
-            (Some(absolute(path)), ObjectFile::read(&bytes)?)
+        let (path_saved, mark, file) = if command == FileCommand::Open {
+            let file = ObjectFile::read(&bytes)?;
+            (Some(absolute(path)), Some(Mark::of(&bytes)), file)
         } else {
             let source = file::import(path, bytes)?;
             let steps = Vec::new();
-            (None, ObjectFile { steps, source })
+            (None, None, ObjectFile { steps, source })
         };
         let draft = Draft {
             name: file_name(path),
             path: path_saved,
             file,
         };
-        self.replace(old, draft, true);
+        self.replace(old, draft, mark, true);
         Ok(())
     }
 
@@ -158,12 +160,19 @@ impl Models<'_, '_> {
             path: None,
             file,
         };
-        self.replace(old, draft, true);
+        self.replace(old, draft, None, true);
         Ok(())
     }
 
-    /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save.
-    pub(super) fn replace(&mut self, old: Option<&OpenObject>, draft: Draft, saved: bool) {
+    /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save. `mark` is
+    /// that of the file at its path.
+    pub(super) fn replace(
+        &mut self,
+        old: Option<&OpenObject>,
+        draft: Draft,
+        mark: Option<Mark>,
+        saved: bool,
+    ) {
         let Draft {
             name,
             path,
@@ -183,6 +192,7 @@ impl Models<'_, '_> {
         }
         self.commands.insert_resource(OpenObject {
             path,
+            mark,
             name,
             saved_size: file.source.box_size(),
             source: file.source,
@@ -288,7 +298,7 @@ pub(super) fn not_started(error: &ObjectError) -> String {
 
 /// Carries out the commands to start, open, import and save.
 pub fn run_file_command(
-    In(command): In<Command>,
+    In((command, by)): In<(Command, Actor)>,
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
 ) -> Result<Outcome, CommandError> {
@@ -303,7 +313,9 @@ pub fn run_file_command(
         | Command::Import {
             discard_unsaved, ..
         } => discard_unsaved,
-        Command::Save { path } => return save(object.as_deref_mut(), path, &models),
+        Command::Save { path, overwrite } => {
+            return save(object.as_deref_mut(), path, &models, by, overwrite);
+        }
         _ => return Err(CommandError::new("Not a file command.")),
     };
     let object = object.as_deref();
@@ -354,11 +366,14 @@ pub fn set_box_size(
 }
 
 /// Saves `object` at `path`, or where it was last saved. If `path` does not have the extension
-/// of an object file, it is added.
+/// of an object file, it is added. An agent only replaces the object's own file, and only if it
+/// is as it was, unless it is to `overwrite` any.
 pub(super) fn save(
     object: Option<&mut OpenObject>,
     path: Option<PathBuf>,
     models: &Models,
+    by: Actor,
+    overwrite: bool,
 ) -> Result<Outcome, CommandError> {
     let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
     let mut path = path.or_else(|| object.path.clone()).ok_or_else(|| {
@@ -371,8 +386,11 @@ pub(super) fn save(
     if !is_object_file(&path) {
         path.as_mut_os_string().push(format!(".{OBJECT_EXTENSION}"));
     }
+    let own_file = object.path.clone().zip(object.mark);
+    let mut writer = Writer::of(by, overwrite, own_file.into_iter().collect());
+    writer.claim([path.clone()])?;
     object
-        .save(path.clone(), &models.pipelines, &models.sources)
+        .save(path.clone(), &writer, &models.pipelines, &models.sources)
         .map_err(|error| CommandError::new(failure(FileCommand::Save, &path, &error)))?;
     Ok(Outcome::Saved { path })
 }
@@ -409,6 +427,61 @@ mod tests {
         let no_script = PipelineStep::new(Handle::default());
         pipelines.get_mut(&pipeline).unwrap().steps.push(no_script);
         assert!(unsaved(&mut world).is_err());
+    }
+
+    #[test]
+    fn an_agent_replaces_the_open_objects_file_only_while_it_is_as_it_was() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<Pipeline>>();
+        world.init_resource::<Assets<ScriptSource>>();
+        let folder = std::env::temp_dir().join(format!("distill-agent-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let [mine, theirs] = ["mine.distill", "theirs.distill"].map(|name| folder.join(name));
+        std::fs::write(&theirs, "theirs").unwrap();
+        let mut run = |command: Command, by: Actor| {
+            let ran = world.run_system_once_with(run_file_command, (command, by));
+            ran.unwrap().map_err(|error| error.to_string())
+        };
+        let save = |path: Option<&PathBuf>, overwrite: bool| Command::Save {
+            path: path.cloned(),
+            overwrite,
+        };
+        let new = Command::New {
+            size: None,
+            discard_unsaved: true,
+        };
+        run(new, Actor::Agent).unwrap();
+
+        run(save(Some(&mine), false), Actor::Agent).unwrap();
+        // The user and the agent take turns in one window.
+        run(save(None, false), Actor::You).unwrap();
+        run(save(None, false), Actor::Agent).unwrap();
+        let refused = run(save(Some(&theirs), false), Actor::Agent).unwrap_err();
+        assert!(refused.contains("exists already"), "{refused}");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+
+        // The file is the object's from the moment it is opened.
+        let open = Command::Open {
+            path: mine.clone(),
+            discard_unsaved: true,
+        };
+        run(open, Actor::Agent).unwrap();
+        run(save(None, false), Actor::Agent).unwrap();
+        // Another window saves to it.
+        std::fs::write(&mine, "newer").unwrap();
+        let refused = run(save(None, false), Actor::Agent).unwrap_err();
+        assert!(refused.contains("has changed"), "{refused}");
+        assert_eq!(std::fs::read(&mine).unwrap(), b"newer");
+        run(save(None, true), Actor::Agent).unwrap();
+        run(save(None, false), Actor::Agent).unwrap();
+
+        std::fs::remove_file(&mine).unwrap();
+        run(save(None, false), Actor::Agent).unwrap();
+        assert!(mine.exists());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// A size that is still being typed is part of what is saved, or of what the user is asked

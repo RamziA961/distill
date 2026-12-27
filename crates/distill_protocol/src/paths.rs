@@ -40,17 +40,19 @@ impl Paths for Command {
                 path,
                 discard_unsaved: _,
             } => vec![path],
-            Self::Save { path } => path.iter_mut().collect(),
+            Self::Save { path, overwrite: _ } => path.iter_mut().collect(),
             Self::ExportMesh {
                 dir,
                 name: _,
                 format: _,
+                overwrite: _,
             }
             | Self::ExportSlices {
                 dir,
                 kind: _,
                 name: _,
                 unzipped: _,
+                overwrite: _,
             } => dir.iter_mut().collect(),
             Self::New {
                 size: _,

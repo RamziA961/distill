@@ -6,14 +6,14 @@ use std::{
 };
 
 use bevy::prelude::*;
-use distill_core::{Field, parallel};
+use distill_core::{Field, SparseField, parallel};
 use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage, codecs::png::PngEncoder};
 
 use super::{ReadBack, cannot_write};
 use crate::{
     command::{CommandError, Outcome},
-    files::{self, Folder, Pack},
+    files::{self, Pack, Writer},
 };
 
 /// The short name for `kind` that is part of the names of slice files.
@@ -42,7 +42,7 @@ pub(super) fn file_name(name: &str, kind: SliceKind) -> String {
 /// Where slices are written.
 pub(super) enum SlicesIn {
     /// Each slice is a file in a folder.
-    Folder(Folder),
+    Folder(PathBuf),
     /// All slices are in one file.
     File(PathBuf, Pack),
 }
@@ -50,32 +50,29 @@ pub(super) enum SlicesIn {
 impl SlicesIn {
     fn path(&self) -> &Path {
         match self {
-            Self::Folder(folder) => folder.path(),
-            Self::File(path, _) => path,
+            Self::Folder(path) | Self::File(path, _) => path,
         }
     }
 
     fn write(
         &self,
+        writer: &Writer,
         name: &str,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         match self {
-            Self::Folder(folder) => folder.write(name, write),
+            Self::Folder(folder) => writer.write(&folder.join(name), write).map(|_| ()),
             Self::File(_, pack) => pack.write(name, write),
         }
     }
 
     /// Finishes writing the `count` slices, and returns what was written.
-    fn finish(self, count: usize) -> Result<Outcome, CommandError> {
+    fn finish(self, writer: &Writer, count: usize) -> Result<Outcome, CommandError> {
         match self {
-            Self::Folder(folder) => Ok(Outcome::Slices {
-                dir: folder.path().to_path_buf(),
-                count,
-            }),
+            Self::Folder(folder) => Ok(Outcome::Slices { dir: folder, count }),
             Self::File(path, pack) => {
                 (pack.finish())
-                    .and_then(|contents| files::replace(&path, &contents))
+                    .and_then(|contents| writer.write(&path, |out| out.write_all(&contents)))
                     .map_err(|error| cannot_write(&path, &error))?;
                 Ok(Outcome::Written {
                     dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
@@ -90,24 +87,43 @@ impl SlicesIn {
 /// the field.
 pub(super) async fn write_slices(
     into: SlicesIn,
+    writer: &mut Writer,
     kind: SliceKind,
     fields: impl Iterator<Item = (ReadBack, String)>,
 ) -> Result<Outcome, CommandError> {
+    let fields: Vec<(ReadBack, String)> = fields.collect();
+    let layers = |field: &SparseField| match kind {
+        SliceKind::MaximumSurfaceProjection => 1,
+        _ => field.grid().resolution.y,
+    };
+    let file = |name: &str, i: u32| format!("{name}_{}_{i:03}.png", file_tag(kind));
+    match &into {
+        SlicesIn::File(path, _) => writer.claim([path.clone()]),
+        SlicesIn::Folder(folder) => writer.claim(fields.iter().flat_map(|((_, field), name)| {
+            (0..layers(field)).map(move |i| folder.join(file(name, i)))
+        })),
+    }?;
+    let writer = &*writer;
     let mut count = 0;
     for ((entity, read), name) in fields {
         let field = Field::sparse(&read);
-        let layers = field.grid.resolution.y;
-        let file = |i: u32| format!("{name}_{}_{i:03}.png", file_tag(kind));
+        let layers = layers(&read);
+        let file = |i: u32| file(&name, i);
         count += match kind {
-            SliceKind::Occupancy => write_layers(&into, layers, file, occupancy(&field)).await,
+            SliceKind::Occupancy => {
+                write_layers(&into, writer, layers, file, occupancy(&field)).await
+            }
             SliceKind::SignedDistance => {
-                write_layers(&into, layers, file, signed_distance(&field)).await
+                write_layers(&into, writer, layers, file, signed_distance(&field)).await
             }
             SliceKind::AbsoluteDistance => {
-                write_layers(&into, layers, file, absolute_distance(&field)).await
+                write_layers(&into, writer, layers, file, absolute_distance(&field)).await
             }
             SliceKind::MaximumSurfaceProjection => {
-                write_layers(&into, 1, file, |_| max_surface_projection(&field)).await
+                write_layers(&into, writer, layers, file, |_| {
+                    max_surface_projection(&field)
+                })
+                .await
             }
         }?;
         info!(
@@ -115,7 +131,7 @@ pub(super) async fn write_slices(
             into.path().display()
         );
     }
-    into.finish(count)
+    into.finish(writer, count)
 }
 
 /// The smallest and the largest of `values`.
@@ -130,13 +146,14 @@ fn range(values: impl Iterator<Item = f32>) -> (f32, f32) {
 /// because all images of a large grid together would take gigabytes.
 async fn write_layers(
     into: &SlicesIn,
+    writer: &Writer,
     layers: u32,
     file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, CommandError> {
     let written = files::each_while_drawing(layers, |i| {
         let file = file(i);
-        let written = into.write(&file, |out| {
+        let written = into.write(writer, &file, |out| {
             let image = slice(i);
             (image.write_with_encoder(PngEncoder::new(out))).map_err(std::io::Error::other)
         });

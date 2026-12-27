@@ -152,3 +152,4 @@ none.
 | 2026-12-27 | Object files have a way to bring older formats up to date (`distill_format`), and newer ones are refused with a request to update distill. |
 | 2026-12-27 | A page in the app explains how to connect an agent, with the request or the settings to copy for any MCP client (`connect.rs`). |
 | 2026-12-27 | The user's settings are kept in `settings.json`, which all windows and MCP servers read. The first two turn off agents and limit how many windows they can open. |
+| 2026-12-27 | Agents and scripts no longer replace files that they did not write, unless the command has `overwrite`. One `Writer` decides this for saving and exporting. |
