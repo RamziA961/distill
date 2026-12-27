@@ -11,11 +11,11 @@ clap = ["dep:clap"]
 connection = ["dep:dirs", "dep:interprocess"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"], optional = true }
+clap = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 interprocess = { version = "2.4", optional = true }
 schemars = "1.2"
-serde_json = "1"
+serde_json = { workspace = true }
 serde = { workspace = true }
 strum = { workspace = true }
 
