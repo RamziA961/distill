@@ -68,12 +68,34 @@ of `enabled`.
    }
    ```
 
-4. Add an object that was saved in the old format to the tests, and check that it opens as
-   it should. Keep the file as distill wrote it, and never save it again.
+4. Run `mise run update-formats`, which describes the new format and saves samples in it.
+   The tests check that those of the old format still open. If the change is meant to alter
+   what they contain, say so in the test.
 
 The code does not compile if a number is left out of the list, or if a format has no
 conversion from the one before. The conversions are between Rust types, not edits of the
 text, so that the compiler checks them and they work for a file in any language.
+
+## What catches a mistake
+
+Next to each format, such as `format/v1.rs`, are two things that tests compare it with:
+
+- **A description** of what files in it contain, `format/v1.json`, which is made from its
+  types. If the two differ, the test fails.
+- **Samples** in `format/samples`, which are files that distill saved in this format. They
+  must open with the values that they were saved with.
+
+`RELEASED`, in the tests beside each `format.rs`, is the newest format that a released
+version of distill saves. It is 0 until the alpha. Up to this number, the descriptions and
+samples can no longer be updated, and a change means adding a format. The newest one can
+still get fields that can be left out. **Raise `RELEASED` with the first release that saves
+a new format.**
+
+For a format that is not released yet, run `mise run update-formats` after a change, and
+commit what it writes. The change is then visible in the pull request.
+
+No test can tell that a value has another meaning or unit in distill, unless a sample shows
+it. Think of this yourself when you review a change to a `format` module.
 
 ## What the number does not cover
 
@@ -87,5 +109,6 @@ then, treat such a change as one that can break saved objects.
 | Subject | Code |
 | --- | --- |
 | Choosing the format and converting | `crates/distill_format/src/lib.rs` |
+| Catching changes to formats | `crates/distill_format/src/check.rs` |
 | Object files | `crates/distill_core/src/object/format.rs` |
 | Settings | `crates/distill_local/src/settings/format.rs` |

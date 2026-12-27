@@ -1,0 +1,7 @@
+{
+  "agents": {
+    "enabled": false,
+    "max_windows": 9
+  },
+  "format": 1
+}

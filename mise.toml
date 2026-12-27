@@ -72,6 +72,11 @@ run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnin
 description = "Run clippy on the app as built for the browser"
 run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D warnings"
 
+[tasks.update-formats]
+description = "Describe the formats of saved files again after a change to one that is not released"
+env = { UPDATE_FORMATS = "1" }
+run = "cargo test -p distill_core -p distill_local format::tests::"
+
 # This uses every feature except gpu-tests, because CI's test job has no GPU.
 [tasks.test]
 description = "Run the tests that need no GPU"

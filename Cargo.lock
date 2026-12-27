@@ -2729,6 +2729,7 @@ dependencies = [
  "percent-encoding",
  "ron",
  "rustc-hash 2.1.5",
+ "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -2739,6 +2740,7 @@ dependencies = [
 name = "distill_format"
 version = "0.1.0"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -2769,6 +2771,7 @@ dependencies = [
  "distill_format",
  "distill_protocol",
  "interprocess",
+ "schemars",
  "serde",
  "serde_json",
 ]

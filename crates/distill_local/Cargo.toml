@@ -11,3 +11,7 @@ distill_protocol = { path = "../distill_protocol" }
 interprocess = "2.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+distill_format = { path = "../distill_format", features = ["check"] }
+schemars = { workspace = true }

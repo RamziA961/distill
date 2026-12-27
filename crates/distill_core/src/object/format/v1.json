@@ -1,0 +1,108 @@
+{
+  "$defs": {
+    "Operation": {
+      "enum": [
+        "RemoveCrumbs",
+        "TrueDistances"
+      ],
+      "type": "string"
+    },
+    "Source": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Mesh": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Mesh"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Blank": {
+              "properties": {
+                "size": {
+                  "format": "float",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "size"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Blank"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Step": {
+      "properties": {
+        "built_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Operation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "format": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "format",
+    "source",
+    "steps"
+  ],
+  "type": "object"
+}

@@ -17,6 +17,7 @@ This page explains how to build, check and profile distill.
 | `mise run fmt` | Formats all code, Markdown and JSON |
 | `mise run lint` | Checks formatting and runs clippy with `-D warnings`, with and without developer overlays and for the browser |
 | `mise run test` | Runs the tests that do not need a GPU. Name modules to run only their tests, as in `mise run test recovery` |
+| `mise run update-formats` | Describes the formats of saved files again and saves samples in them, after a change to one that is not released. See [File formats](architecture/FILE_FORMATS.md#what-catches-a-mistake) |
 | `mise run test-gpu` | Runs the tests that need a GPU, one at a time. Name areas to run only their tests, as in `mise run test-gpu budget`. `--quick` leaves out the slow ones. `--list` shows the areas. `--parallel` runs several at once, which is faster but can make the desktop stutter |
 | `mise run ci` | Runs everything that CI runs |
 

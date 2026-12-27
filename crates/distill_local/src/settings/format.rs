@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::{Agents, Settings};
 
+#[cfg(test)]
+mod tests;
 mod v1;
 
 distill_format::formats! {

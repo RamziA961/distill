@@ -6,9 +6,16 @@ description = "Versions of the files that distill saves, and how old ones are br
 license = "MIT"
 publish = false
 
+[features]
+# Compares formats with their descriptions, for the tests of crates that save files.
+check = ["dep:schemars", "dep:serde_json"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+schemars = { workspace = true }
 serde_json = { workspace = true }

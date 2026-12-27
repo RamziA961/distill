@@ -14,6 +14,9 @@ use std::io;
 
 use serde::{Deserialize, de::DeserializeOwned};
 
+#[cfg(any(test, feature = "check"))]
+pub mod check;
+
 /// The contents of a file in one format.
 pub trait Format: DeserializeOwned + From<Self::Previous> {
     /// The number of this format. The first is 1, and each is one more than the one before.
@@ -44,6 +47,10 @@ impl Format for NoFormat {
 ///
 /// Each needs a conversion from the one before it, as a `From`. A list that leaves out a number
 /// does not compile.
+///
+/// In tests, the function `descriptions` gives a [`check::Description`] of each. The crate needs
+/// the feature `check` for that in its `dev-dependencies`, and the formats have to derive
+/// `schemars::JsonSchema`.
 #[macro_export]
 macro_rules! formats {
     (@after $previous:ty, $newest:ident;) => {
@@ -57,7 +64,7 @@ macro_rules! formats {
 
         $crate::formats!(@after $format, $newest; $($rest)*);
     };
-    (type $newest:ident; $number:literal => $first:ty, $($rest:tt)*) => {
+    (@first $newest:ident; $number:literal => $first:ty, $($rest:tt)*) => {
         impl From<$crate::NoFormat> for $first {
             fn from(none: $crate::NoFormat) -> Self {
                 match none {}
@@ -66,11 +73,21 @@ macro_rules! formats {
 
         $crate::formats!(@after $crate::NoFormat, $newest; $number => $first, $($rest)*);
     };
+    (type $newest:ident; $($number:literal => $format:ty),+ $(,)?) => {
+        $crate::formats!(@first $newest; $($number => $format,)+);
+
+        /// What files in each format contain.
+        #[cfg(test)]
+        fn descriptions() -> Vec<$crate::check::Description> {
+            vec![$($crate::check::Description::of::<$format>()),+]
+        }
+    };
 }
 
 /// Reads and writes an optional field as its value alone, without anything that says that it is
-/// optional. Use it with `#[serde(default, with = "distill_format::bare")]`, and with
-/// `skip_serializing_if`, as there is nothing to write without a value.
+/// optional. Use [`bare::serialize`] as `serialize_with` and [`bare::deserialize`] as
+/// `deserialize_with`, together with `default`, and with `skip_serializing_if`, as there is
+/// nothing to write without a value.
 pub mod bare {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -159,13 +176,13 @@ fn up_to_date<T: Format, C: Contents>(number: u32, contents: &C) -> Result<T, C:
 mod tests {
     use super::*;
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, schemars::JsonSchema)]
     struct Box1 {
         side: f32,
     }
 
     /// The side was renamed.
-    #[derive(Deserialize)]
+    #[derive(Deserialize, schemars::JsonSchema)]
     struct Box2 {
         width: f32,
     }
@@ -177,7 +194,7 @@ mod tests {
     }
 
     /// The width is now in millimetres instead of centimetres.
-    #[derive(Debug, Deserialize, PartialEq)]
+    #[derive(Debug, Deserialize, PartialEq, schemars::JsonSchema)]
     struct Box3 {
         width: f32,
     }
@@ -245,5 +262,11 @@ mod tests {
         assert_eq!(refused(4), Error::Format(newer));
         assert_eq!(refused(0), Error::Format(UnknownFormat::None(0)));
         assert_eq!(refused(1), Error::Json);
+    }
+
+    #[test]
+    fn every_format_has_a_description() {
+        let numbers: Vec<_> = descriptions().iter().map(|d| d.number).collect();
+        assert_eq!(numbers, [1, 2, 3]);
     }
 }
