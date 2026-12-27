@@ -14,9 +14,3 @@ schemars = "1.2"
 serde_json = { workspace = true }
 serde = { workspace = true }
 strum = { workspace = true }
-
-# For the connection, which a browser cannot have.
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-dirs = { workspace = true }
-distill_format = { path = "../distill_format" }
-interprocess = "2.4"

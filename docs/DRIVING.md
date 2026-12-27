@@ -55,8 +55,8 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
   such as `~/.cache`. They appear a moment after the answer that names them.
 
 The parameters and answers of every method, and every command, are defined in
-`crates/distill_protocol/src/` with their JSON schemas. The sockets and the form of the
-messages are in `connection.rs` there.
+`crates/distill_protocol/src/` with their JSON schemas. The form of the messages is in
+`message.rs` there, and the sockets are in `crates/distill_local/src/connection.rs`.
 
 ## MCP server
 

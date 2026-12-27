@@ -6,10 +6,11 @@ use std::thread;
 
 use bevy::prelude::*;
 use bevy_remote::{BrpMessage, BrpSender, error_codes};
-use distill_protocol::{
-    connection::{Answer, Connection, Listed, Listening, Refusal, Request, WindowId, Windows},
+use distill_local::{
+    connection::{Connection, Listed, Listening, WindowId, Windows},
     settings::{AGENTS_OFF, SettingsFile},
 };
+use distill_protocol::{Answer, Refusal, Request};
 
 /// The start of the names of the methods that clients can call. Bevy's own methods can change
 /// anything in the app and do not start with this.
@@ -146,7 +147,8 @@ mod tests {
     use std::time::Duration;
 
     use bevy_remote::RemotePlugin;
-    use distill_protocol::{method, settings::Settings};
+    use distill_local::settings::Settings;
+    use distill_protocol::method;
     use serde_json::json;
 
     use super::*;

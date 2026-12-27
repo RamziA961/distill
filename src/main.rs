@@ -119,7 +119,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         ));
     }
     #[cfg(not(target_family = "wasm"))]
-    match distill_protocol::settings::SettingsFile::users() {
+    match distill_local::settings::SettingsFile::users() {
         Some(file) => _ = app.add_plugins(settings::SettingsPlugin { file }),
         None => warn!("There is nowhere to keep the settings in."),
     }

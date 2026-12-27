@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use distill_local::folders;
+
 use crate::files;
 
 /// The file that is locked.
@@ -26,7 +28,7 @@ pub struct Folder {
 impl Place {
     /// The user's folder for this, if the platform has one.
     pub fn users() -> Option<Self> {
-        Some(Self(dirs::data_local_dir()?.join("distill/recovery")))
+        Some(Self(folders::recovery()?))
     }
 
     /// Uses `folder`, which is created when it is first needed.

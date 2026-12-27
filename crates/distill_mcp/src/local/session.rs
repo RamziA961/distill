@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use distill_protocol::{
+use distill_local::{
     connection::{WindowId, Windows},
-    method,
     settings::{Agents, SettingsFile},
 };
+use distill_protocol::method;
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -214,10 +214,8 @@ impl Session {
 mod tests {
     use std::env;
 
-    use distill_protocol::{
-        connection::{Answer, Request},
-        settings::Settings,
-    };
+    use distill_local::settings::Settings;
+    use distill_protocol::{Answer, Request};
 
     use super::*;
 

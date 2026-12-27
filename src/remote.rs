@@ -20,12 +20,10 @@ use bevy::{
     render::view::screenshot::{Screenshot as Capture, ScreenshotCaptured},
 };
 use bevy_remote::{BrpError, BrpResult, RemotePlugin, error_codes};
+use distill_local::{connection::Windows, settings::SettingsFile};
 use distill_protocol::{
-    COMMAND_FAILED, CameraParams, CameraState, NOT_READY, Paths, REFUSED, Screenshot,
-    ScreenshotParams,
-    connection::{Request, Windows},
-    method,
-    settings::SettingsFile,
+    COMMAND_FAILED, CameraParams, CameraState, NOT_READY, Paths, REFUSED, Request, Screenshot,
+    ScreenshotParams, method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

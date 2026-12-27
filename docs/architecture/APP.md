@@ -206,12 +206,13 @@ read resources.
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs`, library functions beside the script in `src/editor/layout/functions.rs`, fields to type in and their menu in `src/editor/text_field.rs` |
 | Clipboard | `src/clipboard.rs`, and what a browser needs in `src/clipboard/browser.rs` |
 | Page for connecting an agent | `src/connect.rs` |
-| Settings | the page in `src/settings.rs`, the file in `crates/distill_protocol/src/settings.rs` |
+| Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs` |
 | Notices over the 3D view | `src/notice.rs` |
 | Keys | `src/keymap.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Writing files, and what agents can replace | `src/files/writer.rs` |
+| The folders that distill uses, on each system | `crates/distill_local/src/folders.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
 | Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
-| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_protocol/src/connection.rs`, and the paths they send in `paths.rs` next to it |
+| Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_local/src/connection.rs`, and what they send in `message.rs` and `paths.rs` in `crates/distill_protocol/src/` |
 | MCP server | windows in `crates/distill_mcp/src/local/`, tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |
