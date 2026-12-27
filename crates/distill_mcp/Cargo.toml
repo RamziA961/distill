@@ -9,7 +9,7 @@ name = "distill-mcp"
 path = "src/main.rs"
 
 [dependencies]
-distill_protocol = { path = "../distill_protocol", features = ["connection"] }
+distill_protocol = { path = "../distill_protocol" }
 rmcp = { version = "3.13.0", default-features = false, features = ["server", "transport-io"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
