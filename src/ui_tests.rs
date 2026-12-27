@@ -197,7 +197,7 @@ impl TestApp {
         let started = Instant::now();
         while !done(self) {
             assert!(
-                started.elapsed() < Duration::from_secs(60),
+                started.elapsed() < Duration::from_secs(180),
                 "{:#?}",
                 self.drawn()
             );

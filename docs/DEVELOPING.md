@@ -39,8 +39,10 @@ another area has a tag for it, so it runs with both:
 fn a_wall_is_the_thickness_asked_for_after_measuring_distances_again() {
 ```
 
-The `slow` tag is for tests that take more than a minute on CI's software GPU driver. CI has
-no real GPU, so it runs the GPU tests in three ways:
+The tests in `src/ui_tests/gpu.rs` are about many areas, so each of them needs a tag.
+
+The `slow` tag is for tests that take more than about three minutes in CI, on its software
+GPU driver. CI has no real GPU, so it runs the GPU tests in three ways:
 
 - **On every pull request,** the tests of `distill_gpu` that are not slow.
 - **Every night,** if `main` has changed, all tests that are not slow.

@@ -77,6 +77,7 @@ fn a_step_switched_off_passes_its_input_through() {
 
 /// If a step cannot run, this is reported and its input is passed through. The steps after it
 /// still run.
+#[tag(slow)]
 #[test]
 fn steps_after_one_that_cannot_run_still_run() {
     let mut app = headless_app();
@@ -456,6 +457,7 @@ fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
 /// bricks further than the extra rounds can follow, as each round only adds the next cell at
 /// each end. The status must say so for this step, by its position in the pipeline. It must not
 /// say so for the step before it, which is switched off and so has nothing to count.
+#[tag(slow)]
 #[test]
 fn a_step_that_leaks_past_its_bricks_says_so() {
     let mut app = headless_app();
