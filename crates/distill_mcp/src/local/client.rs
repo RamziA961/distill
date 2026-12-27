@@ -41,7 +41,7 @@ pub enum CallError {
     /// The settings could not be read. Agents may be turned off in them, so nothing is done.
     #[error(
         "The user's settings for distill could not be read, so agents cannot use it: {0}. Ask the \
-         user to turn agents on again, with the gear in distill's top bar."
+         user to look at the settings, with the gear in distill's top bar."
     )]
     Settings(io::Error),
     /// As many windows are open as the user allows.

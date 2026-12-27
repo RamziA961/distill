@@ -91,6 +91,7 @@ flowchart TD
     app -->|"distill mcp"| mcp["distill_mcp<br/>MCP server"]
     mcp --> protocol
     core --> format["distill_format<br/>versions of saved files"]
+    protocol --> format
     mcp -.->|"local socket"| app
 ```
 

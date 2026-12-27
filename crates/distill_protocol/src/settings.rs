@@ -3,19 +3,24 @@
 
 use std::{fs, io, path::PathBuf};
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use distill_format::{Contents, Format};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
 
 /// What agents are told while they are turned off.
 pub const AGENTS_OFF: &str = "The user has turned off agents in distill's settings. Only the user \
                               can turn them on again, with the gear in distill's top bar.";
 
-/// All settings, in a group for each topic.
+/// All settings, in a group for each topic. A new setting only needs a default. For any other
+/// change, `docs/architecture/FILE_FORMATS.md` says how to keep reading the files that users
+/// have.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub agents: Agents,
 }
+
+distill_format::first_format!(Settings);
 
 /// What agents, and scripts that call the app, can do.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +42,20 @@ impl Default for Agents {
     }
 }
 
+/// The name of the number of the file's format in it.
+const FORMAT: &str = "format";
+
+/// What is stored in the file.
+struct Json<'a>(&'a Value);
+
+impl Contents for Json<'_> {
+    type Error = io::Error;
+
+    fn parse<T: DeserializeOwned>(&self) -> io::Result<T> {
+        Ok(T::deserialize(self.0)?)
+    }
+}
+
 /// Where the settings are stored.
 #[derive(Clone, Debug)]
 pub struct SettingsFile(PathBuf);
@@ -54,16 +73,33 @@ impl SettingsFile {
 
     /// The settings, which are the defaults until they are first written.
     pub fn read(&self) -> io::Result<Settings> {
-        match fs::read(&self.0) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
-            text => Ok(serde_json::from_slice(&text?)?),
-        }
+        Ok(self.stored()?.0)
+    }
+
+    /// The settings, and all that is stored in the file, in the current format.
+    fn stored(&self) -> io::Result<(Settings, Value)> {
+        let stored: Map<String, Value> = match fs::read(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Map::new(),
+            text => serde_json::from_slice(&text?)?,
+        };
+        let stored = Value::Object(stored);
+        // Someone who writes the file by hand may leave out the number.
+        let number = match stored.get(FORMAT) {
+            Some(number) => u32::deserialize(number)?,
+            None => 1,
+        };
+        let settings: Settings = distill_format::read(number, &Json(&stored))?;
+        let stored = match number == Settings::NUMBER {
+            true => stored,
+            false => serde_json::to_value(&settings)?,
+        };
+        Ok((settings, stored))
     }
 
     /// Saves what differs between `before` and `after`, and returns the settings as they are
     /// then. Everything else in the file stays as it is: another window may have changed it, or
-    /// a newer version of distill may have added it. A file that cannot be understood is
-    /// replaced.
+    /// a newer version of distill may have added it. A damaged file is replaced,
+    /// but one that a newer version of distill has written in another format is not.
     pub fn change(&self, before: &Settings, after: &Settings) -> io::Result<Settings> {
         if let Some(folder) = self.0.parent() {
             fs::create_dir_all(folder)?;
@@ -72,22 +108,19 @@ impl SettingsFile {
         let lock = fs::File::create(self.0.with_extension("lock"))?;
         lock.lock()?;
         let (before, after) = (serde_json::to_value(before)?, serde_json::to_value(after)?);
-        let changed = match self.read() {
-            Ok(_) => {
-                let mut stored = match fs::read(&self.0) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
-                    text => serde_json::from_slice(&text?)?,
-                };
+        let mut changed = match self.stored() {
+            Ok((_, mut stored)) => {
                 copy_changes(&before, &after, &mut stored);
                 stored
             }
             Err(error) if is_damaged(&error) => after,
             Err(error) => return Err(error),
         };
-        // Written next to it first, so that nobody reads half a file.
+        changed[FORMAT] = Settings::NUMBER.into();
         // If the file is a link, such as to a folder with all of the user's settings, the file
         // that it leads to is replaced, and not the link.
         let file = fs::canonicalize(&self.0).unwrap_or_else(|_| self.0.clone());
+        // Written next to it first, so that nobody reads half a file.
         let part = file.with_extension("part");
         fs::write(&part, serde_json::to_vec_pretty(&changed)?)?;
         fs::rename(part, &file)?;
@@ -161,7 +194,8 @@ mod tests {
         assert_eq!(file.read().unwrap(), after);
         // Only the change is stored, so the rest follows the defaults.
         let stored: Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
-        assert_eq!(stored, json!({ "agents": { "enabled": false } }));
+        let expected = json!({ "format": 1, "agents": { "enabled": false } });
+        assert_eq!(stored, expected);
     }
 
     #[test]
@@ -177,7 +211,11 @@ mod tests {
         fs::write(&file.0, newer).unwrap();
         file.change(&agents(false, 4), &agents(true, 4)).unwrap();
         let stored: Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
-        let expected = json!({"agents": {"enabled": true, "new": 1}, "other": {"a": 2}});
+        let expected = json!({
+            "format": 1,
+            "agents": {"enabled": true, "new": 1},
+            "other": {"a": 2},
+        });
         assert_eq!(stored, expected);
     }
 
@@ -193,12 +231,31 @@ mod tests {
         assert_eq!(real.read().unwrap(), agents(true, 3));
     }
 
+    #[test]
+    fn a_file_in_a_newer_format_is_neither_read_nor_replaced() {
+        let file = file("newer");
+        fs::create_dir_all(file.0.parent().unwrap()).unwrap();
+        let newer = r#"{"format": 2, "agents": "all"}"#;
+        fs::write(&file.0, newer).unwrap();
+        let error = file.read().unwrap_err().to_string();
+        assert!(error.contains("newer version of distill"), "{error}");
+        assert!(file.change(&agents(false, 4), &agents(true, 4)).is_err());
+        assert_eq!(fs::read_to_string(&file.0).unwrap(), newer);
+    }
+
     /// It is not taken for the defaults, as agents may have been turned off in it.
     #[test]
     fn a_damaged_file_is_an_error_until_a_change_replaces_it() {
         let file = file("damaged");
         fs::create_dir_all(file.0.parent().unwrap()).unwrap();
-        for damaged in ["", "{", r#"{"agents": true}"#] {
+        for damaged in [
+            "",
+            "{",
+            "[]",
+            r#"{"agents": true}"#,
+            r#"{"format": "new"}"#,
+            r#"{"format": 0}"#,
+        ] {
             fs::write(&file.0, damaged).unwrap();
             assert!(file.read().is_err(), "{damaged}");
             let on = agents(true, 4);
