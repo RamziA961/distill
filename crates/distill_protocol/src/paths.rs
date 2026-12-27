@@ -239,6 +239,7 @@ mod tests {
                 Outcome::Written {
                     dir: path.clone(),
                     files: vec![path.clone()],
+                    about_size: None,
                 },
                 json!({ "dir": text, "files": [text] }),
             ),

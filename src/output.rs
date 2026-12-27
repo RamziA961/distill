@@ -23,8 +23,10 @@ use crate::{
 mod export;
 mod panel;
 mod snapshot;
+mod units;
 
 use snapshot::SlicesIn;
+use units::MeshUnits;
 
 pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
 
@@ -90,9 +92,7 @@ pub enum SlicesAs {
 struct Exporting {
     request: ExportRequest,
     object: Option<String>,
-    /// How much larger exported meshes are than the model, so that they are in millimetres. It
-    /// is 1 if the model has no size, as they are then in model units.
-    scale: f32,
+    model_unit: Option<ModelUnit>,
     copies: Vec<(Entity, PendingSparseRead)>,
     /// Why other SDFs are left out.
     problems: Vec<String>,
@@ -122,9 +122,7 @@ fn copy_fields(
     }
     Exporting {
         request,
-        scale: (object.as_ref())
-            .and_then(|object| object.model_unit())
-            .map_or(1.0, ModelUnit::millimetres),
+        model_unit: object.as_ref().and_then(|object| object.model_unit()),
         object: object.map(|object| object.export_name().to_string()),
         copies,
         problems,
@@ -187,7 +185,7 @@ impl Exporting {
         let Self {
             request: ExportRequest { dir, name, kind },
             object,
-            scale,
+            model_unit,
             copies,
             problems,
         } = self;
@@ -197,7 +195,8 @@ impl Exporting {
         let fields = fields.into_iter().zip(names);
         match kind {
             ExportKind::Mesh(format) => {
-                export::write_meshes(&output_dir(dir, "export")?, writer, format, scale, fields)
+                let units = MeshUnits::new(format, model_unit);
+                export::write_meshes(&output_dir(dir, "export")?, writer, format, units, fields)
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;

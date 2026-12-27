@@ -45,6 +45,8 @@ pub enum Icon {
     StlMesh,
     /// A mesh for modelling.
     ObjMesh,
+    /// A mesh for games and the web.
+    GltfMesh,
     /// The model as a stack of layers.
     Slices,
     /// Something was done.
@@ -92,6 +94,7 @@ impl Icon {
             Self::History => regular::CLOCK_COUNTER_CLOCKWISE,
             Self::StlMesh => regular::CUBE,
             Self::ObjMesh => regular::CUBE_TRANSPARENT,
+            Self::GltfMesh => regular::GAME_CONTROLLER,
             Self::Slices => regular::STACK,
             Self::Done => regular::CHECK_CIRCLE,
             Self::Pipeline => regular::SIDEBAR_SIMPLE,

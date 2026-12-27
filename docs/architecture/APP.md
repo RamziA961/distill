@@ -109,8 +109,9 @@ contents and shortcuts. Only the app's main window asks to quit when you close i
 
 ## Exports and measuring
 
-- **Meshes** are made from the result with naive surface nets, and written as STL or OBJ.
-  They are not manifold where two sheets of the surface pass through one cell.
+- **Meshes** are made from the result with naive surface nets, and written as STL, OBJ or
+  glTF. `src/output/units.rs` decides which unit each format is in, and what the user is
+  told. They are not manifold where two sheets of the surface pass through one cell.
 - **Slices** are PNGs, one for each layer of the grid, in one zip. The command line and the
   control server can also write them as separate files, so that an agent can look at them.
 - **Measuring** uses `Field` in `distill_core`, which works on a copy of the field. It can

@@ -88,7 +88,8 @@ pub enum Command {
         #[serde(default)]
         side: Option<Side>,
     },
-    /// Makes a mesh of the result and writes it to a file. Answers with the file.
+    /// Makes a mesh of the result and writes it to a file. Answers with the file, and with what
+    /// the user has to know about its size, such as its unit.
     ExportMesh {
         /// The folder to write into, which is created if it does not exist. By default, a new
         /// folder in `temp/`.
@@ -308,6 +309,9 @@ pub enum Outcome {
         #[serde(serialize_with = "crate::paths::as_text::several")]
         #[schemars(with = "Vec<PathBuf>")]
         files: Vec<PathBuf>,
+        /// What the user has to know about the size of an exported mesh.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about_size: Option<String>,
     },
     /// The folder that the slices were written into, and how many there are. They are named
     /// `<name>_<kind>_<layer>.png`.
@@ -337,8 +341,11 @@ pub enum MeshFormat {
     /// Binary STL, which holds only triangles. Slicers for 3D printers read it.
     #[default]
     Stl,
-    /// Wavefront OBJ, a text format whose triangles share their corners.
+    /// Wavefront OBJ, a text format that most 3D software reads. It cannot say its unit.
     Obj,
+    /// Binary glTF, for game engines, the web and other 3D software. It is always in metres, so
+    /// the model has the right size everywhere.
+    Gltf,
 }
 
 impl MeshFormat {
@@ -347,6 +354,7 @@ impl MeshFormat {
         match self {
             Self::Stl => "STL mesh",
             Self::Obj => "OBJ mesh",
+            Self::Gltf => "glTF mesh",
         }
     }
 
@@ -355,6 +363,7 @@ impl MeshFormat {
         match self {
             Self::Stl => "stl",
             Self::Obj => "obj",
+            Self::Gltf => "glb",
         }
     }
 }

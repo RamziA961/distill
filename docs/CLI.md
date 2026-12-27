@@ -74,7 +74,7 @@ Writes the result into `DIR` as a mesh, and creates the folder if it does not ex
 | Option | Default | |
 | --- | --- | --- |
 | `--name NAME` | The name of `FILE` without its extension, such as `cow` | The name for the exported files, without an extension or a folder. |
-| `--format FORMAT` | `stl` | The mesh format, `stl` or `obj`. |
+| `--format FORMAT` | `stl` | The mesh format, `stl`, `obj` or `gltf`, which writes a `.glb`. |
 | `--slices KIND` | None | Also writes slices of one of the four kinds below. They go in a zip such as `cow_occ.zip`, or in a single PNG for the kind that is one image. |
 | `--unzipped` | Off | Writes each slice as a separate file in `DIR` instead of in a zip. |
 

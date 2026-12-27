@@ -130,7 +130,7 @@ impl Models<'_, '_> {
             let file = ObjectFile::read(&bytes)?;
             (Some(absolute(path)), Some(Mark::of(&bytes)), file)
         } else {
-            let source = file::import(path, bytes)?;
+            let (source, model_unit) = file::import(path, bytes)?;
             let steps = Vec::new();
             (
                 None,
@@ -138,7 +138,7 @@ impl Models<'_, '_> {
                 ObjectFile {
                     steps,
                     source,
-                    model_unit: None,
+                    model_unit,
                 },
             )
         };

@@ -14,7 +14,7 @@ use bevy::{
 };
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind};
 use distill_core::{
-    ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
+    LengthUnit, ModelUnit, ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
     object::{KindFile, ObjectFileError, ScriptFile, SourceFile, StepFile},
 };
 
@@ -47,17 +47,20 @@ pub enum ObjectError {
 
 /// Imports the mesh file named `path`, whose content is `bytes`. It is read as an STL or a glTF
 /// if its name says so, and as an OBJ otherwise. If a glTF has other files, they are read from
-/// the same folder.
-pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
+/// the same folder. Also returns how long a model unit is, if the format says so.
+pub fn import(path: &Path, bytes: Vec<u8>) -> Result<(SourceFile, Option<ModelUnit>), ObjectError> {
     let is = |extension: &str| {
         let named = path.extension();
         named.is_some_and(|named| named.eq_ignore_ascii_case(extension))
     };
+    let mut unit = None;
     let mesh = if is("stl") {
         TriangleMesh::read_stl(&bytes)?
     } else if is("glb") || is("gltf") {
         let folder = path.parent().unwrap_or(Path::new(""));
         let read = |file: &str| read_beside(folder, file);
+        // A glTF is always in metres.
+        unit = ModelUnit::new(1.0, LengthUnit::Metres).ok();
         TriangleMesh::read_gltf(&bytes, read)?
     } else if is("ron") {
         // Object files used to be text that contained an OBJ. This would be read as a mesh,
@@ -67,7 +70,7 @@ pub fn import(path: &Path, bytes: Vec<u8>) -> Result<SourceFile, ObjectError> {
         let text = str::from_utf8(&bytes).map_err(|_| ObjectError::NotText)?;
         TriangleMesh::read_obj(text)?
     };
-    Ok(SourceFile::Mesh(Arc::new(mesh)))
+    Ok((SourceFile::Mesh(Arc::new(mesh)), unit))
 }
 
 /// Loads `source` for use in the app.
@@ -226,7 +229,7 @@ mod tests {
         let mesh = TriangleMesh::read_obj(TRIANGLE).unwrap();
         mesh.write_stl(&mut stl).unwrap();
         for name in ["part.stl", "PART.STL"] {
-            let source = import(Path::new(name), stl.clone()).unwrap();
+            let (source, _) = import(Path::new(name), stl.clone()).unwrap();
             assert_eq!(source, triangle(), "{name}");
         }
     }
@@ -286,7 +289,8 @@ mod tests {
         let import_part = || import(&folder.join("part.GLTF"), gltf.into());
         let imported = import_part();
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(imported.unwrap(), triangle());
+        let metre = ModelUnit::new(1.0, LengthUnit::Metres).unwrap();
+        assert_eq!(imported.unwrap(), (triangle(), Some(metre)));
         assert!(matches!(
             import_part(),
             Err(ObjectError::Mesh(ReadMeshError::File { .. }))

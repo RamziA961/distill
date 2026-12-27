@@ -70,7 +70,7 @@ flowchart LR
     end
     model <-->|"voxelize, run steps, draw"| gpu["GPU<br/>the SDF lives here"]
     in["OBJ, STL or glTF mesh<br/>.distill object"] --> model
-    model --> out[".distill object<br/>OBJ, STL, PNG slices"]
+    model --> out[".distill object<br/>STL, OBJ, glTF, PNG slices"]
 ```
 
 People work in the app's editor. Agents work through an MCP client, whose MCP server calls
