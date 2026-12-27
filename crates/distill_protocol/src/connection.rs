@@ -22,7 +22,10 @@ use std::{
     time::Duration,
 };
 
-use interprocess::local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*};
+use interprocess::{
+    ConnectWaitMode,
+    local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -148,15 +151,43 @@ impl Windows {
         Ok(open)
     }
 
-    /// Connects to the window `id`.
+    /// Connects to the window `id`. Fails if the window does not accept this within
+    /// [`CONNECT_PATIENCE`], such as when its process is frozen.
     pub fn connect(&self, id: WindowId) -> io::Result<Connection> {
-        let stream = Stream::connect(name(&self.file(id))?)?;
+        let stream = connect(&self.file(id))?;
         Ok(Connection(BufReader::new(stream)))
     }
 
     fn file(&self, id: WindowId) -> PathBuf {
         self.0.join(id.to_string())
     }
+}
+
+/// How long a window may take to accept a client. It has a thread that does nothing else.
+const CONNECT_PATIENCE: Duration = Duration::from_secs(1);
+
+#[cfg(not(windows))]
+fn connect(file: &Path) -> io::Result<Stream> {
+    interprocess::local_socket::ConnectOptions::new()
+        .name(name(file)?)
+        .wait_mode(ConnectWaitMode::Timeout(CONNECT_PATIENCE))
+        .connect_sync()
+}
+
+/// Does the same with a named pipe, for which `ConnectOptions` ignores the time limit.
+#[cfg(windows)]
+fn connect(file: &Path) -> io::Result<Stream> {
+    use std::os::windows::io::OwnedHandle;
+
+    use interprocess::os::windows::named_pipe::{DuplexPipeStream, local_socket, pipe_mode::Bytes};
+
+    let pipe = DuplexPipeStream::<Bytes>::connect_by_path_with_wait_mode(
+        fs::read_to_string(file)?.as_str(),
+        ConnectWaitMode::Timeout(CONNECT_PATIENCE),
+    )?;
+    let handle = OwnedHandle::try_from(pipe).map_err(|_| io::ErrorKind::Other)?;
+    let stream = local_socket::Stream::try_from(handle).map_err(|_| io::ErrorKind::Other)?;
+    Ok(stream.into())
 }
 
 /// The folder that Linux keeps for what the user's programs need while they run. `XDG_RUNTIME_DIR`
@@ -410,5 +441,19 @@ mod tests {
         assert_eq!(ask(&two, 8, json!(1)), Answer::Result(json!([8, 1])));
         drop(second);
         assert_eq!(one.open().unwrap(), [WindowId(8)]);
+    }
+
+    /// Such as one whose process is frozen. It is still open, and must not hold up a client that
+    /// looks for windows.
+    #[test]
+    fn a_window_that_accepts_nobody_does_not_hold_up_clients() {
+        let windows = windows("frozen");
+        let _frozen = windows.listen(WindowId(9)).unwrap();
+        let _open = open(&windows, 10);
+        let start = std::time::Instant::now();
+        for _ in 0..3 {
+            assert_eq!(windows.open().unwrap(), [WindowId(9), WindowId(10)]);
+        }
+        assert!(start.elapsed() < 6 * CONNECT_PATIENCE);
     }
 }
