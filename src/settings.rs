@@ -7,8 +7,11 @@ use distill_protocol::settings::{Settings, SettingsFile};
 
 use crate::{dialog, keymap::Action};
 
-/// The width of the page without its margins, in logical pixels.
-const WIDTH: f32 = 400.0;
+/// The size of the tabs and the settings next to them, in logical pixels. It is the same for
+/// every tab, so that the page does not move when another is chosen.
+const SIZE: egui::Vec2 = egui::vec2(560.0, 260.0);
+/// The width of the tabs.
+const TABS_WIDTH: f32 = 120.0;
 /// The limits that can be set for the open windows.
 const WINDOWS: std::ops::RangeInclusive<usize> = 1..=32;
 
@@ -41,7 +44,24 @@ impl Stored {
 #[derive(Resource, Default)]
 struct Page(Option<Edit>);
 
+/// The groups of settings, each of which has a tab.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Agents,
+}
+
+impl Tab {
+    const ALL: [Self; 1] = [Self::Agents];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Agents => "Agents",
+        }
+    }
+}
+
 struct Edit {
+    tab: Tab,
     settings: Settings,
     /// The settings as they are in the file.
     written: Settings,
@@ -66,6 +86,7 @@ impl Edit {
             }
         };
         Self {
+            tab: Tab::Agents,
             written: settings.clone(),
             settings,
             error,
@@ -109,22 +130,54 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, file: Res<Stored>) -
     Ok(())
 }
 
-/// Draws the page, and returns whether it was closed.
+/// Draws the page, with its tabs on the left, and returns whether it was closed.
 fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
-    ui.set_width(WIDTH);
+    ui.set_width(SIZE.x);
     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
     ui.label(egui::RichText::new("Settings").size(15.0).strong());
     ui.add_space(6.0);
-    ui.checkbox(&mut edit.settings.agents, "Let agents use distill");
+    let top_down = egui::Layout::top_down(egui::Align::Min);
+    ui.allocate_ui_with_layout(SIZE, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+        ui.set_min_height(SIZE.y);
+        let tabs = egui::vec2(TABS_WIDTH, SIZE.y);
+        ui.allocate_ui_with_layout(tabs, top_down.with_cross_justify(true), |ui| {
+            ui.set_width(TABS_WIDTH);
+            for tab in Tab::ALL {
+                // The empty space after the name keeps it on the left of the wide button.
+                let button = egui::Button::selectable(edit.tab == tab, tab.name())
+                    .right_text("")
+                    .min_size(egui::vec2(0.0, 28.0));
+                if ui.add(button).clicked() {
+                    edit.tab = tab;
+                }
+            }
+        });
+        ui.separator();
+        ui.allocate_ui_with_layout(ui.available_size(), top_down, |ui| match edit.tab {
+            Tab::Agents => agents(ui, &mut edit.settings),
+        });
+    });
+    if let Some(error) = &edit.error {
+        let error = egui::RichText::new(error).color(dialog::FAILED);
+        ui.add(egui::Label::new(error).wrap());
+    }
+    let row = egui::Layout::right_to_left(egui::Align::Center);
+    ui.with_layout(row, |ui| dialog::main_button(ui, "Done"))
+        .inner
+}
+
+/// The settings about agents.
+fn agents(ui: &mut egui::Ui, settings: &mut Settings) {
+    ui.checkbox(&mut settings.agents, "Let agents use distill");
     dialog::quiet(
         ui,
         "While this is off, no agent or script can use a window or open one.",
     );
     ui.add_space(6.0);
-    ui.add_enabled_ui(edit.settings.agents, |ui| {
+    ui.add_enabled_ui(settings.agents, |ui| {
         ui.horizontal(|ui| {
             let label = ui.label("Most windows open at once");
-            ui.add(egui::DragValue::new(&mut edit.settings.max_windows).range(WINDOWS))
+            ui.add(egui::DragValue::new(&mut settings.max_windows).range(WINDOWS))
                 .labelled_by(label.id);
         });
         dialog::quiet(
@@ -133,12 +186,4 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
              can always open more.",
         );
     });
-    if let Some(error) = &edit.error {
-        let error = egui::RichText::new(error).color(dialog::FAILED);
-        ui.add(egui::Label::new(error).wrap());
-    }
-    ui.add_space(6.0);
-    let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.with_layout(row, |ui| dialog::main_button(ui, "Done"))
-        .inner
 }

@@ -242,7 +242,8 @@ to add if you would rather do it yourself. You only have to do this once.
 [Driving distill from outside](DRIVING.md#mcp-server) explains which window an agent uses.
 Agents cannot use the website.
 
-The gear in the top bar opens the settings. They apply to every window at once:
+The gear in the top bar opens the settings. Those in the **Agents** tab apply to every
+window at once:
 
 - **Let agents use distill**: while this is off, no agent or script can use a window or open
   one. The windows stay open for you.
