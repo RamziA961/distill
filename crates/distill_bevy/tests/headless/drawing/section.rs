@@ -8,8 +8,9 @@ use bevy::{
     prelude::*,
 };
 
-use super::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
+use crate::{Slot, capture, headless_app, new_image, spawn_sphere, update_until};
 use distill_bevy::{RaymarchRenderTarget, SdfData, SectionView};
+use test_tag::tag;
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -233,6 +234,7 @@ fn the_kept_side_hides_the_cut() {
 /// plane outside the sphere and continues into the side that is kept, the sphere shows through
 /// the plane. The plane is large enough to cross the grid at any angle, but is not drawn outside
 /// the grid.
+#[tag(real_gpu)]
 #[test]
 fn a_tilted_cut_shows_where_it_crosses_the_solid() {
     let normal = Vec3::new(0.0, 1.0, 1.0).normalize();

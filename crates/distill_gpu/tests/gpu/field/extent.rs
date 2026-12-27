@@ -8,7 +8,7 @@ use distill_gpu::{
 };
 use glam::{Quat, Vec3};
 
-use super::{gpu, record, voxelize::cube};
+use crate::{gpu, record, voxelize::cube};
 
 /// The cube's centre, and half the length of its side.
 const CENTER: Vec3 = Vec3::new(0.3, 0.0, -0.2);

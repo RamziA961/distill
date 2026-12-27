@@ -1,0 +1,100 @@
+# Runs the GPU tests on Mesa's software Vulkan driver, because GitHub's free Linux runners have
+# no GPU. This is slow, so it only runs at night if main has changed, and on demand.
+name: GPU tests
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      areas:
+        description: Only run the tests of these areas, such as "budget true_distances"
+        default: ""
+      slow:
+        description: Also run the tests that are tagged as slow
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Debug info makes builds slower and caches larger, and CI never needs it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  changes:
+    name: Look for changes
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.compare.outputs.run }}
+    steps:
+      # At night, skip a commit that has already passed.
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow gpu.yml --event schedule \
+            --status success --limit 1 --json headSha --jq '.[].headSha')
+          if [[ $GITHUB_EVENT_NAME == schedule && $passed == "$GITHUB_SHA" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo nextest archive --workspace --all-features --archive-file tests.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: tests.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+  test:
+    name: Test ${{ matrix.part }} of 8
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Meshes and object files are in Git LFS, and tests read them.
+          lfs: true
+      - uses: ./.github/actions/setup
+        with:
+          software-gpu: true
+          build-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+      - name: Run the tests
+        env:
+          AREAS: ${{ inputs.areas }}
+          SLOW: ${{ inputs.slow }}
+          PART: ${{ matrix.part }}
+        run: |
+          tests='binary(=gpu) | binary(=headless) | test(/^ui_tests::gpu::/)'
+          areas=$(echo "$AREAS" | xargs | tr ' ' '|')
+          if [[ -n $areas ]]; then tests="($tests) & test(/(^|::)($areas)::/)"; fi
+          if [[ $SLOW != true ]]; then tests="($tests) - test(/::slow::/)"; fi
+          # A part can be empty if only a few tests were asked for.
+          cargo nextest run --archive-file tests.tar.zst --workspace-remap . --profile ci \
+            --partition "slice:$PART/8" --test-threads 1 --no-tests pass -E "$tests"

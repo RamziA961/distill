@@ -9,7 +9,7 @@ use distill_gpu::{
 };
 use glam::{Quat, Vec3};
 
-use super::{gpu, record, voxelize::cube};
+use crate::{gpu, record, voxelize::cube};
 
 /// Half the length of the cube's side. The cube is centred on the origin and tilted, so that no
 /// face lies along the grid.

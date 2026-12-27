@@ -14,7 +14,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{
+use crate::{
     Slot, add_pipeline, add_script, capture, headless_app, new_image, spawn_mesh, spawn_sphere,
     update_until,
 };
@@ -24,6 +24,7 @@ use distill_bevy::{
     STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
 };
 use distill_core::SdfGrid;
+use test_tag::tag;
 
 const RADIUS: f32 = 1.0;
 const IMAGE_SIZE: u32 = 128;
@@ -919,6 +920,7 @@ fn rays_cross_cells_without_bricks_in_one_step() {
 /// The same as [`rays_cross_cells_without_bricks_in_one_step`], but on a grid with one voxel
 /// more than a whole number of cells. Its last cell is a single layer, which the cell before it
 /// reads.
+#[tag(slow)]
 #[test]
 fn rays_cross_the_last_cells_of_a_grid_of_8k_plus_1_voxels_in_one_step() {
     rays_cross_cells_in_one_step_at(Some(129));

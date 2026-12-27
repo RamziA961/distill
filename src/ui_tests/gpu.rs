@@ -8,6 +8,7 @@ use crate::{
     command::{self, Command},
     files::scripted::{answer_next, suggested},
 };
+use test_tag::tag;
 
 const SAVED: &str = "Saved ball.stl";
 
@@ -16,6 +17,7 @@ fn wait_for(app: &mut TestApp, label: &str) {
     app.run_until(|app| app.shows(label));
 }
 
+#[tag(export)]
 #[test]
 fn exports_are_written_and_give_notice_for_a_while() {
     let dir = folder("export");
@@ -87,6 +89,7 @@ fn distances(app: &mut TestApp, points: Vec<[f32; 3]>) -> Vec<f32> {
 
 /// Adds each ready-made step to a ball, with its initial values, and compares the volume with
 /// one computed by hand.
+#[tag(ready_made, slow)]
 #[test]
 fn ready_made_steps_do_what_they_say_to_a_ball() {
     use std::f32::consts::PI;
@@ -200,6 +203,7 @@ fn assert_bounds(app: &mut TestApp, expected: [[f32; 3]; 2], what: &str) {
 }
 
 /// A bar that is 1.6 long and 0.2 thick is bent by a quarter turn, along each axis.
+#[tag(ready_made, slow)]
 #[test]
 fn a_bent_bar_is_an_arc_as_long_as_it_was() {
     use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
@@ -228,6 +232,7 @@ fn a_bent_bar_is_an_arc_as_long_as_it_was() {
 }
 
 /// The faces stay where they are, and the edges lose a little.
+#[tag(ready_made)]
 #[test]
 fn smoothing_rounds_edges_and_leaves_faces() {
     let mut app = with_step("box(p, vec3<f32>(0.5))", "smooth", &[("reach", 0.1)]);
@@ -237,6 +242,7 @@ fn smoothing_rounds_edges_and_leaves_faces() {
 }
 
 /// The side that the direction points to is kept, and its reflection replaces the other side.
+#[tag(ready_made)]
 #[test]
 fn a_mirror_keeps_the_side_it_points_to() {
     let shape = "box(p - vec3<f32>(0.1, 0.0, 0.0), vec3<f32>(0.5, 0.3, 0.2))";
@@ -250,6 +256,7 @@ fn a_mirror_keeps_the_side_it_points_to() {
 
 /// How far a pattern raises the surface of a ball on average, as a fraction of its depth, with
 /// the initial values.
+#[tag(ready_made, patterns, slow)]
 #[test]
 fn surfaces_are_raised_by_their_pattern() {
     use std::f32::consts::PI;
@@ -280,6 +287,7 @@ fn surfaces_are_raised_by_their_pattern() {
 
 /// The wall of a hollow model must not get thinner anywhere, even though its inside is textured
 /// too.
+#[tag(ready_made, patterns)]
 #[test]
 fn noise_makes_no_holes_in_a_wall() {
     let shell = "max(length(p) - 0.5, 0.48 - length(p))";
@@ -302,6 +310,7 @@ fn noise_makes_no_holes_in_a_wall() {
 }
 
 /// The result has its wall, and the right amount of fill in the ball inside that wall.
+#[tag(ready_made, lattice, slow)]
 #[test]
 fn a_lattice_fills_a_ball_within_its_wall() {
     use std::f32::consts::PI;
@@ -332,6 +341,7 @@ fn a_lattice_fills_a_ball_within_its_wall() {
 
 /// The strands take the right share of the ball's surface. They all have the thickness that was
 /// set, except where they meet, and there is nothing behind them.
+#[tag(ready_made, patterns, slow)]
 #[test]
 fn a_web_is_strands_along_the_surface() {
     use std::f32::consts::PI;
@@ -354,6 +364,7 @@ fn a_web_is_strands_along_the_surface() {
 
 /// The field in the middle of a hole must be the real distance to the strands, so that a later
 /// step can thicken them and leave the hole open.
+#[tag(ready_made, patterns)]
 #[test]
 fn a_webs_holes_are_not_shallow() {
     let values = [("cell", 0.2), ("thickness", 0.02), ("rounding", 0.0)];
@@ -369,6 +380,7 @@ fn a_webs_holes_are_not_shallow() {
 }
 
 /// This applies along the edges of a box, and everywhere on a rod that is thinner than a hole.
+#[tag(ready_made, patterns, slow)]
 #[test]
 fn a_web_is_closed_where_there_is_no_room_for_a_hole() {
     let along = |place: fn(f32) -> [f32; 3]| (-15..=15).map(|n| place(n as f32 * 0.02)).collect();
@@ -384,6 +396,7 @@ fn a_web_is_closed_where_there_is_no_room_for_a_hole() {
 }
 
 /// Rods cross at the position that was set for the lattice.
+#[tag(ready_made, lattice)]
 #[test]
 fn a_lattice_starts_from_where_it_is_put() {
     let values = [("x", 0.05), ("y", -0.03), ("z", 0.02)];
@@ -397,6 +410,7 @@ fn a_lattice_starts_from_where_it_is_put() {
 }
 
 /// Pointing up, the scales are the same as when they point down, but upside down.
+#[tag(ready_made, patterns)]
 #[test]
 fn the_tips_of_scales_point_the_way_they_are_turned() {
     let at = |tips: f64, y: f32| {
@@ -411,6 +425,7 @@ fn the_tips_of_scales_point_the_way_they_are_turned() {
 }
 
 /// If a honeycomb is upright, its tubes go from top to bottom without a break.
+#[tag(ready_made, patterns)]
 #[test]
 fn a_honeycombs_tubes_run_the_way_they_are_turned() {
     for (along, open) in [(0.0, 0), (1.0, 1), (2.0, 2)] {
@@ -435,6 +450,7 @@ fn a_honeycombs_tubes_run_the_way_they_are_turned() {
 }
 
 /// If a pattern is wrapped around a cylinder, it is on the side, and the ends stay flat.
+#[tag(ready_made, patterns)]
 #[test]
 fn a_wrapped_pattern_leaves_the_ends_plain() {
     use std::f32::consts::PI;
@@ -456,6 +472,7 @@ fn a_wrapped_pattern_leaves_the_ends_plain() {
 }
 
 /// With tapering, each surface pattern covers an egg, and fades to nothing at its tips.
+#[tag(ready_made, patterns, slow)]
 #[test]
 fn a_tapered_pattern_runs_out_at_the_tips() {
     let egg = "ellipsoid(p, vec3<f32>(0.5, 0.7, 0.5))";
@@ -484,6 +501,7 @@ fn run_all(app: &mut TestApp, commands: &[&str]) {
 }
 
 /// The crumbs are removed, and an offset after that does not bring them back.
+#[tag(remove_crumbs)]
 #[test]
 fn crumbs_are_removed_for_good() {
     let crumbs = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.6, 0.0, 0.0)) - 0.05)";
@@ -503,6 +521,7 @@ fn crumbs_are_removed_for_good() {
 
 /// The values of a built-in step can be set, shown and undone in the same way as those of a
 /// script.
+#[tag(remove_crumbs)]
 #[test]
 fn larger_pieces_are_removed_at_a_higher_percentage() {
     let two = "min(box(p, vec3<f32>(0.4)), length(p - vec3<f32>(0.7, 0.0, 0.0)) - 0.2)";
@@ -526,6 +545,7 @@ fn larger_pieces_are_removed_at_a_higher_percentage() {
 
 /// One half continues past the mirror plane. If its distances are corrected after mirroring,
 /// hollowing gives a single cavity, without a wall across the middle.
+#[tag(ready_made, true_distances, slow)]
 #[test]
 fn a_mirrored_half_hollows_as_a_whole() {
     let half = "box(p - vec3<f32>(0.25, 0.0, 0.0), vec3<f32>(0.35, 0.4, 0.4))";
@@ -546,6 +566,7 @@ fn a_mirrored_half_hollows_as_a_whole() {
 
 /// The initial values of a ready-made step depend on the current result. It does not matter
 /// which step is previewed, or how soon after a change the step is added.
+#[tag(ready_made, slow)]
 #[test]
 fn a_ready_made_step_starts_from_the_result_as_it_stands() {
     let first = Some(First::Blank { size: 2.0 });
@@ -593,6 +614,7 @@ fn a_ready_made_step_starts_from_the_result_as_it_stands() {
 
 /// Adds each shape on its own, at its initial size in a box that is 2 across, and compares its
 /// volume with one computed by hand.
+#[tag(ready_made)]
 #[test]
 fn shapes_start_at_the_volumes_their_values_say() {
     use std::f32::consts::PI;
@@ -621,6 +643,7 @@ fn shapes_start_at_the_volumes_their_values_say() {
 
 /// Whatever a shape is combined with, the volumes of its union, subtraction and intersection
 /// must add up.
+#[tag(ready_made)]
 #[test]
 fn a_shape_is_a_union_subtraction_or_intersection() {
     let first = Some(First::Blank { size: 2.0 });

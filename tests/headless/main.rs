@@ -23,11 +23,18 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
+/// The app's program. CI builds the tests on one machine and runs them on others, where the
+/// program is in another place. There, cargo-nextest says where it is.
+fn program() -> std::ffi::OsString {
+    std::env::var_os("NEXTEST_BIN_EXE_distill")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_distill").into())
+}
+
 /// Runs `distill` with `args`. It only logs errors, unless `DISTILL_TEST_LOG` asks for more, in
 /// the same way as `RUST_LOG` would. `RUST_LOG` itself is not used, because `mise.toml` sets it
 /// for every command.
 fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_distill"))
+    Command::new(program())
         .args(args)
         .env(
             "RUST_LOG",

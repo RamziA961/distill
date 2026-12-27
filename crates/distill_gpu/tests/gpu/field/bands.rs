@@ -9,7 +9,7 @@ use distill_gpu::{
 };
 use glam::{Quat, UVec3, Vec3};
 
-use super::{gpu, record, voxelize::cube, voxels};
+use crate::{gpu, record, voxelize::cube, voxels};
 
 /// A step's script, its values, and the band that its output holds.
 type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);

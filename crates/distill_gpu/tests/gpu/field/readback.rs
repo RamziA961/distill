@@ -4,7 +4,7 @@ use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{SparseSdf, read_sparse, start_read_sparse};
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels};
+use crate::{gpu, voxels};
 
 #[test]
 fn a_copy_started_without_waiting_arrives_whole() {

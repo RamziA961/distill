@@ -4,7 +4,7 @@ use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{FaceCheck, FaceReport, SparseSdf};
 use glam::{UVec3, Vec3};
 
-use super::{gpu, voxels};
+use crate::{gpu, voxels};
 
 /// A grid with a different size along each axis, so that a mix-up between the axes shows.
 const GRID: SdfGrid = SdfGrid {

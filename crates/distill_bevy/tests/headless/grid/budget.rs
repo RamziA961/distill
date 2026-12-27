@@ -7,11 +7,12 @@ use distill_bevy::{
     BRICK_BYTES, BrickBudget, Coarsened, Pipeline, PipelineStep, SdfData, SdfPipeline, VoxelizedSdf,
 };
 
-use super::{
+use crate::{
     OFFSET, add_pipeline, add_script, edit_pipeline, headless_app, is_computed, is_offset,
     piped_sphere, read_back, set_values, settle, settle_counting_grids, spawn_sphere, status,
     step_with, update, update_until,
 };
+use test_tag::tag;
 
 /// The resolution follows the number of bricks that the steps need. If a step needs more than
 /// the budget, the mesh is voxelized coarser. When the step is switched off, the mesh alone
@@ -151,6 +152,7 @@ fn a_heavy_step_switched_off_and_on_voxelizes_the_mesh_once_a_time() {
 /// If a step is switched faster than its runs finish, the end result is the same as if it were
 /// switched slowly. The round of fitting and the run that it leaves behind are for other steps,
 /// however far they had got.
+#[tag(slow)]
 #[test]
 fn a_step_switched_quickly_ends_as_one_switched_slowly() {
     let mut app = headless_app();
@@ -191,6 +193,7 @@ fn a_step_switched_quickly_ends_as_one_switched_slowly() {
 
 /// If the mesh was coarsened for heavy steps and is then given lighter ones, they run at the
 /// resolution that is set, even if they only just fit.
+#[tag(slow)]
 #[test]
 fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
     let app_with = |budget: u32| {
@@ -232,6 +235,7 @@ fn steps_that_only_just_fit_are_not_kept_coarse_after_heavier_ones() {
 
 /// If the mesh was coarsened so that its steps fit, it is voxelized finely again once the budget
 /// is larger. It stays fine when the steps are switched off and on.
+#[tag(slow)]
 #[test]
 fn a_larger_budget_restores_the_resolution_at_once() {
     let mut app = headless_app();
@@ -280,6 +284,7 @@ fn new_steps_past_the_budget_voxelize_the_mesh_once() {
 /// These steps are near the budget, and their runs take slightly more bricks than their corners
 /// show. The mesh must not be voxelized too finely, as the corners alone would suggest, each
 /// time a value changes.
+#[tag(slow)]
 #[test]
 fn detail_the_corners_miss_does_not_voxelize_the_mesh_twice_a_change() {
     let app_with = |budget: u32| {
@@ -368,6 +373,7 @@ fn detail_taken_away_gives_the_resolution_back() {
 
 /// This detail takes fewer bricks on coarse voxels than on finer ones. The mesh may be voxelized
 /// finer and back once because of that, but not on every change.
+#[tag(slow)]
 #[test]
 fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
     let values = |change: u32| {
@@ -400,6 +406,7 @@ fn detail_coarse_voxels_hide_does_not_voxelize_the_mesh_back_and_forth() {
 /// The budget is raised around the time when a run is found to take more bricks than were
 /// allowed. Whenever exactly that happens, the result is the same as if the budget had always
 /// been that large: the run that was dropped is repeated.
+#[tag(slow)]
 #[test]
 fn a_budget_raised_as_a_run_is_dropped_shows_it() {
     // The forecast fits this budget, but the run does not.
@@ -442,6 +449,7 @@ fn removing_the_pipeline_restores_the_resolution() {
 
 /// The corners show all the bricks of these steps, so the mesh is not voxelized coarser because
 /// of detail in the steps before them. They get the same resolution as they would alone.
+#[tag(slow)]
 #[test]
 fn steps_after_finer_ones_are_as_fine_as_alone() {
     let app_with = |first: Option<&str>, budget: u32| {

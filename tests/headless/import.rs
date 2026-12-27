@@ -3,8 +3,10 @@
 use distill_core::TriangleMesh;
 
 use crate::{asset, folder, measure};
+use test_tag::tag;
 
 /// A mesh gives the same model in every format.
+#[tag(slow)]
 #[test]
 fn an_stl_makes_what_its_obj_does() {
     let obj = asset("models/cow.obj");

@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use distill_bevy::{MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline, VoxelizedSdf};
 use distill_core::SdfGrid;
+use test_tag::tag;
 
 use super::{add_pipeline, add_script, headless_app, read_back, spawn_mesh, update_until};
 
@@ -39,6 +40,7 @@ fn tilted_cube(app: &mut App) -> (Entity, Quat) {
 /// puts it, including its creases, as if the field held exact values everywhere. The mesh must
 /// only be voxelized once. If the wall were read from the corners of the cube's cells, its
 /// creases would be wrong by a voxel or more.
+#[tag(field)]
 #[test]
 fn a_shell_that_declares_nothing_reads_exact_values() {
     let mut app = headless_app();

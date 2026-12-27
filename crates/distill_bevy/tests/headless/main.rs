@@ -1,22 +1,19 @@
 //! Runs distill_bevy's plugins in a headless Bevy app on a real GPU, frame by frame.
 //!
 //! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
-//! without a GPU. CI has no GPU, so they only run locally.
+//! without a GPU. CI runs most of them on a software GPU driver.
 
 mod blank;
-mod budget;
-mod fitting;
+mod drawing;
+mod grid;
 mod pipelines;
-mod raymarch;
 mod reads;
-mod room;
 mod scripts;
-mod section;
-mod thin_walls;
 mod voxelize;
 
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -37,10 +34,10 @@ use distill_bevy::{
 };
 use distill_core::{Field, SdfGrid, SparseField};
 
-/// How many frames to wait for something before giving up on it. This only stops a test that
-/// would otherwise wait forever, so it is far more than any wait needs. The slower the GPU is,
-/// the more frames its work is spread over.
-const MAX_FRAMES: u32 = 1000;
+/// How long a test waits for something before it fails. This is only for a test that would never
+/// end. It is a time and not a number of frames, because frames can be short while shaders are
+/// still being compiled, which takes long on a slow machine.
+const MAX_WAIT: Duration = Duration::from_secs(180);
 
 /// distill_bevy's plugins, without a window or pipelined rendering. Each `update` therefore runs
 /// one frame of the main world and one of the render world. Logs go to stderr if
@@ -139,15 +136,16 @@ fn matches_distance(grid: &distill_core::SdfGrid, value: f32, expected: f32) -> 
     }
 }
 
-/// Runs frames until `done` returns true. Panics with `what` after [`MAX_FRAMES`].
+/// Runs frames until `done` returns true. Panics with `what` after [`MAX_WAIT`].
 fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> bool) {
-    for _ in 0..MAX_FRAMES {
+    let started = Instant::now();
+    while started.elapsed() < MAX_WAIT {
         update(app);
         if done(app.world_mut()) {
             return;
         }
     }
-    panic!("gave up after {MAX_FRAMES} frames waiting for {what}");
+    panic!("gave up after {MAX_WAIT:?} waiting for {what}");
 }
 
 /// Spawns a sphere to be voxelized. Its centre is part of the mesh, so it is also the centre in

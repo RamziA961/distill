@@ -70,6 +70,7 @@ web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Clipboard",
 [dev-dependencies]
 # Keep on a version made for bevy_egui's egui.
 kittest = "0.4"
+test-tag = "0.1"
 
 [[test]]
 name = "headless"
@@ -112,6 +113,6 @@ distill-dev = ["bevy/file_watcher"]
 remote = ["bevy/bevy_remote", "bevy/png"]
 # Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]
-# Builds the tests that need a GPU, which CI does not have.
+# Builds the tests that need a GPU, which run as set out in docs/DEVELOPING.md.
 gpu-tests = []
 default = ["distill-dev"]

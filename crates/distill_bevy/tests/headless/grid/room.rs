@@ -7,10 +7,11 @@ use distill_bevy::{
     BrickBudget, GridRoom, PipelineStep, ScriptSource, SdfData, SdfPipeline, Sides, VoxelizedSdf,
 };
 
-use super::{
+use crate::{
     OFFSET, add_pipeline, add_script, headless_app, is_offset, piped_sphere, read_back, set_values,
     settle, settle_counting_grids, spawn_mesh, spawn_sphere, step_with, update_until,
 };
+use test_tag::tag;
 
 fn room(world: &World, entity: Entity) -> &GridRoom {
     world.get::<GridRoom>(entity).unwrap()
@@ -63,6 +64,7 @@ fn a_step_that_grows_the_model_gets_that_much_room() {
 
 /// If a mesh is voxelized again because it needs more or less room, or because its first step
 /// reads further, only the bricks that it does not have yet are sampled.
+#[tag(voxelize, slow)]
 #[test]
 fn a_mesh_voxelized_again_keeps_its_bricks() {
     let mut app = headless_app();
@@ -253,7 +255,7 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
         // Change it up and down by more than the slack within which room does not shrink.
         let amount = [0.0, 0.6, 1.2, 0.3][frame % 4];
         set_values(&mut app, &pipeline, 0, &[("amount", amount)]);
-        super::update(&mut app);
+        crate::update(&mut app);
     }
     set_values(&mut app, &pipeline, 0, &[("amount", 0.0)]);
     settle(&mut app, sphere, "the pipeline to settle");
@@ -267,7 +269,7 @@ fn a_room_changed_every_frame_settles_on_the_mesh() {
         let p = grid.voxel_center(v);
         let value = values[grid.linear_index(v)];
         assert!(
-            super::matches_distance(&grid, value, p.length() - 1.0),
+            crate::matches_distance(&grid, value, p.length() - 1.0),
             "at {p}: {value}, not the sphere's {}",
             p.length() - 1.0
         );
@@ -312,7 +314,7 @@ fn a_part_shrunk_to_nothing_after_a_move_settles() {
     settle(&mut app, model, "the moved and shrunk model to settle");
     let settled = room(app.world(), model).applied();
     for _ in 0..60 {
-        super::update(&mut app);
+        crate::update(&mut app);
     }
     assert_eq!(room(app.world(), model).applied(), settled);
     assert_eq!(room(app.world(), model).cut(), [false; 6]);
@@ -340,7 +342,7 @@ fn a_result_whose_values_depend_on_the_room_settles() {
     let settled = room(app.world(), sphere).applied();
     assert_eq!(room(app.world(), sphere).reached(), Sides::ZERO);
     for _ in 0..60 {
-        super::update(&mut app);
+        crate::update(&mut app);
     }
     assert_eq!(room(app.world(), sphere).applied(), settled);
     assert!(room(app.world(), sphere).is_settled());
@@ -506,6 +508,7 @@ fn a_part_thinner_than_a_rough_looks_cells_voxelizes_the_mesh_once() {
 
 /// A run without enough room for its bricks is repeated. What is missing from it must not take
 /// any room away: the grid stays as the rough look set it.
+#[tag(budget)]
 #[test]
 fn a_run_short_of_bricks_does_not_change_the_room() {
     let mut app = headless_app();
@@ -529,6 +532,7 @@ fn a_run_short_of_bricks_does_not_change_the_room() {
 
 /// If the budget changes, the bricks are counted again, but there is no new look at the result.
 /// A side that the runs found to be cut, and that no look saw, stays cut.
+#[tag(budget)]
 #[test]
 fn a_side_found_cut_stays_cut_under_another_budget() {
     let mut app = headless_app();
