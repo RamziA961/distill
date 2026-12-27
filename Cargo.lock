@@ -2724,6 +2724,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bytemuck",
+ "distill_format",
  "glam",
  "percent-encoding",
  "ron",
@@ -2732,6 +2733,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "zip",
+]
+
+[[package]]
+name = "distill_format"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

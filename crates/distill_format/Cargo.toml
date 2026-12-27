@@ -1,0 +1,14 @@
+[package]
+name = "distill_format"
+version = "0.1.0"
+edition = "2024"
+description = "Versions of the files that distill saves, and how old ones are brought up to date"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
