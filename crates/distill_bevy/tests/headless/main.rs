@@ -37,8 +37,10 @@ use distill_bevy::{
 };
 use distill_core::{Field, SdfGrid, SparseField};
 
-/// Frames to wait for each stage before giving up.
-const MAX_FRAMES: u32 = 200;
+/// How many frames to wait for something before giving up on it. This only stops a test that
+/// would wait for ever, so it is far more than any wait needs: the slower the GPU is, the more
+/// frames its work is spread over.
+const MAX_FRAMES: u32 = 1000;
 
 /// distill_bevy's plugins, without a window or pipelined rendering, so each `update` runs
 /// one main-world and one render-world frame. Logs go to stderr as `DISTILL_TEST_LOG`

@@ -3,7 +3,8 @@
 
 use bevy::prelude::*;
 use distill_bevy::{
-    MeshBand, PipelineStep, SdfData, SdfPipeline, VoxelizeTargetMarker, VoxelizedSdf,
+    MeshBand, PipelineStep, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
+    VoxelizedSdf,
 };
 
 use super::{
@@ -39,6 +40,9 @@ fn values_one_grid_holds_do_not_voxelize_the_mesh_again() {
 fn a_value_dragged_is_shown_as_it_goes() {
     for frames_each in [1, 4] {
         let mut app = headless_app();
+        // Small enough that the work takes about the same number of frames on any GPU. A larger
+        // grid's work is spread over more frames the slower the GPU is, and this test counts them.
+        app.insert_resource(VoxelResolution(64));
         let step = step_with(&mut app, OFFSET, &[("amount", 0.0)]);
         let pipeline = add_pipeline(&mut app, vec![step]);
         let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));

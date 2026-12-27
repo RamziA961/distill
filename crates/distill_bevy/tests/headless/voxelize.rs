@@ -46,6 +46,9 @@ fn a_mesh_is_voxelized_and_read_back() {
 #[test]
 fn several_meshes_are_voxelized_together() {
     let mut app = headless_app();
+    // Small enough that each mesh is voxelized in one frame. A larger grid is voxelized over
+    // several frames, and how many depends on how long the GPU takes over each mesh.
+    app.insert_resource(VoxelResolution(64));
     let spheres = [
         (Vec3::ZERO, 1.0),
         (Vec3::new(3.0, -1.0, 2.0), 0.5),
