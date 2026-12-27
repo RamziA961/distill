@@ -47,6 +47,8 @@ pub struct ScreenshotParams {
 /// complete once it does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Screenshot {
+    #[serde(serialize_with = "crate::paths::as_text::one")]
+    #[schemars(with = "PathBuf")]
     pub path: PathBuf,
 }
 

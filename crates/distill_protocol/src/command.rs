@@ -240,12 +240,28 @@ pub enum Outcome {
     /// The index of the step that was added.
     Step { step: usize },
     /// Where the object was saved.
-    Saved { path: PathBuf },
+    Saved {
+        #[serde(serialize_with = "crate::paths::as_text::one")]
+        #[schemars(with = "PathBuf")]
+        path: PathBuf,
+    },
     /// The files that were written, and the folder they are in.
-    Written { dir: PathBuf, files: Vec<PathBuf> },
+    Written {
+        #[serde(serialize_with = "crate::paths::as_text::one")]
+        #[schemars(with = "PathBuf")]
+        dir: PathBuf,
+        #[serde(serialize_with = "crate::paths::as_text::several")]
+        #[schemars(with = "Vec<PathBuf>")]
+        files: Vec<PathBuf>,
+    },
     /// The folder that the slices were written into, and how many there are. They are named
     /// `<name>_<kind>_<layer>.png`.
-    Slices { dir: PathBuf, count: usize },
+    Slices {
+        #[serde(serialize_with = "crate::paths::as_text::one")]
+        #[schemars(with = "PathBuf")]
+        dir: PathBuf,
+        count: usize,
+    },
     /// The change that was undone.
     Undone { undone: String },
     /// The change that was redone.

@@ -1,6 +1,6 @@
 //! Finds a window of the app and calls its control server, over the window's local socket.
 
-use std::{env, io, time::Duration};
+use std::{env, io, path::PathBuf, time::Duration};
 
 use distill_protocol::{
     NOT_READY,
@@ -88,7 +88,7 @@ impl App {
         let request = Request {
             method: method.to_string(),
             params: Some(params),
-            folder: env::current_dir().ok(),
+            folder: current_folder(),
         };
         let connection = self.windows.connect(self.window)?;
         match connection.call(request, patience)? {
@@ -99,6 +99,14 @@ impl App {
             Answer::Error(error) => Err(CallError::App(error.message)),
         }
     }
+}
+
+/// The folder that this runs in. One that is not Unicode cannot be sent, so then the app refuses
+/// relative paths, and everything else works.
+fn current_folder() -> Option<PathBuf> {
+    env::current_dir()
+        .ok()
+        .filter(|folder| folder.to_str().is_some())
 }
 
 /// The window that `DISTILL_WINDOW` asks for, if it is set.

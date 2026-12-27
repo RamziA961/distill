@@ -34,6 +34,8 @@ pub struct ObjectStatus {
     /// The object's file name.
     pub name: String,
     /// Where the object is saved, or none if it has not been saved yet.
+    #[serde(serialize_with = "crate::paths::as_text::optional")]
+    #[schemars(with = "Option<PathBuf>")]
     pub path: Option<PathBuf>,
     /// Whether the steps have changed since the object was last opened or saved.
     pub unsaved: bool,

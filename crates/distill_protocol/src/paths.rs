@@ -146,6 +146,33 @@ impl Paths for CameraParams {
     }
 }
 
+/// Writes paths in answers as text. JSON is Unicode, and a path on Linux may not be. serde would
+/// fail on such a path, and with it the whole answer. Here, only the characters that cannot be
+/// written are replaced.
+pub(crate) mod as_text {
+    use std::path::{Path, PathBuf};
+
+    use serde::Serializer;
+
+    pub fn one<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&path.to_string_lossy())
+    }
+
+    pub fn optional<S: Serializer>(
+        path: &Option<PathBuf>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match path {
+            Some(path) => one(path, serializer),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn several<S: Serializer>(paths: &[PathBuf], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(paths.iter().map(|path| path.to_string_lossy()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,5 +200,50 @@ mod tests {
         };
         render.start_at(Some(&folder)).unwrap();
         assert_eq!(render.path, Some(folder.join("cow.png")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_answer_can_name_a_path_that_is_not_unicode() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        use serde_json::json;
+
+        use crate::{ObjectStatus, Outcome, Screenshot};
+
+        let path = PathBuf::from(OsStr::from_bytes(b"/mod\xe8les/cow"));
+        let text = "/mod\u{fffd}les/cow";
+        let object = ObjectStatus {
+            name: "cow".into(),
+            path: Some(path.clone()),
+            unsaved: false,
+            undo: None,
+            redo: None,
+        };
+        assert_eq!(serde_json::to_value(object).unwrap()["path"], text);
+        let screenshot = Screenshot { path: path.clone() };
+        assert_eq!(json!(screenshot), json!({ "path": text }));
+        for (outcome, expected) in [
+            (
+                Outcome::Saved { path: path.clone() },
+                json!({ "path": text }),
+            ),
+            (
+                Outcome::Written {
+                    dir: path.clone(),
+                    files: vec![path.clone()],
+                },
+                json!({ "dir": text, "files": [text] }),
+            ),
+            (
+                Outcome::Slices {
+                    dir: path,
+                    count: 2,
+                },
+                json!({ "dir": text, "count": 2 }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(outcome).unwrap(), expected);
+        }
     }
 }
