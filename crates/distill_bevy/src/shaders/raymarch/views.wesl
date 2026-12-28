@@ -8,7 +8,7 @@
 // - The sign view shades every ray by how much of it is inside the solid.
 
 import distill_bevy::raymarch::{
-    field::{grid, sdf, sdf_normal},
+    field::{field_value, grid, sdf_normal, voxel_coord},
     march::{Inside, Trace, inside_length, sphere_trace, wall_thickness},
     ray::{Output, Ray, drawn_at, local_from_world, ray_at, world_from_local},
 };
@@ -85,8 +85,8 @@ fn sign_view(ray: Ray) -> Output {
         inside = inside_length(ray_at(ray, ray.t_start), ray.dir, ray.t_end - ray.t_start);
     }
     // Look where the ray enters the grid, unless the camera is inside it, and where it leaves.
-    let entering_inside = ray.t_in > 0.0 && sdf(ray_at(ray, ray.t_in)) < 0.0;
-    let inside_at_edge = entering_inside || sdf(ray_at(ray, ray.t_out)) < 0.0;
+    let entering_inside = ray.t_in > 0.0 && field_value(voxel_coord(ray_at(ray, ray.t_in))) < 0.0;
+    let inside_at_edge = entering_inside || field_value(voxel_coord(ray_at(ray, ray.t_out))) < 0.0;
     if (inside.length <= 0.0 && !inside_at_edge) {
         discard;
     }

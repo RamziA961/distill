@@ -23,18 +23,33 @@ import distill_bevy::raymarch::{
 
 import bevy_pbr::{render::forward_io::VertexOutput, render::mesh_view_bindings::view};
 
-// What to draw: VIEW_SHADED, VIEW_STEP_COUNT, VIEW_THIN_WALLS or VIEW_SIGN.
-@group(constants::MATERIAL_BIND_GROUP) @binding(105)
-var<uniform> view_mode: u32;
-
-const VIEW_SHADED: u32 = 0u;
-const VIEW_STEP_COUNT: u32 = 1u;
-const VIEW_THIN_WALLS: u32 = 2u;
-const VIEW_SIGN: u32 = 3u;
+// Each view is an entry point of its own, and the preview's material chooses one. The GPU is then
+// only given the code of the view that it draws. With the code of all of them, some GPUs, such as
+// Apple's, take several times as long.
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
-    // The ray from the camera through this fragment, in the grid's space.
+fn draw_shaded(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
+    return shaded_view(in, is_front, ray_through(in), false);
+}
+
+@fragment
+fn draw_thin_walls(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
+    return shaded_view(in, is_front, ray_through(in), true);
+}
+
+@fragment
+fn draw_step_count(in: VertexOutput) -> Output {
+    return step_count_view(ray_through(in));
+}
+
+@fragment
+fn draw_sign(in: VertexOutput) -> Output {
+    return sign_view(ray_through(in));
+}
+
+// The ray from the camera through this fragment, in the grid's space. If it misses the grid, the
+// fragment is discarded.
+fn ray_through(in: VertexOutput) -> Ray {
     let camera_local = (local_from_world * vec4<f32>(view.world_position, 1.0)).xyz;
     let through_local = (local_from_world * in.world_position).xyz;
     let dir = normalize(through_local - camera_local);
@@ -45,7 +60,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
         discard;
     }
     let kept = clip_to_section(camera_local, dir, span.tmin, span.tmax);
-    let ray = Ray(
+    return Ray(
         camera_local,
         dir,
         through_local,
@@ -54,16 +69,4 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Output {
         kept.t_start,
         kept.t_end,
     );
-
-    switch (view_mode) {
-        case VIEW_STEP_COUNT: {
-            return step_count_view(ray);
-        }
-        case VIEW_SIGN: {
-            return sign_view(ray);
-        }
-        default: {
-            return shaded_view(in, is_front, ray, view_mode == VIEW_THIN_WALLS);
-        }
-    }
 }

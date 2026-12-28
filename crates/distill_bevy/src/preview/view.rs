@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 /// What the raymarched preview shows. There is one setting for all previews.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PreviewView {
     /// The surface, lit in the same way as the mesh.
     #[default]
@@ -27,13 +27,13 @@ pub enum PreviewView {
 }
 
 impl PreviewView {
-    /// The number that the shader uses for this view.
-    pub(crate) fn shader_value(self) -> u32 {
+    /// The name of the entry point in `raymarcher.frag.wesl` that draws this view.
+    pub(super) fn entry_point(self) -> &'static str {
         match self {
-            Self::Shaded => 0,
-            Self::StepCount => 1,
-            Self::ThinWalls => 2,
-            Self::Sign => 3,
+            Self::Shaded => "draw_shaded",
+            Self::StepCount => "draw_step_count",
+            Self::ThinWalls => "draw_thin_walls",
+            Self::Sign => "draw_sign",
         }
     }
 }

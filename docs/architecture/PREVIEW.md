@@ -37,7 +37,9 @@ Resources control what the preview shows. Each applies to every preview, and bot
 toolbar and the control server can change it:
 
 - `PreviewView` selects the view: shaded, thin walls, step count or sign. `ThinWalls` says
-  which walls count as thin.
+  which walls count as thin. Each view has a shader of its own, because some GPUs are much
+  slower with a shader that also contains the other views. The shader is compiled when the
+  view is first shown, so a picture for an agent waits until it is ready.
 - `SectionView` is a plane that cuts away one side of the model. The raymarcher only cuts.
   The field on the cut is drawn by a separate `SectionPlane`.
 

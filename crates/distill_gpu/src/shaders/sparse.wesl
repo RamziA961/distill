@@ -190,18 +190,18 @@ fn brick_value(slot: u32, local: vec3<f32>) -> f32 {
     if (all(fract(local) == vec3<f32>(0.0))) {
         return textureLoad(field_pool, origin + vec3<u32>(local), 0).x;
     }
-    let texel = vec3<f32>(origin) + local + 0.5;
-    return textureSampleLevel(field_pool, field_sampler, texel / vec3<f32>(size), 0.0).x;
+    return pool_value(vec3<f32>(origin) + local + 0.5);
 }
 
-// The field at `at` in `cell`, a cell with no brick, interpolated from the cell's corners. `at`
-// is in voxels from the centre of the first voxel.
-//
-// The result is then limited by any neighbour's brick, which holds exact values on the face that
-// it shares with this cell. The field changes no faster than a distance does, so the value here
-// differs from the one straight across on that face by at most the distance to the face. At a
-// voxel, this mirrors SparseField::far.
-fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
+// The value at `texel` in the pool, interpolated by the sampler.
+fn pool_value(texel: vec3<f32>) -> f32 {
+    let size = vec3<f32>(textureDimensions(field_pool));
+    return textureSampleLevel(field_pool, field_sampler, texel / size, 0.0).x;
+}
+
+// The field at `at` in `cell`, interpolated from the values at the cell's corners. `at` is in voxels
+// from the centre of the first voxel.
+fn corners_value(at: vec3<f32>, cell: vec3<u32>) -> f32 {
     let n = cells_of(grid.resolution);
     let low = corner_voxel_of(cell, grid.resolution);
     let high = corner_voxel_of(cell + 1u, grid.resolution);
@@ -213,6 +213,19 @@ fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
         let weight = select(1.0 - t, t, step == vec3<u32>(1u));
         value += weight.x * weight.y * weight.z * field_coarse[corner_index_of(cell + step, n)];
     }
+    return value;
+}
+
+// The field at `at` in `cell`, a cell with no brick. `at` is in voxels from the centre of the first
+// voxel.
+//
+// The value from the cell's corners is limited by any neighbour's brick, which holds exact values on
+// the face that it shares with this cell. The field changes no faster than a distance does, so the
+// value here differs from the one straight across on that face by at most the distance to the face.
+// At a voxel, this mirrors SparseField::far.
+fn field_far(at: vec3<f32>, cell: vec3<u32>) -> f32 {
+    let n = cells_of(grid.resolution);
+    let value = corners_value(at, cell);
     let last = grid.resolution - 1u;
     var least = -3.4e38;
     var most = 3.4e38;
@@ -300,19 +313,53 @@ fn last_sample_cell(resolution: vec3<u32>) -> vec3<u32> {
     return (max(resolution, vec3<u32>(2u)) - 2u) / BRICK;
 }
 
+// A cell, and where its values are. A shader that reads several points in the same cell only has to
+// find it once.
+struct Cell {
+    index: vec3<u32>,
+    // The place of its brick in the pool, or EMPTY.
+    slot: u32,
+    // What to add to a point in the cell, in voxels, to get its texel in the pool. Only used if there
+    // is a brick.
+    to_pool: vec3<f32>,
+}
+
+// The cell that `field_sample` reads at `at`.
+fn cell_around(at: vec3<f32>) -> Cell {
+    let index = sample_cell(at, grid.resolution);
+    let slot = field_table[cell_index_of(index, cells_of(grid.resolution))];
+    // Finding the place of a brick takes slow divisions, and most cells have none.
+    if (slot == EMPTY) {
+        return Cell(index, slot, vec3<f32>(0.0));
+    }
+    let atlas = textureDimensions(field_pool).xy / SIDE;
+    let to_pool = vec3<f32>(atlas_origin(slot, atlas)) + 0.5 - vec3<f32>(index * BRICK);
+    return Cell(index, slot, to_pool);
+}
+
+// The field at `at`, a point in `cell`. This is made for drawing, where it runs for every pixel. It
+// is less exact than `field_sample`: at a voxel by the sampler's rounding, and in a cell with no
+// brick because it only uses the cell's corners. The code for more slows some GPUs down a lot, even
+// if it never runs.
+fn value_in(cell: Cell, at: vec3<f32>) -> f32 {
+    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(grid.resolution - 1u));
+    if (cell.slot == EMPTY) {
+        return corners_value(clamped, cell.index);
+    }
+    return pool_value(clamped + cell.to_pool);
+}
+
 // The field at `at`, in voxels. `at` is in voxels from the centre of the first voxel, and is
 // clamped to the grid. The value is linearly interpolated between voxels, as the sampler of a
 // dense texture would do. All the voxels around the point lie in a single brick, because bricks
 // also hold the first layer of the next cells. If the cell has no brick, its corners are used.
 fn field_sample(at: vec3<f32>) -> f32 {
-    let resolution = grid.resolution;
-    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(resolution - 1u));
-    let cell = sample_cell(clamped, resolution);
-    let slot = field_table[cell_index_of(cell, cells_of(resolution))];
-    if (slot == EMPTY) {
-        return field_far(clamped, cell);
+    let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(grid.resolution - 1u));
+    let cell = cell_around(clamped);
+    if (cell.slot == EMPTY) {
+        return field_far(clamped, cell.index);
     }
-    return brick_value(slot, clamped - vec3<f32>(cell * BRICK));
+    return brick_value(cell.slot, clamped - vec3<f32>(cell.index * BRICK));
 }
 
 // The field at `at`, like `field_sample`, but interpolated here instead of by a sampler, whose

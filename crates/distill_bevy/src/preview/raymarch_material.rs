@@ -13,6 +13,7 @@ use bevy::{
 use super::{
     field_binding::{FieldBinding, field_material},
     section::SectionView,
+    view::PreviewView,
 };
 use crate::preview::gpu_types::GpuSdfGrid;
 
@@ -29,9 +30,8 @@ pub struct RaymarchMaterialExtension {
 
     pub world_from_local: Mat4,
 
-    /// What the raymarcher draws: a [`super::PreviewView`], as the number that the shader uses
-    /// for it.
-    pub view: u32,
+    /// What the raymarcher draws. Each view has its own shader.
+    pub view: PreviewView,
 
     /// The section plane, from [`SectionView`].
     pub section: GpuSection,
@@ -47,6 +47,7 @@ pub struct RaymarchMaterialExtension {
 
 /// The raymarcher's bindings, except its field's.
 #[derive(AsBindGroup)]
+#[bind_group_data(PreviewView)]
 #[doc(hidden)]
 pub struct RaymarchValues {
     #[uniform(102)]
@@ -55,14 +56,19 @@ pub struct RaymarchValues {
     local_from_world: Mat4,
     #[uniform(104)]
     world_from_local: Mat4,
-    #[uniform(105)]
-    view: u32,
+    view: PreviewView,
     #[uniform(106)]
     section: GpuSection,
     #[uniform(107)]
     thin_wall: f32,
     #[uniform(108)]
     steepness: f32,
+}
+
+impl From<&RaymarchValues> for PreviewView {
+    fn from(values: &RaymarchValues) -> Self {
+        values.view
+    }
 }
 
 impl RaymarchMaterialExtension {
@@ -125,14 +131,25 @@ impl MaterialExtension for RaymarchMaterialExtension {
         "embedded://distill_bevy/shaders/raymarcher.frag.wesl".into()
     }
 
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Shade the far side of the box, so that the camera can also be inside it.
         descriptor.primitive.cull_mode = Some(Face::Front);
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.entry_point = Some(key.bind_group_data.entry_point().into());
+        }
         Ok(())
     }
 }

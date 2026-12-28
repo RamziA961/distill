@@ -1,6 +1,8 @@
 //! Tests that need the steps to run, and therefore a GPU.
 
+mod picture;
 mod resolution;
+mod views;
 
 use super::*;
 use distill_bevy::PipelineStatus;

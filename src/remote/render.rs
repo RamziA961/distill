@@ -17,7 +17,11 @@ use distill_core::Field;
 use distill_protocol::{Lighting, Region, RenderParams, Screenshot, Subject};
 use serde_json::Value;
 
-use super::{answer, invalid, parse, refused, save_png};
+use super::{
+    answer,
+    capture::{Countdown, Shaders},
+    invalid, parse, refused, save_png,
+};
 use crate::{
     measure::{read_field, region_box},
     output::new_output_dir,
@@ -34,11 +38,6 @@ use close_up::close_up;
 
 /// The largest width or height of a render, in pixels.
 const MAX_SIDE: u32 = 4096;
-
-/// How many frames the camera of a render draws before its image is captured. A new image only
-/// reaches the GPU a frame after it was created, and a capture that is asked for before that is
-/// dropped.
-const FRAMES_BEFORE_CAPTURE: u8 = 3;
 
 /// The layers on which a subject is drawn in addition to the default one, so that a render can
 /// draw it alone. On one of them, it is lit by the lights of the scene, and on the other by the
@@ -133,8 +132,8 @@ pub(super) struct PendingRender {
 /// How far a [`PendingRender`] has got.
 enum Stage {
     Waiting,
-    /// Drawing into its image. This is the number of frames left before it is captured.
-    Drawing(u8),
+    /// Drawing into its image, until it can be captured.
+    Drawing(Countdown),
     Capturing,
 }
 
@@ -143,13 +142,14 @@ enum Stage {
 pub(super) fn capture_renders(
     mut commands: Commands,
     mut pending: Query<(Entity, &mut PendingRender, &mut Camera)>,
+    shaders: Res<Shaders>,
 ) {
     // A render that has started stays the first in line until it has been written and removed.
     let first = (pending.iter_mut()).min_by_key(|(_, render, _)| render.turn);
     let Some((entity, mut render, mut camera)) = first else {
         return;
     };
-    match render.stage {
+    match &mut render.stage {
         Stage::Waiting => {
             camera.is_active = true;
             if render.lighting == Lighting::Camera {
@@ -158,9 +158,12 @@ pub(super) fn capture_renders(
                     commands.spawn((light, lit.clone(), ChildOf(entity)));
                 }
             }
-            render.stage = Stage::Drawing(FRAMES_BEFORE_CAPTURE);
+            render.stage = Stage::Drawing(Countdown::default());
         }
-        Stage::Drawing(0) => {
+        Stage::Drawing(countdown) => {
+            if !countdown.is_over(&shaders) {
+                return;
+            }
             let path = render.path.clone();
             commands
                 .spawn(Capture::image(render.image.clone()))
@@ -174,7 +177,6 @@ pub(super) fn capture_renders(
                 );
             render.stage = Stage::Capturing;
         }
-        Stage::Drawing(frames) => render.stage = Stage::Drawing(frames - 1),
         Stage::Capturing => {}
     }
 }
@@ -413,6 +415,7 @@ mod tests {
     #[test]
     fn renders_take_turns() {
         let mut world = World::new();
+        world.insert_resource(Shaders::new(std::sync::mpsc::channel().1));
         let second = ask(&mut world, 1);
         let first = ask(&mut world, 0);
         let drawing = |world: &World, render| {
