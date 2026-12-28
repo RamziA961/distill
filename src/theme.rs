@@ -15,7 +15,7 @@ pub use palette::{
     surface, text,
 };
 pub use parts::{
-    Tone, button, card, choice_card, code_box, losing_button, main_button, message, messages,
+    Art, Tone, button, card, choice_card, code_box, losing_button, main_button, message, messages,
     quiet, spaced, tab, title, wide_button,
 };
 

@@ -20,6 +20,7 @@ use super::{
 use crate::{
     command::{CommandFailed, run_sent},
     dialog,
+    examples::Example,
     files::{self, Picked, Picking, is_written_since, starting_in},
     output::ExportPanel,
 };
@@ -49,6 +50,7 @@ struct OpenFirst(Option<First>);
 impl Plugin for ObjectWindowPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<FileRequest>()
+            .add_message::<OpenExample>()
             .add_message::<RestoreDraft>()
             .add_message::<DraftAnswered>()
             .init_resource::<Prompts>()
@@ -59,6 +61,7 @@ impl Plugin for ObjectWindowPlugin {
                 (
                     ask_to_quit,
                     handle_requests,
+                    open_example,
                     restore_draft,
                     finish_dialog,
                     act_on_answer,
@@ -78,6 +81,10 @@ impl Plugin for ObjectWindowPlugin {
 /// A [`FileCommand`] that was asked for in the window.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct FileRequest(pub FileCommand);
+
+/// An example that was picked in the window.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct OpenExample(pub &'static Example);
 
 /// What the window is waiting for the user to answer, and what went wrong.
 #[derive(Resource, Default)]
@@ -138,6 +145,7 @@ enum Next {
     New,
     /// Open the file that was picked, for Open or ImportMesh.
     Open(FileCommand, Picked),
+    Example(&'static Example),
     /// Restore changes from earlier that were not saved.
     Restore(Box<RestoreDraft>),
 }
@@ -180,6 +188,8 @@ impl Desk<'_, '_> {
             Next::New => {
                 (self.models.start_blank(None, object)).map_err(|error| not_started(&error))
             }
+            Next::Example(example) => (self.models.open_example(example, object))
+                .map_err(|error| format!("Could not open the example: {error}")),
             Next::Open(command, picked) => {
                 let path = picked.path.clone();
                 // Only read the file now, because the open object may just have been saved
@@ -290,6 +300,16 @@ fn handle_requests(
             FileCommand::New => desk.go_on(Next::New),
             FileCommand::Quit => desk.go_on(Next::Quit),
         }
+    }
+}
+
+/// Opens an example that was picked, unless the window is waiting for the user to answer
+/// something else.
+fn open_example(mut picked: MessageReader<OpenExample>, mut desk: Desk) {
+    if let Some(&OpenExample(example)) = picked.read().last()
+        && matches!(desk.prompts.asking, Asking::Nothing)
+    {
+        desk.go_on(Next::Example(example));
     }
 }
 

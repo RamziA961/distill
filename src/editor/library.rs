@@ -137,7 +137,7 @@ fn built_in_card(ctx: &egui::Context, operation: Operation) -> Card {
     }
 }
 
-fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
+pub fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .expect("the pictures are PNGs")
         .into_rgba8();

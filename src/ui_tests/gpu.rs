@@ -223,6 +223,44 @@ fn a_size_can_be_set_when_a_real_length_leaves_nothing_of_the_mesh() {
     assert!(volume(&mut app) > 0.0);
 }
 
+/// Each example runs without a failing step, and gives one part of about the size it was made
+/// for.
+#[tag(ready_made)]
+#[test]
+fn every_example_makes_a_model() {
+    for example in &crate::examples::EXAMPLES {
+        let mut app = TestApp::rendering(None, crate::gpu::render_plugin());
+        app.app
+            .world_mut()
+            .write_message(crate::object::OpenExample(example));
+        // The steps start on a field of the empty work box, which takes some frames to make.
+        app.run_until(|app| {
+            let world = app.app.world_mut();
+            let mut models = world.query::<(&distill_bevy::SdfData, &PipelineStatus)>();
+            models.iter(world).next().is_some()
+        });
+        assert!(volume(&mut app) > 0.0, "{}", example.name);
+        let world = app.app.world_mut();
+        let mut statuses = world.query::<&PipelineStatus>();
+        let status = statuses.single(world).unwrap();
+        assert!(status.error().is_none(), "{}: {status:?}", example.name);
+        let params = MeasureParams {
+            shape: true,
+            ..default()
+        };
+        let measured = world.run_system_cached_with(crate::measure::measure, params);
+        let measured = measured.unwrap().unwrap();
+        let size = measured.size.expect("it has a size");
+        let longest = size.x.max(size.y).max(size.z);
+        assert!(
+            (50.0..200.0).contains(&longest),
+            "{}: {longest}",
+            example.name
+        );
+        assert_eq!(measured.shape.unwrap().piece_count, 1, "{}", example.name);
+    }
+}
+
 /// A ground plane has no end, so it is cut off at the sides of the grid.
 #[tag(export)]
 #[test]

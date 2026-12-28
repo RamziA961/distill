@@ -1,7 +1,11 @@
 //! Tests the dialog that the app shows when it opens with nothing.
 
 use super::*;
-use crate::{files::scripted::answer_next, start::StartPlugin};
+use crate::{
+    examples::EXAMPLES,
+    files::scripted::{answer_next, suggested},
+    start::StartPlugin,
+};
 
 const TITLE: &str = "Welcome to distill";
 const ASKS: &str = "How do you want to start?";
@@ -42,16 +46,14 @@ fn an_object_or_a_mesh_opens_from_its_card() {
 #[test]
 fn a_card_says_what_it_does_while_the_pointer_is_over_it() {
     let mut app = starting();
-    for (card, about, can_be_used) in [
-        ("Start a blank object", "Begin with nothing", true),
-        ("See examples", "Coming soon", false),
+    for (card, about) in [
+        ("Start a blank object", "Begin with nothing"),
+        ("See examples", "Open a finished object"),
     ] {
-        let (place, is_disabled) = {
+        let place = {
             let drawn = app.drawn();
-            let card = drawn.get_by_label(card).0;
-            (card.bounding_box().unwrap(), card.is_disabled())
+            drawn.get_by_label(card).0.bounding_box().unwrap()
         };
-        assert_eq!(is_disabled, !can_be_used);
         let at = egui::pos2(place.x0 as f32 + 20.0, place.y0 as f32 + 20.0);
         app.send(egui::Event::PointerMoved(at));
         app.settle();
@@ -60,7 +62,37 @@ fn a_card_says_what_it_does_while_the_pointer_is_over_it() {
     }
 }
 
-/// The File menu has the same choices, so the dialog does not have to come back.
+/// An example opens as a copy, so there is nothing to save yet, and saving asks where to.
+#[test]
+fn an_example_opens_as_a_copy() {
+    for example in &EXAMPLES {
+        let mut app = starting();
+        app.click("See examples");
+        app.click(example.title);
+        assert!(!app.shows("Examples"));
+        assert_eq!(app.title(), format!("{} — distill", example.name));
+        answer_next(None);
+        app.press(egui::Key::S, CTRL);
+        let name = format!("{}.distill", example.name);
+        assert_eq!(suggested(), Some(name));
+    }
+}
+
+#[test]
+fn the_examples_lead_back_to_the_other_ways_to_start() {
+    let mut app = starting();
+    for is_key in [true, false] {
+        app.click("See examples");
+        assert!(!app.shows(TITLE));
+        match is_key {
+            true => app.press(egui::Key::Escape, egui::Modifiers::NONE),
+            false => app.click("Back"),
+        }
+        assert!(app.shows(TITLE));
+    }
+}
+
+/// The File menu can open, start and import too, so the dialog does not have to come back.
 #[test]
 fn the_dialog_can_be_closed() {
     let mut app = starting();

@@ -37,6 +37,7 @@ pub use icon::Icon;
 use layout::Functions;
 #[cfg(test)]
 pub use library::BLANK;
+pub use library::picture;
 pub use measure::ModelTotals;
 
 /// How long the text must stay unchanged before an edit is compiled, so that errors do not
