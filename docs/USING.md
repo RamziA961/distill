@@ -340,6 +340,9 @@ as a ground plane, is cut off at the edge of the grid.
 | M | Show the source mesh in place of the result, or the result again |
 | ? | Show or hide the list of controls |
 
+If the model is slow to draw, it looks softer while you move the camera, so that the
+movement stays smooth. It is sharp again as soon as you stop.
+
 On a Mac, use ⌘ instead of Ctrl. The mouse moves the camera only when it is over the 3D
 view. The single keys (F, M, the numpad and ?) also work only there, and only while no text
 field is active. To leave a text field, click outside the panel. In the script editor,
