@@ -1,4 +1,4 @@
-//! Indexed triangle meshes, and the file formats they are read from and written to.
+//! Meshes of triangles, and the files that they are read from and written to.
 
 use std::io::{self, Write};
 
@@ -82,7 +82,10 @@ fn coordinates<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<Vec3> {
     point.is_finite().then_some(point)
 }
 
-/// An indexed triangle mesh. Seen from outside, its triangles wind counter-clockwise.
+/// A mesh of triangles, which is what distill imports and exports.
+///
+/// It can be read from STL, OBJ and glTF files, and written as STL, OBJ and `.glb`. Each triangle
+/// is three indices into `positions`. Seen from outside, they go counter-clockwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TriangleMesh {
     pub positions: Vec<Vec3>,

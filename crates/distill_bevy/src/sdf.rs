@@ -19,9 +19,8 @@ use crate::{
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
 
-/// Refers to a field of a pipeline: that of the voxelized mesh, or one that steps write. The
-/// render world holds the field in [`SparseFields`], and forgets it once every handle to it has
-/// been dropped.
+/// Stands for a field that is on the GPU, for use in the main world. The render world finds the
+/// field with it, in [`SparseFields`]. Once every handle to a field is gone, the field is freed.
 #[derive(Clone, Debug)]
 pub struct FieldHandle(Arc<FieldId>);
 
@@ -49,8 +48,7 @@ impl PartialEq for FieldHandle {
 
 impl Eq for FieldHandle {}
 
-/// The sparse fields of all pipelines, in the render world. These are the fields of voxelized
-/// meshes, written by the voxelizer, and those that steps write.
+/// All the fields that are on the GPU, in the render world. Look one up with its [`FieldHandle`].
 #[derive(Resource, Default)]
 pub struct SparseFields(HashMap<FieldId, (Weak<FieldId>, Arc<SparseSdf>)>);
 
@@ -99,9 +97,11 @@ pub(crate) struct Replay {
 /// through.
 pub(crate) type StepRecipe = Option<(Arc<StepProgram>, Band)>;
 
-/// An entity's SDF: the grid that it covers, in the mesh's space, and the field that holds it.
-/// This is the result of the entity's [`crate::SdfPipeline`] or, if it has none, the voxelized
-/// mesh.
+/// The finished field of a model: what the preview draws, and what is measured and exported.
+///
+/// It is the result of the entity's [`SdfPipeline`](crate::SdfPipeline) or, if it has none, its
+/// mesh as a field. The field itself is on the GPU. To get it on the CPU, use
+/// [`Self::start_read_back_at`], which does not wait, or [`Self::read_back`].
 #[derive(Component, Debug)]
 pub struct SdfData {
     pub grid: SdfGrid,
@@ -137,8 +137,8 @@ pub struct SdfData {
     pub(crate) kept: Vec<(usize, Arc<SparseSdf>)>,
 }
 
-/// Refers to one of a pipeline's fields: the voxelized mesh that it starts from, the output of a
-/// step, or the pipeline's result.
+/// Which field of a model to read: the mesh as it was before any step, the output of one step, or
+/// the result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldAt {
     Source,

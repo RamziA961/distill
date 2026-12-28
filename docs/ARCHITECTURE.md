@@ -84,7 +84,7 @@ pipeline of steps. The GPU turns the mesh into an SDF and runs the steps over it
 
 ## Crates
 
-The code is a Cargo workspace of eight crates, on Bevy 0.20:
+The code is a Cargo workspace of nine crates, on Bevy 0.20:
 
 ```mermaid
 flowchart TD
@@ -102,6 +102,8 @@ flowchart TD
     local --> protocol
     local --> format
     mcp -.->|"local socket"| app
+    gpu -.->|"while building"| build["distill_build<br/>shared by build scripts"]
+    bevy -.->|"while building"| build
 ```
 
 | Crate | Holds |
@@ -111,6 +113,7 @@ flowchart TD
 | `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
 | `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
+| `crates/distill_build` | What the crates' build scripts share, such as making a page of the Rust docs from each shader. It is not part of the app. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
 | `crates/distill_local` | What the app and its clients share because they run on the same computer: the folders that distill uses, the user's settings, and finding windows and connecting to them. What differs between Linux, macOS and Windows is here if both sides need it. The website does not use it. |
 | `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |

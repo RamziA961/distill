@@ -1,0 +1,7 @@
+[package]
+name = "distill_build"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Code that distill's crates run while they are built"

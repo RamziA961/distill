@@ -41,13 +41,12 @@ impl Plugin for PipelinePlugin {
     }
 }
 
-/// Runs a pipeline on an entity's SDF. The entity also needs a [`crate::VoxelizeTargetMarker`].
-/// Without this component, the SDF is the voxelized mesh.
+/// The steps to run on a model. Add this to an entity with a
+/// [`VoxelizeTargetMarker`](crate::VoxelizeTargetMarker), and its [`SdfData`](crate::SdfData)
+/// becomes the result of the steps. Without it, that is just the mesh as a field.
 ///
-/// The grid leaves room around the mesh for the steps, as its [`crate::GridRoom`] says. A rough
-/// look finds how far the result reaches, and this sets the room. If the result of a run then
-/// comes close to a side, that side gets more. Each field holds exact values as far from its
-/// surface as the next step was measured to read.
+/// The steps run again whenever the pipeline, one of its scripts or a value changes. The
+/// [`PipelineStatus`] says how far that is.
 #[derive(Component, Clone, Debug)]
 #[require(
     crate::GridRoom,

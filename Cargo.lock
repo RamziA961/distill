@@ -2711,12 +2711,17 @@ name = "distill_bevy"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "distill_build",
  "distill_core",
  "distill_gpu",
  "naga",
  "test-tag",
  "thiserror 2.0.27",
 ]
+
+[[package]]
+name = "distill_build"
+version = "0.1.0"
 
 [[package]]
 name = "distill_core"
@@ -2751,6 +2756,7 @@ name = "distill_gpu"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "distill_build",
  "distill_core",
  "futures-lite",
  "glam",

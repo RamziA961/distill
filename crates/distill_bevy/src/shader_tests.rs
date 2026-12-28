@@ -46,3 +46,30 @@ fn raymarcher_grid_uniform_matches_the_shared_struct() {
         GpuSdfGrid::min_size().get()
     );
 }
+
+/// The docs have a page for each shader in `folder` and the folders in it. The names of the pages
+/// start with `prefix`.
+fn check_pages(folder: &std::path::Path, prefix: &str) {
+    let listed = include_str!("shaders.rs");
+    let (_, listed) = listed.split_once("shader_pages! {").unwrap();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let file = path.file_name().unwrap().to_str().unwrap();
+        if path.is_dir() {
+            check_pages(&path, &format!("{prefix}{file}_"));
+        } else {
+            let name = file.trim_end_matches(".wesl").trim_end_matches(".frag");
+            let page = format!("{prefix}{name}");
+            assert!(
+                listed.split_whitespace().any(|listed| listed == page),
+                "list {page} in `shader_pages!`"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_shader_has_a_page() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders");
+    check_pages(folder.as_ref(), "");
+}

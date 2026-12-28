@@ -1,12 +1,14 @@
-//! The space in which an object with no mesh is worked on.
+//! The space in which an object with no mesh is modelled.
 
 use glam::Vec3;
 
 use crate::Aabb;
 
-/// The cube around the origin in which a blank object is worked on, given by the length of its
-/// sides in model units. It takes the place of a mesh's bounds, so it determines the size of the
-/// voxels. As with a mesh's bounds, steps can reach past it.
+/// The space in which an object with no mesh is modelled: a cube around the origin.
+///
+/// A grid is usually fitted around the mesh. Without one, this says how large the grid should be,
+/// and so how small its voxels are. The user chooses its size. As with a mesh, steps can add shapes
+/// that reach past it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkBox(f32);
 

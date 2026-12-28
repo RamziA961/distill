@@ -17,7 +17,8 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 
-/// Draws the preview of a model.
+/// Marks the box in which the preview of a model is drawn. One is spawned once the model has a
+/// field, and then follows it.
 #[derive(Debug, Clone, Copy, Component)]
 pub struct RaymarchRenderTarget {
     /// The model that this draws.
