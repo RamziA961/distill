@@ -1,6 +1,8 @@
 // Controls what the page shows while the app loads, and if it cannot run. Trunk calls the
 // function that this file exports.
 
+import { compileApart } from "./compile_apart.mjs";
+
 const at = (id) => document.getElementById(id);
 
 // The stages of the start, in order, with what the page says at each. The cover has the current one
@@ -99,7 +101,14 @@ function howToGetWebGpu({ userAgent, maxTouchPoints, brave }) {
 
 async function checkGpu() {
     const found = await problem(navigator, isSecureContext);
-    if (found) stop(...found);
+    if (found) return stop(...found);
+    // Every browser on an iPad or iPhone is Safari inside, and says that Apple made it.
+    if (navigator.vendor.startsWith("Apple")) {
+        compileApart(
+            GPUDevice.prototype,
+            new Worker("compile_worker.mjs", { type: "module" }),
+        );
+    }
 }
 
 const RESTORE =

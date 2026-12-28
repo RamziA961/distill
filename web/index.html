@@ -18,6 +18,9 @@
       data-wasm-opt-params="--all-features"
       data-initializer="start.mjs"
     />
+    <!-- `start.mjs` uses these. -->
+    <link data-trunk rel="copy-file" href="compile_apart.mjs" />
+    <link data-trunk rel="copy-file" href="compile_worker.mjs" />
     <style>
       html,
       body {
