@@ -14,7 +14,7 @@ use crate::{
     ui::{
         clipboard, editor, export_panel, keymap, notice,
         object_window::{self, First},
-        start,
+        restore_menu, start,
     },
     view::{
         camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
@@ -161,6 +161,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             editor::EditorPlugin,
             keymap::KeymapPlugin,
             notice::NoticePlugin,
+            restore_menu::RestoreMenuPlugin,
             object::ObjectPlugin,
             object_window::ObjectWindowPlugin {
                 first: first.clone(),

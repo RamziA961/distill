@@ -11,6 +11,7 @@ pub mod keymap;
 pub mod length_field;
 pub mod notice;
 pub mod object_window;
+pub mod restore_menu;
 #[cfg(not(target_family = "wasm"))]
 pub mod settings;
 pub mod start;

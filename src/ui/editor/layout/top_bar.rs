@@ -10,11 +10,11 @@ use crate::{
     command::Command,
     files,
     object::{Editing, History},
-    recovery::{self, Recovery},
     ui::{
         editor::{Editor, ScriptPlace, frame_rate},
         export_panel,
         keymap::Action,
+        restore_menu::RestoreMenu,
         theme::Icon,
     },
 };
@@ -27,7 +27,7 @@ pub(super) fn contents(
     editing: &mut Editing,
     model: &Model,
     history: &History,
-    recovery: Option<&mut Recovery>,
+    restore_menu: &mut RestoreMenu,
     size: Option<&str>,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
@@ -40,7 +40,7 @@ pub(super) fn contents(
         if export.on_hover_text(Action::Export.hint()).clicked() {
             requests.write(Action::Export);
         }
-        recovery::menu(ui, recovery);
+        restore_menu.draw(ui);
         ui.separator();
         history::undo_buttons(ui, history, requests);
         history::menu(ui, history, actions);

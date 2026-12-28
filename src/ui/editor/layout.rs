@@ -23,8 +23,7 @@ use super::{
 use crate::{
     command::{Command, RunCommand},
     object::{Editing, History, OpenObject},
-    recovery::Recovery,
-    ui::{keymap::Action, notice, theme::padding},
+    ui::{keymap::Action, notice, restore_menu::RestoreMenu, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     warnings::ModelWarnings,
 };
@@ -153,7 +152,7 @@ pub(super) fn draw_editor(
     mut editing: ResMut<Editing>,
     model: Model,
     mut history: ResMut<History>,
-    mut recovery: Option<ResMut<Recovery>>,
+    mut restore_menu: RestoreMenu,
     mut shown: Shown,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&mut Camera, &OrbitCamera), With<MainCamera>>,
@@ -174,7 +173,7 @@ pub(super) fn draw_editor(
             &mut editing,
             &model,
             &history,
-            recovery.as_deref_mut(),
+            &mut restore_menu,
             shown.size.text(),
             &mut requests,
             &mut actions,
