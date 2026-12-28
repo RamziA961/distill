@@ -5,10 +5,12 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_local::settings::{Agents, Settings, SettingsFile};
 
-use crate::ui::{
-    dialog,
-    keymap::Action,
-    theme::{self, Tone, space},
+use crate::{
+    action::Action,
+    ui::{
+        dialog,
+        theme::{self, Tone, space},
+    },
 };
 
 /// The size of the tabs and the settings next to them, in logical pixels. It is the same for

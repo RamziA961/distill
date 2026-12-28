@@ -10,10 +10,8 @@ use bevy_egui::egui;
 
 use super::toolbar::MARGIN;
 use crate::{
-    ui::{
-        keymap::Action,
-        theme::{self, Icon},
-    },
+    action::Action,
+    ui::theme::{self, Icon},
     view::camera::turn::Turn,
 };
 

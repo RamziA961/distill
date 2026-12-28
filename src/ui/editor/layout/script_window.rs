@@ -11,11 +11,12 @@ use bevy_egui::{EguiContext, EguiSchedule, PrimaryEguiContext, egui};
 
 use super::{Model, root_ui, script};
 use crate::{
+    action::Action,
     object::Editing,
     ui::{
         dialog,
         editor::{Editor, ScriptPlace},
-        keymap::{Action, send_shortcuts},
+        keymap::send_shortcuts,
     },
 };
 

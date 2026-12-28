@@ -29,10 +29,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    action::Action,
     command::{self, Command},
     object::Actor,
     output::new_output_dir,
-    ui::keymap::Action,
     view::camera::{MainCamera, orbit::OrbitCamera},
 };
 

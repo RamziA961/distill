@@ -22,7 +22,6 @@ use crate::{
     error::UserError,
     files::{Mark, Writer},
     object::examples::Example,
-    view::source_view::source_view,
 };
 
 /// What the editor's buttons, its keys or closing the window ask for, before the user has picked
@@ -42,7 +41,6 @@ pub enum FileCommand {
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
     targets: Query<'w, 's, &'static SdfPipeline>,
@@ -231,7 +229,7 @@ impl Models<'_, '_> {
     }
 
     /// Spawns the entity on which `pipeline` runs, starting from `source`. The entity itself is
-    /// not drawn, only its children, which are the result and the source mesh.
+    /// not drawn. The result is a child of it, and in a window, so is the source mesh.
     fn spawn_model(&mut self, source: Source, pipeline: SdfPipeline) -> Entity {
         let common = (VoxelizeTargetMarker, pipeline, Visibility::Hidden);
         match source {
@@ -239,14 +237,9 @@ impl Models<'_, '_> {
                 let (min, max) = bounds(&mesh);
                 let mesh = self.meshes.add(*mesh);
                 let placement = place(min, max);
-                let model = self
-                    .commands
-                    .spawn((common, BvhTargetMarker, Mesh3d(mesh.clone()), placement))
-                    .id();
-                let longest = (max - min).max_element();
-                let view = source_view(model, mesh, longest, &mut self.materials);
-                self.commands.spawn(view);
-                model
+                self.commands
+                    .spawn((common, BvhTargetMarker, Mesh3d(mesh), placement))
+                    .id()
             }
             Source::Blank(work_box) => {
                 let bounds = work_box.bounds();
@@ -451,7 +444,6 @@ mod tests {
     fn an_object_that_cannot_be_read_may_have_changes() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
         world.init_resource::<Messages<RestoreDraft>>();
@@ -476,7 +468,6 @@ mod tests {
     fn an_agent_replaces_the_open_objects_file_only_while_it_is_as_it_was() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
         let folder = std::env::temp_dir().join(format!("distill-agent-{}", std::process::id()));
@@ -526,7 +517,6 @@ mod tests {
     fn a_work_box_size_still_being_typed_is_put_in() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
         world.init_resource::<Editing>();

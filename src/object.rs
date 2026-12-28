@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{Pipeline, ScriptSource};
+use distill_bevy::{Pipeline, PipelineStatus, ScriptSource};
 use distill_core::{
     ModelUnit,
     object::{ObjectFile, SourceFile, StepFile},
@@ -50,6 +50,13 @@ impl Plugin for ObjectPlugin {
                 size::measure_result.run_if(resource_exists::<RenderDevice>),
             );
     }
+}
+
+/// Whether the steps of the open object have settled: all of them have run, as they are now.
+pub fn settled(world: &mut World) -> bool {
+    let mut statuses = world.query::<&PipelineStatus>();
+    let mut statuses = statuses.iter(world).peekable();
+    statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
 }
 
 /// The object that is being edited.

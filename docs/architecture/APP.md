@@ -212,7 +212,7 @@ read resources.
 | Page for connecting an agent | `src/ui/connect.rs` |
 | Settings | the page in `src/ui/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
 | Notices over the 3D view | `src/ui/notice.rs` |
-| Keys | `src/ui/keymap.rs` |
+| Keys | `src/ui/keymap.rs`; the actions that they and the buttons ask for in `src/action.rs` |
 | Size in reality | the dialog and the size in the top bar in `src/ui/editor/size.rs`, how lengths are written in `src/lengths.rs`, the field for one in `src/ui/length_field.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/ui/export_panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Writing files, and what agents can replace | `src/files/writer.rs` |

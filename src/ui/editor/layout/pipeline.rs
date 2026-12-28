@@ -6,11 +6,11 @@ use distill_bevy::{PipelineStatus, PipelineStep, StepKind};
 
 use super::{Actions, Model, values::values};
 use crate::{
+    action::Action,
     command::Command,
     object::{Editing, operation},
     ui::{
         editor::{step_name, step_title, text_field::text_field},
-        keymap::Action,
         theme::{self, Icon},
     },
 };

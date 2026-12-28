@@ -19,18 +19,18 @@ use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
 use crate::{
+    action::Action,
     command::run_sent,
     error::UserError,
     files::{self, Picking, starting_in},
     lengths::Lengths,
-    object::{ModelSize, OpenObject},
+    object::{ModelSize, OpenObject, settled},
     output::{
         ExportKind, ExportRequest, Exported, Exporting, SlicesAs, snapshot, start_export,
         units::MeshUnits,
     },
     ui::{
         dialog,
-        keymap::Action,
         notice::{Kind, Notice, Notices},
         theme::{self, Icon, PRIMARY, ROUNDING, Tone, padding, space},
         warning_list,
@@ -291,7 +291,7 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
                 ));
             }
             let request = world.resource::<ExportPanel>().request(&path)?;
-            if crate::cli::job::settled(world) {
+            if settled(world) {
                 let warnings = world.run_system_cached(|warnings: ModelWarnings| warnings.now());
                 let warnings = warnings.ok().flatten().unwrap_or_default();
                 Stage::Reading(start_export(world, request)?, warnings)

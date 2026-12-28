@@ -16,7 +16,7 @@ use crate::{
     cli::launch::{ExportArgs, Job},
     command::{self, Command, CommandFailed, Outcome},
     error::UserError,
-    object::is_object_file,
+    object::{is_object_file, settled},
 };
 
 /// Carries out one job, starting with opening its object.
@@ -135,13 +135,6 @@ fn open(world: &mut World, file: &Path) -> Result<(), String> {
     command::run(world, command)
         .map(drop)
         .map_err(|error| error.to_string())
-}
-
-/// Whether the pipeline of the opened model has settled.
-pub(crate) fn settled(world: &mut World) -> bool {
-    let mut statuses = world.query::<&PipelineStatus>();
-    let mut statuses = statuses.iter(world).peekable();
-    statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
 }
 
 /// Why the pipeline, or any of its steps that are switched on, did not run as written. Each line

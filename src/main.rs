@@ -22,6 +22,7 @@ use crate::{
     },
 };
 
+mod action;
 mod cli;
 mod command;
 mod error;

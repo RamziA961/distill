@@ -21,9 +21,10 @@ use super::{
     view_cube::draw_view_cube,
 };
 use crate::{
+    action::Action,
     command::{Command, RunCommand},
     object::{Editing, History, OpenObject},
-    ui::{keymap::Action, notice, restore_menu::RestoreMenu, theme::padding},
+    ui::{notice, restore_menu::RestoreMenu, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     warnings::ModelWarnings,
 };

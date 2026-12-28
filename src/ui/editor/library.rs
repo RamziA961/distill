@@ -13,6 +13,7 @@ use super::{
     text_field::text_field,
 };
 use crate::{
+    action::Action,
     command::{Command, RunCommand},
     object::{
         ModelSize, OpenObject, operation,
@@ -20,7 +21,6 @@ use crate::{
     },
     ui::{
         dialog,
-        keymap::Action,
         theme::{self, PRIMARY, padding, picture, space},
     },
 };

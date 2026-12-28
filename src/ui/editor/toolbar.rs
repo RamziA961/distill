@@ -12,11 +12,11 @@ use super::{
     size::SizeLabel,
 };
 use crate::{
+    action::Action,
     lengths::{self, Lengths},
     measure::ModelTotals,
     object::OpenObject,
     ui::{
-        keymap::Action,
         length_field::length_field,
         theme::{Icon, space},
     },

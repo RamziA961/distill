@@ -1,5 +1,4 @@
-//! All actions that can be taken with the app's keys, in one table with their names and
-//! shortcuts. Buttons send the same [`Action`] as the keys, so nothing can only be done with the
+//! The names and keys of all actions, in one table. Buttons send the same [`Action`] as the keys, so nothing can only be done with the
 //! keyboard. The tooltips and the help overlay get their keys from this table.
 //!
 //! There are two kinds of keys, so that typing in the editor never triggers an action:
@@ -21,46 +20,12 @@ use bevy_egui::{
 };
 
 use crate::{
+    action::Action,
     command::{Command, RunCommand},
     object::FileCommand,
     ui::{dialog, object_window::FileRequest, theme::space},
     view::camera::{MainCamera, pointer::pointer_over_view},
 };
-
-/// Something that the user asks the app to do, with a key or a button.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-pub enum Action {
-    New,
-    Open,
-    ImportMesh,
-    Save,
-    SaveAs,
-    /// Undoes the last change to the steps.
-    Undo,
-    /// Brings back the last change that was undone.
-    Redo,
-    /// Opens the Export panel with the format that was last picked, or closes it.
-    Export,
-    /// Opens the Export panel with PNG slices picked.
-    ExportSlices,
-    /// Turns and moves the camera so that everything that is shown fits.
-    FrameAll,
-    ViewFront,
-    ViewSide,
-    ViewTop,
-    /// Opens the window for adding a step.
-    AddStep,
-    /// Shows the source mesh in place of the result, or the result again.
-    ShowSource,
-    /// Opens the dialog for the model's size in reality.
-    Size,
-    /// Opens the page that explains how to connect an agent.
-    ConnectAgent,
-    /// Opens the page for the settings.
-    Settings,
-    /// Shows or hides the list of controls.
-    Help,
-}
 
 /// How to trigger an action from the keyboard.
 #[derive(Clone, Copy, Debug)]

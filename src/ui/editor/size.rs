@@ -8,13 +8,13 @@ use distill_core::{LengthUnit, ModelUnit};
 use distill_protocol::{Command, Side};
 
 use crate::{
+    action::Action,
     command::RunCommand,
     lengths::{self, Lengths},
     measure::ModelTotals,
     object::{ModelSize, OpenObject, along},
     ui::{
         dialog,
-        keymap::Action,
         length_field::length_field,
         theme::{self, space},
     },

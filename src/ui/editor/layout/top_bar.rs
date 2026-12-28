@@ -7,13 +7,13 @@ use distill_core::WorkBox;
 
 use super::{Actions, Model, history};
 use crate::{
+    action::Action,
     command::Command,
     files,
     object::{Editing, History},
     ui::{
         editor::{Editor, ScriptPlace, frame_rate},
         export_panel,
-        keymap::Action,
         restore_menu::RestoreMenu,
         theme::Icon,
     },
