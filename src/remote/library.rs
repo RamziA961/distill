@@ -6,6 +6,7 @@ use distill_protocol::{Library, LibraryModule, LibraryStep};
 
 use crate::object::ready_made::READY_MADE;
 
+/// The modules with their functions, and the ready-made steps, for the MCP server to offer.
 pub fn library() -> Library {
     let modules = SCRIPT_MODULES
         .iter()

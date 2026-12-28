@@ -1,3 +1,5 @@
+//! Checks that every format of object files can still be read, and that none changes by accident.
+
 use std::path::Path;
 
 use distill_format::check;

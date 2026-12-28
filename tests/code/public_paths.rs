@@ -4,22 +4,7 @@
 //! A crate can offer something at its root with `pub use`, or in a public module, but not both. It
 //! also does not pass on what belongs to another of our crates.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-/// The files with Rust code in `folder` and the folders in it.
-fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            sources(&path, found);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            found.push(path);
-        }
-    }
-}
+use super::*;
 
 /// The re-exports in `code`, the text of a module, that give something a second path. `cargo fmt`
 /// writes each `pub use` that a module has at the start of a line, and ends it with a semicolon.
@@ -41,18 +26,12 @@ fn second_paths(code: &str) -> Vec<&str> {
 
 #[test]
 fn everything_public_has_one_path() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
     let mut problems = Vec::new();
     let mut checked = 0;
-    for library in fs::read_dir(crates).unwrap() {
-        let mut files = Vec::new();
-        sources(&library.unwrap().path().join("src"), &mut files);
-        for file in files {
-            let code = fs::read_to_string(&file).unwrap();
-            checked += code.matches("\npub use ").count();
-            for reexport in second_paths(&code) {
-                problems.push(format!("{}: pub use {reexport}", file.display()));
-            }
+    for (file, code) in code_in(&["crates"]) {
+        checked += code.matches("\npub use ").count();
+        for reexport in second_paths(&code) {
+            problems.push(format!("{}: pub use {reexport}", file.display()));
         }
     }
     assert!(

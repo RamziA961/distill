@@ -78,6 +78,7 @@ impl Stored {
         copy_changes(&value(before), &value(after), &mut self.0);
     }
 
+    /// What to write to the file.
     pub fn text(&self) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec_pretty(&self.0)?)
     }

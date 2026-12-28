@@ -30,6 +30,7 @@ pub struct ViewPointer<'w, 's> {
 }
 
 impl ViewPointer<'_, '_> {
+    /// The camera that draws the 3D view.
     pub fn view(&self) -> CameraView<'_> {
         let (camera, transform) = *self.camera;
         CameraView { camera, transform }

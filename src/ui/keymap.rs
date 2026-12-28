@@ -171,6 +171,7 @@ fn modifier_count(modifiers: Modifiers) -> usize {
 #[derive(Resource, Debug, Default)]
 pub struct HelpOpen(pub bool);
 
+/// Makes the keys work, and adds the list of them.
 pub struct KeymapPlugin;
 
 impl Plugin for KeymapPlugin {

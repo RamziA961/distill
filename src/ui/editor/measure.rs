@@ -46,6 +46,7 @@ pub struct Measure(pub Option<Tool>);
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct MeasureGizmos;
 
+/// Adds the ruler and the gauge, and works out the size and the volume of the model.
 pub struct MeasurePlugin;
 
 impl Plugin for MeasurePlugin {

@@ -161,10 +161,12 @@ pub(crate) mod as_text {
 
     use serde::Serializer;
 
+    /// Writes a path.
     pub fn one<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&path.to_string_lossy())
     }
 
+    /// Writes a path, if there is one.
     pub fn optional<S: Serializer>(
         path: &Option<PathBuf>,
         serializer: S,
@@ -175,6 +177,7 @@ pub(crate) mod as_text {
         }
     }
 
+    /// Writes a list of paths.
     pub fn several<S: Serializer>(paths: &[PathBuf], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(paths.iter().map(|path| path.to_string_lossy()))
     }

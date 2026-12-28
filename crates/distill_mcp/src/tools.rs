@@ -28,6 +28,7 @@ const VIEWS: [(&str, &str); 4] = [
     ("frame_all", "FrameAll"),
 ];
 
+/// Every tool that agents are offered, each with its description and what it takes.
 pub fn list() -> Vec<Tool> {
     let read_only = ToolAnnotations::new().read_only(true);
     let mut tools = vec![

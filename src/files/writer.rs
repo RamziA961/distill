@@ -81,6 +81,7 @@ impl<W: Write> Marking<W> {
         }
     }
 
+    /// What was written to, and the mark of everything that was written.
     pub fn finish(self) -> (W, Mark) {
         let mark = Mark {
             stamp: None,

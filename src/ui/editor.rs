@@ -36,6 +36,7 @@ use layout::Functions;
 #[cfg(test)]
 pub use library::BLANK;
 
+/// Adds the panels around the 3D view, the toolbar and the tools in the view.
 pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {

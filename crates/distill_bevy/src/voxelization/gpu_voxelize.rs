@@ -293,6 +293,7 @@ impl Job {
 /// takes the GPU only a small part of the time that sampling it does.
 const COPIED_BRICK_VOXELS: u64 = BRICK_VOXELS as u64 / 64;
 
+/// Voxelizes meshes on the GPU, and gives each a grid first.
 pub struct GpuVoxelizePlugin;
 
 impl Plugin for GpuVoxelizePlugin {

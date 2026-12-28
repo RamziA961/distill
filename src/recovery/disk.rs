@@ -112,6 +112,7 @@ impl Folder {
         self.path.display().to_string()
     }
 
+    /// Where the folder is.
     #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path

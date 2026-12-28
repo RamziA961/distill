@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Everything in the file, except for the mesh, which has a file of its own.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Object {
@@ -31,6 +32,7 @@ pub enum Source {
     Blank { size: f32 },
 }
 
+/// How long one model unit is in reality.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ModelUnit {
@@ -38,6 +40,7 @@ pub struct ModelUnit {
     pub unit: LengthUnit,
 }
 
+/// A unit that the user can choose for lengths.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub enum LengthUnit {
@@ -80,6 +83,7 @@ fn enabled() -> bool {
     true
 }
 
+/// What a built-in step does.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub enum Operation {
