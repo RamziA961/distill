@@ -10,6 +10,7 @@ mod notices;
 mod panels;
 mod recovery;
 mod settings;
+mod start;
 mod steps;
 mod text_fields;
 

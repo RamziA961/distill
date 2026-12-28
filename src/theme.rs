@@ -15,8 +15,8 @@ pub use palette::{
     surface, text,
 };
 pub use parts::{
-    Tone, button, card, code_box, losing_button, main_button, message, messages, quiet, spaced,
-    tab, title, wide_button,
+    Tone, button, card, choice_card, code_box, losing_button, main_button, message, messages,
+    quiet, spaced, tab, title, wide_button,
 };
 
 /// The size of titles, in logical pixels. Other text has the sizes of egui.
@@ -24,6 +24,8 @@ pub const TITLE_SIZE: f32 = 15.0;
 /// The size of icons that stand alone, and of the largest ones, which have a name below them.
 pub const ICON_SIZE: f32 = 18.0;
 pub const LARGE_ICON_SIZE: f32 = 24.0;
+/// The size of the icon on a card that fills much of a dialog.
+pub const HUGE_ICON_SIZE: f32 = 40.0;
 
 /// The space between things, in logical pixels. Use these for any space that has no reason to
 /// have another size.

@@ -16,10 +16,10 @@ see [CLI.md](CLI.md). [GLOSSARY.md](GLOSSARY.md) defines the terms used here.
 
 The app works on one object at a time. An object is a mesh and the pipeline that runs on it.
 Both are saved in one `.distill` file, along with the source of every script, so the file
-opens on any computer. If you start the app without a file, it opens empty. From the
-**File** menu you can open an object, start a new one, or import an OBJ, STL or glTF mesh,
-such as those in `assets/models`. You can also do any of these from the
-[command line](CLI.md) when you start the app.
+opens on any computer. If you start the app without a file, it asks how you want to start:
+open an object, start a blank one, or import an OBJ, STL or glTF mesh, such as those in
+`assets/models`. The **File** menu has the same choices. You can also do any of these from
+the [command line](CLI.md) when you start the app.
 
 A glTF file (`.glb` or `.gltf`) can hold a whole scene. distill imports the scene that the
 file opens on, and joins its meshes into one, each in its place. A mesh with a skeleton is
@@ -54,8 +54,9 @@ lose them.
 
 If the app crashes or is stopped from its terminal, you can get your unsaved changes back,
 except for those from the last few seconds. The next time the app starts, a notice tells you
-about them once and then disappears. The changes stay in the **Restore** menu at the top of
-the window until you restore or discard them. The menu keeps the ten most recent copies.
+about them once and then disappears. It comes instead of the question how you want to start.
+The changes stay in the **Restore** menu at the top of the window until you restore or
+discard them. The menu keeps the ten most recent copies.
 
 Restored changes are still unsaved, so the object's own file does not change until you save.
 If the file was saved after the copy was made, the app tells you, and asks where to save the
