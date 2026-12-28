@@ -14,7 +14,7 @@ use distill_core::{
 
 pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
 pub use editing::{Editing, EditingPlugin, OpenScript};
-use file::ObjectError;
+pub use file::ObjectError;
 
 use crate::files::{Mark, Writer};
 pub use files::{

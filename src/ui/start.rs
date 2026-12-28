@@ -1,13 +1,15 @@
 //! What the app shows when it opens with nothing: a dialog with a card for each way to begin. It
 //! goes away once an object is open, whoever opened it. If the user closes it, it does not come
-//! back until the next start, as the File menu can open, start and import too.
+//! back until the next start, as the File menu can open, start and import too. If the GPU cannot
+//! show any model, the dialog says so instead.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use distill_bevy::FieldsUnavailable;
 
 use crate::{
     object::{
-        FileCommand, OpenObject,
+        FileCommand, ObjectError, OpenObject,
         examples::{EXAMPLES, Example},
     },
     recovery::Recovery,
@@ -120,12 +122,20 @@ fn draw(
     mut files: MessageWriter<FileRequest>,
     mut examples: MessageWriter<OpenExample>,
     mut pictures: Local<Vec<egui::TextureHandle>>,
+    unavailable: Option<Res<FieldsUnavailable>>,
 ) -> Result {
     let StartDialog::Open(page) = *dialog else {
         pictures.clear();
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
+    if let Some(FieldsUnavailable::Unsupported(why)) = unavailable.as_deref() {
+        let error = format!("Cannot show models: {}", ObjectError::Gpu(why.clone()));
+        if dialog::show_error(ctx, &error) {
+            *dialog = StartDialog::Closed;
+        }
+        return Ok(());
+    }
     if page == Page::Examples && pictures.is_empty() {
         pictures.extend((EXAMPLES.iter()).map(|one| picture(ctx, one.name, one.picture)));
     }
