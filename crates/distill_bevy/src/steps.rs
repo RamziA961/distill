@@ -400,14 +400,11 @@ impl std::fmt::Debug for GpuSteps {
     }
 }
 
-/// The render world's [`GpuSteps`]. The main world has them too, to read back outputs of steps
-/// that were not kept.
-#[derive(Clone)]
-pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
-
-impl Compile for SharedSteps {
+/// The main world has the steps too, to read back outputs of steps that were not kept. That is why
+/// they are shared.
+impl Compile for Arc<GpuSteps> {
     fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        GpuSteps::new(device).map(|steps| Self(Arc::new(steps)))
+        GpuSteps::new(device).map(Self::new)
     }
 }
 

@@ -10,7 +10,7 @@
 //! ms at the spacing used here. For a long pipeline, it is spread over several frames, as runs
 //! are.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
     ecs::system::{
@@ -34,7 +34,7 @@ use crate::{
     FieldSource,
     on_demand::{Compile, OnDemand},
     render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
-    steps::SharedSteps,
+    steps::GpuSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
 };
 
@@ -152,7 +152,7 @@ impl RenderJob for Look {
     type Done = Result<Found, String>;
     type Param = (
         SRes<OnDemand<GpuVoxelizer>>,
-        SRes<OnDemand<SharedSteps>>,
+        SRes<OnDemand<Arc<GpuSteps>>>,
         SRes<OnDemand<ExtentCheck>>,
         SRes<RenderQueue>,
     );
@@ -183,7 +183,7 @@ impl RenderJob for Look {
             device,
             queue,
             voxelizer: voxelizer.get(device),
-            steps: &steps.get(device).0,
+            steps: steps.get(device),
         };
         if let Stage::Sent(sent) = &mut job.stage {
             let found = match sent.poll(device)? {

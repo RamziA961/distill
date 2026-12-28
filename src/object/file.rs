@@ -44,12 +44,9 @@ pub enum ObjectError {
     WorkBox(#[from] WorkBoxError),
     #[error("a script has not loaded yet")]
     ScriptNotLoaded,
-    /// The GPU cannot hold fields, for this reason. Nothing would be shown for any object.
-    #[error(
-        "the graphics chip cannot do what distill needs to show models. Updating its driver may \
-         help. Otherwise, try another computer. ({0})"
-    )]
-    Gpu(String),
+    /// No object can be shown, for this reason: see [`super::cannot_show`].
+    #[error("{0}")]
+    CannotShow(String),
 }
 
 /// Imports the mesh file named `path`, whose content is `bytes`. It is read as an STL or a glTF

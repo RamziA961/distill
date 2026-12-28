@@ -9,7 +9,7 @@ use distill_bevy::FieldsUnavailable;
 
 use crate::{
     object::{
-        FileCommand, ObjectError, OpenObject,
+        FileCommand, OpenObject, cannot_show,
         examples::{EXAMPLES, Example},
     },
     recovery::Recovery,
@@ -129,9 +129,8 @@ fn draw(
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
-    if let Some(FieldsUnavailable::Unsupported(why)) = unavailable.as_deref() {
-        let error = format!("Cannot show models: {}", ObjectError::Gpu(why.clone()));
-        if dialog::show_error(ctx, &error) {
+    if let Some(why) = unavailable.as_deref().and_then(cannot_show) {
+        if dialog::show_error(ctx, &format!("Cannot show models: {why}")) {
             *dialog = StartDialog::Closed;
         }
         return Ok(());

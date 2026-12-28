@@ -29,20 +29,21 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp,
-        renderer::{RenderAdapter, RenderDevice, RenderQueue},
+        renderer::{RenderDevice, RenderQueue},
     },
 };
 use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{
     BRICK_VOXELS, Band, BlankFields, BrickChoice, ChosenBricks, ReadbackError, SparseSdf,
-    Voxelization, Voxelizer, check_sdf_format, shaders::ShaderError,
+    Voxelization, Voxelizer, shaders::ShaderError,
 };
 
 use crate::{
     FieldSource,
+    gpu_support::FieldsUnavailable,
     on_demand::{Compile, OnDemand},
     pipeline::Fitting,
-    render_jobs::{CannotRun, Encoder, JobsDone, RenderJob, add_render_jobs},
+    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
     slabs::{Slabs, record_slabs},
     voxelization::{
@@ -72,16 +73,6 @@ impl Compile for GpuVoxelizer {
             blanks: BlankFields::new(device)?,
         })
     }
-}
-
-/// Exists if no field can be made, so that nothing would be shown for any model. Check this before
-/// you spawn a model, to tell the user.
-#[derive(Resource, Clone, Debug)]
-pub enum FieldsUnavailable {
-    /// The app does not use a GPU, as in some tests.
-    NoGpu,
-    /// The GPU cannot hold fields, for this reason.
-    Unsupported(String),
 }
 
 /// Voxelizes an entity's mesh into the field of its [`VoxelizedSdf`], while the entity is
@@ -316,19 +307,10 @@ impl Plugin for GpuVoxelizePlugin {
     }
 
     fn finish(&self, app: &mut App) {
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            app.insert_resource(FieldsUnavailable::NoGpu);
-            return;
-        };
-        render_app
-            .init_resource::<SparseFields>()
-            .init_resource::<OnDemand<GpuVoxelizer>>();
-        let device = render_app.world().resource::<RenderDevice>();
-        let adapter = render_app.world().resource::<RenderAdapter>();
-        if let Err(error) = check_sdf_format(adapter, device.wgpu_device()) {
-            error!("Cannot hold SDFs on this GPU; no mesh will be voxelized: {error}");
-            render_app.insert_resource(CannotRun);
-            app.insert_resource(FieldsUnavailable::Unsupported(error.to_string()));
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app
+                .init_resource::<SparseFields>()
+                .init_resource::<OnDemand<GpuVoxelizer>>();
         }
     }
 }

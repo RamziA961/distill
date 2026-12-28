@@ -31,7 +31,7 @@ use crate::{
     render_jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
     slabs::{Slabs, record_steps},
-    steps::{GpuSteps, SharedSteps, StepProgram, StepsWork},
+    steps::{GpuSteps, StepProgram, StepsWork},
 };
 
 pub(super) struct RunJobPlugin;
@@ -47,7 +47,7 @@ impl Plugin for RunJobPlugin {
         };
         render_app
             .init_resource::<SparseFields>()
-            .init_resource::<OnDemand<SharedSteps>>()
+            .init_resource::<OnDemand<Arc<GpuSteps>>>()
             .init_resource::<OnDemand<FaceCheck>>()
             .init_resource::<OnDemand<SteepnessCheck>>()
             .add_systems(
@@ -262,7 +262,7 @@ impl RenderJob for Run {
         SRes<OnDemand<FaceCheck>>,
         SRes<OnDemand<SteepnessCheck>>,
         SResMut<SparseFields>,
-        SRes<OnDemand<SharedSteps>>,
+        SRes<OnDemand<Arc<GpuSteps>>>,
         SRes<RenderQueue>,
     );
 
@@ -296,7 +296,7 @@ impl RenderJob for Run {
         // Wait until the voxelizer has made the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        let steps = &steps.get(device).0;
+        let steps = steps.get(device);
         if job.recording.is_none() {
             let programs = job.passes.iter().map(|pass| &pass.program);
             if !steps.are_built(device, programs) {

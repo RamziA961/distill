@@ -57,10 +57,8 @@ impl Models<'_, '_> {
     /// waiting for a model that never appears. Changes left behind by a crash can still be
     /// restored, so that they can be saved.
     fn can_be_shown(&self) -> Result<(), ObjectError> {
-        match self.unavailable.as_deref() {
-            Some(FieldsUnavailable::Unsupported(why)) => Err(ObjectError::Gpu(why.clone())),
-            Some(FieldsUnavailable::NoGpu) | None => Ok(()),
-        }
+        let why = self.unavailable.as_deref().and_then(cannot_show);
+        why.map_or(Ok(()), |why| Err(ObjectError::CannotShow(why)))
     }
 
     /// Whether `object` has unsaved changes.
@@ -335,6 +333,18 @@ pub fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String
         _ => "save",
     };
     format!("Could not {verb} {}: {error}", path.display())
+}
+
+/// Why the GPU cannot show any object, as text for the user. An app that does not use a GPU can
+/// still open objects.
+pub fn cannot_show(unavailable: &FieldsUnavailable) -> Option<String> {
+    let FieldsUnavailable::Unsupported(why) = unavailable else {
+        return None;
+    };
+    Some(format!(
+        "the graphics chip cannot do what distill needs to show models. Updating its driver may \
+         help. Otherwise, try another computer. ({why})"
+    ))
 }
 
 /// Why an object without a mesh could not be started, as text for the user.

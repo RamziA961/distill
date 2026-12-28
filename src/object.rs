@@ -14,12 +14,12 @@ use distill_core::{
 
 pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
 pub use editing::{Editing, EditingPlugin, OpenScript};
-pub use file::ObjectError;
+use file::ObjectError;
 
 use crate::files::{Mark, Writer};
 pub use files::{
-    FileCommand, Models, NewObject, failure, is_object_file, not_started, replace_open, save,
-    save_open, set_box_size,
+    FileCommand, Models, NewObject, cannot_show, failure, is_object_file, not_started,
+    replace_open, save, save_open, set_box_size,
 };
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use size::{Extent, ModelSize, along, set_size};

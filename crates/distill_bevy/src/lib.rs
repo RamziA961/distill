@@ -77,6 +77,7 @@
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
 mod bvh;
+mod gpu_support;
 mod gpu_types;
 mod on_demand;
 mod pipeline;
@@ -94,6 +95,7 @@ mod steps;
 mod voxelization;
 
 pub use bvh::BvhTargetMarker;
+pub use gpu_support::FieldsUnavailable;
 pub use pipeline::{Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind};
 pub use preview::{
     PreviewView, RaymarchMaterial, RaymarchRenderTarget, SECTION_CONTOUR_VOXELS,
@@ -105,11 +107,12 @@ pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptSource, Scripts};
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use source::FieldSource;
 pub use voxelization::{
-    BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, FieldsUnavailable, GridRoom, MeshBand, Sides,
-    VoxelResolution, VoxelizeTargetMarker, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
+    VoxelizeTargetMarker, VoxelizedSdf,
 };
 
 use bvh::BvhPlugin;
+use gpu_support::GpuSupportPlugin;
 use pipeline::PipelinePlugin;
 use preview::PreviewPlugin;
 use script::ScriptPlugin;
@@ -121,6 +124,7 @@ pub struct DistillPlugins;
 impl PluginGroup for DistillPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(GpuSupportPlugin)
             .add(BvhPlugin)
             .add(VoxelizationPlugin)
             .add(ScriptPlugin)
