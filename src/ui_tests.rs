@@ -10,6 +10,7 @@ mod notices;
 mod panels;
 mod recovery;
 mod settings;
+mod source_mesh;
 mod start;
 mod steps;
 mod text_fields;
