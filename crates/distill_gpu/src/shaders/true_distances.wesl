@@ -1,19 +1,36 @@
-// Measures the distances of a field again, from the field's own surface, which stays where it
-// is. This is for a field that a step has bent, stretched or displaced. See distill_gpu's
-// `TrueDistances`.
+// Measures the distances of a field again, from the field's own surface. The step
+// `distill_gpu::TrueDistances` runs this.
 //
-// First, every corner of a cell finds a point of the surface near it. `find` collects the points
-// in each brick that are nearest to the corners of its cell. `gather` gives each corner the
-// nearest point that its cells found. Several rounds of `spread` then pass the points on from
-// corner to corner. The first rounds reach further than one cell (this method is called jump
-// flooding).
+// The question for each voxel is how far it is from the nearest point of the surface. Checking
+// every point of the surface for every voxel would take far too long, so this works in three
+// stages:
 //
-// After that, `corners` and `bricks` compute the distances. They run in the same way as those of
-// a script. For each voxel, they start at the points that the corners of its cell know, and
-// slide along the surface to the point nearest the voxel.
+// 1. **Find** points on the surface. The surface passes between two neighbouring voxels if one is
+//    inside the solid and the other is outside, and their values show where between them it is.
+//    Each brick keeps the points nearest the eight corners of its cell.
+// 2. **Spread** them from corner to corner. Each corner of the cells asks other corners which
+//    point they know, and keeps the one nearest to itself. The first rounds ask corners far away,
+//    and later rounds ask closer ones, so a point can cross the whole grid in about ten rounds.
+//    This is known as jump flooding. A corner can miss the very nearest point, but it ends up
+//    with one close to it.
+// 3. **Slide** along the surface. A voxel starts from the points that the corners of its cell
+//    know, which are near the right place but not exactly there. From each, it moves along the
+//    surface towards itself in a few short moves, and keeps the shortest distance that it finds.
 //
-// A rough look only has corners. There, `seed` gives the corners their first points, and `rough`
-// uses the distance to the point that each corner knows in the end.
+// The result is accurate to a small part of a voxel on smooth surfaces. At sharp edges it can be
+// off by most of a voxel, because the grid cannot hold a perfectly sharp edge.
+//
+// The passes, in order:
+//
+// 1. `find` finds the points in each brick, and `gather` gives each corner the nearest of those
+//    that its cells found.
+// 2. `spread` runs once for each round.
+// 3. `corners` and `bricks` slide, and write the distances. They run in the same way as the
+//    passes of a script.
+//
+// A rough look has no bricks, only corners. There, `seed` gives the corners their first points in
+// place of `find` and `gather`. `rough` then uses the distance to the point that each corner
+// knows in the end, without sliding.
 
 import package::script::{
     brick_slot, brick_voxel, corner_voxel, is_brick, is_corner, write_brick, write_corner,

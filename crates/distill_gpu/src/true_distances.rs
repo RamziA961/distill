@@ -1,5 +1,4 @@
-//! Measures a field's distances again, from its own surface. This is for steps that follow one
-//! that bent, stretched or displaced the field. See `true_distances.wesl`.
+//! The built-in step that makes a field's values real distances again.
 
 use distill_core::SdfGrid;
 
@@ -31,9 +30,32 @@ const FIND_ITEMS: u32 = 2;
 /// The label of the buffers and bind groups that hold points.
 const POINTS: &str = "distill surface points";
 
-/// A step that turns a field into the true distance to its own surface. The surface stays where
-/// it is, and the values around it become their distance from it. The step only reads its input
-/// near the surface, however wide its output's band is.
+/// A built-in step that makes a field's values real distances again.
+///
+/// A script that twists, bends, stretches or displaces a model puts its surface in the right
+/// place, but the values around it are then no longer the distance to it. This matters to the
+/// steps that follow. To hollow a model with a wall of 2 mm, a step looks for the places where
+/// the field says 2 mm. If the values are off, the wall comes out uneven. This step keeps the
+/// surface where it is, and measures the values around it again.
+///
+/// Users add it to their pipeline where it helps. It never runs by itself, because it takes
+/// several times as long as a script and softens sharp edges slightly. [`RemoveCrumbs`] also uses
+/// some of its passes.
+///
+/// Build it once with [`Self::new`]. For each run, [`Self::work`] plans what the GPU has to do.
+///
+/// # Limits
+///
+/// It cannot see past the grid. The grid usually has room for the whole shape, but not for one
+/// without an end, such as a tilted ground plane. Distances near the edge of the grid can then be
+/// too large.
+///
+/// # How it works
+///
+/// A script only sees one point at a time, and this has to find the nearest point of the whole
+/// surface. That is why it is not a script. See [`shaders::true_distances`] for how it does so.
+///
+/// [`RemoveCrumbs`]: crate::RemoveCrumbs
 pub struct TrueDistances {
     seed: wgpu::ComputePipeline,
     find: wgpu::ComputePipeline,
@@ -91,8 +113,12 @@ impl TrueDistances {
         })
     }
 
-    /// Plans the work that measures `input`'s distances again and writes them into `output`, as
-    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid.
+    /// Plans a run that measures the distances of `input` again, and writes them into `output`.
+    /// Both fields must be on the same grid. Record the result as you would that of
+    /// [`StepRunner::work`].
+    ///
+    /// `input` only needs to hold [`Band::SURFACE`](crate::Band::SURFACE), however wide the band
+    /// of `output` is, because this step only reads it at its surface.
     pub fn work(
         &self,
         device: &wgpu::Device,
@@ -128,9 +154,10 @@ impl TrueDistances {
         runner.write(device, writer, bricks, input, output)
     }
 
-    /// Plans a rough version of [`Self::work`], as [`StepRunner::corners_work`] does for a
-    /// script. `input` and `output` hold only the corners of their cells. With this, a rough
-    /// look shows how far the steps that come after will reach.
+    /// Plans a rough version of [`Self::work`], for a rough look at a pipeline. A rough look
+    /// comes before a run, and finds out how large the grid has to be. This is what
+    /// [`StepRunner::corners_work`] does for a script. `input` and `output` hold only the corners
+    /// of their cells.
     pub fn corners_work(
         &self,
         device: &wgpu::Device,

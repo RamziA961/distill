@@ -1,12 +1,26 @@
-// A sparse field on the GPU, stored in the same way as `distill_core::SparseField` on the CPU.
+// How a field is stored on the GPU, and the functions that read it.
 //
-// The grid is cut into cells of BRICK³ voxels. A coarse grid holds the field at every corner of
-// the cells. A pool of bricks holds it at every voxel of the cells near the surface. Each brick
-// has SIDE³ values: the cell's own voxels, and the first layer of the next cells. A table gives
-// the slot in the pool of each cell's brick, or EMPTY. Values are in voxels.
+// A field gives the distance from every voxel of a grid to the nearest surface. Storing them all
+// would take too much memory: a grid of 512 voxels a side has 134 million. But the exact values
+// only matter near the surface. The grid is therefore cut into cells of 8 voxels a side, and the
+// field is stored in three parts:
 //
-// Most helpers take the grid's resolution as a parameter. `field_at` and `field_sample` read the
-// field that `sparse_field.wesl` binds, and a shader that imports them gets those bindings too.
+// - The **coarse grid** has the value at every corner of the cells. Far from the surface, the
+//   values in between are worked out from those corners.
+// - The **pool** has the bricks. A brick holds the value of every voxel of one cell, and only
+//   cells near the surface have one. It also holds the first layer of voxels of the next cells,
+//   which makes it 9 values a side. The GPU can then blend between neighbouring voxels without
+//   looking in another brick.
+// - The **table** has one entry for each cell: the place of its brick in the pool, or `EMPTY`.
+//
+// To read the field at a point, look up the point's cell in the table. If the cell has a brick,
+// read the value from it. If not, blend the values at the cell's eight corners. `field_at` and
+// `field_sample` do this. The values are in voxels, so multiply by the size of a voxel to get
+// model units.
+//
+// `field_at` and `field_sample` read the field that `sparse_field.wesl` binds, and a shader that
+// imports them gets those bindings too. Most other functions take the grid's resolution as a
+// parameter instead. `distill_core::SparseField` stores a field in the same way on the CPU.
 
 import package::sparse_field::{field_coarse, field_pool, field_sampler, field_table, grid};
 

@@ -1,5 +1,5 @@
-//! Removes the small separate pieces of a solid, such as crumbs that a pattern leaves or stray
-//! parts of a mesh. `remove_crumbs.wesl` lists the passes and explains the words used here.
+//! The built-in step that removes small loose pieces of a model. The comment at the top of
+//! `remove_crumbs.wesl` lists the passes and explains the words used here.
 
 use distill_core::SdfGrid;
 
@@ -32,9 +32,32 @@ const BRICK_ITEMS: u32 = 4;
 /// every brick, which is the slowest case.
 const WRITE_ITEMS: u32 = 16;
 
-/// A step that removes the pieces of a solid that are small compared to the largest one. Near a
-/// removed piece, the field becomes the distance to the remaining surface. Everywhere else, it
+/// A built-in step that removes small pieces that are not attached to the rest of the model.
+///
+/// A lattice, a pattern or a cut can leave crumbs that touch nothing, and an imported mesh can
+/// contain stray parts. A 3D printer would print them in mid-air. This step finds the separate
+/// pieces of the model, and removes those that are small next to the largest one.
+///
+/// It leaves no trace of them: around a removed piece, the field becomes the distance to the
+/// surface that remains, so a later step cannot bring the piece back. Everywhere else, the field
 /// stays exactly as it was.
+///
+/// Users add it to their pipeline where it helps. Build it once with [`Self::new`]. For each run,
+/// [`Self::work`] plans what the GPU has to do.
+///
+/// # Limits
+///
+/// - Distances near a removed piece can be too large, by about a voxel at sharp edges and rarely
+///   by two or three. They are not noticeably too small, which would leave a bump when a later
+///   step grows the model.
+/// - Some dust can stay in a very dusty model. There is room for 16 separate parts in each brick
+///   on average. When it runs out, all of a brick counts as one part, so that nothing large is
+///   cut apart.
+///
+/// # How it works
+///
+/// A script only sees one point at a time, and cannot tell what that point is connected to. That
+/// is why this is not a script. See [`shaders::remove_crumbs`] for how it finds the pieces.
 pub struct RemoveCrumbs {
     label: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
@@ -96,11 +119,17 @@ impl RemoveCrumbs {
         })
     }
 
-    /// Plans the work that writes `input` into `output` without its loose pieces, as
-    /// [`StepRunner::work`] does for a script. Both fields must be on the same grid. A piece is
-    /// loose if its volume is less than `least` times that of the largest piece, where `least`
-    /// is from 0 to 1. The passes that spread points of the surface are borrowed from
-    /// `true_distances`.
+    /// Plans a run that writes `input` into `output` without its small pieces. Both fields must
+    /// be on the same grid. Record the result as you would that of [`StepRunner::work`].
+    ///
+    /// `least` says which pieces are small, from 0 to 1. A piece is removed if its volume is less
+    /// than `least` times that of the largest one. At 0.01, that is less than a hundredth of it,
+    /// and at 1, only the largest piece stays.
+    ///
+    /// `true_distances` is needed because this step shares some of its passes.
+    ///
+    /// `input` must hold a band as wide as that of `output`, because most of its values are
+    /// copied.
     pub fn work(
         &self,
         device: &wgpu::Device,

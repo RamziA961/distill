@@ -3,6 +3,9 @@
 //! The shared modules form the `distill` WESL package. They import each other as `package::...`,
 //! and other shaders import them as `distill::...`. Bevy registers them as embedded shaders
 //! under the same paths, so Bevy materials can import them too.
+//!
+//! The modules below are not Rust modules, but the shaders themselves. Each page says how one
+//! works, and has its code at the end. They only exist in these docs.
 
 use std::fmt;
 
@@ -48,6 +51,20 @@ macro_rules! shader_file {
         }
     };
 }
+
+/// Adds a page to the docs for each of these shaders, with the comment at the top of its file and
+/// its code. The build script makes the pages.
+macro_rules! shader_pages {
+    ($($name:ident)*) => {
+        $(
+            #[cfg(doc)]
+            #[doc = include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".md"))]
+            pub mod $name {}
+        )*
+    };
+}
+
+shader_pages! { remove_crumbs sparse true_distances }
 
 /// The modules that other shaders can import.
 pub const LIBRARY: [ShaderFile; 11] = [
