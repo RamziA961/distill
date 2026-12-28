@@ -86,9 +86,10 @@ to launch the app itself, because attaching to a running app fails.
 
 The app can also be built for `wasm32-unknown-unknown`, to run in a browser with WebGPU.
 [Trunk](https://trunkrs.dev) builds the page from `web/index.html`. The script
-`web/start.mjs` shows the loading progress on the page, and any error that occurs. If the
-browser or its GPU cannot run the app, it says why and what to do. `mise run test-web` tests
-that, and needs Node.js.
+`web/start.mjs` shows the loading progress on the page, and any error that occurs. The page
+stays covered until the app says that its first complete picture is drawn. If the browser or
+its GPU cannot run the app, it says why and what to do. `mise run test-web` tests that, and
+needs Node.js.
 
 `mise run web-build` creates a folder of files that any web server can serve from any path.
 The files are small to download but slow to build, and the server should compress them.

@@ -32,6 +32,8 @@ jobs:
         with:
           # The commit on which CI passed.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # The example objects are in Git LFS, and are built into the app.
+          lfs: true
       - uses: ./.github/actions/setup
       - run: mise run web-build
       - run: mise run docs

@@ -43,6 +43,11 @@
         background: #1b1b1bee;
         text-align: center;
       }
+      /* The first pictures of the app are incomplete, so they must not show through. */
+      #cover.loading {
+        background: #1b1b1b;
+      }
+      #cover [hidden],
       #cover[hidden] {
         display: none;
       }
@@ -87,10 +92,40 @@
       ::-moz-progress-bar {
         background: #0a84c1;
       }
+      /* Until the app draws, a bright band moves over the message from left to right. The message is
+      under a layer in the colour of the page, which dims it except for a gap in the middle.
+      Only the layer's `transform` changes, because browsers can animate that while the app keeps
+      the page busy. */
+      #cover.loading #message {
+        position: relative;
+        overflow: hidden;
+        color: #fff;
+      }
+      #cover.loading #message::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 300%;
+        background: linear-gradient(90deg, #1b1b1ba6 38%, #1b1b1b00 50%, #1b1b1ba6 62%);
+        animation: sweep 1.8s linear infinite;
+        will-change: transform;
+      }
+      @keyframes sweep {
+        from {
+          transform: translateX(-66.67%);
+        }
+        to {
+          transform: translateX(0);
+        }
+      }
+      /* Once the app is loaded, the bar goes but keeps its space, so that the text stays in place. */
+      #cover.starting progress {
+        visibility: hidden;
+      }
     </style>
   </head>
   <body>
-    <div id="cover" role="status">
+    <div id="cover" class="loading" role="status">
       <h1 id="title">distill</h1>
       <p id="message">Loading…</p>
       <pre id="details" hidden></pre>

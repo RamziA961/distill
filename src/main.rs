@@ -97,7 +97,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
             .set(window_plugin()),
     );
     #[cfg(target_family = "wasm")]
-    app.add_plugins(gpu::say_why_it_stopped);
+    app.add_plugins((gpu::say_why_it_stopped, gpu::say_when_it_draws));
     #[cfg(feature = "distill-dev")]
     app.add_plugins(wireframes);
     let is_empty = first.is_none() && job.is_none();
