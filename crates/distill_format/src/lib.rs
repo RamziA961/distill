@@ -160,6 +160,7 @@ macro_rules! formats {
 pub mod bare {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+    /// Writes the value that `value` holds. Panics if there is none.
     pub fn serialize<T: Serialize, S: Serializer>(
         value: &Option<T>,
         serializer: S,
@@ -170,6 +171,7 @@ pub mod bare {
             .serialize(serializer)
     }
 
+    /// Reads a value.
     pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<T>, D::Error> {
@@ -193,11 +195,13 @@ pub trait Contents {
 /// Why a file has a format that this version of distill cannot read.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 pub enum UnknownFormat {
+    /// A newer version of distill saved the file.
     #[error(
         "it was saved by a newer version of distill, so update distill to use it (it has format \
          {found}, and this version knows up to {newest})"
     )]
     Newer { found: u32, newest: u32 },
+    /// No version has ever had this format, so the file is damaged.
     #[error("there is no format {0}")]
     None(u32),
 }

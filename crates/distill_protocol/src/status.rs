@@ -31,6 +31,7 @@ pub struct Status {
     pub frame_time_ms: Option<f64>,
 }
 
+/// The open object: its file, and what can be undone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ObjectStatus {
     /// The object's file name.
@@ -62,6 +63,7 @@ pub struct ModelStatus {
     pub grid: Option<Grid>,
 }
 
+/// A box around something, given by its lowest and highest corner.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Bounds {
     pub min: [f32; 3],
@@ -71,6 +73,7 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    /// The box from `min` to `max`.
     pub fn new(min: [f32; 3], max: [f32; 3]) -> Self {
         Self {
             min,
@@ -126,8 +129,9 @@ pub struct Coarsened {
     /// The number of voxels along the grid's longest side that is used instead.
     pub resolution_used: u32,
     /// The number of bricks of exact values that the mesh or its steps took at the previous
-    /// resolution, and the most that are allowed.
+    /// resolution.
     pub bricks: u32,
+    /// The most bricks that are allowed.
     pub most_bricks: u32,
 }
 
@@ -139,11 +143,13 @@ pub struct Sides {
     pub high: [f32; 3],
 }
 
+/// How the steps of the open object are doing: whether they have all run, and what each one is and
+/// does.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PipelineStatus {
-    /// Whether the SDF is up to date with the pipeline: every script has compiled and every step
-    /// has run. After a change, this is false for at least a frame. Wait until it is true before
-    /// reading errors or looking at the result.
+    /// Whether the SDF is up to date with the pipeline: every script has compiled or failed to, and
+    /// every step that can run has run. After a change, this is false for at least a frame. Wait
+    /// until it is true before reading errors or looking at the result.
     pub settled: bool,
     /// The steps, in the order in which they run, counted from 0.
     pub steps: Vec<StepStatus>,
@@ -177,8 +183,10 @@ pub enum Operation {
     RemoveCrumbs,
 }
 
+/// One step of the pipeline: what it runs, with which values, and what went wrong with it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StepStatus {
+    /// The step's name, if it has one.
     pub name: Option<String>,
     /// The operation of a built-in step. A step without one runs a script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,6 +216,7 @@ pub struct StepStatus {
 /// An `override` declaration in a step's script, or a value of a built-in step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Parameter {
+    /// The name that the script declares it with, which `set_value` takes.
     pub name: String,
     /// The parameter's WGSL type: `f32`, `i32`, `u32` or `bool` (0 or 1).
     #[serde(rename = "type")]
@@ -237,10 +246,12 @@ pub struct Parameter {
     pub max: Option<f64>,
 }
 
+/// Why a script does not compile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CompileError {
+    /// What is wrong.
     pub message: String,
-    /// The line of the script that declares the parameter, counted from 1. Left out if it is not
-    /// declared in the script itself.
+    /// The line of the script where the mistake is, counted from 1. Left out if the mistake is not
+    /// in one place, or if its place could not be found.
     pub line: Option<u32>,
 }

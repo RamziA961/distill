@@ -17,6 +17,7 @@ pub const AGENTS_OFF: &str = "The user has turned off agents in distill's settin
 /// earlier versions of distill.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
+    /// What agents can do.
     pub agents: Agents,
 }
 

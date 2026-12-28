@@ -170,6 +170,7 @@ pub enum Command {
     SetEnabled {
         /// The step, counted from 0.
         step: usize,
+        /// Whether the step is on from now on.
         enabled: bool,
     },
     /// Renames a step.
@@ -193,7 +194,10 @@ pub enum Command {
     /// single change to undo, and if any value is refused, none is set. Two kinds of value are
     /// refused: one for a parameter that the script works out, such as `a * 2.0`, and one past
     /// the `min` or `max` given in the status. Use set_script for those.
-    SetValue { values: Vec<NewValue> },
+    SetValue {
+        /// The values to set.
+        values: Vec<NewValue>,
+    },
     /// Shows a step's output in the preview instead of the result.
     Preview {
         /// The step, counted from 0. If left out, the preview shows the result.
@@ -232,8 +236,10 @@ pub struct NewValue {
 /// when its size changes, and one in another unit does not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ValueUnit {
+    /// The units that the mesh itself is in.
     #[serde(rename = "model")]
     Model,
+    /// A unit of the real world.
     #[serde(untagged)]
     Real(LengthUnit),
 }
@@ -287,6 +293,7 @@ impl CommandKind {
         self.into()
     }
 
+    /// What the command affects.
     pub fn effect(self) -> Effect {
         match self {
             Self::Save => Effect::Saves,
@@ -423,8 +430,11 @@ impl SliceKind {
 /// A single command: what it does, and the schema of its fields, without `command`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandSchema {
+    /// Which command this is.
     pub kind: CommandKind,
+    /// What the command does.
     pub description: String,
+    /// The JSON schema of its fields.
     pub fields: Value,
 }
 

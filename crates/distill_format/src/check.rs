@@ -21,11 +21,13 @@ const UPDATE: &str = "UPDATE_FORMATS";
 
 /// What files in a format contain.
 pub struct Description {
+    /// The format's number.
     pub number: u32,
     schema: Value,
 }
 
 impl Description {
+    /// Describes the format `T`, from its types.
     pub fn of<T: Format + JsonSchema>() -> Self {
         Self {
             number: T::NUMBER,
