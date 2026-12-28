@@ -173,7 +173,7 @@ way as in its run.
 | Reading and changing the numbers in a script's text | `crates/distill_gpu/src/written.rs` |
 | `@choices`, `@starts_at`, `@min`, `@max`, `@nudge`, `@unit` and the comments on parameters | `crates/distill_gpu/src/attributes.rs` |
 | The library | `crates/distill_gpu/src/shaders/`, its reference made by `crates/distill_gpu/src/shaders/reference.rs` |
-| Ready-made steps | `src/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |
+| Ready-made steps | `src/object/ready_made.rs`, the size they start from in `src/object/size.rs`, their scripts and pictures in `assets/steps/` |
 | Pipeline assets and status | `crates/distill_bevy/src/pipeline/assets.rs`, `crates/distill_bevy/src/pipeline/status.rs` |
 | What should run | `crates/distill_bevy/src/pipeline/wanted.rs` |
 | Asking for runs and taking them up | `crates/distill_bevy/src/pipeline/run.rs` |

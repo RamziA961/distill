@@ -203,21 +203,21 @@ read resources.
 | Recovery | `src/recovery.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs` |
 | History | `src/object/history.rs` |
-| Dialogs and the window's title | `src/object/window.rs`; how they look in `src/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
-| Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs`, library functions beside the script in `src/editor/layout/functions.rs`, fields to type in and their menu in `src/editor/text_field.rs` |
+| Dialogs and the window's title | `src/object/window.rs`; how they look in `src/ui/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
+| Editor | `src/ui/editor.rs`: its panels in `src/ui/editor/layout.rs`, toolbar in `src/ui/editor/toolbar.rs`, view cube in `src/ui/editor/view_cube.rs`, key in `src/ui/editor/legends.rs`, window for adding a step in `src/ui/editor/library.rs`, library functions beside the script in `src/ui/editor/layout/functions.rs`, fields to type in and their menu in `src/ui/editor/text_field.rs` |
 | What may be wrong with the model | `src/warnings.rs`, for the 3D view, the Export panel, the notice after an export and the status |
-| The window's look | `src/theme.rs` for text sizes, spacing and padding, `src/theme/palette.rs` for colours, and `src/theme/parts.rs` for what panels and dialogs are built from |
-| Dialog when the app starts with nothing | `src/start.rs`; the examples in `src/examples.rs` and `assets/examples` |
-| Clipboard | `src/clipboard.rs`, and what a browser needs in `src/clipboard/browser.rs` |
-| Page for connecting an agent | `src/connect.rs` |
-| Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
-| Notices over the 3D view | `src/notice.rs` |
-| Keys | `src/keymap.rs` |
-| Size in reality | the dialog and the size in the top bar in `src/editor/size.rs`, how lengths are written in `src/lengths.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
-| Exports | `src/output.rs`, with the Export panel in `src/output/panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
+| The window's look | `src/ui/theme.rs` for text sizes, spacing and padding, `src/ui/theme/palette.rs` for colours, and `src/ui/theme/parts.rs` for what panels and dialogs are built from |
+| Dialog when the app starts with nothing | `src/ui/start.rs`; the examples in `src/object/examples.rs` and `assets/examples` |
+| Clipboard | `src/ui/clipboard.rs`, and what a browser needs in `src/ui/clipboard/browser.rs` |
+| Page for connecting an agent | `src/ui/connect.rs` |
+| Settings | the page in `src/ui/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
+| Notices over the 3D view | `src/ui/notice.rs` |
+| Keys | `src/ui/keymap.rs` |
+| Size in reality | the dialog and the size in the top bar in `src/ui/editor/size.rs`, how lengths are written in `src/lengths.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
+| Exports | `src/output.rs`, with the Export panel in `src/ui/export_panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Writing files, and what agents can replace | `src/files/writer.rs` |
 | The folders that distill uses, on each system | `crates/distill_local/src/folders.rs` |
 | Measuring | `src/measure.rs`, asking `crates/distill_core/src/field.rs` |
-| Command line | `src/launch.rs` reads it, `src/job.rs` carries out a job, `src/headless.rs` is the app without a window |
+| Command line | `src/cli/launch.rs` reads it, `src/cli/job.rs` carries out a job, `src/cli/headless.rs` is the app without a window |
 | Control server | `src/remote.rs`, with its larger methods and its socket in `src/remote/`; what the app and its clients share of the connection in `crates/distill_local/src/connection.rs`, with the window's side of it in `server.rs`, and what they send in `message.rs` and `paths.rs` in `crates/distill_protocol/src/` |
 | MCP server | windows in `crates/distill_mcp/src/local/`, tools in `crates/distill_mcp/src/tools.rs`, resources in `crates/distill_mcp/src/resources.rs`, guides in `crates/distill_mcp/skill/` |

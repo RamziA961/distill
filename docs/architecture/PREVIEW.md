@@ -77,9 +77,9 @@ been freed, and a resize replaces fields of hundreds of MB.
 | Plugin and shader modules | `crates/distill_bevy/src/preview.rs`, with the WESL in `crates/distill_bevy/src/shaders/` |
 | Cuboid and material | `crates/distill_bevy/src/preview/raymarch.rs`, `crates/distill_bevy/src/preview/raymarch_material.rs` |
 | Views, section | `crates/distill_bevy/src/preview/view.rs`, `crates/distill_bevy/src/preview/section.rs`, `crates/distill_bevy/src/preview/section_plane.rs` |
-| Section's handles | `src/editor/section_gizmo.rs` |
-| Measuring tools | `src/editor/measure.rs`, with each tool in `src/editor/measure/` |
-| Camera, lights | `src/camera.rs`, `src/lighting.rs` |
-| Source mesh | `src/source_view.rs` |
-| Floor, background | `src/scene.rs`, with the WESL in `src/scene/` |
+| Section's handles | `src/ui/editor/section_gizmo.rs` |
+| Measuring tools | `src/ui/editor/measure.rs`, with each tool in `src/ui/editor/measure/` |
+| Camera, lights | `src/view/camera.rs`, `src/view/lighting.rs` |
+| Source mesh | `src/view/source_view.rs` |
+| Floor, background | `src/view/scene.rs`, with the WESL in `src/view/scene/` |
 | Pace and GPU setup | `src/pace.rs`, `src/gpu.rs` |

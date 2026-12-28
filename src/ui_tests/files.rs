@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::{
-    editor::Icon,
     files::scripted::{answer_later, answer_next, suggested},
+    ui::editor::Icon,
 };
 
 const COW: &str = "cow.distill — distill";

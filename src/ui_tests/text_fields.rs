@@ -6,7 +6,7 @@ use egui::accesskit::Role;
 use kittest::Queryable;
 
 use super::{CTRL, TestApp, edited};
-use crate::clipboard::{ON_CLIPBOARD, send_to};
+use crate::ui::clipboard::{ON_CLIPBOARD, send_to};
 
 /// Picks `item` from the menu of the first field with `role`.
 fn pick(app: &mut TestApp, role: Role, item: &str) {

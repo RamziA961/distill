@@ -77,7 +77,6 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 | Add a command, a method, a library function or a guide | [Extending](docs/EXTENDING.md) |
 | Look up a type or function in the code | [Code reference](https://ramzia961.github.io/distill/docs/) |
 | Look up a term | [Glossary](docs/GLOSSARY.md) |
-| See how the architecture has changed | [Change log](docs/CHANGELOG.md) |
 
 ## License
 

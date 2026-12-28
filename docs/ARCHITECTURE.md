@@ -19,13 +19,13 @@ is and where to find its code:
 
 These pages describe what the code does today and why. They do not explain how each part
 works inside; the `//!` comment at the top of each module does that. When a change makes one
-of these pages out of date, update the page in the same change and add a row to
-[CHANGELOG.md](CHANGELOG.md). [GLOSSARY.md](GLOSSARY.md) defines the terms.
+of these pages out of date, update the page in the same change. [GLOSSARY.md](GLOSSARY.md)
+defines the terms.
 
 ## Rules
 
 The code always follows these rules, and many design choices depend on them. Only change one
-deliberately, and record it in the change log.
+deliberately, and say why in the pull request.
 
 - **Every change to the object goes through `command::run`** as a `Command`, no matter who
   sends it. This way the editor, the keys, the control server and the MCP server can all do

@@ -29,11 +29,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    camera::{MainCamera, orbit::OrbitCamera},
     command::{self, Command},
-    keymap::Action,
     object::Actor,
     output::new_output_dir,
+    ui::keymap::Action,
+    view::camera::{MainCamera, orbit::OrbitCamera},
 };
 
 mod library;

@@ -20,10 +20,10 @@ use super::{
 };
 use crate::{
     command::{Command, CommandError, Outcome},
-    editor::Editor,
-    examples::Example,
     files::{Mark, Writer},
-    source_view::source_view,
+    object::examples::Example,
+    ui::editor::Editor,
+    view::source_view::source_view,
 };
 
 /// What the editor's buttons, its keys or closing the window ask for, before the user has picked

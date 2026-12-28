@@ -228,7 +228,7 @@ fn a_size_can_be_set_when_a_real_length_leaves_nothing_of_the_mesh() {
 #[tag(ready_made)]
 #[test]
 fn every_example_makes_a_model() {
-    for example in &crate::examples::EXAMPLES {
+    for example in &crate::object::examples::EXAMPLES {
         let mut app = TestApp::rendering(None, crate::gpu::render_plugin());
         app.app
             .world_mut()

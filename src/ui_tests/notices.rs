@@ -1,7 +1,7 @@
 //! Tests the notices over the 3D view.
 
 use super::*;
-use crate::notice::{Kind, Notice, Notices};
+use crate::ui::notice::{Kind, Notice, Notices};
 
 const TEXT: &str = "Saved ball.stl";
 

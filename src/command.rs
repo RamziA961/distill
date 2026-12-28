@@ -17,10 +17,10 @@ use distill_bevy::ScriptSource;
 pub use distill_protocol::{Command, Outcome};
 
 use crate::{
-    editor::Editor,
     files::ClaimError,
     object::{self, Actor, Move},
     output::{self, ExportKind, ExportRequest, SlicesAs},
+    ui::editor::Editor,
 };
 
 pub struct CommandPlugin;

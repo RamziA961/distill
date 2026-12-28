@@ -19,13 +19,12 @@ use super::{
 };
 use crate::{
     command::{CommandFailed, run_sent},
-    dialog,
-    examples::Example,
     files::{self, Picked, Picking, is_written_since, starting_in},
-    output::ExportPanel,
+    object::examples::Example,
+    ui::{dialog, export_panel::ExportPanel},
 };
 
-use crate::theme;
+use crate::ui::theme;
 
 /// What the window adds: opening a first object or mesh, the file dialogs, the questions about
 /// unsaved changes, the window's title, and closing the window.

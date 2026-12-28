@@ -24,9 +24,12 @@ pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin, OpenExample};
 
 mod drafts;
+pub mod examples;
 mod file;
 mod files;
 mod history;
+pub mod operation;
+pub mod ready_made;
 mod size;
 mod steps;
 mod window;

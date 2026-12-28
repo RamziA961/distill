@@ -21,14 +21,11 @@ use crate::{
 };
 
 mod export;
-mod panel;
-mod snapshot;
-mod units;
+pub mod snapshot;
+pub mod units;
 
 use snapshot::SlicesIn;
 use units::MeshUnits;
-
-pub use panel::{ExportPanel, ExportPanelPlugin, place_panel};
 
 /// The names for the files of an export. This is `name` if given, or else the name of the open
 /// object. It must be a file name, and not a path. If there are several SDFs, all after the
@@ -89,7 +86,7 @@ pub enum SlicesAs {
 /// An export that is under way, while the copies of its fields are being read back from the GPU.
 /// Once they have arrived, the open object is not needed any more, and the rest can be done on
 /// any thread.
-struct Exporting {
+pub struct Exporting {
     request: ExportRequest,
     object: Option<String>,
     model_unit: Option<ModelUnit>,
@@ -99,7 +96,7 @@ struct Exporting {
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
-fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, CommandError> {
+pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, CommandError> {
     world
         .run_system_cached_with(copy_fields, request)
         .map_err(|error| CommandError::new(format!("The export could not start: {error}")))
@@ -156,7 +153,7 @@ pub fn export(
 
 impl Exporting {
     /// Whether the fields have arrived. This does not wait for them.
-    fn is_ready(&self, device: &RenderDevice) -> Result<bool, CommandError> {
+    pub fn is_ready(&self, device: &RenderDevice) -> Result<bool, CommandError> {
         for (entity, copy) in &self.copies {
             let ready = copy.is_ready(device.wgpu_device());
             if !ready.map_err(|error| cannot_read(*entity, &error))? {
@@ -171,7 +168,7 @@ impl Exporting {
     /// # Panics
     ///
     /// Panics if [`Self::is_ready`] has not returned true yet.
-    async fn write(self) -> Result<Outcome, CommandError> {
+    pub async fn write(self) -> Result<Outcome, CommandError> {
         let mut writer = Writer::of_user();
         self.finish(&mut writer, PendingSparseRead::finish).await
     }

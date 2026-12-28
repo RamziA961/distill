@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::{
-    examples::EXAMPLES,
     files::scripted::{answer_next, suggested},
-    start::StartPlugin,
+    object::examples::EXAMPLES,
+    ui::start::StartPlugin,
 };
 
 const TITLE: &str = "Welcome to distill";

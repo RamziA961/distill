@@ -16,7 +16,7 @@ Whatever you add, update the docs it affects in the same change:
 
 | When you change | Update |
 | --- | --- |
-| How the code is structured, or why | [ARCHITECTURE.md](ARCHITECTURE.md) or the page for its area, and a row in [CHANGELOG.md](CHANGELOG.md) |
+| How the code is structured, or why | [ARCHITECTURE.md](ARCHITECTURE.md) or the page for its area |
 | How a module works, or if you add a module | The `//!` comment at the top of the module |
 | What the window offers, or its keys | [USING.md](USING.md) |
 | The command line | [CLI.md](CLI.md) |
@@ -78,15 +78,15 @@ measuring or reading the status.
 A command-line command does a job on an object, with a window or with `--headless`. The
 existing ones are `distill export` and `distill measure`.
 
-1. Add a variant to `Job` in `src/launch.rs`, with an `Args` struct. The struct flattens in
-   `ObjectArgs`, which provides the file, `--headless` and `--timeout`, and adds the
+1. Add a variant to `Job` in `src/cli/launch.rs`, with an `Args` struct. The struct flattens
+   in `ObjectArgs`, which provides the file, `--headless` and `--timeout`, and adds the
    command's own options. The doc comments become the `--help` text. If the protocol has a
    matching field, name the option after it. Give each option its own flag instead of
    accepting JSON. Return the command's object in `Job::object`.
-2. Carry out the job in `src/job.rs`, where `drive` matches on the command once every step
-   has run. Use the same command or system that the control server uses. Print only the
+2. Carry out the job in `src/cli/job.rs`, where `drive` matches on the command once every
+   step has run. Use the same command or system that the control server uses. Print only the
    answer to stdout, and return an error if the job fails.
-3. Test how the arguments are parsed in `src/launch.rs`, and test the command itself in
+3. Test how the arguments are parsed in `src/cli/launch.rs`, and test the command itself in
    `tests/headless/`, which runs the binary.
 4. Describe the command in `docs/CLI.md`: its usage, its options, what it prints and how it
    fails.
@@ -131,7 +131,7 @@ existing ones are `distill export` and `distill measure`.
    for the sizes and positions of the design, which grow with the model. `@unit(real)` is
    for a length that depends on the printer, the material or the fit, such as a wall, and
    should not grow. It starts in the unit of the model's size.
-3. Add the step to `READY_MADE` in `src/ready_made.rs`, in its category.
+3. Add the step to `READY_MADE` in `src/object/ready_made.rs`, in its category.
 4. Create the step's picture. Describe how to draw it in `scripts/step-pictures`, then run
    that script while the app is running through `mise run run`. Build the app again to see
    the picture.

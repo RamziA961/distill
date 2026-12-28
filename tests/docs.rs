@@ -1,14 +1,10 @@
 //! Checks that the README and the docs in `docs/` match the code and each other. Every path that
-//! they mention must exist, and every link between them must lead somewhere. The paths in the
-//! change log are not checked, because it describes the state at the time of each change.
+//! they mention must exist, and every link between them must lead somewhere.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-
-/// The change log. The paths in it do not have to exist any more.
-const CHANGE_LOG: &str = "CHANGELOG.md";
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -108,9 +104,6 @@ fn every_link_between_the_docs_leads_somewhere() {
 fn every_path_the_docs_name_exists() {
     let mut missing = Vec::new();
     for (doc, text) in docs() {
-        if doc.ends_with(CHANGE_LOG) {
-            continue;
-        }
         for span in code_spans(&text).filter(|span| is_repo_path(span)) {
             if !root().join(span).exists() {
                 missing.push(format!("{}: {span}", doc.display()));

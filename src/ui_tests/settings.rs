@@ -3,7 +3,7 @@
 use distill_local::settings::{Settings, SettingsFile};
 
 use super::*;
-use crate::{editor::Icon, settings::SettingsPlugin};
+use crate::ui::{editor::Icon, settings::SettingsPlugin};
 
 const AGENTS: &str = "Let agents use distill";
 

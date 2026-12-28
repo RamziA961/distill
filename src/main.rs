@@ -7,45 +7,34 @@ use clap::Parser;
 use distill_bevy::DistillPlugins;
 
 use crate::{
-    camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
-    launch::{Job, Launch, LaunchCommand},
+    cli::{
+        headless, job,
+        launch::{Job, Launch, LaunchCommand},
+    },
     object::First,
+    ui::{clipboard, editor, export_panel, keymap, notice, start},
+    view::{
+        camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
+        lighting, scene, source_view,
+    },
 };
 
-mod camera;
-mod clipboard;
+mod cli;
 mod command;
-#[cfg(not(target_family = "wasm"))]
-mod connect;
-mod dialog;
-mod editor;
-mod examples;
 mod files;
 mod gpu;
-mod headless;
-mod job;
-mod keymap;
-mod launch;
 mod lengths;
-mod lighting;
 mod measure;
-mod notice;
 mod object;
-mod operation;
 mod output;
 mod pace;
-mod ready_made;
 mod recovery;
 #[cfg(not(target_family = "wasm"))]
 mod remote;
-mod scene;
-#[cfg(not(target_family = "wasm"))]
-mod settings;
-mod source_view;
-mod start;
-mod theme;
+mod ui;
 #[cfg(test)]
 mod ui_tests;
+mod view;
 mod warnings;
 
 fn main() -> AppExit {
@@ -131,7 +120,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     }
     #[cfg(not(target_family = "wasm"))]
     match distill_local::settings::SettingsFile::users() {
-        Some(file) => _ = app.add_plugins(settings::SettingsPlugin { file }),
+        Some(file) => _ = app.add_plugins(ui::settings::SettingsPlugin { file }),
         None => warn!("There is nowhere to keep the settings in."),
     }
 
@@ -164,7 +153,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             source_view::SourceViewPlugin,
             command::CommandPlugin,
             clipboard::ClipboardPlugin,
-            output::ExportPanelPlugin,
+            export_panel::ExportPanelPlugin,
             editor::EditorPlugin,
             keymap::KeymapPlugin,
             notice::NoticePlugin,
@@ -175,7 +164,7 @@ fn editing(first: Option<First>) -> impl Plugin {
         ))
         .add_systems(Startup, spawn_camera);
         #[cfg(not(target_family = "wasm"))]
-        app.add_plugins(connect::ConnectPlugin);
+        app.add_plugins(ui::connect::ConnectPlugin);
     }
 }
 

@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use crate::camera::views::{FRAME_MARGIN, corners};
+use crate::view::camera::views::{FRAME_MARGIN, corners};
 
 /// The smallest distance between the camera and its target, in world units.
 const NEAREST: f32 = 0.2;
