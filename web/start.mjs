@@ -5,10 +5,12 @@ const at = (id) => document.getElementById(id);
 
 /** Covers the page with the reason why the app does not run. Only the first reason is shown,
  * because any others are caused by it. */
-function stop(title, message) {
+function stop(title, message, details = "") {
     if (at("progress").hidden) return;
     at("title").textContent = title;
     at("message").textContent = message;
+    at("details").textContent = details;
+    at("details").hidden = !details;
     at("progress").hidden = true;
     at("cover").hidden = false;
 }
@@ -76,14 +78,24 @@ async function checkGpu() {
     if (found) stop(...found);
 }
 
+const RESTORE =
+    "Reload the page to start again. Any unsaved changes are in the Restore menu, except for "
+    + "those from the last few seconds.";
+
+/** The app calls this when the GPU reports an error, after which it no longer draws. `details` is
+ * the GPU's own description, for a report of the problem. */
+globalThis.distillStopped = (isFull, details) => {
+    const title = isFull ? "The graphics chip ran out of memory" : "distill stopped";
+    const why = isFull
+        ? "Close other pages and apps, or use a smaller model. "
+        : "The graphics chip reported the problem below. ";
+    stop(title, why + RESTORE, details);
+};
+
 // If the app panics, this ends in a `RuntimeError`. Other errors do not mean that it stopped.
 function onError(error) {
     if (error instanceof WebAssembly.RuntimeError) {
-        stop(
-            "distill stopped",
-            "Reload the page to start again. Any unsaved changes are in the Restore menu, except for "
-                + "those from the last few seconds.",
-        );
+        stop("distill stopped", RESTORE);
     }
 }
 addEventListener("error", (event) => onError(event.error));
