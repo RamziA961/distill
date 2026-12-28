@@ -53,6 +53,9 @@ distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
 # Keep on a version made for bevy_egui's egui.
 egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
+# Leaves the detailed messages that dependencies log through this crate out of the app, so that it
+# does not have to filter them. Bevy and distill mostly log through tracing, which keeps all levels.
+log = { version = "0.4", features = ["max_level_debug", "release_max_level_warn"] }
 rfd = "0.18.0"
 serde = { workspace = true }
 strum = { workspace = true }

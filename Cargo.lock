@@ -2692,6 +2692,7 @@ dependencies = [
  "image",
  "js-sys",
  "kittest",
+ "log",
  "rfd",
  "serde",
  "serde_json",
