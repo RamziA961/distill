@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use bevy_egui::egui;
 use distill_bevy::StepError;
-use distill_gpu::{ENTRY_FUNCTION, ScriptError, SourceLocation};
+use distill_gpu::{ENTRY_FUNCTION, ScriptError, shaders::SourceLocation};
 use wgsl_parse::lexer::{Lexer, Token};
 
 use crate::ui::theme;

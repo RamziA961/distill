@@ -42,7 +42,6 @@ pub use parameters::{Limits, Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use remove_crumbs::RemoveCrumbs;
 pub use script::{ENTRY_FUNCTION, Script, ScriptError};
-pub use shaders::{ShaderError, SourceLocation};
 pub use sparse::{BRICK_VOXELS, Banded, SparseSdf, TooManyBricks};
 pub use steepness::{SteepnessCheck, SteepnessProbe};
 pub use step::{LookStep, ScriptStep, StepRunner, interpolation_error};

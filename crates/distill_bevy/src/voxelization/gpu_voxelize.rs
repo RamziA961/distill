@@ -34,8 +34,8 @@ use bevy::{
 };
 use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{
-    BRICK_VOXELS, Band, BlankFields, BrickChoice, ChosenBricks, ReadbackError, ShaderError,
-    SparseSdf, Voxelization, Voxelizer, check_sdf_format,
+    BRICK_VOXELS, Band, BlankFields, BrickChoice, ChosenBricks, ReadbackError, SparseSdf,
+    Voxelization, Voxelizer, check_sdf_format, shaders::ShaderError,
 };
 
 use crate::{

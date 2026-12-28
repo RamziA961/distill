@@ -26,7 +26,7 @@ use wesl::syntax::{
     GlobalDeclaration, LiteralExpression, TranslationUnit, UnaryOperator,
 };
 
-use crate::{Limits, Parameter, ParameterType, ScriptError, SourceLocation, ValueUnit};
+use crate::{Limits, Parameter, ParameterType, ScriptError, ValueUnit, shaders::SourceLocation};
 
 const CHOICES: &str = "choices";
 const STARTS_AT: &str = "starts_at";
