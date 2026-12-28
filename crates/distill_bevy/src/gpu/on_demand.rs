@@ -60,21 +60,11 @@ pub(crate) trait Compile: Sized + Send + Sync + 'static {
     ) -> impl ConditionalSendFuture<Output = Result<Self, ShaderError>> + 'static;
 }
 
-/// The app's one `T`. The render world compiles it when a job first needs it, and the main world
-/// can see whether that has happened.
+/// The app's one `T`, compiled when a job first needs it. Add it with [`add_on_demand`].
 #[derive(Resource)]
 pub(crate) struct OnDemand<T: Compile>(Arc<Later<T>>);
 
 impl<T: Compile> OnDemand<T> {
-    /// Adds it to both worlds.
-    pub(crate) fn add_to(app: &mut App) {
-        let shared = Arc::default();
-        app.insert_resource(Self(Arc::clone(&shared)));
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.insert_resource(Self(shared));
-        }
-    }
-
     /// What was compiled, if it is ready.
     pub(crate) fn get(&self) -> Option<&T> {
         self.0.get()
@@ -86,6 +76,19 @@ impl<T: Compile> OnDemand<T> {
             let compiling = T::compile(device.clone());
             async { compiled(compiling.await) }
         })
+    }
+}
+
+/// Adds an [`OnDemand<T>`](OnDemand) to the app, which is not compiled yet.
+///
+/// Bevy keeps its data in two separate worlds: the main world with the objects and the UI, and the
+/// render world with what is needed to draw. The jobs that compile `T` run in the render world. The
+/// main world tells the user what is being compiled. Both therefore get the same one.
+pub(crate) fn add_on_demand<T: Compile>(app: &mut App) {
+    let shared = Arc::default();
+    app.insert_resource(OnDemand::<T>(Arc::clone(&shared)));
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app.insert_resource(OnDemand::<T>(shared));
     }
 }
 

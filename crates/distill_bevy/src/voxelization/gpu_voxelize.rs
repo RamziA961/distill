@@ -42,7 +42,7 @@ use crate::{
     FieldSource,
     gpu::{
         jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
         slabs::{Slabs, record_slabs},
         support::FieldsUnavailable,
     },
@@ -299,7 +299,7 @@ pub struct GpuVoxelizePlugin;
 impl Plugin for GpuVoxelizePlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Voxelize>(app);
-        OnDemand::<GpuVoxelizer>::add_to(app);
+        add_on_demand::<GpuVoxelizer>(app);
         app.add_systems(
             Update,
             (

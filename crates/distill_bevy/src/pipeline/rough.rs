@@ -31,7 +31,7 @@ use crate::{
     FieldSource,
     gpu::{
         jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
     },
     steps::GpuSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
@@ -61,7 +61,7 @@ pub(super) struct RoughPlugin;
 impl Plugin for RoughPlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Look>(app);
-        OnDemand::<ExtentCheck>::add_to(app);
+        add_on_demand::<ExtentCheck>(app);
     }
 }
 

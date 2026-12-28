@@ -29,7 +29,7 @@ use crate::{
     VoxelizedSdf,
     gpu::{
         jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
         slabs::{Slabs, record_steps},
     },
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
@@ -41,9 +41,9 @@ pub(super) struct RunJobPlugin;
 impl Plugin for RunJobPlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Run>(app);
-        OnDemand::<Arc<GpuSteps>>::add_to(app);
-        OnDemand::<FaceCheck>::add_to(app);
-        OnDemand::<SteepnessCheck>::add_to(app);
+        add_on_demand::<Arc<GpuSteps>>(app);
+        add_on_demand::<FaceCheck>(app);
+        add_on_demand::<SteepnessCheck>(app);
     }
 
     fn finish(&self, app: &mut App) {
