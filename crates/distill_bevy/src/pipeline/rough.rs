@@ -32,8 +32,10 @@ use super::{
 };
 use crate::{
     FieldSource,
-    on_demand::{Compile, OnDemand},
-    render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+    gpu::{
+        jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+    },
     steps::GpuSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
 };

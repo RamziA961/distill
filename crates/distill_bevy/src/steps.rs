@@ -16,7 +16,7 @@ use distill_gpu::{
     SparseSdf, StepRunner, StepWork, TrueDistances, shaders::ShaderError,
 };
 
-use crate::on_demand::{Compile, compiled};
+use crate::gpu::on_demand::{Compile, compiled};
 
 /// The GPU pipelines of a script. Building them takes anywhere from milliseconds to seconds.
 /// Each is therefore built once, when it is first needed, and shared by every [`ScriptProgram`]

@@ -13,8 +13,8 @@ use bevy::{
 use distill_core::{SdfGrid, SparseField};
 
 use crate::{
+    gpu::slabs::submit_in_parts,
     preview::FieldBinding,
-    slabs::submit_in_parts,
     steps::{GpuSteps, StepProgram},
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};

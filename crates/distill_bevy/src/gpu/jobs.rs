@@ -32,7 +32,7 @@ use bevy::{
     },
 };
 
-use crate::gpu_support::FieldsUnavailable;
+use crate::gpu::support::FieldsUnavailable;
 
 /// Identifies a request, for use as a [`RenderJob::Key`]. If the same thing is asked for again,
 /// that is a new request, which is carried out again. Its results can be told apart from those

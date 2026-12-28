@@ -30,7 +30,7 @@ use distill_core::SdfGrid;
 use distill_gpu::Band;
 
 use super::wanted::StepSet;
-use crate::{MeshBand, Sides, render_jobs::RequestId, sdf::FieldId};
+use crate::{MeshBand, Sides, gpu::jobs::RequestId, sdf::FieldId};
 
 mod systems;
 

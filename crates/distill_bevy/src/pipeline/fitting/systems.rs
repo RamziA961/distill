@@ -7,6 +7,7 @@ use distill_core::Aabb;
 use super::{Fitted, Fitting, Needs, Stage};
 use crate::{
     Coarsened, FACE_NAMES, FieldSource, GridRoom, MeshBand, Sides, VoxelResolution, VoxelizedSdf,
+    gpu::jobs::{JobsDone, RequestId},
     pipeline::{
         SdfPipeline,
         bands::{band_to_hold, program_bands},
@@ -16,7 +17,6 @@ use crate::{
         status::{PipelineStatus, settle},
         wanted::{PipelineAssets, StepSet},
     },
-    render_jobs::{JobsDone, RequestId},
     script::ScriptSystems,
     sdf::SdfData,
     steps::StepPrograms,

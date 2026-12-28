@@ -15,8 +15,10 @@ use distill_gpu::{
 
 use crate::{
     FieldSource,
-    render_jobs::Encoder,
-    slabs::{Slabs, record_slabs, record_steps},
+    gpu::{
+        jobs::Encoder,
+        slabs::{Slabs, record_slabs, record_steps},
+    },
     steps::{GpuSteps, StepProgram, StepsWork},
     voxelization::GpuVoxelizer,
 };

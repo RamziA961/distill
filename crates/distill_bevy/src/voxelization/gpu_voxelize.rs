@@ -40,12 +40,14 @@ use distill_gpu::{
 
 use crate::{
     FieldSource,
-    gpu_support::FieldsUnavailable,
-    on_demand::{Compile, OnDemand},
+    gpu::{
+        jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+        slabs::{Slabs, record_slabs},
+        support::FieldsUnavailable,
+    },
     pipeline::Fitting,
-    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
-    slabs::{Slabs, record_slabs},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution, VoxelizationSystems,
         VoxelizeTargetMarker, VoxelizedSdf, fits_gpu,

@@ -23,7 +23,7 @@ use bevy::{
 };
 use distill_gpu::{BRICK_VOXELS, PassTimer, StepWork};
 
-use crate::{render_jobs::Encoder, steps::StepsWork};
+use crate::{gpu::jobs::Encoder, steps::StepsWork};
 
 /// How long a slab should keep the GPU busy, as timed on the GPU. With [`SLABS_IN_FLIGHT`] of
 /// these slabs, the desktop usually waits about 11 ms for its turn, which fits in a frame at 60

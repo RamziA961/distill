@@ -52,7 +52,7 @@ use super::{
 };
 use crate::{
     GridRoom, VoxelizedSdf,
-    render_jobs::JobsDone,
+    gpu::jobs::JobsDone,
     script::ScriptSystems,
     sdf::SdfData,
     steps::StepPrograms,

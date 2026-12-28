@@ -27,10 +27,12 @@ use super::{
 };
 use crate::{
     VoxelizedSdf,
-    on_demand::{Compile, OnDemand},
-    render_jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
+    gpu::{
+        jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+        slabs::{Slabs, record_steps},
+    },
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
-    slabs::{Slabs, record_steps},
     steps::{GpuSteps, StepProgram, StepsWork},
 };
 

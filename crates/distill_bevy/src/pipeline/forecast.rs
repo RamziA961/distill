@@ -26,8 +26,10 @@ use super::{
 };
 use crate::{
     Coarsened, FieldSource, MeshBand,
-    on_demand::OnDemand,
-    render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+    gpu::{
+        jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+        on_demand::OnDemand,
+    },
     steps::GpuSteps,
     voxelization::{FittedGrid, GpuVoxelizer, fits_gpu},
 };

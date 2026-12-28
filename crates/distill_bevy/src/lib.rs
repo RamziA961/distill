@@ -77,25 +77,21 @@
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
 mod bvh;
-mod gpu_support;
-mod gpu_types;
-mod on_demand;
+mod gpu;
 mod pipeline;
 mod preview;
-mod render_jobs;
 mod script;
 mod sdf;
 #[cfg(test)]
 mod shader_tests;
 #[cfg(doc)]
 pub mod shaders;
-mod slabs;
 mod source;
 mod steps;
 mod voxelization;
 
 pub use bvh::BvhTargetMarker;
-pub use gpu_support::FieldsUnavailable;
+pub use gpu::support::FieldsUnavailable;
 pub use pipeline::{Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind};
 pub use preview::{
     PreviewView, RaymarchMaterial, RaymarchRenderTarget, SECTION_CONTOUR_VOXELS,
@@ -112,7 +108,7 @@ pub use voxelization::{
 };
 
 use bvh::BvhPlugin;
-use gpu_support::GpuSupportPlugin;
+use gpu::support::GpuSupportPlugin;
 use pipeline::PipelinePlugin;
 use preview::PreviewPlugin;
 use script::ScriptPlugin;
