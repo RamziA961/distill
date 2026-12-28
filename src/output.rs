@@ -15,7 +15,7 @@ use distill_core::{Field, ModelUnit, SparseField};
 use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
-    command::{CommandError, Outcome},
+    error::UserError,
     files::{self, Marks, Pack, Writer},
     object::{Actor, OpenObject},
 };
@@ -34,12 +34,12 @@ fn export_names(
     name: Option<String>,
     object: Option<&str>,
     count: usize,
-) -> Result<Vec<String>, CommandError> {
+) -> Result<Vec<String>, UserError> {
     let name = match name {
         Some(name) => {
             let name = name.trim().to_string();
             if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-                return Err(CommandError::new(format!(
+                return Err(UserError::new(format!(
                     "\"{name}\" is not a file name: the name is the files' name without a folder."
                 )));
             }
@@ -83,6 +83,20 @@ pub enum SlicesAs {
     Files,
 }
 
+/// What an export wrote.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Exported {
+    /// Whole files in the folder `dir`: meshes, or slices that are all in one file.
+    Files {
+        dir: PathBuf,
+        files: Vec<PathBuf>,
+        /// The unit of the numbers in a mesh's file, as a sentence for the user.
+        about_size: Option<String>,
+    },
+    /// This many slices, each as a separate file in the folder `dir`.
+    Slices { dir: PathBuf, count: usize },
+}
+
 /// An export that is under way, while the copies of its fields are being read back from the GPU.
 /// Once they have arrived, the open object is not needed any more, and the rest can be done on
 /// any thread.
@@ -96,10 +110,10 @@ pub struct Exporting {
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
-pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, CommandError> {
+pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, UserError> {
     world
         .run_system_cached_with(copy_fields, request)
-        .map_err(|error| CommandError::new(format!("The export could not start: {error}")))
+        .map_err(|error| UserError::new(format!("The export could not start: {error}")))
 }
 
 fn copy_fields(
@@ -138,22 +152,22 @@ pub fn export(
     request: ExportRequest,
     by: Actor,
     overwrite: bool,
-) -> Result<Outcome, CommandError> {
+) -> Result<Exported, UserError> {
     let exporting = start_export(world, request)?;
     let known = world.get_resource_or_init::<AgentExports>().0.clone();
     let mut writer = Writer::of(by, overwrite, known);
     let device = world.resource::<RenderDevice>().wgpu_device();
-    let outcome = block_on(exporting.finish(&mut writer, |copy| copy.wait(device)));
+    let exported = block_on(exporting.finish(&mut writer, |copy| copy.wait(device)));
     if by == Actor::Agent {
         let mut exports = world.resource_mut::<AgentExports>();
         exports.0.extend(writer.written());
     }
-    outcome
+    exported
 }
 
 impl Exporting {
     /// Whether the fields have arrived. This does not wait for them.
-    pub fn is_ready(&self, device: &RenderDevice) -> Result<bool, CommandError> {
+    pub fn is_ready(&self, device: &RenderDevice) -> Result<bool, UserError> {
         for (entity, copy) in &self.copies {
             let ready = copy.is_ready(device.wgpu_device());
             if !ready.map_err(|error| cannot_read(*entity, &error))? {
@@ -168,7 +182,7 @@ impl Exporting {
     /// # Panics
     ///
     /// Panics if [`Self::is_ready`] has not returned true yet.
-    pub async fn write(self) -> Result<Outcome, CommandError> {
+    pub async fn write(self) -> Result<Exported, UserError> {
         let mut writer = Writer::of_user();
         self.finish(&mut writer, PendingSparseRead::finish).await
     }
@@ -178,7 +192,7 @@ impl Exporting {
         self,
         writer: &mut Writer,
         read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
-    ) -> Result<Outcome, CommandError> {
+    ) -> Result<Exported, UserError> {
         let Self {
             request: ExportRequest { dir, name, kind },
             object,
@@ -210,12 +224,12 @@ impl Exporting {
     }
 }
 
-fn cannot_read(entity: Entity, error: &ReadbackError) -> CommandError {
-    CommandError::new(format!("Cannot read the SDF of {entity}: {error}"))
+fn cannot_read(entity: Entity, error: &ReadbackError) -> UserError {
+    UserError::new(format!("Cannot read the SDF of {entity}: {error}"))
 }
 
-fn cannot_write(path: &Path, error: &std::io::Error) -> CommandError {
-    CommandError::new(format!("Cannot write {}: {error}", path.display()))
+fn cannot_write(path: &Path, error: &std::io::Error) -> UserError {
+    UserError::new(format!("Cannot write {}: {error}", path.display()))
 }
 
 /// The entity of an SDF and its field, read back from the GPU.
@@ -227,7 +241,7 @@ fn fields(
     copies: Vec<(Entity, PendingSparseRead)>,
     mut problems: Vec<String>,
     read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
-) -> Result<Vec<ReadBack>, CommandError> {
+) -> Result<Vec<ReadBack>, UserError> {
     let mut fields = Vec::new();
     for (entity, copy) in copies {
         match read(copy) {
@@ -244,7 +258,7 @@ fn fields(
         } else {
             format!("Nothing to export. {}", problems.join(" "))
         };
-        return Err(CommandError::new(why));
+        return Err(UserError::new(why));
     }
     for problem in problems {
         warn!("{problem}");
@@ -254,7 +268,7 @@ fn fields(
         field.extent(&field.grid.bounds()).is_none()
     };
     if fields.iter().all(|(_, field)| empty(field)) {
-        return Err(CommandError::new(
+        return Err(UserError::new(
             "Nothing to export: the result has no solid in it.",
         ));
     }
@@ -262,13 +276,13 @@ fn fields(
 }
 
 /// `dir`, which is created if it does not exist, or else a new folder in `temp/` for `kind`.
-fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<PathBuf, CommandError> {
+fn output_dir(dir: Option<PathBuf>, kind: &str) -> Result<PathBuf, UserError> {
     let made = match dir {
         Some(dir) => Ok(dir),
         None => new_output_dir(kind),
     };
     made.and_then(|dir| files::create_folder(&dir).map(|()| dir))
-        .map_err(|error| CommandError::new(format!("Cannot make the folder to write to: {error}")))
+        .map_err(|error| UserError::new(format!("Cannot make the folder to write to: {error}")))
 }
 
 /// A new folder for the output of one export, such as `temp/snapshot-003`. It has the first

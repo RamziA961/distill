@@ -1,12 +1,7 @@
 //! How lengths and sizes are written for the user.
 
-use std::ops::RangeInclusive;
-
-use bevy_egui::egui;
 use distill_core::{LengthUnit, ModelUnit};
 use distill_gpu::ValueUnit;
-
-use crate::object::OpenObject;
 
 /// How lengths are shown: in the unit of the model's size if it has one, and otherwise in model
 /// units, without a unit.
@@ -19,8 +14,10 @@ impl Lengths {
         self.0.is_some()
     }
 
-    pub fn of(object: Option<&OpenObject>) -> Self {
-        Self(object.and_then(OpenObject::model_unit))
+    /// Shows lengths in the unit of `model_unit`. If it is `None`, because the user has not set a
+    /// size for the model, they are shown in model units.
+    pub fn new(model_unit: Option<ModelUnit>) -> Self {
+        Self(model_unit)
     }
 
     /// How many of the unit that is shown one model unit is.
@@ -130,7 +127,7 @@ pub fn number(value: f32) -> String {
 }
 
 /// The number of decimals that gives `value` four significant figures, from none to six.
-fn decimals(value: f32) -> usize {
+pub fn decimals(value: f32) -> usize {
     decimals_up_to(6, value)
 }
 
@@ -145,33 +142,6 @@ fn decimals_up_to(most: i32, value: f32) -> usize {
 pub fn rounded(value: f64, figures: usize) -> f64 {
     let text = format!("{value:.*e}", figures.saturating_sub(1));
     text.parse().unwrap_or(value)
-}
-
-/// A field for a length, which can be typed, or dragged by a hundredth of itself per pixel.
-/// Returns the new length if the user changed it.
-///
-/// The field shows all of `value`, so clicking into it and leaving it changes nothing. egui drops
-/// the text that is being typed if the value is not the same in the next frame. A caller that
-/// stores the length in another form, such as in model units, therefore has to pass it through
-/// [`rounded`], which removes the error of converting it back.
-pub fn field(
-    ui: &mut egui::Ui,
-    value: f64,
-    range: RangeInclusive<f64>,
-    suffix: &str,
-) -> (egui::Response, Option<f64>) {
-    let mut edited = value;
-    let written = value.to_string();
-    let written = written.split_once('.').map_or(0, |(_, after)| after.len());
-    let response = ui.add(
-        egui::DragValue::new(&mut edited)
-            .speed(value.abs() * 0.01)
-            .range(range)
-            .clamp_existing_to_range(false)
-            .max_decimals(written.max(decimals(value as f32)))
-            .suffix(suffix),
-    );
-    (response, (edited != value).then_some(edited))
 }
 
 #[cfg(test)]

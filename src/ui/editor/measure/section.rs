@@ -9,7 +9,8 @@ use bevy::{
 use distill_bevy::SectionView;
 use distill_core::Field;
 
-use super::{MeasureGizmos, ModelTotals, View};
+use super::{MeasureGizmos, View};
+use crate::measure::ModelTotals;
 
 /// The colour of the rectangle around the solid where the section cuts it.
 const SECTION_EXTENT_COLOR: Color = Color::srgb(0.2, 0.8, 1.0);

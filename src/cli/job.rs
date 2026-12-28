@@ -14,8 +14,9 @@ use distill_bevy::{Pipeline, PipelineStatus, Scripts, SdfPipeline};
 
 use crate::{
     cli::launch::{ExportArgs, Job},
-    command::{self, Command, CommandError, CommandFailed, Outcome},
-    object::is_object_file,
+    command::{self, Command, CommandFailed, Outcome},
+    error::UserError,
+    object::{is_object_file, settled},
 };
 
 /// Carries out one job, starting with opening its object.
@@ -106,7 +107,7 @@ fn drive(world: &mut World) {
 /// Reports what went wrong. Exits with code 1 if the app should exit after the job.
 fn fail(world: &mut World, problem: &str) {
     eprintln!("{problem}");
-    world.write_message(CommandFailed(CommandError::new(problem)));
+    world.write_message(CommandFailed(UserError::new(problem)));
     finish(world, AppExit::from_code(1));
 }
 
@@ -134,13 +135,6 @@ fn open(world: &mut World, file: &Path) -> Result<(), String> {
     command::run(world, command)
         .map(drop)
         .map_err(|error| error.to_string())
-}
-
-/// Whether the pipeline of the opened model has settled.
-pub(crate) fn settled(world: &mut World) -> bool {
-    let mut statuses = world.query::<&PipelineStatus>();
-    let mut statuses = statuses.iter(world).peekable();
-    statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
 }
 
 /// Why the pipeline, or any of its steps that are switched on, did not run as written. Each line

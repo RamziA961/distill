@@ -11,16 +11,21 @@ use crate::{
         headless, job,
         launch::{Job, Launch, LaunchCommand},
     },
-    object::First,
-    ui::{clipboard, editor, export_panel, keymap, notice, start},
+    ui::{
+        clipboard, editor, export_panel, keymap, notice,
+        object_window::{self, First},
+        restore_menu, start,
+    },
     view::{
         camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
         lighting, scene, source_view,
     },
 };
 
+mod action;
 mod cli;
 mod command;
+mod error;
 mod files;
 mod gpu;
 mod lengths;
@@ -157,8 +162,9 @@ fn editing(first: Option<First>) -> impl Plugin {
             editor::EditorPlugin,
             keymap::KeymapPlugin,
             notice::NoticePlugin,
+            restore_menu::RestoreMenuPlugin,
             object::ObjectPlugin,
-            object::ObjectWindowPlugin {
+            object_window::ObjectWindowPlugin {
                 first: first.clone(),
             },
         ))

@@ -3,10 +3,9 @@
 use bevy_egui::egui;
 
 use super::{
-    BUTTON_HEIGHT, ERROR, HUGE_ICON_SIZE, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY, SUCCESS,
-    TITLE_SIZE, WARNING, padding, space, surface, text,
+    BUTTON_HEIGHT, ERROR, HUGE_ICON_SIZE, Icon, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY,
+    SUCCESS, TITLE_SIZE, WARNING, padding, space, surface, text,
 };
-use crate::ui::editor::Icon;
 
 /// The least width of a button that ends a dialog, in logical pixels.
 const BUTTON_WIDTH: f32 = 84.0;
@@ -216,4 +215,14 @@ fn add_button(ui: &mut egui::Ui, button: egui::Button) -> bool {
     let size = egui::vec2(BUTTON_WIDTH, BUTTON_HEIGHT);
     ui.add(button.corner_radius(ROUNDING).min_size(size))
         .clicked()
+}
+
+/// Gives egui the picture in `png` to draw. It is kept for as long as the handle is.
+pub fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .expect("the pictures are PNGs")
+        .into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
+    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }

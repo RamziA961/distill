@@ -7,14 +7,15 @@ use distill_core::WorkBox;
 
 use super::{Actions, Model, history};
 use crate::{
+    action::Action,
     command::Command,
     files,
-    object::History,
-    recovery::{self, Recovery},
+    object::{Editing, History},
     ui::{
-        editor::{Editor, ScriptPlace, frame_rate, icon::Icon},
+        editor::{Editor, ScriptPlace, frame_rate},
         export_panel,
-        keymap::Action,
+        restore_menu::RestoreMenu,
+        theme::Icon,
     },
 };
 
@@ -23,9 +24,10 @@ use crate::{
 pub(super) fn contents(
     ui: &mut egui::Ui,
     editor: &mut Editor,
+    editing: &mut Editing,
     model: &Model,
     history: &History,
-    recovery: Option<&mut Recovery>,
+    restore_menu: &mut RestoreMenu,
     size: Option<&str>,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
@@ -38,13 +40,13 @@ pub(super) fn contents(
         if export.on_hover_text(Action::Export.hint()).clicked() {
             requests.write(Action::Export);
         }
-        recovery::menu(ui, recovery);
+        restore_menu.draw(ui);
         ui.separator();
         history::undo_buttons(ui, history, requests);
         history::menu(ui, history, actions);
         if let (Some(size), Some(object)) = (model.box_size(), &model.object) {
             ui.separator();
-            work_box(ui, editor, object.model(), size, actions);
+            work_box(ui, editing, object.model(), size, actions);
         }
         if open {
             ui.separator();
@@ -115,14 +117,14 @@ fn menu_item(
 /// the editor keeps it until then.
 pub(super) fn work_box(
     ui: &mut egui::Ui,
-    editor: &mut Editor,
+    editing: &mut Editing,
     model: Entity,
     size: f32,
     actions: &mut Actions,
 ) {
     ui.horizontal(|ui| {
         ui.label("Work box");
-        let mut edited = editor.take_box_size(model).unwrap_or(size);
+        let mut edited = editing.take_box_size(model).unwrap_or(size);
         // Each model has a field of its own, so that text typed for one is not still there for
         // the next.
         let field = ui
@@ -142,7 +144,7 @@ pub(super) fn work_box(
             return;
         }
         if field.dragged() || field.has_focus() {
-            editor.hold_box_size(model, edited);
+            editing.hold_box_size(model, edited);
         } else {
             actions.commands.push(Command::SetBoxSize { size: edited });
         }

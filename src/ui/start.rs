@@ -8,14 +8,14 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::{
     object::{
-        FileCommand, FileRequest, OpenExample, OpenObject,
+        FileCommand, OpenObject,
         examples::{EXAMPLES, Example},
     },
     recovery::Recovery,
     ui::{
         dialog,
-        editor::{Icon, picture},
-        theme::{self, Art, space},
+        object_window::{FileRequest, OpenExample},
+        theme::{self, Art, Icon, picture, space},
     },
 };
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     files::scripted::{answer_later, answer_next, suggested},
-    ui::editor::Icon,
+    ui::theme::Icon,
 };
 
 const COW: &str = "cow.distill — distill";

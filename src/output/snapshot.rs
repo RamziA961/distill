@@ -10,9 +10,9 @@ use distill_core::{Field, SparseField, parallel};
 use distill_protocol::SliceKind;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage, codecs::png::PngEncoder};
 
-use super::{ReadBack, cannot_write};
+use super::{Exported, ReadBack, cannot_write};
 use crate::{
-    command::{CommandError, Outcome},
+    error::UserError,
     files::{self, Pack, Writer},
 };
 
@@ -67,14 +67,14 @@ impl SlicesIn {
     }
 
     /// Finishes writing the `count` slices, and returns what was written.
-    fn finish(self, writer: &Writer, count: usize) -> Result<Outcome, CommandError> {
+    fn finish(self, writer: &Writer, count: usize) -> Result<Exported, UserError> {
         match self {
-            Self::Folder(folder) => Ok(Outcome::Slices { dir: folder, count }),
+            Self::Folder(folder) => Ok(Exported::Slices { dir: folder, count }),
             Self::File(path, pack) => {
                 (pack.finish())
                     .and_then(|contents| writer.write(&path, |out| out.write_all(&contents)))
                     .map_err(|error| cannot_write(&path, &error))?;
-                Ok(Outcome::Written {
+                Ok(Exported::Files {
                     dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
                     files: vec![path],
                     about_size: None,
@@ -91,7 +91,7 @@ pub(super) async fn write_slices(
     writer: &mut Writer,
     kind: SliceKind,
     fields: impl Iterator<Item = (ReadBack, String)>,
-) -> Result<Outcome, CommandError> {
+) -> Result<Exported, UserError> {
     let fields: Vec<(ReadBack, String)> = fields.collect();
     let layers = |field: &SparseField| match kind {
         SliceKind::MaximumSurfaceProjection => 1,
@@ -151,7 +151,7 @@ async fn write_layers(
     layers: u32,
     file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
-) -> Result<usize, CommandError> {
+) -> Result<usize, UserError> {
     let written = files::each_while_drawing(layers, |i| {
         let file = file(i);
         let written = into.write(writer, &file, |out| {

@@ -8,9 +8,10 @@ use std::f32::consts::FRAC_PI_4;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use super::{icon::Icon, toolbar::MARGIN};
+use super::toolbar::MARGIN;
 use crate::{
-    ui::{keymap::Action, theme},
+    action::Action,
+    ui::theme::{self, Icon},
     view::camera::turn::Turn,
 };
 

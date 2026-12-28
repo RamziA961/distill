@@ -3,13 +3,16 @@
 //! changed.
 
 use bevy::{
-    camera::visibility::{RenderLayers, VisibilitySystems},
+    camera::{
+        primitives::MeshAabb,
+        visibility::{RenderLayers, VisibilitySystems},
+    },
     pbr::wireframe::{Wireframe, WireframeColor},
     prelude::*,
 };
-use distill_bevy::{RaymarchRenderTarget, SectionPlane};
+use distill_bevy::{RaymarchRenderTarget, SdfPipeline, SectionPlane, VoxelizeTargetMarker};
 
-use crate::{ui::keymap::Action, view::camera::pointer::ViewPointerTaken};
+use crate::{action::Action, view::camera::pointer::ViewPointerTaken};
 
 /// The colours of the mesh and of its edges. They are cooler than that of the result, so that
 /// the two can be told apart.
@@ -44,29 +47,37 @@ pub fn result_is_shown(show: Res<ShowSource>) -> bool {
     !show.on
 }
 
-/// The components that draw the source `mesh` of `model`, which is `longest` model units long
-/// along its longest side.
-pub fn source_view(
-    model: Entity,
-    mesh: Handle<Mesh>,
-    longest: f32,
-    materials: &mut Assets<StandardMaterial>,
-) -> impl Bundle {
-    (
-        ChildOf(model),
-        SourceView { longest },
-        Mesh3d(mesh),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: COLOR,
-            ..default()
-        })),
-        Wireframe,
-        WireframeColor { color: EDGE_COLOR },
-        Visibility::Hidden,
-    )
+/// A model that has just been opened.
+type NewModel = (Added<VoxelizeTargetMarker>, With<SdfPipeline>);
+
+/// Adds the source mesh to a model that was made from one.
+fn add_source(
+    mut commands: Commands,
+    models: Query<(Entity, &Mesh3d), NewModel>,
+    meshes: Res<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (model, mesh) in &models {
+        let bounds = meshes.get(mesh).and_then(MeshAabb::get_aabb);
+        commands.spawn((
+            ChildOf(model),
+            SourceView {
+                longest: bounds.map_or(0.0, |bounds| 2.0 * bounds.half_extents.max_element()),
+            },
+            mesh.clone(),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: COLOR,
+                ..default()
+            })),
+            Wireframe,
+            WireframeColor { color: EDGE_COLOR },
+            Visibility::Hidden,
+        ));
+    }
 }
 
-/// Allows showing the source mesh in place of the result.
+/// Adds the source mesh to each model that is opened, and allows showing it in place of the
+/// result.
 pub struct SourceViewPlugin;
 
 impl Plugin for SourceViewPlugin {
@@ -75,7 +86,10 @@ impl Plugin for SourceViewPlugin {
             .add_systems(Update, toggle)
             .add_systems(
                 PostUpdate,
-                show_one.before(VisibilitySystems::VisibilityPropagate),
+                (add_source, show_one)
+                    .chain()
+                    .before(TransformSystems::Propagate)
+                    .before(VisibilitySystems::VisibilityPropagate),
             );
     }
 }
@@ -133,22 +147,28 @@ fn show_one(
 mod tests {
     use super::*;
 
-    /// An app with a result that is also on the layer of a render. If `meshed` is set, there is
-    /// also a source mesh.
+    /// An app with a result that is also on the layer of a render. If `meshed` is set, the model
+    /// was made from a mesh.
     fn app(meshed: bool) -> (App, Entity) {
         let mut app = App::new();
         app.add_message::<Action>()
             .init_resource::<ViewPointerTaken>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
             .add_plugins(SourceViewPlugin);
-        let model = app.world_mut().spawn_empty().id();
+        let pipeline = SdfPipeline::new(Handle::default());
+        let model = (app.world_mut())
+            .spawn((VoxelizeTargetMarker, pipeline, Visibility::Hidden))
+            .id();
         let target = RaymarchRenderTarget {
             source_entity: model,
         };
         let layers = RenderLayers::from_layers(&[WINDOW, 2]);
         let result = app.world_mut().spawn((target, layers)).id();
         if meshed {
-            let source = SourceView { longest: 1.0 };
-            app.world_mut().spawn((source, Visibility::Hidden));
+            let mesh =
+                (app.world_mut().resource_mut::<Assets<Mesh>>()).add(Cuboid::new(1.0, 3.0, 2.0));
+            app.world_mut().entity_mut(model).insert(Mesh3d(mesh));
         }
         app.update();
         (app, result)
@@ -167,6 +187,14 @@ mod tests {
         let mut sources = (app.world_mut()).query_filtered::<&Visibility, With<SourceView>>();
         let mesh = (sources.iter(app.world())).any(|shown| *shown == Visibility::Visible);
         (mesh, layers.intersects(&RenderLayers::layer(WINDOW)))
+    }
+
+    #[test]
+    fn a_model_made_from_a_mesh_gets_a_source_as_long_as_it() {
+        let (mut app, _) = app(true);
+        let mut sources = app.world_mut().query::<(&SourceView, &ChildOf)>();
+        let (source, _) = sources.single(app.world()).unwrap();
+        assert_eq!(source.longest, 3.0);
     }
 
     #[test]

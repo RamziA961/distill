@@ -232,7 +232,7 @@ fn every_example_makes_a_model() {
         let mut app = TestApp::rendering(None, crate::gpu::render_plugin());
         app.app
             .world_mut()
-            .write_message(crate::object::OpenExample(example));
+            .write_message(crate::ui::object_window::OpenExample(example));
         // The steps start on a field of the empty work box, which takes some frames to make.
         app.run_until(|app| {
             let world = app.app.world_mut();

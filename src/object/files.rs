@@ -1,5 +1,6 @@
 //! Opens an object file, a mesh or a blank object in place of the open object, and saves the
-//! open object. This is used by the file commands and by the window's dialogs.
+//! open object. Commands use [`replace_open`] and [`save_open`]. The window, which asks the user
+//! about unsaved changes, uses [`Models`] and [`save`] directly.
 
 use std::path::{Path, PathBuf};
 
@@ -13,17 +14,15 @@ use distill_core::{
 };
 
 use super::{
-    Actor, OpenObject,
+    Actor, Editing, OpenObject,
     drafts::Draft,
     file::{self, ObjectError, Source},
     file_name,
 };
 use crate::{
-    command::{Command, CommandError, Outcome},
+    error::UserError,
     files::{Mark, Writer},
     object::examples::Example,
-    ui::editor::Editor,
-    view::source_view::source_view,
 };
 
 /// What the editor's buttons, its keys or closing the window ask for, before the user has picked
@@ -43,25 +42,24 @@ pub enum FileCommand {
 pub struct Models<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
     targets: Query<'w, 's, &'static SdfPipeline>,
     /// This does not exist without a window.
-    editor: Option<ResMut<'w, Editor>>,
+    editing: Option<ResMut<'w, Editing>>,
 }
 
 impl Models<'_, '_> {
     /// Whether `object` has unsaved changes.
-    pub(super) fn unsaved(&self, object: &OpenObject) -> bool {
+    pub fn unsaved(&self, object: &OpenObject) -> bool {
         object.unsaved(&self.pipelines, &self.sources)
     }
 
     /// `object` in its current state, including edits that are still settling in the editor, if
     /// it has unsaved changes. The edits continue to settle.
-    pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
+    pub fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
         let mut steps = object.steps(&self.pipelines, &self.sources)?;
-        if let Some((typed_in, text)) = self.editor.as_ref().and_then(|editor| editor.typing())
+        if let Some((typed_in, text)) = self.editing.as_ref().and_then(|editing| editing.typing())
             && let Some(pipeline) = self.pipelines.get(&object.pipeline)
         {
             for (step, file) in pipeline.steps.iter().zip(&mut steps) {
@@ -86,13 +84,13 @@ impl Models<'_, '_> {
 
     /// Puts edits that are still settling in the editor into `object`, because they are part of
     /// what is saved or lost.
-    pub(super) fn flush_editor(&mut self, object: Option<&mut OpenObject>) {
-        let Some(editor) = self.editor.as_mut() else {
+    pub fn flush_edits(&mut self, object: Option<&mut OpenObject>) {
+        let Some(editing) = self.editing.as_mut() else {
             return;
         };
-        editor.flush(&mut self.sources);
+        editing.flush(&mut self.sources);
         if let Some(object) = object
-            && let Some(size) = editor.take_box_size(object.model)
+            && let Some(size) = editing.take_box_size(object.model)
             && let Err(error) = self.resize(object, size)
         {
             error!("Could not set the work box's size: {error}");
@@ -119,7 +117,7 @@ impl Models<'_, '_> {
 
     /// Opens the object file or imports the mesh at `path`, whose content is `contents`, in
     /// place of `old`.
-    pub(super) fn load(
+    pub fn load(
         &mut self,
         command: FileCommand,
         path: &Path,
@@ -153,7 +151,7 @@ impl Models<'_, '_> {
     }
 
     /// Opens a copy of `example` in place of `old`. It has no file, so saving it asks where to.
-    pub(super) fn open_example(
+    pub fn open_example(
         &mut self,
         example: &Example,
         old: Option<&OpenObject>,
@@ -169,7 +167,7 @@ impl Models<'_, '_> {
 
     /// Starts an object without a mesh or steps, in place of `old`. The sides of its work box
     /// are `size` model units long, or as long as the default.
-    pub(super) fn start_blank(
+    pub fn start_blank(
         &mut self,
         size: Option<f32>,
         old: Option<&OpenObject>,
@@ -191,7 +189,7 @@ impl Models<'_, '_> {
 
     /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save. `mark` is
     /// that of the file at its path.
-    pub(super) fn replace(
+    pub fn replace(
         &mut self,
         old: Option<&OpenObject>,
         draft: Draft,
@@ -212,8 +210,8 @@ impl Models<'_, '_> {
             .pipelines
             .add(file::pipeline_of(&file.steps, &mut self.sources));
         let model = self.spawn_model(source, target(&pipeline, file.model_unit));
-        if let Some(editor) = self.editor.as_mut() {
-            editor.object_replaced();
+        if let Some(editing) = self.editing.as_mut() {
+            editing.object_replaced();
         }
         self.commands.insert_resource(OpenObject {
             path,
@@ -232,7 +230,7 @@ impl Models<'_, '_> {
     }
 
     /// Spawns the entity on which `pipeline` runs, starting from `source`. The entity itself is
-    /// not drawn, only its children, which are the result and the source mesh.
+    /// not drawn. The result is a child of it, and in a window, so is the source mesh.
     fn spawn_model(&mut self, source: Source, pipeline: SdfPipeline) -> Entity {
         let common = (VoxelizeTargetMarker, pipeline, Visibility::Hidden);
         match source {
@@ -240,14 +238,9 @@ impl Models<'_, '_> {
                 let (min, max) = bounds(&mesh);
                 let mesh = self.meshes.add(*mesh);
                 let placement = place(min, max);
-                let model = self
-                    .commands
-                    .spawn((common, BvhTargetMarker, Mesh3d(mesh.clone()), placement))
-                    .id();
-                let longest = (max - min).max_element();
-                let view = source_view(model, mesh, longest, &mut self.materials);
-                self.commands.spawn(view);
-                model
+                self.commands
+                    .spawn((common, BvhTargetMarker, Mesh3d(mesh), placement))
+                    .id()
             }
             Source::Blank(work_box) => {
                 let bounds = work_box.bounds();
@@ -312,13 +305,13 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 /// Whether `path` has the name of an object file, as opposed to a mesh.
-pub(crate) fn is_object_file(path: &Path) -> bool {
+pub fn is_object_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(OBJECT_EXTENSION))
 }
 
 /// Why `command` failed for `path`, as text for the user.
-pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
+pub fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
     let verb = match command {
         FileCommand::New => "start",
         FileCommand::Open => "open",
@@ -329,38 +322,36 @@ pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) ->
 }
 
 /// Why an object without a mesh could not be started, as text for the user.
-pub(super) fn not_started(error: &ObjectError) -> String {
+pub fn not_started(error: &ObjectError) -> String {
     format!("Could not start an object: {error}")
 }
 
-/// Carries out the commands to start, open, import and save.
-pub fn run_file_command(
-    In((command, by)): In<(Command, Actor)>,
+/// What to put in place of the open object.
+#[derive(Clone, Debug)]
+pub enum NewObject {
+    /// An object without a mesh. The sides of its work box are `size` model units long, or as
+    /// long as the default.
+    Blank { size: Option<f32> },
+    /// The object in a file.
+    File(PathBuf),
+    /// An object without steps, from the mesh in a file.
+    Mesh(PathBuf),
+}
+
+/// Opens or starts `new` in place of the open object. If that has unsaved changes, this fails
+/// unless they are to be discarded.
+pub fn replace_open(
+    In((new, discard_unsaved)): In<(NewObject, bool)>,
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
-) -> Result<Outcome, CommandError> {
-    models.flush_editor(object.as_deref_mut());
-    let discard_unsaved = match command {
-        Command::New {
-            discard_unsaved, ..
-        }
-        | Command::Open {
-            discard_unsaved, ..
-        }
-        | Command::Import {
-            discard_unsaved, ..
-        } => discard_unsaved,
-        Command::Save { path, overwrite } => {
-            return save(object.as_deref_mut(), path, &models, by, overwrite);
-        }
-        _ => return Err(CommandError::new("Not a file command.")),
-    };
+) -> Result<(), UserError> {
+    models.flush_edits(object.as_deref_mut());
     let object = object.as_deref();
     if !discard_unsaved
         && let Some(object) = object
         && models.unsaved(object)
     {
-        return Err(CommandError::new(format!(
+        return Err(UserError::new(format!(
             "{} has unsaved changes: save it first, or discard them.",
             object.name
         )));
@@ -370,16 +361,25 @@ pub fn run_file_command(
             .load(command, path, std::fs::read(path), object)
             .map_err(|error| failure(command, path, &error))
     };
-    match command {
-        Command::Open { path, .. } => load(FileCommand::Open, &path),
-        Command::Import { path, .. } => load(FileCommand::ImportMesh, &path),
-        Command::New { size, .. } => models
+    match new {
+        NewObject::File(path) => load(FileCommand::Open, &path),
+        NewObject::Mesh(path) => load(FileCommand::ImportMesh, &path),
+        NewObject::Blank { size } => models
             .start_blank(size, object)
             .map_err(|error| not_started(&error)),
-        _ => unreachable!("only file commands get here"),
     }
-    .map_err(CommandError::new)?;
-    Ok(Outcome::Done)
+    .map_err(UserError::new)
+}
+
+/// Saves the open object for `by`, including edits that are still settling. See [`save`] for
+/// where to, and for when it may `overwrite` a file. Returns the path of the file.
+pub fn save_open(
+    In((path, by, overwrite)): In<(Option<PathBuf>, Actor, bool)>,
+    mut object: Option<ResMut<OpenObject>>,
+    mut models: Models,
+) -> Result<PathBuf, UserError> {
+    models.flush_edits(object.as_deref_mut());
+    save(object.as_deref_mut(), path, &models, by, overwrite)
 }
 
 /// Sets the size of the open object's work box, so that its sides are `size` model units long.
@@ -388,33 +388,33 @@ pub fn set_box_size(
     In(size): In<f32>,
     object: Option<ResMut<OpenObject>>,
     mut models: Models,
-) -> Result<Outcome, CommandError> {
-    let mut object = object.ok_or_else(|| CommandError::new("No object is open."))?;
+) -> Result<(), UserError> {
+    let mut object = object.ok_or_else(|| UserError::new("No object is open."))?;
     if object.box_size().is_none() {
-        return Err(CommandError::new(format!(
+        return Err(UserError::new(format!(
             "{} has a mesh, which sets its size: only an object without one has a work box.",
             object.name
         )));
     }
     models
         .resize(&mut object, size)
-        .map_err(|error| CommandError::new(format!("Could not set the size: {error}")))?;
-    Ok(Outcome::Done)
+        .map_err(|error| UserError::new(format!("Could not set the size: {error}")))?;
+    Ok(())
 }
 
 /// Saves `object` at `path`, or where it was last saved. If `path` does not have the extension
 /// of an object file, it is added. An agent only replaces the object's own file, and only if it
-/// is as it was, unless it is to `overwrite` any.
-pub(super) fn save(
+/// is as it was, unless it is to `overwrite` any. Returns the path of the file.
+pub fn save(
     object: Option<&mut OpenObject>,
     path: Option<PathBuf>,
     models: &Models,
     by: Actor,
     overwrite: bool,
-) -> Result<Outcome, CommandError> {
-    let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
+) -> Result<PathBuf, UserError> {
+    let object = object.ok_or_else(|| UserError::new("No object is open."))?;
     let mut path = path.or_else(|| object.path.clone()).ok_or_else(|| {
-        CommandError::new(format!(
+        UserError::new(format!(
             "{} has not been saved yet: give a path to save it at.",
             object.name
         ))
@@ -428,8 +428,8 @@ pub(super) fn save(
     writer.claim([path.clone()])?;
     object
         .save(path.clone(), &writer, &models.pipelines, &models.sources)
-        .map_err(|error| CommandError::new(failure(FileCommand::Save, &path, &error)))?;
-    Ok(Outcome::Saved { path })
+        .map_err(|error| UserError::new(failure(FileCommand::Save, &path, &error)))?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -445,7 +445,6 @@ mod tests {
     fn an_object_that_cannot_be_read_may_have_changes() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
         world.init_resource::<Messages<RestoreDraft>>();
@@ -470,7 +469,6 @@ mod tests {
     fn an_agent_replaces_the_open_objects_file_only_while_it_is_as_it_was() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
         let folder = std::env::temp_dir().join(format!("distill-agent-{}", std::process::id()));
@@ -478,45 +476,38 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let [mine, theirs] = ["mine.distill", "theirs.distill"].map(|name| folder.join(name));
         std::fs::write(&theirs, "theirs").unwrap();
-        let mut run = |command: Command, by: Actor| {
-            let ran = world.run_system_once_with(run_file_command, (command, by));
+        let replace = |world: &mut World, new: NewObject| {
+            let ran = world.run_system_once_with(replace_open, (new, true));
+            ran.unwrap().unwrap();
+        };
+        let save = |world: &mut World, path: Option<&PathBuf>, by: Actor, overwrite: bool| {
+            let ran = world.run_system_once_with(save_open, (path.cloned(), by, overwrite));
             ran.unwrap().map_err(|error| error.to_string())
         };
-        let save = |path: Option<&PathBuf>, overwrite: bool| Command::Save {
-            path: path.cloned(),
-            overwrite,
-        };
-        let new = Command::New {
-            size: None,
-            discard_unsaved: true,
-        };
-        run(new, Actor::Agent).unwrap();
+        let world = &mut world;
+        replace(world, NewObject::Blank { size: None });
 
-        run(save(Some(&mine), false), Actor::Agent).unwrap();
+        save(world, Some(&mine), Actor::Agent, false).unwrap();
         // The user and the agent take turns in one window.
-        run(save(None, false), Actor::You).unwrap();
-        run(save(None, false), Actor::Agent).unwrap();
-        let refused = run(save(Some(&theirs), false), Actor::Agent).unwrap_err();
+        save(world, None, Actor::You, false).unwrap();
+        save(world, None, Actor::Agent, false).unwrap();
+        let refused = save(world, Some(&theirs), Actor::Agent, false).unwrap_err();
         assert!(refused.contains("exists already"), "{refused}");
         assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
 
         // The file is the object's from the moment it is opened.
-        let open = Command::Open {
-            path: mine.clone(),
-            discard_unsaved: true,
-        };
-        run(open, Actor::Agent).unwrap();
-        run(save(None, false), Actor::Agent).unwrap();
+        replace(world, NewObject::File(mine.clone()));
+        save(world, None, Actor::Agent, false).unwrap();
         // Another window saves to it.
         std::fs::write(&mine, "newer").unwrap();
-        let refused = run(save(None, false), Actor::Agent).unwrap_err();
+        let refused = save(world, None, Actor::Agent, false).unwrap_err();
         assert!(refused.contains("has changed"), "{refused}");
         assert_eq!(std::fs::read(&mine).unwrap(), b"newer");
-        run(save(None, true), Actor::Agent).unwrap();
-        run(save(None, false), Actor::Agent).unwrap();
+        save(world, None, Actor::Agent, true).unwrap();
+        save(world, None, Actor::Agent, false).unwrap();
 
         std::fs::remove_file(&mine).unwrap();
-        run(save(None, false), Actor::Agent).unwrap();
+        save(world, None, Actor::Agent, false).unwrap();
         assert!(mine.exists());
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -527,19 +518,18 @@ mod tests {
     fn a_work_box_size_still_being_typed_is_put_in() {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
-        world.init_resource::<Editor>();
+        world.init_resource::<Editing>();
         world
             .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
             .unwrap();
         let typed_on = world.resource::<OpenObject>().model;
-        world.resource_mut::<Editor>().hold_box_size(typed_on, 5.0);
+        world.resource_mut::<Editing>().hold_box_size(typed_on, 5.0);
 
         world
             .run_system_once(|mut models: Models, mut object: ResMut<OpenObject>| {
-                models.flush_editor(Some(&mut *object));
+                models.flush_edits(Some(&mut *object));
                 assert!(models.unsaved(&object));
             })
             .unwrap();

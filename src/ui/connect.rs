@@ -6,11 +6,13 @@ use std::path::Path;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::ui::{
-    dialog,
-    keymap::Action,
-    settings::Stored,
-    theme::{self, Tone, space},
+use crate::{
+    action::Action,
+    ui::{
+        dialog,
+        settings::Stored,
+        theme::{self, Tone, space},
+    },
 };
 
 /// The width of the page without its margins, in logical pixels.

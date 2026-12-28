@@ -5,9 +5,10 @@ use bevy_egui::egui;
 
 use super::Actions;
 use crate::{
+    action::Action,
     command::Command,
     object::{Actor, History},
-    ui::{editor::icon::Icon, keymap::Action},
+    ui::theme::Icon,
 };
 
 /// The most that the list of changes grows before it scrolls, in logical pixels.

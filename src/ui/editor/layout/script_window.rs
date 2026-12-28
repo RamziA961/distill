@@ -10,10 +10,14 @@ use bevy::{
 use bevy_egui::{EguiContext, EguiSchedule, PrimaryEguiContext, egui};
 
 use super::{Model, root_ui, script};
-use crate::ui::{
-    dialog,
-    editor::{Editor, ScriptPlace},
-    keymap::{Action, send_shortcuts},
+use crate::{
+    action::Action,
+    object::Editing,
+    ui::{
+        dialog,
+        editor::{Editor, ScriptPlace},
+        keymap::send_shortcuts,
+    },
 };
 
 /// The window's initial size, in logical pixels.
@@ -91,6 +95,7 @@ fn draw(
     // Dialogs always open in the main window, for either of the two.
     mut main: Single<&mut EguiContext, (With<PrimaryEguiContext>, Without<ScriptWindow>)>,
     mut editor: ResMut<Editor>,
+    mut editing: ResMut<Editing>,
     model: Model,
     time: Res<Time<Real>>,
     mut requests: MessageWriter<Action>,
@@ -100,7 +105,13 @@ fn draw(
         send_shortcuts(ctx, &mut requests);
     }
     egui::CentralPanel::default().show(&mut root_ui(ctx), |ui| {
-        script::contents(ui, &mut editor, &model, time.elapsed_secs_f64());
+        script::contents(
+            ui,
+            &mut editor,
+            &mut editing,
+            &model,
+            time.elapsed_secs_f64(),
+        );
     });
 }
 

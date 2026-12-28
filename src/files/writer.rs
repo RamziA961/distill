@@ -14,7 +14,7 @@ use std::{
 };
 
 use super::write_whole;
-use crate::object::Actor;
+use crate::{error::UserError, object::Actor};
 
 /// What a file contained when the app last read or wrote it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +132,12 @@ pub enum ClaimError {
     Changed(PathBuf),
     #[error("Cannot write {}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
+}
+
+impl From<ClaimError> for UserError {
+    fn from(error: ClaimError) -> Self {
+        Self::new(error.to_string())
+    }
 }
 
 impl Writer {

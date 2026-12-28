@@ -18,9 +18,9 @@ use bevy_egui::EguiPrimaryContextPass;
 
 use crate::{
     lengths::{Lengths, number},
+    measure::ModelTotals,
     view::source_view::result_is_shown,
 };
-pub use field::ModelTotals;
 use view::{Frame, Labels, Surface, View};
 
 /// How far the cursor may move between pressing and releasing the button for this to be a click

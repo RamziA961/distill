@@ -6,21 +6,20 @@ use distill_bevy::{PipelineStatus, PipelineStep, StepKind};
 
 use super::{Actions, Model, values::values};
 use crate::{
+    action::Action,
     command::Command,
-    object::operation,
+    object::{Editing, operation},
     ui::{
-        editor::{Editor, icon::Icon, step_name, step_title, text_field::text_field},
-        keymap::Action,
+        editor::{step_name, step_title, text_field::text_field},
+        theme::{self, Icon},
     },
 };
-
-use crate::ui::theme;
 
 /// Shows the pipeline's steps in order, what is wrong with the pipeline as a whole, and a button
 /// to add a step.
 pub(super) fn steps(
     ui: &mut egui::Ui,
-    editor: &Editor,
+    editing: &Editing,
     model: &Model,
     requests: &mut MessageWriter<Action>,
     actions: &mut Actions,
@@ -60,7 +59,7 @@ pub(super) fn steps(
                     .commands
                     .extend(preview_button(ui, index, previewed));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let selected = index == editor.selected;
+                    let selected = index == editing.selected;
                     let text = step_text(index, step, status, &model.asset_server);
                     let row = ui
                         .add(egui::Button::selectable(selected, text).truncate())
@@ -83,11 +82,11 @@ pub(super) fn steps(
 /// its values. For a built-in step, also shows what it does.
 pub(super) fn selected_step(
     ui: &mut egui::Ui,
-    editor: &Editor,
+    editing: &Editing,
     model: &Model,
     actions: &mut Actions,
 ) {
-    let Some((index, step)) = model.selected(editor) else {
+    let Some((index, step)) = model.selected(editing) else {
         return;
     };
     ui.separator();

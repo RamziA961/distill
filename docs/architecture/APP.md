@@ -77,7 +77,7 @@ each is held with a Web Lock, which the browser releases when the page ends.
 
 Everything done to the object is a `Command`, expressed as data: opening, importing, saving,
 exporting, and every edit to the pipeline. All commands are carried out in one place,
-`command::run`, which answers with an `Outcome` or a `CommandError`. A command contains
+`command::run`, which answers with an `Outcome` or a `UserError`. A command contains
 everything it needs, so it never opens a dialog or asks a question.
 
 The history is made by comparing the steps before and after each command. The steps are also
@@ -99,7 +99,7 @@ the topmost one receives key presses, and the app's own shortcuts do not work un
 them are closed.
 
 The keymap is a single table that lists the app's actions and their keys. Keys and buttons
-both send its `Action`s, so nothing can be done only from the keyboard.
+both send the same `Action`s, so nothing can be done only from the keyboard.
 
 Each control has one place, which depends on what it affects. Controls for the whole object
 and for the app itself are in the top bar, and controls for the steps are in the pipeline
@@ -200,20 +200,20 @@ read resources.
 | --- | --- |
 | Commands | `src/command.rs`, with their types in `crates/distill_protocol/src/command.rs` |
 | Open object | `src/object.rs`; opening and saving in `src/object/files.rs`, importing a mesh and what a file is in Bevy in `src/object/file.rs`, the file itself in `crates/distill_core/src/object.rs`, and how it is written in `object/format.rs` there |
-| Recovery | `src/recovery.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
-| Step edits | `src/object/steps.rs` |
+| Recovery | `src/recovery.rs`; the Restore menu and its notice in `src/ui/restore_menu.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
+| Step edits | `src/object/steps.rs`; what the user is typing, before it is put in, in `src/object/editing.rs` |
 | History | `src/object/history.rs` |
-| Dialogs and the window's title | `src/object/window.rs`; how they look in `src/ui/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
+| Dialogs and the window's title | `src/ui/object_window.rs`; how they look in `src/ui/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
 | Editor | `src/ui/editor.rs`: its panels in `src/ui/editor/layout.rs`, toolbar in `src/ui/editor/toolbar.rs`, view cube in `src/ui/editor/view_cube.rs`, key in `src/ui/editor/legends.rs`, window for adding a step in `src/ui/editor/library.rs`, library functions beside the script in `src/ui/editor/layout/functions.rs`, fields to type in and their menu in `src/ui/editor/text_field.rs` |
-| What may be wrong with the model | `src/warnings.rs`, for the 3D view, the Export panel, the notice after an export and the status |
-| The window's look | `src/ui/theme.rs` for text sizes, spacing and padding, `src/ui/theme/palette.rs` for colours, and `src/ui/theme/parts.rs` for what panels and dialogs are built from |
+| What may be wrong with the model | `src/warnings.rs`, drawn by `src/ui/warning_list.rs`, for the 3D view, the Export panel, the notice after an export and the status |
+| The window's look | `src/ui/theme.rs` for text sizes, spacing and padding, `src/ui/theme/palette.rs` for colours, `src/ui/theme/icon.rs` for icons, and `src/ui/theme/parts.rs` for what panels and dialogs are built from |
 | Dialog when the app starts with nothing | `src/ui/start.rs`; the examples in `src/object/examples.rs` and `assets/examples` |
 | Clipboard | `src/ui/clipboard.rs`, and what a browser needs in `src/ui/clipboard/browser.rs` |
 | Page for connecting an agent | `src/ui/connect.rs` |
 | Settings | the page in `src/ui/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |
 | Notices over the 3D view | `src/ui/notice.rs` |
-| Keys | `src/ui/keymap.rs` |
-| Size in reality | the dialog and the size in the top bar in `src/ui/editor/size.rs`, how lengths are written in `src/lengths.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
+| Keys | `src/ui/keymap.rs`; the actions that they and the buttons ask for in `src/action.rs` |
+| Size in reality | the dialog and the size in the top bar in `src/ui/editor/size.rs`, how lengths are written in `src/lengths.rs`, the field for one in `src/ui/length_field.rs`, setting it in `src/object/size.rs`, how long a unit is in `crates/distill_core/src/model_unit.rs` |
 | Exports | `src/output.rs`, with the Export panel in `src/ui/export_panel.rs`; surface nets in `crates/distill_core/src/surface_nets.rs` |
 | Writing files, and what agents can replace | `src/files/writer.rs` |
 | The folders that distill uses, on each system | `crates/distill_local/src/folders.rs` |

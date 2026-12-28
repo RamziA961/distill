@@ -10,6 +10,7 @@ mod notices;
 mod panels;
 mod recovery;
 mod settings;
+mod source_mesh;
 mod start;
 mod steps;
 mod text_fields;
@@ -36,10 +37,7 @@ use bevy_egui::{
 use egui::accesskit::{Rect, Role};
 use kittest::{AccessKitNode, NodeT, Queryable, State};
 
-use crate::{
-    object::First,
-    ui::editor::{BLANK, Icon},
-};
+use crate::ui::{editor::BLANK, object_window::First, theme::Icon};
 
 /// The app, running for a test.
 struct TestApp {

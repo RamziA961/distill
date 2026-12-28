@@ -35,10 +35,10 @@ a file, or exporting.
    the defaults. If the command has something to report back, add an `Outcome` variant too.
    Say which of the command's fields are paths in `paths.rs`, next to it. The code does not
    compile until you do. Give paths in an `Outcome` the same serde attributes as the others.
-2. Carry out the command in `command::run` (`src/command.rs`), which passes each kind of
-   command to its own system. Step edits are in `src/object/steps.rs`, file commands in
-   `src/object/files.rs`, and exports in `src/output.rs`. Answer with an `Outcome`, or with
-   a `CommandError` that explains why the command could not be carried out.
+2. Carry out the command in `carry_out` (`src/command.rs`). It takes the command apart,
+   calls a function that knows nothing about commands, and turns what that returns into an
+   `Outcome`. Step edits are in `src/object/steps.rs`, and opening and saving in
+   `src/object/files.rs`. If it cannot be done, return a `UserError` that says why.
 3. If the editor or a key should trigger the command, send the same command from there as a
    message. Ask for paths, and about unsaved changes, before you send it, never inside the
    command.

@@ -1,23 +1,22 @@
-//! Changes the pipeline of the open object, for the step commands. When the list of steps
-//! changes, the same step stays open in the editor, and the same step stays previewed, even if
-//! they move.
+//! Changes the steps of the open object. When steps are added, moved or removed, the user keeps
+//! looking at the same ones: the step that is open in the editor stays open, and the step that is
+//! previewed stays previewed.
 
 use std::collections::BTreeMap;
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepKind};
-use distill_core::{ModelUnit, object::BuiltIn};
+use distill_core::{
+    ModelUnit,
+    object::{BuiltIn, Operation},
+};
 use distill_protocol::NewValue;
 
-use super::{OpenObject, size::ModelSize};
+use super::{Editing, OpenObject, size::ModelSize};
 use crate::{
-    command::{Command, CommandError, Outcome},
+    error::UserError,
     lengths,
-    object::{
-        operation,
-        ready_made::{self, READY_MADE},
-    },
-    ui::editor::Editor,
+    object::ready_made::{self, READY_MADE},
 };
 
 /// The initial script of a new step.
@@ -54,128 +53,187 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {{
     )
 }
 
-/// Carries out a step command on the pipeline of the open object.
-pub fn edit_steps(
-    In(command): In<Command>,
-    object: Option<Res<OpenObject>>,
-    mut pipelines: ResMut<Assets<Pipeline>>,
-    mut sources: ResMut<Assets<ScriptSource>>,
-    mut targets: Query<&mut SdfPipeline>,
-    mut editor: Option<ResMut<Editor>>,
+/// Everything that is needed to change the steps of the open object. Each function below that
+/// changes them takes this, and starts with [`Self::opened`].
+#[derive(SystemParam)]
+pub struct OpenSteps<'w, 's> {
+    object: Option<Res<'w, OpenObject>>,
+    pipelines: ResMut<'w, Assets<Pipeline>>,
+    sources: ResMut<'w, Assets<ScriptSource>>,
+    targets: Query<'w, 's, &'static mut SdfPipeline>,
+    /// This does not exist without a window.
+    editing: Option<ResMut<'w, Editing>>,
+}
+
+/// The open object, its steps, and the scripts of all steps.
+type Opened<'a> = (
+    &'a OpenObject,
+    &'a [PipelineStep],
+    &'a mut Assets<ScriptSource>,
+);
+
+impl OpenSteps<'_, '_> {
+    /// The open object and its steps. Fails if no object is open, or if its steps have not loaded.
+    fn opened(&mut self) -> Result<Opened<'_>, UserError> {
+        let object =
+            (self.object.as_deref()).ok_or_else(|| UserError::new("No object is open."))?;
+        if !self.targets.contains(object.model) {
+            return Err(UserError::new("The open object has no pipeline."));
+        }
+        let pipeline = self
+            .pipelines
+            .get(&object.pipeline)
+            .ok_or_else(|| UserError::new("The pipeline has not loaded yet."))?;
+        Ok((object, &pipeline.steps, &mut self.sources))
+    }
+
+    /// Previews the result after `step`, or the whole result.
+    fn preview(&mut self, step: Option<usize>) {
+        if let Some(object) = &self.object
+            && let Ok(mut target) = self.targets.get_mut(object.model)
+            && target.preview != step
+        {
+            target.preview = step;
+        }
+    }
+
+    /// Changes the list as `edit` says. The steps that it refers to must exist.
+    fn apply(&mut self, edit: StepEdit) {
+        let Some(object) = self.object.as_deref() else {
+            return;
+        };
+        let (Ok(target), Some(mut pipeline)) = (
+            self.targets.get(object.model),
+            self.pipelines.get_mut(&object.pipeline),
+        ) else {
+            return;
+        };
+        let mut no_selection = 0;
+        let mut preview = target.preview;
+        StepList {
+            steps: &mut pipeline.steps,
+            selected: self
+                .editing
+                .as_deref_mut()
+                .map_or(&mut no_selection, |editing| &mut editing.selected),
+            preview: &mut preview,
+        }
+        .apply(edit);
+        drop(pipeline);
+        self.preview(preview);
+    }
+}
+
+/// Shows the result after `step` in place of the whole result, or the whole result again.
+pub fn preview_step(In(step): In<Option<usize>>, mut open: OpenSteps) -> Result<(), UserError> {
+    let (_, steps, _) = open.opened()?;
+    let step = step.map(|step| existing(step, steps.len())).transpose()?;
+    open.preview(step);
+    Ok(())
+}
+
+/// Replaces the text of the script that a step runs.
+pub fn set_script(
+    In((step, text)): In<(usize, String)>,
+    mut open: OpenSteps,
+) -> Result<(), UserError> {
+    let (_, steps, sources) = open.opened()?;
+    let script = script_of(steps, existing(step, steps.len())?)?;
+    let mut source = sources.get_mut(script).ok_or_else(|| not_loaded(step))?;
+    source.text = text;
+    Ok(())
+}
+
+/// Sets `values` of the steps. If one of them is refused, none are set.
+pub fn set_values(In(values): In<Vec<NewValue>>, mut open: OpenSteps) -> Result<(), UserError> {
+    let (object, steps, sources) = open.opened()?;
+    let pipeline = object.pipeline.clone();
+    let changed = write_values(&values, steps, object.model_unit, sources)?;
+    // Only touch the pipeline if it changes, because that makes its steps run again.
+    if !changed.is_empty()
+        && let Some(mut pipeline) = open.pipelines.get_mut(&pipeline)
+    {
+        for (step, built_in) in changed {
+            pipeline.steps[step].kind = StepKind::BuiltIn(built_in);
+        }
+    }
+    Ok(())
+}
+
+/// The kinds of step that can be added.
+#[derive(Clone, Debug)]
+pub enum NewStep {
+    /// A step that runs this script. If it is `None`, the step gets a short script to start from.
+    Script(Option<String>),
+    /// A step that is built into the app and has no script.
+    BuiltIn(Operation),
+    /// The ready-made step of this name, with values that suit the model's size.
+    ReadyMade(String),
+}
+
+/// Adds a step at the end, called `name` if given. Returns its number.
+pub fn add_step(
+    In((new, name)): In<(NewStep, Option<String>)>,
+    mut open: OpenSteps,
     mut size: ModelSize,
-) -> Result<Outcome, CommandError> {
-    let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
-    let mut target = targets
-        .get_mut(object.model)
-        .map_err(|_| CommandError::new("The open object has no pipeline."))?;
-    let pipeline = pipelines
-        .get(&object.pipeline)
-        .ok_or_else(|| CommandError::new("The pipeline has not loaded yet."))?;
-    let count = pipeline.steps.len();
-    let index = |step| existing(step, count);
-
-    let edit = match command {
-        Command::Preview { step } => {
-            let step = step.map(index).transpose()?;
-            if target.preview != step {
-                target.preview = step;
-            }
-            return Ok(Outcome::Done);
+) -> Result<usize, UserError> {
+    let (object, steps, sources) = open.opened()?;
+    let count = steps.len();
+    let mut step = match new {
+        NewStep::BuiltIn(operation) => PipelineStep::built_in(operation),
+        NewStep::ReadyMade(name) => {
+            let ready_made = ready_made::named(&name).ok_or_else(|| no_such_step(&name))?;
+            let extent = size.of(object, steps)?;
+            let script = ScriptSource::new(ready_made.script_for(&extent));
+            PipelineStep::new(sources.add(script)).named(ready_made.step_name())
         }
-        Command::SetScript { step, script } => {
-            let mut source = sources
-                .get_mut(script_of(&pipeline.steps, index(step)?)?)
-                .ok_or_else(|| not_loaded(step))?;
-            source.text = script;
-            return Ok(Outcome::Done);
+        NewStep::Script(script) => {
+            let script = script.or_else(|| match object.box_size() {
+                Some(side) if count == 0 => Some(first_shape_script(side)),
+                _ => None,
+            });
+            new_step(steps, script.as_deref().unwrap_or(BLANK_SCRIPT), sources)
         }
-        Command::SetValue { values } => {
-            let changed = set_values(&values, &pipeline.steps, object.model_unit, &mut sources)?;
-            if !changed.is_empty() {
-                let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
-                for (step, built_in) in changed {
-                    pipeline.steps[step].kind = StepKind::BuiltIn(built_in);
-                }
-            }
-            return Ok(Outcome::Done);
-        }
-        Command::AddStep {
-            name,
-            script,
-            built_in,
-            ready_made,
-        } => {
-            let mut step = match (script, built_in, ready_made) {
-                (None, Some(operation), None) => {
-                    PipelineStep::built_in(operation::from_client(operation))
-                }
-                (None, None, Some(name)) => {
-                    let ready_made = ready_made::named(&name).ok_or_else(|| no_such_step(&name))?;
-                    let extent = size.of(&object, &pipeline.steps)?;
-                    let script = ScriptSource::new(ready_made.script_for(&extent));
-                    PipelineStep::new(sources.add(script)).named(ready_made.step_name())
-                }
-                (script, None, None) => {
-                    let script = script.or_else(|| match object.box_size() {
-                        Some(side) if count == 0 => Some(first_shape_script(side)),
-                        _ => None,
-                    });
-                    let script = script.as_deref().unwrap_or(BLANK_SCRIPT);
-                    new_step(&pipeline.steps, script, &mut sources)
-                }
-                _ => {
-                    return Err(CommandError::new(
-                        "Give one of `script`, `built_in` and `ready_made`.",
-                    ));
-                }
-            };
-            if let Some(name) = name {
-                step.rename(name);
-            }
-            StepEdit::Add(step)
-        }
-        Command::RemoveStep { step } => StepEdit::Remove(index(step)?),
-        Command::MoveStep { step, to } => StepEdit::Move(index(step)?, index(to)?),
-        Command::SetEnabled { step, enabled } => StepEdit::SetEnabled(index(step)?, enabled),
-        Command::RenameStep { step, name } => StepEdit::Rename(index(step)?, name),
-        _ => return Err(CommandError::new("Not a step command.")),
     };
-    let outcome = match edit {
-        StepEdit::Add(_) => Outcome::Step { step: count },
-        _ => Outcome::Done,
-    };
+    if let Some(name) = name {
+        step.rename(name);
+    }
+    open.apply(StepEdit::Add(step));
+    Ok(count)
+}
 
-    let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
-    let mut no_selection = 0;
-    let mut preview = target.preview;
-    StepList {
-        steps: &mut pipeline.steps,
-        selected: editor
-            .as_deref_mut()
-            .map_or(&mut no_selection, Editor::selected_mut),
-        preview: &mut preview,
+/// Makes a single change to the list of steps. Fails if it refers to a step that does not exist.
+pub fn edit_steps(In(edit): In<StepEdit>, mut open: OpenSteps) -> Result<(), UserError> {
+    let (_, steps, _) = open.opened()?;
+    let count = steps.len();
+    match edit {
+        StepEdit::Add(_) => {}
+        StepEdit::Move(from, to) => {
+            existing(from, count)?;
+            existing(to, count)?;
+        }
+        StepEdit::Remove(step) | StepEdit::SetEnabled(step, _) | StepEdit::Rename(step, _) => {
+            existing(step, count)?;
+        }
     }
-    .apply(edit);
-    if target.preview != preview {
-        target.preview = preview;
-    }
-    Ok(outcome)
+    open.apply(edit);
+    Ok(())
 }
 
 /// Writes `values` into the scripts of `steps`. If one of them is refused, none are written.
 /// Returns the built-in steps that the values change, with the new values.
-fn set_values(
+fn write_values(
     values: &[NewValue],
     steps: &[PipelineStep],
     model_unit: Option<ModelUnit>,
     sources: &mut Assets<ScriptSource>,
-) -> Result<BTreeMap<usize, BuiltIn>, CommandError> {
+) -> Result<BTreeMap<usize, BuiltIn>, UserError> {
     let refused = |step: usize, error: &dyn std::fmt::Display| {
         let none = match values.len() {
             1 => "",
             _ => " None of the values was set.",
         };
-        CommandError::new(format!("Step {step}: {error}.{none}"))
+        UserError::new(format!("Step {step}: {error}.{none}"))
     };
     let mut texts = BTreeMap::new();
     let mut changed = BTreeMap::new();
@@ -232,25 +290,25 @@ fn set_values(
     Ok(changed)
 }
 
-fn not_loaded(step: usize) -> CommandError {
-    CommandError::new(format!("Step {step}'s script has not loaded."))
+fn not_loaded(step: usize) -> UserError {
+    UserError::new(format!("Step {step}'s script has not loaded."))
 }
 
 /// Says that there is no ready-made step `name`, and which ones there are.
-fn no_such_step(name: &str) -> CommandError {
+fn no_such_step(name: &str) -> UserError {
     let names: Vec<&str> = READY_MADE.iter().map(|step| step.name).collect();
-    CommandError::new(format!(
+    UserError::new(format!(
         "No ready-made step is called {name}: there are {}.",
         names.join(", ")
     ))
 }
 
 /// Returns `step` if a pipeline with `count` steps has it.
-fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
+fn existing(step: usize, count: usize) -> Result<usize, UserError> {
     if step < count {
         return Ok(step);
     }
-    Err(CommandError::new(match count {
+    Err(UserError::new(match count {
         0 => format!("There is no step {step}: the pipeline has no steps."),
         1 => format!("There is no step {step}: the pipeline's only step is 0."),
         _ => format!(
@@ -261,10 +319,10 @@ fn existing(step: usize, count: usize) -> Result<usize, CommandError> {
 }
 
 /// The script of the step number `step` of `steps`. Fails if the step does not run one.
-fn script_of(steps: &[PipelineStep], step: usize) -> Result<&Handle<ScriptSource>, CommandError> {
+fn script_of(steps: &[PipelineStep], step: usize) -> Result<&Handle<ScriptSource>, UserError> {
     steps[step]
         .script()
-        .ok_or_else(|| CommandError::new(format!("Step {step} is built in: it has no script.")))
+        .ok_or_else(|| UserError::new(format!("Step {step} is built in: it has no script.")))
 }
 
 /// A new step to add after `steps`, which runs `script`. The script only exists in memory. The
@@ -284,7 +342,7 @@ fn new_step(
 
 /// A single change to the steps. The steps that it refers to must exist.
 #[derive(Debug)]
-enum StepEdit {
+pub enum StepEdit {
     /// Adds a step at the end and selects it.
     Add(PipelineStep),
     Remove(usize),
@@ -484,7 +542,7 @@ mod tests {
                     unit: None,
                 })
                 .collect();
-            let result = set_values(&values, &steps, None, &mut sources).map(|_| ());
+            let result = write_values(&values, &steps, None, &mut sources).map(|_| ());
             let texts = steps.each_ref().map(|step| {
                 let source = sources.get(step.script().unwrap());
                 source.unwrap().text.clone()
@@ -525,7 +583,7 @@ mod tests {
                 value,
                 unit,
             };
-            let result = set_values(&[value], &steps, None, &mut sources).map(|_| ());
+            let result = write_values(&[value], &steps, None, &mut sources).map(|_| ());
             let source = sources.get(steps[0].script().unwrap());
             (result, source.unwrap().text.clone())
         };
@@ -566,7 +624,7 @@ mod tests {
                 value: Some(value),
                 unit: None,
             });
-            let result = set_values(&values, &steps, None, &mut sources);
+            let result = write_values(&values, &steps, None, &mut sources);
             let source = sources.get(steps[0].script().unwrap());
             (result, source.unwrap().text.clone())
         };

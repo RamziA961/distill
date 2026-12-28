@@ -4,7 +4,7 @@
 use bevy::{camera::primitives::Aabb, prelude::*};
 
 use crate::{
-    ui::keymap::Action,
+    action::Action,
     view::camera::{
         MainCamera,
         orbit::{MAX_DISTANCE, MIN_DISTANCE, OrbitCamera},

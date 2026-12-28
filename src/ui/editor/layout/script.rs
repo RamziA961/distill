@@ -4,15 +4,18 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 
 use super::{Model, functions};
-use crate::ui::editor::{
-    Editor, OpenScript, ScriptPlace, highlight,
-    icon::Icon,
-    notes::{Note, Problems},
-    step_title,
-    text_field::text_field,
+use crate::{
+    object::{Editing, OpenScript},
+    ui::{
+        editor::{
+            Editor, ScriptPlace, highlight,
+            notes::{Note, Problems},
+            step_title,
+            text_field::text_field,
+        },
+        theme::{self, Icon},
+    },
 };
-
-use crate::ui::theme;
 
 /// The space between the end of a line and the note next to it, in logical pixels.
 const NOTE_GAP: f32 = 24.0;
@@ -25,8 +28,14 @@ const NOTE_LEAST: f32 = 80.0;
 
 /// Draws the content of the editor, in its panel or its window. `now` is the time to store when
 /// the user edits the script.
-pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, now: f64) {
-    let Some((index, step)) = model.selected(editor) else {
+pub(super) fn contents(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    editing: &mut Editing,
+    model: &Model,
+    now: f64,
+) {
+    let Some((index, step)) = model.selected(editing) else {
         ui.weak(match model.targets.is_empty() {
             true => "Start a new object, import a mesh or open an object to begin.",
             false => "Add a step to write its script.",
@@ -34,7 +43,7 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
         return;
     };
     let runs = step.script().is_some();
-    let problems = match (&editor.open, runs) {
+    let problems = match (&editing.open, runs) {
         (Some(open), true) => problems(open, index, editor, model),
         _ => Problems::default(),
     };
@@ -63,7 +72,7 @@ pub(super) fn contents(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, no
     for message in &problems.elsewhere {
         ui.colored_label(theme::ERROR.color, message);
     }
-    let Some(open) = editor.open.as_mut() else {
+    let Some(open) = editing.open.as_mut() else {
         return;
     };
     if let Some(shown) = &mut editor.functions {

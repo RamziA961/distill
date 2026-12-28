@@ -17,6 +17,20 @@ use crate::{lengths, object::OpenObject};
 mod reading;
 mod shape;
 
+/// The [`Totals`] of the open model.
+#[derive(Resource, Default)]
+pub struct ModelTotals {
+    /// `None` until they have been computed for the first time, and while no model is open.
+    pub totals: Option<Totals>,
+    /// The model and the step that they are of. This may differ from what is previewed for a
+    /// frame after another step is chosen.
+    pub of: Option<(Entity, FieldAt)>,
+    /// Whether they are being computed again because the field has changed.
+    pub updating: bool,
+    /// While the section is on, the size of the rectangle around the solid where it is cut.
+    pub section: Option<Vec2>,
+}
+
 /// Why something could not be measured.
 #[derive(Debug, thiserror::Error)]
 pub enum MeasureError {

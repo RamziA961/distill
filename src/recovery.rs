@@ -1,10 +1,11 @@
 //! Keeps the unsaved changes of the open object safe from a crash. While there are any, a copy
 //! of them is kept. If a copy is left behind, the user is told about it once, when the app next
-//! starts. From then on, it is in the Restore [`menu`] with the last few others.
+//! starts. The last few copies can be restored or discarded at any time.
 //!
 //! The changes come from [`Drafts`], and are also restored through it. This module knows nothing
 //! else about objects, and they know nothing about it. The copies themselves are handled by the
-//! [`Store`].
+//! [`Store`]. Nothing is drawn here: the UI shows the list of copies, and the user's choice comes
+//! back through [`Recovery::restore`] and [`Recovery::discard`].
 
 use std::{io, sync::Arc, time::Duration};
 
@@ -12,21 +13,18 @@ use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task, block_on, poll_once},
 };
-use bevy_egui::egui;
 use distill_core::object::ObjectFileError;
 use web_time::SystemTime;
 
 use crate::{
-    command::{CommandError, CommandFailed},
+    command::CommandFailed,
+    error::UserError,
     files,
     object::{Draft, DraftAnswered, Drafts},
-    ui::{
-        editor::Icon,
-        notice::{Kind, Notice, Notices},
-    },
 };
 pub use place::Place;
-use store::{CopyFolder, Lost, MOST_KEPT, Store};
+use store::{CopyFolder, Store};
+pub use store::{Lost, MOST_KEPT};
 use timing::Timing;
 
 // Both modules have the same functions.
@@ -38,13 +36,6 @@ mod timing;
 
 /// How often to look for changes. This is also about the most work that can be lost.
 pub const EVERY: Duration = Duration::from_secs(2);
-
-/// The name of the menu with the copies that were left behind.
-const MENU: &str = "Restore";
-/// The subject of the notice about them.
-const NOTICE: &str = "unsaved changes";
-/// How long the notice is shown, in seconds.
-const NOTICE_SECONDS: f32 = 10.0;
 
 /// Keeps a copy of unsaved changes, and offers to restore copies that were left behind.
 pub struct RecoveryPlugin {
@@ -59,7 +50,8 @@ pub struct RecoveryPlugin {
 
 impl Plugin for RecoveryPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Recovery::new(self.place.clone(), self.every))
+        app.add_message::<LeftBehind>()
+            .insert_resource(Recovery::new(self.place.clone(), self.every))
             .add_systems(Update, (tend, keep).chain());
         // In a browser, there is no time for this when the page closes. The browser asks first
         // if there are unsaved changes, and they are offered again later.
@@ -70,6 +62,14 @@ impl Plugin for RecoveryPlugin {
             app.add_systems(Startup, find_lost);
         }
     }
+}
+
+/// Says that there are copies that the user has not been told about yet. This is sent once for
+/// each copy.
+#[derive(Message, Clone, Debug)]
+pub struct LeftBehind {
+    /// The names of the objects. A name is `None` if its copy cannot be read.
+    pub names: Vec<Option<String>>,
 }
 
 #[derive(Resource)]
@@ -94,8 +94,6 @@ pub struct Recovery {
     replaced: Vec<Arc<CopyFolder>>,
     /// Copies to remove.
     unwanted: Vec<Arc<CopyFolder>>,
-    /// Whether the window is waiting for the user to answer something else.
-    must_wait: bool,
 }
 
 struct Wanted {
@@ -160,7 +158,6 @@ impl Recovery {
             read: None,
             replaced: Vec::new(),
             unwanted: Vec::new(),
-            must_wait: false,
         }
     }
 
@@ -168,6 +165,16 @@ impl Recovery {
     /// This is `None` until the app has looked for them.
     pub fn has_news(&self) -> Option<bool> {
         self.has_news
+    }
+
+    /// The copies that were left behind, newest first.
+    pub fn lost(&self) -> &[Lost] {
+        &self.lost
+    }
+
+    /// Whether a copy is being restored. No other can be restored until that is done.
+    pub fn is_restoring(&self) -> bool {
+        self.wanted.is_some()
     }
 
     /// Makes the store do `work`, if it is not busy.
@@ -206,7 +213,7 @@ impl Recovery {
 
     /// Opens `copy`, which was left behind, as soon as possible, unless another one is already
     /// being restored.
-    fn restore(&mut self, copy: &Arc<CopyFolder>) {
+    pub fn restore(&mut self, copy: &Arc<CopyFolder>) {
         let lost = self.lost.iter().find(|lost| Arc::ptr_eq(&lost.copy, copy));
         if let (None, Some(lost)) = (&self.wanted, lost) {
             self.wanted = Some(Wanted {
@@ -223,7 +230,7 @@ impl Recovery {
     }
 
     /// Deletes `copy`, which was left behind, unless it is being restored.
-    fn discard(&mut self, copy: Arc<CopyFolder>) {
+    pub fn discard(&mut self, copy: Arc<CopyFolder>) {
         let wanted = self.wanted.as_ref();
         if !wanted.is_some_and(|wanted| Arc::ptr_eq(&wanted.copy, &copy)) {
             self.take_off(&copy);
@@ -273,17 +280,16 @@ fn find_lost(mut recovery: ResMut<Recovery>) {
     recovery.start(Work::Find);
 }
 
-/// Tells the user about copies that were left behind, and restores and deletes those that the
-/// user picks. This goes one step at a time, whenever the store is free.
+/// Says which copies were left behind, and restores and deletes those that the user picks. This
+/// goes one step at a time, whenever the store is free.
 fn tend(
     mut recovery: ResMut<Recovery>,
     mut drafts: Drafts,
     mut answered: MessageReader<DraftAnswered>,
-    mut notices: ResMut<Notices>,
+    mut left_behind: MessageWriter<LeftBehind>,
     mut failures: MessageWriter<CommandFailed>,
 ) {
     let recovery = &mut *recovery;
-    recovery.must_wait = drafts.must_wait();
     let answer = answered.read().last();
     if let Some(answer) = answer
         && let Some(Wanted { copy, .. }) = recovery.wanted.take()
@@ -306,7 +312,7 @@ fn tend(
             Ok(draft) => drafts.restore(draft, wanted.taken),
             Err(error) => {
                 let place = wanted.copy.place();
-                failures.write(CommandFailed(CommandError::new(format!(
+                failures.write(CommandFailed(UserError::new(format!(
                     "Could not restore unsaved changes: the copy cannot be read: {error}. It is \
                      in {place}"
                 ))));
@@ -319,87 +325,19 @@ fn tend(
     {
         wanted.is_read = true;
         let copy = wanted.copy.clone();
-        notices.dismiss(NOTICE);
         recovery.start(Work::Read(copy));
     } else if !recovery.unwanted.is_empty() {
-        notices.dismiss(NOTICE);
         let unwanted = std::mem::take(&mut recovery.unwanted);
         recovery.start(Work::Discard(unwanted));
     } else if recovery.lost.iter().any(|lost| !lost.told) {
         let new: Vec<_> = recovery.lost.iter().filter(|lost| !lost.told).collect();
-        notices.show(notice_of(&new));
+        let names = new.iter().map(|lost| lost.name.clone()).collect();
+        left_behind.write(LeftBehind { names });
         let copies: Vec<_> = new.iter().map(|lost| lost.copy.clone()).collect();
         for lost in &mut recovery.lost {
             lost.told = true;
         }
         recovery.start(Work::Tell(copies));
-    }
-}
-
-/// A notice about `new`, the copies that the user has not been told about yet, which says where
-/// they are.
-fn notice_of(new: &[&Lost]) -> Notice {
-    let whose = match new {
-        [one] => one.name.clone().unwrap_or_else(|| "an object".to_string()),
-        several => format!("{} objects", several.len()),
-    };
-    Notice {
-        about: NOTICE,
-        kind: Kind::Reminder,
-        text: format!("Unsaved changes to {whose} are under {MENU}"),
-        more: "At the top of the window".to_string(),
-        seconds: NOTICE_SECONDS,
-    }
-}
-
-/// The menu of the copies that were left behind. Each can be restored or discarded. The menu is
-/// greyed out if there are none, or no place to keep them. It is also greyed out while one is
-/// being restored, and while the window is waiting for the user.
-pub fn menu(ui: &mut egui::Ui, recovery: Option<&mut Recovery>) {
-    let Some(recovery) = recovery.filter(|recovery| !recovery.lost.is_empty()) else {
-        ui.add_enabled(false, egui::Button::new(MENU))
-            .on_disabled_hover_text("There are no unsaved changes from before");
-        return;
-    };
-    if recovery.must_wait || recovery.wanted.is_some() {
-        ui.add_enabled(false, egui::Button::new(MENU));
-        return;
-    }
-    let (mut restore, mut discard) = (None, Vec::new());
-    ui.menu_button(MENU, |ui| {
-        for lost in &recovery.lost {
-            ui.horizontal(|ui| {
-                let name = lost.name.as_deref().unwrap_or("Cannot be read");
-                let item = ui.button(format!("{name}, {}", ago(lost.taken)));
-                let item = if lost.saved_since {
-                    item.on_hover_text(
-                        "The object has been saved since, so these changes may be older than \
-                         what is in its file. Save will ask where to put them.",
-                    )
-                } else {
-                    item
-                };
-                if item.clicked() {
-                    restore = Some(lost.copy.clone());
-                    ui.close();
-                }
-                let bin = ui.button(Icon::Remove.glyph());
-                if bin.on_hover_text("Discard").clicked() {
-                    discard.push(lost.copy.clone());
-                }
-            });
-        }
-        ui.separator();
-        if recovery.lost.len() > 1 && ui.button("Discard all").clicked() {
-            discard = recovery.lost.iter().map(|lost| lost.copy.clone()).collect();
-        }
-        ui.weak(format!("The last {MOST_KEPT} are kept"));
-    });
-    if let Some(copy) = restore {
-        recovery.restore(&copy);
-    }
-    for copy in discard {
-        recovery.discard(copy);
     }
 }
 
@@ -464,21 +402,6 @@ fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Re
     }
 }
 
-/// How long ago `then` was, in words.
-fn ago(then: SystemTime) -> String {
-    // The clock may have been set back in the meantime.
-    let age = SystemTime::now().duration_since(then).unwrap_or_default();
-    let minutes = age.as_secs() / 60;
-    let (count, unit) = match minutes {
-        0 => return "moments ago".into(),
-        1..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        _ => (minutes / 1440, "day"),
-    };
-    let s = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{s} ago")
-}
-
 #[cfg(test)]
 mod tests {
     use distill_core::{
@@ -517,18 +440,5 @@ mod tests {
         recovery.discard(copies[0].clone());
         assert_eq!(recovery.lost.len(), 2, "it is being restored");
         std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn how_long_ago_is_said_in_one_unit() {
-        for (seconds, said) in [
-            (50, "moments ago"),
-            (60, "1 minute ago"),
-            (3590, "59 minutes ago"),
-            (7200, "2 hours ago"),
-            (90_000, "1 day ago"),
-        ] {
-            assert_eq!(ago(SystemTime::now() - Duration::from_secs(seconds)), said);
-        }
     }
 }

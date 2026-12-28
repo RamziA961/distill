@@ -6,24 +6,27 @@
 use std::path::{Path, PathBuf};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{Pipeline, ScriptSource};
+use distill_bevy::{Pipeline, PipelineStatus, ScriptSource};
 use distill_core::{
     ModelUnit,
     object::{ObjectFile, SourceFile, StepFile},
 };
 
-pub use drafts::{Draft, DraftAnswered, Drafts};
+pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
+pub use editing::{Editing, EditingPlugin, OpenScript};
 use file::ObjectError;
 
 use crate::files::{Mark, Writer};
-pub(crate) use files::is_object_file;
-pub use files::{FileCommand, run_file_command, set_box_size};
+pub use files::{
+    FileCommand, Models, NewObject, failure, is_object_file, not_started, replace_open, save,
+    save_open, set_box_size,
+};
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use size::{Extent, ModelSize, along, set_size};
-pub use steps::edit_steps;
-pub use window::{FileRequest, First, ObjectWindowPlugin, OpenExample};
+pub use steps::{NewStep, StepEdit, add_step, edit_steps, preview_step, set_script, set_values};
 
 mod drafts;
+mod editing;
 pub mod examples;
 mod file;
 mod files;
@@ -32,7 +35,6 @@ pub mod operation;
 pub mod ready_made;
 mod size;
 mod steps;
-mod window;
 
 /// The open object and its history, with or without a window.
 pub struct ObjectPlugin;
@@ -48,6 +50,13 @@ impl Plugin for ObjectPlugin {
                 size::measure_result.run_if(resource_exists::<RenderDevice>),
             );
     }
+}
+
+/// Whether the steps of the open object have settled: all of them have run, as they are now.
+pub fn settled(world: &mut World) -> bool {
+    let mut statuses = world.query::<&PipelineStatus>();
+    let mut statuses = statuses.iter(world).peekable();
+    statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
 }
 
 /// The object that is being edited.
@@ -89,7 +98,6 @@ impl OpenObject {
     }
 
     /// The name that the window's title shows, which is the object's file name.
-    #[cfg(not(target_family = "wasm"))]
     pub fn name(&self) -> &str {
         &self.name
     }
