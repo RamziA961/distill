@@ -41,7 +41,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: mise run lint-web
-      - run: mise run test-web
 
   test:
     name: Test
@@ -58,6 +57,15 @@ jobs:
           # Mesa's software Vulkan driver. Only Vulkan is allowed. If a test uses a GPU by
           # mistake, it then finds no adapter, and not a software OpenGL driver.
           WGPU_BACKEND: vulkan
+
+  # This runs what `mise run test-web` does, but without mise, which would first install the Rust
+  # toolchain. The tests only need Node.js, which GitHub's machines come with.
+  test-web:
+    name: Test the web page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node --test web/start.test.mjs
 
   # The quick GPU tests, on Mesa's software Vulkan driver. The other GPU tests
   # are in gpu.yml.
@@ -93,7 +101,7 @@ jobs:
   # changing the repository's rules. It only passes if every job in `needs` has passed.
   ci:
     name: CI passed
-    needs: [lint, lint-release, lint-web, test, test-gpu, connection-windows]
+    needs: [lint, lint-release, lint-web, test, test-web, test-gpu, connection-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:
