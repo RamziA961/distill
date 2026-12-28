@@ -29,21 +29,25 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp,
-        renderer::{RenderAdapter, RenderDevice, RenderQueue},
+        renderer::{RenderDevice, RenderQueue},
     },
 };
 use distill_core::{BRICK, SdfGrid};
 use distill_gpu::{
     BRICK_VOXELS, Band, BlankFields, BrickChoice, ChosenBricks, ReadbackError, SparseSdf,
-    Voxelization, Voxelizer, check_sdf_format, shaders::ShaderError,
+    Voxelization, Voxelizer, shaders::ShaderError,
 };
 
 use crate::{
     FieldSource,
+    gpu::{
+        jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+        slabs::{Slabs, record_slabs},
+        support::FieldsUnavailable,
+    },
     pipeline::Fitting,
-    render_jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
     sdf::{FieldHandle, FieldId, SparseFields},
-    slabs::{Slabs, record_slabs},
     voxelization::{
         BrickBudget, Coarsened, GridRoom, MeshBand, Sides, VoxelResolution, VoxelizationSystems,
         VoxelizeTargetMarker, VoxelizedSdf, fits_gpu,
@@ -56,15 +60,15 @@ use crate::{
 #[derive(Component)]
 struct AwaitingSdf;
 
-#[derive(Resource)]
+/// Makes the first field of a model, from its mesh or from nothing.
 pub(crate) struct GpuVoxelizer {
     pub(crate) meshes: Voxelizer,
     /// Makes the field of an object without a mesh.
     pub(crate) blanks: BlankFields,
 }
 
-impl GpuVoxelizer {
-    fn new(device: &RenderDevice) -> Result<Self, ShaderError> {
+impl Compile for GpuVoxelizer {
+    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
         let device = device.wgpu_device();
         Ok(Self {
             meshes: Voxelizer::new(device)?,
@@ -72,10 +76,6 @@ impl GpuVoxelizer {
         })
     }
 }
-
-/// Exists in the main world if the voxelizer could not be built.
-#[derive(Resource)]
-struct VoxelizerUnavailable;
 
 /// Voxelizes an entity's mesh into the field of its [`VoxelizedSdf`], while the entity is
 /// waiting for it.
@@ -140,7 +140,7 @@ impl RenderJob for Voxelize {
     type Job = Job;
     type Done = Voxelized;
     type Param = (
-        Option<SRes<GpuVoxelizer>>,
+        SRes<OnDemand<GpuVoxelizer>>,
         SRes<RenderQueue>,
         SResMut<SparseFields>,
     );
@@ -169,8 +169,7 @@ impl RenderJob for Voxelize {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        // Without a voxelizer, the main world never asks: see `queue_voxelization`.
-        let voxelizer = voxelizer.as_ref()?;
+        let voxelizer = voxelizer.get(device);
         let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
         loop {
@@ -301,31 +300,19 @@ impl Plugin for GpuVoxelizePlugin {
         add_render_jobs::<Voxelize>(app);
         app.add_systems(
             Update,
-            (queue_voxelization, receive_voxelized).in_set(VoxelizationSystems),
+            (
+                queue_voxelization.run_if(not(resource_exists::<FieldsUnavailable>)),
+                receive_voxelized,
+            )
+                .in_set(VoxelizationSystems),
         );
     }
 
     fn finish(&self, app: &mut App) {
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            app.insert_resource(VoxelizerUnavailable);
-            return;
-        };
-        render_app.init_resource::<SparseFields>();
-        let device = render_app.world().resource::<RenderDevice>();
-        let adapter = render_app.world().resource::<RenderAdapter>();
-        if let Err(error) = check_sdf_format(adapter, device.wgpu_device()) {
-            error!("Cannot hold SDFs on this GPU; no mesh will be voxelized: {error}");
-            app.insert_resource(VoxelizerUnavailable);
-            return;
-        }
-        match GpuVoxelizer::new(device) {
-            Ok(voxelizer) => {
-                render_app.insert_resource(voxelizer);
-            }
-            Err(error) => {
-                error!("Cannot build the voxelizer; no mesh will be voxelized: {error}");
-                app.insert_resource(VoxelizerUnavailable);
-            }
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app
+                .init_resource::<SparseFields>()
+                .init_resource::<OnDemand<GpuVoxelizer>>();
         }
     }
 }
@@ -346,7 +333,6 @@ type Unvoxelized<'a> = (
 fn queue_voxelization(
     mut commands: Commands,
     meshes: Query<Unvoxelized, (With<VoxelizeTargetMarker>, Without<VoxelizedSdf>)>,
-    unavailable: Option<Res<VoxelizerUnavailable>>,
     resolution: Res<VoxelResolution>,
     budget: Res<BrickBudget>,
     device: Option<Res<RenderDevice>>,
@@ -356,11 +342,6 @@ fn queue_voxelization(
             continue;
         }
         let room = room.and_then(GridRoom::applied).unwrap_or(Sides::ZERO);
-        if unavailable.is_some() {
-            warn!("Cannot voxelize entity {entity:?}: the voxelizer is unavailable.");
-            commands.entity(entity).remove::<VoxelizeTargetMarker>();
-            continue;
-        }
         let coarsened = Coarsened::resolution(coarsened, *resolution);
         let asked = resolution.0;
         let fits = |grid: &SdfGrid| fits_gpu(device.as_deref(), grid);

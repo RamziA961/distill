@@ -16,7 +16,7 @@ use distill_core::SdfGrid;
 
 use super::field_binding::{FieldBinding, field_material};
 use crate::{
-    gpu_types::GpuSdfGrid,
+    preview::gpu_types::GpuSdfGrid,
     preview::{RaymarchRenderTarget, SectionView},
     sdf::SdfData,
 };

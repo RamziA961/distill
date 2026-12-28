@@ -7,7 +7,7 @@
 use bevy::render::render_resource::ShaderType;
 use naga::{Module, TypeInner, proc::Layouter};
 
-use crate::gpu_types::GpuSdfGrid;
+use crate::preview::gpu_types::GpuSdfGrid;
 
 /// Compiles and validates `source`. Imports of `distill::` are resolved from distill_gpu's
 /// shader library, as Bevy does in the app.

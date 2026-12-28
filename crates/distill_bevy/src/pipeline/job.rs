@@ -17,7 +17,7 @@ use bevy::{
 use distill_core::SdfGrid;
 use distill_gpu::{
     Band, BrickTally, FaceCheck, FaceProbe, ScriptError, SparseSdf, SteepnessCheck, SteepnessProbe,
-    StepCounts,
+    StepCounts, shaders::ShaderError,
 };
 
 use super::{
@@ -27,10 +27,13 @@ use super::{
 };
 use crate::{
     VoxelizedSdf,
-    render_jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
+    gpu::{
+        jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+        slabs::{Slabs, record_steps},
+    },
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
-    slabs::{Slabs, record_steps},
-    steps::{GpuSteps, SharedSteps, StepProgram, StepsWork},
+    steps::{GpuSteps, StepProgram, StepsWork},
 };
 
 pub(super) struct RunJobPlugin;
@@ -44,48 +47,20 @@ impl Plugin for RunJobPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        let device = render_app.world().resource::<RenderDevice>().clone();
-        render_app.init_resource::<SparseFields>().add_systems(
-            Render,
-            // Do this before any job takes the fields that it reads, or adds those that it
-            // writes.
-            forget_fields
-                .after(RenderSystems::PrepareAssets)
-                .before(RecordJobs)
-                .before(RenderSystems::Render),
-        );
-        let steps_unavailable = match GpuSteps::new(&device) {
-            Ok(steps) => {
-                render_app.insert_resource(SharedSteps(Arc::new(steps)));
-                false
-            }
-            Err(error) => {
-                error!("Cannot build what runs steps; no pipeline will run: {error}");
-                true
-            }
-        };
-        match FaceCheck::new(device.wgpu_device()) {
-            Ok(check) => {
-                render_app.insert_resource(GpuFaceCheck(check));
-            }
-            Err(error) => {
-                error!("Cannot build the check of a result's faces; grids will not grow: {error}");
-            }
-        }
-        match SteepnessCheck::new(device.wgpu_device()) {
-            Ok(check) => {
-                render_app.insert_resource(GpuSteepnessCheck(check));
-            }
-            Err(error) => {
-                error!(
-                    "Cannot build the measure of a field's steepness; the preview will trust \
-                     every field as a distance: {error}"
-                );
-            }
-        }
-        if steps_unavailable {
-            app.insert_resource(StepsUnavailable);
-        }
+        render_app
+            .init_resource::<SparseFields>()
+            .init_resource::<OnDemand<Arc<GpuSteps>>>()
+            .init_resource::<OnDemand<FaceCheck>>()
+            .init_resource::<OnDemand<SteepnessCheck>>()
+            .add_systems(
+                Render,
+                // Do this before any job takes the fields that it reads, or adds those that it
+                // writes.
+                forget_fields
+                    .after(RenderSystems::PrepareAssets)
+                    .before(RecordJobs)
+                    .before(RenderSystems::Render),
+            );
     }
 }
 
@@ -94,11 +69,6 @@ impl Plugin for RunJobPlugin {
 fn forget_fields(mut fields: ResMut<SparseFields>) {
     fields.forget_dropped();
 }
-
-/// Exists in the main world if the passes that run steps could not be built on the GPU. No step
-/// runs then, and the result of each pipeline is its voxelized mesh.
-#[derive(Resource)]
-pub(super) struct StepsUnavailable;
 
 /// A run that the main world wants. It stays until the render world reports back.
 #[derive(Component, Clone)]
@@ -271,13 +241,17 @@ struct Recording {
     errors: Vec<(usize, ScriptError)>,
 }
 
-/// The render world's check of a result's faces.
-#[derive(Resource)]
-pub(super) struct GpuFaceCheck(FaceCheck);
+impl Compile for FaceCheck {
+    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device())
+    }
+}
 
-/// The render world's measure of how steep a field is.
-#[derive(Resource)]
-pub(super) struct GpuSteepnessCheck(SteepnessCheck);
+impl Compile for SteepnessCheck {
+    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device())
+    }
+}
 
 impl RenderJob for Run {
     type Request = Read<PendingRun>;
@@ -287,10 +261,10 @@ impl RenderJob for Run {
     type Job = RunJob;
     type Done = RunDone;
     type Param = (
-        Option<SRes<GpuFaceCheck>>,
-        Option<SRes<GpuSteepnessCheck>>,
+        SRes<OnDemand<FaceCheck>>,
+        SRes<OnDemand<SteepnessCheck>>,
         SResMut<SparseFields>,
-        Option<SRes<SharedSteps>>,
+        SRes<OnDemand<Arc<GpuSteps>>>,
         SRes<RenderQueue>,
     );
 
@@ -321,22 +295,16 @@ impl RenderJob for Run {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<RunDone> {
-        // Without this, `queue_runs` plans no passes.
-        let steps = steps.as_ref().map(|steps| steps.0.clone());
         // Wait until the voxelizer has made the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        if !job.passes.is_empty() && steps.is_none() {
-            return None;
-        }
+        let steps = steps.get(device);
         if job.recording.is_none() {
             let programs = job.passes.iter().map(|pass| &pass.program);
-            if let Some(steps) = &steps
-                && !steps.are_built(device, programs)
-            {
+            if !steps.are_built(device, programs) {
                 return None;
             }
-            job.recording = Some(job.plan(steps.as_deref(), device, fields));
+            job.recording = Some(job.plan(steps, device, fields));
         }
         let Recording {
             slabs,
@@ -354,15 +322,16 @@ impl RenderJob for Run {
         let Recording { tally, errors, .. } = job.recording.take().expect("made above");
         let field = |id: FieldId| fields.get(id).cloned();
         let result = field(job.result).filter(|_| job.check_faces);
-        let faces = (face_check.as_ref().zip(result))
-            .map(|(check, result)| check.0.record(device.wgpu_device(), encoder.get(), &result));
-        let steepness = steepness_check.as_ref().and_then(|check| {
-            let measured: Option<Vec<_>> = job.measure.iter().map(|&id| field(id)).collect();
-            let measured = measured?;
+        let wgpu_device = device.wgpu_device();
+        let faces = result.map(|result| {
+            let check = face_check.get(device);
+            check.record(wgpu_device, encoder.get(), &result)
+        });
+        let measured: Option<Vec<_>> = job.measure.iter().map(|&id| field(id)).collect();
+        let steepness = measured.and_then(|measured| {
             let measured: Vec<&SparseSdf> = measured.iter().map(|field| &**field).collect();
-            let probe = check
-                .0
-                .record(device.wgpu_device(), encoder.get(), &measured)?;
+            let check = steepness_check.get(device);
+            let probe = check.record(wgpu_device, encoder.get(), &measured)?;
             Some((probe, job.measure.clone()))
         });
         Some(RunDone {
@@ -381,7 +350,7 @@ impl RenderJob for Run {
             replay: Replay {
                 source: source_field,
                 source_band: job.source_band,
-                steps,
+                steps: steps.clone(),
                 capacity,
             },
         })
@@ -389,12 +358,11 @@ impl RenderJob for Run {
 }
 
 impl RunJob {
-    /// Plans the work of the passes, using `steps`; without them, there is no work. Nothing is
-    /// recorded yet. The mesh's field is one of `fields`, and the fields that the passes write
-    /// are added to them.
+    /// Plans the work of the passes, using `steps`. Nothing is recorded yet. The mesh's field is one
+    /// of `fields`, and the fields that the passes write are added to them.
     fn plan(
         &self,
-        steps: Option<&GpuSteps>,
+        steps: &GpuSteps,
         device: &RenderDevice,
         fields: &mut SparseFields,
     ) -> Recording {
@@ -402,7 +370,6 @@ impl RunJob {
         let mut outputs = Vec::new();
         let mut work = Vec::new();
         for pass in &self.passes {
-            let steps = steps.expect("no pass is planned without them");
             let input = (fields.get(pass.input))
                 .expect("the mesh's, or written by the pass before")
                 .clone();

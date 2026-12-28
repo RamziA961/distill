@@ -7,6 +7,8 @@
 //! are not counted, so each run is still checked, and if it takes too many bricks, the mesh is
 //! voxelized again.
 
+use std::sync::Arc;
+
 use bevy::{
     ecs::system::{
         SystemParamItem,
@@ -24,8 +26,11 @@ use super::{
 };
 use crate::{
     Coarsened, FieldSource, MeshBand,
-    render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
-    steps::SharedSteps,
+    gpu::{
+        jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+        on_demand::OnDemand,
+    },
+    steps::GpuSteps,
     voxelization::{FittedGrid, GpuVoxelizer, fits_gpu},
 };
 
@@ -125,8 +130,8 @@ impl RenderJob for ForecastJob {
     /// The grid where the steps fit, or `None` if the bricks could not be counted.
     type Done = Option<Fit>;
     type Param = (
-        Option<SRes<GpuVoxelizer>>,
-        Option<SRes<SharedSteps>>,
+        SRes<OnDemand<GpuVoxelizer>>,
+        SRes<OnDemand<Arc<GpuSteps>>>,
         SRes<RenderQueue>,
     );
 
@@ -152,14 +157,11 @@ impl RenderJob for ForecastJob {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let (Some(voxelizer), Some(steps)) = (voxelizer, steps) else {
-            return Some(None);
-        };
         let gpu = Gpu {
             device,
             queue,
-            voxelizer,
-            steps: &steps.0,
+            voxelizer: voxelizer.get(device),
+            steps: steps.get(device),
         };
         if let Stage::Sent(counts, fitted) = &job.stage {
             let corners = match counts.poll(device)? {

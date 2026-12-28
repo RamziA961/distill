@@ -32,6 +32,8 @@ use bevy::{
     },
 };
 
+use crate::gpu::support::FieldsUnavailable;
+
 /// Identifies a request, for use as a [`RenderJob::Key`]. If the same thing is asked for again,
 /// that is a new request, which is carried out again. Its results can be told apart from those
 /// of the one before.
@@ -178,6 +180,7 @@ pub(crate) fn add_render_jobs<J: RenderJob>(app: &mut App) {
         .add_systems(
             Render,
             record_jobs::<J>
+                .run_if(not(resource_exists::<FieldsUnavailable>))
                 .in_set(RecordJobs)
                 .after(RenderSystems::PrepareAssets)
                 .before(RenderSystems::Render),

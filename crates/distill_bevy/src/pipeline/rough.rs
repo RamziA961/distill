@@ -10,7 +10,7 @@
 //! ms at the spacing used here. For a long pipeline, it is spread over several frames, as runs
 //! are.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
     ecs::system::{
@@ -24,7 +24,7 @@ use bevy::{
     },
 };
 use distill_core::SdfGrid;
-use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads};
+use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads, shaders::ShaderError};
 
 use super::{
     corners::{Bands, CornersCounts, CornersPlan, CornersRun, Gpu},
@@ -32,8 +32,11 @@ use super::{
 };
 use crate::{
     FieldSource,
-    render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
-    steps::SharedSteps,
+    gpu::{
+        jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
+        on_demand::{Compile, OnDemand},
+    },
+    steps::GpuSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
 };
 
@@ -50,9 +53,11 @@ pub(super) struct RoughLook {
     pub(super) nudge: f32,
 }
 
-/// The render world's check of how far a field of corners reaches.
-#[derive(Resource)]
-pub(super) struct GpuExtentCheck(ExtentCheck);
+impl Compile for ExtentCheck {
+    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device())
+    }
+}
 
 pub(super) struct RoughPlugin;
 
@@ -62,20 +67,8 @@ impl Plugin for RoughPlugin {
     }
 
     fn finish(&self, app: &mut App) {
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        let device = render_app.world().resource::<RenderDevice>();
-        match ExtentCheck::new(device.wgpu_device()) {
-            Ok(check) => {
-                render_app.insert_resource(GpuExtentCheck(check));
-            }
-            Err(error) => {
-                error!(
-                    "Cannot build the rough look at a result; room and how far steps read \
-                     will follow each run alone: {error}"
-                );
-            }
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<OnDemand<ExtentCheck>>();
         }
     }
 }
@@ -160,9 +153,9 @@ impl RenderJob for Look {
     /// What the look found, or why it could not be made.
     type Done = Result<Found, String>;
     type Param = (
-        Option<SRes<GpuVoxelizer>>,
-        Option<SRes<SharedSteps>>,
-        Option<SRes<GpuExtentCheck>>,
+        SRes<OnDemand<GpuVoxelizer>>,
+        SRes<OnDemand<Arc<GpuSteps>>>,
+        SRes<OnDemand<ExtentCheck>>,
         SRes<RenderQueue>,
     );
 
@@ -187,15 +180,12 @@ impl RenderJob for Look {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let (Some(voxelizer), Some(steps), Some(check)) = (voxelizer, steps, check) else {
-            let error = "the voxelizer, the steps or the check is unavailable";
-            return Some(Err(error.into()));
-        };
+        let check = check.get(device);
         let gpu = Gpu {
             device,
             queue,
-            voxelizer,
-            steps: &steps.0,
+            voxelizer: voxelizer.get(device),
+            steps: steps.get(device),
         };
         if let Stage::Sent(sent) = &mut job.stage {
             let found = match sent.poll(device)? {
@@ -210,8 +200,8 @@ impl RenderJob for Look {
             Stage::Recording(recording) => recording,
             _ => Box::new(Recording::new(job, device)),
         };
-        job.stage = if recording.record(job, &check.0, &gpu, encoder) {
-            recording.send(&check.0, device, encoder)
+        job.stage = if recording.record(job, check, &gpu, encoder) {
+            recording.send(check, device, encoder)
         } else {
             Stage::Recording(recording)
         };

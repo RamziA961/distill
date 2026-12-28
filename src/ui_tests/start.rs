@@ -1,5 +1,7 @@
 //! Tests the dialog that the app shows when it opens with nothing.
 
+use distill_bevy::FieldsUnavailable;
+
 use super::*;
 use crate::{
     files::scripted::{answer_next, suggested},
@@ -114,4 +116,27 @@ fn the_dialog_goes_when_something_else_opens_an_object() {
         ));
     app.settle();
     assert!(!app.shows(TITLE));
+}
+
+/// Without this, the user would pick something to open and see an empty scene.
+#[test]
+fn a_gpu_that_cannot_show_models_is_told_at_the_start_and_when_opening() {
+    let mut app = starting();
+    let why = FieldsUnavailable::Unsupported("it lacks a feature".into());
+    app.app.insert_resource(why);
+    app.settle();
+    assert!(app.shows("Cannot show models") && !app.shows(TITLE));
+    app.click("OK");
+    assert!(!app.shows("Cannot show models"));
+
+    let command = distill_protocol::Command::Open {
+        path: cow(),
+        discard_unsaved: false,
+    };
+    let refused = crate::command::run(app.app.world_mut(), command).unwrap_err();
+    assert!(
+        refused.to_string().contains("it lacks a feature"),
+        "{refused}"
+    );
+    assert!(app.title().starts_with("distill"), "{}", app.title());
 }

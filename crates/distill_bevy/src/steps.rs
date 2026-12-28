@@ -13,8 +13,10 @@ use bevy::{
 use distill_core::object::{BuiltIn, Operation, PERCENT};
 use distill_gpu::{
     Banded, Building, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues,
-    SparseSdf, StepRunner, StepWork, TrueDistances,
+    SparseSdf, StepRunner, StepWork, TrueDistances, shaders::ShaderError,
 };
+
+use crate::gpu::on_demand::{Compile, compiled};
 
 /// The GPU pipelines of a script. Building them takes anywhere from milliseconds to seconds.
 /// Each is therefore built once, when it is first needed, and shared by every [`ScriptProgram`]
@@ -194,14 +196,15 @@ pub(crate) struct GpuSteps {
     /// both in a run and in a rough look.
     identity: ScriptStep,
     identity_look: LookStep,
-    true_distances: TrueDistances,
-    remove_crumbs: RemoveCrumbs,
+    /// What the built-in steps need, compiled when one of them first runs.
+    true_distances: OnceLock<TrueDistances>,
+    remove_crumbs: OnceLock<RemoveCrumbs>,
 }
 
 impl GpuSteps {
-    pub(crate) fn new(device: &RenderDevice) -> Result<Self, String> {
+    fn new(device: &RenderDevice) -> Result<Self, ShaderError> {
         let device = device.wgpu_device();
-        let runner = StepRunner::new(device).map_err(|e| e.to_string())?;
+        let runner = StepRunner::new(device)?;
         let (identity, identity_look) =
             Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
                 .and_then(|script| {
@@ -212,16 +215,24 @@ impl GpuSteps {
                         LookStep::new(device, &runner, &script, values).unless_refused()?,
                     ))
                 })
-                .map_err(|e| e.to_string())?;
-        let true_distances = TrueDistances::new(device, &runner).map_err(|e| e.to_string())?;
-        let remove_crumbs = RemoveCrumbs::new(device, &runner).map_err(|e| e.to_string())?;
+                .expect("the script has no mistakes, and any GPU accepts it");
         Ok(Self {
             runner,
             identity,
             identity_look,
-            true_distances,
-            remove_crumbs,
+            true_distances: OnceLock::new(),
+            remove_crumbs: OnceLock::new(),
         })
+    }
+
+    fn true_distances(&self, device: &RenderDevice) -> &TrueDistances {
+        let device = device.wgpu_device();
+        (self.true_distances).get_or_init(|| compiled(TrueDistances::new(device, &self.runner)))
+    }
+
+    fn remove_crumbs(&self, device: &RenderDevice) -> &RemoveCrumbs {
+        let device = device.wgpu_device();
+        (self.remove_crumbs).get_or_init(|| compiled(RemoveCrumbs::new(device, &self.runner)))
     }
 
     /// Whether each of `programs` has been built or refused, so that it can be given to
@@ -269,21 +280,16 @@ impl GpuSteps {
                 (work, built.err())
             }
             StepProgram::TrueDistances => {
-                let work = self
-                    .true_distances
-                    .work(wgpu_device, &self.runner, input, output);
+                let work =
+                    self.true_distances(device)
+                        .work(wgpu_device, &self.runner, input, output);
                 (work, None)
             }
             StepProgram::RemoveCrumbs { least } => {
-                let Self {
-                    runner,
-                    true_distances,
-                    ..
-                } = self;
-                let work = (self.remove_crumbs).work(
+                let work = self.remove_crumbs(device).work(
                     wgpu_device,
-                    runner,
-                    true_distances,
+                    &self.runner,
+                    self.true_distances(device),
                     *least,
                     input,
                     output,
@@ -318,7 +324,7 @@ impl GpuSteps {
                     .corners_work(wgpu_device, look, input, output, nudge)
             }
             StepProgram::TrueDistances => {
-                self.true_distances
+                self.true_distances(device)
                     .corners_work(wgpu_device, &self.runner, input, output)
             }
             // The corners cannot show which pieces are separate, so a rough look keeps everything.
@@ -394,10 +400,13 @@ impl std::fmt::Debug for GpuSteps {
     }
 }
 
-/// The render world's [`GpuSteps`]. The main world has them too, to read back outputs of steps
-/// that were not kept.
-#[derive(Resource, Clone)]
-pub(crate) struct SharedSteps(pub(crate) Arc<GpuSteps>);
+/// The main world has the steps too, to read back outputs of steps that were not kept. That is why
+/// they are shared.
+impl Compile for Arc<GpuSteps> {
+    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+        GpuSteps::new(device).map(Self::new)
+    }
+}
 
 #[cfg(test)]
 mod tests {

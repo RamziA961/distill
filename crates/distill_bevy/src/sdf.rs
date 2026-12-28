@@ -13,8 +13,8 @@ use bevy::{
 use distill_core::{SdfGrid, SparseField};
 
 use crate::{
+    gpu::slabs::submit_in_parts,
     preview::FieldBinding,
-    slabs::submit_in_parts,
     steps::{GpuSteps, StepProgram},
 };
 use distill_gpu::{Band, PendingSparseRead, ReadbackError, SparseSdf};
@@ -89,8 +89,8 @@ pub(crate) struct Replay {
     pub(crate) source: Arc<SparseSdf>,
     /// How far from its surface the voxelized mesh holds values in bricks.
     pub(crate) source_band: Band,
-    /// What runs the steps, if the GPU could build it. Otherwise no steps ran.
-    pub(crate) steps: Option<Arc<GpuSteps>>,
+    /// What runs the steps.
+    pub(crate) steps: Arc<GpuSteps>,
     pub(crate) capacity: u32,
 }
 
@@ -242,7 +242,6 @@ impl SdfData {
         if let Some((_, field)) = self.kept.iter().find(|(s, _)| *s == last) {
             return Some(field.clone());
         }
-        let steps = steps?;
         // Always start from the voxelized mesh, and never from an output that was kept. A newer
         // run may already be writing its own outputs over those.
         let spare = [(); 2].map(|()| {

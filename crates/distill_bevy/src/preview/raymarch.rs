@@ -2,7 +2,7 @@
 //! the entity's field has been computed, and then follows the field, the model and the view.
 
 use crate::{
-    gpu_types::GpuSdfGrid,
+    preview::gpu_types::GpuSdfGrid,
     preview::{
         PreviewView, RaymarchMaterial, RaymarchMaterialExtension, SectionView, SurfaceColor,
         THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness, raymarch_material::GpuSection,

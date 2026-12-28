@@ -45,6 +45,24 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Without this, the window would stay empty and never say why.
+#[tag(voxelize)]
+#[test]
+fn a_gpu_that_cannot_hold_fields_is_told_when_an_object_is_opened() {
+    let render = RenderPlugin {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+            // Bevy asks for some features by default, whatever is disabled.
+            features: default(),
+            disabled_features: Some(distill_gpu::SDF_FEATURE),
+            ..default()
+        })),
+        ..default()
+    };
+    let app = TestApp::rendering(Some(First::File(cow())), render);
+    let title = format!("Could not open {}", cow().display());
+    assert!(app.shows(&title), "{:#?}", app.drawn());
+}
+
 /// The corners of the triangles of the exported mesh at `path`.
 fn corners(path: &Path) -> Vec<Vec3> {
     let bytes = std::fs::read(path).unwrap();

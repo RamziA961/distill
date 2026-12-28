@@ -109,14 +109,14 @@ samply only sees the CPU. To see how long the work on the GPU takes, log each st
 compare the times at the start of the lines:
 
 ```sh
-RUST_LOG=distill_bevy=debug,distill_bevy::slabs=info \
+RUST_LOG=distill_bevy=debug,distill_bevy::gpu::slabs=info \
   cargo run --release -- measure --headless --volume assets/objects/cow.distill
 ```
 
 This shows the rough look, the voxelizing and the runs of the steps, and whether any of them
 happened more than once. A step that runs again needed more bricks or read further than was
-measured. Without `distill_bevy::slabs=info`, it also shows every part that the work was
-split into.
+measured. Without `distill_bevy::gpu::slabs=info`, it also shows every part that the work
+was split into.
 
 If the model is slow to draw and not to compute, choose the view **Step count** in the
 toolbar. It shows where rays need many samples. The cause is often a step that makes the

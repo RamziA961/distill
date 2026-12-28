@@ -21,9 +21,6 @@ pub enum StepError {
     /// The script has a mistake, or a value does not suit it.
     #[error(transparent)]
     Script(#[from] ScriptError),
-    /// The passes that run steps could not be built on this GPU. The error is in the log.
-    #[error("no step can run on this GPU; see the log")]
-    Unavailable,
 }
 
 /// How the pipeline of an entity is doing: whether its result is up to date, and what went wrong.

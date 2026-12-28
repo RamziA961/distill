@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use bevy::{camera::primitives::Aabb, ecs::system::SystemParam, prelude::*};
 use distill_bevy::{
-    BvhTargetMarker, FieldSource, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker,
+    BvhTargetMarker, FieldSource, FieldsUnavailable, Pipeline, ScriptSource, SdfPipeline,
+    VoxelizeTargetMarker,
 };
 use distill_core::{
     ModelUnit, WorkBox,
@@ -47,9 +48,19 @@ pub struct Models<'w, 's> {
     targets: Query<'w, 's, &'static SdfPipeline>,
     /// This does not exist without a window.
     editing: Option<ResMut<'w, Editing>>,
+    /// This only exists if no model can be shown.
+    unavailable: Option<Res<'w, FieldsUnavailable>>,
 }
 
 impl Models<'_, '_> {
+    /// Fails if the GPU cannot show any model. Whoever opens an object is then told why, instead of
+    /// waiting for a model that never appears. Changes left behind by a crash can still be
+    /// restored, so that they can be saved.
+    fn can_be_shown(&self) -> Result<(), ObjectError> {
+        let why = self.unavailable.as_deref().and_then(cannot_show);
+        why.map_or(Ok(()), |why| Err(ObjectError::CannotShow(why)))
+    }
+
     /// Whether `object` has unsaved changes.
     pub fn unsaved(&self, object: &OpenObject) -> bool {
         object.unsaved(&self.pipelines, &self.sources)
@@ -124,6 +135,7 @@ impl Models<'_, '_> {
         contents: std::io::Result<Vec<u8>>,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
+        self.can_be_shown()?;
         let bytes = contents?;
         let (path_saved, mark, file) = if command == FileCommand::Open {
             let file = ObjectFile::read(&bytes)?;
@@ -156,6 +168,7 @@ impl Models<'_, '_> {
         example: &Example,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
+        self.can_be_shown()?;
         let draft = Draft {
             name: example.name.into(),
             path: None,
@@ -172,6 +185,7 @@ impl Models<'_, '_> {
         size: Option<f32>,
         old: Option<&OpenObject>,
     ) -> Result<(), ObjectError> {
+        self.can_be_shown()?;
         let work_box = size.map_or(Ok(WorkBox::default()), WorkBox::new)?;
         let file = ObjectFile {
             steps: Vec::new(),
@@ -319,6 +333,18 @@ pub fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String
         _ => "save",
     };
     format!("Could not {verb} {}: {error}", path.display())
+}
+
+/// Why the GPU cannot show any object, as text for the user. An app that does not use a GPU can
+/// still open objects.
+pub fn cannot_show(unavailable: &FieldsUnavailable) -> Option<String> {
+    let FieldsUnavailable::Unsupported(why) = unavailable else {
+        return None;
+    };
+    Some(format!(
+        "the graphics chip cannot do what distill needs to show models. Updating its driver may \
+         help. Otherwise, try another computer. ({why})"
+    ))
 }
 
 /// Why an object without a mesh could not be started, as text for the user.

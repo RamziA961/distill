@@ -4,6 +4,7 @@
 use bevy::{asset::embedded_asset, pbr::ExtendedMaterial, prelude::*};
 
 mod field_binding;
+pub(crate) mod gpu_types;
 mod raymarch;
 mod raymarch_material;
 mod section;

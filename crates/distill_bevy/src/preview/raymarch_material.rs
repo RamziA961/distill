@@ -14,7 +14,7 @@ use super::{
     field_binding::{FieldBinding, field_material},
     section::SectionView,
 };
-use crate::gpu_types::GpuSdfGrid;
+use crate::preview::gpu_types::GpuSdfGrid;
 
 /// Draws an SDF by sphere tracing it inside the box that has this material.
 #[derive(Asset, Clone, Debug, TypePath)]
