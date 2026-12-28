@@ -1,6 +1,6 @@
 //! User scripts: `.distill.wesl` assets that are compiled whenever their text changes. If a new
 //! version does not compile, the last one that did is kept. Pipelines run them: see
-//! [`crate::PipelinePlugin`].
+//! [`crate::pipeline::PipelinePlugin`].
 
 use bevy::prelude::*;
 

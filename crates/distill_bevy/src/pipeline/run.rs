@@ -17,7 +17,7 @@
 //! follows.
 //!
 //! **How large its fields are.** Fields are sparse. The render world holds them in
-//! [`crate::SparseFields`], and the main world refers to each by a [`crate::FieldHandle`]. The
+//! [`crate::SparseFields`], and the main world refers to each by a [`crate::sdf::FieldHandle`]. The
 //! main world decides how many bricks the pool of each step's output has, starting from the size
 //! of the voxelized mesh's pool. Once the brick counts of a run are back, it is repeated with
 //! more room if its steps need that. If they need more than the brick budget, the mesh is
@@ -51,8 +51,12 @@ use super::{
     wanted::{PipelineAssets, Wanted},
 };
 use crate::{
-    GridRoom, ScriptSystems, VoxelizationSystems, VoxelizedSdf, render_jobs::JobsDone,
-    sdf::SdfData, steps::StepPrograms, voxelization::BrickLimit,
+    GridRoom, VoxelizedSdf,
+    render_jobs::JobsDone,
+    script::ScriptSystems,
+    sdf::SdfData,
+    steps::StepPrograms,
+    voxelization::{BrickLimit, VoxelizationSystems},
 };
 
 pub(super) struct RunPlugin;

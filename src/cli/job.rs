@@ -11,10 +11,11 @@ use std::{
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStatus, Scripts, SdfPipeline};
+use distill_protocol::{Command, Outcome};
 
 use crate::{
     cli::launch::{ExportArgs, Job},
-    command::{self, Command, CommandFailed, Outcome},
+    command::{self, CommandFailed},
     error::UserError,
     object::{is_object_file, settled},
 };

@@ -16,8 +16,8 @@ impl Band {
     /// The band needed to read the surface and its normals, and no more. `distill_core`'s sparse
     /// fields hold the same band.
     pub const SURFACE: Self = Self {
-        inside: distill_core::sparse::BAND_VOXELS,
-        outside: distill_core::sparse::BAND_VOXELS,
+        inside: distill_core::BAND_VOXELS,
+        outside: distill_core::BAND_VOXELS,
     };
 
     /// The band of a field that is exact everywhere, with or without bricks, such as one made by

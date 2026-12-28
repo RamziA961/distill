@@ -51,8 +51,8 @@ impl Default for SurfaceColor {
 }
 
 /// Walls thinner than this are marked by [`PreviewView::ThinWalls`], in model units. It stands
-/// for the thinnest wall that a printer can make. When a model opens, it is set to
-/// [`THIN_WALL_DEFAULT_VOXELS`] voxels, because models can be in any units.
+/// for the thinnest wall that a printer can make. When a model opens, it is set to a few voxels, because
+/// models can be in any units.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThinWalls {
     /// `None` until a model has opened.

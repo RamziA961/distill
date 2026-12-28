@@ -2,11 +2,11 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
+use distill_protocol::Command;
 
 use super::Actions;
 use crate::{
     action::Action,
-    command::Command,
     object::{Actor, History},
     ui::theme::Icon,
 };

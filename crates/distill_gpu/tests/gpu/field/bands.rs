@@ -3,7 +3,7 @@
 //! one run. If a step's surface reaches into a cell that its corners proved to be far away, the
 //! cell gets a brick within the same run.
 
-use distill_core::{Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
+use distill_core::{Aabb, BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BrickTally, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
 };

@@ -166,11 +166,11 @@ fn set_value(app: &mut TestApp, name: &str, value: f64) {
         value: Some(value),
         unit: None,
     }];
-    let set = crate::command::Command::SetValue { values };
+    let set = distill_protocol::Command::SetValue { values };
     run(app, set);
 }
 
-fn run(app: &mut TestApp, command: crate::command::Command) {
+fn run(app: &mut TestApp, command: distill_protocol::Command) {
     crate::command::run(app.app.world_mut(), command).unwrap();
     app.settle();
 }
@@ -187,13 +187,13 @@ fn a_value_set_while_typing_keeps_what_was_typed() {
     assert!(script.contains("radius: f32 = 0.75;"), "{script}");
     assert!(script.contains(TYPED), "{script}");
     // Do not use the key, which belongs to the text field while the user types in it.
-    run(&mut app, crate::command::Command::Undo);
+    run(&mut app, distill_protocol::Command::Undo);
     let script = app.script();
     assert!(
         script.contains(TYPED) && !script.contains("0.75"),
         "{script}"
     );
-    run(&mut app, crate::command::Command::Undo);
+    run(&mut app, distill_protocol::Command::Undo);
     assert_eq!(app.script(), before);
 }
 
@@ -289,7 +289,7 @@ fn a_value_dragged_back_is_what_it_was() {
     let mut app = edited();
     let script = "override count: u32 = 3u;
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - f32(count); }";
-    let set = crate::command::Command::SetScript {
+    let set = distill_protocol::Command::SetScript {
         step: 0,
         script: script.to_string(),
     };
@@ -365,7 +365,7 @@ fn a_unit_is_picked_from_a_list() {
     assert!(after.contains("@unit(cm)"), "{after}");
     let (before_value, after_value) = (value(&before), value(&after));
     assert!((before_value / after_value - 10.0).abs() < 1e-4, "{after}");
-    run(&mut app, crate::command::Command::Undo);
+    run(&mut app, distill_protocol::Command::Undo);
     assert_eq!(app.script(), before);
 }
 

@@ -243,8 +243,8 @@ impl Bvh {
 
     /// The mesh's boundary: the edges that no neighbouring triangle runs along in the opposite
     /// direction. An edge counts once for each time it is left unmatched. The edges are grouped
-    /// into at most [`MOST_BOUNDARY_PIECES`] pieces, each of edges near each other. A closed
-    /// mesh with consistent winding has no boundary.
+    /// into a few hundred pieces at most, each of edges near each other. A closed mesh with
+    /// consistent winding has no boundary.
     ///
     /// The boundary limits how fast the winding number can change away from the mesh. An edge's
     /// effect falls off with the square of the distance, so the rate of change is at most the
@@ -301,7 +301,7 @@ impl Bvh {
     /// inward, and 0 outside. Near holes it lies in between, so `|w| > 0.5` tells inside from
     /// outside even when the mesh is not closed.
     ///
-    /// Nodes farther away than [`WINDING_FAR_FIELD`] radii are summed through their dipoles
+    /// Nodes farther away than twice their radius are summed through their dipoles
     /// (Barill et al., *Fast Winding Numbers for Soups and Clouds*, 2018), so the cost grows
     /// with the logarithm of the triangle count. This is the CPU reference for `winding_number`
     /// in distill_gpu's `voxelize.wesl`.

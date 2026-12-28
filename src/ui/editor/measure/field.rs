@@ -7,8 +7,9 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::{FieldAt, PipelineStatus, ReadbackError, SdfData, SdfPipeline, SectionView};
+use distill_bevy::{FieldAt, PipelineStatus, SdfData, SdfPipeline, SectionView};
 use distill_core::SparseField;
+use distill_gpu::ReadbackError;
 
 use super::Measure;
 use crate::measure::{ModelTotals, Reading, Totals};

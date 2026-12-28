@@ -3,7 +3,7 @@
 //! An agent can send all of them except "save", for which it has a command.
 //!
 //! An action is only a wish: "save" may first have to ask where to. Once everything is known, a
-//! change to the object is made with a [`crate::command::Command`].
+//! change to the object is made with a [`distill_protocol::Command`].
 
 use bevy::prelude::*;
 

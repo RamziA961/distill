@@ -27,7 +27,7 @@ pub use status::{PipelineStatus, StepError};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]. This is the result of its [`SdfPipeline`],
 /// or the voxelized mesh itself if it has none. A pipeline runs again whenever it or its scripts
-/// change. Needs [`crate::ScriptPlugin`].
+/// change. Needs [`crate::script::ScriptPlugin`].
 pub struct PipelinePlugin;
 
 impl Plugin for PipelinePlugin {

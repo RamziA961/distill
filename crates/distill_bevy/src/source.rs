@@ -3,8 +3,8 @@
 use bevy::prelude::*;
 use distill_core::{Aabb, Bvh, WorkBox};
 
-/// What an entity's field starts from. For a mesh, [`crate::BvhPlugin`] makes it. An object
-/// without a mesh is given a blank one directly.
+/// What an entity's field starts from. A mesh that is marked with [`crate::BvhTargetMarker`]
+/// gets its own. An object without a mesh is given a blank one directly.
 #[derive(Component, Clone, Debug)]
 pub enum FieldSource {
     /// A mesh, as the BVH over its triangles.

@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use distill_protocol::Operation;
+use distill_protocol::{Command, Operation};
 use strum::IntoEnumIterator;
 
 use super::{
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     action::Action,
-    command::{Command, RunCommand},
+    command::RunCommand,
     object::{
         ModelSize, OpenObject, operation,
         ready_made::{Category, READY_MADE, ReadyMade, in_words},

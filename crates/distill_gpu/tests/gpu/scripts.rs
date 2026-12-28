@@ -1,9 +1,7 @@
 //! Runs scripts on the GPU, starting from the exact field of a sphere, and checks the results
 //! against the values that they should compute.
 
-use distill_core::{
-    Aabb, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField, sparse::BAND_VOXELS,
-};
+use distill_core::{Aabb, BAND_VOXELS, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };

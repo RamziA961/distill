@@ -4,11 +4,11 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_core::WorkBox;
+use distill_protocol::Command;
 
 use super::{Actions, Model, history};
 use crate::{
     action::Action,
-    command::Command,
     files,
     object::{Editing, History},
     ui::{

@@ -117,8 +117,8 @@ pub struct SdfData {
     pub steepness: f32,
     /// How steep the field is that the preview draws. This is measured in the same way as
     /// `steepness`, with one difference. If a run has been asked to write the field, this is
-    /// [`crate::MAX_MARCH_STEEPNESS`] until the new content has been measured, so that the
-    /// preview never uses an outdated measurement. In that time, `steepness` keeps the last
+    /// the steepest value that the preview allows for until the new content has been measured, so
+    /// that the preview never uses an outdated measurement. In that time, `steepness` keeps the last
     /// measurement.
     pub preview_steepness: f32,
     /// How the last run computed the outputs of its steps, to compute those again that it did

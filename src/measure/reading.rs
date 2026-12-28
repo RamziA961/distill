@@ -6,8 +6,9 @@ use bevy::{
     render::renderer::RenderDevice,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use distill_bevy::{PendingSparseRead, ReadbackError};
 use distill_core::{Aabb, Field, SparseField};
+use distill_gpu::PendingSparseRead;
+use distill_gpu::ReadbackError;
 
 /// A field that is being read. This does not wait for the GPU, and does not process the values
 /// on the current thread. Each frame checks whether the copy has arrived. Another thread then

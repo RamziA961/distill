@@ -16,7 +16,8 @@ use super::{
     wanted::StepKey,
 };
 use crate::{
-    MAX_MARCH_STEEPNESS, VoxelizedSdf,
+    VoxelizedSdf,
+    preview::MAX_MARCH_STEEPNESS,
     sdf::{FieldHandle, FieldId, SdfData},
 };
 

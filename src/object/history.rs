@@ -513,7 +513,7 @@ mod tests {
             .get_mut(&script)
             .unwrap()
             .text = "b2".into();
-        let command = crate::command::Command::SetValue {
+        let command = distill_protocol::Command::SetValue {
             values: vec![distill_protocol::NewValue {
                 step: 0,
                 name: "amount".into(),
@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn undo_without_the_pipeline_leaves_the_history_where_it_was() {
         let (mut world, pipeline) = world_with_object();
-        let command = crate::command::Command::RemoveStep { step: 2 };
+        let command = distill_protocol::Command::RemoveStep { step: 2 };
         crate::command::run_by(&mut world, command, Actor::You).unwrap();
         world.resource_mut::<Assets<Pipeline>>().remove(&pipeline);
 
