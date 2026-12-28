@@ -12,6 +12,9 @@ distill_core = { path = "../distill_core" }
 distill_gpu = { path = "../distill_gpu" }
 thiserror = { workspace = true }
 
+[build-dependencies]
+distill_build = { path = "../distill_build" }
+
 [dev-dependencies]
 naga = { workspace = true }
 test-tag = { workspace = true }

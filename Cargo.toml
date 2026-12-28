@@ -6,6 +6,7 @@ edition = "2024"
 [workspace]
 members = [
     "crates/distill_bevy",
+    "crates/distill_build",
     "crates/distill_core",
     "crates/distill_format",
     "crates/distill_gpu",
