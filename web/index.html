@@ -31,7 +31,8 @@
       canvas {
         display: block;
       }
-      /* This is shown until the app draws, and on top of the app if it stops. */
+      /* This is shown until the app draws, and on top of the app if it stops. `start.mjs` sets its
+      stage. */
       #cover {
         position: fixed;
         inset: 0;
@@ -40,16 +41,20 @@
         justify-items: center;
         gap: 14px;
         padding: 24px;
-        background: #1b1b1bee;
+        background: #1b1b1b;
         text-align: center;
       }
-      /* The first pictures of the app are incomplete, so they must not show through. */
-      #cover.loading {
-        background: #1b1b1b;
+      #cover[data-stage="stopped"] {
+        background: #1b1b1bee;
       }
-      #cover [hidden],
-      #cover[hidden] {
+      #cover[data-stage="drawn"],
+      #cover[data-stage="stopped"] :is(progress, #hint),
+      #details:empty {
         display: none;
+      }
+      /* The bar keeps its space, so that the text stays in place. */
+      #cover:not([data-stage="downloading"]) progress {
+        visibility: hidden;
       }
       #cover h1 {
         margin: 0;
@@ -60,6 +65,19 @@
         max-width: 460px;
         margin: 0;
         color: #969696;
+      }
+      /* This appears if the start is slow. */
+      #hint {
+        visibility: hidden;
+        font-size: 13px;
+      }
+      #cover:not([data-stage="downloading"]) #hint {
+        animation: appear 0s 3s forwards;
+      }
+      @keyframes appear {
+        to {
+          visibility: visible;
+        }
       }
       #details {
         max-width: min(460px, 100%);
@@ -96,12 +114,12 @@
       under a layer in the colour of the page, which dims it except for a gap in the middle.
       Only the layer's `transform` changes, because browsers can animate that while the app keeps
       the page busy. */
-      #cover.loading #message {
+      #cover:not([data-stage="stopped"]) #message {
         position: relative;
         overflow: hidden;
         color: #fff;
       }
-      #cover.loading #message::after {
+      #cover:not([data-stage="stopped"]) #message::after {
         content: "";
         position: absolute;
         inset: 0 auto 0 0;
@@ -118,18 +136,15 @@
           transform: translateX(0);
         }
       }
-      /* Once the app is loaded, the bar goes but keeps its space, so that the text stays in place. */
-      #cover.starting progress {
-        visibility: hidden;
-      }
     </style>
   </head>
   <body>
-    <div id="cover" class="loading" role="status">
+    <div id="cover" data-stage="downloading" role="status">
       <h1 id="title">distill</h1>
-      <p id="message">Loading…</p>
-      <pre id="details" hidden></pre>
+      <p id="message">Downloading distill…</p>
+      <pre id="details"></pre>
       <progress id="progress" value="0" data-size="0"></progress>
+      <p id="hint">Some devices take 10 seconds or more.</p>
     </div>
     <noscript>distill needs JavaScript. Turn it on for this page, then reload.</noscript>
   </body>

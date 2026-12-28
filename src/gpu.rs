@@ -40,7 +40,8 @@ pub fn say_why_it_stopped(app: &mut App) {
     }));
 }
 
-/// Tells the page when the first complete picture is drawn, so that it can take away its cover.
+/// Tells the page how far the start is, and when the first complete picture is drawn, so that it
+/// can take away its cover.
 /// Until then, the canvas is empty or lacks whatever still waits for a shader.
 #[cfg(target_family = "wasm")]
 pub fn say_when_it_draws(app: &mut App) {
@@ -63,18 +64,23 @@ fn watch_first_frames(
     pipelines: Res<bevy::render::render_resource::PipelineCache>,
     queue: Res<bevy::render::renderer::RenderQueue>,
     mut complete: Local<u32>,
+    mut has_begun: Local<bool>,
 ) {
     if *complete >= COMPLETE_FRAMES {
         return;
+    }
+    // The GPU only finishes the first frame once the browser has compiled what was asked for so far.
+    if !*has_begun {
+        *has_begun = true;
+        // A page other than ours may not have this function, so errors are ignored.
+        _ = page::reached("preparing");
+        queue.on_submitted_work_done(|| _ = page::reached("drawing"));
     }
     let is_complete =
         pipelines.pipelines().next().is_some() && pipelines.waiting_pipelines().next().is_none();
     *complete = if is_complete { *complete + 1 } else { 0 };
     if *complete == COMPLETE_FRAMES {
-        queue.on_submitted_work_done(|| {
-            // A page other than ours may not have this function.
-            _ = page::drawn();
-        });
+        queue.on_submitted_work_done(|| _ = page::reached("drawn"));
     }
 }
 
@@ -88,8 +94,8 @@ mod page {
         #[wasm_bindgen(catch, js_namespace = globalThis, js_name = distillStopped)]
         pub fn stopped(is_full: bool, details: &str) -> Result<(), JsValue>;
 
-        /// The function in `web/start.mjs` that takes the cover away.
-        #[wasm_bindgen(catch, js_namespace = globalThis, js_name = distillDrawn)]
-        pub fn drawn() -> Result<(), JsValue>;
+        /// The function in `web/start.mjs` that moves on to a stage of the start.
+        #[wasm_bindgen(catch, js_namespace = globalThis, js_name = distillReached)]
+        pub fn reached(stage: &str) -> Result<(), JsValue>;
     }
 }

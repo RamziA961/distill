@@ -3,34 +3,38 @@
 
 const at = (id) => document.getElementById(id);
 
-let hasStopped = false;
+// The stages of the start, in order, with what the page says at each. The cover has the current one
+// as its `data-stage`, which decides what the page shows of it.
+const STAGES = {
+    downloading: "Downloading distill…",
+    starting: "Starting…",
+    preparing: "Preparing the graphics…",
+    drawing: "Drawing the first picture…",
+    // The app is on the page, without the cover.
+    drawn: "",
+};
+
+/** Moves on to `stage`. The app calls this too, so the page can hear of an earlier stage after a
+ * later one, and ignores it. */
+function reach(stage) {
+    const { dataset } = at("cover");
+    const order = Object.keys(STAGES);
+    if (dataset.stage === "stopped" || order.indexOf(stage) <= order.indexOf(dataset.stage)) return;
+    dataset.stage = stage;
+    at("message").textContent = STAGES[stage];
+}
+globalThis.distillReached = reach;
 
 /** Covers the page with the reason why the app does not run. Only the first reason is shown,
  * because any others are caused by it. */
 function stop(title, message, details = "") {
-    if (hasStopped) return;
-    hasStopped = true;
+    const { dataset } = at("cover");
+    if (dataset.stage === "stopped") return;
+    dataset.stage = "stopped";
     at("title").textContent = title;
     at("message").textContent = message;
     at("details").textContent = details;
-    at("details").hidden = !details;
-    at("progress").hidden = true;
-    at("cover").classList.remove("loading", "starting");
-    at("cover").hidden = false;
 }
-
-/** Shows that the app is loaded, but does not draw yet. Nobody can tell how long that takes, so
- * the message moves instead of a progress bar. */
-function showStarting() {
-    if (hasStopped) return;
-    at("message").textContent = "Starting…";
-    at("cover").classList.add("starting");
-}
-
-/** The app calls this when its first complete picture is drawn. */
-globalThis.distillDrawn = () => {
-    if (!hasStopped) at("cover").hidden = true;
-};
 
 // What the GPU has to be able to do: read a texture of whole floats smoothly, which is how the app
 // draws the model. The app asks for it as `SDF_FEATURE`.
@@ -125,10 +129,10 @@ export default () => ({
         // always the uncompressed one.
         const size = Number(at("progress").dataset.size) || total;
         if (size) at("progress").value = current / size;
-        if (size && current >= size) showStarting();
+        if (size && current >= size) reach("starting");
     },
     // The size can be unknown or wrong, so this may be the first sign that the app is loaded.
-    onSuccess: showStarting,
+    onSuccess: () => reach("starting"),
     onFailure() {
         stop(
             "distill could not be loaded",
