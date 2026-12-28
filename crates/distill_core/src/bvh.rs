@@ -1,5 +1,6 @@
-//! A bounding volume hierarchy (BVH) over a triangle mesh. It is built on the CPU, and the GPU
-//! voxelizer traverses it.
+//! Sorts a mesh's triangles into a tree of boxes, so that the nearest one to a point can be found
+//! without looking at them all. It is built on the CPU, and the GPU uses it to turn the mesh into a
+//! field.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -12,10 +13,12 @@ use crate::{
 /// The value of [`GpuBvhNode::right`] that marks a leaf.
 pub const LEAF: u32 = u32::MAX;
 
-/// A BVH node, laid out like `BvhNode` in distill_gpu's `common_types.wesl`.
+/// One box of a [`Bvh`], as the GPU reads it.
 ///
-/// Internal nodes have `count == 0` and point at their two children. Leaves have `count > 0` and
-/// `right == LEAF`, and their `left` is the index of their first triangle in [`Bvh::triangles`].
+/// A box either has two smaller boxes in it, or it is a leaf, which has triangles. In a leaf,
+/// `count` is how many there are, and `left` is the index of the first in [`Bvh::triangles`]. In
+/// the others, `count` is 0, and `left` and `right` are the indices of the smaller boxes.
+// This has the same layout as `BvhNode` in distill_gpu's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuBvhNode {
@@ -52,8 +55,8 @@ impl GpuBvhNode {
     }
 }
 
-/// A triangle, laid out like `Triangle` in distill_gpu's `common_types.wesl`: three `vec3<f32>`,
-/// each padded to 16 bytes.
+/// A triangle, as the GPU reads it.
+// This has the same layout as `Triangle` in distill_gpu's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuTriangle {
@@ -78,12 +81,12 @@ impl From<&Triangle> for GpuTriangle {
     }
 }
 
-/// A summary of a node's triangles for fast winding numbers, laid out like `Dipole` in
-/// distill_gpu's `common_types.wesl`.
+/// All the triangles in one box of a [`Bvh`], summed up as a single flat piece of surface.
 ///
-/// Seen from far enough away, a node's triangles act like a single surface element: the sum of
-/// their [`Triangle::area_normal`]s, placed at their area-weighted centroid. No vertex of theirs
-/// is further than `radius` from `center`.
+/// [`Bvh::winding_number`] uses this for boxes that are far away, where the difference is too small
+/// to matter. The piece is at the triangles' centre, and [`Self::area_normal`] is the sum of
+/// theirs. None of them reaches further than `radius` from the centre.
+// This has the same layout as `Dipole` in distill_gpu's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuDipole {
@@ -167,8 +170,16 @@ pub enum BvhError {
     NonFiniteVertex { triangle: usize },
 }
 
-/// A BVH and the triangles it indexes. The triangles are reordered so that each leaf covers a
-/// contiguous range.
+/// A mesh whose triangles are sorted, so that questions about the nearest one are quick to answer.
+///
+/// To turn a mesh into a field, every voxel near the surface needs to know how far the mesh is and
+/// whether it is inside. Looking at every triangle each time would take far too long. This is a
+/// tree of boxes, a *bounding volume hierarchy*: each box holds some of the triangles, and is split
+/// into two smaller ones. Whole boxes that are too far away can then be skipped.
+///
+/// `distill_gpu`'s `Voxelizer` copies this to the GPU and searches it there. The methods here do
+/// the same on the CPU, for tests. The triangles are reordered, so that those in the same box are
+/// next to each other.
 #[derive(Clone, Debug)]
 pub struct Bvh {
     nodes: Vec<GpuBvhNode>,
@@ -241,14 +252,15 @@ impl Bvh {
         self.triangles.iter().map(GpuTriangle::from).collect()
     }
 
-    /// The mesh's boundary: the edges that no neighbouring triangle runs along in the opposite
-    /// direction. An edge counts once for each time it is left unmatched. The edges are grouped
-    /// into a few hundred pieces at most, each of edges near each other. A closed mesh with
-    /// consistent winding has no boundary.
+    /// The edges of the mesh's holes: those that no neighbouring triangle runs along in the
+    /// opposite direction. A closed mesh has none.
     ///
-    /// The boundary limits how fast the winding number can change away from the mesh. An edge's
-    /// effect falls off with the square of the distance, so the rate of change is at most the
-    /// sum over the pieces of `length / (4π d²)`, where `d` is the distance to the piece.
+    /// The GPU uses this to skip work. Far from any hole, [`Self::winding_number`] changes so
+    /// slowly that it does not have to be computed for every point. How fast it can change is at
+    /// most the sum of `length / (4π d²)` over the pieces, where `d` is the distance to each.
+    ///
+    /// The edges are grouped into a few hundred pieces at most, each of edges near each other. An
+    /// edge counts once for each time it is left unmatched.
     pub fn boundary(&self) -> &[GpuBoundary] {
         &self.boundary
     }
@@ -263,9 +275,10 @@ impl Bvh {
         self.nodes[0].bounds()
     }
 
-    /// The unsigned distance from `p` to the closest triangle.
+    /// How far `p` is from the nearest triangle. This does not say whether `p` is inside.
     ///
-    /// This is the CPU reference for `closest_distance` in distill_gpu's `voxelize.wesl`.
+    /// The GPU does the same in `closest_distance` of distill_gpu's `voxelize.wesl`, and is tested
+    /// against this.
     pub fn closest_distance(&self, p: Vec3) -> f32 {
         let mut best = f32::INFINITY;
         let mut stack = vec![0u32];
@@ -296,15 +309,17 @@ impl Bvh {
         best
     }
 
-    /// The generalized winding number of the mesh at `p`: the solid angle the mesh subtends at
-    /// `p`, divided by 4π. It is about 1 inside a closed mesh wound outward, -1 inside one wound
-    /// inward, and 0 outside. Near holes it lies in between, so `|w| > 0.5` tells inside from
-    /// outside even when the mesh is not closed.
+    /// Whether `p` is inside the mesh, as a number: about 1 inside and 0 outside. It is -1 inside a
+    /// mesh whose triangles face inwards.
     ///
-    /// Nodes farther away than twice their radius are summed through their dipoles
-    /// (Barill et al., *Fast Winding Numbers for Soups and Clouds*, 2018), so the cost grows
-    /// with the logarithm of the triangle count. This is the CPU reference for `winding_number`
-    /// in distill_gpu's `voxelize.wesl`.
+    /// It says how much of the view from `p` is filled by the mesh, seen from behind. This also
+    /// works for a mesh with holes, where the number lies in between: count a point as inside if it
+    /// is more than 0.5 from zero.
+    ///
+    /// Boxes further away than twice their radius are summed up by their [`GpuDipole`], so this
+    /// stays quick for a mesh with many triangles. The method is from Barill et al., *Fast Winding
+    /// Numbers for Soups and Clouds* (2018). The GPU does the same in `winding_number` of
+    /// distill_gpu's `voxelize.wesl`, and is tested against this.
     pub fn winding_number(&self, p: Vec3) -> f32 {
         let mut solid_angle = 0.0;
         let mut stack = vec![0u32];
@@ -404,8 +419,8 @@ pub const MOST_BOUNDARY_PIECES: usize = 256;
 /// The fewest edges in a piece of [`Bvh::boundary`]. Only the last piece may have fewer.
 const LEAST_PIECE_EDGES: usize = 16;
 
-/// A piece of a mesh's boundary: a sphere that holds some of the boundary's edges, and the
-/// length of those edges.
+/// A part of the edge of a hole in a mesh, as the GPU reads it: a sphere around some of the edges,
+/// and how long they are together. See [`Bvh::boundary`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuBoundary {

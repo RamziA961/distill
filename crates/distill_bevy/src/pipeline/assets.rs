@@ -6,7 +6,10 @@ use distill_core::object::{BuiltIn, Operation, step_label};
 
 use crate::ScriptSource;
 
-/// Steps that run one after another on an SDF. Each reads what the one before it wrote.
+/// A list of steps, which run one after another. Each reads the field that the one before it wrote,
+/// so their order matters.
+///
+/// This is a Bevy asset that only exists in memory. [`distill_core::object`] saves it.
 #[derive(Asset, TypePath, Clone, Debug, Default)]
 pub struct Pipeline {
     pub steps: Vec<PipelineStep>,

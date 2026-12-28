@@ -26,12 +26,11 @@ const CELL_EDGES: [(usize, usize); 12] = [
     (3, 7),
 ];
 
-/// Meshes the surface where `field` changes sign. Negative values are inside, and positions are
-/// in the grid's space.
+/// Makes a mesh of the surface of `field`, for example to export it. The positions are in the same
+/// space as the grid.
 ///
-/// Only cells that can hold the surface are visited, which in a sparse field are those in its
-/// bricks. If a sparse field is incomplete and lacks a brick where the surface is, the mesh has
-/// a hole there.
+/// The mesh is closed wherever the surface stays inside the grid. If a sparse field lacks a brick
+/// where its surface is, the mesh has a hole there.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
     let mut mesh = TriangleMesh::default();
     if field.grid.resolution.min_element() < 2 {

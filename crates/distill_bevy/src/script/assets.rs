@@ -27,7 +27,9 @@ impl ScriptSource {
     }
 }
 
-/// The result of compiling a script's latest source.
+/// What came of compiling a script. While the user is typing, a script often does not compile. The
+/// last version that did then keeps running, and [`Self::error`] says what is wrong with the
+/// latest.
 #[derive(Debug, Default)]
 pub struct CompiledScript {
     /// The last version that compiled.
@@ -64,7 +66,8 @@ impl CompiledScript {
     }
 }
 
-/// All scripts that have been loaded, with the results of compiling them.
+/// Every script that is loaded, with what came of compiling it. The app reads this to show errors
+/// beside the script.
 #[derive(Resource, Debug, Default)]
 pub struct Scripts(HashMap<AssetId<ScriptSource>, CompiledScript>);
 

@@ -40,7 +40,7 @@ use crate::{
     grid::SdfGrid,
 };
 
-/// The number of fine voxels along each side of a brick's cell.
+/// How many voxels a cell has along each side.
 pub const BRICK: u32 = 8;
 
 /// The number of values a brick holds along each side: its own cell's, and the first layer of
@@ -61,8 +61,25 @@ const REACH: u32 = 1;
 /// Marks a cell without a brick in the table.
 const EMPTY: u32 = u32::MAX;
 
-/// A field on a grid, stored as a coarse grid with bricks near the surface. Read it through
+/// A field on the CPU that only has a value for every voxel near its surface, which saves a lot of
+/// memory.
+///
+/// This is how a field arrives from the GPU. To ask it something, read it through
 /// [`Field::sparse`].
+///
+/// The grid is cut into cells of 8 × 8 × 8 voxels. A cell near the surface has a *brick*, with the
+/// value of each of its voxels. The others only have a value at each corner, and those in between
+/// are worked out from these. What is near the surface is therefore exact, and what is far away is
+/// not.
+///
+/// # How the answers compare to those of a full field
+///
+/// The surface, the volume, the extent and the points where rays hit are the same as if every voxel
+/// had a value. Away from the surface, a value is only an estimate, but it always has the right
+/// sign, and is never nearer to the surface than [`BAND_VOXELS`].
+///
+/// This only holds if every cell near the surface has a brick. A step on the GPU can run out of
+/// room for bricks. The surface can then be lost where one is missing.
 #[derive(Clone, Debug)]
 pub struct SparseField {
     grid: SdfGrid,

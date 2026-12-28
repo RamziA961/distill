@@ -35,8 +35,9 @@ impl Plugin for VoxelizationPlugin {
     }
 }
 
-/// Marks an entity whose mesh should get an SDF. The entity also needs a
-/// [`crate::BvhTargetMarker`] or, if it has no mesh, a blank [`crate::FieldSource`].
+/// Marks an entity that should get a field. If it has a mesh, it also needs a
+/// [`BvhTargetMarker`](crate::BvhTargetMarker). If not, it needs a blank
+/// [`FieldSource`](crate::FieldSource).
 #[derive(Debug, Clone, Component)]
 pub struct VoxelizeTargetMarker;
 

@@ -1,14 +1,18 @@
-//! The region of space an SDF is sampled over.
+//! Where the voxels of a field are.
 
 use glam::{IVec3, UVec3, Vec3};
 
 use crate::{geometry::Aabb, sparse::BRICK};
 
-/// A box of `resolution.x × resolution.y × resolution.z` cubic voxels, each `voxel_size` wide,
-/// starting at `min`.
+/// Where the voxels of a field are: a box of small cubes, in the space of the model.
 ///
-/// Voxel `(x, y, z)` holds the field's value at the voxel's centre. It is stored at index `x + y
-/// * resolution.x + z * resolution.x * resolution.y`.
+/// It has `resolution.x × resolution.y × resolution.z` voxels, each `voxel_size` wide, and starts
+/// at `min`. The field's value for a voxel is that at the voxel's centre. The values are stored one
+/// row along x after another: voxel `(x, y, z)` is at index
+/// `x + y * resolution.x + z * resolution.x * resolution.y`.
+///
+/// Smaller voxels show finer detail, but take more memory and time. [`Self::fit`] chooses them to
+/// suit a model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfGrid {
     pub min: Vec3,

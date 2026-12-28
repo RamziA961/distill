@@ -34,7 +34,9 @@ fn build_bvh(mesh: &Mesh) -> Result<Bvh, BuildError> {
     Ok(Bvh::build(&mesh_triangles(mesh)?, LEAF_SIZE)?)
 }
 
-/// Marks an entity whose mesh needs a BVH.
+/// Marks an entity whose mesh should be prepared for voxelizing. It then gets a
+/// [`FieldSource`](crate::FieldSource). Add this together with a
+/// [`VoxelizeTargetMarker`](crate::VoxelizeTargetMarker).
 #[derive(Debug, Clone, Component)]
 pub struct BvhTargetMarker;
 

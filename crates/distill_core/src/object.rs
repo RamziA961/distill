@@ -1,8 +1,12 @@
-//! The object file: a zip that holds `object.ron` and, if the object has a mesh, `mesh.glb`.
-//! `object.ron` holds the pipeline's steps, with the source of every script they run, so the
-//! file opens anywhere and needs nothing else. Other programs can unpack it and read its
-//! contents. Strings in the text are written without escapes, so that scripts can be read line
-//! by line.
+//! Reads and writes `.distill` files, in which users save their objects.
+//!
+//! Such a file is a zip with `object.ron` and, if the object has a mesh, `mesh.glb`. `object.ron`
+//! has the steps of the pipeline, with the text of every script that they run, so the file opens
+//! anywhere and needs nothing else. Other programs can unpack it and read what is in it. Text is
+//! written without escapes, so that scripts can be read line by line.
+//!
+//! [`ObjectFile`] is a whole object. Use [`ObjectFile::read`] and [`ObjectFile::write`] on the
+//! bytes of a file.
 //!
 //! The types here are how the app sees an object. They can change freely, as `format` alone knows
 //! how objects are written, now and in earlier versions of distill.

@@ -81,10 +81,11 @@ pub(crate) fn fits_gpu(device: Option<&RenderDevice>, grid: &SdfGrid) -> bool {
 /// The size of a brick in bytes. Its voxels are half floats.
 pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 
-/// Added to an entity if its mesh, or the steps that run on it, took more bricks at
-/// [`VoxelResolution`] than the [`BrickBudget`] or the GPU allow. It holds the resolution to use
-/// instead, according to the last time it was needed. It is removed once the entity's steps are
-/// found to fit at [`VoxelResolution`].
+/// Says that a model has larger voxels than the user asked for, because it would not fit in the
+/// [`BrickBudget`] or on the GPU otherwise. The app shows a notice about this.
+///
+/// An entity gets this when its mesh or its steps took too many bricks at the [`VoxelResolution`].
+/// It is removed once they fit again.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Coarsened {
     /// The resolution at which the mesh is voxelized.

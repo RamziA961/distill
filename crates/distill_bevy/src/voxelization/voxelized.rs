@@ -8,8 +8,8 @@ use distill_gpu::{Band, ChosenBricks};
 use super::{Coarsened, Sides};
 use crate::sdf::FieldHandle;
 
-/// The voxelized mesh of an entity: the grid that it covers, in the mesh's space, and its field.
-/// Script steps read it to write the entity's [`crate::SdfData`].
+/// The mesh of an entity as a field, before any step has run. The steps start from this. For their
+/// result, see [`SdfData`](crate::SdfData).
 #[derive(Component, Debug)]
 pub struct VoxelizedSdf {
     pub grid: SdfGrid,
@@ -133,10 +133,12 @@ pub(super) struct HeldBricks {
     pub(super) field: FieldHandle,
 }
 
-/// How much further from its surface an entity's voxelized mesh holds its values in bricks than
-/// every field does, in model units, inside and outside. This is as far as its pipeline's first
-/// step reads. The pipeline sets it before the mesh is first voxelized, and voxelizes the mesh
-/// again when it changes.
+/// How deep the bricks of an entity's voxelized mesh go, on the inside and on the outside, in model
+/// units. This is on top of the few voxels around the surface that every field has.
+///
+/// A step may read deeper than the surface, for example to hollow a model with a thick wall. The
+/// pipeline measures how deep its first step reads, and sets this. If it changes, the mesh is
+/// voxelized again.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct MeshBand {
     pub inside: f32,

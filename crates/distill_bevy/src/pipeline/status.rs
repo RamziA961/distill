@@ -5,8 +5,8 @@ use distill_gpu::ScriptError;
 
 use super::wanted::{StepPlan, Wanted};
 
-/// Why a step or the whole pipeline could not run. A step that cannot run passes its input
-/// through.
+/// Why a step, or the whole pipeline, could not run. A step that cannot run is skipped: the next
+/// one gets what the one before it wrote.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum StepError {
     #[error("the pipeline could not be loaded; see the log")]
@@ -23,7 +23,8 @@ pub enum StepError {
     Unavailable,
 }
 
-/// How an entity's pipeline is doing.
+/// How the pipeline of an entity is doing: whether its result is up to date, and what went wrong.
+/// The app shows this beside the steps, and an export waits until it is settled.
 #[derive(Component, Debug, Default)]
 pub struct PipelineStatus {
     /// Why the pipeline itself could not run, if that is the case.

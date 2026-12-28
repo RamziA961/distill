@@ -56,9 +56,11 @@ const STEP_SLACK: f32 = 1e-4;
 /// The most room on any side, as a multiple of the mesh's longest side. Without a limit, a step
 /// that fills the whole grid, whatever its size, would make it grow forever.
 pub(super) const MAX_ROOM: f32 = 2.0;
-/// The room that an entity's grid leaves around its mesh. It depends on how far the result of
-/// the steps reaches, first according to a rough look and then according to the runs. An entity
-/// without this component is voxelized without room.
+/// How much larger than the mesh the grid of an entity is, on each side.
+///
+/// Steps can make a model larger, and what lies outside the grid is cut off. This is measured,
+/// first with a rough look and then after each run, so scripts never have to say how far they
+/// reach. An entity without this gets no extra room.
 #[derive(Component, Debug, Default)]
 pub struct GridRoom {
     /// The room that the grid is fitted to, or `None` until it is known how far the steps'

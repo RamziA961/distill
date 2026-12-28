@@ -1,6 +1,5 @@
-//! Answers questions about a field sampled on a grid: how far the solid reaches, where a ray
-//! meets the surface, and what the field's value is at a point. Models are measured this way
-//! after a pipeline has run, from the voxels alone.
+//! Answers questions about a field, such as how large the solid is, where a ray meets its surface,
+//! and what the value at a point is. The app measures models this way, from the voxels alone.
 
 use glam::{IVec3, UVec3, Vec2, Vec3};
 
@@ -10,10 +9,15 @@ use crate::{
     sparse::{BRICK, SparseField, box_indices},
 };
 
-/// A field's values on a grid, which are negative inside the solid. The field is either dense,
-/// with one value per voxel, or a [`SparseField`], with bricks near the surface and a coarse
-/// grid elsewhere. Both answer the same questions; [`SparseField`] says where a sparse field's
-/// answers differ from a dense one's.
+/// A field on the CPU, ready to be measured: its volume, how far it reaches, and where a ray hits
+/// it.
+///
+/// The app gets one by copying the result of a pipeline back from the GPU. It is used for the
+/// measurements in the panel, for exports, and for the ruler. Values are negative inside the solid.
+///
+/// It can hold a value for every voxel, or be a [`SparseField`], which only has them near the
+/// surface. Both answer the same questions. The docs of [`SparseField`] say where the answers can
+/// differ.
 #[derive(Clone, Copy, Debug)]
 pub struct Field<'a> {
     pub grid: SdfGrid,
