@@ -20,7 +20,7 @@ mod view;
 
 pub use command::{
     Command, CommandKind, CommandSchema, Effect, LengthUnit, MeshFormat, NewValue, Outcome, Side,
-    SliceKind, command_schemas,
+    SliceKind, ValueUnit, command_schemas,
 };
 pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region, Size};

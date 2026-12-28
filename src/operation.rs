@@ -31,6 +31,7 @@ pub fn parameters(built_in: &BuiltIn) -> Vec<Parameter> {
         formula: None,
         required: false,
         choices: Vec::new(),
+        unit: None,
         limits: Limits {
             min: Some(setting.min),
             max: Some(setting.max),

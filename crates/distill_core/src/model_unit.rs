@@ -49,8 +49,8 @@ impl LengthUnit {
 }
 
 /// How long one model unit is, in the unit that the user chose. Steps and the grid work in model
-/// units, whatever this is. It only counts for what leaves distill, such as an exported mesh, and
-/// for sizes that are shown.
+/// units, whatever this is. It counts for what leaves distill, such as an exported mesh, for sizes
+/// that are shown, and for lengths that a script gives in a real unit, such as `mm(2.0)`.
 ///
 /// It is the same in all directions. Otherwise, a distance would have no length of its own, and a
 /// wall would be thicker one way than another. To stretch a model, use a step.

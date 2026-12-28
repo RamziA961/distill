@@ -9,11 +9,14 @@
 import distill::script::sample_sdf;
 import distill::space::{mirror, unit};
 
-// A point on the plane, in model units.
+// A point on the plane.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_y)
 override y: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction of the side that is kept, which is +x unless changed.

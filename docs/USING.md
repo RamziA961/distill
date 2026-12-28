@@ -121,6 +121,11 @@ only change in the script.
 To show a `u32` or `i32` parameter as a list, put `@choices(Union, Subtraction)` before it.
 The names stand for 0, 1 and so on.
 
+To give a length a unit, put `@unit(mm)` before it. It can also be `cm`, `m`, `in`, or
+`model` for model units. The field then has a list of units, and the script gets the value
+in model units, whichever is picked. For a length in the script itself, import `mm`, `cm`,
+`metres` or `inches` from `distill::script`: `d - mm(2.0)` makes the model 2 mm thicker.
+
 To guide a number, put any of these before it:
 
 - `@min(0.0)` and `@max(1.0)`: the least and the most the field goes to.
@@ -282,8 +287,22 @@ keeps this size, and the top bar shows it:
 - Exported meshes have it, and the Export panel says which unit they are in.
 - The model's size, the ruler, the wall gauge and the thin walls view use the unit that you
   chose.
-- Steps and their values stay in model units, so the whole model scales, walls included. If
-  a step makes the model larger afterwards, its size grows too.
+- Steps and their values are in model units, so the whole model scales, walls included. If a
+  step makes the model larger afterwards, its size grows too.
+- A length in millimetres or another real unit stays the same instead, such as a wall of 2
+  mm.
+
+Each length of a ready-made step has a list of units beside it. **unit** stands for model
+units. Picking another unit converts the number, so the model stays as it is. Most lengths
+start in model units, because the parts of a design should grow together. The thickness of a
+wall, the distance of Offset and the radius of Drain hole depend on your printer or on what
+has to fit, so they start in the unit of the model's size, if it has one.
+
+While the model has no size, a model unit is taken for a millimetre. If a length in a real
+unit changes how large the model is on the outside, the size can come out slightly different
+from the one you set. Look at the top bar, and set it again if needed. If nothing is left of
+a mesh, such as after an offset of -2 mm, you can still set a size. It is then the size of
+the mesh as you imported it.
 
 A glTF that you import has a size from the start, because it is always in metres. Without a
 size, a mesh is exported in model units. PNG slices have one pixel for each voxel, whatever

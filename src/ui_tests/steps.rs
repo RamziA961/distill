@@ -160,7 +160,8 @@ fn set_value(app: &mut TestApp, name: &str, value: f64) {
     let values = vec![distill_protocol::NewValue {
         step: 0,
         name: name.to_string(),
-        value,
+        value: Some(value),
+        unit: None,
     }];
     let set = crate::command::Command::SetValue { values };
     run(app, set);
@@ -327,6 +328,44 @@ fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
     assert!(app.quit, "it was opened with changes to save");
 }
 
+/// The places of the lists that show `shown`, from the top.
+fn lists_of(app: &TestApp, shown: &str) -> Vec<egui::accesskit::Rect> {
+    let drawn = app.drawn();
+    let lists = drawn.query_all_by_role(Role::ComboBox);
+    let lists = lists.filter(|list| list.0.value().as_deref() == Some(shown));
+    let mut places: Vec<_> = lists.filter_map(|list| list.0.bounding_box()).collect();
+    places.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+    places
+}
+
+/// Picking another unit converts the value, as a single change to undo.
+#[test]
+fn a_unit_is_picked_from_a_list() {
+    let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
+    app.click(ADD_STEP);
+    app.click("Ball");
+    app.run_until(|app| !lists_of(app, "unit").is_empty());
+    let before = app.script();
+    assert!(before.contains("@unit(model)"), "{before}");
+    let value = |script: &str| {
+        let line = script
+            .lines()
+            .find(|line| line.starts_with("override radius"));
+        let value = line.unwrap().rsplit(' ').next().unwrap();
+        value.trim_end_matches(';').parse::<f64>().unwrap()
+    };
+    // The blend comes before the radius.
+    app.click_in(lists_of(&app, "unit")[1]);
+    app.click("centimetres");
+    app.run_until(|app| !lists_of(app, "cm").is_empty());
+    let after = app.script();
+    assert!(after.contains("@unit(cm)"), "{after}");
+    let (before_value, after_value) = (value(&before), value(&after));
+    assert!((before_value / after_value - 10.0).abs() < 1e-4, "{after}");
+    run(&mut app, crate::command::Command::Undo);
+    assert_eq!(app.script(), before);
+}
+
 /// If a script gives its choices names, they are picked by name, and this sets the value of the
 /// step.
 #[test]
@@ -334,15 +373,9 @@ fn a_choice_is_picked_from_a_list() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click(ADD_STEP);
     app.click("Cylinder");
-    let place = |app: &TestApp, shown: &str| {
-        let drawn = app.drawn();
-        let mut lists = drawn.query_all_by_role(Role::ComboBox);
-        let list = lists.find(|list| list.0.value().as_deref() == Some(shown))?;
-        list.0.bounding_box()
-    };
     // The choices of the script are known once it has compiled.
-    app.run_until(|app| place(app, "Union").is_some());
-    app.click_in(place(&app, "Union").unwrap());
+    app.run_until(|app| !lists_of(app, "Union").is_empty());
+    app.click_in(lists_of(&app, "Union")[0]);
     app.click("Subtraction");
-    assert!(place(&app, "Union").is_none() && place(&app, "Subtraction").is_some());
+    assert!(lists_of(&app, "Union").is_empty() && !lists_of(&app, "Subtraction").is_empty());
 }

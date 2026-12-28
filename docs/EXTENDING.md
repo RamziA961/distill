@@ -126,6 +126,11 @@ existing ones are `distill export` and `distill measure`.
    value's start: beside `@starts_at(height)`, `@min(0.01 * height)` and not `size`, which
    on a flat model may be more than the start. Give an angle `@nudge(0.087266)`, which is 5
    degrees. Say the unit in the comment.
+
+   Put a unit before every length, which gives its field a list of units. `@unit(model)` is
+   for the sizes and positions of the design, which grow with the model. `@unit(real)` is
+   for a length that depends on the printer, the material or the fit, such as a wall, and
+   should not grow. It starts in the unit of the model's size.
 3. Add the step to `READY_MADE` in `src/ready_made.rs`, in its category.
 4. Create the step's picture. Describe how to draw it in `scripts/step-pictures`, then run
    that script while the app is running through `mise run run`. Build the app again to see

@@ -8,13 +8,14 @@
 // The direction in which the bands follow each other. Y stacks them.
 @choices(X, Y, Z)
 override along: u32 = 1u;
-// The distance from one band to the next, in model units. They need ten voxels or more to be
-// sharp.
+// The distance from one band to the next. They need ten voxels or more to be sharp.
+@unit(model)
 @starts_at(0.08 * size)
 @min(0.01 * size)
 override size: f32 = 0.16;
-// How far the pattern stands out, in model units. A negative value presses it in, which thins
-// the wall of a hollow model from both sides.
+// How far the pattern stands out. A negative value presses it in, which thins the wall of a
+// hollow model from both sides.
+@unit(model)
 @starts_at(0.012 * size)
 override depth: f32 = 0.024;
 

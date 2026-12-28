@@ -115,7 +115,14 @@ pub(super) fn selected_step(
     // The fields for a script stay with it when steps move. Built-in steps can only be
     // identified by their position.
     let id = step.script().map(|script| script.id()).ok_or(index);
-    let edited = values(ui, index, id, &parameters, model.longest());
+    let edited = values(
+        ui,
+        index,
+        id,
+        &parameters,
+        model.longest(),
+        model.model_unit(),
+    );
     actions.commands.extend(edited.command);
     actions.dragging |= edited.dragging;
     if let Some(operation) = step.operation() {

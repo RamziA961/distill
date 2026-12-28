@@ -9,20 +9,24 @@ import distill::pattern::wood;
 // The direction of the grain.
 @choices(X, Y, Z)
 override along: u32 = 1u;
-// The distance between the rings, in model units. They need ten voxels or more to be sharp.
+// The distance between the rings. They need ten voxels or more to be sharp.
+@unit(model)
 @starts_at(0.06 * size)
 @min(0.01 * size)
 override size: f32 = 0.12;
-// How far the pattern stands out, in model units. A negative value presses it in, which thins
-// the wall of a hollow model from both sides.
+// How far the pattern stands out. A negative value presses it in, which thins the wall of a
+// hollow model from both sides.
+@unit(model)
 @starts_at(0.012 * size)
 override depth: f32 = 0.024;
-// The middle of the rings, in model units. If this is away from the model, the grain looks like
-// that of a plank.
+// The middle of the rings. If this is away from the model, the grain looks like that of a plank.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_y)
 override y: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 

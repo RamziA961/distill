@@ -6,6 +6,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
 
+use crate::ValueUnit;
+
 /// What to include in the status besides what it always contains.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -213,6 +215,9 @@ pub struct Parameter {
     /// The parameter's value. Left out if it has none, or if it is worked out from other
     /// parameters.
     pub value: Option<f64>,
+    /// The unit of the value, if it is a length with one. `set_value` can change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ValueUnit>,
     /// The formula that the script uses to work out the value, such as `a * 2.0`. Left out if
     /// the value is written as a number. To change a formula, edit the script.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,7 +1,9 @@
 //! Runs scripts on the GPU, starting from the exact field of a sphere, and checks the results
 //! against the values that they should compute.
 
-use distill_core::{Aabb, BRICK, Field, SdfGrid, SparseField, sparse::BAND_VOXELS};
+use distill_core::{
+    Aabb, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField, sparse::BAND_VOXELS,
+};
 use distill_gpu::{
     Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
@@ -21,7 +23,8 @@ fn sphere(p: Vec3) -> f32 {
     p.length() - RADIUS
 }
 
-/// `script` built with `values`.
+/// `script` built with `values`, for a model whose units are a centimetre long. The examples in
+/// the library's docs use lengths of a few millimetres, which are a part of a unit then.
 fn build(
     device: &wgpu::Device,
     runner: &StepRunner,
@@ -29,7 +32,7 @@ fn build(
     values: &[(&str, f64)],
 ) -> ScriptStep {
     script
-        .values(values)
+        .values_on(ModelUnit::new(1.0, LengthUnit::Centimetres).ok(), values)
         .and_then(|values| ScriptStep::new(device, runner, script, values).unless_refused())
         .unwrap_or_else(|e| panic!("{e}"))
 }
@@ -1119,6 +1122,50 @@ fn values_reach_the_script() {
     ] {
         let output = run_step(&device, &queue, &runner, &grid, &step);
         assert_field(&grid, &output, 1e-5, |_, p| Some(sphere(p) + added));
+    }
+}
+
+/// A length in a real unit comes out in model units, however long those are. This is so for a
+/// value with a unit, whether it is loaded or built in, and for a length in the script itself.
+/// Unless a length is built in, a step that is already built follows a new model unit.
+#[test]
+fn lengths_in_real_units_follow_the_model_unit() {
+    let grid = grid();
+    let (device, queue) = gpu();
+    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let functions = ["mm", "cm", "metres", "inches"];
+    for (unit, function) in LengthUnit::ALL.into_iter().zip(functions) {
+        let symbol = unit.symbol();
+        let in_script =
+            format!("override a: f32 = 0.0; fn added() -> f32 {{ return {function}(a); }}");
+        let loaded =
+            format!("@unit({symbol}) override a: f32 = 0.0; fn added() -> f32 {{ return a; }}");
+        let built_in = format!(
+            "@unit({symbol}) override a: f32 = 0.0; override twice: f32 = 2.0 * a;
+             fn added() -> f32 {{ return 0.5 * twice; }}"
+        );
+        for (added, is_built_in) in [(in_script, false), (loaded, false), (built_in, true)] {
+            let script = Script::compile(&format!(
+                "import distill::script::{function};
+                 {added}
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return d + added(); }}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let step = build(&device, &runner, &script, &[]);
+            for on in [ModelUnit::new(5.0, LengthUnit::Centimetres).ok(), None] {
+                let length = unit.millimetres() / on.map_or(1.0, ModelUnit::millimetres);
+                let given = [("a", f64::from(0.1 / length))];
+                let values = script.values_on(on, &given).unwrap();
+                let step = match is_built_in {
+                    true => ScriptStep::new(&device, &runner, &script, values)
+                        .unless_refused()
+                        .unwrap_or_else(|e| panic!("{e}")),
+                    false => step.with_values(values),
+                };
+                let output = run_step(&device, &queue, &runner, &grid, &step);
+                assert_field(&grid, &output, 1e-4, |_, p| Some(sphere(p) + 0.1));
+            }
+        }
     }
 }
 

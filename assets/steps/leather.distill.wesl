@@ -7,12 +7,14 @@
 
 import distill::pattern::cells;
 
-// The width of a pebble, in model units. It needs ten voxels or more to be sharp.
+// The width of a pebble. It needs ten voxels or more to be sharp.
+@unit(model)
 @starts_at(0.08 * size)
 @min(0.01 * size)
 override size: f32 = 0.16;
-// How far the pattern stands out, in model units. A negative value presses it in, which thins
-// the wall of a hollow model from both sides.
+// How far the pattern stands out. A negative value presses it in, which thins the wall of a
+// hollow model from both sides.
+@unit(model)
 @starts_at(0.012 * size)
 override depth: f32 = 0.024;
 

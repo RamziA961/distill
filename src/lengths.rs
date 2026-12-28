@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 
 use bevy_egui::egui;
 use distill_core::{LengthUnit, ModelUnit};
+use distill_gpu::ValueUnit;
 
 use crate::object::OpenObject;
 
@@ -100,6 +101,22 @@ pub fn for_client(unit: LengthUnit) -> distill_protocol::LengthUnit {
         LengthUnit::Centimetres => distill_protocol::LengthUnit::Centimetres,
         LengthUnit::Metres => distill_protocol::LengthUnit::Metres,
         LengthUnit::Inches => distill_protocol::LengthUnit::Inches,
+    }
+}
+
+/// The unit of a value that a client calls `unit`.
+pub fn value_unit_from_client(unit: distill_protocol::ValueUnit) -> ValueUnit {
+    match unit {
+        distill_protocol::ValueUnit::Model => ValueUnit::MODEL,
+        distill_protocol::ValueUnit::Real(unit) => ValueUnit(Some(from_client(unit))),
+    }
+}
+
+/// What clients call `unit`, the unit of a value.
+pub fn value_unit_for_client(ValueUnit(unit): ValueUnit) -> distill_protocol::ValueUnit {
+    match unit {
+        None => distill_protocol::ValueUnit::Model,
+        Some(unit) => distill_protocol::ValueUnit::Real(for_client(unit)),
     }
 }
 

@@ -74,8 +74,10 @@ pub enum Command {
         size: f32,
     },
     /// Sets how large the model is in reality, which is the size of exported meshes. The
-    /// model keeps its shape, so walls and details grow with it. Steps, their values and
-    /// measurements stay in model units. This cannot be undone with `undo`.
+    /// model keeps its shape, so walls and details grow with it, except for lengths that a step
+    /// gives in a real unit, such as 2 mm. Other values and measurements stay in model
+    /// units. If the steps leave nothing of a mesh, this is the size of the mesh itself. This
+    /// cannot be undone with `undo`.
     SetSize {
         /// How long the side of the result is, in `unit`. Without it, the model has no size of
         /// its own any more, and is exported in model units.
@@ -216,8 +218,24 @@ pub struct NewValue {
     pub step: usize,
     /// The parameter's name.
     pub name: String,
-    /// The parameter's value. For a `bool`, 0 or 1.
-    pub value: f64,
+    /// The parameter's value, in `unit`. For a `bool`, 0 or 1. If left out, `unit` changes and
+    /// the value it has now is converted, so that the model stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// The unit of `value`, for a parameter that has a `unit` in the status. The parameter keeps
+    /// this unit. By default, the unit that it has now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ValueUnit>,
+}
+
+/// A unit that the value of a parameter can be in. A length in model units grows with the model
+/// when its size changes, and one in another unit does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum ValueUnit {
+    #[serde(rename = "model")]
+    Model,
+    #[serde(untagged)]
+    Real(LengthUnit),
 }
 
 /// A unit that a model's size is given in.
@@ -510,10 +528,20 @@ mod tests {
                 values: vec![NewValue {
                     step: 1,
                     name: "a".into(),
-                    value: 2.0
+                    value: Some(2.0),
+                    unit: None,
                 }]
             }
         );
+        for (name, unit) in [
+            ("model", ValueUnit::Model),
+            ("mm", ValueUnit::Real(LengthUnit::Millimetres)),
+        ] {
+            let value = serde_json::json!({"step": 1, "name": "a", "value": 2.0, "unit": name});
+            let read: NewValue = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(read.unit, Some(unit));
+            assert_eq!(serde_json::to_value(read).unwrap(), value);
+        }
     }
 
     #[test]

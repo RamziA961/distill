@@ -7,7 +7,7 @@ use std::{
 };
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use distill_core::object::BuiltIn;
+use distill_core::{ModelUnit, object::BuiltIn};
 use distill_gpu::ScriptValues;
 
 use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, status::StepError};
@@ -156,6 +156,7 @@ impl PipelineAssets<'_> {
         pipeline: &SdfPipeline,
         programs: &mut StepPrograms,
     ) -> Option<Wanted> {
+        let model_unit = pipeline.model_unit;
         let id = pipeline.pipeline.id();
         let Some(pipeline) = self.pipelines.get(id) else {
             let loading = self.asset_server.load_state(id).is_loading();
@@ -167,24 +168,26 @@ impl PipelineAssets<'_> {
         let steps = pipeline
             .steps
             .iter()
-            .map(|step| self.wanted_step(step, programs))
+            .map(|step| self.wanted_step(step, model_unit, programs))
             .collect::<Option<_>>()?;
         let wanted = Wanted { error: None, steps };
         programs.hold(wanted.programs().cloned());
         Some(wanted)
     }
 
-    /// What `step` should compute now, or `None` while its script is still loading.
+    /// What `step` should compute now on a model whose units are `model_unit` long, or `None`
+    /// while its script is still loading.
     fn wanted_step(
         &self,
         step: &PipelineStep,
+        model_unit: Option<ModelUnit>,
         programs: &StepPrograms,
     ) -> Option<(StepKey, StepPlan)> {
         if !step.enabled {
             return Some((StepKey::Pass, StepPlan::Pass(None)));
         }
         match &step.kind {
-            StepKind::Script(script) => self.wanted_script(script, programs),
+            StepKind::Script(script) => self.wanted_script(script, model_unit, programs),
             StepKind::BuiltIn(built_in) => Some((
                 StepKey::BuiltIn(built_in.clone()),
                 StepPlan::Run(Arc::new(StepProgram::built_in(built_in))),
@@ -197,6 +200,7 @@ impl PipelineAssets<'_> {
     fn wanted_script(
         &self,
         source: &Handle<ScriptSource>,
+        model_unit: Option<ModelUnit>,
         programs: &StepPrograms,
     ) -> Option<(StepKey, StepPlan)> {
         let pass = |error| Some((StepKey::Pass, StepPlan::Pass(Some(error))));
@@ -216,7 +220,7 @@ impl PipelineAssets<'_> {
                 None => pass(StepError::ScriptNotLoaded),
             };
         };
-        let values = match script.values(&[]) {
+        let values = match script.values_on(model_unit, &[]) {
             Ok(values) => values,
             Err(error) => return pass(error.into()),
         };

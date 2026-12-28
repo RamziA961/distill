@@ -15,15 +15,19 @@ override along: u32 = 0u;
 // makes a ring. A negative value bends the model the other way.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
-// The length of the part that makes this turn, in model units. Past it, the model keeps bending.
+// The length of the part that makes this turn. Past it, the model keeps bending.
+@unit(model)
 @starts_at(size)
 @min(0.01 * size)
 override span: f32 = 2.0;
-// The middle of the bend, which stays where it is, in model units.
+// The middle of the bend, which stays where it is.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_y)
 override y: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 

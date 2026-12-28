@@ -30,6 +30,24 @@
 //   They give the smallest and the largest value that can be set there, and how much a drag
 //   changes it by. The script itself may hold any value.
 //
+// Lengths in a script are in model units. Put `@unit(mm)` before a parameter that is a length in
+// millimetres, and the script gets it in model units. It then stays the same when the size of the
+// model is changed, while everything else grows or shrinks with the model:
+//
+//     import distill::sdf::shell;
+//
+//     // The thickness of the wall.
+//     @unit(mm) @min(0.0)
+//     override thickness: f32 = 2.0;
+//
+//     fn sdf(p: vec3<f32>, d: f32) -> f32 {
+//         return shell(d, thickness);
+//     }
+//
+// The unit can also be `cm`, `m`, `in` or `model`, for model units. The panel shows it beside the
+// value, where the user can choose another. For a length that is not a parameter, use `mm`, `cm`,
+// `metres` or `inches`, as in `shell(d, mm(2.0))`.
+//
 // Give each step a single job, and name it after that job. The step can then be previewed,
 // switched off, moved and tuned separately, and its errors point at it. Each step reads the
 // field that the step before it left, so a pipeline of small steps gives the same result as one
@@ -117,6 +135,10 @@ var<uniform> input_band: Band;
 @group(3) @binding(3)
 var<uniform> read_nudge: f32;
 
+// How many millimetres one model unit is. It is 1 for a model that has no size.
+@group(3) @binding(5)
+var<uniform> model_unit: f32;
+
 // What the script has read of its input at the current point, recorded by `note_read`. These
 // variables hold how many values it read outside the input's bricks, and the first `NOTED_READS`
 // of those values. They also hold how far inside and outside the input's surface the furthest
@@ -153,6 +175,47 @@ const LOOK_WINDOW_CELLS: f32 = 2.0;
 /// ```
 fn voxel_size() -> f32 {
     return grid.voxel_size;
+}
+
+/// A length of `amount` millimetres, in model units. If the model has no size, a model unit is
+/// taken for a millimetre.
+///
+/// ```
+/// // Grow the model by 2 mm, whatever its size is.
+/// return d - mm(2.0);
+/// ```
+fn mm(amount: f32) -> f32 {
+    return amount / model_unit;
+}
+
+/// A length of `amount` centimetres, in model units: see `mm`.
+///
+/// ```
+/// // Cut the model off half a centimetre above the origin.
+/// return op_intersection(d, p.y - cm(0.5));
+/// ```
+fn cm(amount: f32) -> f32 {
+    return mm(10.0 * amount);
+}
+
+/// A length of `amount` metres, in model units: see `mm`.
+///
+/// ```
+/// // Grow the model by 2 mm.
+/// return d - metres(0.002);
+/// ```
+fn metres(amount: f32) -> f32 {
+    return mm(1000.0 * amount);
+}
+
+/// A length of `amount` inches, in model units: see `mm`.
+///
+/// ```
+/// // Grow the model by a sixteenth of an inch.
+/// return d - inches(1.0 / 16.0);
+/// ```
+fn inches(amount: f32) -> f32 {
+    return mm(25.4 * amount);
 }
 
 /// The centre of voxel `id`, in model units.

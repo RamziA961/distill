@@ -7,11 +7,14 @@
 import distill::sdf::{cylinder, op_difference};
 import distill::space::onto;
 
-// Where the hole starts, in model units. This must be on the model's surface or outside it.
+// Where the hole starts. This must be on the model's surface or outside it.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(bottom)
 override y: f32 = -1.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction in which the hole goes in, which is up, +y, unless changed.
@@ -21,12 +24,13 @@ override direction_x: f32 = 0.0;
 override direction_y: f32 = 1.0;
 @nudge(0.05)
 override direction_z: f32 = 0.0;
-// The hole's radius, in model units.
+// The hole's radius.
+@unit(real)
 @starts_at(0.03 * size)
 @min(0.0)
 override radius: f32 = 0.1;
-// How deep the hole goes, in model units. It should go through the wall, but not out of the
-// other side.
+// How deep the hole goes. It should go through the wall, but not out of the other side.
+@unit(model)
 @starts_at(0.5 * height)
 @min(0.0)
 override depth: f32 = 1.0;

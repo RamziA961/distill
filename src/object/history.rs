@@ -523,7 +523,8 @@ mod tests {
             values: vec![distill_protocol::NewValue {
                 step: 0,
                 name: "amount".into(),
-                value: 0.5,
+                value: Some(0.5),
+                unit: None,
             }],
         };
         crate::command::run_by(&mut world, command, Actor::Agent).unwrap();

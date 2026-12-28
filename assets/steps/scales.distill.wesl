@@ -15,27 +15,34 @@ override laid: u32 = 0u;
 // The direction in which the tips point.
 @choices(Down, Up)
 override tips: u32 = 0u;
-// The width of a scale, in model units. It needs ten voxels or more to be sharp.
+// The width of a scale. It needs ten voxels or more to be sharp.
+@unit(model)
 @starts_at(0.08 * size)
 @min(0.01 * size)
 override size: f32 = 0.16;
-// How far the pattern stands out, in model units. A negative value presses it in, which thins
-// the wall of a hollow model from both sides.
+// How far the pattern stands out. A negative value presses it in, which thins the wall of a
+// hollow model from both sides.
+@unit(model)
 @starts_at(0.012 * size)
 override depth: f32 = 0.024;
 // For Wrapped and Tapered: the line that the pattern goes round, and how far the surface is from
-// that line, in model units.
+// that line.
+@unit(model)
 @starts_at(centre_x)
 override centre_x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override centre_z: f32 = 0.0;
+@unit(model)
 @starts_at(0.5 * width)
 @min(0.01 * width)
 override radius: f32 = 1.0;
 // For Tapered: the height of the model's middle, and how far the model reaches up and down from
-// there, in model units.
+// there.
+@unit(model)
 @starts_at(centre_y)
 override centre_y: f32 = 0.0;
+@unit(model)
 @starts_at(0.5 * height)
 @min(0.01 * height)
 override half_height: f32 = 1.0;

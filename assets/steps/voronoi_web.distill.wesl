@@ -10,12 +10,14 @@ import distill::lattice::web;
 import distill::script::{sample_sdf, surface_normal, surface_normal_over};
 import distill::sdf::op_union;
 
-// The approximate distance from one hole to the next, in model units.
+// The approximate distance from one hole to the next.
+@unit(model)
 @starts_at(0.1 * size)
 @min(0.01 * size)
 override cell: f32 = 0.2;
-// The thickness of the strands, in model units. They need four voxels or more to hold together.
-// From about half of `cell`, they leave few holes.
+// The thickness of the strands. They need four voxels or more to hold together. From about half
+// of `cell`, they leave few holes.
+@unit(real)
 @starts_at(0.018 * size)
 @min(0.0)
 override thickness: f32 = 0.036;

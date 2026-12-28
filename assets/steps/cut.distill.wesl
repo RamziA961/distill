@@ -6,11 +6,14 @@
 import distill::sdf::{op_intersection, plane};
 import distill::space::unit;
 
-// A point that the cut goes through, in model units.
+// A point that the cut goes through.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_y)
 override y: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction of the side that is cut off, which is up, +y, unless changed. Combine the values

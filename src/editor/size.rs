@@ -185,7 +185,7 @@ fn draw(
     };
     edit.follow(Edit::of(&object));
     let sides = size
-        .sides(&object, &pipeline.steps)
+        .sides_to_set(&object, &pipeline.steps)
         .map_err(|error| match error.is_not_ready() {
             true => "Measuring the model…".to_string(),
             false => error.to_string(),

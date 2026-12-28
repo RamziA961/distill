@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use super::{answer, parse};
 use crate::{
+    lengths,
     object::{History, OpenObject},
     operation,
     warnings::Warning,
@@ -180,6 +181,7 @@ fn parameter(parameter: &distill_gpu::Parameter) -> Parameter {
         name: parameter.name.clone(),
         ty: parameter.ty.to_string(),
         value: parameter.default,
+        unit: parameter.unit.map(lengths::value_unit_for_client),
         formula: parameter.formula.clone(),
         required: parameter.required,
         choices: parameter.choices.clone(),

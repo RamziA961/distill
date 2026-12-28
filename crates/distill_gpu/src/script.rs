@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use distill_core::ModelUnit;
 use naga::{Expression, Module, ScalarKind, TypeInner};
 
 use crate::{
@@ -30,6 +31,12 @@ pub const ENTRY_FUNCTION: &str = "sdf";
 /// The code that runs a script's `sdf`. It is added after the script and the code that loads its
 /// values, not before, so that errors in the script keep their own line numbers.
 const HOST_ENTRY: &str = include_str!("shaders/script_entry.wesl");
+
+/// Where `script.wesl` binds how long a model unit is, which only lengths in real units read.
+const MODEL_UNIT: naga::ResourceBinding = naga::ResourceBinding {
+    group: 3,
+    binding: 5,
+};
 
 /// Why a script cannot run.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -75,6 +82,13 @@ pub enum ScriptError {
     LimitsOf { name: String, ty: ParameterType },
     #[error("parameter `{name}` is {ty}; `@choices` are for u32 and i32")]
     ChoicesOf { name: String, ty: ParameterType },
+    #[error("parameter `{name}` is {ty}; `@unit` is for lengths, which are f32")]
+    UnitOf { name: String, ty: ParameterType },
+    #[error(
+        "parameter `{0}` is worked out from others, which are in model units already, so leave \
+         its `@unit` out"
+    )]
+    UnitOfFormula(String),
     /// One of distill's own attributes is not written correctly.
     #[error("{}{message}", .location.map(|at| format!("{at}: ")).unwrap_or_default())]
     Attribute {
@@ -114,8 +128,7 @@ pub struct Script {
     /// The parameters that are read from a uniform as the script runs, in the uniform's order.
     /// The others are built into its pipelines.
     loaded: Vec<Parameter>,
-    /// Whether the script's `sdf` reads its input: see [`Self::reads_input`].
-    reads_input: bool,
+    uses: Uses,
 }
 
 impl Script {
@@ -133,7 +146,7 @@ impl Script {
         let (source, said) = attributes::take(source)?;
         let alone = shaders::compile_source(&source)?.module;
         check_entry(&alone)?;
-        let reads_input = reads_input(&alone);
+        let uses = Uses::of(&alone);
 
         // The library modules have no overrides, so all of these belong to the script.
         let mut parameters = parameters::declared(&alone)?;
@@ -142,6 +155,11 @@ impl Script {
             if let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) {
                 parameter.formula = Some(formula);
             }
+        }
+        if let Some(parameter) =
+            (parameters.iter()).find(|p| p.unit.is_some() && p.formula.is_some())
+        {
+            return Err(ScriptError::UnitOfFormula(parameter.name.clone()));
         }
         let constants = parameters::needed_to_build(&alone);
         let loaded: Vec<_> = parameters
@@ -157,7 +175,7 @@ impl Script {
             wording: written::wording(written),
             parameters,
             loaded,
-            reads_input,
+            uses,
         })
     }
 
@@ -196,7 +214,7 @@ impl Script {
     /// `sample_sdf`. A script that only makes its own shape needs nothing from the field before
     /// it.
     pub fn reads_input(&self) -> bool {
-        self.reads_input
+        self.uses.input
     }
 
     #[cfg(test)]
@@ -210,44 +228,85 @@ impl Script {
 
     /// Checks `given` and returns the script's values, using the defaults for those that are
     /// left out. `given` can only name this script's parameters. Each value must suit its
-    /// parameter's type, and every parameter without a default needs one.
+    /// parameter's type, and every parameter without a default needs one. This is for a model
+    /// that has no size, on which a model unit is taken for a millimetre.
     pub fn values(&self, given: &[(&str, f64)]) -> Result<ScriptValues, ScriptError> {
+        self.values_on(None, given)
+    }
+
+    /// The same as [`Self::values`], for a model whose units are `model_unit` long. Each value is
+    /// in its parameter's own unit.
+    pub fn values_on(
+        &self,
+        model_unit: Option<ModelUnit>,
+        given: &[(&str, f64)],
+    ) -> Result<ScriptValues, ScriptError> {
         parameters::check(&self.parameters, given)?;
-        Ok(ScriptValues::new(&self.loaded, given))
+        let uses_lengths = self.uses.lengths;
+        Ok(ScriptValues::new(
+            &self.parameters,
+            &self.loaded,
+            given,
+            uses_lengths,
+            model_unit,
+        ))
     }
 }
 
-/// Whether the `sdf` of the script `module` reads its input. It does if it uses `d`, or if it
-/// reads any storage buffer or texture, as only the input field has those. If this cannot be
-/// determined, the answer is yes.
-fn reads_input(module: &Module) -> bool {
-    let Some((handle, function)) = module
-        .functions
-        .iter()
-        .find(|(_, f)| f.name.as_deref() == Some(ENTRY_FUNCTION))
-    else {
-        return true;
-    };
-    let Ok(info) = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
-    )
-    .validate(module) else {
-        return true;
-    };
-    // This includes what is used by the functions that it calls.
-    let info = &info[handle];
-    let reads_d = function.expressions.iter().any(|(expression, kind)| {
-        matches!(kind, Expression::FunctionArgument(1)) && info[expression].ref_count > 0
-    });
-    let reads_field = module.global_variables.iter().any(|(global, variable)| {
-        let field = matches!(
-            variable.space,
-            naga::AddressSpace::Storage { .. } | naga::AddressSpace::Handle
-        );
-        field && !info[global].is_empty()
-    });
-    reads_d || reads_field
+/// What the `sdf` of a script uses, itself or in the functions that it calls.
+#[derive(Clone, Copy, Debug)]
+struct Uses {
+    /// Whether it reads its input: see [`Script::reads_input`].
+    input: bool,
+    /// Whether it uses lengths in real units, such as `mm`.
+    lengths: bool,
+}
+
+impl Uses {
+    /// What the `sdf` of the script `module` uses. It reads its input if it uses `d`, or if it
+    /// reads any storage buffer or texture, as only the input field has those. If this cannot be
+    /// determined, it is taken to use everything.
+    fn of(module: &Module) -> Self {
+        let everything = Self {
+            input: true,
+            lengths: true,
+        };
+        let Some((handle, function)) = module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some(ENTRY_FUNCTION))
+        else {
+            return everything;
+        };
+        let Ok(info) = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(module) else {
+            return everything;
+        };
+        // This includes what is used by the functions that it calls.
+        let info = &info[handle];
+        let reads_d = function.expressions.iter().any(|(expression, kind)| {
+            matches!(kind, Expression::FunctionArgument(1)) && info[expression].ref_count > 0
+        });
+        let used: Vec<_> = module
+            .global_variables
+            .iter()
+            .filter(|(global, _)| !info[*global].is_empty())
+            .map(|(_, variable)| variable)
+            .collect();
+        let reads_field = used.iter().any(|variable| {
+            matches!(
+                variable.space,
+                naga::AddressSpace::Storage { .. } | naga::AddressSpace::Handle
+            )
+        });
+        Self {
+            input: reads_d || reads_field,
+            lengths: (used.iter()).any(|variable| variable.binding == Some(MODEL_UNIT)),
+        }
+    }
 }
 
 /// Checks that the script's `sdf` takes a point and a distance, and returns a distance.
@@ -315,6 +374,8 @@ pub(crate) fn wgsl_type_name(module: &Module, ty: naga::Handle<naga::Type>) -> S
 
 #[cfg(test)]
 mod tests {
+    use distill_core::LengthUnit;
+
     use super::*;
 
     fn compile(source: &str) -> Result<Script, ScriptError> {
@@ -349,6 +410,30 @@ mod tests {
             "fn grow(d: f32) -> f32 { return d - 0.1; }
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return grow(d); }"
         ));
+    }
+
+    /// A model runs its steps again when its size changes, but only if a script uses a length in a
+    /// real unit, as a value or by itself.
+    #[test]
+    fn only_lengths_in_real_units_depend_on_the_models_size() {
+        let changes = |unit: &str, amount: &str| {
+            let script = compile(&format!(
+                "import distill::script::{{inches, mm, voxel_size}};
+                 @unit({unit}) override a: f32 = 2.0;
+                 fn unused() -> f32 {{ return mm(1.0); }}
+                 fn wall() -> f32 {{ return inches(1.0); }}
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return d - a - {amount}; }}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let unit = ModelUnit::new(3.0, LengthUnit::Centimetres).ok();
+            script.values(&[]).unwrap() != script.values_on(unit, &[]).unwrap()
+        };
+        for (unit, amount) in [("model", "mm(2.0)"), ("model", "wall()"), ("in", "2.0")] {
+            assert!(changes(unit, amount), "{unit} {amount}");
+        }
+        for amount in ["2.0", "voxel_size()"] {
+            assert!(!changes("model", amount), "{amount}");
+        }
     }
 
     #[test]

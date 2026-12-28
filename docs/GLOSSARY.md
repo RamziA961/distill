@@ -52,7 +52,7 @@ mean something specific here, and update its entry when the meaning changes.
   does not affect any of them.
 - **Size**: how large the model is in reality, if it was set. The object keeps it as the
   length of one model unit, in the unit that the user chose. It is the same in every
-  direction.
+  direction. A value with a unit, such as 2 mm, is turned into model units with it.
 - **Cell**: a cube of 8³ voxels. A field holds its value at the corners of every cell.
 - **Brick**: the individual voxels of one cell, held because the surface is near. Values in
   bricks are exact. Everywhere else, values are interpolated from the corners of the cell.

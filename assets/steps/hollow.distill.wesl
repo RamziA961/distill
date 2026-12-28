@@ -6,7 +6,8 @@
 
 import distill::sdf::shell;
 
-// The thickness of the wall, in model units.
+// The thickness of the wall.
+@unit(real)
 @starts_at(0.02 * size)
 @min(0.0)
 override thickness: f32 = 0.05;

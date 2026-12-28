@@ -162,6 +162,7 @@ impl StepRunner {
                 uniform(2),
                 uniform(3),
                 uniform(4),
+                uniform(5),
             ],
         );
 
@@ -385,7 +386,7 @@ impl StepRunner {
     /// The bind groups for the passes that run a script or choose its bricks. They hold `input`
     /// to read, `output` to write, the output's marks and both bands. They also hold `nudge`, in
     /// model units, which is how much to change values that are read outside the input's bricks,
-    /// and the script's `values`, if the step is a script.
+    /// and the script's `values` and the length of a model unit, if the step is a script.
     fn script_groups(
         &self,
         device: &wgpu::Device,
@@ -404,8 +405,11 @@ impl StepRunner {
         );
         // This is padded to 16 bytes, which a uniform buffer may need.
         let nudge = uniform_buffer(device, "distill step read nudge", &[nudge, 0.0, 0.0, 0.0]);
-        // This has to be bound even for a step that is not a script, although nothing reads it
+        // These have to be bound even for a step that is not a script, although nothing reads them
         // then.
+        let millimetres = values.map_or(0.0, ScriptValues::model_unit);
+        let model_unit = [millimetres, 0.0, 0.0, 0.0];
+        let model_unit = uniform_buffer(device, "distill step model unit", &model_unit);
         let values = values.map_or_else(|| vec![0; 4], ScriptValues::uniform);
         let values = filled_buffer(
             device,
@@ -437,6 +441,7 @@ impl StepRunner {
                     (2, &input_band),
                     (3, &nudge),
                     (4, &values),
+                    (5, &model_unit),
                 ],
             ),
         }

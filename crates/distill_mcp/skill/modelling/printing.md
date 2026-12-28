@@ -19,7 +19,14 @@ material. Where they say nothing, choose, and say what you assumed, rather than 
 **Set the size** with `set_size` when the user says how large the print is to be, such as 80
 mm tall, or the export comes out at the wrong size. Do it once the shape is there, as it is
 worked out from the result, and again after a step that makes the model larger. `measure`
-then gives this `size`. Steps stay in model units.
+then gives this `size`.
+
+A length in model units grows with the size. **Give one that must stay the same in its own
+unit**, such as a wall of 2 mm: `set_value` with `"value": 2, "unit": "mm"`, or `@unit(mm)`
+before a parameter of your own. Leave sizes and positions that belong to the design in model
+units, or parts drift apart when the size changes. Set the size first: without one, a model
+unit is taken for a millimetre. If such a length changes the outside of the model, `measure`
+afterwards, and set the size again if it is off.
 
 Export an STL for printing, and a glTF for a game or other 3D software: it keeps the size
 everywhere. An OBJ cannot say its unit. The answer to an export has `about_size`, which says
