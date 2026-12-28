@@ -1,5 +1,6 @@
-//! Everything that is drawn over the 3D view with egui: the editor's panels, the dialogs, the
-//! notices, and the keys.
+//! Everything that is drawn with egui: the editor's panels, the dialogs, the menus and the notices,
+//! as well as the keys. This may use any other part of the app, but only `main` uses this. The
+//! object, the commands and the exports therefore also work without a window.
 
 pub mod clipboard;
 #[cfg(not(target_family = "wasm"))]

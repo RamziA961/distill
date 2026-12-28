@@ -1,11 +1,12 @@
-//! The error for something that the user or an agent asked for and that could not be done.
+//! The error that the app gives to the user, or to an agent, when it cannot do what they asked.
 
-/// Why something could not be done, as a sentence to show to whoever asked for it.
+/// Why the app could not do what was asked, as a sentence that can be shown as it is.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{message}")]
 pub struct UserError {
     message: String,
-    /// Whether it will work once the steps have run. It should then be tried again.
+    /// Whether the only problem is that the steps are still running. The same request will then
+    /// work once they are done.
     not_ready: bool,
 }
 
@@ -17,6 +18,7 @@ impl UserError {
         }
     }
 
+    /// An error for a request that has to wait until the steps have run.
     pub fn not_ready(message: impl Into<String>) -> Self {
         Self {
             not_ready: true,

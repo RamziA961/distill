@@ -77,7 +77,7 @@ each is held with a Web Lock, which the browser releases when the page ends.
 
 Everything done to the object is a `Command`, expressed as data: opening, importing, saving,
 exporting, and every edit to the pipeline. All commands are carried out in one place,
-`command::run`, which answers with an `Outcome` or a `CommandError`. A command contains
+`command::run`, which answers with an `Outcome` or a `UserError`. A command contains
 everything it needs, so it never opens a dialog or asks a question.
 
 The history is made by comparing the steps before and after each command. The steps are also
@@ -99,7 +99,7 @@ the topmost one receives key presses, and the app's own shortcuts do not work un
 them are closed.
 
 The keymap is a single table that lists the app's actions and their keys. Keys and buttons
-both send its `Action`s, so nothing can be done only from the keyboard.
+both send the same `Action`s, so nothing can be done only from the keyboard.
 
 Each control has one place, which depends on what it affects. Controls for the whole object
 and for the app itself are in the top bar, and controls for the steps are in the pipeline

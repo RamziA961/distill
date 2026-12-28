@@ -1,6 +1,6 @@
-//! The Restore menu, with the unsaved changes that were left behind when the app ended without
-//! being closed, and the notice that tells the user about them. [`crate::recovery`] finds, keeps
-//! and removes the copies.
+//! The Restore menu. If the app crashes, its unsaved changes are left behind as a copy. The next
+//! time the app starts, a notice tells the user, and this menu lets them restore or discard each
+//! copy. The copies themselves are looked after by [`crate::recovery`].
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;

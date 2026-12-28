@@ -90,7 +90,7 @@ pub enum Exported {
     Files {
         dir: PathBuf,
         files: Vec<PathBuf>,
-        /// What the numbers in a mesh's file mean, as a sentence.
+        /// The unit of the numbers in a mesh's file, as a sentence for the user.
         about_size: Option<String>,
     },
     /// This many slices, each as a separate file in the folder `dir`.

@@ -301,8 +301,8 @@ pub fn note_other_changes(
     }
 }
 
-/// Undoes or redoes a change, and returns what it was. Edits that are still settling in
-/// the editor are put in first, as a change by the user, so they are the first to be undone.
+/// Undoes or redoes a change, and returns what it was. Edits that are still settling in the editor
+/// are put in first, as a change by the user, so they are the first to be undone.
 pub fn move_history(
     In(to): In<Move>,
     mut steps: Steps,

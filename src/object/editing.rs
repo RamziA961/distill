@@ -1,6 +1,9 @@
-//! What the user is typing or dragging, before it is put into the object. An edit to a script goes
-//! into the script's asset once it settles, in the same way as when a file changes. Compiling,
-//! showing errors and keeping the last version that compiled are therefore up to `distill_bevy`.
+//! What the user is typing or dragging, before it becomes a part of the object.
+//!
+//! Text that is typed into a script is not used at once, because it would show an error for every
+//! half-typed word. It is held in [`Editing`] until the user pauses, and then replaces the script,
+//! which `distill_bevy` compiles and runs. Saving must not lose what was typed last, so the code
+//! that saves calls [`Editing::flush`] first, which does not wait for the pause.
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
@@ -9,8 +12,8 @@ use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 /// appear for every half-typed word.
 const SETTLE_SECONDS: f64 = 0.2;
 
-/// Adds [`Editing`], and keeps it the same as the open object. Only the window has it: a job without
-/// one changes nothing by hand.
+/// Adds [`Editing`], and keeps it up to date with the open object. This is only added with a
+/// window, because nothing is typed without one.
 pub struct EditingPlugin;
 
 impl Plugin for EditingPlugin {
@@ -20,12 +23,12 @@ impl Plugin for EditingPlugin {
     }
 }
 
-/// What the user is in the middle of changing, before it is part of the object: the script that is
-/// open, and a size that is being typed. Commands put it in first, so that nothing is lost.
+/// The step that the user has selected, and what they are typing or dragging.
 #[derive(Resource, Debug, Default)]
 pub struct Editing {
     /// The step whose script is open, counted from 0.
     pub selected: usize,
+    /// The script of that step, or `None` if it does not run one.
     pub open: Option<OpenScript>,
     box_edit: Option<BoxEdit>,
 }

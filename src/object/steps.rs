@@ -1,6 +1,6 @@
-//! Changes the steps of the open object. When the list of steps
-//! changes, the same step stays open in the editor, and the same step stays previewed, even if
-//! they move.
+//! Changes the steps of the open object. When steps are added, moved or removed, the user keeps
+//! looking at the same ones: the step that is open in the editor stays open, and the step that is
+//! previewed stays previewed.
 
 use std::collections::BTreeMap;
 
@@ -53,7 +53,8 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {{
     )
 }
 
-/// The open object's steps, and what changes along with them.
+/// Everything that is needed to change the steps of the open object. Each function below that
+/// changes them takes this, and starts with [`Self::opened`].
 #[derive(SystemParam)]
 pub struct OpenSteps<'w, 's> {
     object: Option<Res<'w, OpenObject>>,
@@ -64,7 +65,7 @@ pub struct OpenSteps<'w, 's> {
     editing: Option<ResMut<'w, Editing>>,
 }
 
-/// The open object and its steps, and the same scripts to change.
+/// The open object, its steps, and the scripts of all steps.
 type Opened<'a> = (
     &'a OpenObject,
     &'a [PipelineStep],
@@ -72,7 +73,7 @@ type Opened<'a> = (
 );
 
 impl OpenSteps<'_, '_> {
-    /// Fails if there is no object, or if its steps cannot be changed yet.
+    /// The open object and its steps. Fails if no object is open, or if its steps have not loaded.
     fn opened(&mut self) -> Result<Opened<'_>, UserError> {
         let object =
             (self.object.as_deref()).ok_or_else(|| UserError::new("No object is open."))?;
@@ -159,11 +160,12 @@ pub fn set_values(In(values): In<Vec<NewValue>>, mut open: OpenSteps) -> Result<
     Ok(())
 }
 
-/// What a step that is added does.
+/// The kinds of step that can be added.
 #[derive(Clone, Debug)]
 pub enum NewStep {
-    /// Runs this script. Without one, it gets a script to start from.
+    /// A step that runs this script. If it is `None`, the step gets a short script to start from.
     Script(Option<String>),
+    /// A step that is built into the app and has no script.
     BuiltIn(Operation),
     /// The ready-made step of this name, with values that suit the model's size.
     ReadyMade(String),

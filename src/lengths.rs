@@ -14,7 +14,8 @@ impl Lengths {
         self.0.is_some()
     }
 
-    /// Lengths of a model whose units are this long, or that has no size.
+    /// Shows lengths in the unit of `model_unit`. If it is `None`, because the user has not set a
+    /// size for the model, they are shown in model units.
     pub fn new(model_unit: Option<ModelUnit>) -> Self {
         Self(model_unit)
     }

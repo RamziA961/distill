@@ -1,5 +1,6 @@
-//! The names and keys of all actions, in one table. Buttons send the same [`Action`] as the keys, so nothing can only be done with the
-//! keyboard. The tooltips and the help overlay get their keys from this table.
+//! The names and keys of all actions, in one table. Buttons send the same [`Action`] as the keys,
+//! so nothing can only be done with the keyboard. The tooltips and the help overlay get their keys
+//! from this table.
 //!
 //! There are two kinds of keys, so that typing in the editor never triggers an action:
 //!

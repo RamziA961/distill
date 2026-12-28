@@ -1,6 +1,9 @@
-//! What the user can ask the app to do. The keys and buttons in [`crate::ui`] send an [`Action`],
-//! as an agent also can, and whatever part of the app it is for carries it out. That part does not
-//! need to know where it came from.
+//! What the user can ask the app to do with a key or a button, such as "save" or "show the front".
+//! Pressing one sends an [`Action`] as a message, and the part of the app that it is for reads it.
+//! An agent can send all of them except "save", for which it has a command.
+//!
+//! An action is only a wish: "save" may first have to ask where to. Once everything is known, a
+//! change to the object is made with a [`crate::command::Command`].
 
 use bevy::prelude::*;
 

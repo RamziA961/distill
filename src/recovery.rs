@@ -1,6 +1,6 @@
 //! Keeps the unsaved changes of the open object safe from a crash. While there are any, a copy
 //! of them is kept. If a copy is left behind, the user is told about it once, when the app next
-//! starts. From then on, it can be restored or discarded, like the last few others.
+//! starts. The last few copies can be restored or discarded at any time.
 //!
 //! The changes come from [`Drafts`], and are also restored through it. This module knows nothing
 //! else about objects, and they know nothing about it. The copies themselves are handled by the
@@ -280,8 +280,8 @@ fn find_lost(mut recovery: ResMut<Recovery>) {
     recovery.start(Work::Find);
 }
 
-/// Says which copies were left behind, and restores and deletes those that the
-/// user picks. This goes one step at a time, whenever the store is free.
+/// Says which copies were left behind, and restores and deletes those that the user picks. This
+/// goes one step at a time, whenever the store is free.
 fn tend(
     mut recovery: ResMut<Recovery>,
     mut drafts: Drafts,

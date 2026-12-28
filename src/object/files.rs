@@ -1,5 +1,6 @@
 //! Opens an object file, a mesh or a blank object in place of the open object, and saves the
-//! open object. This is used by the file commands and by the window's dialogs.
+//! open object. Commands use [`replace_open`] and [`save_open`]. The window, which asks the user
+//! about unsaved changes, uses [`Models`] and [`save`] directly.
 
 use std::path::{Path, PathBuf};
 

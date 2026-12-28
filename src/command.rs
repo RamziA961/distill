@@ -1,13 +1,13 @@
-//! Carries out commands. They cover everything that can be done to the open object, as data. A
-//! [`Command`] comes from `distill_protocol`, which the app shares with its clients. It contains
-//! everything that is needed, so no dialog or question is left to ask. [`run`] is the only place
-//! where commands are carried out. It returns an [`Outcome`], or why the command could not be
-//! carried out.
+//! Carries out commands, such as "add a step" or "save". There is a [`Command`] for everything that
+//! can be done to the open object. The panels, the keys, the command line and connected agents send
+//! the same ones, so a change works in the same way wherever it was asked for.
 //!
-//! The pipeline window and the keys send commands as [`RunCommand`] messages, which run once per
-//! frame. If something goes wrong, it is shown as an error. If a path is needed, or if there are
-//! unsaved changes, they ask the user before they send the command. The control server runs
-//! commands as it receives them, and answers with the outcome.
+//! A command contains all that is needed to carry it out, so it never has to ask the user anything.
+//! The UI asks for a path, or about unsaved changes, before it sends one.
+//!
+//! There are two ways to send a command. The panels and keys write a [`RunCommand`] message, which
+//! runs in the same frame, and the user is shown an error if it fails. Code that needs the answer
+//! calls [`run`] or [`run_by`], and gets an [`Outcome`] or the reason why it failed.
 
 use bevy::{
     ecs::system::{RegisteredSystemError, SystemInput},
@@ -32,7 +32,7 @@ impl Plugin for CommandPlugin {
     }
 }
 
-/// A command to run in this frame, from the pipeline window or the keys.
+/// A command to run in this frame, from a panel or a key.
 #[derive(Message, Clone, Debug)]
 pub struct RunCommand(pub Command);
 
@@ -82,8 +82,8 @@ fn note(world: &mut World, by: Actor) {
     }
 }
 
-/// Takes `command` apart, and calls the function that does it. The object and the exports do not
-/// know about commands, so what they return is turned into an [`Outcome`] here.
+/// Calls the function that does what `command` asks, and turns what it returns into an [`Outcome`].
+/// Those functions belong to the object and the exports, which do not know about commands.
 fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, UserError> {
     let edit = match command {
         Command::New {
@@ -189,14 +189,16 @@ fn replace_object(
     done(world.run_system_cached_with(object::replace_open, (new, discard_unsaved)))
 }
 
-/// What a system returned that carries out a part of a command, or why it could not run.
+/// The result of asking Bevy to run a system. The outer error means that Bevy could not run it at
+/// all, and the inner one that it ran, but could not do what was asked.
 type Ran<I, T> = Result<Result<T, UserError>, RegisteredSystemError<I, Result<T, UserError>>>;
 
+/// Makes a single result of the two in [`Ran`], so that `?` can be used on it.
 fn ran<I: SystemInput, T>(result: Ran<I, T>) -> Result<T, UserError> {
     result.map_err(|error| UserError::new(format!("The command could not run: {error}")))?
 }
 
-/// The same as [`ran`], for a system that has nothing to say if it worked.
+/// The same as [`ran`], for a system that returns nothing if it worked.
 fn done<I: SystemInput>(result: Ran<I, ()>) -> Result<Outcome, UserError> {
     ran(result).map(|()| Outcome::Done)
 }

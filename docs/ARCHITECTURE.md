@@ -57,6 +57,10 @@ deliberately, and say why in the pull request.
 - **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
   window. Only the command line and the control server may wait. Work that is shared between
   threads goes through `parallel` in `distill_core`, because browsers have no threads.
+- **Nothing in the app depends on `src/ui` except `main.rs`**, which puts the app together.
+  The UI uses the object, the commands and the exports, and they work without a window, as
+  the command line needs. If one of them has something to tell the user, it returns it or
+  sends a message, and the UI shows it.
 - **`distill_core` does not use the GPU**, so CI can test it on the CPU.
 
 ## People and agents
