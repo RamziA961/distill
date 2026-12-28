@@ -1,4 +1,4 @@
-//! The editor's icons. All of them are from Phosphor, so they have the same size and weight.
+//! The app's icons. All of them are from Phosphor, so they have the same size and weight.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContext, egui};
@@ -116,7 +116,7 @@ impl Icon {
     }
 
     /// The icon at the size for the toolbar.
-    pub(super) fn large(self) -> egui::RichText {
+    pub fn large(self) -> egui::RichText {
         egui::RichText::new(self.glyph()).size(theme::ICON_SIZE)
     }
 }
@@ -128,9 +128,9 @@ fn fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// Gives each window in which the editor draws the icon font and the app's look. This takes
+/// Gives each window in which egui draws the icon font and the app's look. This takes
 /// effect in egui's next frame.
-pub(super) fn style_windows(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
+pub fn style_windows(mut contexts: Query<&mut EguiContext, Added<EguiContext>>) {
     for mut context in &mut contexts {
         let context = context.get_mut();
         context.set_fonts(fonts());

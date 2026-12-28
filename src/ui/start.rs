@@ -14,8 +14,7 @@ use crate::{
     recovery::Recovery,
     ui::{
         dialog,
-        editor::{Icon, picture},
-        theme::{self, Art, space},
+        theme::{self, Art, Icon, picture, space},
     },
 };
 

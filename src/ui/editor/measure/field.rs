@@ -11,7 +11,7 @@ use distill_bevy::{FieldAt, PipelineStatus, ReadbackError, SdfData, SdfPipeline,
 use distill_core::SparseField;
 
 use super::Measure;
-use crate::measure::{Reading, Totals};
+use crate::measure::{ModelTotals, Reading, Totals};
 
 /// What was last read of the field that the preview draws. This includes which model and step it
 /// is, a copy of it while a tool is on, whether it has changed since, and any read that is still
@@ -35,20 +35,6 @@ pub(super) struct FieldCopy {
     pub(super) field: Arc<SparseField>,
     /// The number of this copy, to distinguish it from the one before.
     pub(super) number: u64,
-}
-
-/// The [`Totals`] of the open model.
-#[derive(Resource, Default)]
-pub struct ModelTotals {
-    /// `None` until they have been computed for the first time, and while no model is open.
-    pub totals: Option<Totals>,
-    /// The model and the step that they are of. This may differ from what is previewed for a
-    /// frame after another step is chosen.
-    pub of: Option<(Entity, FieldAt)>,
-    /// Whether they are being computed again because the field has changed.
-    pub updating: bool,
-    /// While the section is on, the size of the rectangle around the solid where it is cut.
-    pub section: Option<Vec2>,
 }
 
 impl ModelField {

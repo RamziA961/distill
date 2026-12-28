@@ -13,6 +13,7 @@ use distill_core::{
 };
 
 pub use drafts::{Draft, DraftAnswered, Drafts};
+pub use editing::{Editing, EditingPlugin, OpenScript};
 use file::ObjectError;
 
 use crate::files::{Mark, Writer};
@@ -24,6 +25,7 @@ pub use steps::edit_steps;
 pub use window::{FileRequest, First, ObjectWindowPlugin, OpenExample};
 
 mod drafts;
+mod editing;
 pub mod examples;
 mod file;
 mod files;

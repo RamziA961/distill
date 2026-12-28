@@ -4,14 +4,8 @@
 //! status that agents read is filled in from it.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use bevy_egui::egui;
 use distill_bevy::{
     Coarsened, FACE_NAMES, GridRoom, Pipeline, PipelineStatus, SdfPipeline, VoxelResolution,
-};
-
-use crate::ui::{
-    editor::Icon,
-    theme::{self, Tone},
 };
 
 /// The components of the model's entity that say what may be wrong with it.
@@ -120,7 +114,7 @@ impl Warning {
     }
 
     /// What the warning means, and what to do about it.
-    fn hint(&self) -> &'static str {
+    pub fn hint(&self) -> &'static str {
         match self {
             Self::CutOff(_) => {
                 "The model goes on past the most room it can have there. That is as it should be \
@@ -158,27 +152,6 @@ fn faces(faces: [bool; 6]) -> Vec<&'static str> {
     named
         .filter_map(|(name, set)| set.then_some(name))
         .collect()
-}
-
-/// Lists `warnings`. Pointing at one explains it.
-pub fn list(ui: &mut egui::Ui, warnings: &[Warning]) {
-    for warning in warnings {
-        let text = format!("{} {}", Icon::Failed.glyph(), warning.text());
-        let text = egui::RichText::new(text).color(theme::WARNING.color);
-        ui.add(egui::Label::new(text).selectable(false))
-            .on_hover_text(warning.hint());
-    }
-}
-
-/// Lists `warnings` in a box of their own, for a panel. Pointing at one explains it.
-pub fn boxed(ui: &mut egui::Ui, warnings: &[Warning]) {
-    if warnings.is_empty() {
-        return;
-    }
-    let texts: Vec<_> = warnings.iter().map(Warning::text).collect();
-    let messages = texts.iter().zip(warnings);
-    let messages = messages.map(|(text, warning)| (text.as_str(), warning.hint()));
-    theme::messages(ui, Tone::Warning, messages);
 }
 
 #[cfg(test)]

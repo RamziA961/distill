@@ -5,10 +5,7 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::ui::{
-    editor::Icon,
-    theme::{ROUNDING, Tone, WARNING, padding, space, surface, text},
-};
+use crate::ui::theme::{Icon, ROUNDING, Tone, WARNING, padding, space, surface, text};
 
 /// The largest width of a notice, in logical pixels. Longer text is cut off.
 const WIDEST: f32 = 360.0;

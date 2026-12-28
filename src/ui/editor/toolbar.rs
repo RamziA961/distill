@@ -7,15 +7,19 @@ use bevy_egui::egui;
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
 use super::{
-    icon::Icon,
     legends::section_swatches,
-    measure::{Measure, ModelTotals, Tool},
+    measure::{Measure, Tool},
     size::SizeLabel,
 };
 use crate::{
     lengths::{self, Lengths},
+    measure::ModelTotals,
     object::OpenObject,
-    ui::{keymap::Action, theme::space},
+    ui::{
+        keymap::Action,
+        length_field::length_field,
+        theme::{Icon, space},
+    },
     view::{
         lighting::CameraLight,
         scene::{FloorSpacing, ShowFloor},
@@ -71,7 +75,7 @@ pub(super) struct Shown<'w> {
 
 impl Shown<'_> {
     pub(super) fn lengths(&self) -> Lengths {
-        Lengths::of(self.object.as_deref())
+        Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
     }
 }
 
@@ -211,7 +215,7 @@ fn power_of_ten(value: f32) -> String {
 fn thin_wall_threshold(ui: &mut egui::Ui, threshold: &mut f32, lengths: Lengths) {
     let shown = lengths::rounded(f64::from(lengths.shown(*threshold)), 6);
     let range = f64::from(lengths.shown(1e-6))..=f64::from(f32::MAX);
-    let (field, typed) = lengths::field(ui, shown, range, &lengths.suffix());
+    let (field, typed) = length_field(ui, shown, range, &lengths.suffix());
     field.on_hover_text(format!(
         "Mark walls thinner than this, in {}",
         lengths.unit()

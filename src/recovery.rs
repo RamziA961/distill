@@ -21,8 +21,8 @@ use crate::{
     files,
     object::{Draft, DraftAnswered, Drafts},
     ui::{
-        editor::Icon,
         notice::{Kind, Notice, Notices},
+        theme::Icon,
     },
 };
 pub use place::Place;

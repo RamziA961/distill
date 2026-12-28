@@ -15,7 +15,7 @@ use bevy::{
 use distill_bevy::SdfPipeline;
 
 use crate::{
-    ui::editor::ModelTotals,
+    measure::ModelTotals,
     view::camera::{CameraControls, MainCamera, orbit::OrbitCamera},
 };
 

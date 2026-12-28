@@ -18,9 +18,8 @@ pub use distill_protocol::{Command, Outcome};
 
 use crate::{
     files::ClaimError,
-    object::{self, Actor, Move},
+    object::{self, Actor, Editing, Move},
     output::{self, ExportKind, ExportRequest, SlicesAs},
-    ui::editor::Editor,
 };
 
 pub struct CommandPlugin;
@@ -104,10 +103,10 @@ pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome,
 }
 
 fn settle_typing(world: &mut World) {
-    if world.contains_resource::<Editor>() {
-        world.resource_scope(|world, mut editor: Mut<Editor>| {
+    if world.contains_resource::<Editing>() {
+        world.resource_scope(|world, mut editing: Mut<Editing>| {
             if let Some(mut sources) = world.get_resource_mut::<Assets<ScriptSource>>() {
-                editor.flush(&mut sources);
+                editing.flush(&mut sources);
             }
         });
     }

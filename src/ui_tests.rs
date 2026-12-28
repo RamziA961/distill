@@ -38,7 +38,7 @@ use kittest::{AccessKitNode, NodeT, Queryable, State};
 
 use crate::{
     object::First,
-    ui::editor::{BLANK, Icon},
+    ui::{editor::BLANK, theme::Icon},
 };
 
 /// The app, running for a test.

@@ -13,7 +13,7 @@ use distill_core::{
 };
 
 use super::{
-    Actor, OpenObject,
+    Actor, Editing, OpenObject,
     drafts::Draft,
     file::{self, ObjectError, Source},
     file_name,
@@ -22,7 +22,6 @@ use crate::{
     command::{Command, CommandError, Outcome},
     files::{Mark, Writer},
     object::examples::Example,
-    ui::editor::Editor,
     view::source_view::source_view,
 };
 
@@ -48,7 +47,7 @@ pub struct Models<'w, 's> {
     sources: ResMut<'w, Assets<ScriptSource>>,
     targets: Query<'w, 's, &'static SdfPipeline>,
     /// This does not exist without a window.
-    editor: Option<ResMut<'w, Editor>>,
+    editing: Option<ResMut<'w, Editing>>,
 }
 
 impl Models<'_, '_> {
@@ -61,7 +60,7 @@ impl Models<'_, '_> {
     /// it has unsaved changes. The edits continue to settle.
     pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
         let mut steps = object.steps(&self.pipelines, &self.sources)?;
-        if let Some((typed_in, text)) = self.editor.as_ref().and_then(|editor| editor.typing())
+        if let Some((typed_in, text)) = self.editing.as_ref().and_then(|editing| editing.typing())
             && let Some(pipeline) = self.pipelines.get(&object.pipeline)
         {
             for (step, file) in pipeline.steps.iter().zip(&mut steps) {
@@ -86,13 +85,13 @@ impl Models<'_, '_> {
 
     /// Puts edits that are still settling in the editor into `object`, because they are part of
     /// what is saved or lost.
-    pub(super) fn flush_editor(&mut self, object: Option<&mut OpenObject>) {
-        let Some(editor) = self.editor.as_mut() else {
+    pub(super) fn flush_edits(&mut self, object: Option<&mut OpenObject>) {
+        let Some(editing) = self.editing.as_mut() else {
             return;
         };
-        editor.flush(&mut self.sources);
+        editing.flush(&mut self.sources);
         if let Some(object) = object
-            && let Some(size) = editor.take_box_size(object.model)
+            && let Some(size) = editing.take_box_size(object.model)
             && let Err(error) = self.resize(object, size)
         {
             error!("Could not set the work box's size: {error}");
@@ -212,8 +211,8 @@ impl Models<'_, '_> {
             .pipelines
             .add(file::pipeline_of(&file.steps, &mut self.sources));
         let model = self.spawn_model(source, target(&pipeline, file.model_unit));
-        if let Some(editor) = self.editor.as_mut() {
-            editor.object_replaced();
+        if let Some(editing) = self.editing.as_mut() {
+            editing.object_replaced();
         }
         self.commands.insert_resource(OpenObject {
             path,
@@ -339,7 +338,7 @@ pub fn run_file_command(
     mut object: Option<ResMut<OpenObject>>,
     mut models: Models,
 ) -> Result<Outcome, CommandError> {
-    models.flush_editor(object.as_deref_mut());
+    models.flush_edits(object.as_deref_mut());
     let discard_unsaved = match command {
         Command::New {
             discard_unsaved, ..
@@ -530,16 +529,16 @@ mod tests {
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
-        world.init_resource::<Editor>();
+        world.init_resource::<Editing>();
         world
             .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
             .unwrap();
         let typed_on = world.resource::<OpenObject>().model;
-        world.resource_mut::<Editor>().hold_box_size(typed_on, 5.0);
+        world.resource_mut::<Editing>().hold_box_size(typed_on, 5.0);
 
         world
             .run_system_once(|mut models: Models, mut object: ResMut<OpenObject>| {
-                models.flush_editor(Some(&mut *object));
+                models.flush_edits(Some(&mut *object));
                 assert!(models.unsaved(&object));
             })
             .unwrap();

@@ -9,7 +9,7 @@ use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepKind};
 use distill_core::{ModelUnit, object::BuiltIn};
 use distill_protocol::NewValue;
 
-use super::{OpenObject, size::ModelSize};
+use super::{Editing, OpenObject, size::ModelSize};
 use crate::{
     command::{Command, CommandError, Outcome},
     lengths,
@@ -17,7 +17,6 @@ use crate::{
         operation,
         ready_made::{self, READY_MADE},
     },
-    ui::editor::Editor,
 };
 
 /// The initial script of a new step.
@@ -61,7 +60,7 @@ pub fn edit_steps(
     mut pipelines: ResMut<Assets<Pipeline>>,
     mut sources: ResMut<Assets<ScriptSource>>,
     mut targets: Query<&mut SdfPipeline>,
-    mut editor: Option<ResMut<Editor>>,
+    mut editing: Option<ResMut<Editing>>,
     mut size: ModelSize,
 ) -> Result<Outcome, CommandError> {
     let object = object.ok_or_else(|| CommandError::new("No object is open."))?;
@@ -150,9 +149,9 @@ pub fn edit_steps(
     let mut preview = target.preview;
     StepList {
         steps: &mut pipeline.steps,
-        selected: editor
+        selected: editing
             .as_deref_mut()
-            .map_or(&mut no_selection, Editor::selected_mut),
+            .map_or(&mut no_selection, |editing| &mut editing.selected),
         preview: &mut preview,
     }
     .apply(edit);

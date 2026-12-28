@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     command::{Command, RunCommand},
-    object::{History, OpenObject},
+    object::{Editing, History, OpenObject},
     recovery::Recovery,
     ui::{keymap::Action, notice, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
@@ -110,9 +110,9 @@ impl Model<'_, '_> {
     }
 
     /// The selected step, and its position in the pipeline.
-    fn selected(&self, editor: &Editor) -> Option<(usize, &PipelineStep)> {
-        let step = self.pipeline()?.steps.get(editor.selected)?;
-        Some((editor.selected, step))
+    fn selected(&self, editing: &Editing) -> Option<(usize, &PipelineStep)> {
+        let step = self.pipeline()?.steps.get(editing.selected)?;
+        Some((editing.selected, step))
     }
 
     /// Why the step number `step` could not run, if that is the case.
@@ -150,6 +150,7 @@ impl Model<'_, '_> {
 pub(super) fn draw_editor(
     mut contexts: EguiContexts,
     mut editor: ResMut<Editor>,
+    mut editing: ResMut<Editing>,
     model: Model,
     mut history: ResMut<History>,
     mut recovery: Option<ResMut<Recovery>>,
@@ -170,6 +171,7 @@ pub(super) fn draw_editor(
         top_bar::contents(
             ui,
             &mut editor,
+            &mut editing,
             &model,
             &history,
             recovery.as_deref_mut(),
@@ -193,8 +195,8 @@ pub(super) fn draw_editor(
             // Keep the panel as wide as the user left it, however little there is in it.
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
-                pipeline::steps(ui, &editor, &model, &mut requests, &mut actions);
-                pipeline::selected_step(ui, &editor, &model, &mut actions);
+                pipeline::steps(ui, &editing, &model, &mut requests, &mut actions);
+                pipeline::selected_step(ui, &editing, &model, &mut actions);
             });
         });
     egui::Panel::bottom("script")
@@ -205,7 +207,7 @@ pub(super) fn draw_editor(
             // Keep the panel as tall as the user left it, however little there is to show for
             // the step.
             ui.expand_to_include_rect(ui.max_rect());
-            script::contents(ui, &mut editor, &model, now);
+            script::contents(ui, &mut editor, &mut editing, &model, now);
         });
     editor.show_pipeline = show_pipeline;
     if show_script != docked {
@@ -233,7 +235,7 @@ pub(super) fn draw_editor(
     if actions.dragging {
         history.hold(now);
     }
-    apply(&mut editor, actions, &mut commands);
+    apply(&mut editing, actions, &mut commands);
     fit_camera(&mut camera, &window, view);
     Ok(())
 }
@@ -250,9 +252,9 @@ fn root_ui(ctx: &egui::Context) -> egui::Ui {
 }
 
 /// Applies what the user did to the editor, and sends the changes to the pipeline.
-fn apply(editor: &mut Editor, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
+fn apply(editing: &mut Editing, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
     if let Some(step) = actions.select {
-        editor.selected = step;
+        editing.selected = step;
     }
     commands.write_batch(actions.commands.into_iter().map(RunCommand));
 }

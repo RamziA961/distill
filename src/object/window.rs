@@ -21,10 +21,8 @@ use crate::{
     command::{CommandFailed, run_sent},
     files::{self, Picked, Picking, is_written_since, starting_in},
     object::examples::Example,
-    ui::{dialog, export_panel::ExportPanel},
+    ui::{dialog, export_panel::ExportPanel, theme},
 };
-
-use crate::ui::theme;
 
 /// What the window adds: opening a first object or mesh, the file dialogs, the questions about
 /// unsaved changes, the window's title, and closing the window.
@@ -167,7 +165,7 @@ struct Desk<'w, 's> {
 impl Desk<'_, '_> {
     /// Does `next`. If it would lose changes, asks about them first.
     fn go_on(&mut self, next: Next) {
-        self.models.flush_editor(self.object.as_deref_mut());
+        self.models.flush_edits(self.object.as_deref_mut());
         let object = self.object.as_deref();
         if object.is_some_and(|object| self.models.unsaved(object)) {
             self.prompts.asking = Asking::Unsaved { next, answer: None };
@@ -216,7 +214,7 @@ impl Desk<'_, '_> {
     /// Saves the object at `path`, or where it was last saved. Returns whether this worked, and
     /// tells the user if it did not.
     fn save(&mut self, path: Option<PathBuf>) -> bool {
-        self.models.flush_editor(self.object.as_deref_mut());
+        self.models.flush_edits(self.object.as_deref_mut());
         let saved = save(
             self.object.as_deref_mut(),
             path,

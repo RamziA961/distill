@@ -18,22 +18,22 @@ use distill_bevy::{Pipeline, PipelineStatus};
 use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
-use crate::output::{
-    ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export, units::MeshUnits,
-};
 use crate::{
     command::{CommandError, Outcome, run_sent},
     files::{self, Picking, starting_in},
     lengths::Lengths,
     object::{ModelSize, OpenObject},
+    output::{
+        ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export, units::MeshUnits,
+    },
     ui::{
         dialog,
-        editor::Icon,
         keymap::Action,
         notice::{Kind, Notice, Notices},
-        theme::{self, PRIMARY, ROUNDING, Tone, padding, space},
+        theme::{self, Icon, PRIMARY, ROUNDING, Tone, padding, space},
+        warning_list,
     },
-    warnings::{self, ModelWarnings, Warning},
+    warnings::{ModelWarnings, Warning},
 };
 
 pub struct ExportPanelPlugin;
@@ -436,7 +436,8 @@ fn draw_panel(
                     let about = about(panel.format, panel.slices);
                     theme::quiet(ui, about);
                     if let Some(sides) = sides {
-                        let lengths = Lengths::of(object.as_deref());
+                        let lengths =
+                            Lengths::new(object.as_ref().and_then(|object| object.model_unit()));
                         if size(ui, sides, lengths) {
                             requests.write(Action::Size);
                         }
@@ -451,7 +452,7 @@ fn draw_panel(
                 });
                 // They do not stop an export, as the model may be meant to be so.
                 if let Some(warnings) = warnings.now() {
-                    warnings::boxed(ui, &warnings);
+                    warning_list::boxed(ui, &warnings);
                 }
                 if let Some(error) = &panel.error {
                     theme::message(ui, Tone::Error, &error.to_string());

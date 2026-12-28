@@ -39,7 +39,7 @@ impl View<'_, '_> {
         Some(Frame {
             model: copy.model,
             field,
-            lengths: Lengths::of(self.object.as_deref()),
+            lengths: Lengths::new(self.object.as_ref().and_then(|object| object.model_unit())),
             world_from_grid: *world_from_grid,
             view: self.pointer.view(),
             cursor: self.pointer.cursor(),

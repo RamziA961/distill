@@ -3,7 +3,7 @@
 use bevy_egui::egui;
 
 use super::TestApp;
-use crate::ui::editor::Icon;
+use crate::ui::theme::Icon;
 
 const TITLE: &str = "Connect an agent";
 

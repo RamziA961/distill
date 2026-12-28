@@ -16,11 +16,8 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 use distill_core::object::{ScriptFile, StepFile};
 
-use super::{OpenObject, file::step_of};
-use crate::{
-    command::{CommandError, Outcome},
-    ui::editor::Editor,
-};
+use super::{Editing, OpenObject, file::step_of};
+use crate::command::{CommandError, Outcome};
 
 use describe::{Merge, describe};
 
@@ -309,11 +306,11 @@ pub fn note_other_changes(
 pub fn move_history(
     In(to): In<Move>,
     mut steps: Steps,
-    editor: Option<ResMut<Editor>>,
+    editing: Option<ResMut<Editing>>,
     mut targets: Query<&mut SdfPipeline>,
 ) -> Result<Outcome, CommandError> {
-    if let Some(mut editor) = editor {
-        editor.flush(&mut steps.sources);
+    if let Some(mut editing) = editing {
+        editing.flush(&mut steps.sources);
     }
     steps.note(Actor::You);
     let (pipeline, model) = steps

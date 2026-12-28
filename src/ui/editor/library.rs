@@ -18,10 +18,12 @@ use crate::{
         ModelSize, OpenObject, operation,
         ready_made::{Category, READY_MADE, ReadyMade, in_words},
     },
-    ui::{dialog, keymap::Action},
+    ui::{
+        dialog,
+        keymap::Action,
+        theme::{self, PRIMARY, padding, picture, space},
+    },
 };
-
-use crate::ui::theme::{self, PRIMARY, padding, space};
 
 /// The button that adds a step with a blank script.
 pub const BLANK: &str = "Blank script";
@@ -135,15 +137,6 @@ fn built_in_card(ctx: &egui::Context, operation: Operation) -> Card {
             ready_made: None,
         },
     }
-}
-
-pub fn picture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .expect("the pictures are PNGs")
-        .into_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
-    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
 /// Draws the window while it is open, and sends the command for the step that was chosen. For a

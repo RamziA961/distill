@@ -7,14 +7,15 @@ use distill_bevy::{FieldAt, Pipeline, SdfPipeline};
 use distill_core::{LengthUnit, ModelUnit};
 use distill_protocol::{Command, Side};
 
-use super::measure::ModelTotals;
 use crate::{
     command::RunCommand,
     lengths::{self, Lengths},
+    measure::ModelTotals,
     object::{ModelSize, OpenObject, along},
     ui::{
         dialog,
         keymap::Action,
+        length_field::length_field,
         theme::{self, space},
     },
 };
@@ -150,7 +151,7 @@ fn label(
             _ => return,
         }
     };
-    let lengths = Lengths::of(Some(&object));
+    let lengths = Lengths::new(object.model_unit());
     label.0 = sides.map(|sides| (model, lengths.sides(&sides.to_array())));
 }
 
@@ -264,7 +265,7 @@ fn fields(ui: &mut egui::Ui, edit: &mut Edit, sides: Vec3) -> bool {
             let range = ModelUnit::MILLIMETRES;
             let label = ui.label(name);
             let range = limit(range.start())..=limit(range.end());
-            let (field, typed) = lengths::field(ui, shown, range, "");
+            let (field, typed) = length_field(ui, shown, range, "");
             field.labelled_by(label.id);
             if let Some(size) = typed {
                 edit.typed = Some((side, size));

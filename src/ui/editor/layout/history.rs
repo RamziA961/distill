@@ -7,7 +7,7 @@ use super::Actions;
 use crate::{
     command::Command,
     object::{Actor, History},
-    ui::{editor::icon::Icon, keymap::Action},
+    ui::{keymap::Action, theme::Icon},
 };
 
 /// The most that the list of changes grows before it scrolls, in logical pixels.

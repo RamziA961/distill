@@ -9,14 +9,8 @@ use distill_bevy::{
     SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
 };
 
-use super::{
-    measure::ModelTotals,
-    toolbar::{MARGIN, Shown},
-};
-use crate::{
-    lengths::Lengths,
-    warnings::{self, Warning},
-};
+use super::toolbar::{MARGIN, Shown};
+use crate::{lengths::Lengths, measure::ModelTotals, ui::warning_list, warnings::Warning};
 
 /// How long the spinner takes to fade in and out, in seconds. This is long enough for the
 /// spinner to be barely visible during a change that only takes a few frames.
@@ -40,7 +34,7 @@ pub(super) fn draw_legends(
         .show(ctx, |ui| {
             ui.scope(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                warnings::list(ui, warnings);
+                warning_list::list(ui, warnings);
             });
             match *shown.preview {
                 // The mesh has its own colour.

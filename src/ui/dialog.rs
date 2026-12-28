@@ -3,10 +3,7 @@
 
 use bevy_egui::egui;
 
-use crate::ui::{
-    editor::Icon,
-    theme::{self, padding, space},
-};
+use crate::ui::theme::{self, Icon, padding, space};
 
 /// The width of a dialog without its margins, in logical pixels.
 pub const WIDTH: f32 = 340.0;
