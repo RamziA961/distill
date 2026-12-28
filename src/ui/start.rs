@@ -1,7 +1,6 @@
 //! What the app shows when it opens with nothing: a dialog with a card for each way to begin. It
 //! goes away once an object is open, whoever opened it. If the user closes it, it does not come
-//! back until the next start, as the File menu
-//! can open, start and import too.
+//! back until the next start, as the File menu can open, start and import too.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};

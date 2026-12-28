@@ -1,6 +1,26 @@
-//! The app. This file sets up its plugins, window, camera and lights, and the modules for the
-//! open object, the editor, exports and the control server. For a job from the command line that
-//! runs without a window, it only sets up what is needed for that.
+//! The distill app: a window in which a list of steps turns a mesh into another model.
+//!
+//! The other crates do the heavy work. `distill_bevy` computes the model and draws it, and
+//! `distill_core` reads and writes the files. The app is what the user sees and works with around
+//! that: the open object, the panels, exports, the command line, and the control server for agents.
+//!
+//! # What happens when something is changed
+//!
+//! 1. A button, a key, the command line or an agent sends a command, such as "add a step".
+//! 2. [`command`] carries it out. It changes the [`object::OpenObject`], and [`object::History`]
+//!    records what changed.
+//! 3. `distill_bevy` notices that the steps are different, and runs them.
+//! 4. Once they have run, the 3D view shows the result, and [`measure`] and [`output`] can read it.
+//!
+//! # Where to start reading
+//!
+//! - [`object`] is the open object, which everything else is about.
+//! - [`ui`] is all that is drawn in the window, except for the model. Only this file uses it, so
+//!   the rest also works without a window.
+//! - [`remote`] is how agents use the app, and [`cli`] is the command line.
+//!
+//! This file puts the parts together, for one of the two ways to run: with a window, or without one
+//! for a job from the command line.
 
 use bevy::{prelude::*, window::PresentMode};
 use clap::Parser;

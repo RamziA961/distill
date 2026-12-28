@@ -21,6 +21,27 @@ This page explains how to build, check and profile distill.
 | `mise run test-gpu` | Runs the tests that need a GPU, one at a time. Name areas to run only their tests, as in `mise run test-gpu budget`. `--quick` leaves out the slow ones. `--list` shows the areas. `--parallel` runs several at once, which is faster but can make the desktop stutter |
 | `mise run ci` | Runs everything that CI runs |
 
+## Finding your way in the code
+
+The [Rust docs](https://ramzia961.github.io/distill/docs/) are the way into the code. Each
+crate's front page says what it is for and explains the words that it uses.
+`cargo doc --workspace --no-deps --open` builds them for the code that you have. A good
+order is:
+
+1. [`distill`](https://ramzia961.github.io/distill/docs/distill/index.html), the app: what
+   happens when something is changed, from the button to the picture.
+2. [`distill_core`](https://ramzia961.github.io/distill/docs/distill_core/index.html): what
+   a field is, with a small example that goes from a mesh to a field and back.
+3. [`distill_bevy`](https://ramzia961.github.io/distill/docs/distill_bevy/index.html): how a
+   model is kept up to date and drawn.
+4. [`distill_gpu`](https://ramzia961.github.io/distill/docs/distill_gpu/index.html): how the
+   GPU does the work. Every
+   [shader](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/index.html) has a
+   page too.
+
+Read [Architecture](ARCHITECTURE.md) for the rules that the code follows and the reasons for
+them. To add something, start with [Extending](EXTENDING.md) instead.
+
 ## Tests
 
 Each crate's tests are next to its code or in its `tests/` folder. Tests that need a GPU
@@ -82,6 +103,25 @@ the kernel's performance counters, which most distributions do not let users acc
 allow it until the next reboot, run `sudo sysctl kernel.perf_event_paranoid=1`. Samply has
 to launch the app itself, because attaching to a running app fails.
 
+### When the GPU is slow
+
+samply only sees the CPU. To see how long the work on the GPU takes, log each stage, and
+compare the times at the start of the lines:
+
+```sh
+RUST_LOG=distill_bevy=debug,distill_bevy::slabs=info \
+  cargo run --release -- measure --headless --volume assets/objects/cow.distill
+```
+
+This shows the rough look, the voxelizing and the runs of the steps, and whether any of them
+happened more than once. A step that runs again needed more bricks or read further than was
+measured. Without `distill_bevy::slabs=info`, it also shows every part that the work was
+split into.
+
+If the model is slow to draw and not to compute, choose the view **Step count** in the
+toolbar. It shows where rays need many samples. The cause is often a step that makes the
+field steep, which the status reports as `steepness`.
+
 ## In a browser
 
 The app can also be built for `wasm32-unknown-unknown`, to run in a browser with WebGPU.
@@ -93,6 +133,25 @@ needs Node.js.
 
 `mise run web-build` creates a folder of files that any web server can serve from any path.
 The files are small to download but slow to build, and the server should compress them.
+
+### On a phone, a tablet or another computer
+
+Browsers only let a page use the GPU if it comes from this computer or over https. To open
+the page on another device, make a certificate for this computer's address in your network,
+which is `192.168.1.20` here, and serve the page with it:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=distill" \
+  -addext "subjectAltName=IP:192.168.1.20" \
+  -keyout target/key.pem -out target/cert.pem
+mise run web -- --release --address 0.0.0.0 \
+  --tls-key-path "$PWD/target/key.pem" --tls-cert-path "$PWD/target/cert.pem"
+```
+
+Then open <https://192.168.1.20:8080> on the device, and accept the warning about the
+certificate. If the page cannot be reached, a firewall may be blocking the port. Anyone in
+the network can open the page while this runs, so stop it when you are done. Safari may keep
+showing an old version of the page: add something new to the address, such as `?2`.
 
 Code that differs in the browser is behind `cfg(target_family = "wasm")`. A web page cannot
 wait for the GPU, start threads or read the clock with `std::time::Instant`, so use Bevy's

@@ -27,6 +27,7 @@ pub enum Source {
     Blank(WorkBox),
 }
 
+/// Why a file could not be opened as an object, imported or saved.
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectError {
     #[error("{0}")]

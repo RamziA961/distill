@@ -35,6 +35,7 @@ impl Plugin for NoticePlugin {
 #[derive(Resource, Default)]
 pub struct Notices(Vec<Notice>);
 
+/// A short message to the user, which goes away by itself.
 pub struct Notice {
     /// What the notice is about. There is only one notice at a time for each subject.
     pub about: &'static str,
@@ -46,6 +47,7 @@ pub struct Notice {
     pub seconds: f32,
 }
 
+/// What a notice is about, which gives it its colour and icon.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
     /// Something has been done.

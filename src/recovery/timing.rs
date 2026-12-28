@@ -7,6 +7,7 @@ use bevy::platform::time::Instant;
 /// The longest time between attempts that fail.
 const LONGEST_WAIT: Duration = Duration::from_mins(1);
 
+/// When to look for changes next. After a failure, this is later each time, up to [`LONGEST_WAIT`].
 pub struct Timing {
     /// How often to look for changes.
     every: Duration,

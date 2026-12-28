@@ -44,14 +44,17 @@ impl OrbitCamera {
         }
     }
 
+    /// The direction in which the camera looks.
     pub fn rotation(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
     }
 
+    /// Where the camera is.
     pub fn eye(&self) -> Vec3 {
         self.target + self.rotation() * Vec3::Z * self.distance
     }
 
+    /// The transform that puts the camera there.
     pub fn transform(&self) -> Transform {
         Transform::from_translation(self.eye()).with_rotation(self.rotation())
     }

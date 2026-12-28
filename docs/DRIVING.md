@@ -54,9 +54,10 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
   If the app cannot write there, the folder is in `distill/output/` in your cache folder,
   such as `~/.cache`. They appear a moment after the answer that names them.
 
-The parameters and answers of every method, and every command, are defined in
-`crates/distill_protocol/src/` with their JSON schemas. The form of the messages is in
-`message.rs` there, and the sockets are in `crates/distill_local/src/connection.rs`.
+The parameters and answers of every method, and every command, are described in the
+[docs of `distill_protocol`](https://ramzia961.github.io/distill/docs/distill_protocol/index.html),
+and how to connect in
+[those of `distill_local`](https://ramzia961.github.io/distill/docs/distill_local/index.html).
 
 ## MCP server
 

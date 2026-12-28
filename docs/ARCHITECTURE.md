@@ -6,7 +6,7 @@ from an empty field.
 
 This page is the overview. It covers the rules the code follows, the crates, and how a mesh
 becomes a model. Each area also has its own page, which explains why it is built the way it
-is and where to find its code:
+is:
 
 | Area | Covers |
 | --- | --- |
@@ -17,9 +17,11 @@ is and where to find its code:
 | [File formats](architecture/FILE_FORMATS.md) | How saved files can change, and how old ones are brought up to date. |
 
 These pages describe what the code does today and why. They do not explain how each part
-works inside; the `//!` comment at the top of each module does that. When a change makes one
-of these pages out of date, update the page in the same change. [GLOSSARY.md](GLOSSARY.md)
-defines the terms.
+works inside, or where it is in the code. The comment at the top of each module and the
+[Rust docs](https://ramzia961.github.io/distill/docs/) do that, and
+[Developing](DEVELOPING.md#finding-your-way-in-the-code) says where to start. When a change
+makes one of these pages out of date, update the page in the same change.
+[GLOSSARY.md](GLOSSARY.md) defines the terms.
 
 ## Rules
 
@@ -155,5 +157,3 @@ off, because steps range from light to very heavy and only the GPU knows how man
 they fill. For this reason, the work of steps is also cut into submissions of a fixed size,
 whatever the estimate says. A bad estimate then only holds up the desktop for a moment,
 whereas a single long submission could make the driver stop the app.
-
-Code: `crates/distill_bevy/src/render_jobs.rs` and `crates/distill_bevy/src/slabs.rs`.

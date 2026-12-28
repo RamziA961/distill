@@ -26,6 +26,7 @@ impl UserError {
         }
     }
 
+    /// Whether the same request will work once the steps have run.
     pub fn is_not_ready(&self) -> bool {
         self.not_ready
     }

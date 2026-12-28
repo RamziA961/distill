@@ -1,4 +1,5 @@
-//! How the app sets up the GPU.
+//! How the app sets up the GPU, and what it tells the web page about it: when the first picture is
+//! drawn, and why the app stopped if the GPU fails.
 
 use bevy::{
     prelude::*,

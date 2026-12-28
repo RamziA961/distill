@@ -15,8 +15,9 @@ mean something specific here, and update its entry when the meaning changes.
   place of a mesh's bounds, so it determines the size of the voxels. Shapes can extend past
   it.
 - **Pipeline**: a model's steps, in order.
-- **Step**: one script, run over the whole field. It reads what the previous step wrote and
-  writes the input for the next one. Steps are counted from 0.
+- **Step**: one change to the whole field, made by a script or by a built-in operation. It
+  reads what the previous step wrote and writes the input for the next one. Steps are
+  counted from 0.
 - **Script**: a WESL file that defines `fn sdf(p, d) -> f32`. The function runs at each
   point `p` and receives `d`, the distance that the previous steps produced there. The
   script's parameters are its `override` declarations.
@@ -25,8 +26,11 @@ mean something specific here, and update its entry when the meaning changes.
 - **Ready-made step**: a script that comes with the app and can be added as a step. Its
   values start out suited to the model. This is different from a built-in step, which has no
   script.
+- **Built-in step**: a step that does what no script can, because it needs to see more of
+  the model than one point. There are two: one measures distances again, and one removes
+  crumbs.
 - **Library**: the WESL modules that scripts can import (`distill::sdf`, `space`, `noise`,
-  `pattern` and `script`).
+  `pattern`, `lattice` and `script`).
 - **Model**: the shape that the pipeline makes from the source. In the app, it is the open
   object's entity, which holds the mesh, the SDF and the preview.
 - **Result**: the output of the last step. The result is what gets drawn, exported and
@@ -72,8 +76,8 @@ mean something specific here, and update its entry when the meaning changes.
 
 - **Run**: one computation of every step, in order, starting from the voxelized mesh.
 - **Settled**: the pipeline is settled when it matches the latest request. Every enabled
-  step's current script has compiled, and the last run has finished. Wait for this before
-  you look at the model or measure it.
+  step's current script has compiled or failed to, and the last run has finished. Wait for
+  this before you look at the model or measure it.
 - **Rough look**: a quick estimate made before the mesh is voxelized. The mesh is voxelized
   only at the corners of cells, over the largest box the grid may take, and the steps run on
   those corners. The outcome shows how far the result reaches, which is used to fit the
@@ -99,5 +103,7 @@ mean something specific here, and update its entry when the meaning changes.
   such as the wall of a shell. It can be square to an axis or tilted.
 - **Command**: one change or action on the object, expressed as data (`Command`).
   `command::run` carries it out, no matter who sends it.
-- **Control server**: the app's `distill/` methods, served on localhost (the `remote`
-  feature).
+- **Control server**: the part of the app that lets agents and scripts use it. Every window
+  has one, on a local socket, which only programs of the same user can reach.
+- **MCP server**: the program that an agent's client starts to use distill. It passes what
+  the agent asks for on to a window's control server.

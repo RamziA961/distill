@@ -72,6 +72,8 @@ pub struct LeftBehind {
     pub names: Vec<Option<String>>,
 }
 
+/// Looks after the copies of unsaved changes: the one of the open object, and those that were left
+/// behind.
 #[derive(Resource)]
 pub struct Recovery {
     /// The store, or `None` while it is working. It works in the background, because writing
