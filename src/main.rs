@@ -41,6 +41,7 @@ mod scene;
 #[cfg(not(target_family = "wasm"))]
 mod settings;
 mod source_view;
+mod start;
 mod theme;
 #[cfg(test)]
 mod ui_tests;
@@ -96,7 +97,11 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     );
     #[cfg(feature = "distill-dev")]
     app.add_plugins(wireframes);
+    let is_empty = first.is_none() && job.is_none();
     app.add_plugins(editing(first));
+    if is_empty {
+        app.add_plugins(start::StartPlugin);
+    }
     match recovery::Place::users() {
         Some(place) => {
             _ = app.add_plugins(recovery::RecoveryPlugin {

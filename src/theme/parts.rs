@@ -3,8 +3,8 @@
 use bevy_egui::egui;
 
 use super::{
-    BUTTON_HEIGHT, ERROR, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SUCCESS, TITLE_SIZE, WARNING,
-    padding, space, surface, text,
+    BUTTON_HEIGHT, ERROR, HUGE_ICON_SIZE, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY, SUCCESS,
+    TITLE_SIZE, WARNING, padding, space, surface, text,
 };
 use crate::editor::Icon;
 
@@ -88,6 +88,37 @@ pub fn messages<'a>(
 /// Shows `contents` on a background of its own, which has the tint of `role`.
 pub fn card(ui: &mut egui::Ui, role: Role, contents: impl FnOnce(&mut egui::Ui)) {
     boxed(ui, role.tint(), padding::CARD, contents);
+}
+
+/// A card of this `size` to click, with `icon` above its `name`. While the pointer is over it, or
+/// the keyboard has picked it, it has the colour of what the user most likely wants.
+pub fn choice_card(ui: &mut egui::Ui, size: egui::Vec2, icon: Icon, name: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), name));
+    let is_picked = ui.is_enabled() && (response.hovered() || response.has_focus());
+    let role = if is_picked { PRIMARY } else { SECONDARY };
+    // The painter fades the colours if the card cannot be used.
+    let painter = ui.painter();
+    painter.rect_filled(rect, ROUNDING, role.fill);
+    let name_size = egui::TextStyle::Button.resolve(ui.style()).size;
+    let top = rect.center().y - (HUGE_ICON_SIZE + space::MEDIUM + name_size) / 2.0;
+    for (from_top, size, text) in [
+        (0.0, HUGE_ICON_SIZE, icon.glyph()),
+        (HUGE_ICON_SIZE + space::MEDIUM, name_size, name),
+    ] {
+        painter.text(
+            egui::pos2(rect.center().x, top + from_top),
+            egui::Align2::CENTER_TOP,
+            text,
+            egui::FontId::proportional(size),
+            role.on_fill,
+        );
+    }
+    match ui.is_enabled() {
+        true => response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        false => response,
+    }
 }
 
 /// Shows `contents`, which is code to read or to copy, on a dark background.

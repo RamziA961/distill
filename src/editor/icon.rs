@@ -63,6 +63,11 @@ pub enum Icon {
     PopOut,
     /// Move back into the app's window.
     PutBack,
+    /// The ways to begin.
+    OpenFile,
+    NewObject,
+    ImportMesh,
+    Examples,
 }
 
 impl Icon {
@@ -103,6 +108,10 @@ impl Icon {
             Self::BuiltIn => regular::PACKAGE,
             Self::PopOut => regular::ARROW_SQUARE_OUT,
             Self::PutBack => regular::ARROW_SQUARE_IN,
+            Self::OpenFile => regular::FOLDER_OPEN,
+            Self::NewObject => regular::FILE_PLUS,
+            Self::ImportMesh => regular::DOWNLOAD_SIMPLE,
+            Self::Examples => regular::SHAPES,
         }
     }
 

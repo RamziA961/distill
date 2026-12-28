@@ -207,6 +207,7 @@ read resources.
 | Editor | `src/editor.rs`: its panels in `src/editor/layout.rs`, toolbar in `src/editor/toolbar.rs`, view cube in `src/editor/view_cube.rs`, key in `src/editor/legends.rs`, window for adding a step in `src/editor/library.rs`, library functions beside the script in `src/editor/layout/functions.rs`, fields to type in and their menu in `src/editor/text_field.rs` |
 | What may be wrong with the model | `src/warnings.rs`, for the 3D view, the Export panel, the notice after an export and the status |
 | The window's look | `src/theme.rs` for text sizes, spacing and padding, `src/theme/palette.rs` for colours, and `src/theme/parts.rs` for what panels and dialogs are built from |
+| Dialog when the app starts with nothing | `src/start.rs` |
 | Clipboard | `src/clipboard.rs`, and what a browser needs in `src/clipboard/browser.rs` |
 | Page for connecting an agent | `src/connect.rs` |
 | Settings | the page in `src/settings.rs`, the file in `crates/distill_local/src/settings.rs`, and how it is written in `settings/format.rs` there |

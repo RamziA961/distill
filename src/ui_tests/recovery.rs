@@ -91,6 +91,30 @@ fn changes_are_restored_after_a_crash_and_are_still_not_saved() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The dialog to start with would cover the notice, so it stays away then. The next time, there
+/// is nothing new to say.
+#[test]
+fn the_start_dialog_waits_for_changes_that_were_left_behind() {
+    let dir = folder("copy-start");
+    crash(&dir);
+    for is_new in [true, false] {
+        let mut app = TestApp::build(None, no_gpu());
+        app.add_plugins((
+            RecoveryPlugin {
+                place: Place::in_folder(dir.clone()),
+                every: Duration::ZERO,
+                offers: true,
+            },
+            crate::start::StartPlugin,
+        ));
+        let mut app = TestApp::start(app);
+        rest(&mut app);
+        assert_eq!(app.shows(NOTICE), is_new);
+        assert_eq!(app.shows("Welcome to distill"), !is_new);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// If the user ignores a copy, they are not told about it again, but it stays in the menu.
 #[test]
 fn a_copy_is_told_of_once_and_stays_in_the_menu() {

@@ -79,6 +79,9 @@ pub struct Recovery {
     /// What the current copy contains, if there is one.
     kept: Option<Draft>,
     timing: Timing,
+    /// Whether the user has just been told about copies that were left behind, or `None` until
+    /// they have been looked for.
+    has_news: Option<bool>,
     /// The copies that were left behind, newest first.
     lost: Vec<Lost>,
     /// The copy that is being restored, until the window says what happened to it.
@@ -149,6 +152,7 @@ impl Recovery {
             work: None,
             kept: None,
             timing: Timing::new(every),
+            has_news: None,
             lost: Vec::new(),
             wanted: None,
             read: None,
@@ -156,6 +160,12 @@ impl Recovery {
             unwanted: Vec::new(),
             must_wait: false,
         }
+    }
+
+    /// Whether the user has been told, since the app started, about changes that were left behind.
+    /// This is `None` until the app has looked for them.
+    pub fn has_news(&self) -> Option<bool> {
+        self.has_news
     }
 
     /// Makes the store do `work`, if it is not busy.
@@ -228,8 +238,12 @@ impl Recovery {
 
     fn take_in(&mut self, done: Done) {
         match done {
-            Done::Found(Ok(lost)) => self.lost = lost,
+            Done::Found(Ok(lost)) => {
+                self.has_news = Some(lost.iter().any(|lost| !lost.told));
+                self.lost = lost;
+            }
             Done::Found(Err(error)) => {
+                self.has_news = Some(false);
                 error!("Could not look for unsaved changes left behind: {error}");
             }
             Done::Read(read) => self.read = Some(read),
