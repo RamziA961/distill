@@ -1,10 +1,19 @@
-//! What clients can ask of the running distill app, and what it answers: the control server's
-//! methods with their parameters and results, and the commands that change the open object. The
-//! app and its clients use these same types, so a client can never describe a method differently
-//! from how the app reads it.
+//! What other programs can ask of the running app, and what it answers.
 //!
-//! Every type has a JSON schema, made from its doc comments. Clients use it to describe what
-//! they can send; an MCP server, for example, lists its tools with it.
+//! The app has a *control server*, through which agents and scripts change the open object and look
+//! at it. This crate has its methods, with the parameters and the result of each. The app and its
+//! clients both use these types, so they cannot disagree about them. How the two are connected is
+//! up to `distill_local`.
+//!
+//! A client sends a [`Request`], which names one of the methods in [`method`], and gets an
+//! [`Answer`]. To change the open object, the method is [`method::COMMAND`], and its parameters are
+//! a [`Command`].
+//!
+//! # These docs are also read by agents
+//!
+//! The types of parameters and results have JSON schemas, which contain their doc comments. The MCP
+//! server gives these to agents to describe its tools. A change to a comment on such a type is
+//! therefore a change to what agents are told.
 
 use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::Value;

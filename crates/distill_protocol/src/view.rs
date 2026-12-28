@@ -29,12 +29,17 @@ pub struct CameraParams {
 /// Where the orbit camera is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CameraState {
+    /// The point that the camera looks at and turns around.
     pub target: [f32; 3],
+    /// How far the camera is from it.
     pub distance: f32,
+    /// The camera's turn to the side, in radians.
     pub yaw: f32,
+    /// The camera's tilt up or down, in radians. Negative values look down.
     pub pitch: f32,
 }
 
+/// Takes a picture of the whole window, as the user sees it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenshotParams {
@@ -121,6 +126,7 @@ pub enum Lighting {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewParams {
+    /// What the preview shows of the result.
     #[serde(default)]
     pub mode: Option<PreviewMode>,
     /// A section through the result, which shows its inside.
@@ -158,6 +164,7 @@ pub enum PreviewMode {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SectionParams {
+    /// Whether the section is on.
     #[serde(default)]
     pub enabled: Option<bool>,
     /// Turns the plane perpendicular to this axis.
@@ -167,6 +174,7 @@ pub struct SectionParams {
     /// have any length. If `axis` is also given, `direction` takes precedence.
     #[serde(default)]
     pub direction: Option<[f32; 3]>,
+    /// Whether to cut away the other side instead.
     #[serde(default)]
     pub flipped: Option<bool>,
     /// Where the plane crosses the grid, along the direction it faces. At 0 it just touches the
@@ -189,7 +197,9 @@ pub enum Axis {
 /// How the preview currently draws the result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ViewState {
+    /// What the preview shows of the result.
     pub mode: PreviewMode,
+    /// The section through the result.
     pub section: SectionState,
     /// The thickness below which the `thin_walls` mode marks a wall, in model units. It is set
     /// to four voxels when a model opens, and there is none before that.
@@ -202,11 +212,13 @@ pub struct ViewState {
 /// voxels of distance, and a white line on the surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SectionState {
+    /// Whether the section is on.
     pub enabled: bool,
     /// The axis that the plane is perpendicular to, or none when it is tilted.
     pub axis: Option<Axis>,
     /// The direction that the plane faces, as a unit vector in the model's space.
     pub direction: [f32; 3],
+    /// Whether the other side is cut away instead.
     pub flipped: bool,
     /// Where the plane crosses the grid along its direction, from 0 to 1.
     pub position: f32,

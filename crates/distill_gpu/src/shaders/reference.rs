@@ -40,9 +40,11 @@ pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
 pub struct Function {
     /// The shader that it is in, which is one of [`SCRIPT_MODULES`].
     pub module: &'static str,
+    /// The name that a script calls it by.
     pub name: String,
     /// What it does.
     pub about: String,
+    /// Its parameters, in order.
     pub inputs: Vec<Input>,
     /// The type that it returns.
     pub output: String,
@@ -53,7 +55,9 @@ pub struct Function {
 /// A parameter of a function.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
+    /// The parameter's name.
     pub name: String,
+    /// Its type in WGSL, such as `vec3<f32>`.
     pub ty: String,
 }
 

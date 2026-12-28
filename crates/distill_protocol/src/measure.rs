@@ -39,8 +39,10 @@ pub struct MeasureParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Region {
+    /// The lowest x, y and z.
     #[serde(default)]
     pub min: [Option<f32>; 3],
+    /// The highest x, y and z.
     #[serde(default)]
     pub max: [Option<f32>; 3],
 }
@@ -49,7 +51,9 @@ pub struct Region {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ray {
+    /// Where the ray starts.
     pub origin: [f32; 3],
+    /// Where it goes.
     pub direction: [f32; 3],
 }
 
@@ -88,11 +92,14 @@ pub struct Size {
     pub x: f32,
     pub y: f32,
     pub z: f32,
+    /// The unit of all three.
     pub unit: LengthUnit,
 }
 
+/// A place where a ray crosses the surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Hit {
+    /// The place itself.
     pub point: [f32; 3],
     /// The distance from the ray's origin.
     pub distance: f32,

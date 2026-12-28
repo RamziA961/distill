@@ -10,13 +10,17 @@ pub const FACE_NAMES: [&str; 6] = ["-x", "+x", "-y", "+y", "-z", "+z"];
 /// above its maximum.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sides {
+    /// The distances below the minimum, along x, y and z.
     pub low: Vec3,
+    /// The distances above the maximum, along x, y and z.
     pub high: Vec3,
 }
 
 impl Sides {
+    /// No distance on any side.
     pub const ZERO: Self = Self::splat(0.0);
 
+    /// The same distance on every side.
     pub const fn splat(value: f32) -> Self {
         Self {
             low: Vec3::splat(value),

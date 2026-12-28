@@ -186,6 +186,7 @@ impl SparseField {
         !self.leaked
     }
 
+    /// Where the voxels are.
     pub fn grid(&self) -> SdfGrid {
         self.grid
     }
@@ -210,6 +211,7 @@ impl SparseField {
         self.table.len()
     }
 
+    /// The number of cells that have a brick.
     pub fn brick_count(&self) -> usize {
         self.bricks.len() / SIDE.pow(3) as usize
     }

@@ -12,7 +12,9 @@ use bytemuck::{Pod, Zeroable};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Band {
+    /// How far the bricks reach into the solid.
     pub inside: f32,
+    /// How far the bricks reach out of the solid.
     pub outside: f32,
 }
 

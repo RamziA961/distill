@@ -3,7 +3,7 @@
 //!
 //! Each format is a module with everything that a file in it contains, as plain data without
 //! defaults or checks. It describes files that exist, so it must not change.
-//! `docs/architecture/FILE_FORMATS.md` says how to add one.
+//! A breaking change needs a new format. The docs of `distill_format` say which changes are.
 
 use std::io;
 

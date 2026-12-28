@@ -45,7 +45,9 @@ const _: () = assert!(MOST_TRIANGLES as u64 * 48 < MOST_BYTES);
 /// An object as it is saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectFile {
+    /// The steps of the pipeline, in the order in which they run.
     pub steps: Vec<StepFile>,
+    /// What the first step starts from.
     pub source: SourceFile,
     /// How long a model unit is, if the user has set the model's size.
     pub model_unit: Option<ModelUnit>,
@@ -64,20 +66,27 @@ pub enum SourceFile {
 /// A step of the pipeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepFile {
+    /// The step's name, if the user or an agent gave it one.
     pub name: Option<String>,
+    /// Whether the step is on. A step that is off is skipped.
     pub enabled: bool,
+    /// What the step runs.
     pub kind: KindFile,
 }
 
 /// What a step runs: a script or a built-in operation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KindFile {
+    /// A script, which the object has its own copy of.
     Script(ScriptFile),
+    /// An operation that is part of distill, with its values.
     BuiltIn(BuiltIn),
 }
 
+/// The script of a step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptFile {
+    /// The script's text, which has the values of its parameters too.
     pub text: String,
     /// Values of the script's parameters, by name, which take precedence over those in its text.
     /// Only objects saved before 2026-12-26 have them, and they are written into the text when
@@ -128,12 +137,15 @@ pub const PERCENT: &str = "percent";
 /// A value that can be set on a built-in step, like a parameter of a script.
 #[derive(Debug, PartialEq)]
 pub struct Setting {
+    /// The name by which the setting is saved, and which commands use.
     pub name: &'static str,
     /// What the setting does, described for users.
     pub about: &'static str,
     /// The setting's value in a new step.
     pub start: f64,
+    /// The smallest value that it can have.
     pub min: f64,
+    /// The largest value that it can have.
     pub max: f64,
 }
 
@@ -166,6 +178,7 @@ impl BuiltIn {
         Self { operation, values }
     }
 
+    /// What the step does.
     pub fn operation(&self) -> Operation {
         self.operation
     }
@@ -285,6 +298,7 @@ pub enum ObjectFileError {
 }
 
 impl ObjectFile {
+    /// Opens an object from the contents of a `.distill` file, also if an older version saved it.
     pub fn read(bytes: &[u8]) -> Result<Self, ObjectFileError> {
         let mut zip = ZipArchive::new(Cursor::new(bytes))?;
         let text = unpack(&mut zip, TEXT)?;
@@ -292,6 +306,7 @@ impl ObjectFile {
         Self::from_parts(text, |name| unpack(&mut zip, name))
     }
 
+    /// The contents of the `.distill` file for this object. This does not save it to the disk.
     pub fn write(&self) -> Result<Vec<u8>, ObjectFileError> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

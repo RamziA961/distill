@@ -26,8 +26,11 @@ pub struct GpuBvhNode {
     _pad0: u32,
     max: [f32; 3],
     _pad1: u32,
+    /// In a leaf, the index of its first triangle. Otherwise, the index of a smaller box.
     pub left: u32,
+    /// The index of the other smaller box, if this is not a leaf.
     pub right: u32,
+    /// How many triangles are in the leaf, or 0 if this is not one.
     pub count: u32,
     _pad2: u32,
 }
@@ -46,10 +49,12 @@ impl GpuBvhNode {
         }
     }
 
+    /// The box itself.
     pub fn bounds(&self) -> Aabb {
         Aabb::new(Vec3::from(self.min), Vec3::from(self.max))
     }
 
+    /// Whether the box has triangles in it, and not two smaller boxes.
     pub fn is_leaf(&self) -> bool {
         self.count > 0
     }
@@ -97,14 +102,17 @@ pub struct GpuDipole {
 }
 
 impl GpuDipole {
+    /// The centre of the triangles, weighted by their areas.
     pub fn center(&self) -> Vec3 {
         Vec3::from(self.center)
     }
 
+    /// How far the triangles reach from the centre.
     pub fn radius(&self) -> f32 {
         self.radius
     }
 
+    /// The sum of the triangles' [`Triangle::area_normal`]s.
     pub fn area_normal(&self) -> Vec3 {
         Vec3::from(self.area_normal)
     }
@@ -431,14 +439,17 @@ pub struct GpuBoundary {
 }
 
 impl GpuBoundary {
+    /// The centre of the sphere around the edges.
     pub fn center(&self) -> Vec3 {
         Vec3::from(self.center)
     }
 
+    /// The radius of the sphere around the edges.
     pub fn radius(&self) -> f32 {
         self.radius
     }
 
+    /// How long the edges are together.
     pub fn length(&self) -> f32 {
         self.length
     }

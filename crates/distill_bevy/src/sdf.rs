@@ -35,6 +35,7 @@ impl FieldHandle {
         Self(Arc::new(FieldId(NEXT.fetch_add(1, Ordering::Relaxed))))
     }
 
+    /// The field's ID, which does not keep the field.
     pub fn id(&self) -> FieldId {
         *self.0
     }
@@ -58,6 +59,7 @@ impl SparseFields {
         self.0.len()
     }
 
+    /// Whether there are no fields.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -104,6 +106,7 @@ pub(crate) type StepRecipe = Option<(Arc<StepProgram>, Band)>;
 /// [`Self::start_read_back_at`], which does not wait, or [`Self::read_back`].
 #[derive(Component, Debug)]
 pub struct SdfData {
+    /// Where the voxels are.
     pub grid: SdfGrid,
     /// The pipeline's result, which exports and snapshots read.
     pub sdf: FieldHandle,
@@ -116,9 +119,9 @@ pub struct SdfData {
     /// measured.
     pub steepness: f32,
     /// How steep the field is that the preview draws. This is measured in the same way as
-    /// `steepness`, with one difference. If a run has been asked to write the field, this is
-    /// the steepest value that the preview allows for until the new content has been measured, so
-    /// that the preview never uses an outdated measurement. In that time, `steepness` keeps the last
+    /// `steepness`, with one difference. If a run has been asked to write the field, this is the
+    /// steepest value that the preview allows for until the new content has been measured, so that
+    /// the preview never uses an outdated measurement. In that time, `steepness` keeps the last
     /// measurement.
     pub preview_steepness: f32,
     /// How the last run computed the outputs of its steps, to compute those again that it did
@@ -141,9 +144,11 @@ pub struct SdfData {
 /// the result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldAt {
+    /// The mesh as a field, before any step has run.
     Source,
     /// The output of this step, counted from 0.
     Step(usize),
+    /// The output of the last step.
     #[default]
     Result,
 }
@@ -154,6 +159,8 @@ impl SdfData {
         FieldBinding(self.fields.get(&self.preview.id()).cloned())
     }
 
+    /// Whether a run has computed the result on the current grid. This is false again after the
+    /// mesh has been voxelized anew, until the steps have run on it.
     pub fn is_computed(&self) -> bool {
         self.replay.is_some()
     }

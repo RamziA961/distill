@@ -73,6 +73,7 @@ pub struct StepCount {
     /// How many bricks the step needed. If this is more than there was room for, the field has
     /// gaps.
     pub bricks: u32,
+    /// Whether the field that the step wrote can be relied on.
     pub flags: FieldFlags,
     /// How far from its input's surface the step read.
     pub reads: Reads,
@@ -90,7 +91,9 @@ pub struct StepCount {
 ///   [`Band::read_by`](crate::Band::read_by).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Reads {
+    /// How far into the solid.
     pub inside: f32,
+    /// How far out of the solid.
     pub outside: f32,
 }
 

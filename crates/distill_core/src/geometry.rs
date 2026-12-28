@@ -16,6 +16,7 @@ impl Aabb {
         max: Vec3::NEG_INFINITY,
     };
 
+    /// The box from the corner `min` to the corner `max`.
     pub fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max }
     }
@@ -41,10 +42,12 @@ impl Aabb {
         }
     }
 
+    /// The lengths of the sides.
     pub fn extent(&self) -> Vec3 {
         self.max - self.min
     }
 
+    /// The point in the middle.
     pub fn center(&self) -> Vec3 {
         (self.min + self.max) * 0.5
     }
@@ -72,14 +75,17 @@ pub struct Triangle {
 }
 
 impl Triangle {
+    /// The triangle with these corners.
     pub fn new(a: Vec3, b: Vec3, c: Vec3) -> Self {
         Self { a, b, c }
     }
 
+    /// The point in the middle, which is the average of the corners.
     pub fn centroid(&self) -> Vec3 {
         (self.a + self.b + self.c) / 3.0
     }
 
+    /// The box around the triangle.
     pub fn bounds(&self) -> Aabb {
         Aabb::new(
             self.a.min(self.b).min(self.c),
@@ -87,6 +93,7 @@ impl Triangle {
         )
     }
 
+    /// Whether all coordinates are finite numbers.
     pub fn is_finite(&self) -> bool {
         self.a.is_finite() && self.b.is_finite() && self.c.is_finite()
     }

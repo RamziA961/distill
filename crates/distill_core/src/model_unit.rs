@@ -11,6 +11,7 @@ pub enum LengthUnit {
 }
 
 impl LengthUnit {
+    /// Every unit.
     pub const ALL: [Self; 4] = [
         Self::Millimetres,
         Self::Centimetres,
@@ -38,6 +39,7 @@ impl LengthUnit {
         }
     }
 
+    /// The unit's name, such as `millimetres`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Millimetres => "millimetres",
@@ -89,6 +91,7 @@ impl ModelUnit {
         self.length
     }
 
+    /// The unit that the length is given in.
     pub fn unit(self) -> LengthUnit {
         self.unit
     }

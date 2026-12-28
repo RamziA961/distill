@@ -12,6 +12,7 @@ use crate::sdf::FieldHandle;
 /// result, see [`SdfData`](crate::SdfData).
 #[derive(Component, Debug)]
 pub struct VoxelizedSdf {
+    /// Where the voxels are.
     pub grid: SdfGrid,
     /// The room around the mesh's bounds that the grid was fitted to.
     pub(crate) room: Sides,
@@ -56,6 +57,7 @@ impl VoxelizedSdf {
         }
     }
 
+    /// Whether voxelizing is done, so that the steps can run.
     pub fn is_voxelized(&self) -> bool {
         self.progress == Progress::Done
     }
@@ -141,7 +143,9 @@ pub(super) struct HeldBricks {
 /// voxelized again.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct MeshBand {
+    /// How much further the bricks reach into the solid.
     pub inside: f32,
+    /// How much further the bricks reach out of the solid.
     pub outside: f32,
 }
 

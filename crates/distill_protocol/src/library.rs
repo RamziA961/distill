@@ -1,4 +1,4 @@
-//! The library modules that scripts import, described so that a model can learn from them and
+//! The library modules that scripts import, described so that an agent can learn from them and
 //! reuse them.
 
 use schemars::JsonSchema;
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 /// The library: the modules that a script can import, as `distill::<name>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Library {
+    /// The modules, with everything in them that a script can use.
     pub modules: Vec<LibraryModule>,
     /// The ready-made steps, which can be added by name.
     pub steps: Vec<LibraryStep>,
@@ -17,6 +18,7 @@ pub struct Library {
 pub struct LibraryStep {
     /// The name to give `add_step` as `ready_made`.
     pub name: String,
+    /// What the step does.
     pub does: String,
     /// When to use the step, and what to know about it.
     pub when: String,

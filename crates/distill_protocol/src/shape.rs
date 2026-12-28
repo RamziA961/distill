@@ -54,6 +54,7 @@ pub struct Base {
 /// A horizontal cut through the solid.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Level {
+    /// The height of the cut.
     pub y: f64,
     /// The corners of the rectangle around the cut, as x and z.
     pub min: [f64; 2],
