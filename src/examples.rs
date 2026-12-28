@@ -48,7 +48,9 @@ pub const EXAMPLES: [Example; 3] = [
 ];
 
 // Object files are in Git LFS. Without it, a checkout has a few lines of text in their place, and
-// the app would be built with examples that cannot be opened.
+// the app would be built with examples that cannot be opened. Only builds for users are checked, so
+// that linting does not need the files.
+#[cfg(not(debug_assertions))]
 const _: () = {
     let mut i = 0;
     while i < EXAMPLES.len() {
