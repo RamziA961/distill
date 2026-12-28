@@ -4,7 +4,7 @@
 //! app waits because nothing changes. The GPU therefore says itself when it has finished a frame.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
@@ -16,25 +16,78 @@ use bevy::{
 
 use super::Stretch;
 
+#[cfg(not(target_family = "wasm"))]
+mod listener;
+
 /// From how many frames to tell how long drawing takes. If only one or two of them took long, there
 /// was another reason, such as a step that ran on the GPU at the same time.
 const FRAMES: usize = 3;
 
-/// How long the last frames took to draw. The main world and the render world have the same one.
-#[derive(Resource, Clone, Default)]
-pub(super) struct DrawTimes(Arc<Mutex<Times>>);
+/// Measures each frame, and adds [`DrawTimes`].
+pub(super) struct DrawTimesPlugin;
+
+impl Plugin for DrawTimesPlugin {
+    fn build(&self, app: &mut App) {
+        let (sender, receiver) = mpsc::channel();
+        app.insert_resource(DrawTimes {
+            drawn: Mutex::new(receiver),
+            times: Times::default(),
+        });
+        // A browser says by itself when the GPU has finished a frame.
+        #[cfg(not(target_family = "wasm"))]
+        app.add_plugins(listener::ListenerPlugin);
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app
+                .insert_resource(DrawnSender(sender))
+                .add_systems(Render, measure.after(RenderSystems::Render));
+        }
+    }
+}
+
+/// How long the last frames took to draw.
+#[derive(Resource)]
+pub(super) struct DrawTimes {
+    /// The frames that the GPU has finished, waiting to be taken into account.
+    drawn: Mutex<mpsc::Receiver<Drawn>>,
+    times: Times,
+}
 
 impl DrawTimes {
-    /// How long the GPU would take to draw a sharp view, or `None` if this is not known yet.
-    pub(super) fn sharp(&self) -> Option<Duration> {
-        self.lock().sharp.into_iter().min().flatten()
+    /// How long the GPU would take to draw a sharp view, or `None` if this is not known yet. Call
+    /// this in every frame, so that the finished frames do not pile up.
+    pub(super) fn sharp(&mut self) -> Option<Duration> {
+        let drawn = self.drawn.get_mut().unwrap_or_else(|e| e.into_inner());
+        for frame in drawn.try_iter() {
+            self.times.add(frame);
+        }
+        self.times.sharp()
     }
+}
 
-    fn lock(&self) -> MutexGuard<'_, Times> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+/// A frame that the GPU has finished.
+struct Drawn {
+    /// When the GPU was given the frame.
+    given: Instant,
+    finished: Instant,
+    /// The share of the view's pixels that were drawn.
+    share: f32,
+}
+
+#[derive(Resource)]
+struct DrawnSender(mpsc::Sender<Drawn>);
+
+fn measure(view: Single<&Stretch>, queue: Res<RenderQueue>, sender: Res<DrawnSender>) {
+    let share = view.drawn.element_product() / view.size.element_product();
+    let given = Instant::now();
+    let sender = sender.0.clone();
+    queue.on_submitted_work_done(move || {
+        // The receiver exists for as long as the app does.
+        _ = sender.send(Drawn {
+            given,
+            finished: Instant::now(),
+            share,
+        });
+    });
 }
 
 #[derive(Default)]
@@ -44,81 +97,19 @@ struct Times {
     sharp: [Option<Duration>; FRAMES],
     /// When the GPU finished the last frame.
     finished: Option<Instant>,
-    /// How many frames the GPU still has to finish.
-    waiting: u32,
 }
 
 impl Times {
-    /// Notes that the GPU was given a frame at `given` and finished it at `now`. `share` is the
-    /// share of the view's pixels that were drawn.
-    fn finish(&mut self, given: Instant, now: Instant, share: f32) {
+    fn add(&mut self, frame: Drawn) {
         // The GPU only started on it after the frame before.
-        let started = self.finished.map_or(given, |finished| finished.max(given));
+        let started = (self.finished).map_or(frame.given, |finished| finished.max(frame.given));
         self.sharp.rotate_right(1);
-        self.sharp[0] = Some((now - started).div_f32(share));
-        self.finished = Some(now);
-        self.waiting -= 1;
-    }
-}
-
-/// Adds [`DrawTimes`] to `app`, and measures each frame.
-pub(super) fn plugin(app: &mut App) {
-    let times = DrawTimes::default();
-    app.insert_resource(times.clone());
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-        return;
-    };
-    render_app
-        .insert_resource(times)
-        .add_systems(Render, measure.after(RenderSystems::Render));
-    #[cfg(not(target_family = "wasm"))]
-    render_app
-        .add_systems(bevy::render::RenderStartup, listener::start)
-        .add_systems(Render, listener::listen.after(measure));
-}
-
-fn measure(view: Single<&Stretch>, queue: Res<RenderQueue>, times: Res<DrawTimes>) {
-    let share = view.drawn.element_product() / view.size.element_product();
-    let given = Instant::now();
-    times.lock().waiting += 1;
-    let times = times.clone();
-    queue.on_submitted_work_done(move || times.lock().finish(given, Instant::now(), share));
-}
-
-/// Asks the GPU whether it has finished a frame. A browser tells this without being asked.
-#[cfg(not(target_family = "wasm"))]
-mod listener {
-    use std::sync::mpsc::{self, Sender};
-
-    use bevy::render::{render_resource::PollType, renderer::RenderDevice};
-
-    use super::*;
-
-    /// How long to wait before asking again.
-    const PAUSE: Duration = Duration::from_millis(1);
-
-    /// Tells the listener that the GPU was given a frame.
-    #[derive(Resource)]
-    pub(super) struct Listener(Sender<()>);
-
-    /// Listens on a thread of its own, which ends with the app.
-    pub(super) fn start(mut commands: Commands, device: Res<RenderDevice>, times: Res<DrawTimes>) {
-        let (given, frames) = mpsc::channel();
-        let (device, times) = (device.wgpu_device().clone(), times.clone());
-        std::thread::spawn(move || {
-            for () in frames {
-                // Letting wgpu wait would be simpler, but no frame could be shown meanwhile.
-                while times.lock().waiting > 0 && device.poll(PollType::Poll).is_ok() {
-                    std::thread::sleep(PAUSE);
-                }
-            }
-        });
-        commands.insert_resource(Listener(given));
+        self.sharp[0] = Some((frame.finished - started).div_f32(frame.share));
+        self.finished = Some(frame.finished);
     }
 
-    pub(super) fn listen(listener: Res<Listener>) {
-        // This only fails if the thread has ended, and then nothing is measured.
-        _ = listener.0.send(());
+    fn sharp(&self) -> Option<Duration> {
+        self.sharp.into_iter().min().flatten()
     }
 }
 
@@ -132,11 +123,13 @@ mod tests {
     /// times, in ms. All of them drew this share of the pixels.
     fn sharp(share: f32, frames: &[(u32, u32)]) -> Option<Duration> {
         let start = Instant::now();
-        let times = DrawTimes::default();
+        let mut times = Times::default();
         for (given, finished) in frames {
-            let mut times = times.lock();
-            times.waiting += 1;
-            times.finish(start + *given * MS, start + *finished * MS, share);
+            times.add(Drawn {
+                given: start + *given * MS,
+                finished: start + *finished * MS,
+                share,
+            });
         }
         times.sharp()
     }

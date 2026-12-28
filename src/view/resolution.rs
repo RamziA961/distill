@@ -18,7 +18,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use draw_time::DrawTimes;
+use draw_time::{DrawTimes, DrawTimesPlugin};
 use movement::Movement;
 
 use super::camera::{CameraControls, MainCamera};
@@ -64,7 +64,7 @@ impl Plugin for ResolutionPlugin {
         embedded_asset!(app, "stretch.wesl");
         app.add_plugins((
             FullscreenMaterialPlugin::<Stretch>::default(),
-            draw_time::plugin,
+            DrawTimesPlugin,
         ))
         .register_required_components::<MainCamera, PixelSize>()
         .add_systems(Update, follow_the_camera.after(CameraControls));
@@ -76,14 +76,15 @@ fn follow_the_camera(
     time: Res<Time<Real>>,
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
-    draw_times: Res<DrawTimes>,
+    mut draw_times: ResMut<DrawTimes>,
     mut movement: Local<Movement>,
 ) {
     let (transform, mut pixels) = camera.into_inner();
     let by_hand = buttons.get_pressed().len() > 0 || scroll.delta != Vec2::ZERO;
+    let needed = draw_times.sharp().map_or_else(default, PixelSize::for_time);
     let now = if movement.goes_on(*transform, by_hand, time.delta()) {
         // The size only grows during a movement, so that the view does not flicker.
-        (draw_times.sharp()).map_or(*pixels, |sharp| PixelSize::for_time(sharp).max(*pixels))
+        needed.max(*pixels)
     } else {
         PixelSize::default()
     };
