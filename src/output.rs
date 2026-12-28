@@ -1,7 +1,8 @@
-//! Exports computed SDFs, for the export commands. They are written as meshes, or as PNG slices,
-//! with one image for each layer. Unless it is given a folder, each export writes into a new
-//! numbered folder in `temp/`, in the folder in which the app runs, so that no earlier files are
-//! overwritten. The Export panel asks for the folder first.
+//! Exports the model, as a mesh or as PNG slices, with one image for each layer.
+//!
+//! Unless it is given a folder, each export writes into a new numbered folder in `temp/`, in the
+//! folder in which the app runs, so that no earlier files are overwritten. The Export panel asks
+//! for the folder first.
 
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,7 @@ pub struct ExportRequest {
     pub kind: ExportKind,
 }
 
+/// What an export writes: a mesh or images.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportKind {
     /// The surface as a mesh, in this format.

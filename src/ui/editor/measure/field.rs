@@ -31,6 +31,7 @@ pub(super) struct ModelField {
     copies: u64,
 }
 
+/// The copy of the field that the tools measure, and the model that it belongs to.
 pub(super) struct FieldCopy {
     pub(super) model: Entity,
     pub(super) field: Arc<SparseField>,

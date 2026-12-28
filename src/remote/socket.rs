@@ -15,6 +15,7 @@ use distill_protocol::{Answer, Refusal, Request};
 /// anything in the app and do not start with this.
 const METHODS: &str = "distill/";
 
+/// Listens for clients on the window's socket, for as long as the app runs.
 pub struct SocketPlugin {
     /// Where the window can be found, if the platform has a place for this.
     pub windows: Option<Windows>,

@@ -143,6 +143,7 @@ impl OpenObject {
         })
     }
 
+    /// Whether the object has changes that would be lost if it were closed.
     pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
         self.steps(pipelines, sources)
             .map_or(true, |steps| self.differs_from_saved(&steps))

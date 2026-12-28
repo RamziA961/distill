@@ -2,8 +2,8 @@
 //! `parts` the pieces that panels and dialogs are built from. Everything that the window draws
 //! takes its look from here, so that it is the same everywhere and can be changed in one place.
 //!
-//! [`apply`] gives the look to egui too, whose own buttons and fields then match. The colours in which the 3D view draws the
-//! model are not here, because the GPU draws those.
+//! [`apply`] gives the look to egui too, whose own buttons and fields then match. The colours in
+//! which the 3D view draws the model are not here, because the GPU draws those.
 
 mod icon;
 mod palette;

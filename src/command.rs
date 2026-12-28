@@ -22,6 +22,7 @@ use crate::{
     output::{self, ExportKind, ExportRequest, Exported, SlicesAs},
 };
 
+/// Carries out the commands that are sent as a [`RunCommand`].
 pub struct CommandPlugin;
 
 impl Plugin for CommandPlugin {

@@ -1,17 +1,21 @@
-//! The control server, through which other programs on this computer, such as a coding agent, can
-//! use the app. Every window has one, on a [`socket`] of its own, unless `DISTILL_NO_AGENTS` is
-//! set. Bevy's remote protocol runs the methods. `scripts/call` calls one from the shell. The
-//! names, parameters and results of the methods are defined in `distill_protocol`, which clients
-//! also use.
+//! The control server, through which other programs on this computer can use the app, such as an
+//! agent that builds a model.
 //!
-//! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or
-//!   button would.
-//! - `status`, `measure` and `library` answer questions about the open object, its field, and
-//!   the modules that scripts can import.
-//! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window.
-//!   The file appears one or more frames after the answer. It is always complete, because it is
-//!   first written under another name and then renamed.
+//! Every window has one, on a [`socket`] of its own, unless `DISTILL_NO_AGENTS` is set. A method is
+//! what a client can ask for. Their names, parameters and results are defined in
+//! `distill_protocol`, which clients also use. To call one from the shell, use `scripts/call`.
+//!
+//! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or button
+//!   would.
+//! - `status`, `measure` and `library` answer questions about the open object, its field, and the
+//!   modules that scripts can import.
+//! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window. The
+//!   file appears one or more frames after the answer. It is always complete, because it is first
+//!   written under another name and then renamed.
 //! - `view` and `camera` set how the model is shown, and answer with the current settings.
+//!
+//! Bevy's remote protocol runs the methods. It has methods of its own, which could change anything
+//! in the app, so clients cannot call those.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +48,7 @@ mod socket;
 mod status;
 mod view;
 
+/// Starts the control server, with its methods and its socket.
 pub struct DistillRemotePlugin;
 
 impl Plugin for DistillRemotePlugin {

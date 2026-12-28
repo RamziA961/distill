@@ -22,6 +22,7 @@ const TABS_WIDTH: f32 = 120.0;
 /// the user opens.
 const WINDOWS: std::ops::RangeInclusive<usize> = 0..=32;
 
+/// The page for the settings, which are read from and written to `file`.
 pub struct SettingsPlugin {
     pub file: SettingsFile,
 }

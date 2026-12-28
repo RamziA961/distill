@@ -1,6 +1,9 @@
-//! Measures the model's field. The answers are computed on the CPU, from a copy that is read
-//! back from the GPU as for exports. Both the control server's `distill/measure` and the command
-//! line's `distill measure` use this.
+//! Measures the model: its size and volume, how far it is from a point to the surface, and where a
+//! ray meets it. Agents ask for this with `distill/measure`, and the command line with
+//! `distill measure`.
+//!
+//! The answers are computed on the CPU, from a copy of the field that is read back from the GPU as
+//! for exports.
 
 use bevy::{
     prelude::*,

@@ -31,6 +31,9 @@ const CELL_EDGES: [(usize, usize); 12] = [
 ///
 /// The mesh is closed wherever the surface stays inside the grid. If a sparse field lacks a brick
 /// where its surface is, the mesh has a hole there.
+///
+/// Where two sheets of the surface pass through the same cell, they share a vertex. The mesh is not
+/// manifold there, which some programs complain about.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
     let mut mesh = TriangleMesh::default();
     if field.grid.resolution.min_element() < 2 {

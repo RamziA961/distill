@@ -1,5 +1,5 @@
-//! What the command line asks the app to do. This is what to open, and possibly a job to carry
-//! out on it, such as exporting its result, with or without a window.
+//! Reads the command line: what to open, and possibly a job to carry out on it, such as exporting
+//! its result, with or without a window.
 
 use std::path::PathBuf;
 
@@ -22,6 +22,7 @@ pub struct Launch {
     pub command: Option<LaunchCommand>,
 }
 
+/// What to do when the app starts. The descriptions here are what `distill --help` shows.
 #[derive(Subcommand, Clone, Debug, PartialEq)]
 pub enum LaunchCommand {
     /// Starts an object without a mesh, whose steps add its shapes.
