@@ -23,8 +23,7 @@ use serde_json::Value;
 use super::{answer, parse};
 use crate::{
     lengths,
-    object::{History, OpenObject},
-    operation,
+    object::{History, OpenObject, operation},
     warnings::Warning,
 };
 

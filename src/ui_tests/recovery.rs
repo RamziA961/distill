@@ -105,7 +105,7 @@ fn the_start_dialog_waits_for_changes_that_were_left_behind() {
                 every: Duration::ZERO,
                 offers: true,
             },
-            crate::start::StartPlugin,
+            crate::ui::start::StartPlugin,
         ));
         let mut app = TestApp::start(app);
         rest(&mut app);

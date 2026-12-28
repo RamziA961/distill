@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use super::{TestApp, edited};
-use crate::camera::MainCamera;
+use crate::view::camera::MainCamera;
 
 /// The distance from the left of the window to the 3D view, which is the width of the pipeline
 /// panel.

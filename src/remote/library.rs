@@ -4,7 +4,7 @@
 use distill_gpu::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, functions, reference, summary};
 use distill_protocol::{Library, LibraryModule, LibraryStep};
 
-use crate::ready_made::READY_MADE;
+use crate::object::ready_made::READY_MADE;
 
 pub fn library() -> Library {
     let modules = SCRIPT_MODULES

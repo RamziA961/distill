@@ -12,9 +12,12 @@ use distill_protocol::NewValue;
 use super::{OpenObject, size::ModelSize};
 use crate::{
     command::{Command, CommandError, Outcome},
-    editor::Editor,
-    lengths, operation,
-    ready_made::{self, READY_MADE},
+    lengths,
+    object::{
+        operation,
+        ready_made::{self, READY_MADE},
+    },
+    ui::editor::Editor,
 };
 
 /// The initial script of a new step.

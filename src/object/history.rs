@@ -19,7 +19,7 @@ use distill_core::object::{ScriptFile, StepFile};
 use super::{OpenObject, file::step_of};
 use crate::{
     command::{CommandError, Outcome},
-    editor::Editor,
+    ui::editor::Editor,
 };
 
 use describe::{Merge, describe};

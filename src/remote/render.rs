@@ -19,11 +19,13 @@ use serde_json::Value;
 
 use super::{answer, invalid, parse, refused, save_png};
 use crate::{
-    camera::{MainCamera, orbit::OrbitCamera, views::world_box},
-    lighting::studio,
     measure::{read_field, region_box},
     output::new_output_dir,
-    source_view::SourceView,
+    view::{
+        camera::{MainCamera, orbit::OrbitCamera, views::world_box},
+        lighting::studio,
+        source_view::SourceView,
+    },
 };
 
 mod close_up;

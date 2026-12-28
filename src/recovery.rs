@@ -18,10 +18,12 @@ use web_time::SystemTime;
 
 use crate::{
     command::{CommandError, CommandFailed},
-    editor::Icon,
     files,
-    notice::{Kind, Notice, Notices},
     object::{Draft, DraftAnswered, Drafts},
+    ui::{
+        editor::Icon,
+        notice::{Kind, Notice, Notices},
+    },
 };
 pub use place::Place;
 use store::{CopyFolder, Lost, MOST_KEPT, Store};

@@ -27,7 +27,7 @@ fn file_tag(kind: SliceKind) -> &'static str {
 }
 
 /// The extension of the single file to which slices of `kind` are written.
-pub(super) fn extension(kind: SliceKind) -> &'static str {
+pub fn extension(kind: SliceKind) -> &'static str {
     match kind {
         SliceKind::MaximumSurfaceProjection => "png",
         _ => "zip",
@@ -35,7 +35,7 @@ pub(super) fn extension(kind: SliceKind) -> &'static str {
 }
 
 /// The name of the single file to which slices of `kind` are written, for the model `name`.
-pub(super) fn file_name(name: &str, kind: SliceKind) -> String {
+pub fn file_name(name: &str, kind: SliceKind) -> String {
     format!("{name}_{}.{}", file_tag(kind), extension(kind))
 }
 

@@ -37,8 +37,8 @@ use egui::accesskit::{Rect, Role};
 use kittest::{AccessKitNode, NodeT, Queryable, State};
 
 use crate::{
-    editor::{BLANK, Icon},
     object::First,
+    ui::editor::{BLANK, Icon},
 };
 
 /// The app, running for a test.

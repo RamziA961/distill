@@ -9,7 +9,7 @@ use distill_bevy::{
     Coarsened, FACE_NAMES, GridRoom, Pipeline, PipelineStatus, SdfPipeline, VoxelResolution,
 };
 
-use crate::{
+use crate::ui::{
     editor::Icon,
     theme::{self, Tone},
 };

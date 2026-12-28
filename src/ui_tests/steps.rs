@@ -3,7 +3,7 @@
 use strum::IntoEnumIterator;
 
 use super::*;
-use crate::{files::scripted::answer_next, ready_made::READY_MADE};
+use crate::{files::scripted::answer_next, object::ready_made::READY_MADE};
 
 const TYPED: &str = "typed_by_the_test";
 
@@ -54,8 +54,11 @@ const NONE: egui::Modifiers = egui::Modifiers::NONE;
 fn every_step_there_is_can_be_searched_for_and_added() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     let ready_made = READY_MADE.iter().map(|step| step.step_name());
-    let built_in = distill_protocol::Operation::iter()
-        .map(|operation| crate::operation::from_client(operation).name().to_string());
+    let built_in = distill_protocol::Operation::iter().map(|operation| {
+        crate::object::operation::from_client(operation)
+            .name()
+            .to_string()
+    });
     for name in ready_made.chain(built_in) {
         app.click(ADD_STEP);
         app.send(egui::Event::Text(name.clone()));
