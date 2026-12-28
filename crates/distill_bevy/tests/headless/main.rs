@@ -128,7 +128,7 @@ fn update(app: &mut App) {
 /// only has to be on the same side of the surface and right to within a cell.
 fn matches_distance(grid: &distill_core::SdfGrid, value: f32, expected: f32) -> bool {
     let h = grid.voxel_size;
-    if expected.abs() <= distill_core::sparse::BAND_VOXELS * h {
+    if expected.abs() <= distill_core::BAND_VOXELS * h {
         (value - expected).abs() < h
     } else {
         (value < 0.0) == (expected < 0.0)
@@ -419,7 +419,7 @@ fn assert_offset(world: &World, piped: Entity, amount: f32) {
 /// its cells, so it only has to be on the same side and right to within a cell.
 fn offset_by(grid: &distill_core::SdfGrid, p: f32, amount: f32, s: f32) -> bool {
     let h = grid.voxel_size;
-    let band = distill_core::sparse::BAND_VOXELS * h;
+    let band = distill_core::BAND_VOXELS * h;
     let expected = p - amount;
     let rounding = (p.abs() + amount.abs()) / 1024.0;
     if expected.abs() > band + rounding {

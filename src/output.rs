@@ -10,8 +10,10 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
     tasks::block_on,
 };
-use distill_bevy::{FieldAt, PendingSparseRead, ReadbackError, SdfData};
+use distill_bevy::{FieldAt, SdfData};
 use distill_core::{Field, ModelUnit, SparseField};
+use distill_gpu::PendingSparseRead;
+use distill_gpu::ReadbackError;
 use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{

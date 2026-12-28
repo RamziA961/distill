@@ -14,7 +14,7 @@ use bevy::{
     prelude::*,
 };
 use distill_bevy::ScriptSource;
-pub use distill_protocol::{Command, Outcome};
+use distill_protocol::{Command, Outcome};
 
 use crate::{
     error::UserError,

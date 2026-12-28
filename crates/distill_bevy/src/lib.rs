@@ -1,13 +1,14 @@
 //! Bevy plugins for distill. They build a BVH for each marked mesh, compute its SDF in the
 //! render world, run a pipeline of scripts on it, and draw a raymarched preview of the result.
 //!
-//! [`DistillPlugins`] adds them all. Each stage has its own plugin and component:
+//! Add all of it to an app with [`DistillPlugins`], and mark a mesh with [`BvhTargetMarker`] and
+//! [`VoxelizeTargetMarker`]. From a mesh to a picture, this is what happens:
 //!
-//! - [`BvhPlugin`] gives a mesh its [`FieldSource`].
-//! - [`VoxelizationPlugin`] turns that into a [`VoxelizedSdf`].
-//! - [`PipelinePlugin`] makes the [`SdfData`] that everything after it reads.
-//! - [`PreviewPlugin`] draws the result.
-//! - [`ScriptPlugin`] loads and compiles the scripts that pipelines run.
+//! 1. The mesh gets a BVH, as its [`FieldSource`].
+//! 2. That is voxelized into a [`VoxelizedSdf`].
+//! 3. The steps of its [`SdfPipeline`] run, which makes the [`SdfData`] that everything after them
+//!    reads. The scripts of the steps are loaded and compiled as assets.
+//! 4. The preview draws the result.
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
@@ -25,27 +26,27 @@ mod source;
 mod steps;
 mod voxelization;
 
-pub use bvh::{BvhPlugin, BvhTargetMarker};
-pub use distill_gpu::{PendingSparseRead, ReadbackError};
-pub use pipeline::{
-    Pipeline, PipelinePlugin, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind,
-};
+pub use bvh::BvhTargetMarker;
+pub use pipeline::{Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind};
 pub use preview::{
-    MAX_MARCH_STEEPNESS, PreviewPlugin, PreviewView, RaymarchMaterial, RaymarchMaterialExtension,
-    RaymarchRenderTarget, SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR,
-    SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
-    SectionAxis, SectionPlane, SectionPlaneMaterial, SectionView, SurfaceColor,
-    THIN_WALL_DEFAULT_VOXELS, ThinWalls, march_steepness,
+    PreviewView, RaymarchMaterial, RaymarchRenderTarget, SECTION_CONTOUR_VOXELS,
+    SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS,
+    SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionPlane, SectionView,
+    SurfaceColor, ThinWalls,
 };
-pub use script::{
-    CompiledScript, SCRIPT_EXTENSION, ScriptPlugin, ScriptSource, ScriptSystems, Scripts,
-};
+pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptSource, Scripts};
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use source::FieldSource;
 pub use voxelization::{
     BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
-    VoxelizationPlugin, VoxelizationSystems, VoxelizeTargetMarker, VoxelizedSdf,
+    VoxelizeTargetMarker, VoxelizedSdf,
 };
+
+use bvh::BvhPlugin;
+use pipeline::PipelinePlugin;
+use preview::PreviewPlugin;
+use script::ScriptPlugin;
+use voxelization::VoxelizationPlugin;
 
 /// All of distill's plugins: BVHs, voxelization, scripts, pipelines and the preview.
 pub struct DistillPlugins;

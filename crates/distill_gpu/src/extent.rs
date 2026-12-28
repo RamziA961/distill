@@ -7,8 +7,8 @@ use distill_core::{Aabb, BRICK, SdfGrid};
 use glam::Vec3;
 
 use crate::{
-    FaceMinimums, ReadbackError, SparseSdf,
-    faces::from_key,
+    ReadbackError, SparseSdf,
+    faces::{FaceMinimums, from_key},
     field_pass::FieldPass,
     readback::WordProbe,
     shaders::{self, ShaderError},

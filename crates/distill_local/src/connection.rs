@@ -145,8 +145,8 @@ impl Windows {
         }
     }
 
-    /// Connects to the window `id`. Fails if the window does not accept this within
-    /// [`CONNECT_PATIENCE`], such as when its process is frozen.
+    /// Connects to the window `id`. Fails if the window does not accept this within a second, such
+    /// as when its process is frozen.
     pub fn connect(&self, id: WindowId) -> io::Result<Connection> {
         let stream = connect(&self.file(id))?;
         Ok(Connection(BufReader::new(stream)))

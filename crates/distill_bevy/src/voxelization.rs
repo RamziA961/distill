@@ -23,7 +23,7 @@ pub(crate) use voxelized::Progress;
 pub use voxelized::{MeshBand, VoxelizedSdf};
 
 /// Voxelizes every mesh marked with [`VoxelizeTargetMarker`] on the GPU, once it has a BVH. The
-/// result is a [`VoxelizedSdf`], which [`crate::PipelinePlugin`] turns into the entity's
+/// result is a [`VoxelizedSdf`], which [`crate::pipeline::PipelinePlugin`] turns into the entity's
 /// [`crate::SdfData`].
 pub struct VoxelizationPlugin;
 

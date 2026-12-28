@@ -13,6 +13,7 @@ use distill_bevy::{
 };
 use distill_core::{ModelUnit, WorkBox};
 use distill_gpu::Parameter;
+use distill_protocol::Command;
 
 use super::{
     Editor, ScriptPlace,
@@ -22,7 +23,7 @@ use super::{
 };
 use crate::{
     action::Action,
-    command::{Command, RunCommand},
+    command::RunCommand,
     object::{Editing, History, OpenObject},
     ui::{notice, restore_menu::RestoreMenu, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},

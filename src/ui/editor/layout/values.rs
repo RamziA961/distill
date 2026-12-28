@@ -7,9 +7,9 @@ use std::ops::RangeInclusive;
 use bevy_egui::egui;
 use distill_core::{LengthUnit, ModelUnit};
 use distill_gpu::{Limits, Parameter, ParameterType, ValueUnit};
-use distill_protocol::NewValue;
+use distill_protocol::{Command, NewValue};
 
-use crate::{command::Command, lengths, object::ready_made::in_words};
+use crate::{lengths, object::ready_made::in_words};
 
 /// How much a value changes for each pixel dragged, as a fraction of itself, because models come
 /// in any units.

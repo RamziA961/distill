@@ -2,10 +2,10 @@
 
 use super::*;
 use distill_bevy::PipelineStatus;
-use distill_protocol::{LengthUnit, MeasureParams, MeshFormat, NewValue, ValueUnit};
+use distill_protocol::{Command, LengthUnit, MeasureParams, MeshFormat, NewValue, ValueUnit};
 
 use crate::{
-    command::{self, Command},
+    command,
     files::scripted::{answer_next, suggested},
 };
 use test_tag::tag;

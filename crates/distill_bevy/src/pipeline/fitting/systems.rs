@@ -6,8 +6,7 @@ use distill_core::Aabb;
 
 use super::{Fitted, Fitting, Needs, Stage};
 use crate::{
-    Coarsened, FACE_NAMES, FieldSource, GridRoom, MeshBand, ScriptSystems, Sides, VoxelResolution,
-    VoxelizationSystems, VoxelizedSdf,
+    Coarsened, FACE_NAMES, FieldSource, GridRoom, MeshBand, Sides, VoxelResolution, VoxelizedSdf,
     pipeline::{
         SdfPipeline,
         bands::{band_to_hold, program_bands},
@@ -18,9 +17,13 @@ use crate::{
         wanted::{PipelineAssets, StepSet},
     },
     render_jobs::{JobsDone, RequestId},
+    script::ScriptSystems,
     sdf::SdfData,
     steps::StepPrograms,
-    voxelization::{BrickLimit, expected_interpolation_error, fits_gpu, free_reach, rough_grid},
+    voxelization::{
+        BrickLimit, VoxelizationSystems, expected_interpolation_error, fits_gpu, free_reach,
+        rough_grid,
+    },
 };
 
 pub(crate) struct FittingPlugin;

@@ -19,10 +19,11 @@ use bevy_egui::{
     egui::{self, Key, KeyboardShortcut, ModifierNames, Modifiers},
     input::EguiWantsInput,
 };
+use distill_protocol::Command;
 
 use crate::{
     action::Action,
-    command::{Command, RunCommand},
+    command::RunCommand,
     object::FileCommand,
     ui::{dialog, object_window::FileRequest, theme::space},
     view::camera::{MainCamera, pointer::pointer_over_view},

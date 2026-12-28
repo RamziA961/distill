@@ -2,11 +2,12 @@
 
 use std::sync::{Arc, OnceLock};
 
-use distill_core::{SdfGrid, sparse::SparseField};
+use distill_core::{SdfGrid, SparseField};
 
 use crate::{
-    BRICK_SIDE, BRICK_VOXELS, FieldFlags, SparseSdf,
+    BRICK_VOXELS, FieldFlags, SparseSdf,
     format::{SDF_TEXEL_BYTES, sdf_values},
+    sparse::BRICK_SIDE,
     wgpu_helpers::readback_buffer,
 };
 

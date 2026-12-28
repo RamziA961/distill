@@ -93,7 +93,7 @@ pub enum ScriptError {
     #[error("{}{message}", .location.map(|at| format!("{at}: ")).unwrap_or_default())]
     Attribute {
         message: String,
-        location: Option<crate::SourceLocation>,
+        location: Option<crate::shaders::SourceLocation>,
     },
     #[error("parameter `{0}` has an `@id`; scripts set parameters by name, so leave the `@id` out")]
     ParameterId(String),
@@ -107,7 +107,7 @@ pub enum ScriptError {
 
 impl ScriptError {
     /// Where the error is in the script, for compile errors in the script's own code.
-    pub fn location(&self) -> Option<crate::SourceLocation> {
+    pub fn location(&self) -> Option<crate::shaders::SourceLocation> {
         match self {
             Self::Shader(error) => error.location,
             Self::Attribute { location, .. } => *location,

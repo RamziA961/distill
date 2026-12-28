@@ -430,7 +430,7 @@ fn a_step_needing_more_bricks_than_its_input_runs_again_with_room() {
     });
     let grid = app.world().get::<SdfData>(piped).unwrap().grid;
     let values = read_back(app.world(), piped);
-    let band = distill_core::sparse::BAND_VOXELS * grid.voxel_size;
+    let band = distill_core::BAND_VOXELS * grid.voxel_size;
     let n = grid.resolution;
     for z in 0..n.z {
         for y in 0..n.y {

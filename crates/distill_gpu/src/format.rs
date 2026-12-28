@@ -19,7 +19,8 @@ pub const SDF_FORMAT: wgpu::TextureFormat = if WHOLE_FLOATS {
     wgpu::TextureFormat::R16Float
 };
 
-/// The feature that a device needs before shaders can write and sample [`SDF_FORMAT`].
+/// The feature that a device needs before shaders can write and sample the textures that
+/// hold a field.
 pub const SDF_FEATURE: wgpu::Features = if WHOLE_FLOATS {
     wgpu::Features::FLOAT32_FILTERABLE
 } else {
@@ -36,8 +37,8 @@ pub enum SdfFormatError {
 }
 
 /// Checks whether shaders on `device`, which comes from `adapter`, can write and sample
-/// [`SDF_FORMAT`] textures. Voxelizing, running scripts and drawing the preview all do this, and
-/// their pipelines cannot be built without it.
+/// the textures that hold a field. Voxelizing, running scripts and drawing the preview all do
+/// this, and their pipelines cannot be built without it.
 pub fn check_sdf_format(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,

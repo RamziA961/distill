@@ -8,7 +8,8 @@ use distill_core::{BRICK, SdfGrid, SparseField};
 use glam::UVec3;
 
 use crate::{
-    Band, BrickCount,
+    Band,
+    counts::BrickCount,
     format::{GpuSdfGrid, SDF_FORMAT},
     readback::WordProbe,
     step_scratch,
@@ -216,10 +217,10 @@ impl SparseSdf {
         }
         queue.write_texture(
             sdf.pool.texture.as_image_copy(),
-            &crate::sdf_texels(&grid, &texels),
+            &crate::format::sdf_texels(&grid, &texels),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(n.x * crate::SDF_TEXEL_BYTES),
+                bytes_per_row: Some(n.x * crate::format::SDF_TEXEL_BYTES),
                 rows_per_image: Some(n.y),
             },
             size,
@@ -253,7 +254,7 @@ impl SparseSdf {
         u64::from(size.width)
             * u64::from(size.height)
             * u64::from(size.depth_or_array_layers)
-            * u64::from(crate::SDF_TEXEL_BYTES)
+            * u64::from(crate::format::SDF_TEXEL_BYTES)
     }
 
     /// Makes the pool hold `capacity` bricks. Its contents are lost.

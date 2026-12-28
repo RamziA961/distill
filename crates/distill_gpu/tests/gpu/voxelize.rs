@@ -3,7 +3,7 @@
 use std::{f32::consts::PI, time::Duration};
 
 use distill_core::{
-    Aabb, BRICK, Bvh, Field, SdfGrid, SparseField, Triangle, sparse::BAND_VOXELS, surface_nets,
+    Aabb, BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField, Triangle, surface_nets,
 };
 use distill_gpu::{
     Band, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
