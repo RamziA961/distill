@@ -1,17 +1,5 @@
-//! User scripts, compiled and checked on the CPU. A script is a WESL function that runs at the
-//! points of a sparse field. It reads one field and writes another. The `step` module runs it.
-//!
-//! A script defines
-//!
-//! ```wgsl
-//! fn sdf(p: vec3<f32>, d: f32) -> f32
-//! ```
-//!
-//! `p` is the centre of a voxel, in model units, and `d` is the input field there. The function
-//! returns the new field at `p`. It can import `distill::script` for `sample_sdf` and the grid,
-//! and `distill::sdf`, `distill::noise` and `distill::pattern` for shapes, noise and patterns.
-//! Its parameters are WGSL `override` declarations, which each step sets by name: see
-//! `parameters`.
+//! Compiles and checks the scripts that users write. This runs on the CPU, so a script can be
+//! checked on every edit, without a GPU. The `step` module then runs it on the GPU.
 
 use std::sync::Arc;
 
@@ -25,7 +13,7 @@ use crate::{
     written::{self, Form},
 };
 
-/// The function that every script defines.
+/// The name of the function that every script must have.
 pub const ENTRY_FUNCTION: &str = "sdf";
 
 /// The code that runs a script's `sdf`. It is added after the script and the code that loads its
@@ -38,7 +26,8 @@ const MODEL_UNIT: naga::ResourceBinding = naga::ResourceBinding {
     binding: 5,
 };
 
-/// Why a script cannot run.
+/// Why a script cannot run. The app shows this to the user, beside the line that [`Self::location`]
+/// gives.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ScriptError {
     #[error(transparent)]
@@ -106,7 +95,8 @@ pub enum ScriptError {
 }
 
 impl ScriptError {
-    /// Where the error is in the script, for compile errors in the script's own code.
+    /// Where the mistake is in the script. This is `None` if it is not in one place, or if it could
+    /// not be found.
     pub fn location(&self) -> Option<crate::shaders::SourceLocation> {
         match self {
             Self::Shader(error) => error.location,
@@ -116,7 +106,21 @@ impl ScriptError {
     }
 }
 
-/// A script that has been compiled and validated, and can be made into steps.
+/// A user's script that was compiled and found to be correct.
+///
+/// A script is a small shader with a function called `sdf`:
+///
+/// ```wgsl
+/// fn sdf(p: vec3<f32>, d: f32) -> f32
+/// ```
+///
+/// The GPU calls it for each point `p`, with the distance `d` that the steps before it left there.
+/// It returns the new distance. Its parameters are the `override` declarations, such as
+/// `override height: f32 = 0.5;`. It can also use a library of shapes and patterns: see
+/// [`shaders::script`] for all the rules.
+///
+/// To run a script, get values for its parameters from [`Self::values`], and make a
+/// [`ScriptStep`](crate::ScriptStep).
 #[derive(Clone, Debug)]
 pub struct Script {
     /// The compiled script, including the entry points that run it.
@@ -132,13 +136,13 @@ pub struct Script {
 }
 
 impl Script {
-    /// Compiles and validates `source`. This does not use the GPU, so it is cheap enough to do
-    /// on every edit.
+    /// Compiles `source` and checks that it is a valid script. This does not use the GPU, and is
+    /// quick enough to do on every edit.
     ///
-    /// Errors in the script's own code have their line and column in `source`
-    /// ([`ScriptError::location`]). There is one known limitation: naga reports some type errors
-    /// only at the place where the expression comes from. A `return` of the wrong type, for
-    /// example, points at the parameter that it returns, not at the `return` itself.
+    /// An error in the script's own code comes with its line and column: see
+    /// [`ScriptError::location`]. Some type errors are reported at the place that the wrong value
+    /// comes from. For a `return` of the wrong type, that can be the parameter that it returns, and
+    /// not the `return` itself.
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
         // Compile the script on its own first. A missing or wrong `sdf` is then reported as
         // such, and not as an error in the entry point that is added later.
@@ -179,10 +183,12 @@ impl Script {
         })
     }
 
-    /// Returns `source` as a compiled script without compiling it, if it differs from this
-    /// script only in numbers that are loaded as it runs. The same compiled programs can then
-    /// run it. The result is `None` if there is any other difference, or if a parameter has a
-    /// number that it cannot take.
+    /// Compiles `source` quickly, if it only differs from this script in the numbers of its
+    /// parameters. Nothing has to be built again, so the model can change while the user drags a
+    /// value.
+    ///
+    /// This returns `None` if anything else differs, if a number is not allowed, or if a changed
+    /// number is one that WGSL needs as a constant. Use [`Self::compile`] then.
     pub fn with_numbers_of(&self, source: &str) -> Option<Self> {
         let (form, numbers) = Form::of(source, &self.loaded);
         if form != self.form {
@@ -198,21 +204,20 @@ impl Script {
         Some(script)
     }
 
-    /// A number that is the same for scripts that differ only in the values of their parameters.
-    /// This includes parameters that are built into the compiled programs.
+    /// A number that stands for the script's text without the values of its parameters. Two scripts
+    /// with the same number do the same thing with other values.
     pub fn wording(&self) -> u64 {
         self.wording
     }
 
-    /// Whether the compiled programs of this script also run `other`, ignoring any values that
-    /// are built into them.
+    /// Whether what was built for this script can also run `other`. Values that are built in as
+    /// constants can still differ: see [`ScriptValues::share_pipelines`].
     pub fn shares_programs(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.shader, &other.shader)
     }
 
-    /// Whether the script's `sdf` reads its input, either as `d` or as the field through
-    /// `sample_sdf`. A script that only makes its own shape needs nothing from the field before
-    /// it.
+    /// Whether the script uses the field before it, through `d` or `sample_sdf`. If it only makes a
+    /// shape of its own, the steps before it make no difference.
     pub fn reads_input(&self) -> bool {
         self.uses.input
     }
@@ -222,20 +227,23 @@ impl Script {
         &self.loaded
     }
 
+    /// The parameters that the script declares, in the order that they are written.
     pub fn parameters(&self) -> &[Parameter] {
         &self.parameters
     }
 
-    /// Checks `given` and returns the script's values, using the defaults for those that are
-    /// left out. `given` can only name this script's parameters. Each value must suit its
-    /// parameter's type, and every parameter without a default needs one. This is for a model
-    /// that has no size, on which a model unit is taken for a millimetre.
+    /// Checks the values in `given`, each with its parameter's name, and returns them ready for a
+    /// step. Parameters that are left out get their defaults.
+    ///
+    /// This fails if a name is not a parameter of the script, if a value does not suit its
+    /// parameter's type, or if a parameter without a default is left out. It is for a model that
+    /// has no size: a unit of the model counts as a millimetre.
     pub fn values(&self, given: &[(&str, f64)]) -> Result<ScriptValues, ScriptError> {
         self.values_on(None, given)
     }
 
-    /// The same as [`Self::values`], for a model whose units are `model_unit` long. Each value is
-    /// in its parameter's own unit.
+    /// Does the same as [`Self::values`], for a model whose units are `model_unit` long. Each value
+    /// is in its parameter's own unit, such as millimetres.
     pub fn values_on(
         &self,
         model_unit: Option<ModelUnit>,

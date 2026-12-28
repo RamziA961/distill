@@ -1,4 +1,4 @@
-//! Copies a sparse field back to the CPU.
+//! Copies a field from the GPU back to the CPU, where it can be exported and measured.
 
 use std::sync::{Arc, OnceLock};
 
@@ -11,7 +11,7 @@ use crate::{
     wgpu_helpers::readback_buffer,
 };
 
-/// Why an SDF could not be read back.
+/// Why an answer or a field could not be read back from the GPU.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadbackError {
     #[error("cannot map the readback buffer: {0}")]
@@ -21,8 +21,8 @@ pub enum ReadbackError {
     // `PollError` implements neither `Display` nor `Error`.
     #[error("waiting for the GPU failed: {0:?}")]
     Poll(wgpu::PollError),
-    /// The field may have surface where it has no brick, because its run ran out of bricks, or
-    /// its surface reached past them. Read it again once the run that fixes this is done.
+    /// The field may have gaps near its surface, because there was not enough room for its bricks.
+    /// Read it again once the run that fixes this is done.
     #[error("the field is not whole: its run ran out of bricks or its surface leaked")]
     NotWhole,
 }
@@ -142,8 +142,10 @@ impl PendingLayer {
     }
 }
 
-/// Copies `field` to the CPU. This blocks until the GPU has finished all the work submitted to
-/// `queue` so far.
+/// Copies `field` from the GPU to the CPU, to export or measure it.
+///
+/// This waits until the GPU has finished all the work submitted to `queue` so far, so it is for
+/// tests and tools that can block. The app uses [`start_read_sparse`].
 pub fn read_sparse(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -152,8 +154,8 @@ pub fn read_sparse(
     start_read_sparse(device, queue, field).wait(device)
 }
 
-/// Starts copying `field` to the CPU, after all the work submitted to `queue` so far. This does
-/// not wait for the copy: see [`PendingSparseRead`].
+/// Starts copying `field` from the GPU to the CPU, and does not wait for it. The copy is made after
+/// all the work submitted to `queue` so far. Ask the [`PendingSparseRead`] when it is done.
 pub fn start_read_sparse(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -190,8 +192,8 @@ pub fn start_read_sparse(
     }
 }
 
-/// A sparse field that [`start_read_sparse`] is reading back from the GPU: its coarse grid, its
-/// table, its brick count and its pool.
+/// A field that is on its way from the GPU to the CPU. [`start_read_sparse`] returns this. Call
+/// [`Self::is_ready`] once a frame until it is true, and then [`Self::finish`].
 pub struct PendingSparseRead {
     grid: SdfGrid,
     coarse: WordProbe,
@@ -203,8 +205,8 @@ pub struct PendingSparseRead {
 }
 
 impl PendingSparseRead {
-    /// Whether every copy has arrived. Returns an error if any of them failed. This checks
-    /// `device` without waiting.
+    /// Whether the whole field has arrived. This does not wait. It returns an error if a part of
+    /// the copy failed.
     pub fn is_ready(&self, device: &wgpu::Device) -> Result<bool, ReadbackError> {
         let probes = [&self.coarse, &self.table, &self.counter];
         let arrived = || {
@@ -218,8 +220,7 @@ impl PendingSparseRead {
         Ok(arrived())
     }
 
-    /// Waits for the field, until the GPU has finished all the work submitted so far. This is
-    /// for tests and for tools that can block. A browser cannot.
+    /// Waits for the field. This is for tests and for tools that can block, which a browser cannot.
     pub fn wait(self, device: &wgpu::Device) -> Result<SparseField, ReadbackError> {
         device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -227,7 +228,7 @@ impl PendingSparseRead {
         self.finish()
     }
 
-    /// The field that was read back.
+    /// The field, once it has arrived.
     ///
     /// # Panics
     ///

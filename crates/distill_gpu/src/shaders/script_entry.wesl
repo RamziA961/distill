@@ -1,15 +1,22 @@
-// The entry points that are added to every script. They run its `sdf` at every corner of the
-// grid's cells, and then at every voxel of the bricks that `step.wesl` gives out. For a rough
-// look, they run it only at the corners. Each entry point first loads the script's values with
-// `distill_load_values`, a function generated for the script.
+// Runs a user's script on the GPU. This is added to the end of every script, and has the entry
+// points that call its `sdf`.
+//
+// They run the script at every corner of the grid's cells, and then at every voxel of the bricks
+// that `step.wesl` gives out. For a rough look, they run it only at the corners. Each entry point
+// first loads the values of the script's parameters with `distill_load_values`, a function that is
+// generated for the script.
 //
 // They also find out how far from its input's surface the script really needs to read. Values
-// outside the input's bricks are interpolated, so they can be slightly wrong. At each voxel of a
-// brick within the output's band where the script read such values, it runs again, with one of
-// those values at a time moved up and down by as much as it can be wrong. If no value matters
-// alone, it runs once more with all of them moved together. If the result changes, the input
-// should have held that value exactly, and the step records how far from the surface it was. A
-// rough look does the same with every value that it reads.
+// outside the input's bricks are interpolated, so they can be slightly wrong, and this may or may
+// not matter to the result. To find out, the script runs again at each voxel of a brick within the
+// output's band where it read such values:
+//
+// 1. Each of those values in turn is moved up and down by as much as it can be wrong.
+// 2. If none of them matters alone, all of them are moved together.
+// 3. If the result changes, the input should have held that value exactly. The step records how far
+//    from the surface it was.
+//
+// A rough look does the same with every value that it reads.
 
 @compute @workgroup_size(4, 4, 4)
 fn distill_script_corners(@builtin(global_invocation_id) corner: vec3<u32>) {

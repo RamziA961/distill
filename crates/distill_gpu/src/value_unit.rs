@@ -1,10 +1,14 @@
-//! The units that a parameter's value can be in. A script says with `@unit(mm)` that the value is
-//! a length in millimetres. The value is converted before the script gets it, so scripts always
-//! work in model units.
+//! The units that a parameter's value can be in. A script says with `@unit(mm)` that a value is a
+//! length in millimetres. It is converted before the script gets it, so scripts always work in
+//! model units.
 
 use distill_core::{LengthUnit, ModelUnit};
 
-/// The unit of a parameter's value: a real unit, or model units if this is `None`.
+/// The unit of a parameter's value: a real one such as millimetres, or model units if this is
+/// `None`.
+///
+/// A length in millimetres stays the same when the model's size is changed. A length in model units
+/// grows and shrinks with the model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ValueUnit(pub Option<LengthUnit>);
 
@@ -18,8 +22,10 @@ pub(crate) fn millimetres(model_unit: Option<ModelUnit>) -> f32 {
 }
 
 impl ValueUnit {
+    /// Model units, which are the units of the mesh.
     pub const MODEL: Self = Self(None);
 
+    /// Every unit, for a list that the user can choose from.
     pub fn all() -> impl Iterator<Item = Self> {
         std::iter::once(Self::MODEL).chain(LengthUnit::ALL.map(|unit| Self(Some(unit))))
     }

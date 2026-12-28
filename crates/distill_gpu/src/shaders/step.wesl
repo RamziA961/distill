@@ -1,13 +1,16 @@
-// The passes of a script step that do not run the script itself. See `script.wesl` for the step
-// as a whole.
+// Decides which cells get bricks when a script runs as a step. The script itself runs in
+// `script_entry.wesl`, and `script.wesl` explains a step as a whole.
 //
-// 1. Once the script has run at every corner, `choose` gives bricks to the cells near the
-//    output's surface.
-// 2. `arguments` sets the size of the dispatch that runs the script in those bricks.
-// 3. `leaks` looks at the faces of the bricks to find cells without a brick that the surface
-//    comes near. In rounds, `begin_round` and `choose_marked` give those cells bricks,
-//    `arguments` runs again, and the script fills them.
-// 4. `propagate` sets the flags that tell readers of the output what to expect.
+// A step does not know in advance where its result will have a surface. It first computes the
+// corners of the cells, and guesses from those. The passes run in this order:
+//
+// 1. Once the script has run at every corner, `choose` gives bricks to the cells near the output's
+//    surface.
+// 2. `arguments` sets how many times the script has to run to fill those bricks.
+// 3. `leaks` looks for places where the guess was wrong: cells without a brick that the surface
+//    comes near. It finds them by looking at the faces of the bricks. In rounds, `begin_round` and
+//    `choose_marked` give those cells bricks, `arguments` runs again, and the script fills them.
+// 4. `propagate` sets the flags that tell readers of the output whether it is complete.
 
 import package::sparse::{
     BRICK, Band, Counted, EMPTY, LEAKED, Marks, NOT_WHOLE, OVERFLOWED, SIDE, atlas_origin,

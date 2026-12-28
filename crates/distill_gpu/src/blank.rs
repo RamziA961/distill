@@ -1,5 +1,4 @@
-//! An empty field, which has the same distance everywhere. An object with no mesh starts from
-//! one.
+//! Makes empty fields, for objects that have no mesh.
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
@@ -24,13 +23,17 @@ struct GpuBlank {
     value: f32,
 }
 
-/// Makes fields that have a single distance everywhere: see `blank.wesl`.
+/// Makes empty fields. An object with no mesh starts from one, and its steps add the shapes.
+///
+/// An empty field has the same large distance everywhere, which means that there is no surface
+/// nearby. For an object with a mesh, use a [`Voxelizer`](crate::Voxelizer).
 pub struct BlankFields {
     fill: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
 impl BlankFields {
+    /// Compiles the shader and builds its pass. Do this once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(device, "distill blank", shaders::compile(shaders::BLANK)?);
         let layout = group_layout(
@@ -45,11 +48,11 @@ impl BlankFields {
         })
     }
 
-    /// Makes a field on `grid` whose value is `distance`, in model units, everywhere. The work
+    /// Makes a field on `grid` that has the value `distance` everywhere, in model units. The work
     /// is recorded into `encoder`, and the field is written once the encoder is submitted.
     ///
-    /// The field has no bricks, but it is still exact, so a step reads it with
-    /// [`crate::Band::EVERYWHERE`].
+    /// The field has no bricks, but all its values are exact. Give it to a step with
+    /// [`Band::EVERYWHERE`](crate::Band::EVERYWHERE).
     pub fn record(
         &self,
         device: &wgpu::Device,

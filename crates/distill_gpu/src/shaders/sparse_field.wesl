@@ -1,7 +1,9 @@
-// The bindings of the sparse field that `sparse.wesl` reads, for distill_gpu's own passes. This
-// module contains nothing else. A program that binds the field elsewhere, such as in a
-// material's bind group, can put its own module with the same names at this path, and
-// `sparse.wesl` works with it unchanged.
+// Where a shader finds the field that it reads: the bindings that `sparse.wesl` uses. These are the
+// ones for distill_gpu's own passes.
+//
+// This module has nothing else in it, so that it can be replaced. A program that binds the field
+// elsewhere, such as in a material's bind group, can put its own module with the same names at this
+// path. `sparse.wesl` then works with it unchanged.
 
 import package::common_types::SdfGrid;
 

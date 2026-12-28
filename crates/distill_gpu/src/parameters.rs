@@ -18,7 +18,7 @@ use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
 
 use crate::{ScriptError, ValueUnit, script::wgsl_type_name, value_unit::millimetres};
 
-/// The type of a script parameter, which determines the values it can take.
+/// The type of a parameter, which decides what values it can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterType {
     F32,
@@ -28,8 +28,8 @@ pub enum ParameterType {
 }
 
 impl ParameterType {
-    /// Whether a parameter of this type can be set to `value`. Integers must be whole and in
-    /// range, booleans must be 0 or 1, and floats must be finite as an f32.
+    /// Whether a parameter of this type can have this value. Integers must be whole and in range,
+    /// booleans must be 0 or 1, and floats must be finite.
     pub fn accepts(self, value: f64) -> bool {
         match self {
             Self::F32 => (value as f32).is_finite(),
@@ -84,7 +84,8 @@ impl std::fmt::Display for ParameterType {
     }
 }
 
-/// Limits that guide whoever sets a parameter's value.
+/// Guides for whoever sets a parameter's value, from `@min`, `@max` and `@nudge` in the script. The
+/// app and its commands keep to them. The script itself can have any value written in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Limits {
     pub min: Option<f64>,
@@ -114,18 +115,19 @@ impl Limits {
         given.all(|value| ty != ParameterType::Bool && ty.accepts(value))
     }
 
-    /// `value` if it is within the limits, or else the nearest value that is.
+    /// The nearest value to `value` that is within the limits.
     pub fn nearest(&self, value: f64) -> f64 {
         let value = self.min.map_or(value, |min| value.max(min));
         self.max.map_or(value, |max| value.min(max))
     }
 
+    /// Whether `value` is within the limits.
     pub fn contain(&self, value: f64) -> bool {
         self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
     }
 
-    /// The limits as text: "from 0 to 1", "at least 0" or "at most 1". `None` if there are no
-    /// limits.
+    /// The limits as text for the user, such as "from 0 to 1" or "at least 0". This is `None` if
+    /// there are none.
     pub fn in_words(&self) -> Option<String> {
         match (self.min, self.max) {
             (Some(min), Some(max)) => Some(format!("from {min} to {max}")),
@@ -136,25 +138,36 @@ impl Limits {
     }
 }
 
-/// A script parameter: an `override` declaration in the script.
+/// A number in a script that the user can change without editing its code, such as the height of a
+/// cut.
+///
+/// A script declares it with `override`. The app shows a field for it, with the comment above it as
+/// its description:
+///
+/// ```wgsl
+/// // Where the base is cut flat.
+/// @min(0.0) @max(1.0)
+/// override height: f32 = 0.5;
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub name: String,
     pub ty: ParameterType,
-    /// The value used when none is given. It is only known if it is written as a number, or can
-    /// be worked out without any other parameter.
+    /// The value it has if none is given. This is `None` if the script works it out from other
+    /// parameters.
     pub default: Option<f64>,
-    /// The formula that the script uses to work out the value, if it is not written as a number.
+    /// The formula that the script works the value out with, if it is not just a number.
     pub formula: Option<String>,
-    /// Whether the parameter has no default, so that a value must be given.
+    /// Whether a value must be given, because the script has none.
     pub required: bool,
-    /// The names of the values 0, 1 and so on, if the parameter is a choice between them.
+    /// The names of the values 0, 1 and so on, if the user picks one of several. These come from
+    /// `@choices`.
     pub choices: Vec<String>,
-    /// The limits within which the value is set. The script itself may hold any value.
+    /// The limits for whoever sets the value.
     pub limits: Limits,
-    /// The unit of the value, if it is a length with one. The script gets it in model units.
+    /// The unit that the value is in, if it is a length. The script itself always gets model units.
     pub unit: Option<ValueUnit>,
-    /// The description in the comment above the parameter.
+    /// What it is for, from the comment above it in the script.
     pub about: Option<String>,
 }
 
@@ -194,7 +207,9 @@ impl Parameter {
     }
 }
 
-/// Values for a script's parameters, checked by [`crate::Script::values`].
+/// A value for each of a script's parameters, checked and ready for the GPU.
+/// [`Script::values`](crate::Script::values) makes this, and
+/// [`ScriptStep::new`](crate::ScriptStep::new) takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptValues {
     /// The given values that are built into the script's pipelines.
@@ -270,7 +285,9 @@ impl ScriptValues {
         self.model_unit.unwrap_or_default()
     }
 
-    /// Whether pipelines built for these values can also run `other`.
+    /// Whether a step that was built with these values can also run with `other`. Most values can
+    /// change freely. Only those that WGSL needs as constants, such as the size of an array, are
+    /// built in.
     pub fn share_pipelines(&self, other: &Self) -> bool {
         self.constants == other.constants
     }

@@ -1,5 +1,4 @@
-//! Something the GPU was asked to build from a script, before it is known whether the GPU
-//! accepts it.
+//! Tells whether the GPU accepted a script that was built for it.
 
 use std::{
     pin::Pin,
@@ -11,8 +10,12 @@ use crate::ScriptError;
 
 type Refusal = Pin<Box<dyn Future<Output = Option<wgpu::Error>> + Send>>;
 
-/// A `T` built from a script, which the GPU may refuse. On a desktop, the GPU says so at once.
-/// In a browser, the answer arrives some time later, after the page has given it a chance to.
+/// Something built from a script, such as a [`ScriptStep`](crate::ScriptStep), that the GPU can
+/// still refuse.
+///
+/// A script is checked before it is built, so the GPU should accept it. If it does not, the user
+/// has to be told why, and the step must not run. On a desktop, the GPU answers at once. In a
+/// browser, the answer arrives some time later, so it has to be asked for with [`Self::poll`].
 pub struct Building<T> {
     built: T,
     verdict: OnceLock<Result<(), ScriptError>>,
@@ -39,8 +42,8 @@ impl<T> Building<T> {
         }
     }
 
-    /// What was built, or why the GPU refused it. It is `None` until the GPU has answered, which
-    /// this does not wait for.
+    /// What was built, or why the GPU refused it. This is `None` until the GPU has answered. It
+    /// does not wait, so call it once a frame.
     pub fn poll(&self) -> Option<Result<&T, ScriptError>> {
         if self.verdict.get().is_none() {
             let mut refusal = self.refusal.lock().unwrap_or_else(PoisonError::into_inner);
@@ -60,8 +63,8 @@ impl<T> Building<T> {
         Some(verdict.clone().map(|()| &self.built))
     }
 
-    /// What was built, unless the GPU has already refused it. Use this for a script that is
-    /// known to work, or where the GPU answers at once.
+    /// What was built, unless the GPU has already refused it. Use this on a desktop, where the GPU
+    /// answers at once, or for a script that is known to work.
     pub fn unless_refused(self) -> Result<T, ScriptError> {
         if let Some(Err(error)) = self.poll() {
             return Err(error);

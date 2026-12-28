@@ -1,24 +1,24 @@
-//! What a script says about its parameters besides their types and default values. This is read
-//! from the parsed script: from the comments above its `override`s, and from distill's own
-//! attributes on them:
+//! Reads what a script says about its parameters besides their types and values: the comments above
+//! them, and distill's own attributes. The app uses this to show a good control for each parameter.
 //!
-//! - `@choices(Union, Subtraction)` names what the values 0, 1 and so on of a whole number stand
-//!   for.
-//! - `@starts_at(bottom + 0.02 * height)` gives the value to start with when the script is added
-//!   as a step. [`start_at`] works it out from the size of the model at that time.
-//! - `@min(0.0)`, `@max(0.5 * size)` and `@nudge(0.05)` guide whoever sets the value. They give
-//!   its smallest and largest value, and how much it changes by as it is dragged. The script
-//!   itself may hold any value. If a limit depends on the model, it has no effect until the
-//!   script is added as a step.
-//! - `@unit(mm)` says that the value is a length in millimetres. It can also be `cm`, `m`, `in`
-//!   or `model`, for model units. The script gets the value in model units, whatever its unit
-//!   is. `@unit(real)` is for a length that should not grow with the model, such as a wall: when
-//!   the script is added as a step, this becomes the unit of the model's size, or model units if
-//!   the model has no size.
+//! - `@choices(Union, Subtraction)` names what the values 0, 1 and so on stand for.
+//! - `@min(0.0)`, `@max(0.5 * size)` and `@nudge(0.05)` guide whoever sets the value: its smallest
+//!   and largest value, and how much it changes by as it is dragged. The script itself can have any
+//!   value.
+//! - `@unit(mm)` says that the value is a length in millimetres. It can also be `cm`, `m`, `in` or
+//!   `model`, for model units. The script gets the value in model units, whatever its unit is.
+//! - `@starts_at(bottom + 0.02 * height)` gives the value to start with, worked out from the size
+//!   of the model when the script is added as a step.
+//! - `@unit(real)` is for a length that should not grow with the model, such as a wall. When the
+//!   script is added as a step, this becomes the unit of the model's size, or model units if it has
+//!   none.
+//!
+//! [`start_at`] does what has to happen when a script is added. Until then, a limit that depends on
+//! the model has no effect.
 //!
 //! WGSL does not know these attributes, so they are replaced with spaces before a script is
-//! compiled. Everything else stays where it was. Any other attribute that WGSL does not know is
-//! refused.
+//! compiled. Everything else stays where it was, so that errors still point at the right place. Any
+//! other attribute that WGSL does not know is refused.
 
 use distill_core::ModelUnit;
 use wesl::syntax::{
@@ -37,7 +37,8 @@ const UNIT: &str = "unit";
 /// The unit that [`start_at`] replaces with that of the model's size.
 const REAL: &str = "real";
 
-/// How far a model reaches, in model units. `@starts_at` formulas are worked out from this.
+/// Where a model is and how large it is, in model units. Formulas such as `@starts_at(bottom)` can
+/// use these by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Places {
     pub bottom: f64,
@@ -254,10 +255,12 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
     Ok(())
 }
 
-/// Prepares `source`, a script that compiles, for a model that reaches as far as `places`. Each
-/// parameter with a `@starts_at` gets the value it works out to as its default. Limits are
-/// replaced with the numbers they work out to, and `@unit(real)` with the unit of the model's
-/// size.
+/// Fits a ready-made script to a model, before it is added as a step. This is why a hole added to a
+/// large model is larger than one added to a small model.
+///
+/// `source` is a script that compiles. Each parameter with a `@starts_at` formula gets the value
+/// that the formula works out to. Limits with a formula become numbers, and `@unit(real)` becomes
+/// the unit of the model's size. Returns the changed script.
 pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
     let Ok(unit) = source.parse::<TranslationUnit>() else {
         return Ok(source.to_string());

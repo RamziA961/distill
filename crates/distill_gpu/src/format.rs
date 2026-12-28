@@ -19,15 +19,15 @@ pub const SDF_FORMAT: wgpu::TextureFormat = if WHOLE_FLOATS {
     wgpu::TextureFormat::R16Float
 };
 
-/// The feature that a device needs before shaders can write and sample the textures that
-/// hold a field.
+/// What to ask a GPU for when creating a device, so that it can hold fields. Without it, shaders
+/// cannot write and sample the textures that have the bricks.
 pub const SDF_FEATURE: wgpu::Features = if WHOLE_FLOATS {
     wgpu::Features::FLOAT32_FILTERABLE
 } else {
     wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
 };
 
-/// Why a GPU cannot hold SDF textures: its shaders could not write them or sample them.
+/// Why a GPU cannot hold fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SdfFormatError {
     #[error("the device lacks {SDF_FEATURE:?}, which using {SDF_FORMAT:?} textures needs")]
@@ -36,9 +36,8 @@ pub enum SdfFormatError {
     Unsupported,
 }
 
-/// Checks whether shaders on `device`, which comes from `adapter`, can write and sample
-/// the textures that hold a field. Voxelizing, running scripts and drawing the preview all do
-/// this, and their pipelines cannot be built without it.
+/// Checks whether a GPU can hold fields. Call this before anything else in this crate, because
+/// nothing in it works without. `device` must come from `adapter`.
 pub fn check_sdf_format(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,

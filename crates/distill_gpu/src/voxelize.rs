@@ -1,4 +1,5 @@
-//! Turns a mesh into an SDF on the GPU.
+//! Turns a mesh into a field on the GPU. This is where the pipeline of an object with a mesh
+//! starts.
 
 use std::{ops::Range, sync::Arc};
 
@@ -24,7 +25,21 @@ const WORKGROUP_SIZE: u32 = 4;
 /// The size of `Sorted` in `voxelize.wesl`, which has two words.
 const SORTED_BYTES: u64 = 8;
 
-/// Samples the signed distance to a mesh into a [`SparseSdf`]: see `voxelize.wesl`.
+/// Turns a mesh into a field, by measuring how far each point of a grid is from the mesh.
+///
+/// This is the first thing that happens to a mesh: the steps of a pipeline all work on the field,
+/// and never see the mesh itself. An object without a mesh starts from [`BlankFields`] instead.
+///
+/// Build it once with [`Self::new`], and use it for every mesh. There are three ways to use it:
+///
+/// - [`Self::voxelize`] does everything at once and waits for the GPU. This is for tests and tools.
+/// - [`Self::prepare`] makes a [`Voxelization`], which spreads the work over several frames, so
+///   that the app does not freeze.
+/// - [`Self::voxelize_corners`] only computes the corners of the cells, for a rough look.
+///
+/// [`shaders::voxelize`] explains how the distances are found.
+///
+/// [`BlankFields`]: crate::BlankFields
 pub struct Voxelizer {
     coarse: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
@@ -42,13 +57,18 @@ pub struct Voxelizer {
     copy_layout: wgpu::BindGroupLayout,
 }
 
-/// A mesh that is ready to be voxelized into its own field. The work can be split into parts and
-/// spread over frames:
+/// A mesh that is being turned into a field, a part at a time.
 ///
-/// 1. Sample the layers of the coarse grid.
-/// 2. Give bricks to the cells near the surface, count them, and create a pool for them.
-/// 3. Fill the bricks. If the mesh was voxelized before, the bricks that the earlier field
-///    already holds are copied, and the others are sampled.
+/// A large mesh can keep the GPU busy for seconds, and nothing else is drawn during that time. The
+/// app therefore records a little of the work in each frame. [`Voxelizer::prepare`] makes this, and
+/// the rest goes in this order:
+///
+/// 1. Compute the layers of the coarse grid with [`Voxelizer::record_coarse`].
+/// 2. Find out which cells need bricks with [`Voxelizer::record_choose`]. Wait for the answer, and
+///    make room for that many with [`Voxelizer::give_pool`].
+/// 3. Fill the bricks with [`Voxelizer::record_bricks`]. If the mesh was voxelized before, some can
+///    be copied from the earlier field with [`Voxelizer::record_copies`], which is much faster.
+/// 4. Take the finished field with [`Self::into_field`].
 pub struct Voxelization {
     field: SparseSdf,
     mesh: wgpu::BindGroup,
@@ -99,7 +119,8 @@ impl Copied {
     }
 }
 
-/// How many bricks the mesh's cells were given: see [`Voxelizer::record_choose`].
+/// How many bricks a mesh's field needs. A [`BrickChoice`] gives this, and [`Voxelizer::give_pool`]
+/// makes room for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChosenBricks {
     /// The number of bricks to sample.
@@ -115,8 +136,9 @@ impl ChosenBricks {
     }
 }
 
-/// The numbers of bricks that the mesh's cells were given, while they are read back from the
-/// GPU.
+/// How many bricks a mesh's field needs, while the answer is on its way from the GPU.
+/// [`Voxelizer::record_choose`] returns this. See [Getting an answer from the
+/// GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone)]
 pub struct BrickChoice(Arc<WordProbe>);
 
@@ -163,7 +185,7 @@ struct GpuPart {
     end: u32,
 }
 
-/// Why a blocking [`Voxelizer::voxelize`] failed.
+/// Why [`Voxelizer::voxelize`] failed.
 #[derive(Debug, thiserror::Error)]
 pub enum VoxelizeError {
     #[error("cannot read the bricks' count back: {0}")]
@@ -173,6 +195,7 @@ pub enum VoxelizeError {
 }
 
 impl Voxelizer {
+    /// Compiles the shader and builds its passes. This takes a while, so do it once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(
             device,
@@ -242,12 +265,12 @@ impl Voxelizer {
         })
     }
 
-    /// Voxelizes `bvh`'s mesh on `grid`, holding values as far from the surface as `band` says.
-    /// Returns the field and the number of bricks it took. The number is not limited by any
-    /// budget, but voxelizing fails if it exceeds the GPU's largest pool.
+    /// Turns the mesh of `bvh` into a field on `grid`, with bricks as far from the surface as
+    /// `band` says. Returns the field and the number of bricks it has. This fails if they are more
+    /// than the GPU's largest pool holds.
     ///
-    /// This waits for the GPU to count the bricks between the passes, so it is for tests and for
-    /// tools that can block. To spread the work over frames, see [`Self::prepare`].
+    /// This waits for the GPU, so it is for tests and for tools that can block. The app uses
+    /// [`Self::prepare`].
     pub fn voxelize(
         &self,
         device: &wgpu::Device,
@@ -260,9 +283,9 @@ impl Voxelizer {
         Ok((field, chosen.count()))
     }
 
-    /// Does the same as [`Self::voxelize`], but copies the bricks that `held`, an earlier field
-    /// of the same mesh, already holds. The counts returned say how many bricks were sampled and
-    /// how many were copied.
+    /// Does the same as [`Self::voxelize`], but copies the bricks that `held`, an earlier field of
+    /// the same mesh, already has. The counts returned say how many were computed and how many
+    /// copied.
     pub fn voxelize_from(
         &self,
         device: &wgpu::Device,
@@ -287,14 +310,13 @@ impl Voxelizer {
         Ok((voxelization.into_field(), chosen))
     }
 
-    /// Voxelizes `bvh`'s mesh on `grid`, but only at the corners of the cells, and gives no cell
-    /// a brick. This is a rough look at the mesh on a grid too large for bricks. It is used, for
-    /// example, to find how far a pipeline's result reaches, so that the grid it runs on can be
-    /// fitted.
+    /// Computes the field of `bvh`'s mesh only at the corners of the cells, for a rough look at a
+    /// pipeline. This is quick even on a grid that is too large for bricks. It shows how far the
+    /// result reaches, so that the real grid can be made to fit.
     ///
-    /// The field's counter is left with the number of bricks that it would take to hold `band`.
-    /// The work is recorded into `encoder`, and the field is written once the encoder is
-    /// submitted.
+    /// The work is recorded into `encoder`, and the field is written once the encoder is submitted.
+    /// The field's [`counter`](SparseSdf::counter) then says how many bricks it would take to hold
+    /// `band`.
     pub fn voxelize_corners(
         &self,
         device: &wgpu::Device,
@@ -309,12 +331,12 @@ impl Voxelizer {
         voxelization.into_field()
     }
 
-    /// Uploads `bvh`'s mesh and prepares to voxelize it on `grid`, holding values in bricks as
-    /// far from the surface as `band` says.
+    /// Uploads the mesh of `bvh`, and gets ready to turn it into a field on `grid`, with bricks as
+    /// far from the surface as `band` says. See [`Voxelization`] for what to do next.
     ///
-    /// `held` is an earlier field of the same mesh. If its voxels lie in the same places as
-    /// those of `grid` (see [`SdfGrid::cells_from`]), the bricks it holds are copied instead of
-    /// being sampled again. It must not change until they have been copied.
+    /// `held` is an earlier field of the same mesh. If its voxels lie in the same places as those
+    /// of `grid` (see [`SdfGrid::cells_from`]), its bricks are copied and not computed again. It
+    /// must not change until they have been copied.
     pub fn prepare(
         &self,
         device: &wgpu::Device,
@@ -451,8 +473,8 @@ impl Voxelizer {
         group(device, "distill voxelize part", layout, &all)
     }
 
-    /// Records a pass that samples `layers` of `voxelization`'s coarse grid. The pass is timed
-    /// by `timer` if one is given. See [`Voxelization::coarse_layers`].
+    /// Records the first part of the work: computing some `layers` of the coarse grid.
+    /// [`Voxelization::coarse_layers`] says how many there are. If `timer` is given, it times this.
     pub fn record_coarse(
         &self,
         device: &wgpu::Device,
@@ -482,10 +504,11 @@ impl Voxelizer {
         }
     }
 
-    /// Records the pass that gives bricks to the cells near the surface, and separates the
-    /// bricks to copy from those to sample. Every layer of the coarse grid must be recorded
-    /// first. Once the encoder is submitted, start reading the choice that this returns, which
-    /// [`Self::give_pool`] needs.
+    /// Records the second part of the work: choosing which cells get bricks, and which of those can
+    /// be copied. Every layer of the coarse grid must be recorded first.
+    ///
+    /// Once the encoder is submitted, start reading the choice that this returns.
+    /// [`Self::give_pool`] needs it.
     pub fn record_choose(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -512,10 +535,9 @@ impl Voxelizer {
         BrickChoice(voxelization.count.clone())
     }
 
-    /// Records a pass that counts the cells that need a brick, but gives them none. It is used
-    /// instead of [`Self::record_choose`] and the passes for bricks, so that the field consists
-    /// only of its corners. Every layer of the coarse grid must be recorded first. See
-    /// [`Self::voxelize_corners`].
+    /// Records counting the cells that need a brick, without giving them any. A rough look uses
+    /// this in place of [`Self::record_choose`] and what follows it. Every layer of the coarse grid
+    /// must be recorded first. See [`Self::voxelize_corners`].
     pub fn record_count(&self, encoder: &mut wgpu::CommandEncoder, voxelization: &Voxelization) {
         let n = sparse::cells(voxelization.field.grid());
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -528,8 +550,8 @@ impl Voxelizer {
         dispatch_over(&mut pass, WORKGROUP_SIZE, n);
     }
 
-    /// Gives `voxelization`'s field a pool for the bricks in `chosen`, which come from
-    /// [`BrickChoice`].
+    /// Makes room in the field for the bricks that were chosen. `chosen` comes from the
+    /// [`BrickChoice`] that [`Self::record_choose`] returned.
     pub fn give_pool(
         &self,
         device: &wgpu::Device,
@@ -541,8 +563,8 @@ impl Voxelizer {
         Ok(())
     }
 
-    /// Records a pass that samples some of `voxelization`'s bricks. `bricks` is a range within
-    /// those to sample. The pass is timed by `timer` if one is given.
+    /// Records the third part of the work: computing some of the bricks. `bricks` is a range within
+    /// the [`fresh`](ChosenBricks::fresh) ones. If `timer` is given, it times this.
     ///
     /// # Panics
     ///
@@ -582,8 +604,8 @@ impl Voxelizer {
         }
     }
 
-    /// Records a pass that copies some of the bricks that the earlier field already holds.
-    /// `bricks` is a range within those to copy. See [`Self::record_bricks`] for the others.
+    /// Records copying some of the bricks that the earlier field already has. `bricks` is a range
+    /// within the [`held`](ChosenBricks::held) ones. If `timer` is given, it times this.
     ///
     /// # Panics
     ///
@@ -642,7 +664,7 @@ impl Voxelization {
         (n.z, u64::from(n.x) * u64::from(n.y))
     }
 
-    /// The field. Call this once every brick has been recorded.
+    /// The finished field. Call this once all the bricks have been recorded.
     pub fn into_field(self) -> SparseSdf {
         self.field
     }

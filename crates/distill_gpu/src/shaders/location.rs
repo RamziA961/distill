@@ -8,8 +8,8 @@
 
 use std::fmt;
 
-/// A position in a source. The line and the column are both counted from 1, and columns count
-/// characters.
+/// A place in a script, such as where a mistake is. Lines and columns are counted from 1, and
+/// columns count characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceLocation {
     pub line: u32,

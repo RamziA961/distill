@@ -1,12 +1,23 @@
-// Samples the signed distance to a triangle mesh into a sparse field: see `sparse.wesl`. The
-// distance comes from finding the closest point with a BVH. The sign comes from the generalized
-// winding number, which is still right where the mesh has holes.
+// Turns a mesh into a field, by finding the distance from each voxel to the mesh.
+// `distill_gpu::Voxelizer` runs this, and `sparse.wesl` explains how the field is stored.
 //
-// `sample_coarse` samples the field at every corner of the cells. `choose` gives a brick to each
-// cell where the surface may come within the band. `sample_bricks` then samples every voxel of
-// the bricks, except bricks that an earlier field of the same mesh already holds, which
-// `copy_bricks` copies. This mirrors `distill_core::SparseField`, whose band is `BAND_VOXELS` on
-// both sides. The band here can be wider, as far as a pipeline's first step reads.
+// A distance has two parts:
+//
+// - **How far** the nearest point of the mesh is. The triangles are sorted into a tree of boxes (a
+//   BVH), so that most of them can be skipped.
+// - **Whether the voxel is inside**, which makes the distance negative. This comes from the winding
+//   number, which says how far the mesh surrounds a point. It is still right where the mesh has
+//   holes.
+//
+// The passes, in order:
+//
+// 1. `sample_coarse` finds the distance at every corner of the cells.
+// 2. `choose` gives a brick to each cell where the surface may come within the band.
+// 3. `sample_bricks` finds the distance at every voxel of the bricks. If an earlier field of the
+//    same mesh already holds a brick, `copy_bricks` copies it instead.
+//
+// `distill_core::SparseField` does the same on the CPU, with a band of `BAND_VOXELS` on both sides.
+// The band here can be wider, as far as a pipeline's first step reads.
 //
 // Each pass binds only what it uses, because a stage can have at most 8 storage buffers.
 

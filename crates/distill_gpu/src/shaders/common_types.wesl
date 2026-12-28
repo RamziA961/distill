@@ -1,3 +1,9 @@
+// The types that several shaders share: a mesh's triangles and the tree that finds them quickly,
+// the grid of a field, and a ray's hit.
+//
+// The types that the CPU uploads have the same layout as the Rust types that they mirror. This also
+// has the functions that turn a field's values into what a texture holds, and back.
+
 struct Triangle {
     a: vec3<f32>,
     b: vec3<f32>,

@@ -1,5 +1,5 @@
-//! Measures how steep a field is. This tells anything that marches rays through the field how
-//! far its values can be trusted as distances.
+//! Measures how steep a field is, which tells the preview how far it can trust the field's
+//! distances.
 
 use crate::{
     ReadbackError, SparseSdf,
@@ -11,17 +11,20 @@ use crate::{
 /// Must match `@workgroup_size` in `steepness.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// Finds how steep sparse fields are. The steepness of a field is the most that its value
-/// changes over the width of a voxel. Two measures are taken, and the larger counts: the biggest
-/// change between neighbours along an axis, and the length of the field's gradient, which also
-/// covers slopes across the axes. `steepness.wesl` explains why both are needed.
+/// Measures how steep fields are at their surface, so that the preview can draw them without gaps.
 ///
-/// A true distance has a steepness of about 1. If a script makes a field twice as steep, its
-/// steepness is 2, and a ray that trusted its values would step twice as far as is safe. Values
-/// that are not finite are ignored.
+/// To draw a field, the preview moves along each ray by the distance that the field gives. A script
+/// can make a field steeper than a real distance, for example by adding noise. The distances are
+/// then too long, and a ray could jump through a thin wall. The preview divides them by the
+/// steepness to be safe.
+///
+/// The steepness is the most that the value changes over the width of a voxel. It is about 1 for a
+/// real distance, and 2 for a field twice as steep. Values that are not finite are ignored.
+/// [`shaders::steepness`](crate::shaders::steepness) explains how it is measured.
 pub struct SteepnessCheck(FieldPass);
 
 impl SteepnessCheck {
+    /// Compiles the shader and builds its passes. Do this once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         FieldPass::new(
             device,
@@ -33,9 +36,8 @@ impl SteepnessCheck {
         .map(Self)
     }
 
-    /// Records the passes that find how steep each of `fields` is, in order. Once the encoder is
-    /// submitted, call [`SteepnessProbe::start`] to read the result back. Returns `None` if
-    /// there are no fields.
+    /// Records measuring each of `fields`. Read the answers from the [`SteepnessProbe`] once the
+    /// encoder is submitted. Returns `None` if there are no fields.
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -55,9 +57,9 @@ impl SteepnessCheck {
     }
 }
 
-/// The result of a [`SteepnessCheck`] while it is read back from the GPU: the steepness of each
-/// field, in the order in which the fields were given. Call [`Self::start`] once the encoder is
-/// submitted, then [`Self::poll`] until it gives the result.
+/// The answers of a [`SteepnessCheck`], while they are on their way from the GPU: one for each
+/// field, in the order in which they were given. See [Getting an answer from the
+/// GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone, Debug)]
 pub struct SteepnessProbe(WordProbe);
 

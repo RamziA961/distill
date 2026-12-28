@@ -1,6 +1,4 @@
-//! Checks whether a field reaches the edge of its grid. For each face of the grid, it finds the
-//! lowest value on it, and the lowest value that the field would have one voxel past it. It also
-//! finds the box around the voxels inside the solid.
+//! Checks whether a field fits its grid, or whether the solid is cut off at an edge.
 
 use distill_core::{Aabb, SdfGrid};
 use glam::UVec3;
@@ -24,7 +22,7 @@ const FOUND_WORDS: usize = 18;
 /// value below zero means that the solid reaches that face and is cut off there.
 pub type FaceMinimums = [f32; 6];
 
-/// How a field meets the edge of its grid. A [`FaceCheck`] finds this.
+/// How a field meets the edges of its grid. A [`FaceCheck`] finds this.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceReport {
     /// The lowest value on each face.
@@ -65,11 +63,15 @@ impl FaceReport {
     }
 }
 
-/// Finds what a [`FaceReport`] holds: the lowest values on and just past each face of a sparse
-/// field's grid, and the range of voxels inside the solid.
+/// Checks whether a field fits its grid.
+///
+/// The rough look that chooses the grid can miss fine detail. After the real run, the app uses this
+/// to find out whether the solid reaches an edge of the grid and is cut off there. If so, it runs
+/// the steps again on a larger grid. The check also finds the exact box around the solid.
 pub struct FaceCheck(FieldPass);
 
 impl FaceCheck {
+    /// Compiles the shader and builds its passes. Do this once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         FieldPass::new(
             device,
@@ -81,8 +83,8 @@ impl FaceCheck {
         .map(Self)
     }
 
-    /// Records the passes that check `field`. Once the encoder is submitted, call
-    /// [`FaceProbe::start`] to read the result back.
+    /// Records checking `field`. Read the answer from the [`FaceProbe`] once the encoder is
+    /// submitted.
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -102,8 +104,8 @@ impl FaceCheck {
     }
 }
 
-/// The result of a [`FaceCheck`] while it is read back from the GPU. Call [`Self::start`] once
-/// the encoder is submitted, then [`Self::poll`] until it gives the result.
+/// The answer of a [`FaceCheck`], while it is on its way from the GPU. See [Getting an answer from
+/// the GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone, Debug)]
 pub struct FaceProbe(WordProbe);
 

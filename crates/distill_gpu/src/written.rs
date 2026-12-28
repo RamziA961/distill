@@ -1,12 +1,10 @@
-//! Reads and changes a script's text, which is where the values of its parameters are stored. It
-//! can read the values, write other values in their place, and tell whether two scripts differ
-//! only in their values.
+//! Reads and changes the values in a script's text. The text is the only place where the values of
+//! its parameters are stored, so when the user drags a number, the script is rewritten.
 //!
-//! Everything that shows or changes a value uses this module. Each declaration is read
-//! separately, so a script that is being edited still has its values, even if the rest of its
-//! code does not compile or parse. Whether a script is correct is up to the compiler. This
-//! module only assumes so when the script reads the same, to the compiler, as one that has
-//! already compiled.
+//! Everything that shows or changes a value uses this module. It reads each declaration separately,
+//! so the values can still be shown while the user is in the middle of an edit, when the rest of
+//! the script does not compile. Whether a script is correct is up to the compiler. This module only
+//! assumes so when the script reads the same, to the compiler, as one that has already compiled.
 
 use std::{
     collections::HashMap,
@@ -23,7 +21,7 @@ use crate::{
     attributes::{self, Said},
 };
 
-/// Why a value could not be written into a script.
+/// Why a value could not be written into a script. The app shows this to the user.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum SetValueError {
     #[error(transparent)]
@@ -314,9 +312,10 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
     })
 }
 
-/// The parameters that the script `source` declares, whether or not it compiles. If the text
-/// does not show a parameter's type, the type is taken from `compiled`, the script's last
-/// version that compiled. If that does not have it either, the parameter is left out.
+/// The parameters that `source` declares, even if the script does not compile at the moment.
+///
+/// If the text does not say what type a parameter has, `compiled` is asked, which is the last
+/// version of the script that did compile. If that does not know either, the parameter is left out.
 pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter> {
     let known = |name: &str| {
         let mut parameters = compiled?.parameters().iter();
@@ -329,9 +328,11 @@ pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter
     parameters.collect()
 }
 
-/// Writes `value` as the value of the parameter `name` in `source`, and leaves everything else
-/// as it was. This returns an error if the script works out the parameter with a formula, which
-/// only an edit to the script can change, or if the value is outside the parameter's limits.
+/// Changes the value of the parameter `name` in the text of a script, and leaves everything else as
+/// it was. Returns the changed script.
+///
+/// This fails if the value is outside the parameter's limits, or if the script works it out with a
+/// formula, which only an edit can change.
 pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValueError> {
     let declared = find(source, name)?;
     if let Value::Formula(formula) = declared.value {
@@ -343,9 +344,11 @@ pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValu
     Ok(write(source, declared, value, Parameter::check_limits)?)
 }
 
-/// Writes `unit` as the unit of the parameter `name` in `source`, and converts its value and its
-/// limits, on a model whose units are `model_unit` long. The script then gives the same result as
-/// before. The value may be missing, or outside the limits, as it was before.
+/// Changes the unit of the parameter `name` in the text of a script, for example from millimetres
+/// to inches. Its value and limits are converted, so the model stays the same. `model_unit` is how
+/// long a unit of the model is.
+///
+/// This works even if the parameter has no value, or one outside its limits.
 pub fn set_unit(
     source: &str,
     name: &str,
@@ -382,8 +385,8 @@ pub fn set_unit(
     Ok(written)
 }
 
-/// Does the same as [`set_value`], but also replaces a formula, and accepts a value outside the
-/// limits.
+/// Does the same as [`set_value`], but without its rules: it also replaces a formula, and accepts a
+/// value outside the limits.
 pub fn replace_value(source: &str, name: &str, value: f64) -> Result<String, ScriptError> {
     write(source, find(source, name)?, value, |_, _| Ok(()))
 }
@@ -450,8 +453,9 @@ pub(crate) fn formulas(source: &str) -> impl Iterator<Item = (String, String)> {
     })
 }
 
-/// If the scripts `old` and `new` differ only in the numbers of their parameters, returns the
-/// parameters whose numbers differ, with the numbers in `new`. Otherwise returns `None`.
+/// Which values differ between two versions of a script, with the numbers in `new`. This is `None`
+/// if anything else differs too. The history uses it to describe an edit, such as
+/// "Set height on flat base to 0.5".
 pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
     let (old, before) = without_numbers(old);
     let (new, after) = without_numbers(new);

@@ -1,7 +1,5 @@
-//! Finds how far a field reaches, using only its values at the corners of cells. This is a rough
-//! look at a pipeline's result over a large grid. It is taken first, so that the grid that the
-//! pipeline really runs on can be fitted to the result. See
-//! [`crate::Voxelizer::voxelize_corners`] and [`crate::StepRunner::corners_work`].
+//! Finds how far a field reaches, from only the corners of its cells. A rough look at a pipeline
+//! uses this to choose the grid for the real run.
 
 use distill_core::{Aabb, BRICK, SdfGrid};
 use glam::Vec3;
@@ -21,8 +19,7 @@ const WORKGROUP_SIZE: u32 = 4;
 /// points of two boxes: the solid's, and the one near a surface. Each point takes three words.
 const FOUND_WORDS: usize = 18;
 
-/// How far a field reaches, judged only by the corners of its cells. An [`ExtentCheck`] finds
-/// this.
+/// How far a field reaches, as far as the corners of its cells show. An [`ExtentCheck`] finds this.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CornerExtent {
     /// The lowest corner value on each face of the grid, in model units. The order is -x, +x,
@@ -52,10 +49,19 @@ impl CornerExtent {
     }
 }
 
-/// Finds how far a field reaches, from the corners of its cells: see [`CornerExtent`].
+/// Finds how far a pipeline's result reaches, so that its grid can be made to fit.
+///
+/// Steps can make a model larger, but the grid has to be chosen before they run. The app therefore
+/// first takes a rough look on a very large grid, which only has the corners of its cells, and uses
+/// this check on the result. Such a field comes from
+/// [`StepRunner::corners_work`](crate::StepRunner::corners_work) or
+/// [`Voxelizer::voxelize_corners`](crate::Voxelizer::voxelize_corners).
+///
+/// [`FaceCheck`](crate::FaceCheck) does the same for a field that has bricks, and is exact.
 pub struct ExtentCheck(FieldPass);
 
 impl ExtentCheck {
+    /// Compiles the shader and builds its pass. Do this once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         FieldPass::new(
             device,
@@ -67,8 +73,8 @@ impl ExtentCheck {
         .map(Self)
     }
 
-    /// Records the pass that finds how far `field` reaches. Once the encoder is submitted, call
-    /// [`ExtentProbe::start`] to read the result back.
+    /// Records checking `field`. Read the answer from the [`ExtentProbe`] once the encoder is
+    /// submitted.
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -83,9 +89,8 @@ impl ExtentCheck {
     }
 }
 
-/// The result of an [`ExtentCheck`] while it is read back from the GPU, with the grid that was
-/// checked. Call [`Self::start`] once the encoder is submitted, then [`Self::poll`] until it
-/// gives the result.
+/// The answer of an [`ExtentCheck`], while it is on its way from the GPU. See [Getting an answer
+/// from the GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone, Debug)]
 pub struct ExtentProbe(WordProbe, SdfGrid);
 
