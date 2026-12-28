@@ -23,7 +23,6 @@ flowchart LR
 - [Command line](#command-line)
 - [Control server](#control-server)
 - [MCP server](#mcp-server)
-- [Where to start in the code](#where-to-start-in-the-code)
 
 ## The open object
 
@@ -85,8 +84,8 @@ Three rules keep the window easy to learn:
 
 ## Exports and measuring
 
-- **Meshes** are made from the result and written as STL, OBJ or glTF. `src/output/units.rs`
-  decides which unit each format is in, and what the user is told.
+- **Meshes** are made from the result and written as STL, OBJ or glTF. Each format has a
+  rule for which unit its numbers are in, and the user is told.
 - **Slices** are PNGs, one for each layer of the grid, in one zip. The command line and the
   control server can also write them as separate files, so that an agent can look at them.
 - **Measuring** works on a copy of the field, not on a mesh. It can also describe the
@@ -142,22 +141,3 @@ outlives the server.
   because some clients cannot read resources.
 - **What only works on the agent's own computer is kept apart**, in the module `local`. A
   server that runs elsewhere would need the same tools, but another way to reach the app.
-
-## Where to start in the code
-
-Each file starts with a comment that explains it, and the
-[Rust docs](https://ramzia961.github.io/distill/docs/distill/index.html) begin with what
-happens when something is changed.
-
-| To change | Start at |
-| --- | --- |
-| What can be done to an object | `src/command.rs`, with the commands in `crates/distill_protocol/src/command.rs` |
-| The open object, its file and its history | `src/object.rs` |
-| The panels and the toolbar | `src/ui/editor.rs` |
-| The look of the window | `src/ui/theme.rs` |
-| Keys | `src/ui/keymap.rs` |
-| Settings | `src/ui/settings.rs`, `crates/distill_local/src/settings.rs` |
-| Exports | `src/output.rs` |
-| Recovery | `src/recovery.rs` |
-| The command line | `src/cli/launch.rs` |
-| What agents can do | `src/remote.rs` for the control server, `crates/distill_mcp/src/tools.rs` for the tools |

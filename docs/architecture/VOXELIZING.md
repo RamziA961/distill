@@ -19,7 +19,6 @@ flowchart LR
 - [Staying within memory](#staying-within-memory)
 - [Fitting in rounds](#fitting-in-rounds)
 - [Starting from nothing](#starting-from-nothing)
-- [Where to start in the code](#where-to-start-in-the-code)
 
 ## What a field is
 
@@ -107,14 +106,3 @@ that a mesh provides:
   because the size of the voxels would then change with every edit.
 - **A field: the same large distance everywhere.** A step that adds a shape can therefore
   use the same script as it would on a mesh.
-
-## Where to start in the code
-
-Each file starts with a comment that explains it.
-
-| To change | Start at |
-| --- | --- |
-| How a mesh becomes a field | `Voxelizer` in `crates/distill_gpu/src/voxelize.rs` |
-| When a mesh is voxelized, and on which grid | `crates/distill_bevy/src/pipeline/fitting.rs` |
-| Room and rough looks | `crates/distill_bevy/src/voxelization/room.rs` |
-| Resolution and memory | `crates/distill_bevy/src/voxelization/budget.rs` |

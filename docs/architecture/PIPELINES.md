@@ -20,7 +20,6 @@ flowchart LR
 - [What is measured, not declared](#what-is-measured-not-declared)
 - [What a run reports](#what-a-run-reports)
 - [Reading a field back](#reading-a-field-back)
-- [Where to start in the code](#where-to-start-in-the-code)
 
 ## Scripts
 
@@ -124,15 +123,3 @@ distill finds out:
 Exports and measurements copy a field back to the CPU as a `SparseField`. The editor never
 waits for the GPU while this happens, but the command line and the control server do. The
 output of any step can be read. If it was not kept, it is computed again first.
-
-## Where to start in the code
-
-Each file starts with a comment that explains it.
-
-| To change | Start at |
-| --- | --- |
-| What a run does and when | `crates/distill_bevy/src/pipeline/run.rs` |
-| How a script runs as a step | `ScriptStep` in `crates/distill_gpu/src/step.rs` |
-| How scripts are checked, and their values changed | `crates/distill_gpu/src/script.rs`, `crates/distill_gpu/src/written.rs` |
-| The library for scripts | `crates/distill_gpu/src/shaders/` |
-| Ready-made steps | `src/object/ready_made.rs`, with the scripts in `assets/steps/` |

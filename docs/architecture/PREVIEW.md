@@ -9,7 +9,6 @@ GPU, without making a mesh first.
 - [Views and the section](#views-and-the-section)
 - [Measuring in the view](#measuring-in-the-view)
 - [Drawing only when needed](#drawing-only-when-needed)
-- [Where to start in the code](#where-to-start-in-the-code)
 
 ## Drawing
 
@@ -53,15 +52,3 @@ section is on. The size and volume are computed on another thread.
 
 The window is drawn at the display's refresh rate only while something changes. The rest of
 the time it is drawn a few times a second, so that an open model does not keep the GPU busy.
-
-## Where to start in the code
-
-Each file starts with a comment that explains it.
-
-| To change | Start at |
-| --- | --- |
-| How the model is drawn | `crates/distill_bevy/src/preview.rs`, with the shaders in `crates/distill_bevy/src/shaders/` |
-| Views and the section | `crates/distill_bevy/src/preview/view.rs`, `crates/distill_bevy/src/preview/section.rs` |
-| Measuring tools | `src/ui/editor/measure.rs` |
-| Camera, lights, floor and source mesh | `src/view/` |
-| How often the window is drawn | `src/pace.rs` |

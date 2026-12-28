@@ -104,12 +104,3 @@ An object holds its scripts, but they call the functions of distill's own librar
 those is renamed or gives another result, an object can break or change its shape although
 its format is the same. **How to change library functions is yet to be decided.** Until
 then, treat such a change as one that can break saved objects.
-
-## Code
-
-| Subject | Code |
-| --- | --- |
-| Choosing the format and converting | `crates/distill_format/src/lib.rs` |
-| Catching changes to formats | `crates/distill_format/src/check.rs` |
-| Object files | `crates/distill_core/src/object/format.rs` |
-| Settings | `crates/distill_local/src/settings/format.rs` |
