@@ -19,7 +19,7 @@ use crate::{
         jobs::Encoder,
         slabs::{Slabs, record_slabs, record_steps},
     },
-    steps::{GpuSteps, StepProgram, StepsWork},
+    steps::{GpuSteps, Purpose, StepProgram, StepsWork},
     voxelization::GpuVoxelizer,
 };
 
@@ -116,7 +116,11 @@ impl CornersRun {
         let (device, queue) = (gpu.device, gpu.queue);
         let wgpu_device = device.wgpu_device();
         if matches!(self.part, Part::Start)
-            && !(gpu.steps).looks_are_built(device, self.plan.programs.iter())
+            && !(gpu.steps).build(
+                encoder.compiler(),
+                self.plan.programs.iter(),
+                Purpose::Corners,
+            )
         {
             return false;
         }

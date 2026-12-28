@@ -169,7 +169,7 @@ impl RenderJob for Voxelize {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let voxelizer = voxelizer.get(device);
+        let voxelizer = voxelizer.get_or_compile(encoder.compiler())?;
         let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
         loop {
@@ -299,6 +299,7 @@ pub struct GpuVoxelizePlugin;
 impl Plugin for GpuVoxelizePlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Voxelize>(app);
+        OnDemand::<GpuVoxelizer>::add_to(app);
         app.add_systems(
             Update,
             (
@@ -311,9 +312,7 @@ impl Plugin for GpuVoxelizePlugin {
 
     fn finish(&self, app: &mut App) {
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app
-                .init_resource::<SparseFields>()
-                .init_resource::<OnDemand<GpuVoxelizer>>();
+            render_app.init_resource::<SparseFields>();
         }
     }
 }

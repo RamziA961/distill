@@ -20,10 +20,12 @@ mod rough;
 mod run;
 mod status;
 mod wanted;
+mod work;
 
 pub use assets::{Pipeline, PipelineStep, StepKind};
 pub(crate) use fitting::Fitting;
 pub use status::{PipelineStatus, StepError};
+pub use work::{CurrentWork, Work};
 
 /// Gives every voxelized mesh its [`crate::SdfData`]. This is the result of its [`SdfPipeline`],
 /// or the voxelized mesh itself if it has none. A pipeline runs again whenever it or its scripts

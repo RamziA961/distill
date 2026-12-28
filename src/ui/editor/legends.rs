@@ -1,6 +1,5 @@
 //! What is written over the 3D view. In the corner, there is a key with the colours of the view
-//! mode and the model's size and volume. A spinner shows whether the model is still being
-//! computed.
+//! mode and the model's size and volume.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -11,13 +10,6 @@ use distill_bevy::{
 
 use super::toolbar::{MARGIN, Shown};
 use crate::{lengths::Lengths, measure::ModelTotals, ui::warning_list, warnings::Warning};
-
-/// How long the spinner takes to fade in and out, in seconds. This is long enough for the
-/// spinner to be barely visible during a change that only takes a few frames.
-const SPINNER_FADE: f32 = 0.3;
-
-/// The width of the spinner, in logical pixels.
-const SPINNER_SIZE: f32 = 22.0;
 
 /// Draws the key at the bottom left of `view`, the part of the window that the 3D view covers.
 /// From top to bottom, it has the `warnings` about the model, the colours of the view mode if it
@@ -63,41 +55,6 @@ pub(super) fn draw_empty(ctx: &egui::Context, view: egui::Rect) {
                 ui.label("Nothing here yet. Add a step that makes a shape.");
             });
         });
-}
-
-/// Shows a spinner in the bottom right corner of `view` while the model is `settling`. What is
-/// drawn may then still be the model from before the last change.
-pub(super) fn draw_spinner(ctx: &egui::Context, view: egui::Rect, settling: bool) {
-    let id = egui::Id::new("settling");
-    let opacity = ctx.animate_bool_with_time(id, settling, SPINNER_FADE);
-    if opacity == 0.0 {
-        return;
-    }
-    egui::Area::new(id)
-        .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(view.right_bottom() - egui::Vec2::splat(2.0 * MARGIN))
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.multiply_opacity(opacity);
-            spinner(ui);
-        });
-}
-
-/// Three quarters of a circle that turn once per second. egui's own spinner shrinks to a dot as
-/// it turns.
-fn spinner(ui: &mut egui::Ui) {
-    const POINTS: usize = 32;
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SPINNER_SIZE), egui::Sense::hover());
-    let stroke = egui::Stroke::new(2.5, ui.visuals().text_color());
-    let radius = (SPINNER_SIZE - stroke.width) / 2.0;
-    let turned = ui.input(|input| input.time).fract() as f32;
-    let arc = (0..=POINTS).map(|point| {
-        let along = 0.75 * point as f32 / POINTS as f32;
-        let angle = (turned + along) * std::f32::consts::TAU;
-        rect.center() + radius * egui::Vec2::angled(angle)
-    });
-    ui.painter().line(arc.collect(), stroke);
-    ui.ctx().request_repaint();
 }
 
 /// Shows the model's size and volume, in the unit of `lengths`, and the size of the solid where
@@ -214,41 +171,4 @@ fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> [f32; 3]) -> egui::Response {
 
 fn rgb([r, g, b]: [f32; 3]) -> egui::Color32 {
     egui::Rgba::from_rgb(r, g, b).into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The spinner fades in while the model settles. It is inside the view, and nothing of it is
-    /// left once the model has settled.
-    #[test]
-    fn the_spinner_turns_only_while_the_model_settles() {
-        let ctx = egui::Context::default();
-        let view = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(400.0, 300.0));
-        let mut seconds = 0.0;
-        // Go past the fade, at a tenth of a second per frame.
-        let mut drawn = |settling| {
-            let mut rects = Vec::new();
-            for _ in 0..10 {
-                seconds += 0.1;
-                let input = egui::RawInput {
-                    time: Some(seconds),
-                    ..default()
-                };
-                let mut output = ctx.run_ui(input, |ui| draw_spinner(ui.ctx(), view, settling));
-                // Nothing draws the frame, so its font textures are never uploaded.
-                output.textures_delta.clear();
-                rects = (output.shapes.iter())
-                    .map(|shape| shape.shape.visual_bounding_rect())
-                    .filter(|rect| rect.is_positive())
-                    .collect();
-            }
-            rects
-        };
-        assert!(drawn(false).is_empty());
-        let turning = drawn(true);
-        assert!(!turning.is_empty() && turning.iter().all(|rect| view.contains_rect(*rect)));
-        assert!(drawn(false).is_empty());
-    }
 }

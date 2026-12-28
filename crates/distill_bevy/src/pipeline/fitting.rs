@@ -264,6 +264,7 @@ mod tests {
             fingerprint,
             scripts,
             programs: Arc::new([]),
+            numbers: Arc::new([]),
         }
     }
 

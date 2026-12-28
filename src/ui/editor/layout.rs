@@ -8,8 +8,8 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfData,
-    SdfPipeline, StepError,
+    Coarsened, CurrentWork, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
+    Scripts, SdfData, SdfPipeline, StepError, Work,
 };
 use distill_core::{ModelUnit, WorkBox};
 use distill_gpu::Parameter;
@@ -17,7 +17,9 @@ use distill_protocol::Command;
 
 use super::{
     Editor, ScriptPlace,
-    legends::{draw_empty, draw_legends, draw_spinner},
+    legends::{draw_empty, draw_legends},
+    progress::draw_progress,
+    step_name,
     toolbar::{Shown, draw_toolbar},
     view_cube::draw_view_cube,
 };
@@ -71,12 +73,14 @@ type Target = (
     Option<&'static GridRoom>,
     Option<&'static Coarsened>,
     Option<&'static SdfData>,
+    Entity,
 );
 
 /// The open object's pipeline and its scripts.
 #[derive(SystemParam)]
 pub(super) struct Model<'w, 's> {
     targets: Query<'w, 's, Target>,
+    work: CurrentWork<'w, 's>,
     warnings: ModelWarnings<'w, 's>,
     object: Option<Res<'w, OpenObject>>,
     pipelines: Res<'w, Assets<Pipeline>>,
@@ -130,10 +134,16 @@ impl Model<'_, '_> {
         })
     }
 
-    /// Whether what is shown is not yet what the pipeline asks for.
-    fn is_settling(&self) -> bool {
-        let mut statuses = self.targets.iter().map(|(_, status, ..)| status);
-        statuses.any(|status| status.is_none_or(|status| !status.is_settled()))
+    /// What is being worked on, or `None` if what is shown is what the pipeline asks for.
+    fn work(&self) -> Option<Work> {
+        let (.., model) = self.targets.iter().next()?;
+        self.work.of(model)
+    }
+
+    /// The name of the step number `step`, as the pipeline panel shows it.
+    fn step_name(&self, step: usize) -> Option<String> {
+        let step = self.pipeline()?.steps.get(step)?;
+        Some(step_name(step, &self.asset_server))
     }
 
     /// Whether there is nothing to show yet, because there is no mesh and no step that runs.
@@ -231,7 +241,7 @@ pub(super) fn draw_editor(
         editor.warnings = found;
     }
     draw_legends(&ctx, view, &shown, &editor.warnings);
-    draw_spinner(&ctx, view, model.is_settling());
+    draw_progress(&ctx, view, model.work(), |step| model.step_name(step));
 
     if actions.dragging {
         history.hold(now);

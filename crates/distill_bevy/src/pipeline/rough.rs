@@ -18,10 +18,7 @@ use bevy::{
         lifetimeless::{Read, SRes},
     },
     prelude::*,
-    render::{
-        RenderApp,
-        renderer::{RenderDevice, RenderQueue},
-    },
+    render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_core::SdfGrid;
 use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads, shaders::ShaderError};
@@ -64,12 +61,7 @@ pub(super) struct RoughPlugin;
 impl Plugin for RoughPlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Look>(app);
-    }
-
-    fn finish(&self, app: &mut App) {
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.init_resource::<OnDemand<ExtentCheck>>();
-        }
+        OnDemand::<ExtentCheck>::add_to(app);
     }
 }
 
@@ -180,12 +172,17 @@ impl RenderJob for Look {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let check = check.get(device);
+        let check = check.get_or_compile(encoder.compiler());
+        let (voxelizer, steps) = (
+            voxelizer.get_or_compile(encoder.compiler()),
+            steps.get_or_compile(encoder.compiler()),
+        );
+        let check = check?;
         let gpu = Gpu {
             device,
             queue,
-            voxelizer: voxelizer.get(device),
-            steps: steps.get(device),
+            voxelizer: voxelizer?,
+            steps: steps?,
         };
         if let Stage::Sent(sent) = &mut job.stage {
             let found = match sent.poll(device)? {

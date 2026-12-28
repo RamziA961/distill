@@ -501,6 +501,7 @@ mod tests {
                 fingerprint: 1,
                 scripts: 1,
                 programs: Arc::new([]),
+                numbers: Arc::new([]),
             };
             reads.set_steps(1, 1);
             let result = take_look(&mut room, &mut reads, &steps, found, &mesh, 0.0);

@@ -157,11 +157,15 @@ impl RenderJob for ForecastJob {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
+        let (voxelizer, steps) = (
+            voxelizer.get_or_compile(encoder.compiler()),
+            steps.get_or_compile(encoder.compiler()),
+        );
         let gpu = Gpu {
             device,
             queue,
-            voxelizer: voxelizer.get(device),
-            steps: steps.get(device),
+            voxelizer: voxelizer?,
+            steps: steps?,
         };
         if let Stage::Sent(counts, fitted) = &job.stage {
             let corners = match counts.poll(device)? {

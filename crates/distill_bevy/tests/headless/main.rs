@@ -10,6 +10,7 @@ mod pipelines;
 mod reads;
 mod scripts;
 mod voxelize;
+mod work;
 
 use std::ops::Range;
 use std::sync::{Arc, Mutex};

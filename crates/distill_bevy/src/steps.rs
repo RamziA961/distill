@@ -1,10 +1,7 @@
 //! Runs a pipeline's steps on the GPU. Each step has a [`StepProgram`]: its script with its
 //! values, and what the GPU built from them. [`GpuSteps`] runs these.
 
-use std::{
-    ops::Range,
-    sync::{Arc, OnceLock},
-};
+use std::{ops::Range, sync::Arc};
 
 use bevy::{
     prelude::*,
@@ -16,7 +13,7 @@ use distill_gpu::{
     SparseSdf, StepRunner, StepWork, TrueDistances, shaders::ShaderError,
 };
 
-use crate::gpu::on_demand::{Compile, compiled};
+use crate::gpu::on_demand::{Compile, Compiler, Later, compiled};
 
 /// The GPU pipelines of a script. Building them takes anywhere from milliseconds to seconds.
 /// Each is therefore built once, when it is first needed, and shared by every [`ScriptProgram`]
@@ -26,8 +23,8 @@ struct Pipelines {
     /// The values that the pipelines are built with. They can also run other values, as long as
     /// the built-in ones are the same.
     values: ScriptValues,
-    step: OnceLock<Building<ScriptStep>>,
-    look: OnceLock<Building<LookStep>>,
+    step: Later<Building<ScriptStep>>,
+    look: Later<Building<LookStep>>,
 }
 
 impl Pipelines {
@@ -35,8 +32,8 @@ impl Pipelines {
         Self {
             script,
             values,
-            step: OnceLock::new(),
-            look: OnceLock::new(),
+            step: Later::default(),
+            look: Later::default(),
         }
     }
 
@@ -45,6 +42,15 @@ impl Pipelines {
     fn run(&self, script: &Script, values: &ScriptValues) -> bool {
         self.script.shares_programs(script) && self.values.share_pipelines(values)
     }
+}
+
+/// What a step is run for. Each needs shaders of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// Computing its output.
+    Run,
+    /// A rough look or a forecast, for which it only runs at the corners of cells.
+    Corners,
 }
 
 /// What a step runs on the GPU.
@@ -111,40 +117,48 @@ impl ScriptProgram {
     }
 
     /// What runs the script, or why the GPU refuses it. `None` until the GPU has answered.
-    fn step(
-        &self,
-        device: &RenderDevice,
-        runner: &StepRunner,
-    ) -> Option<Result<ScriptStep, ScriptError>> {
-        let Pipelines {
-            script,
-            values,
-            step,
-            ..
-        } = &*self.pipelines;
-        let step = step
-            .get_or_init(|| ScriptStep::new(device.wgpu_device(), runner, script, values.clone()))
-            .poll()?;
+    fn step(&self) -> Option<Result<ScriptStep, ScriptError>> {
+        let step = self.pipelines.step.get()?.poll()?;
         Some(step.map(|step| step.with_values(self.values.clone())))
     }
 
     /// What takes a rough look at the script, or why the GPU refuses it. `None` until the GPU
     /// has answered.
-    fn look(
-        &self,
-        device: &RenderDevice,
-        runner: &StepRunner,
-    ) -> Option<Result<LookStep, ScriptError>> {
+    fn look(&self) -> Option<Result<LookStep, ScriptError>> {
+        let look = self.pipelines.look.get()?.poll()?;
+        Some(look.map(|look| look.with_values(self.values.clone())))
+    }
+
+    /// Whether the GPU has built or refused what `purpose` needs.
+    fn is_built(&self, purpose: Purpose) -> bool {
+        let Pipelines { step, look, .. } = &*self.pipelines;
+        match purpose {
+            Purpose::Run => step.get().is_some_and(|step| step.poll().is_some()),
+            Purpose::Corners => look.get().is_some_and(|look| look.poll().is_some()),
+        }
+    }
+
+    /// Builds what `purpose` needs, unless that has been started already.
+    fn build(&self, compiler: Compiler, runner: &StepRunner, purpose: Purpose) {
         let Pipelines {
             script,
             values,
+            step,
             look,
-            ..
         } = &*self.pipelines;
-        let look = look
-            .get_or_init(|| LookStep::new(device.wgpu_device(), runner, script, values.clone()))
-            .poll()?;
-        Some(look.map(|look| look.with_values(self.values.clone())))
+        let (device, frame) = (compiler.device.wgpu_device(), compiler.frame);
+        match purpose {
+            Purpose::Run => {
+                step.get_or_make(frame, || {
+                    ScriptStep::new(device, runner, script, values.clone())
+                });
+            }
+            Purpose::Corners => {
+                look.get_or_make(frame, || {
+                    LookStep::new(device, runner, script, values.clone())
+                });
+            }
+        }
     }
 }
 
@@ -197,8 +211,8 @@ pub(crate) struct GpuSteps {
     identity: ScriptStep,
     identity_look: LookStep,
     /// What the built-in steps need, compiled when one of them first runs.
-    true_distances: OnceLock<TrueDistances>,
-    remove_crumbs: OnceLock<RemoveCrumbs>,
+    true_distances: Later<TrueDistances>,
+    remove_crumbs: Later<RemoveCrumbs>,
 }
 
 impl GpuSteps {
@@ -220,41 +234,51 @@ impl GpuSteps {
             runner,
             identity,
             identity_look,
-            true_distances: OnceLock::new(),
-            remove_crumbs: OnceLock::new(),
+            true_distances: Later::default(),
+            remove_crumbs: Later::default(),
         })
     }
 
-    fn true_distances(&self, device: &RenderDevice) -> &TrueDistances {
-        let device = device.wgpu_device();
-        (self.true_distances).get_or_init(|| compiled(TrueDistances::new(device, &self.runner)))
+    /// Whether `program` has been built or refused, so that it can run for `purpose`.
+    pub(crate) fn is_built(&self, program: &StepProgram, purpose: Purpose) -> bool {
+        match (program, purpose) {
+            (StepProgram::Script(program), _) => program.is_built(purpose),
+            (StepProgram::TrueDistances, _) => self.true_distances.get().is_some(),
+            (StepProgram::RemoveCrumbs { .. }, Purpose::Run) => {
+                self.true_distances.get().is_some() && self.remove_crumbs.get().is_some()
+            }
+            (StepProgram::RemoveCrumbs { .. }, Purpose::Corners) => true,
+        }
     }
 
-    fn remove_crumbs(&self, device: &RenderDevice) -> &RemoveCrumbs {
-        let device = device.wgpu_device();
-        (self.remove_crumbs).get_or_init(|| compiled(RemoveCrumbs::new(device, &self.runner)))
-    }
-
-    /// Whether each of `programs` has been built or refused, so that it can be given to
-    /// [`Self::work`]. Starts building any that have not been started yet.
-    pub(crate) fn are_built<'a>(
+    /// Builds each of `programs` that has not been built for `purpose` yet. Returns whether all of
+    /// them have been built or refused. Call this once a frame until they are, and only then use
+    /// [`Self::work`] or [`Self::corners_work`].
+    pub(crate) fn build<'a>(
         &self,
-        device: &RenderDevice,
+        compiler: Compiler,
         programs: impl Iterator<Item = &'a Arc<StepProgram>>,
+        purpose: Purpose,
     ) -> bool {
-        all_built(programs, |program| {
-            program.step(device, &self.runner).is_some()
-        })
-    }
-
-    /// The same as [`Self::are_built`], but for [`Self::corners_work`].
-    pub(crate) fn looks_are_built<'a>(
-        &self,
-        device: &RenderDevice,
-        programs: impl Iterator<Item = &'a Arc<StepProgram>>,
-    ) -> bool {
-        all_built(programs, |program| {
-            program.look(device, &self.runner).is_some()
+        programs.fold(true, |all, program| {
+            if self.is_built(program, purpose) {
+                return all;
+            }
+            let wgpu_device = compiler.device.wgpu_device();
+            let true_distances = || {
+                let make = || compiled(TrueDistances::new(wgpu_device, &self.runner));
+                self.true_distances.get_or_make(compiler.frame, make);
+            };
+            match &**program {
+                StepProgram::Script(program) => program.build(compiler, &self.runner, purpose),
+                StepProgram::TrueDistances => true_distances(),
+                StepProgram::RemoveCrumbs { .. } => {
+                    true_distances();
+                    let make = || compiled(RemoveCrumbs::new(wgpu_device, &self.runner));
+                    self.remove_crumbs.get_or_make(compiler.frame, make);
+                }
+            }
+            self.is_built(program, purpose) && all
         })
     }
 
@@ -263,7 +287,7 @@ impl GpuSteps {
     ///
     /// # Panics
     ///
-    /// If [`Self::are_built`] has not yet said that the program is built.
+    /// If the program has not been built for [`Purpose::Run`].
     pub(crate) fn work(
         &self,
         device: &RenderDevice,
@@ -274,22 +298,21 @@ impl GpuSteps {
         let wgpu_device = device.wgpu_device();
         match program {
             StepProgram::Script(program) => {
-                let built = program.step(device, &self.runner).expect(BUILT_FIRST);
+                let built = program.step().expect(BUILT_FIRST);
                 let step = built.as_ref().unwrap_or(&self.identity);
                 let work = self.runner.work(wgpu_device, step, input, output);
                 (work, built.err())
             }
             StepProgram::TrueDistances => {
-                let work =
-                    self.true_distances(device)
-                        .work(wgpu_device, &self.runner, input, output);
-                (work, None)
+                let steps = self.true_distances.get().expect(BUILT_FIRST);
+                (steps.work(wgpu_device, &self.runner, input, output), None)
             }
             StepProgram::RemoveCrumbs { least } => {
-                let work = self.remove_crumbs(device).work(
+                let steps = self.remove_crumbs.get().expect(BUILT_FIRST);
+                let work = steps.work(
                     wgpu_device,
                     &self.runner,
-                    self.true_distances(device),
+                    self.true_distances.get().expect(BUILT_FIRST),
                     *least,
                     input,
                     output,
@@ -306,7 +329,7 @@ impl GpuSteps {
     ///
     /// # Panics
     ///
-    /// If [`Self::looks_are_built`] has not yet said that the program is built.
+    /// If the program has not been built for [`Purpose::Corners`].
     pub(crate) fn corners_work(
         &self,
         device: &RenderDevice,
@@ -318,14 +341,14 @@ impl GpuSteps {
         let wgpu_device = device.wgpu_device();
         match program {
             StepProgram::Script(program) => {
-                let built = program.look(device, &self.runner).expect(BUILT_FIRST);
+                let built = program.look().expect(BUILT_FIRST);
                 let look = built.as_ref().unwrap_or(&self.identity_look);
                 self.runner
                     .corners_work(wgpu_device, look, input, output, nudge)
             }
             StepProgram::TrueDistances => {
-                self.true_distances(device)
-                    .corners_work(wgpu_device, &self.runner, input, output)
+                let steps = self.true_distances.get().expect(BUILT_FIRST);
+                steps.corners_work(wgpu_device, &self.runner, input, output)
             }
             // The corners cannot show which pieces are separate, so a rough look keeps everything.
             StepProgram::RemoveCrumbs { .. } => {
@@ -337,18 +360,6 @@ impl GpuSteps {
 }
 
 const BUILT_FIRST: &str = "steps wait for what runs them to be built";
-
-/// Whether `is_built` returns true for every script of `programs`. It is always called for each
-/// of them, because calling it also starts building the script.
-fn all_built<'a>(
-    programs: impl Iterator<Item = &'a Arc<StepProgram>>,
-    is_built: impl Fn(&ScriptProgram) -> bool,
-) -> bool {
-    programs.fold(true, |all, program| match &**program {
-        StepProgram::Script(program) => is_built(program) && all,
-        StepProgram::TrueDistances | StepProgram::RemoveCrumbs { .. } => all,
-    })
-}
 
 /// The work of several steps, one after another. Its items are those of all the steps, in order.
 pub(crate) struct StepsWork(Vec<StepWork>);

@@ -19,6 +19,7 @@ use std::sync::{
 };
 
 use bevy::{
+    diagnostic::FrameCount,
     ecs::{
         query::{QueryFilter, QueryItem, ReadOnlyQueryData},
         system::{StaticSystemParam, SystemParam, SystemParamItem},
@@ -32,7 +33,7 @@ use bevy::{
     },
 };
 
-use crate::gpu::support::FieldsUnavailable;
+use crate::gpu::{on_demand::Compiler, support::FieldsUnavailable};
 
 /// Identifies a request, for use as a [`RenderJob::Key`]. If the same thing is asked for again,
 /// that is a new request, which is carried out again. Its results can be told apart from those
@@ -89,7 +90,7 @@ type Then = Box<dyn FnOnce() + Send>;
 /// nothing to do submits nothing. Everything that is recorded runs in order, before the frame
 /// draws, even if [`Self::split`] divides it into several submissions.
 pub(crate) struct Encoder<'a> {
-    device: &'a RenderDevice,
+    compiler: Compiler<'a>,
     label: &'static str,
     encoder: Option<CommandEncoder>,
     /// What was recorded before each split, in order.
@@ -98,9 +99,14 @@ pub(crate) struct Encoder<'a> {
     when_done: Vec<Then>,
 }
 
-impl Encoder<'_> {
+impl<'a> Encoder<'a> {
+    /// What compiles the shaders that a job needs in this frame.
+    pub(crate) fn compiler(&self) -> Compiler<'a> {
+        self.compiler
+    }
+
     pub(crate) fn get(&mut self) -> &mut CommandEncoder {
-        let (device, label) = (self.device, self.label);
+        let (device, label) = (self.compiler.device, self.label);
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) })
         })
@@ -215,11 +221,15 @@ fn record_jobs<J: RenderJob>(
     mut param: StaticSystemParam<J::Param>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    frame: Res<FrameCount>,
     sender: Res<DoneSender<J>>,
 ) {
     let Jobs { pending, submitted } = &mut *jobs;
     let mut encoder = Encoder {
-        device: &device,
+        compiler: Compiler {
+            device: &device,
+            frame: frame.0,
+        },
         label: J::LABEL,
         encoder: None,
         split: Vec::new(),

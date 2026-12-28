@@ -49,7 +49,7 @@
 //!
 //! If a script or a value changes, usually only the steps run again. The mesh is only voxelized
 //! again if the grid has to change too. [`PipelineStatus`] says whether all is done, and why a step
-//! could not run.
+//! could not run. Until it is done, [`CurrentWork`] says what is being worked on.
 //!
 //! # Words used here
 //!
@@ -92,7 +92,9 @@ mod voxelization;
 
 pub use bvh::BvhTargetMarker;
 pub use gpu::support::FieldsUnavailable;
-pub use pipeline::{Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind};
+pub use pipeline::{
+    CurrentWork, Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind, Work,
+};
 pub use preview::{
     PreviewView, RaymarchMaterial, RaymarchRenderTarget, SECTION_CONTOUR_VOXELS,
     SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS,

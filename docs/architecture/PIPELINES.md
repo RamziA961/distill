@@ -117,6 +117,10 @@ distill finds out:
   step has compiled or failed to, that the last run has finished, and that nothing it found
   calls for another run. Exports, measurements, the control server's clients and the command
   line all wait for this.
+- **What is being worked on** until then, such as compiling a step or voxelizing the mesh.
+  This is not stored: it is worked out from what the model is waiting for, so it cannot go
+  out of date. `distill_bevy` only says which kind of work it is, and the UI has the words
+  for it.
 
 ## Reading a field back
 
