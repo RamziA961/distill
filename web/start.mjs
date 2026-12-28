@@ -19,7 +19,10 @@ const STAGES = {
 function reach(stage) {
     const { dataset } = at("cover");
     const order = Object.keys(STAGES);
-    if (dataset.stage === "stopped" || order.indexOf(stage) <= order.indexOf(dataset.stage)) return;
+    if (
+        dataset.stage === "stopped"
+        || order.indexOf(stage) <= order.indexOf(dataset.stage)
+    ) return;
     dataset.stage = stage;
     at("message").textContent = STAGES[stage];
 }
