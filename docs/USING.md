@@ -17,9 +17,10 @@ see [CLI.md](CLI.md). [GLOSSARY.md](GLOSSARY.md) defines the terms used here.
 The app works on one object at a time. An object is a mesh and the pipeline that runs on it.
 Both are saved in one `.distill` file, along with the source of every script, so the file
 opens on any computer. If you start the app without a file, it asks how you want to start:
-open an object, start a blank one, or import an OBJ, STL or glTF mesh, such as those in
-`assets/models`. The **File** menu has the same choices. You can also do any of these from
-the [command line](CLI.md) when you start the app.
+open an object, start a blank one, import an OBJ, STL or glTF mesh, such as those in
+`assets/models`, or look at an example. An example opens as a copy of your own, to take
+apart and change. The **File** menu has the same choices, except for the examples. You can
+also do any of these from the [command line](CLI.md) when you start the app.
 
 A glTF file (`.glb` or `.gltf`) can hold a whole scene. distill imports the scene that the
 file opens on, and joins its meshes into one, each in its place. A mesh with a skeleton is

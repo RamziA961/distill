@@ -1,20 +1,23 @@
 //! What the app shows when it opens with nothing: a dialog with a card for each way to begin. It
 //! goes away once an object is open, whoever opened it. If the user closes it, it does not come
-//! back, as the File menu has the same choices.
+//! back until the next start, as the File menu
+//! can open, start and import too.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::{
     dialog,
-    editor::Icon,
-    object::{FileCommand, FileRequest, OpenObject},
+    editor::{Icon, picture},
+    examples::{EXAMPLES, Example},
+    object::{FileCommand, FileRequest, OpenExample, OpenObject},
     recovery::Recovery,
-    theme::{self, space},
+    theme::{self, Art, space},
 };
 
-const CARD: egui::Vec2 = egui::vec2(208.0, 116.0);
-const IN_A_ROW: usize = 2;
+const WIDTH: f32 = 424.0;
+const CARD: egui::Vec2 = egui::vec2((WIDTH - space::MEDIUM) / 2.0, 116.0);
+const EXAMPLE_CARD: egui::Vec2 = egui::vec2((WIDTH - 2.0 * space::MEDIUM) / 3.0, 164.0);
 
 /// Shows the dialog when the app starts. This is only added if the app has nothing else to start
 /// with.
@@ -33,8 +36,23 @@ enum StartDialog {
     /// It is not known yet whether changes were left behind by a crash.
     #[default]
     Waiting,
-    Open,
+    Open(Page),
     Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    /// The ways to begin.
+    Start,
+    Examples,
+}
+
+/// What the user picked in the dialog.
+#[derive(Clone, Copy)]
+enum Picked {
+    File(FileCommand),
+    Example(&'static Example),
+    Page(Page),
 }
 
 /// A way to begin.
@@ -42,8 +60,7 @@ struct Card {
     icon: Icon,
     title: &'static str,
     about: &'static str,
-    /// What the card does, or `None` if it cannot be used yet.
-    command: Option<FileCommand>,
+    picks: Picked,
 }
 
 const CARDS: [Card; 4] = [
@@ -51,25 +68,25 @@ const CARDS: [Card; 4] = [
         icon: Icon::OpenFile,
         title: "Open an object",
         about: "Go on with an object that you saved as a .distill file.",
-        command: Some(FileCommand::Open),
+        picks: Picked::File(FileCommand::Open),
     },
     Card {
         icon: Icon::NewObject,
         title: "Start a blank object",
         about: "Begin with nothing, and build a shape from steps.",
-        command: Some(FileCommand::New),
+        picks: Picked::File(FileCommand::New),
     },
     Card {
         icon: Icon::ImportMesh,
         title: "Import a mesh",
         about: "Hollow, cut or texture a model from an OBJ, STL or glTF file.",
-        command: Some(FileCommand::ImportMesh),
+        picks: Picked::File(FileCommand::ImportMesh),
     },
     Card {
         icon: Icon::Examples,
         title: "See examples",
-        about: "Coming soon: finished objects to look into and change.",
-        command: None,
+        about: "Open a finished object to look into and change.",
+        picks: Picked::Page(Page::Examples),
     },
 ];
 
@@ -84,11 +101,11 @@ fn follow(
     let next = match *dialog {
         StartDialog::Closed => return,
         _ if object.is_some() => StartDialog::Closed,
-        StartDialog::Open => return,
+        StartDialog::Open(_) => return,
         StartDialog::Waiting => match recovery.map_or(Some(false), |found| found.has_news()) {
             None => return,
             Some(true) => StartDialog::Closed,
-            Some(false) => StartDialog::Open,
+            Some(false) => StartDialog::Open(Page::Start),
         },
     };
     *dialog = next;
@@ -97,42 +114,105 @@ fn follow(
 fn draw(
     mut contexts: EguiContexts,
     mut dialog: ResMut<StartDialog>,
-    mut requests: MessageWriter<FileRequest>,
+    mut files: MessageWriter<FileRequest>,
+    mut examples: MessageWriter<OpenExample>,
+    mut pictures: Local<Vec<egui::TextureHandle>>,
 ) -> Result {
-    if *dialog != StartDialog::Open {
+    let StartDialog::Open(page) = *dialog else {
+        pictures.clear();
         return Ok(());
+    };
+    let ctx = contexts.ctx_mut()?;
+    if page == Page::Examples && pictures.is_empty() {
+        pictures.extend((EXAMPLES.iter()).map(|one| picture(ctx, one.name, one.picture)));
     }
-    let (picked, left) = dialog::modal(contexts.ctx_mut()?, "start", |ui, _| contents(ui));
+    let (picked, left) = dialog::modal(ctx, "start", |ui, _| {
+        ui.set_width(WIDTH);
+        theme::spaced(ui);
+        match page {
+            Page::Start => start(ui),
+            Page::Examples => choose_example(ui, &pictures),
+        }
+    });
     // After a pick, the dialog stays until the object is open, as the user can still cancel the
     // choice of a file.
-    requests.write_batch(picked.map(FileRequest));
-    if left {
-        *dialog = StartDialog::Closed;
+    match picked {
+        Some(Picked::File(command)) => _ = files.write(FileRequest(command)),
+        Some(Picked::Example(example)) => _ = examples.write(OpenExample(example)),
+        Some(Picked::Page(page)) => *dialog = StartDialog::Open(page),
+        None if left => {
+            *dialog = match page {
+                Page::Start => StartDialog::Closed,
+                Page::Examples => StartDialog::Open(Page::Start),
+            }
+        }
+        None => {}
     }
     Ok(())
 }
 
-/// Draws the cards, and below them what the one under the pointer does. Returns the command of
-/// the card that was clicked.
-fn contents(ui: &mut egui::Ui) -> Option<FileCommand> {
-    ui.set_width(CARD.x * IN_A_ROW as f32 + space::MEDIUM * (IN_A_ROW - 1) as f32);
-    theme::spaced(ui);
+/// Draws the ways to begin, and returns what the user picked.
+fn start(ui: &mut egui::Ui) -> Option<Picked> {
     theme::title(ui, "Welcome to distill");
+    let cards = CARDS.each_ref().map(|card| Choice {
+        art: Art::Icon(card.icon),
+        title: card.title,
+        about: card.about,
+        picks: card.picks,
+    });
+    choices(ui, "How do you want to start?", CARD, &cards)
+}
+
+/// Draws the examples with their `pictures`, and returns what the user picked.
+fn choose_example(ui: &mut egui::Ui, pictures: &[egui::TextureHandle]) -> Option<Picked> {
+    theme::title(ui, "Examples");
+    let cards: Vec<_> = (EXAMPLES.iter().zip(pictures))
+        .map(|(example, picture)| Choice {
+            art: Art::Picture(picture.id()),
+            title: example.title,
+            about: example.about,
+            picks: Picked::Example(example),
+        })
+        .collect();
+    let picked = choices(
+        ui,
+        "Each opens as a copy of your own.",
+        EXAMPLE_CARD,
+        &cards,
+    );
+    let back = ui.horizontal(|ui| theme::button(ui, "Back")).inner;
+    let back = back.then_some(Picked::Page(Page::Start));
+    picked.or(back)
+}
+
+/// A card to pick.
+struct Choice {
+    art: Art,
+    title: &'static str,
+    about: &'static str,
+    picks: Picked,
+}
+
+/// Draws `cards` of this `size`, as many in a row as fit, and below them what the one under the
+/// pointer is for, or `otherwise`. Returns what the user picked.
+fn choices(
+    ui: &mut egui::Ui,
+    otherwise: &str,
+    size: egui::Vec2,
+    cards: &[Choice],
+) -> Option<Picked> {
+    let in_a_row = ((WIDTH + space::MEDIUM) / (size.x + space::MEDIUM)).round() as usize;
     let mut picked = None;
-    let mut about = "How do you want to start?";
-    for row in CARDS.chunks(IN_A_ROW) {
+    let mut about = otherwise;
+    for row in cards.chunks(in_a_row) {
         ui.horizontal(|ui| {
             for card in row {
-                let shown = ui.add_enabled_ui(card.command.is_some(), |ui| {
-                    theme::choice_card(ui, CARD, card.icon, card.title)
-                });
-                let response = shown.inner;
-                // The pointer can also be over a card that cannot be used.
-                if response.contains_pointer() || response.has_focus() {
+                let response = theme::choice_card(ui, size, card.art, card.title);
+                if response.hovered() || response.has_focus() {
                     about = card.about;
                 }
                 if response.clicked() {
-                    picked = card.command;
+                    picked = Some(card.picks);
                 }
             }
         });

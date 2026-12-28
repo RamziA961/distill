@@ -19,6 +19,7 @@ mod command;
 mod connect;
 mod dialog;
 mod editor;
+mod examples;
 mod files;
 mod gpu;
 mod headless;

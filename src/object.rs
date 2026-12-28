@@ -21,7 +21,7 @@ pub use files::{FileCommand, run_file_command, set_box_size};
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::edit_steps;
-pub use window::{FileRequest, First, ObjectWindowPlugin};
+pub use window::{FileRequest, First, ObjectWindowPlugin, OpenExample};
 
 mod drafts;
 mod file;

@@ -90,35 +90,57 @@ pub fn card(ui: &mut egui::Ui, role: Role, contents: impl FnOnce(&mut egui::Ui))
     boxed(ui, role.tint(), padding::CARD, contents);
 }
 
-/// A card of this `size` to click, with `icon` above its `name`. While the pointer is over it, or
+/// What a card that can be picked shows above its name.
+#[derive(Clone, Copy)]
+pub enum Art {
+    Icon(Icon),
+    /// A square picture, which fills the width of the card.
+    Picture(egui::TextureId),
+}
+
+/// A card of this `size` to click, with `art` above its `name`. While the pointer is over it, or
 /// the keyboard has picked it, it has the colour of what the user most likely wants.
-pub fn choice_card(ui: &mut egui::Ui, size: egui::Vec2, icon: Icon, name: &str) -> egui::Response {
+pub fn choice_card(ui: &mut egui::Ui, size: egui::Vec2, art: Art, name: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), name));
-    let is_picked = ui.is_enabled() && (response.hovered() || response.has_focus());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    let is_picked = response.hovered() || response.has_focus();
     let role = if is_picked { PRIMARY } else { SECONDARY };
-    // The painter fades the colours if the card cannot be used.
     let painter = ui.painter();
     painter.rect_filled(rect, ROUNDING, role.fill);
-    let name_size = egui::TextStyle::Button.resolve(ui.style()).size;
-    let top = rect.center().y - (HUGE_ICON_SIZE + space::MEDIUM + name_size) / 2.0;
-    for (from_top, size, text) in [
-        (0.0, HUGE_ICON_SIZE, icon.glyph()),
-        (HUGE_ICON_SIZE + space::MEDIUM, name_size, name),
-    ] {
-        painter.text(
-            egui::pos2(rect.center().x, top + from_top),
-            egui::Align2::CENTER_TOP,
-            text,
-            egui::FontId::proportional(size),
-            role.on_fill,
-        );
+    let name_font = egui::TextStyle::Button.resolve(ui.style());
+    let art_size = match art {
+        Art::Icon(_) => HUGE_ICON_SIZE,
+        Art::Picture(_) => size.x - 2.0 * space::SMALL,
+    };
+    let top = rect.center().y - (art_size + space::MEDIUM + name_font.size) / 2.0;
+    let place = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, top + art_size / 2.0),
+        egui::Vec2::splat(art_size),
+    );
+    match art {
+        Art::Icon(icon) => {
+            _ = painter.text(
+                place.center(),
+                egui::Align2::CENTER_CENTER,
+                icon.glyph(),
+                egui::FontId::proportional(art_size),
+                role.on_fill,
+            )
+        }
+        Art::Picture(picture) => {
+            egui::Image::new((picture, place.size()))
+                .corner_radius(ROUNDING)
+                .paint_at(ui, place);
+        }
     }
-    match ui.is_enabled() {
-        true => response.on_hover_cursor(egui::CursorIcon::PointingHand),
-        false => response,
-    }
+    ui.painter().text(
+        place.center_bottom() + egui::vec2(0.0, space::MEDIUM),
+        egui::Align2::CENTER_TOP,
+        name,
+        name_font,
+        role.on_fill,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Shows `contents`, which is code to read or to copy, on a dark background.

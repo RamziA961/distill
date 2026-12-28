@@ -161,3 +161,4 @@ none.
 | 2026-12-27 | Meshes can be exported as glTF, in metres, and an imported glTF has a size from the start. An OBJ is in the unit that the user chose. The Export panel says which unit a file will be in, and answers to agents say it too. |
 | 2026-12-27 | The value of a parameter can have a unit, such as `@unit(mm)`, which is chosen beside its field. A length in a real unit stays the same when the size of the model changes, and one in model units grows with it. The script always gets model units. |
 | 2026-12-28 | If the app starts with nothing to open, a dialog (`src/start.rs`) offers to open an object, start a blank one or import a mesh. It stays away if a crash left changes behind that the user has not been told about. |
+| 2026-12-28 | Three example objects come with the app (`src/examples.rs`), and open as copies from the dialog at the start. |

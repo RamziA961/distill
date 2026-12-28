@@ -21,6 +21,7 @@ use super::{
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
+    examples::Example,
     files::{Mark, Writer},
     source_view::source_view,
 };
@@ -148,6 +149,21 @@ impl Models<'_, '_> {
             file,
         };
         self.replace(old, draft, mark, true);
+        Ok(())
+    }
+
+    /// Opens a copy of `example` in place of `old`. It has no file, so saving it asks where to.
+    pub(super) fn open_example(
+        &mut self,
+        example: &Example,
+        old: Option<&OpenObject>,
+    ) -> Result<(), ObjectError> {
+        let draft = Draft {
+            name: example.name.into(),
+            path: None,
+            file: ObjectFile::read(example.file)?,
+        };
+        self.replace(old, draft, None, true);
         Ok(())
     }
 
