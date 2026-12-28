@@ -83,6 +83,10 @@ description = "Run the tests that need no GPU"
 usage = 'arg "[area]" var=#true help="Only run the tests of these modules, such as recovery or history"'
 run = 'cargo test --workspace --features trace -- $(printf " %s::" ${usage_area:-} | sed "s/^ ::$//")'
 
+[tasks.test-web]
+description = "Run the tests of the web page's own script, with Node.js"
+run = "node --test web/start.test.mjs"
+
 [tasks.test-gpu]
 description = "Run the tests that need a GPU, one at a time so the desktop stutters less"
 usage = """
@@ -103,4 +107,4 @@ cargo nextest run --workspace --all-features -E "$tests"
 
 [tasks.ci]
 description = "Everything CI runs"
-depends = ["lint", "test"]
+depends = ["lint", "test", "test-web"]

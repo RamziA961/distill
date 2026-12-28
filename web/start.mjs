@@ -13,20 +13,77 @@ function stop(title, message) {
     at("cover").hidden = false;
 }
 
+// What the GPU has to be able to do: read a texture of whole floats smoothly, which is how the app
+// draws the model. The app asks for it as `SDF_FEATURE`.
+const NEEDED = "float32-filterable";
+
+/** Why the app cannot run in the browser that `navigator` describes, as a title and what to do
+ * about it, or `undefined` if it can. */
+export async function problem(navigator, isSecure) {
+    // Browsers hide WebGPU from pages that others could have changed on the way.
+    if (!isSecure) {
+        return [
+            "distill needs a secure address",
+            "Browsers only let secure pages use the graphics chip. Open this page with https:// at the "
+            + "start of its address.",
+        ];
+    }
+    // A browser can also fail to answer, such as when its GPU process has crashed.
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    if (!adapter) {
+        return ["distill cannot run in this browser", howToGetWebGpu(navigator)];
+    }
+    if (!adapter.features.has(NEEDED)) {
+        return [
+            "distill cannot run on this device",
+            `Its graphics chip lacks a feature that distill needs to draw models (${NEEDED}). `
+            + "Try a newer device or a computer.",
+        ];
+    }
+}
+
+/** What the user can do to get WebGPU in this browser. */
+function howToGetWebGpu({ userAgent, maxTouchPoints, brave }) {
+    const is = (name) => userAgent.includes(name);
+    // An iPad says that it is a Mac, but no Mac has a touch screen.
+    if (is("iPhone") || is("iPad") || (is("Macintosh") && maxTouchPoints > 1)) {
+        return "distill needs WebGPU, which comes with iPadOS 26 and iOS 26. To update, open "
+            + "Settings, then General, then Software Update. Another browser will not help.";
+    }
+    if (is("Android")) {
+        return "distill needs WebGPU. Try the latest version of Chrome, on Android 12 or later. "
+            + "Some devices do not support it yet.";
+    }
+    if (is("Linux") && is("Chrome")) {
+        const flags = brave ? "brave://flags" : "chrome://flags";
+        return "distill needs WebGPU, which uses Vulkan on Linux. Turn on Vulkan at "
+            + `${flags}/#enable-vulkan, then restart the browser.`;
+    }
+    if (is("Linux")) {
+        return "distill needs WebGPU. Try the latest version of Chrome or Brave. If distill does "
+            + "not start there either, turn on Vulkan at chrome://flags/#enable-vulkan.";
+    }
+    if (is("Macintosh") && !is("Chrome") && !is("Firefox")) {
+        return "distill needs WebGPU, which comes with Safari 26. Update macOS, or try the latest "
+            + "version of Chrome or Edge.";
+    }
+    return "distill needs WebGPU. Update your browser, or try the latest version of Chrome or Edge. "
+        + "If that does not help, turn on graphics acceleration in the browser's settings.";
+}
+
 async function checkGpu() {
-    if (await navigator.gpu?.requestAdapter()) return;
-    stop(
-        "This browser gives no access to the GPU",
-        "distill needs WebGPU. A recent Chrome or Edge has it. In Brave or Chrome on Linux, turn "
-            + "on Vulkan at brave://flags/#enable-vulkan or chrome://flags/#enable-vulkan, then "
-            + "restart the browser.",
-    );
+    const found = await problem(navigator, isSecureContext);
+    if (found) stop(...found);
 }
 
 // If the app panics, this ends in a `RuntimeError`. Other errors do not mean that it stopped.
 function onError(error) {
     if (error instanceof WebAssembly.RuntimeError) {
-        stop("distill stopped", "Something went wrong. Reload the page to start again.");
+        stop(
+            "distill stopped",
+            "Reload the page to start again. Any unsaved changes are in the Restore menu, except for "
+                + "those from the last few seconds.",
+        );
     }
 }
 addEventListener("error", (event) => onError(event.error));
@@ -45,6 +102,9 @@ export default () => ({
         if (!at("progress").hidden) at("cover").hidden = true;
     },
     onFailure() {
-        stop("distill could not be loaded", "Check the connection and reload the page.");
+        stop(
+            "distill could not be loaded",
+            "Check your internet connection, then reload the page.",
+        );
     },
 });
