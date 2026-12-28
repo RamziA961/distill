@@ -82,7 +82,7 @@ impl Bounds {
 
 /// A box of cubic voxels around the mesh, with room on each side for steps that make it larger.
 /// Details finer than a voxel are lost, and a wall thinner than about two voxels may break up.
-/// The number of voxels stays the same, so more room means larger voxels.
+/// Room adds voxels of the same size. They only get larger if the grid would be too large.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Grid {
     pub min: [f32; 3],
@@ -94,7 +94,7 @@ pub struct Grid {
     /// The room beyond the mesh's bounds on each side, in model units, which is as far as the
     /// result reaches past them. It is found by a rough look at the result before the mesh is
     /// voxelized. If a run then finds finer detail that reaches further, the steps run again on
-    /// a larger grid. More room means larger voxels.
+    /// a larger grid.
     pub room: Sides,
     /// The faces of the grid at which the result is cut off, such as "-x" or "+y". The result
     /// still reaches these faces even with the most room a side can have, or it reached them

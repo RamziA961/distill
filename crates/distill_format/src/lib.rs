@@ -1,14 +1,81 @@
-//! Versions of the files that distill saves, and how old ones are brought up to date.
+//! Lets distill open files that an older version of it saved.
 //!
-//! Each kind of file has a format, which is a number written in the file. The number goes up
-//! with a breaking change, which is one that an older version of distill would misread or could
-//! not read: something is renamed or removed, or gets another meaning. It does not go up for an
-//! addition that can be left out.
+//! What distill saves changes over time: a value gets another name, or another unit. The files that
+//! people already have must still open. Each kind of file therefore has a *format*, which is a
+//! number written in the file. This crate reads a file in any of its formats, and brings it up to
+//! date. `distill_core` uses it for objects, and `distill_local` for the user's settings.
 //!
-//! `docs/architecture/FILE_FORMATS.md` has the steps to take for a breaking change.
+//! # Changing what a file contains
 //!
-//! [`read`] brings files of every older format up to date, one format at a time. This only
-//! happens in memory. The file itself changes when it is next saved.
+//! Here, a width was first saved in centimetres, and later in millimetres. A file with the first
+//! format is read as if it had been saved with the second:
+//!
+//! ```
+//! use std::io;
+//!
+//! use distill_format::Contents;
+//! use serde::{Deserialize, de::DeserializeOwned};
+//!
+//! /// The first format has the width in centimetres.
+//! #[derive(Deserialize)]
+//! struct V1 {
+//!     width_cm: f32,
+//! }
+//!
+//! /// The second has it in millimetres.
+//! #[derive(Deserialize)]
+//! struct V2 {
+//!     width_mm: f32,
+//! }
+//!
+//! impl From<V1> for V2 {
+//!     fn from(old: V1) -> Self {
+//!         Self { width_mm: old.width_cm * 10.0 }
+//!     }
+//! }
+//!
+//! distill_format::formats! {
+//!     type Newest;
+//!     1 => V1,
+//!     2 => V2,
+//! }
+//!
+//! /// Says how to read these files, which are JSON.
+//! struct Json(serde_json::Value);
+//!
+//! impl Contents for Json {
+//!     type Error = io::Error;
+//!
+//!     fn number(&self) -> io::Result<u32> {
+//!         Ok(u32::deserialize(&self.0["format"])?)
+//!     }
+//!
+//!     fn parse<T: DeserializeOwned>(&self) -> io::Result<T> {
+//!         Ok(T::deserialize(&self.0)?)
+//!     }
+//! }
+//!
+//! # fn main() -> io::Result<()> {
+//! let old_file = serde_json::json!({ "format": 1, "width_cm": 2.5 });
+//! let contents: Newest = distill_format::read(&Json(old_file))?;
+//! assert_eq!(contents.width_mm, 25.0);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! A format never changes once people have files in it, as those files would no longer be read
+//! correctly. A change gets a new format instead, with a conversion from the one before. An old
+//! file goes through all of them in turn. This only happens in memory: the file itself changes when
+//! it is next saved.
+//!
+//! # When a new format is needed
+//!
+//! Only for a *breaking change*, which is one that an older version of distill would misread or
+//! could not read: something is renamed or removed, or gets another meaning or unit. An addition
+//! that can be left out does not need one.
+//!
+//! With the feature `check`, the module `check` has tests that notice if a format was changed by
+//! mistake.
 
 use std::io;
 
@@ -17,7 +84,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 #[cfg(any(test, feature = "check"))]
 pub mod check;
 
-/// The contents of a file in one format.
+/// What a file in one format contains. Do not implement this by hand: [`formats!`] does it for each
+/// format in its list.
 pub trait Format: DeserializeOwned + From<Self::Previous> {
     /// The number of this format. The first is 1, and each is one more than the one before.
     const NUMBER: u32;
@@ -84,10 +152,11 @@ macro_rules! formats {
     };
 }
 
-/// Reads and writes an optional field as its value alone, without anything that says that it is
-/// optional. Use [`bare::serialize`] as `serialize_with` and [`bare::deserialize`] as
-/// `deserialize_with`, together with `default`, and with `skip_serializing_if`, as there is
-/// nothing to write without a value.
+/// For an optional field in a language that marks optional values, such as RON with `Some(1)`. This
+/// writes and reads the value alone, as `1`.
+///
+/// Use [`bare::serialize`] as `serialize_with` and [`bare::deserialize`] as `deserialize_with`. The
+/// field also needs `default`, and a `skip_serializing_if` that leaves it out if it has no value.
 pub mod bare {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -108,18 +177,20 @@ pub mod bare {
     }
 }
 
-/// A file whose contents can be read as different types. How depends on the language that it is
-/// written in, such as JSON.
+/// A file that has been opened, but not yet read as a format. This says how to do so in the
+/// language that the file is written in, such as JSON.
 pub trait Contents {
+    /// What goes wrong when a file cannot be read.
     type Error: From<UnknownFormat>;
 
     /// The number of the format that the file says it has.
     fn number(&self) -> Result<u32, Self::Error>;
 
+    /// Reads the file as `T`, which is the type of the format that the file has.
     fn parse<T: DeserializeOwned>(&self) -> Result<T, Self::Error>;
 }
 
-/// The reasons a file's format cannot be read.
+/// Why a file has a format that this version of distill cannot read.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 pub enum UnknownFormat {
     #[error(

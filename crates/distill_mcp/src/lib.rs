@@ -1,16 +1,23 @@
-//! An MCP server for distill. It lets an agent, in any MCP client, control the app. The app runs
-//! it as `distill mcp`.
+//! Lets an agent use distill. This is an MCP server, which any program that supports MCP can start,
+//! by running `distill mcp`.
 //!
-//! The server does no work itself. Every tool except `guide` and `windows` is a call to the
-//! control server of one of the app's windows, described by the types in `distill_protocol`. No
-//! tool can do anything that the app cannot. The server only remembers which window the agent
-//! uses, and opens one when the agent starts an object and there is none.
+//! MCP, the Model Context Protocol, is a standard way to give agents tools. The agent's program
+//! starts this server and talks to it over stdin and stdout. The server passes each call on to a
+//! window of the app:
 //!
-//! [`call`] calls a method of the control server instead, and prints its result. The app runs it
-//! as `distill call`.
+//! ```text
+//! agent  <-- MCP -->  this server  <-- distill_protocol -->  window
+//! ```
 //!
-//! `rmcp` serves MCP over stdio. Calls to the app block, so each tool runs on one of tokio's
-//! blocking threads, and the server can keep answering in the meantime.
+//! - **Tools** let the agent change the object and look at it. The server does none of this work
+//!   itself. All tools but `guide` and `windows` are calls to the app, so an agent can only do what
+//!   the app can.
+//! - **Guides** teach the agent how to model, and the library's pages tell it what scripts can use.
+//!
+//! The server remembers which window the agent uses. If none is open when the agent starts an
+//! object, it opens one.
+//!
+//! [`call`] does without MCP: it calls the app once and prints the answer. This is `distill call`.
 
 use std::{process::ExitCode, sync::Arc};
 
@@ -105,6 +112,8 @@ before a parameter of your own.";
 
 /// Serves one agent over stdin and stdout until it leaves. `library` is what scripts can import,
 /// which the agent can read about.
+// Calls to the app block, so each tool runs on one of tokio's blocking threads. The server can then
+// keep answering in the meantime.
 #[tokio::main(flavor = "current_thread")]
 pub async fn serve(library: Library) -> ExitCode {
     let Some(windows) = Windows::users() else {
@@ -146,8 +155,10 @@ pub async fn serve(library: Library) -> ExitCode {
     }
 }
 
-/// Calls `method` of `window`, or of the only one that is open, with `params`, which is JSON, and
-/// prints its result as JSON.
+/// Calls `method` once and prints the answer as JSON. The methods are in
+/// `distill_protocol::method`, and `params` has their parameters as JSON.
+///
+/// This calls `window`, or without one, the only window that is open.
 pub fn call(window: Option<WindowId>, method: &str, params: &str) -> ExitCode {
     let result = serde_json::from_str(params)
         .map_err(|error| format!("The parameters are not JSON: {error}"))

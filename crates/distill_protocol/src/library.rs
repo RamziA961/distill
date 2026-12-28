@@ -1,4 +1,4 @@
-//! The library modules that scripts import, described so that a model can learn from them and
+//! The library modules that scripts import, described so that an agent can learn from them and
 //! reuse them.
 
 use schemars::JsonSchema;

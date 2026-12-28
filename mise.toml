@@ -53,15 +53,17 @@ description = "Format all code, Markdown and JSON"
 run = ["cargo fmt --all", "dprint fmt"]
 
 [tasks.lint]
-description = "Check formatting and run clippy in both feature configurations and for the browser"
+description = "Check formatting and the Rust docs, and run clippy in both feature configurations and for the browser"
 depends = ["lint-dev", "lint-release", "lint-web"]
 
 [tasks.lint-dev]
-description = "Check formatting and run clippy with every feature"
+description = "Check formatting and the Rust docs, and run clippy with every feature"
 run = [
   "cargo fmt --all -- --check",
   "dprint check",
   "cargo clippy --workspace --all-targets --all-features -- -D warnings",
+  # Finds broken links in the Rust docs.
+  "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --all-features",
 ]
 
 [tasks.lint-release]
