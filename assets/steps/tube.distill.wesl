@@ -9,26 +9,33 @@ import distill::space::upright;
 // How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
+// How wide the rounding of the seam is. At 0, the seam is sharp.
+@unit(model)
 @min(0.0)
 override blend: f32 = 0.0;
-// The radius of the tube's outside, in model units.
+// The radius of the tube's outside.
+@unit(model)
 @starts_at(0.2 * size)
 @min(0.0)
 override radius: f32 = 0.3;
-// The thickness of the tube's wall, in model units.
+// The thickness of the tube's wall.
+@unit(model)
 @starts_at(0.05 * size)
 @min(0.0)
 override thickness: f32 = 0.08;
-// The tube's length, in model units.
+// The tube's length.
+@unit(model)
 @starts_at(0.3 * size)
 @min(0.0)
 override height: f32 = 0.5;
-// Where its middle is, in model units.
+// Where its middle is.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(top)
 override y: f32 = 1.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction that its top points in, which is up, +y, unless changed.

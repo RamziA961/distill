@@ -11,8 +11,8 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
 };
-use distill_bevy::{FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData};
-use distill_core::{Aabb, ModelUnit};
+use distill_bevy::{FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData, SdfPipeline};
+use distill_core::{Aabb, ModelUnit, object::SourceFile};
 use distill_protocol::Side;
 
 use super::{History, OpenObject};
@@ -28,10 +28,18 @@ pub struct Extent {
     /// The box around the model, or the work box while the model is empty.
     pub bounds: Aabb,
     pub is_empty: bool,
+    /// How long a model unit is, if the model has a size.
+    pub model_unit: Option<ModelUnit>,
 }
 
-/// A model, and how many times its steps had changed.
-type Version = (Entity, u64);
+/// A model, how many times its steps had changed, and how long its units were. The last one
+/// matters because steps can use lengths in real units.
+type Version = (Entity, u64, Option<ModelUnit>);
+
+/// The version of the result of `object` now.
+fn version(object: &OpenObject, history: &History) -> Version {
+    (object.model, history.version(), object.model_unit)
+}
 
 /// The last measured size of the result, and any measurement that is on its way.
 #[derive(Resource, Default)]
@@ -64,6 +72,7 @@ impl ModelSize<'_> {
             return Ok(Extent {
                 bounds,
                 is_empty: false,
+                model_unit: object.model_unit,
             });
         }
         let side = object.box_size().ok_or_else(|| {
@@ -73,6 +82,7 @@ impl ModelSize<'_> {
         Ok(Extent {
             bounds: Aabb::new(-half, half),
             is_empty: true,
+            model_unit: object.model_unit,
         })
     }
 
@@ -86,10 +96,29 @@ impl ModelSize<'_> {
     ) -> Result<Vec3, CommandError> {
         let bounds = self.solid(object, steps)?.ok_or_else(|| {
             CommandError::new(
-                "The model is empty, so it has no size. Add a step that makes a shape.",
+                "The model is empty, so it has no size. Add a step that makes a shape, or \
+                 switch off the one that removes it.",
             )
         })?;
         Ok(bounds.extent())
+    }
+
+    /// The sides that a size is set for. They are those of the result, or of the mesh itself if
+    /// the steps leave nothing of it. A length in a real unit can be the reason that nothing is
+    /// left, because it is much longer in the model until there is a size.
+    pub fn sides_to_set(
+        &mut self,
+        object: &OpenObject,
+        steps: &[PipelineStep],
+    ) -> Result<Vec3, CommandError> {
+        match (self.solid(object, steps)?, &object.source) {
+            (None, SourceFile::Mesh(mesh)) => {
+                let positions = mesh.positions.iter();
+                let bounds = positions.fold(Aabb::EMPTY, |bounds, &at| bounds.grow(at));
+                Ok(bounds.extent())
+            }
+            _ => self.sides(object, steps),
+        }
     }
 
     /// The box around the result of `object`, whose steps are `steps`, or `None` if there is no
@@ -103,7 +132,7 @@ impl ModelSize<'_> {
         if object.box_size().is_some() && steps.iter().all(|step| !step.enabled) {
             return Ok(None);
         }
-        let version = (object.model, self.history.version());
+        let version = version(object, &self.history);
         match &self.result.measured {
             Some((of, solid)) if *of == version => solid.clone().map_err(|error| {
                 CommandError::new(format!("The model could not be measured: {error}"))
@@ -135,6 +164,7 @@ pub fn set_size(
     In((size, unit, side)): In<(Option<f32>, distill_protocol::LengthUnit, Side)>,
     object: Option<ResMut<OpenObject>>,
     pipelines: Res<Assets<Pipeline>>,
+    mut targets: Query<&mut SdfPipeline>,
     mut model: ModelSize,
 ) -> Result<Outcome, CommandError> {
     let mut object = object.ok_or_else(|| CommandError::new("No object is open."))?;
@@ -142,13 +172,16 @@ pub fn set_size(
         let pipeline = object
             .pipeline(&pipelines)
             .ok_or_else(|| CommandError::not_ready("The pipeline has not loaded yet."))?;
-        let sides = model.sides(&object, &pipeline.steps)?;
+        let sides = model.sides_to_set(&object, &pipeline.steps)?;
         ModelUnit::new(size / along(sides, side), lengths::from_client(unit))
             .map_err(|error| CommandError::new(format!("Cannot use this size: {error}")))
     };
     let model_unit = size.map(&mut unit_for).transpose()?;
     if object.model_unit != model_unit {
         object.model_unit = model_unit;
+        if let Ok(mut target) = targets.get_mut(object.model) {
+            target.model_unit = model_unit;
+        }
     }
     Ok(Outcome::Done)
 }
@@ -165,7 +198,7 @@ pub(super) fn measure_result(
 ) {
     let size = size.as_mut();
     let asked = std::mem::take(&mut size.asked);
-    let now = object.map(|object| (object.model, history.version()));
+    let now = object.map(|object| version(&object, &history));
     let before = std::mem::replace(&mut size.last, now);
     if let Some((of, reading)) = size.reading.take() {
         match reading.advance(&device) {

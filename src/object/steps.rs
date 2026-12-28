@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline, StepKind};
-use distill_core::object::BuiltIn;
+use distill_core::{ModelUnit, object::BuiltIn};
 use distill_protocol::NewValue;
 
 use super::{OpenObject, size::ModelSize};
 use crate::{
     command::{Command, CommandError, Outcome},
     editor::Editor,
-    operation,
+    lengths, operation,
     ready_made::{self, READY_MADE},
 };
 
@@ -40,6 +40,7 @@ fn first_shape_script(side: f32) -> String {
 
 import distill::sdf::{{op_union, sphere}};
 
+@unit(model)
 override radius: f32 = {:?};
 
 fn sdf(p: vec3<f32>, d: f32) -> f32 {{
@@ -86,7 +87,7 @@ pub fn edit_steps(
             return Ok(Outcome::Done);
         }
         Command::SetValue { values } => {
-            let changed = set_values(&values, &pipeline.steps, &mut sources)?;
+            let changed = set_values(&values, &pipeline.steps, object.model_unit, &mut sources)?;
             if !changed.is_empty() {
                 let mut pipeline = pipelines.get_mut(&object.pipeline).expect("found above");
                 for (step, built_in) in changed {
@@ -163,6 +164,7 @@ pub fn edit_steps(
 fn set_values(
     values: &[NewValue],
     steps: &[PipelineStep],
+    model_unit: Option<ModelUnit>,
     sources: &mut Assets<ScriptSource>,
 ) -> Result<BTreeMap<usize, BuiltIn>, CommandError> {
     let refused = |step: usize, error: &dyn std::fmt::Display| {
@@ -174,10 +176,23 @@ fn set_values(
     };
     let mut texts = BTreeMap::new();
     let mut changed = BTreeMap::new();
-    for NewValue { step, name, value } in values {
+    for NewValue {
+        step,
+        name,
+        value,
+        unit,
+    } in values
+    {
+        if value.is_none() && unit.is_none() {
+            let error = format!("`{name}` needs a `value`, a `unit` or both");
+            return Err(refused(*step, &error));
+        }
         let script = match &steps[existing(*step, steps.len())?].kind {
             StepKind::Script(script) => script,
             StepKind::BuiltIn(built_in) => {
+                let (Some(value), None) = (value, unit) else {
+                    return Err(refused(*step, &format!("`{name}` has no unit")));
+                };
                 let new = changed.entry(*step).or_insert_with(|| built_in.clone());
                 new.set(name, *value).map_err(|e| refused(*step, &e))?;
                 continue;
@@ -190,7 +205,17 @@ fn set_values(
                 None => return Err(not_loaded(*step)),
             },
         };
-        let text = distill_gpu::set_value(text, name, *value).map_err(|e| refused(*step, &e))?;
+        let set = || {
+            let text = match unit.map(lengths::value_unit_from_client) {
+                Some(unit) => distill_gpu::set_unit(text, name, unit, model_unit)?,
+                None => text.clone(),
+            };
+            match *value {
+                Some(value) => distill_gpu::set_value(&text, name, value),
+                None => Ok(text),
+            }
+        };
+        let text = set().map_err(|e| refused(*step, &e))?;
         texts.insert(script.id(), text);
     }
     for (script, text) in texts {
@@ -338,6 +363,7 @@ mod tests {
     use bevy::asset::{AssetId, Handle, uuid::Uuid};
 
     use distill_core::WorkBox;
+    use distill_protocol::{LengthUnit, ValueUnit};
 
     use super::*;
 
@@ -451,10 +477,11 @@ mod tests {
                 .map(|&(step, name, value)| NewValue {
                     step,
                     name: name.into(),
-                    value,
+                    value: Some(value),
+                    unit: None,
                 })
                 .collect();
-            let result = set_values(&values, &steps, &mut sources).map(|_| ());
+            let result = set_values(&values, &steps, None, &mut sources).map(|_| ());
             let texts = steps.each_ref().map(|step| {
                 let source = sources.get(step.script().unwrap());
                 source.unwrap().text.clone()
@@ -484,6 +511,46 @@ mod tests {
     }
 
     #[test]
+    fn a_value_can_be_given_with_its_unit() {
+        let mut sources = Assets::<ScriptSource>::default();
+        let text = "@unit(model) override a: f32 = 1.0;\noverride b: f32 = 1.0;";
+        let steps = [new_step(&[], text, &mut sources)];
+        let mut set = |name: &str, value, unit| {
+            let value = NewValue {
+                step: 0,
+                name: name.into(),
+                value,
+                unit,
+            };
+            let result = set_values(&[value], &steps, None, &mut sources).map(|_| ());
+            let source = sources.get(steps[0].script().unwrap());
+            (result, source.unwrap().text.clone())
+        };
+        let unit = |unit| Some(ValueUnit::Real(unit));
+        for (name, value, unit, says) in [
+            ("b", Some(2.5), unit(LengthUnit::Millimetres), "no unit"),
+            ("a", None, None, "needs a `value`"),
+        ] {
+            let (refused, unchanged) = set(name, value, unit);
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+            assert_eq!(unchanged, text);
+        }
+        let (result, changed) = set("a", Some(2.5), unit(LengthUnit::Millimetres));
+        result.unwrap();
+        assert!(
+            changed.starts_with("@unit(mm) override a: f32 = 2.5;"),
+            "{changed}"
+        );
+        let (result, converted) = set("a", None, unit(LengthUnit::Centimetres));
+        result.unwrap();
+        assert!(
+            converted.starts_with("@unit(cm) override a: f32 = 0.25;"),
+            "{converted}"
+        );
+    }
+
+    #[test]
     fn values_of_built_in_steps_are_set_with_the_others_or_not_at_all() {
         let mut sources = Assets::<ScriptSource>::default();
         let text = "override a: f32 = 1.0;";
@@ -493,9 +560,10 @@ mod tests {
             let values = [(0, "a", a), (1, name, percent)].map(|(step, name, value)| NewValue {
                 step,
                 name: name.into(),
-                value,
+                value: Some(value),
+                unit: None,
             });
-            let result = set_values(&values, &steps, &mut sources);
+            let result = set_values(&values, &steps, None, &mut sources);
             let source = sources.get(steps[0].script().unwrap());
             (result, source.unwrap().text.clone())
         };

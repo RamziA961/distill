@@ -10,23 +10,32 @@
 //!   its smallest and largest value, and how much it changes by as it is dragged. The script
 //!   itself may hold any value. If a limit depends on the model, it has no effect until the
 //!   script is added as a step.
+//! - `@unit(mm)` says that the value is a length in millimetres. It can also be `cm`, `m`, `in`
+//!   or `model`, for model units. The script gets the value in model units, whatever its unit
+//!   is. `@unit(real)` is for a length that should not grow with the model, such as a wall: when
+//!   the script is added as a step, this becomes the unit of the model's size, or model units if
+//!   the model has no size.
 //!
 //! WGSL does not know these attributes, so they are replaced with spaces before a script is
 //! compiled. Everything else stays where it was. Any other attribute that WGSL does not know is
 //! refused.
 
+use distill_core::ModelUnit;
 use wesl::syntax::{
     Attribute, BinaryOperator, Declaration, DeclarationKind, Expression, ExpressionNode,
     GlobalDeclaration, LiteralExpression, TranslationUnit, UnaryOperator,
 };
 
-use crate::{Limits, Parameter, ParameterType, ScriptError, SourceLocation};
+use crate::{Limits, Parameter, ParameterType, ScriptError, SourceLocation, ValueUnit};
 
 const CHOICES: &str = "choices";
 const STARTS_AT: &str = "starts_at";
 const MIN: &str = "min";
 const MAX: &str = "max";
 const NUDGE: &str = "nudge";
+const UNIT: &str = "unit";
+/// The unit that [`start_at`] replaces with that of the model's size.
+const REAL: &str = "real";
 
 /// How far a model reaches, in model units. `@starts_at` formulas are worked out from this.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,9 +48,30 @@ pub struct Places {
     pub width: f64,
     /// The model's longest side.
     pub size: f64,
+    /// How long a model unit is, if the model has a size.
+    pub model_unit: Option<ModelUnit>,
 }
 
 impl Places {
+    /// The unit of the model's size, or model units if it has none.
+    fn own_unit(&self) -> ValueUnit {
+        ValueUnit(self.model_unit.map(ModelUnit::unit))
+    }
+
+    /// The same places and sizes in `unit`.
+    fn in_unit(&self, unit: ValueUnit) -> Self {
+        let factor = ValueUnit::MODEL.in_other(unit, self.model_unit);
+        Self {
+            bottom: self.bottom * factor,
+            top: self.top * factor,
+            centre: self.centre.map(|along| along * factor),
+            height: self.height * factor,
+            width: self.width * factor,
+            size: self.size * factor,
+            model_unit: self.model_unit,
+        }
+    }
+
     /// The value of the place or size that scripts call `name`.
     fn named(&self, name: &str) -> Option<f64> {
         Some(match name {
@@ -92,6 +122,8 @@ pub(crate) struct Said {
     pub(crate) about: Option<String>,
     pub(crate) choices: Vec<String>,
     pub(crate) limits: Limits,
+    /// The value's unit, if it is a length with one.
+    pub(crate) unit: Option<ValueUnit>,
 }
 
 impl Said {
@@ -108,6 +140,7 @@ impl Said {
             about: comment_above(source, start),
             choices: Vec::new(),
             limits: Limits::default(),
+            unit: None,
         };
         for attribute in &declaration.attributes {
             let Attribute::Custom(custom) = attribute.node() else {
@@ -117,6 +150,11 @@ impl Said {
             let at = parsed_from + attribute.span().start;
             match custom.name.as_str() {
                 CHOICES => said.choices = choices(source, at, arguments)?,
+                UNIT => {
+                    // Without a model there is no real unit yet.
+                    let named = unit_of(source, at, arguments)?;
+                    said.unit = Some(named.unwrap_or(ValueUnit::MODEL));
+                }
                 STARTS_AT => {
                     // Work it out for an arbitrary model, to check that it can be worked out at
                     // all.
@@ -138,7 +176,7 @@ impl Said {
                 name => {
                     let message = format!(
                         "a parameter has no `@{name}`; it may have `@{CHOICES}`, `@{STARTS_AT}`, \
-                         `@{MIN}`, `@{MAX}` or `@{NUDGE}`"
+                         `@{MIN}`, `@{MAX}`, `@{NUDGE}` or `@{UNIT}`"
                     );
                     return Err(wrong(source, at, message));
                 }
@@ -182,6 +220,7 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
         about,
         choices,
         limits,
+        unit,
     } in said
     {
         let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) else {
@@ -193,6 +232,11 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
             return Err(ScriptError::LimitsOf { name, ty });
         }
         parameter.limits = limits;
+        if unit.is_some() && parameter.ty != ParameterType::F32 {
+            let ty = parameter.ty;
+            return Err(ScriptError::UnitOf { name, ty });
+        }
+        parameter.unit = unit;
         if choices.is_empty() {
             continue;
         }
@@ -212,13 +256,30 @@ pub(crate) fn describe(parameters: &mut [Parameter], said: Vec<Said>) -> Result<
 
 /// Prepares `source`, a script that compiles, for a model that reaches as far as `places`. Each
 /// parameter with a `@starts_at` gets the value it works out to as its default. Limits are
-/// replaced with the numbers they work out to.
+/// replaced with the numbers they work out to, and `@unit(real)` with the unit of the model's
+/// size.
 pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
     let Ok(unit) = source.parse::<TranslationUnit>() else {
         return Ok(source.to_string());
     };
     let mut edits = Vec::new();
     for (_, declaration) in overrides(&unit) {
+        let custom = |name| {
+            let mut attributes = declaration.attributes.iter();
+            attributes.find_map(|attribute| match attribute.node() {
+                Attribute::Custom(custom) if custom.name == name => {
+                    let arguments = custom.arguments.as_deref().unwrap_or_default();
+                    Some((attribute.span().range(), arguments))
+                }
+                _ => None,
+            })
+        };
+        let mut value_unit = ValueUnit::MODEL;
+        if let Some((place, arguments)) = custom(UNIT) {
+            value_unit = unit_of(source, place.start, arguments)?.unwrap_or(places.own_unit());
+            edits.push((place, format!("@{UNIT}({})", value_unit.name())));
+        }
+        let places = &places.in_unit(value_unit);
         for attribute in &declaration.attributes {
             let Attribute::Custom(custom) = attribute.node() else {
                 continue;
@@ -253,6 +314,40 @@ pub fn start_at(source: &str, places: &Places) -> Result<String, ScriptError> {
         started.replace_range(place, &text);
     }
     Ok(started)
+}
+
+/// Changes the `@unit` of the parameter that `source`, a single declaration, declares, and
+/// passes its limits through `convert`. A limit that depends on the model has no value yet, so it
+/// stays as it is.
+pub(crate) fn with_unit(source: &str, to: ValueUnit, convert: impl Fn(f64) -> f64) -> String {
+    let Ok(unit) = source.parse::<TranslationUnit>() else {
+        return source.to_string();
+    };
+    let declaration = overrides(&unit).next().map(|(_, declaration)| declaration);
+    let mut edits = Vec::new();
+    for attribute in declaration.iter().flat_map(|found| &found.attributes) {
+        let Attribute::Custom(custom) = attribute.node() else {
+            continue;
+        };
+        let text = match custom.name.as_str() {
+            UNIT => to.name().to_string(),
+            MIN | MAX | NUDGE => {
+                let limit = custom.arguments.as_deref().and_then(number);
+                let Some(limit) = limit else { continue };
+                format!("{:?}", convert(limit))
+            }
+            _ => continue,
+        };
+        let place = attribute.span().range();
+        edits.push((place, format!("@{}({text})", custom.name)));
+    }
+    // Edit from the last to the first, so that the positions of the earlier ones stay valid.
+    edits.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
+    let mut changed = source.to_string();
+    for (place, text) in edits {
+        changed.replace_range(place, &text);
+    }
+    changed
 }
 
 /// The parameters that `unit` declares, each with the position where its declaration starts.
@@ -297,6 +392,25 @@ fn choices(
                        `@choices(Union, Subtraction)`";
         wrong(source, at, message.to_string())
     })
+}
+
+/// The unit that the `@unit` attribute at `at` gives, or `None` for `real`.
+fn unit_of(
+    source: &str,
+    at: usize,
+    arguments: &[ExpressionNode],
+) -> Result<Option<ValueUnit>, ScriptError> {
+    let name = match arguments {
+        [name] => word(name),
+        _ => None,
+    };
+    match name.as_deref() {
+        Some(REAL) => Ok(None),
+        name => name.and_then(ValueUnit::named).map(Some).ok_or_else(|| {
+            let message = "`@unit` takes one of `mm`, `cm`, `m`, `in`, `model` and `real`";
+            wrong(source, at, message.to_string())
+        }),
+    }
 }
 
 /// The value of the attribute `name` at `at`, for a model that reaches as far as `places`.
@@ -496,6 +610,51 @@ mod tests {
         }
     }
 
+    /// Only a length with `@unit(real)` starts in the unit of the model's size.
+    #[test]
+    fn a_real_length_starts_in_the_unit_of_the_models_size() {
+        let script = format!(
+            "@unit(real) @starts_at(0.02 * size) @max(0.5 * size)\noverride wall: f32 = 1.0;\n\
+             @unit(model) @starts_at(size)\noverride depth: f32 = 1.0;{SDF}"
+        );
+        let started = |model_unit| {
+            let places = Places {
+                size: 10.0,
+                model_unit,
+                ..Places::default()
+            };
+            let started = start_at(&script, &places).unwrap();
+            started.strip_suffix(SDF).unwrap().to_string()
+        };
+        assert_eq!(
+            started(None),
+            "@unit(model) @max(5.0)\noverride wall: f32 = 0.2;\n\
+             @unit(model) override depth: f32 = 10.0;"
+        );
+        let centimetres = ModelUnit::new(0.9, distill_core::LengthUnit::Centimetres).ok();
+        assert_eq!(
+            started(centimetres),
+            "@unit(cm) @max(4.5)\noverride wall: f32 = 0.18;\n\
+             @unit(model) override depth: f32 = 10.0;"
+        );
+    }
+
+    #[test]
+    fn a_unit_that_cannot_be_is_refused() {
+        for (script, message) in [
+            ("@unit(km) override a: f32 = 1.0;", "`@unit` takes"),
+            ("@unit() override a: f32 = 1.0;", "`@unit` takes"),
+            ("@unit(mm) override a: u32 = 1u;", "is u32"),
+            (
+                "override a: f32 = 1.0; @unit(mm) override b: f32 = a * 2.0;",
+                "is worked out",
+            ),
+        ] {
+            let error = compile(script).unwrap_err().to_string();
+            assert!(error.contains(message), "{script}: {error}");
+        }
+    }
+
     /// If the rounding depended only on the longest side, this length would become 0.
     #[test]
     fn a_length_across_a_thin_model_is_never_rounded_to_nothing() {
@@ -537,6 +696,7 @@ mod tests {
             height: 6.4,
             width: 10.4,
             size: 10.4,
+            model_unit: None,
         };
         let bunny = Places {
             bottom: 0.033,
@@ -545,6 +705,7 @@ mod tests {
             height: 0.154,
             width: 0.156,
             size: 0.156,
+            model_unit: None,
         };
         for (start, on_cow, on_bunny) in [
             ("0.02 * size", "0.21", "0.0031"),

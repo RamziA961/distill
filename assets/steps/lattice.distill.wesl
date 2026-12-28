@@ -13,29 +13,33 @@ import distill::sdf::{op_intersection, op_union, shell};
 // space.
 @choices(Rods, Grid, Octet, Gyroid, Honeycomb)
 override fill: u32 = 0u;
-// The thickness of the outer wall, in model units.
+// The thickness of the outer wall.
+@unit(real)
 @starts_at(0.02 * size)
 @min(0.0)
 override wall: f32 = 0.05;
-// The distance after which the fill repeats, in model units.
+// The distance after which the fill repeats.
+@unit(model)
 @starts_at(0.15 * size)
 @min(0.01 * size)
 override cell: f32 = 0.3;
-// The thickness of the fill's rods or walls, in model units. They need four voxels or more to
-// hold together.
+// The thickness of the fill's rods or walls. They need four voxels or more to hold together.
+@unit(real)
 @starts_at(0.015 * size)
 @min(0.0)
 override thickness: f32 = 0.03;
 // The direction of a honeycomb's tubes. They print best upright, along Y.
 @choices(X, Y, Z)
 override along: u32 = 1u;
-// The point that the fill starts from, in model units. Rods cross there, a gyroid's wall passes
-// through it, or it is the middle of a honeycomb's tube. Move it to line the fill up with walls
-// or holes.
+// The point that the fill starts from. Rods cross there, a gyroid's wall passes through it, or it
+// is the middle of a honeycomb's tube. Move it to line the fill up with walls or holes.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_y)
 override y: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 

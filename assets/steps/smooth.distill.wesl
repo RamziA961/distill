@@ -6,7 +6,8 @@
 
 import distill::script::blur;
 
-// How far around each point to average, in model units. A longer reach gives a smoother model.
+// How far around each point to average. A longer reach gives a smoother model.
+@unit(model)
 @starts_at(0.02 * size)
 @min(0.0)
 override reach: f32 = 0.05;

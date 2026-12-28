@@ -117,6 +117,7 @@ impl ReadyMade {
             height: bounds.extent().y.into(),
             width: bounds.extent().x.max(bounds.extent().z).into(),
             size: bounds.extent().max_element().into(),
+            model_unit: extent.model_unit,
         };
         start_at(self.script, &places).expect("the steps that come with the app are right")
     }
@@ -134,7 +135,7 @@ pub fn in_words(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use bevy::math::Vec3;
-    use distill_core::Aabb;
+    use distill_core::{Aabb, LengthUnit, ModelUnit};
     use distill_gpu::Script;
 
     use super::*;
@@ -143,6 +144,7 @@ mod tests {
         Extent {
             bounds: Aabb::new(min, max),
             is_empty: false,
+            model_unit: None,
         }
     }
 
@@ -221,9 +223,16 @@ mod tests {
         assert_eq!(top(empty), Some(-0.44));
         let thickness = |bounds| {
             let script = Script::compile(&named("hollow").unwrap().script_for(&bounds)).unwrap();
-            script.parameters()[0].default.map(|value| value as f32)
+            let thickness = script.parameters().iter().find(|p| p.name == "thickness");
+            thickness.unwrap().default.map(|value| value as f32)
         };
         assert_eq!(thickness(cow()), Some(0.21));
         assert_eq!(thickness(bunny()), Some(0.0031));
+        // One unit is 9 mm, so the wall is 2% of 93.6 mm.
+        let sized = Extent {
+            model_unit: ModelUnit::new(9.0, LengthUnit::Millimetres).ok(),
+            ..cow()
+        };
+        assert_eq!(thickness(sized), Some(1.87));
     }
 }

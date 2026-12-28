@@ -14,11 +14,12 @@ use std::{
     ops::Range,
 };
 
+use distill_core::ModelUnit;
 use wesl::syntax::{Expression, ExpressionNode, LiteralExpression, TranslationUnit, UnaryOperator};
 use wgsl_parse::lexer::{Lexer, Token};
 
 use crate::{
-    Limits, Parameter, ParameterType, Script, ScriptError,
+    Limits, Parameter, ParameterType, Script, ScriptError, ValueUnit,
     attributes::{self, Said},
 };
 
@@ -29,6 +30,8 @@ pub enum SetValueError {
     Script(#[from] ScriptError),
     #[error("parameter `{name}` is worked out as `{formula}`, so change it in the script")]
     Formula { name: String, formula: String },
+    #[error("parameter `{0}` has no unit; put `@unit(mm)` or another before it in the script")]
+    NoUnit(String),
 }
 
 /// The value of a parameter, as given in its declaration.
@@ -104,6 +107,8 @@ impl NumberType {
 /// The declaration of a parameter in a script.
 struct Declared {
     said: Said,
+    /// The position of the whole declaration, including its attributes.
+    place: Range<usize>,
     /// The parameter's type, if the script gives it. It does not if the type follows from a
     /// formula, or is imported.
     ty: Option<ParameterType>,
@@ -122,6 +127,7 @@ impl Declared {
             about,
             choices,
             limits,
+            unit,
         } = self.said;
         let required = self.value == Value::Missing;
         let (default, formula) = match self.value {
@@ -145,6 +151,7 @@ impl Declared {
             required,
             choices,
             limits,
+            unit,
             about,
         }
     }
@@ -294,10 +301,12 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
             about: None,
             choices: Vec::new(),
             limits: Limits::default(),
+            unit: None,
         });
     }
     Some(Declared {
         said: said.ok()?,
+        place: place.start..place.end,
         ty,
         value,
         head_end: place.head_end,
@@ -332,6 +341,45 @@ pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValu
         });
     }
     Ok(write(source, declared, value, Parameter::check_limits)?)
+}
+
+/// Writes `unit` as the unit of the parameter `name` in `source`, and converts its value and its
+/// limits, on a model whose units are `model_unit` long. The script then gives the same result as
+/// before. The value may be missing, or outside the limits, as it was before.
+pub fn set_unit(
+    source: &str,
+    name: &str,
+    unit: ValueUnit,
+    model_unit: Option<ModelUnit>,
+) -> Result<String, SetValueError> {
+    let declared = find(source, name)?;
+    let before = declared.said.unit;
+    let before = before.ok_or_else(|| SetValueError::NoUnit(name.to_string()))?;
+    let convert = |value| before.convert(value, unit, model_unit);
+    let Range { start, end } = declared.place;
+    let mut declaration = source[start..end].to_string();
+    match declared.value {
+        Value::Missing => {}
+        Value::Number(number) => {
+            let place = declared.value_at.start - start..declared.value_at.end - start;
+            let value = literal(ParameterType::F32, convert(number.value));
+            declaration.replace_range(place, &value);
+        }
+        Value::Formula(formula) => {
+            return Err(SetValueError::Formula {
+                name: name.to_string(),
+                formula,
+            });
+        }
+    }
+    let mut written = source.to_string();
+    if before != unit {
+        written.replace_range(
+            start..end,
+            &attributes::with_unit(&declaration, unit, convert),
+        );
+    }
+    Ok(written)
 }
 
 /// Does the same as [`set_value`], but also replaces a formula, and accepts a value outside the
@@ -474,6 +522,8 @@ impl Form {
 
 #[cfg(test)]
 mod tests {
+    use distill_core::LengthUnit;
+
     use super::*;
 
     const SDF: &str = "\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }\n";
@@ -532,6 +582,43 @@ mod tests {
         ] {
             assert_eq!(set(before, "a", value).as_deref(), Ok(after));
         }
+    }
+
+    #[test]
+    fn a_new_unit_converts_the_value_and_its_limits_and_nothing_else() {
+        let millimetres = ValueUnit(Some(LengthUnit::Millimetres));
+        let two_centimetres = ModelUnit::new(2.0, LengthUnit::Centimetres).ok();
+        for (before, model_unit, after) in [
+            (
+                "// é\n@unit(model) @min(0.0) // Low.\n@max(1.5)\noverride a: f32 = 0.5; override b: f32 = ;",
+                two_centimetres,
+                "// é\n@unit(mm) @min(0.0) // Low.\n@max(30.0)\noverride a: f32 = 10.0; override b: f32 = ;",
+            ),
+            // A limit that depends on the model stays, and so does a value past its limits.
+            (
+                "@unit(model) @min(0.1 * size) @max(1.0) override a = 2.0;",
+                two_centimetres,
+                "@unit(mm) @min(0.1 * size) @max(20.0) override a = 40.0;",
+            ),
+            (
+                "@unit(cm) override a: f32;",
+                None,
+                "@unit(mm) override a: f32;",
+            ),
+            // Without a size, a model unit is a millimetre, so the number is not rounded either.
+            (
+                "@unit(model) override a: f32 = 123.45678;",
+                None,
+                "@unit(mm) override a: f32 = 123.45678;",
+            ),
+        ] {
+            assert_eq!(
+                set_unit(before, "a", millimetres, model_unit).unwrap(),
+                after
+            );
+        }
+        let error = set_unit("override a: f32 = 0.5;", "a", millimetres, None).unwrap_err();
+        assert_eq!(error, SetValueError::NoUnit("a".into()));
     }
 
     #[test]

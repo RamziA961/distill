@@ -43,8 +43,10 @@ deliberately, and record it in the change log.
   the result and the previewed step's output are kept. Any other step's output is computed
   again when it is read.
 - **Sizes are in model units**, which are the mesh's own units. The view scales the model to
-  fit. An object can also say how long one unit is in reality. Only exported meshes and the
-  sizes that the window shows use it.
+  fit. An object can also say how long one unit is in reality. Exported meshes, the sizes
+  that the window shows, and lengths that a step gives in a real unit, such as 2 mm, use it.
+  When it changes, only models with such a length run their steps again. Scripts always work
+  in model units: a value with a unit is converted before the script gets it.
 - **Steps are counted from 0** in every command, method and answer. Their default names
   ("step 1", "step 2" and so on) are meant for people, so they start from 1.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a

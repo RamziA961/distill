@@ -9,24 +9,31 @@ import distill::space::upright;
 // How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
+// How wide the rounding of the seam is. At 0, the seam is sharp.
+@unit(model)
 @min(0.0)
 override blend: f32 = 0.0;
-// The wedge's length along x, y and z before it is turned, in model units.
+// The wedge's length along x, y and z before it is turned.
+@unit(model)
 @starts_at(0.3 * size)
 @min(0.0)
 override width: f32 = 0.5;
+@unit(model)
 @starts_at(0.2 * size)
 @min(0.0)
 override height: f32 = 0.3;
+@unit(model)
 @starts_at(0.4 * size)
 @min(0.0)
 override depth: f32 = 0.6;
-// Where its middle is, in model units.
+// Where its middle is.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(top)
 override y: f32 = 1.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction that its top points in, which is up, +y, unless changed.

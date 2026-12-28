@@ -99,7 +99,9 @@ the steps, `redo` puts it back.
 
 Sizes are in model units, the mesh's own: read the model's bounds and the grid's voxel size \
 in `status` before choosing distances such as a wall's thickness. Details thinner than \
-about two voxels are lost.";
+about two voxels are lost. For a length the user gives in a real unit, such as a wall of 2 mm, \
+set the model's size first (`set_size`), then give `set_value` its `unit`, or put `@unit(mm)` \
+before a parameter of your own.";
 
 /// Serves one agent over stdin and stdout until it leaves. `library` is what scripts can import,
 /// which the agent can read about.

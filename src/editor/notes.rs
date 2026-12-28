@@ -117,6 +117,8 @@ fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
         | ScriptError::PastLimits { name, .. }
         | ScriptError::LimitsOf { name, .. }
         | ScriptError::ChoicesOf { name, .. }
+        | ScriptError::UnitOf { name, .. }
+        | ScriptError::UnitOfFormula(name)
         | ScriptError::ParameterId(name)
         | ScriptError::UnsupportedParameter { name, .. } => {
             declaration(text, &Token::KwOverride, name)

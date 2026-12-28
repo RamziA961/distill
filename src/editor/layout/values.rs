@@ -5,10 +5,11 @@
 use std::ops::RangeInclusive;
 
 use bevy_egui::egui;
-use distill_gpu::{Limits, Parameter, ParameterType};
+use distill_core::{LengthUnit, ModelUnit};
+use distill_gpu::{Limits, Parameter, ParameterType, ValueUnit};
 use distill_protocol::NewValue;
 
-use crate::{command::Command, ready_made::in_words};
+use crate::{command::Command, lengths, ready_made::in_words};
 
 /// How much a value changes for each pixel dragged, as a fraction of itself, because models come
 /// in any units.
@@ -26,7 +27,7 @@ pub(super) struct Edited {
 }
 
 /// Draws the values of the step number `index`. `id` distinguishes it from other steps. The
-/// model is `longest` along its longest side.
+/// model is `longest` along its longest side, and its units are `model_unit` long.
 ///
 /// The `parameters` of a script must be read from its current text, and not from the version
 /// that last compiled. Otherwise, if a value is dragged back to where it was, this would look as
@@ -37,8 +38,10 @@ pub(super) fn values(
     id: impl egui::AsIdSalt + Copy,
     parameters: &[Parameter],
     longest: f32,
+    model_unit: Option<ModelUnit>,
 ) -> Edited {
     let mut edited = Edited::default();
+    let any_units = parameters.iter().any(|parameter| parameter.unit.is_some());
     for parameter in parameters {
         let name = &parameter.name;
         // Each step has fields of its own, so that text typed for one is not still there for the
@@ -49,14 +52,17 @@ pub(super) fn values(
                     formula(ui, text);
                     return;
                 }
-                let (value, dragged) = field(ui, parameter, longest);
-                if let Some(value) = value {
-                    let name = name.clone();
+                // The unit is on the right of the field, and the row is filled from there.
+                let unit = unit_list(ui, parameter, any_units);
+                // Without a new value, the command converts the one it has.
+                let (value, dragged) = field(ui, parameter, longest, model_unit);
+                if value.is_some() || unit.is_some() {
                     edited.command = Some(Command::SetValue {
                         values: vec![NewValue {
                             step: index,
-                            name,
+                            name: name.clone(),
                             value,
+                            unit: unit.map(lengths::value_unit_for_client),
                         }],
                     });
                 }
@@ -65,6 +71,40 @@ pub(super) fn values(
         });
     }
     edited
+}
+
+/// The width of the list of units beside a value.
+const UNIT_WIDTH: f32 = 54.0;
+
+/// The list of units that the value of `parameter` can be in, if it has one. Returns the unit that
+/// the user picked, if it is a different one. If there are `any_units` in the panel, a number
+/// without one leaves the same space, so that the fields line up.
+fn unit_list(ui: &mut egui::Ui, parameter: &Parameter, any_units: bool) -> Option<ValueUnit> {
+    let Some(current) = parameter.unit else {
+        let is_number = parameter.choices.is_empty() && parameter.ty != ParameterType::Bool;
+        if any_units && is_number {
+            ui.add_space(UNIT_WIDTH + ui.spacing().item_spacing.x);
+        }
+        return None;
+    };
+    let mut picked = None;
+    egui::ComboBox::from_id_salt("unit")
+        .width(UNIT_WIDTH)
+        .selected_text(current.0.map_or("unit", LengthUnit::symbol))
+        .show_ui(ui, |ui| {
+            for unit in ValueUnit::all() {
+                let name = unit.0.map_or("model units", LengthUnit::name);
+                if ui.selectable_label(unit == current, name).clicked() && unit != current {
+                    picked = Some(unit);
+                }
+            }
+        })
+        .response
+        .on_hover_text(match current.0 {
+            None => "In model units, so it grows with the model when you change the size",
+            Some(_) => "Stays the same when you change the model's size",
+        });
+    picked
 }
 
 /// Shows the formula of a parameter that is computed from others. It can only be changed in the
@@ -95,7 +135,12 @@ fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce
 /// A field for `parameter`, or a list if it has choices. Returns the value that the user changed
 /// it to, and whether it is being dragged. If the script has a value that the parameter does not
 /// accept, it is shown as it is, because it has to be corrected in the script.
-fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>, bool) {
+fn field(
+    ui: &mut egui::Ui,
+    parameter: &Parameter,
+    longest: f32,
+    model_unit: Option<ModelUnit>,
+) -> (Option<f64>, bool) {
     let shown = parameter.default;
     let hint = match shown {
         Some(_) => "Drag, or click to type",
@@ -118,7 +163,12 @@ fn field(ui: &mut egui::Ui, parameter: &Parameter, longest: f32) -> (Option<f64>
     // would get slower and slower and never arrive.
     let size_id = ui.id().with("size");
     let dragged_from = ui.data(|data| data.get_temp::<f64>(size_id));
-    let size = dragged_from.unwrap_or_else(|| drag_size(shown.unwrap_or(0.0), longest));
+    let size = dragged_from.unwrap_or_else(|| {
+        // A drag moves the model by as much whatever the unit is.
+        let unit = parameter.unit.unwrap_or(ValueUnit::MODEL);
+        let factor = unit.in_other(ValueUnit::MODEL, model_unit);
+        drag_size(shown.unwrap_or(0.0) * factor, longest) / factor
+    });
     // The step for a value that changes in steps.
     let step = match parameter.ty {
         ParameterType::F32 => limits.nudge,
@@ -183,7 +233,7 @@ fn within(limits: Limits, range: RangeInclusive<f64>) -> RangeInclusive<f64> {
     least..=most
 }
 
-/// The size to assume for `value`, so that a drag changes it by a fraction of that size. If the
+/// The size to assume for `value`, a length being in model units, so that a drag changes it by a fraction of that size. If the
 /// value is zero, or almost zero compared to a model that is `longest` along its longest side,
 /// it does not say how large it should be. The size is then a tenth of the model, or 1 if that
 /// is less, because not all values are lengths.
@@ -233,13 +283,51 @@ mod tests {
             required: default.is_none(),
             choices: Vec::new(),
             limits: Limits::default(),
+            unit: None,
             about: None,
+        }
+    }
+
+    /// A drag from the same length moves it by as much in reality, whatever its unit is.
+    #[test]
+    fn a_drag_goes_as_far_in_every_unit() {
+        let model_unit = ModelUnit::new(0.01, LengthUnit::Metres).ok();
+        let moved = |unit: ValueUnit, from: f64| {
+            let to_model = unit.in_other(ValueUnit::MODEL, model_unit);
+            let wall = Parameter {
+                unit: Some(unit),
+                ..parameter("wall", ParameterType::F32, Some(from / to_model))
+            };
+            let start = FIELD - egui::vec2(UNIT_WIDTH + 8.0, 0.0);
+            let given = drag_on(wall, start, start + egui::vec2(50.0, 0.0), model_unit);
+            given.last().expect("the drag gives values") * to_model - from
+        };
+        for from in [0.2, 0.0] {
+            let usual = moved(ValueUnit::MODEL, from);
+            assert!(usual > 0.0);
+            for unit in ValueUnit::all() {
+                let moved = moved(unit, from);
+                assert!(
+                    (moved / usual - 1.0).abs() < 0.2,
+                    "{unit:?}: {moved}, {usual}"
+                );
+            }
         }
     }
 
     /// The values that `parameter` gets from a drag: pressing at `from`, moving to `to` over a
     /// few frames, and releasing. Each value is applied before the next frame.
     fn drag(parameter: Parameter, from: egui::Pos2, to: egui::Pos2) -> Vec<f64> {
+        drag_on(parameter, from, to, None)
+    }
+
+    /// The same as [`drag`], on a model whose units are `model_unit` long.
+    fn drag_on(
+        parameter: Parameter,
+        from: egui::Pos2,
+        to: egui::Pos2,
+        model_unit: Option<ModelUnit>,
+    ) -> Vec<f64> {
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -256,7 +344,7 @@ mod tests {
             vec![egui::Event::PointerMoved(along)]
         }));
         frames.push(vec![button(to, false)]);
-        given(parameter, frames)
+        given(parameter, model_unit, frames)
     }
 
     /// The values that `parameter` gets from clicking its field and pressing `key` a few times.
@@ -282,12 +370,16 @@ mod tests {
             vec![],
         ];
         frames.extend([vec![key.clone()], vec![key.clone()], vec![key]]);
-        given(parameter, frames)
+        given(parameter, None, frames)
     }
 
     /// The values that `parameter` gets from `frames` of events. Each value is applied before
     /// the next frame.
-    fn given(mut parameter: Parameter, frames: Vec<Vec<egui::Event>>) -> Vec<f64> {
+    fn given(
+        mut parameter: Parameter,
+        model_unit: Option<ModelUnit>,
+        frames: Vec<Vec<egui::Event>>,
+    ) -> Vec<f64> {
         let ctx = egui::Context::default();
         let mut given = Vec::new();
         for events in frames {
@@ -302,13 +394,20 @@ mod tests {
             let mut command = None;
             let mut output = ctx.run_ui(input, |ui| {
                 let parameters = std::slice::from_ref(&parameter);
-                let edited = values(ui, 2, 0, parameters, 2.0);
+                let edited = values(ui, 2, 0, parameters, 2.0, model_unit);
                 command = command.take().or(edited.command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.
             output.textures_delta.clear();
             if let Some(Command::SetValue { values }) = command {
-                let [NewValue { step: 2, value, .. }] = values[..] else {
+                let [
+                    NewValue {
+                        step: 2,
+                        value: Some(value),
+                        ..
+                    },
+                ] = values[..]
+                else {
                     panic!("{values:?}");
                 };
                 parameter.default = Some(value);

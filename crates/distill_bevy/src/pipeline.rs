@@ -4,6 +4,7 @@
 //! are kept.
 
 use bevy::prelude::*;
+use distill_core::ModelUnit;
 
 mod assets;
 mod bands;
@@ -59,6 +60,9 @@ pub struct SdfPipeline {
     /// The step whose output the preview draws, counted from 0. If this is `None` or past the
     /// end, it is the last step. Export always uses the output of the last step.
     pub preview: Option<usize>,
+    /// How long a model unit is, if the model has a size. When it changes, the steps run again
+    /// if any of their scripts uses lengths in real units, such as `mm`.
+    pub model_unit: Option<ModelUnit>,
 }
 
 impl SdfPipeline {
@@ -66,6 +70,7 @@ impl SdfPipeline {
         Self {
             pipeline,
             preview: None,
+            model_unit: None,
         }
     }
 }

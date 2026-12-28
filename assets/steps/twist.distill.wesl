@@ -10,17 +10,21 @@ import distill::space::twist;
 // seen from above, or clockwise if the value is negative.
 @nudge(0.087266)
 override turn: f32 = 1.5708;
-// Where the twist starts on y, in model units.
+// Where the twist starts on y.
+@unit(model)
 @starts_at(bottom)
 override bottom: f32 = -1.0;
-// The height above that at which the model has made the whole turn, in model units. Past it, the
-// model keeps turning.
+// The height above that at which the model has made the whole turn. Past it, the model keeps
+// turning.
+@unit(model)
 @starts_at(height)
 @min(0.01 * height)
 override height: f32 = 2.0;
-// The line that the model is twisted around, in model units.
+// The line that the model is twisted around.
+@unit(model)
 @starts_at(centre_x)
 override centre_x: f32 = 0.0;
+@unit(model)
 @starts_at(centre_z)
 override centre_z: f32 = 0.0;
 

@@ -8,7 +8,7 @@ use distill_bevy::{
     BvhTargetMarker, FieldSource, Pipeline, ScriptSource, SdfPipeline, VoxelizeTargetMarker,
 };
 use distill_core::{
-    WorkBox,
+    ModelUnit, WorkBox,
     object::{OBJECT_EXTENSION, ObjectFile, SourceFile},
 };
 
@@ -107,7 +107,7 @@ impl Models<'_, '_> {
             .targets
             .get(object.model)
             .cloned()
-            .unwrap_or_else(|_| SdfPipeline::new(object.pipeline.clone()));
+            .unwrap_or_else(|_| target(&object.pipeline, object.model_unit));
         // Use a new entity, so that nothing from the grid and the room of the old box remains on
         // it.
         self.commands.entity(object.model).despawn();
@@ -195,7 +195,7 @@ impl Models<'_, '_> {
         let pipeline = self
             .pipelines
             .add(file::pipeline_of(&file.steps, &mut self.sources));
-        let model = self.spawn_model(source, SdfPipeline::new(pipeline.clone()));
+        let model = self.spawn_model(source, target(&pipeline, file.model_unit));
         if let Some(editor) = self.editor.as_mut() {
             editor.object_replaced();
         }
@@ -246,6 +246,14 @@ impl Models<'_, '_> {
                     .id()
             }
         }
+    }
+}
+
+/// What runs `pipeline` on a model whose units are `model_unit` long.
+fn target(pipeline: &Handle<Pipeline>, model_unit: Option<ModelUnit>) -> SdfPipeline {
+    SdfPipeline {
+        model_unit,
+        ..SdfPipeline::new(pipeline.clone())
     }
 }
 

@@ -4,7 +4,8 @@
 
 import distill::sdf::{op_difference, plane};
 
-// The height of the base on y, in model units. Everything below it is removed.
+// The height of the base on y. Everything below it is removed.
+@unit(model)
 @starts_at(bottom + 0.02 * height)
 override height: f32 = -0.9;
 

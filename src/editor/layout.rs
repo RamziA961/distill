@@ -11,7 +11,7 @@ use distill_bevy::{
     Coarsened, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfData,
     SdfPipeline, StepError,
 };
-use distill_core::WorkBox;
+use distill_core::{ModelUnit, WorkBox};
 use distill_gpu::Parameter;
 
 use super::{
@@ -96,6 +96,11 @@ impl Model<'_, '_> {
     /// The size of the box in which the object is worked on, if it has no mesh.
     fn box_size(&self) -> Option<f32> {
         self.object.as_ref()?.box_size()
+    }
+
+    /// How long a model unit is, if the model has a size.
+    fn model_unit(&self) -> Option<ModelUnit> {
+        self.object.as_ref()?.model_unit()
     }
 
     /// The longest side of the grid that the model is on.

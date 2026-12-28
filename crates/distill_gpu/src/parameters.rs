@@ -12,10 +12,11 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+use distill_core::ModelUnit;
 use naga::{ArraySize, Expression, Literal, Module, ScalarKind, TypeInner};
 use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
 
-use crate::{ScriptError, script::wgsl_type_name};
+use crate::{ScriptError, ValueUnit, script::wgsl_type_name, value_unit::millimetres};
 
 /// The type of a script parameter, which determines the values it can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +152,8 @@ pub struct Parameter {
     pub choices: Vec<String>,
     /// The limits within which the value is set. The script itself may hold any value.
     pub limits: Limits,
+    /// The unit of the value, if it is a length with one. The script gets it in model units.
+    pub unit: Option<ValueUnit>,
     /// The description in the comment above the parameter.
     pub about: Option<String>,
 }
@@ -199,6 +202,9 @@ pub struct ScriptValues {
     /// The bits of the values that the script loads as it runs, in the order in which it loads
     /// them.
     loaded: Vec<u32>,
+    /// How many millimetres one model unit is, or `None` if the script itself uses no lengths in
+    /// real units, such as `mm(2.0)`. Values with a unit are converted here instead.
+    model_unit: Option<f32>,
 }
 
 impl Hash for ScriptValues {
@@ -208,25 +214,45 @@ impl Hash for ScriptValues {
             (name, (value + 0.0).to_bits()).hash(state);
         }
         self.loaded.hash(state);
+        self.model_unit.map(f32::to_bits).hash(state);
     }
 }
 
 impl ScriptValues {
-    /// Wraps values that have been checked. `given` holds the values, and `loaded` lists the
-    /// parameters that the script loads as it runs.
-    pub(crate) fn new(loaded: &[Parameter], given: &[(&str, f64)]) -> Self {
-        let mut constants: Vec<_> = given
+    /// Wraps values that have been checked, for a model whose units are `model_unit` long. `given`
+    /// holds the values, each in its parameter's unit. `parameters` lists all parameters of the
+    /// script, and `loaded` those that it loads as it runs. `uses_lengths` says whether the script
+    /// itself uses lengths in real units.
+    pub(crate) fn new(
+        parameters: &[Parameter],
+        loaded: &[Parameter],
+        given: &[(&str, f64)],
+        uses_lengths: bool,
+        model_unit: Option<ModelUnit>,
+    ) -> Self {
+        let given = |parameter: &Parameter| {
+            let given = given.iter().find(|(name, _)| *name == parameter.name);
+            given.map(|&(_, value)| value)
+        };
+        let factor = |parameter: &Parameter| {
+            let unit = parameter.unit.unwrap_or(ValueUnit::MODEL);
+            unit.in_other(ValueUnit::MODEL, model_unit)
+        };
+        let mut constants: Vec<_> = parameters
             .iter()
-            .filter(|(name, _)| loaded.iter().all(|parameter| parameter.name != *name))
-            .map(|&(name, value)| (name.to_string(), value))
+            .filter(|parameter| loaded.iter().all(|loaded| loaded.name != parameter.name))
+            .filter_map(|parameter| {
+                let factor = factor(parameter);
+                // The script holds its own default, but in the parameter's unit.
+                let default = parameter.default.filter(|_| factor != 1.0);
+                let value = given(parameter).or(default)?;
+                Some((parameter.name.clone(), value * factor))
+            })
             .collect();
         constants.sort_by(|(a, _), (b, _)| a.cmp(b));
         let value = |parameter: &Parameter| {
-            let given = given.iter().find(|(name, _)| *name == parameter.name);
-            given
-                .map(|&(_, value)| value)
-                .or(parameter.default)
-                .expect("a loaded parameter has a value or a default")
+            let value = given(parameter).or(parameter.default);
+            value.expect("a loaded parameter has a value or a default") * factor(parameter)
         };
         Self {
             constants,
@@ -234,7 +260,14 @@ impl ScriptValues {
                 .iter()
                 .map(|parameter| parameter.ty.bits(value(parameter)))
                 .collect(),
+            model_unit: uses_lengths.then(|| millimetres(model_unit)),
         }
+    }
+
+    /// How many millimetres one model unit is, for the uniform that the script reads it from.
+    /// Nothing reads it in a script that uses no lengths in real units.
+    pub(crate) fn model_unit(&self) -> f32 {
+        self.model_unit.unwrap_or_default()
     }
 
     /// Whether pipelines built for these values can also run `other`.
@@ -317,6 +350,7 @@ pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
                 required: o.init.is_none(),
                 choices: Vec::new(),
                 limits: Limits::default(),
+                unit: None,
                 about: None,
             })
         })
@@ -437,6 +471,7 @@ mod tests {
                     required: false,
                     choices: Vec::new(),
                     limits: Limits::default(),
+                    unit: None,
                     about: None,
                 },
                 Parameter {
@@ -447,6 +482,7 @@ mod tests {
                     required: true,
                     choices: Vec::new(),
                     limits: Limits::default(),
+                    unit: None,
                     about: None,
                 },
             ]

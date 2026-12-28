@@ -2,7 +2,7 @@
 
 use super::*;
 use distill_bevy::PipelineStatus;
-use distill_protocol::{MeasureParams, NewValue};
+use distill_protocol::{LengthUnit, MeasureParams, MeshFormat, NewValue, ValueUnit};
 
 use crate::{
     command::{self, Command},
@@ -45,17 +45,34 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The size of the exported mesh at `path`.
-fn mesh_size(path: &std::path::Path) -> Vec3 {
+/// The corners of the triangles of the exported mesh at `path`.
+fn corners(path: &Path) -> Vec<Vec3> {
     let bytes = std::fs::read(path).unwrap();
     let mesh = match path.extension().unwrap().to_str().unwrap() {
         "stl" => distill_core::TriangleMesh::read_stl(&bytes),
         "obj" => distill_core::TriangleMesh::read_obj(str::from_utf8(&bytes).unwrap()),
         _ => distill_core::TriangleMesh::read_gltf(&bytes, |_| unreachable!()),
     };
-    let positions = mesh.unwrap().positions;
+    mesh.unwrap().positions
+}
+
+/// The size of the exported mesh at `path`.
+fn mesh_size(path: &Path) -> Vec3 {
+    let positions = corners(path);
     let bounds = (positions.into_iter()).fold(distill_core::Aabb::EMPTY, distill_core::Aabb::grow);
     bounds.extent()
+}
+
+/// Exports the model as `name` in `dir`, and returns the file.
+fn export(app: &mut TestApp, dir: &Path, name: &str, format: MeshFormat) -> PathBuf {
+    let export = Command::ExportMesh {
+        dir: Some(dir.to_path_buf()),
+        name: Some(name.into()),
+        format: Some(format),
+        overwrite: true,
+    };
+    command::run(app.app.world_mut(), export).unwrap();
+    dir.join(name).with_extension(format.extension())
 }
 
 /// The size, given in centimetres here, changes what is exported and what the window shows, but
@@ -68,40 +85,22 @@ fn a_model_with_a_size_is_exported_in_the_unit_of_the_format() {
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
     add_step(&mut app);
     let before = volume(&mut app);
-    let export = |app: &mut TestApp, name: &str| {
-        let export = Command::ExportMesh {
-            dir: Some(dir.clone()),
-            name: Some(name.into()),
-            format: None,
-            overwrite: false,
-        };
-        command::run(app.app.world_mut(), export).unwrap();
-        mesh_size(&dir.join(format!("{name}.stl")))
-    };
-    let units = export(&mut app, "units");
+    let export_stl =
+        |app: &mut TestApp, name: &str| mesh_size(&export(app, &dir, name, MeshFormat::Stl));
+    let units = export_stl(&mut app, "units");
 
     let resize = |size, side| Command::SetSize {
         size,
-        unit: Some(distill_protocol::LengthUnit::Centimetres),
+        unit: Some(LengthUnit::Centimetres),
         side,
     };
     let tall = resize(Some(8.0), Some(distill_protocol::Side::Y));
     app.run_until(|app| command::run(app.app.world_mut(), tall.clone()).is_ok());
-    let millimetres = export(&mut app, "millimetres");
+    let millimetres = export_stl(&mut app, "millimetres");
     assert!((millimetres.y - 80.0).abs() < 0.5, "{millimetres}");
-    for (format, extension, tall) in [
-        (distill_protocol::MeshFormat::Obj, "obj", 8.0),
-        (distill_protocol::MeshFormat::Gltf, "glb", 0.08),
-    ] {
-        let export = Command::ExportMesh {
-            dir: Some(dir.clone()),
-            name: Some("other".into()),
-            format: Some(format),
-            overwrite: false,
-        };
-        command::run(app.app.world_mut(), export).unwrap();
-        let size = mesh_size(&dir.join(format!("other.{extension}")));
-        assert!((size.y / tall - 1.0).abs() < 0.01, "{extension}: {size}");
+    for (format, tall) in [(MeshFormat::Obj, 8.0), (MeshFormat::Gltf, 0.08)] {
+        let size = mesh_size(&export(&mut app, &dir, "other", format));
+        assert!((size.y / tall - 1.0).abs() < 0.01, "{format:?}: {size}");
     }
     let grown = millimetres / units;
     assert!(grown.abs_diff_eq(Vec3::splat(grown.y), 1e-2), "{grown}");
@@ -132,7 +131,7 @@ fn a_model_with_a_size_is_exported_in_the_unit_of_the_format() {
     app.press(egui::Key::Enter, egui::Modifiers::NONE);
     app.run_until(|app| !app.shows("Remove size"));
     app.settle();
-    let typed = export(&mut app, "typed");
+    let typed = export_stl(&mut app, "typed");
     assert!((typed.x - 123.7).abs() < 0.01, "{typed}");
 
     app.run_until(|app| app.shows("Change"));
@@ -150,11 +149,78 @@ fn a_model_with_a_size_is_exported_in_the_unit_of_the_format() {
     app.click("Remove size");
     app.settle();
     assert!(app.shows("Size") && !in_top_bar(&mut app));
-    assert_eq!(export(&mut app, "units-again"), units);
+    assert_eq!(export_stl(&mut app, "units-again"), units);
 
     let wrong = resize(Some(0.0), None);
     assert!(command::run(app.app.world_mut(), wrong).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A wall that is 2 mm thick stays so in the exported file, however large the model is. While
+/// the model has no size, a model unit is a millimetre.
+#[tag(export)]
+#[test]
+fn a_wall_in_millimetres_keeps_its_thickness_when_the_size_changes() {
+    let dir = folder("export-wall");
+    let mut app = with_step("length(p) - 0.5", "hollow", &[]);
+    let set = Command::SetValue {
+        values: vec![NewValue {
+            step: 1,
+            name: "thickness".into(),
+            value: Some(2.0),
+            unit: Some(ValueUnit::Real(LengthUnit::Millimetres)),
+        }],
+    };
+    command::run(app.app.world_mut(), set).unwrap();
+    // The ball's radius is only half a unit, so a wall of two units fills it.
+    let filled = volume(&mut app);
+    let ball = std::f32::consts::PI / 6.0;
+    assert!((filled / ball - 1.0).abs() < 3e-3, "{filled} {ball}");
+
+    for diameter in [50.0, 100.0] {
+        let resize = Command::SetSize {
+            size: Some(diameter),
+            unit: None,
+            side: None,
+        };
+        app.run_until(|app| command::run(app.app.world_mut(), resize.clone()).is_ok());
+        volume(&mut app);
+        let file = export(&mut app, &dir, "ball", MeshFormat::Stl);
+        let radii = corners(&file).into_iter().map(Vec3::length);
+        let (inner, outer) = radii.fold((f32::MAX, 0.0_f32), |(inner, outer), radius| {
+            (inner.min(radius), outer.max(radius))
+        });
+        assert!((2.0 * outer - diameter).abs() < 0.1, "{outer} {diameter}");
+        let wall = outer - inner;
+        assert!((wall - 2.0).abs() < 0.05, "{wall} mm at {diameter} mm");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Without a size, a length of 2 mm is two model units, which is more than half of this cow. The
+/// size can still be set, and the cow is there again.
+#[tag(export)]
+#[test]
+fn a_size_can_be_set_when_a_real_length_leaves_nothing_of_the_mesh() {
+    let first = Some(First::File("assets/models/cow.obj".into()));
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let script = "@unit(mm) override inwards: f32 = 2.0;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + inwards; }";
+    let shrink = Command::AddStep {
+        name: None,
+        script: Some(script.to_string()),
+        built_in: None,
+        ready_made: None,
+    };
+    app.run_until(|app| command::run(app.app.world_mut(), shrink.clone()).is_ok());
+    assert_eq!(volume(&mut app), 0.0);
+    let resize = Command::SetSize {
+        size: Some(90.0),
+        unit: None,
+        side: None,
+    };
+    app.run_until(|app| command::run(app.app.world_mut(), resize.clone()).is_ok());
+    assert!(volume(&mut app) > 0.0);
 }
 
 /// A ground plane has no end, so it is cut off at the sides of the grid.
@@ -327,7 +393,8 @@ fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
     let values = values.iter().map(|&(name, value)| NewValue {
         step: 1,
         name: name.to_string(),
-        value,
+        value: Some(value),
+        unit: None,
     });
     let set = Command::SetValue {
         values: values.collect(),
@@ -801,7 +868,8 @@ fn a_shape_is_a_union_subtraction_or_intersection() {
             values: vec![distill_protocol::NewValue {
                 step: 1,
                 name: "operation".to_string(),
-                value: operation,
+                value: Some(operation),
+                unit: None,
             }],
         };
         command::run(app.app.world_mut(), set).unwrap();

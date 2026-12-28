@@ -4,7 +4,8 @@
 // twist or another step that distorts the model, add True distances first, or the result comes
 // out uneven.
 
-// How far the surface moves out, in model units. A negative value moves it in.
+// How far the surface moves out. A negative value moves it in.
+@unit(real)
 @starts_at(0.02 * size)
 override distance: f32 = 0.05;
 

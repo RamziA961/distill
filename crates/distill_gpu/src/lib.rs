@@ -25,6 +25,7 @@ mod step_scratch;
 mod step_work;
 mod timer;
 mod true_distances;
+mod value_unit;
 mod voxelize;
 mod wgpu_helpers;
 mod written;
@@ -50,5 +51,8 @@ pub use step::{LookStep, ScriptStep, StepRunner, interpolation_error};
 pub use step_work::StepWork;
 pub use timer::PassTimer;
 pub use true_distances::TrueDistances;
+pub use value_unit::ValueUnit;
 pub use voxelize::{BrickChoice, ChosenBricks, Voxelization, VoxelizeError, Voxelizer};
-pub use written::{SetValueError, changed_values, read_parameters, replace_value, set_value};
+pub use written::{
+    SetValueError, changed_values, read_parameters, replace_value, set_unit, set_value,
+};

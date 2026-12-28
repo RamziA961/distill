@@ -6,12 +6,14 @@
 
 import distill::noise::fbm;
 
-// The distance between the largest bumps, in model units.
+// The distance between the largest bumps.
+@unit(model)
 @starts_at(0.15 * size)
 @min(0.01 * size)
 override size: f32 = 0.3;
-// How far the pattern stands out, in model units. A negative value presses it in, which thins
-// the wall of a hollow model from both sides.
+// How far the pattern stands out. A negative value presses it in, which thins the wall of a
+// hollow model from both sides.
+@unit(model)
 @starts_at(0.02 * size)
 override depth: f32 = 0.04;
 // How fine the detail gets. At 1, there are only the largest bumps. Each step up adds bumps of

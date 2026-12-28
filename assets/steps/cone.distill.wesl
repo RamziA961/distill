@@ -9,25 +9,32 @@ import distill::space::upright;
 // How the shape is combined with the model.
 @choices(Union, Subtraction, Intersection)
 override operation: u32 = 0u;
-// How wide the rounding of the seam is, in model units. At 0, the seam is sharp.
+// How wide the rounding of the seam is. At 0, the seam is sharp.
+@unit(model)
 @min(0.0)
 override blend: f32 = 0.0;
-// The radius of the cone's bottom, in model units.
+// The radius of the cone's bottom.
+@unit(model)
 @starts_at(0.2 * size)
 @min(0.0)
 override bottom: f32 = 0.3;
-// The radius of the cone's top, in model units. At 0, the cone is pointed.
+// The radius of the cone's top. At 0, the cone is pointed.
+@unit(model)
 @min(0.0)
 override top: f32 = 0.0;
-// The cone's height, in model units.
+// The cone's height.
+@unit(model)
 @starts_at(0.4 * size)
 @min(0.0)
 override height: f32 = 0.6;
-// Where its middle is, in model units.
+// Where its middle is.
+@unit(model)
 @starts_at(centre_x)
 override x: f32 = 0.0;
+@unit(model)
 @starts_at(top)
 override y: f32 = 1.0;
+@unit(model)
 @starts_at(centre_z)
 override z: f32 = 0.0;
 // The direction that its top points in, which is up, +y, unless changed.
