@@ -54,6 +54,8 @@ The window is drawn at the display's refresh rate only while something changes. 
 the time it is drawn a few times a second, so that an open model does not keep the GPU busy.
 
 The closer the camera, the more pixels the model covers, and each has a ray to follow. If
-frames get slow while the camera moves, the view is drawn with half as many pixels in each
-direction and stretched to its full size. It is sharp again as soon as the camera rests. The
-editor is drawn afterwards, so it always stays sharp, and renders are never drawn this way.
+frames are slow, the view is therefore drawn with fewer pixels while the camera moves, and
+stretched to its full size. While the camera rests, the app draws every pixel and measures
+how long that takes, so that the next movement starts with a number of pixels that suits the
+computer and the model. The editor is drawn afterwards, so it always stays sharp, and
+renders are never drawn this way.

@@ -54,8 +54,8 @@ fn picture(app: &mut TestApp, resolution: Option<Resolution>) -> image::RgbaImag
     image::RgbaImage::from_raw(size.x, size.y, pixels).unwrap()
 }
 
-/// At half the resolution, the view shows the same in the same place, only softer. At full
-/// resolution, it is exactly as if the app did nothing.
+/// With fewer pixels, the view shows the same in the same place, only softer. With all
+/// of them, it is exactly as if the app did nothing.
 #[tag(resolution)]
 #[test]
 fn a_view_with_fewer_pixels_shows_the_same() {
@@ -69,10 +69,10 @@ fn a_view_with_fewer_pixels_shows_the_same() {
         app.frame();
     }
     let plain = picture(&mut app, None);
-    let full = picture(&mut app, Some(Resolution::Full));
-    let half = picture(&mut app, Some(Resolution::Half));
+    let full = picture(&mut app, Some(Resolution(1)));
+    let half = picture(&mut app, Some(Resolution(2)));
 
-    assert!(plain == full, "the full resolution changes the picture");
+    assert!(plain == full, "drawing every pixel changes the picture");
     let differences: Vec<u32> = (full.iter().zip(half.iter()))
         .map(|(full, half)| full.abs_diff(*half).into())
         .collect();
