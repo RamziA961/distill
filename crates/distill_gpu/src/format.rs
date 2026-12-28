@@ -30,8 +30,10 @@ pub const SDF_FEATURE: wgpu::Features = if WHOLE_FLOATS {
 /// Why a GPU cannot hold fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SdfFormatError {
+    /// The feature was not asked for when the device was made, or the GPU does not have it.
     #[error("the device lacks {SDF_FEATURE:?}, which using {SDF_FORMAT:?} textures needs")]
     MissingFeature,
+    /// The GPU has the feature, but cannot use it for the textures of bricks.
     #[error("this GPU cannot write {SDF_FORMAT:?} textures from shaders")]
     Unsupported,
 }

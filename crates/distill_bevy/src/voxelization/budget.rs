@@ -90,8 +90,9 @@ pub const BRICK_BYTES: u64 = distill_gpu::BRICK_VOXELS as u64 * 2;
 pub struct Coarsened {
     /// The resolution at which the mesh is voxelized.
     pub resolution: u32,
-    /// How many bricks it took at the previous resolution, and how many it was allowed.
+    /// How many bricks it took at the previous resolution.
     pub bricks: u32,
+    /// How many bricks it was allowed.
     pub most: u32,
 }
 

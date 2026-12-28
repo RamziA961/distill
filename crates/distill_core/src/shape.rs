@@ -45,14 +45,18 @@ pub struct Shape {
 /// One piece of a solid, or one space inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
+    /// The volume, in cubic model units.
     pub volume: f32,
+    /// The box around it.
     pub bounds: Aabb,
 }
 
 /// A horizontal cut through a solid, at some height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
+    /// The height of the cut, which is its y.
     pub height: f32,
+    /// The rectangle around the cut.
     pub section: Section,
     /// How many separate parts the cut has. A cut through a body and two arms has three.
     pub parts: usize,

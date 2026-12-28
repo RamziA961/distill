@@ -44,6 +44,7 @@ impl WorkBox {
         self.0
     }
 
+    /// The cube itself, around the origin.
     pub fn bounds(self) -> Aabb {
         let half = Vec3::splat(self.0 / 2.0);
         Aabb::new(-half, half)

@@ -88,20 +88,25 @@ fn coordinates<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<Vec3> {
 /// is three indices into `positions`. Seen from outside, they go counter-clockwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TriangleMesh {
+    /// The corners of the triangles, which can share them.
     pub positions: Vec<Vec3>,
+    /// The three corners of each triangle, as indices into `positions`.
     pub triangles: Vec<[u32; 3]>,
 }
 
 impl TriangleMesh {
+    /// Whether there are no triangles.
     pub fn is_empty(&self) -> bool {
         self.triangles.is_empty()
     }
 
+    /// The triangle at `index`, with its corners looked up.
     pub fn triangle(&self, index: usize) -> Triangle {
         let [a, b, c] = self.triangles[index].map(|i| self.positions[i as usize]);
         Triangle::new(a, b, c)
     }
 
+    /// All triangles, with their corners looked up.
     pub fn iter_triangles(&self) -> impl Iterator<Item = Triangle> + '_ {
         (0..self.triangles.len()).map(|i| self.triangle(i))
     }

@@ -15,8 +15,11 @@ use crate::{geometry::Aabb, sparse::BRICK};
 /// suit a model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfGrid {
+    /// The lowest corner of the grid.
     pub min: Vec3,
+    /// The length of a voxel's sides.
     pub voxel_size: f32,
+    /// The number of voxels along each axis.
     pub resolution: UVec3,
 }
 
@@ -120,10 +123,12 @@ impl SdfGrid {
         self.resolution.as_vec3() * self.voxel_size
     }
 
+    /// The box that the grid fills.
     pub fn bounds(&self) -> Aabb {
         Aabb::new(self.min, self.min + self.extent())
     }
 
+    /// The number of voxels in the whole grid.
     pub fn voxel_count(&self) -> usize {
         self.resolution.as_usizevec3().element_product()
     }

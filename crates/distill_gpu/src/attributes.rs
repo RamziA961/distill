@@ -41,9 +41,13 @@ const REAL: &str = "real";
 /// use these by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Places {
+    /// The y of the lowest point.
     pub bottom: f64,
+    /// The y of the highest point.
     pub top: f64,
+    /// The middle of the box around the model.
     pub centre: [f64; 3],
+    /// The height, from bottom to top.
     pub height: f64,
     /// The model's width: the longer of its two horizontal sides, along x or z.
     pub width: f64,

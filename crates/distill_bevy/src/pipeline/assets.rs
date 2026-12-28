@@ -12,6 +12,7 @@ use crate::ScriptSource;
 /// This is a Bevy asset that only exists in memory. [`distill_core::object`] saves it.
 #[derive(Asset, TypePath, Clone, Debug, Default)]
 pub struct Pipeline {
+    /// The steps, in the order in which they run.
     pub steps: Vec<PipelineStep>,
 }
 
@@ -23,6 +24,7 @@ pub struct PipelineStep {
     pub name: Option<String>,
     /// A step that is switched off passes its input through.
     pub enabled: bool,
+    /// What the step runs.
     pub kind: StepKind,
 }
 
@@ -31,6 +33,7 @@ pub struct PipelineStep {
 pub enum StepKind {
     /// A script, whose text holds the values of its parameters.
     Script(Handle<ScriptSource>),
+    /// An operation that is part of distill, with its values.
     BuiltIn(BuiltIn),
 }
 
@@ -79,6 +82,7 @@ impl PipelineStep {
         self.name = (!name.trim().is_empty()).then_some(name);
     }
 
+    /// The same step, called `name`.
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self

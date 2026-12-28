@@ -88,7 +88,9 @@ impl std::fmt::Display for ParameterType {
 /// app and its commands keep to them. The script itself can have any value written in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Limits {
+    /// The smallest value that can be set, if there is a limit.
     pub min: Option<f64>,
+    /// The largest value that can be set, if there is a limit.
     pub max: Option<f64>,
     /// How much the value changes by as it is dragged.
     pub nudge: Option<f64>,
@@ -151,7 +153,9 @@ impl Limits {
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
+    /// The name that the script declares it with.
     pub name: String,
+    /// The type of its value.
     pub ty: ParameterType,
     /// The value it has if none is given. This is `None` if the script works it out from other
     /// parameters.

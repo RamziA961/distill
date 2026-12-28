@@ -55,6 +55,7 @@ impl Plugin for PipelinePlugin {
     crate::steps::StepPrograms
 )]
 pub struct SdfPipeline {
+    /// The steps to run.
     pub pipeline: Handle<Pipeline>,
     /// The step whose output the preview draws, counted from 0. If this is `None` or past the
     /// end, it is the last step. Export always uses the output of the last step.
@@ -65,6 +66,7 @@ pub struct SdfPipeline {
 }
 
 impl SdfPipeline {
+    /// Runs the steps of `pipeline`, and shows the result.
     pub fn new(pipeline: Handle<Pipeline>) -> Self {
         Self {
             pipeline,

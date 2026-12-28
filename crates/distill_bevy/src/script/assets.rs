@@ -18,10 +18,12 @@ pub const SCRIPT_EXTENSION: &str = "distill.wesl";
 /// still loads. Its last version that did compile keeps running, and the error can be shown.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct ScriptSource {
+    /// The script's text.
     pub text: String,
 }
 
 impl ScriptSource {
+    /// A script with this text.
     pub fn new(text: impl Into<String>) -> Self {
         Self { text: text.into() }
     }
@@ -72,6 +74,7 @@ impl CompiledScript {
 pub struct Scripts(HashMap<AssetId<ScriptSource>, CompiledScript>);
 
 impl Scripts {
+    /// What came of compiling the script `id`. This is `None` until it has been tried.
     pub fn get(&self, id: impl Into<AssetId<ScriptSource>>) -> Option<&CompiledScript> {
         self.0.get(&id.into())
     }

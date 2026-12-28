@@ -9,13 +9,16 @@ use super::wanted::{StepPlan, Wanted};
 /// one gets what the one before it wrote.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum StepError {
+    /// The pipeline could not be loaded. The log says why.
     #[error("the pipeline could not be loaded; see the log")]
     PipelineNotLoaded,
+    /// The script could not be loaded. The log says why.
     #[error("the script could not be loaded; see the log")]
     ScriptNotLoaded,
     /// No version of the script compiles. The compile error is in [`crate::Scripts`].
     #[error("no version of the script compiles")]
     NoVersionCompiles,
+    /// The script has a mistake, or a value does not suit it.
     #[error(transparent)]
     Script(#[from] ScriptError),
     /// The passes that run steps could not be built on this GPU. The error is in the log.

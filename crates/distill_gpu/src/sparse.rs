@@ -64,7 +64,9 @@ const MARKS_HEADER_BYTES: u64 = 16;
 /// like this, because a field does not know its own band. [`SparseSdf::banded`] makes one.
 #[derive(Clone, Copy, Debug)]
 pub struct Banded<'a> {
+    /// The field.
     pub field: &'a SparseSdf,
+    /// How far from its surface the field has bricks.
     pub band: Band,
 }
 
@@ -72,7 +74,9 @@ pub struct Banded<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{count} bricks are more than this GPU's largest 3D texture, {side} texels a side, holds")]
 pub struct TooManyBricks {
+    /// How many bricks there are.
     pub count: u32,
+    /// The longest side that a 3D texture can have on this GPU, in texels.
     pub side: u32,
 }
 
@@ -247,6 +251,7 @@ impl SparseSdf {
         Banded { field: self, band }
     }
 
+    /// Where the voxels are.
     pub fn grid(&self) -> &SdfGrid {
         &self.grid
     }

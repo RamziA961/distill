@@ -20,6 +20,7 @@ use crate::{
 /// differ.
 #[derive(Clone, Copy, Debug)]
 pub struct Field<'a> {
+    /// Where the voxels are.
     pub grid: SdfGrid,
     values: Values<'a>,
 }
@@ -34,6 +35,7 @@ enum Values<'a> {
 /// Where a ray crosses the surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
+    /// The place itself.
     pub point: Vec3,
     /// The distance along the ray, from its origin.
     pub distance: f32,

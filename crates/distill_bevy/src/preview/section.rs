@@ -9,6 +9,7 @@ use distill_core::SdfGrid;
 /// [`SECTION_CONTOUR_VOXELS`] voxels of distance, and a white line on the surface.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SectionView {
+    /// Whether the model is cut open.
     pub enabled: bool,
     /// The direction that the plane faces, in the model's own space. This is a unit vector,
     /// along an axis or at any angle.
