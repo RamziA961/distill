@@ -240,14 +240,14 @@ struct Recording {
 }
 
 impl Compile for FaceCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
 impl Compile for SteepnessCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
@@ -296,13 +296,13 @@ impl RenderJob for Run {
         // Wait until the voxelizer has made the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        let face_check = face_check.get_or_compile(encoder.compiler());
-        let steepness_check = steepness_check.get_or_compile(encoder.compiler());
-        let steps = steps.get_or_compile(encoder.compiler())?;
+        let face_check = face_check.get_or_compile(device);
+        let steepness_check = steepness_check.get_or_compile(device);
+        let steps = steps.get_or_compile(device)?;
         let (face_check, steepness_check) = (face_check?, steepness_check?);
         if job.recording.is_none() {
             let programs = job.passes.iter().map(|pass| &pass.program);
-            if !steps.build(encoder.compiler(), programs, Purpose::Run) {
+            if !steps.build(device, programs, Purpose::Run) {
                 return None;
             }
             job.recording = Some(job.plan(steps, device, fields));

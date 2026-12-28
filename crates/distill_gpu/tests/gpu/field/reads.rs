@@ -9,7 +9,7 @@ use distill_gpu::{
 };
 use glam::{Quat, Vec3};
 
-use crate::{gpu, record, voxelize::cube};
+use crate::{gpu, made, record, voxelize::cube};
 
 /// Half the length of the cube's side. The cube is centred on the origin and tilted, so that no
 /// face lies along the grid.
@@ -27,7 +27,12 @@ fn grid() -> SdfGrid {
 }
 
 fn step<T>(
-    build: impl Fn(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> distill_gpu::Building<T>,
+    build: impl AsyncFnOnce(
+        &wgpu::Device,
+        &StepRunner,
+        &Script,
+        ScriptValues,
+    ) -> Result<T, distill_gpu::ScriptError>,
     device: &wgpu::Device,
     runner: &StepRunner,
     source: &str,
@@ -35,9 +40,7 @@ fn step<T>(
 ) -> T {
     let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
     let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
-    build(device, runner, &script, values)
-        .unless_refused()
-        .unwrap_or_else(|e| panic!("{e}"))
+    made(build(device, runner, &script, values))
 }
 
 /// How far `source`, with `values`, reads values that matter in a single run. Its input is the
@@ -45,9 +48,9 @@ fn step<T>(
 fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
     let (device, queue) = gpu();
     let grid = grid();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let step = step(ScriptStep::new, &device, &runner, source, values);
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let (input, _) = voxelizer
         .voxelize(&device, &queue, &bvh(), &grid, input_band)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -78,9 +81,9 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
 fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let (device, queue) = gpu();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 512, 2).unwrap();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let step = step(LookStep::new, &device, &runner, source, values);
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let mut encoder = device.create_command_encoder(&Default::default());
     let input = voxelizer.voxelize_corners(&device, &mut encoder, &bvh(), &grid, Band::SURFACE);
     let output = SparseSdf::new(&device, &grid, 0).unwrap();
@@ -243,8 +246,8 @@ fn corners_count_the_bricks_a_run_gives() {
     let (device, queue) = gpu();
     let grid = grid();
     let deep = Band::SURFACE.read_by(10.0, 0.0);
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
+    let voxelizer = made(Voxelizer::new(&device));
     let (mesh, chosen) = voxelizer
         .voxelize(&device, &queue, &bvh(), &grid, deep)
         .unwrap_or_else(|e| panic!("{e}"));

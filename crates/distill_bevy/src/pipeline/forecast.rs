@@ -158,8 +158,8 @@ impl RenderJob for ForecastJob {
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
         let (voxelizer, steps) = (
-            voxelizer.get_or_compile(encoder.compiler()),
-            steps.get_or_compile(encoder.compiler()),
+            voxelizer.get_or_compile(device),
+            steps.get_or_compile(device),
         );
         let gpu = Gpu {
             device,

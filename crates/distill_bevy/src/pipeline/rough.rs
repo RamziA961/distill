@@ -51,8 +51,8 @@ pub(super) struct RoughLook {
 }
 
 impl Compile for ExtentCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
@@ -172,10 +172,10 @@ impl RenderJob for Look {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let check = check.get_or_compile(encoder.compiler());
+        let check = check.get_or_compile(device);
         let (voxelizer, steps) = (
-            voxelizer.get_or_compile(encoder.compiler()),
-            steps.get_or_compile(encoder.compiler()),
+            voxelizer.get_or_compile(device),
+            steps.get_or_compile(device),
         );
         let check = check?;
         let gpu = Gpu {

@@ -5,9 +5,10 @@ use distill_core::{Aabb, BAND_VOXELS, BRICK, Field, LengthUnit, ModelUnit, SdfGr
 use distill_gpu::{
     Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
+use futures_lite::future::block_on;
 use glam::{UVec3, Vec2, Vec3, Vec3Swizzles};
 
-use super::{gpu, record, voxels};
+use super::{gpu, made, record, voxels};
 
 const RADIUS: f32 = 1.0;
 
@@ -31,7 +32,7 @@ fn build(
 ) -> ScriptStep {
     script
         .values_on(ModelUnit::new(1.0, LengthUnit::Centimetres).ok(), values)
-        .and_then(|values| ScriptStep::new(device, runner, script, values).unless_refused())
+        .and_then(|values| block_on(ScriptStep::new(device, runner, script, values)))
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -73,7 +74,7 @@ pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> 
         SparseSdf::new(&device, grid, cells).unwrap(),
         SparseSdf::new(&device, grid, cells).unwrap(),
     ];
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
@@ -1093,7 +1094,7 @@ fn example_scripts_run() {
 fn values_reach_the_script() {
     let grid = grid();
     let (device, queue) = gpu();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let script = Script::compile(
         "override a: f32 = 0.01; override b: i32 = -2; override c: u32 = 3u;
          override on: bool = false; override e: f32; override half: f32 = 0.5;
@@ -1130,7 +1131,7 @@ fn values_reach_the_script() {
 fn lengths_in_real_units_follow_the_model_unit() {
     let grid = grid();
     let (device, queue) = gpu();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let functions = ["mm", "cm", "metres", "inches"];
     for (unit, function) in LengthUnit::ALL.into_iter().zip(functions) {
         let symbol = unit.symbol();
@@ -1155,9 +1156,7 @@ fn lengths_in_real_units_follow_the_model_unit() {
                 let given = [("a", f64::from(0.1 / length))];
                 let values = script.values_on(on, &given).unwrap();
                 let step = match is_built_in {
-                    true => ScriptStep::new(&device, &runner, &script, values)
-                        .unless_refused()
-                        .unwrap_or_else(|e| panic!("{e}")),
+                    true => made(ScriptStep::new(&device, &runner, &script, values)),
                     false => step.with_values(values),
                 };
                 let output = run_step(&device, &queue, &runner, &grid, &step);
@@ -1212,7 +1211,7 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let source = SparseSdf::upload(&device, &queue, &input).unwrap();
     let roomy = SparseSdf::new(&device, &grid, cells).unwrap();
     let cramped = SparseSdf::new(&device, &grid, 4).unwrap();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let script = Script::compile(OFFSET).unwrap_or_else(|e| panic!("{e}"));
     let step = build(&device, &runner, &script, &[("amount", 0.1)]);
     let mut encoder = device.create_command_encoder(&Default::default());
@@ -1275,7 +1274,7 @@ fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     let radius = 1.5 * grid.voxel_size;
     let source = SparseSdf::upload(&device, &queue, &input).unwrap();
     let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let script = Script::compile(
         "override x: f32; override y: f32; override z: f32; override radius: f32;
          fn sdf(p: vec3<f32>, d: f32) -> f32 {
@@ -1323,7 +1322,7 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     let input = SparseField::from_dense(&Field::new(grid, &input).unwrap());
     let source = SparseSdf::upload(&device, &queue, &input).unwrap();
     let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let runner = made(StepRunner::new(&device));
     let step = |source: &str| {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         build(&device, &runner, &script, &[])

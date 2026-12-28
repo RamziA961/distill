@@ -32,21 +32,21 @@
 //!     }
 //! ";
 //!
-//! fn flat_base(
+//! async fn flat_base(
 //!     device: &wgpu::Device,
 //!     queue: &wgpu::Queue,
 //!     mesh: &Bvh,
 //!     grid: &SdfGrid,
 //! ) -> Result<SparseField, Box<dyn std::error::Error>> {
 //!     // Make a field from the mesh.
-//!     let voxelizer = Voxelizer::new(device)?;
+//!     let voxelizer = Voxelizer::new(device).await?;
 //!     let (input, bricks) = voxelizer.voxelize(device, queue, mesh, grid, Band::SURFACE)?;
 //!
 //!     // Compile the script, and give its parameter a value.
 //!     let script = Script::compile(FLAT_BASE)?;
 //!     let values = script.values(&[("height", 0.5)])?;
-//!     let runner = StepRunner::new(device)?;
-//!     let step = ScriptStep::new(device, &runner, &script, values).unless_refused()?;
+//!     let runner = StepRunner::new(device).await?;
+//!     let step = ScriptStep::new(device, &runner, &script, values).await?;
 //!
 //!     // Run it from the mesh's field into a new one with as much room.
 //!     let output = SparseSdf::new(device, grid, bricks)?;
@@ -97,6 +97,13 @@
 //! 2. Submit the encoder, then call the probe's `start`.
 //! 3. Call its `poll` once a frame until it gives the answer. It never waits.
 //!
+//! # Compiling without holding up the app
+//!
+//! Compiling shaders can take seconds. What needs them, such as a [`Voxelizer`] or a
+//! [`ScriptStep`], is therefore made by an `async fn`. On a desktop, run that on another thread than
+//! the one that draws, because it does all its work at once. In a browser, the work is done in the
+//! background, and the function waits for it.
+//!
 //! # The version of wgpu
 //!
 //! It must be the one that Bevy uses, because `distill_bevy` passes Bevy's device, queue and
@@ -105,7 +112,7 @@
 mod attributes;
 mod band;
 mod blank;
-mod building;
+mod compiling;
 mod counts;
 mod extent;
 mod faces;
@@ -131,7 +138,6 @@ mod written;
 pub use attributes::{Places, start_at};
 pub use band::Band;
 pub use blank::BlankFields;
-pub use building::Building;
 pub use counts::{BrickCount, BrickTally, FieldFlags, Reads, StepCount, StepCounts};
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};

@@ -76,8 +76,8 @@ order of the steps, the previewed step or the voxelized mesh.
 - **Changing a value does not build anything.** Building a script for the GPU takes from
   milliseconds to seconds. The script therefore reads its values while it runs, and is
   normally only built again if something else in it changes.
-- **A run waits for its scripts.** On the desktop, the app knows immediately whether the GPU
-  accepts a script, but in a browser it finds out some time later.
+- **A run waits for its scripts.** They are built in the background, so the app goes on
+  drawing. Only then does the app know whether the GPU accepts them.
 
 ## Built-in steps
 

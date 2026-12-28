@@ -316,8 +316,7 @@ are lost. If steps grow or move the model, the grid makes room for it automatica
 
 A spinner in the bottom right corner shows that a change is being computed, and the text
 under it says what distill is doing. Until it disappears, the view may still show the
-previous version of the model. In a browser, the picture can stand still for a moment while
-a step is compiled, such as after you add it.
+previous version of the model.
 
 The voxels are larger if the model's surface would need more memory than its budget of 256
 MiB, or if the result extends far past the mesh. A result that is endless on some side, such

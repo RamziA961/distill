@@ -5,6 +5,7 @@ use distill_core::SdfGrid;
 
 use crate::{
     Banded, SparseSdf, StepRunner, TrueDistances,
+    compiling::compile,
     shaders::{self, ShaderError},
     sparse,
     step::{BrickWriter, Writer},
@@ -84,7 +85,7 @@ pub struct RemoveCrumbs {
 
 impl RemoveCrumbs {
     /// Builds the step to run on `runner`.
-    pub fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
         let shader = shader(device, LABEL, shaders::compile(shaders::REMOVE_CRUMBS)?);
         let read_layout = SparseSdf::read_layout(device);
         let shared = [read(0), read(1), read_write(2), read_write(3), uniform(7)];
@@ -99,18 +100,46 @@ impl RemoveCrumbs {
         let tell = layout(&tell_layout);
         let write = runner.writer_layout(device, &known_layout);
         let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
+        let [
+            label,
+            cells,
+            link,
+            link_cells,
+            gather,
+            largest,
+            judge,
+            find_apart,
+            tell_corners,
+            corners,
+            bricks,
+        ] = compile(device, || {
+            [
+                pipeline("label", &pieces),
+                pipeline("cells", &pieces),
+                pipeline("link", &pieces),
+                pipeline("link_cells", &pieces),
+                pipeline("gather", &pieces),
+                pipeline("largest", &pieces),
+                pipeline("judge", &pieces),
+                pipeline("find_apart", &points),
+                pipeline("tell_corners", &tell),
+                pipeline("corners", &write),
+                pipeline("write_bricks", &write),
+            ]
+        })
+        .await;
         Ok(Self {
-            label: pipeline("label", &pieces),
-            cells: pipeline("cells", &pieces),
-            link: pipeline("link", &pieces),
-            link_cells: pipeline("link_cells", &pieces),
-            gather: pipeline("gather", &pieces),
-            largest: pipeline("largest", &pieces),
-            judge: pipeline("judge", &pieces),
-            find_apart: pipeline("find_apart", &points),
-            tell_corners: pipeline("tell_corners", &tell),
-            corners: pipeline("corners", &write),
-            bricks: pipeline("write_bricks", &write),
+            label,
+            cells,
+            link,
+            link_cells,
+            gather,
+            largest,
+            judge,
+            find_apart,
+            tell_corners,
+            corners,
+            bricks,
             read_layout,
             pieces_layout,
             points_layout,

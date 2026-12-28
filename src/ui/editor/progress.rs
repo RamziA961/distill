@@ -25,13 +25,7 @@ pub(super) fn draw_progress(
     name: impl Fn(usize) -> Option<String>,
 ) {
     let id = egui::Id::new("progress");
-    // While shaders compile, a browser may draw nothing. Only a few frames are drawn before that,
-    // so there is no time to fade in.
-    let fade = match work {
-        Some(Work::Compiling { .. }) => 0.0,
-        _ => FADE,
-    };
-    let opacity = ctx.animate_bool_with_time(id, work.is_some(), fade);
+    let opacity = ctx.animate_bool_with_time(id, work.is_some(), FADE);
     if opacity == 0.0 {
         return;
     }
@@ -171,20 +165,6 @@ mod tests {
             let at = spinner_at(work.clone(), frames);
             assert!(first.distance(at) < 6.0, "{work:?}: {first} {at}");
         }
-    }
-
-    /// A browser only draws a few frames before it compiles, so there is no time to fade in.
-    #[test]
-    fn compiling_is_shown_without_fading_in() {
-        let opacity = |work| {
-            let (ctx, mut seconds) = (egui::Context::default(), 0.0);
-            draw(&ctx, &mut seconds, 10, None);
-            draw(&ctx, &mut seconds, 1, Some(work));
-            // Asking again in the same frame does not move it on.
-            ctx.animate_bool_with_time(egui::Id::new("progress"), true, FADE)
-        };
-        assert_eq!(opacity(Work::Compiling { steps: vec![0] }), 1.0);
-        assert!(opacity(Work::RunningSteps) < 1.0);
     }
 
     #[test]

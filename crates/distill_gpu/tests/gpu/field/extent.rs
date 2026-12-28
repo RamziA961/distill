@@ -6,9 +6,10 @@ use distill_core::{Aabb, Bvh, SdfGrid};
 use distill_gpu::{
     Band, CornerExtent, ExtentCheck, LookStep, Script, SparseSdf, StepRunner, Voxelizer,
 };
+use futures_lite::future::block_on;
 use glam::{Quat, Vec3};
 
-use crate::{gpu, record, voxelize::cube};
+use crate::{gpu, made, record, voxelize::cube};
 
 /// The cube's centre, and half the length of its side.
 const CENTER: Vec3 = Vec3::new(0.3, 0.0, -0.2);
@@ -25,9 +26,9 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     let (device, queue) = gpu();
     let grid = grid();
     let bvh = Bvh::build(&cube(CENTER, HALF, Quat::IDENTITY), 4).unwrap();
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-    let check = ExtentCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
+    let runner = made(StepRunner::new(&device));
+    let check = made(ExtentCheck::new(&device));
 
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut field = voxelizer.voxelize_corners(&device, &mut encoder, &bvh, &grid, Band::SURFACE);
@@ -35,7 +36,7 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
         let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let step = script
             .values(&[])
-            .and_then(|values| LookStep::new(&device, &runner, &script, values).unless_refused())
+            .and_then(|values| block_on(LookStep::new(&device, &runner, &script, values)))
             .unwrap_or_else(|e| panic!("{e}"));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
         record(

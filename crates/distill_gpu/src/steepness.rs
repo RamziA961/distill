@@ -25,7 +25,7 @@ pub struct SteepnessCheck(FieldPass);
 
 impl SteepnessCheck {
     /// Compiles the shader and builds its passes. Do this once.
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         FieldPass::new(
             device,
             shaders::STEEPNESS,
@@ -33,6 +33,7 @@ impl SteepnessCheck {
             &["main"],
             1,
         )
+        .await
         .map(Self)
     }
 

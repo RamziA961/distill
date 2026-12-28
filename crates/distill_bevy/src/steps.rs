@@ -6,14 +6,15 @@ use std::{ops::Range, sync::Arc};
 use bevy::{
     prelude::*,
     render::{render_resource::CommandEncoder, renderer::RenderDevice},
+    tasks::futures_lite::future::zip,
 };
 use distill_core::object::{BuiltIn, Operation, PERCENT};
 use distill_gpu::{
-    Banded, Building, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues,
-    SparseSdf, StepRunner, StepWork, TrueDistances, shaders::ShaderError,
+    Banded, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
+    StepRunner, StepWork, TrueDistances, shaders::ShaderError,
 };
 
-use crate::gpu::on_demand::{Compile, Compiler, Later, compiled};
+use crate::gpu::on_demand::{Compile, Later, compiled};
 
 /// The GPU pipelines of a script. Building them takes anywhere from milliseconds to seconds.
 /// Each is therefore built once, when it is first needed, and shared by every [`ScriptProgram`]
@@ -23,8 +24,8 @@ struct Pipelines {
     /// The values that the pipelines are built with. They can also run other values, as long as
     /// the built-in ones are the same.
     values: ScriptValues,
-    step: Later<Building<ScriptStep>>,
-    look: Later<Building<LookStep>>,
+    step: Later<Result<ScriptStep, ScriptError>>,
+    look: Later<Result<LookStep, ScriptError>>,
 }
 
 impl Pipelines {
@@ -116,46 +117,52 @@ impl ScriptProgram {
         }
     }
 
-    /// What runs the script, or why the GPU refuses it. `None` until the GPU has answered.
+    /// What runs the script, or why the GPU refuses it. `None` until it has been built.
     fn step(&self) -> Option<Result<ScriptStep, ScriptError>> {
-        let step = self.pipelines.step.get()?.poll()?;
-        Some(step.map(|step| step.with_values(self.values.clone())))
+        let step = self.pipelines.step.get()?.as_ref();
+        Some(
+            step.map_err(Clone::clone)
+                .map(|step| step.with_values(self.values.clone())),
+        )
     }
 
-    /// What takes a rough look at the script, or why the GPU refuses it. `None` until the GPU
-    /// has answered.
+    /// What takes a rough look at the script, or why the GPU refuses it. `None` until it has been
+    /// built.
     fn look(&self) -> Option<Result<LookStep, ScriptError>> {
-        let look = self.pipelines.look.get()?.poll()?;
-        Some(look.map(|look| look.with_values(self.values.clone())))
+        let look = self.pipelines.look.get()?.as_ref();
+        Some(
+            look.map_err(Clone::clone)
+                .map(|look| look.with_values(self.values.clone())),
+        )
     }
 
     /// Whether the GPU has built or refused what `purpose` needs.
     fn is_built(&self, purpose: Purpose) -> bool {
-        let Pipelines { step, look, .. } = &*self.pipelines;
         match purpose {
-            Purpose::Run => step.get().is_some_and(|step| step.poll().is_some()),
-            Purpose::Corners => look.get().is_some_and(|look| look.poll().is_some()),
+            Purpose::Run => self.pipelines.step.get().is_some(),
+            Purpose::Corners => self.pipelines.look.get().is_some(),
         }
     }
 
-    /// Builds what `purpose` needs, unless that has been started already.
-    fn build(&self, compiler: Compiler, runner: &StepRunner, purpose: Purpose) {
+    /// Starts building what `purpose` needs, unless that has been done already.
+    fn build(&self, device: &RenderDevice, steps: &Arc<GpuSteps>, purpose: Purpose) {
         let Pipelines {
             script,
             values,
             step,
             look,
         } = &*self.pipelines;
-        let (device, frame) = (compiler.device.wgpu_device(), compiler.frame);
+        let (device, steps) = (device.clone(), steps.clone());
+        let (script, values) = (script.clone(), values.clone());
         match purpose {
             Purpose::Run => {
-                step.get_or_make(frame, || {
-                    ScriptStep::new(device, runner, script, values.clone())
+                step.get_or_make(|| async move {
+                    ScriptStep::new(device.wgpu_device(), &steps.runner, &script, values).await
                 });
             }
             Purpose::Corners => {
-                look.get_or_make(frame, || {
-                    LookStep::new(device, runner, script, values.clone())
+                look.get_or_make(|| async move {
+                    LookStep::new(device.wgpu_device(), &steps.runner, &script, values).await
                 });
             }
         }
@@ -216,20 +223,19 @@ pub(crate) struct GpuSteps {
 }
 
 impl GpuSteps {
-    fn new(device: &RenderDevice) -> Result<Self, ShaderError> {
+    async fn new(device: &RenderDevice) -> Result<Self, ShaderError> {
+        const FINE: &str = "the script has no mistakes, and any GPU accepts it";
         let device = device.wgpu_device();
-        let runner = StepRunner::new(device)?;
-        let (identity, identity_look) =
-            Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }")
-                .and_then(|script| {
-                    let values = script.values(&[])?;
-                    Ok((
-                        ScriptStep::new(device, &runner, &script, values.clone())
-                            .unless_refused()?,
-                        LookStep::new(device, &runner, &script, values).unless_refused()?,
-                    ))
-                })
-                .expect("the script has no mistakes, and any GPU accepts it");
+        let runner = StepRunner::new(device).await?;
+        let script = Script::compile("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+        let script = script.expect(FINE);
+        let values = script.values(&[]).expect(FINE);
+        let (identity, identity_look) = zip(
+            ScriptStep::new(device, &runner, &script, values.clone()),
+            LookStep::new(device, &runner, &script, values),
+        )
+        .await;
+        let (identity, identity_look) = (identity.expect(FINE), identity_look.expect(FINE));
         Ok(Self {
             runner,
             identity,
@@ -251,35 +257,36 @@ impl GpuSteps {
         }
     }
 
-    /// Builds each of `programs` that has not been built for `purpose` yet. Returns whether all of
-    /// them have been built or refused. Call this once a frame until they are, and only then use
-    /// [`Self::work`] or [`Self::corners_work`].
+    /// Starts building each of `programs` that has not been built for `purpose` yet. Returns whether
+    /// all of them have been built or refused. Call this once a frame until they are, and only then
+    /// use [`Self::work`] or [`Self::corners_work`].
     pub(crate) fn build<'a>(
-        &self,
-        compiler: Compiler,
-        programs: impl Iterator<Item = &'a Arc<StepProgram>>,
+        self: &Arc<Self>,
+        device: &RenderDevice,
+        mut programs: impl Iterator<Item = &'a Arc<StepProgram>> + Clone,
         purpose: Purpose,
     ) -> bool {
-        programs.fold(true, |all, program| {
-            if self.is_built(program, purpose) {
-                return all;
-            }
-            let wgpu_device = compiler.device.wgpu_device();
-            let true_distances = || {
-                let make = || compiled(TrueDistances::new(wgpu_device, &self.runner));
-                self.true_distances.get_or_make(compiler.frame, make);
-            };
+        for program in programs.clone() {
             match &**program {
-                StepProgram::Script(program) => program.build(compiler, &self.runner, purpose),
-                StepProgram::TrueDistances => true_distances(),
+                StepProgram::Script(program) => program.build(device, self, purpose),
+                StepProgram::TrueDistances => self.build_true_distances(device),
                 StepProgram::RemoveCrumbs { .. } => {
-                    true_distances();
-                    let make = || compiled(RemoveCrumbs::new(wgpu_device, &self.runner));
-                    self.remove_crumbs.get_or_make(compiler.frame, make);
+                    self.build_true_distances(device);
+                    let (device, steps) = (device.clone(), self.clone());
+                    self.remove_crumbs.get_or_make(|| async move {
+                        compiled(RemoveCrumbs::new(device.wgpu_device(), &steps.runner).await)
+                    });
                 }
             }
-            self.is_built(program, purpose) && all
-        })
+        }
+        programs.all(|program| self.is_built(program, purpose))
+    }
+
+    fn build_true_distances(self: &Arc<Self>, device: &RenderDevice) {
+        let (device, steps) = (device.clone(), self.clone());
+        self.true_distances.get_or_make(|| async move {
+            compiled(TrueDistances::new(device.wgpu_device(), &steps.runner).await)
+        });
     }
 
     /// The work that runs `program` from `input` into `output`. If the GPU refuses a script, the
@@ -414,8 +421,8 @@ impl std::fmt::Debug for GpuSteps {
 /// The main world has the steps too, to read back outputs of steps that were not kept. That is why
 /// they are shared.
 impl Compile for Arc<GpuSteps> {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        GpuSteps::new(device).map(Self::new)
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        GpuSteps::new(&device).await.map(Self::new)
     }
 }
 

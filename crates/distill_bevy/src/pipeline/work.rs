@@ -21,7 +21,7 @@ use crate::{
 pub enum Work {
     /// Loading the mesh, and sorting its triangles.
     PreparingMesh,
-    /// Compiling shaders. In a browser, nothing is drawn while this goes on.
+    /// Compiling shaders. This can take seconds, during which the app goes on drawing.
     Compiling {
         /// The steps whose shaders these are, counted from 0. If there are none, the shaders are
         /// those that every model needs.

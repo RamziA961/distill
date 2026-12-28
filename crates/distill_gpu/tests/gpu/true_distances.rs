@@ -3,12 +3,12 @@
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BlankFields, Building, ExtentCheck, LookStep, Script, ScriptStep, ScriptValues,
-    SparseSdf, StepRunner, TrueDistances, read_sparse,
+    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptStep, ScriptValues, SparseSdf,
+    StepRunner, TrueDistances, read_sparse,
 };
 use glam::{UVec3, Vec3};
 
-use super::{gpu, record, script_then, voxels};
+use super::{gpu, made, record, script_then, voxels};
 
 /// A grid of `resolution` voxels along the box from -1.5 to 1.5, with some room around it.
 fn grid(resolution: u32) -> SdfGrid {
@@ -28,9 +28,9 @@ struct Setup {
 impl Setup {
     fn new() -> Self {
         let (device, queue) = gpu();
-        let runner = StepRunner::new(&device).unwrap_or_else(|e| panic!("{e}"));
-        let true_distances = TrueDistances::new(&device, &runner).unwrap_or_else(|e| panic!("{e}"));
-        let blanks = BlankFields::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let runner = made(StepRunner::new(&device));
+        let true_distances = made(TrueDistances::new(&device, &runner));
+        let blanks = made(BlankFields::new(&device));
         Self {
             device,
             queue,
@@ -44,14 +44,17 @@ impl Setup {
     /// look.
     fn step<T>(
         &self,
-        build: impl FnOnce(&wgpu::Device, &StepRunner, &Script, ScriptValues) -> Building<T>,
+        build: impl AsyncFnOnce(
+            &wgpu::Device,
+            &StepRunner,
+            &Script,
+            ScriptValues,
+        ) -> Result<T, distill_gpu::ScriptError>,
         script: &str,
     ) -> T {
         let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
         let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
-        build(&self.device, &self.runner, &script, values)
-            .unless_refused()
-            .unwrap_or_else(|e| panic!("{e}"))
+        made(build(&self.device, &self.runner, &script, values))
     }
 }
 
@@ -60,7 +63,7 @@ impl Setup {
 fn measured_again(grid: &SdfGrid, script: &str, band: Band) -> [SparseField; 2] {
     let bands = [Band::SURFACE, band];
     script_then(grid, script, bands, |device, runner, input, output| {
-        let distances = TrueDistances::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
+        let distances = made(TrueDistances::new(device, runner));
         distances.work(device, runner, input, output)
     })
 }
@@ -328,7 +331,7 @@ fn a_rough_look_sees_how_far_true_distances_reach() {
         true_distances,
         blanks,
     } = &setup;
-    let check = ExtentCheck::new(device).unwrap_or_else(|e| panic!("{e}"));
+    let check = made(ExtentCheck::new(device));
     let look = |script: &str| setup.step(LookStep::new, script);
     let grow = look("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.6; }");
     for steepness in [0.05, 0.5, 1.0, 5.0] {

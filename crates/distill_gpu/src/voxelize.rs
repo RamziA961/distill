@@ -9,6 +9,7 @@ use wgpu::BindingResource::TextureView;
 
 use crate::{
     Band, PassTimer, ReadbackError,
+    compiling::compile,
     readback::WordProbe,
     shaders::{self, ShaderError},
     sparse::{self, SparseSdf, TooManyBricks},
@@ -196,7 +197,7 @@ pub enum VoxelizeError {
 
 impl Voxelizer {
     /// Compiles the shader and builds its passes. This takes a while, so do it once.
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(
             device,
             "distill voxelize",
@@ -241,18 +242,28 @@ impl Voxelizer {
             let layout = pipeline_layout(device, entry_point, groups);
             pipeline(device, &layout, &shader, entry_point, &[])
         };
+        let [coarse, choose, count_bricks, bricks, copy] = compile(device, || {
+            [
+                pipeline("sample_coarse", &[mesh, corners, None, Some(&part_layout)]),
+                pipeline("choose", &[None, corners, cells, Some(&held_layout)]),
+                pipeline("count_bricks", &[None, corners, cells]),
+                pipeline(
+                    "sample_bricks",
+                    &[mesh, grid, brick_cells, Some(&bricks_layout)],
+                ),
+                pipeline(
+                    "copy_bricks",
+                    &[None, grid, brick_cells, Some(&copy_layout)],
+                ),
+            ]
+        })
+        .await;
         Ok(Self {
-            coarse: pipeline("sample_coarse", &[mesh, corners, None, Some(&part_layout)]),
-            choose: pipeline("choose", &[None, corners, cells, Some(&held_layout)]),
-            count_bricks: pipeline("count_bricks", &[None, corners, cells]),
-            bricks: pipeline(
-                "sample_bricks",
-                &[mesh, grid, brick_cells, Some(&bricks_layout)],
-            ),
-            copy: pipeline(
-                "copy_bricks",
-                &[None, grid, brick_cells, Some(&copy_layout)],
-            ),
+            coarse,
+            choose,
+            count_bricks,
+            bricks,
+            copy,
             mesh_layout,
             corners_layout,
             grid_layout,

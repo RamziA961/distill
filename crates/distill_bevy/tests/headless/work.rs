@@ -1,6 +1,8 @@
 //! Tests what is said about a model while it is not up to date yet.
 
-use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use std::sync::mpsc::{Sender, channel};
+
+use bevy::{ecs::system::RunSystemOnce, prelude::*, tasks::AsyncComputeTaskPool};
 use distill_bevy::{CurrentWork, FieldSource, Pipeline, SdfPipeline, VoxelizeTargetMarker, Work};
 use distill_core::WorkBox;
 
@@ -9,10 +11,32 @@ use super::{
     update_until,
 };
 
+/// Keeps shaders from compiling in the background until this is dropped. Those that had started
+/// before still finish.
+struct NoCompiling {
+    _threads: Vec<Sender<()>>,
+}
+
+impl NoCompiling {
+    fn new() -> Self {
+        let pool = AsyncComputeTaskPool::get();
+        let block = |_| {
+            let (threads, dropped) = channel();
+            pool.spawn(async move { _ = dropped.recv() }).detach();
+            threads
+        };
+        Self {
+            _threads: (0..pool.thread_num()).map(block).collect(),
+        }
+    }
+}
+
 /// Every kind of work that is said to go on for `model` until it has settled, in order. The app
 /// draws after each frame, so this is what a user can see.
 fn work_until_settled(app: &mut App, model: Entity) -> Vec<Work> {
     let mut seen = Vec::new();
+    // A small shader could be ready before this has looked at the frame that asked for it.
+    let mut held = NoCompiling::new();
     update_until(app, "the model to settle", |world| {
         let work = world
             .run_system_once(move |work: CurrentWork| work.of(model))
@@ -22,6 +46,7 @@ fn work_until_settled(app: &mut App, model: Entity) -> Vec<Work> {
         {
             seen.push(work.clone());
         }
+        drop(std::mem::replace(&mut held, NoCompiling::new()));
         work.is_none()
     });
     seen
@@ -41,8 +66,8 @@ fn offsets(app: &mut App) -> (Entity, Handle<Pipeline>) {
     (model, pipeline)
 }
 
-/// Each kind of work can be seen when a model opens. This also shows that a frame is drawn before
-/// anything is compiled: otherwise, compiling would be over in the first frame that could say so.
+/// Each kind of work can be seen when a model opens. This also shows that frames are drawn while
+/// shaders compile: otherwise, compiling would be over in the first frame that could say so.
 #[test]
 fn opening_a_model_says_what_is_being_done() {
     let mut app = headless_app();

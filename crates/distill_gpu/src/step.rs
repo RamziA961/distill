@@ -2,7 +2,8 @@
 //! the top of `step.wesl` and `script_entry.wesl` explain how this works on the GPU.
 
 use crate::{
-    Band, Banded, Building, Script, ScriptValues, SparseSdf,
+    Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
+    compiling::compile,
     shaders::{self, ShaderError},
     sparse,
     step_work::{Bricks, Dispatch, Over, StepWork},
@@ -29,21 +30,23 @@ pub struct ScriptStep {
 }
 
 impl ScriptStep {
-    /// Builds `script` for the GPU, with these `values`. `runner` is what will run it. In a
-    /// browser, it takes some time to find out whether this worked: see [`Building`].
-    pub fn new(
+    /// Builds `script` for the GPU, with these `values`. `runner` is what will run it.
+    ///
+    /// # Errors
+    ///
+    /// If the GPU refuses the script. This should not happen, because a script is checked before.
+    pub async fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Building<Self> {
+    ) -> Result<Self, ScriptError> {
         let entry_points = ["distill_script_corners", "distill_script_bricks"];
-        build(device, runner, script, values, entry_points).map(|([corners, bricks], values)| {
-            Self {
-                corners,
-                bricks,
-                values,
-            }
+        let [corners, bricks] = build(device, runner, script, &values, entry_points).await?;
+        Ok(Self {
+            corners,
+            bricks,
+            values,
         })
     }
 
@@ -71,14 +74,18 @@ pub struct LookStep {
 
 impl LookStep {
     /// Builds `script` for a rough look, as [`ScriptStep::new`] does for a run.
-    pub fn new(
+    ///
+    /// # Errors
+    ///
+    /// See [`ScriptStep::new`].
+    pub async fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Building<Self> {
-        build(device, runner, script, values, ["distill_script_look"])
-            .map(|([look], values)| Self { look, values })
+    ) -> Result<Self, ScriptError> {
+        let [look] = build(device, runner, script, &values, ["distill_script_look"]).await?;
+        Ok(Self { look, values })
     }
 
     /// The same look with other `values`: see [`ScriptStep::with_values`].
@@ -92,24 +99,33 @@ impl LookStep {
 }
 
 /// Builds a pipeline for each of `entry_points`, which `script_entry.wesl` adds to every script.
-/// Those of `values` that must be constants are built in. The result also keeps `values`.
-fn build<const N: usize>(
+/// Those of `values` that must be constants are built in.
+async fn build<const N: usize>(
     device: &wgpu::Device,
     runner: &StepRunner,
     script: &Script,
-    values: ScriptValues,
+    values: &ScriptValues,
     entry_points: [&str; N],
-) -> Building<([wgpu::ComputePipeline; N], ScriptValues)> {
+) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
     // The script and its values have been checked, so wgpu should have nothing left to refuse.
     // If it does refuse something, report it here, so that a broken pipeline is not left to fail
     // when it runs.
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let checked = || device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let scope = checked();
     let shader = shader(device, "distill script", (*script.shader).clone());
+    let bad_shader = scope.pop();
     let constants = values.constants();
-    let pipelines = entry_points
-        .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));
-    drop(constants);
-    Building::new((pipelines, values), scope)
+    let (pipelines, bad_pipeline) = compile(device, || {
+        let scope = checked();
+        let pipelines = entry_points
+            .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));
+        (pipelines, scope.pop())
+    })
+    .await;
+    match bad_shader.await.or(bad_pipeline.await) {
+        Some(error) => Err(ScriptError::Pipeline(error.to_string())),
+        None => Ok(pipelines),
+    }
 }
 
 /// Runs scripts as steps, each of which reads one field and writes another.
@@ -146,7 +162,7 @@ const LEAK_ROUNDS: u32 = 6;
 
 impl StepRunner {
     /// Compiles the shader and builds its passes. Do this once.
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(device, "distill step", shaders::compile(shaders::STEP)?);
         let read_layout = SparseSdf::read_layout(device);
         let write_layout = group_layout(
@@ -188,14 +204,34 @@ impl StepRunner {
         let propagate = layout(&[None, write, Some(&propagate_layout), marks]);
 
         let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
+        let [
+            choose,
+            count_bricks,
+            begin_round,
+            choose_marked,
+            arguments,
+            leaks,
+            propagate,
+        ] = compile(device, || {
+            [
+                pipeline("choose", &script),
+                pipeline("count_bricks", &script),
+                pipeline("begin_round", &script),
+                pipeline("choose_marked", &script),
+                pipeline("arguments", &arguments),
+                pipeline("leaks", &leaks),
+                pipeline("propagate", &propagate),
+            ]
+        })
+        .await;
         Ok(Self {
-            choose: pipeline("choose", &script),
-            count_bricks: pipeline("count_bricks", &script),
-            begin_round: pipeline("begin_round", &script),
-            choose_marked: pipeline("choose_marked", &script),
-            arguments: pipeline("arguments", &arguments),
-            leaks: pipeline("leaks", &leaks),
-            propagate: pipeline("propagate", &propagate),
+            choose,
+            count_bricks,
+            begin_round,
+            choose_marked,
+            arguments,
+            leaks,
+            propagate,
             read_layout,
             write_layout,
             dispatch_layout,

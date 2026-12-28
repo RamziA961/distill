@@ -10,7 +10,7 @@ use distill_gpu::{
 };
 use glam::{Quat, UVec3, Vec3};
 
-use super::{adapter, device, gpu, voxels};
+use super::{adapter, device, gpu, made, voxels};
 
 /// The most that storing a value as a half float can change it, as a fraction of the value.
 const HALF_FLOAT: f32 = 1.0 / 2048.0;
@@ -26,7 +26,7 @@ fn voxelize_counting(
     bvh: &Bvh,
     grid: &SdfGrid,
 ) -> (Vec<f32>, u32) {
-    let voxelizer = Voxelizer::new(device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(device));
     let (field, bricks) = voxelizer
         .voxelize(device, queue, bvh, grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -166,7 +166,7 @@ fn parts_fill_the_grid_as_one_pass_each_does() {
     let grid = SdfGrid::fit(&bvh.bounds(), 37, 4).unwrap();
     let whole = voxelize(&device, &queue, &bvh, &grid);
 
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE, None);
     let mut encoder = device.create_command_encoder(&Default::default());
     let (corner_layers, _) = voxelization.coarse_layers();
@@ -253,7 +253,7 @@ fn a_timed_slab_says_how_long_it_took() {
     };
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.75, Quat::IDENTITY), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 64, 4).unwrap();
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let mut voxelization = voxelizer.prepare(&device, &bvh, &grid, Band::SURFACE, None);
     let mut encoder = device.create_command_encoder(&Default::default());
     voxelizer.record_coarse(&device, &mut encoder, &voxelization, 0..u32::MAX, None);
@@ -430,11 +430,11 @@ fn the_voxelized_field_is_about_as_steep_as_a_distance() {
     ] {
         let bvh = Bvh::build(&triangles, 4).unwrap();
         let grid = SdfGrid::fit(&bvh.bounds(), resolution, 16).unwrap();
-        let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let voxelizer = made(Voxelizer::new(&device));
         let (field, _) = voxelizer
             .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
             .unwrap_or_else(|e| panic!("{e}"));
-        let check = distill_gpu::SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+        let check = made(distill_gpu::SteepnessCheck::new(&device));
         let mut encoder = device.create_command_encoder(&Default::default());
         let probe = check.record(&device, &mut encoder, &[&field]).unwrap();
         queue.submit([encoder.finish()]);
@@ -452,7 +452,7 @@ fn a_field_read_back_holds_the_bricks_counted() {
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let bvh = Bvh::build(&cube(Vec3::ZERO, 0.5, tilt), 4).unwrap();
     let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 45, 4).unwrap();
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let (field, bricks) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -494,7 +494,7 @@ fn bricks_held_before_are_copied_not_sampled() {
     // This is not a whole number of cells, so the last cells are partial.
     let grid = SdfGrid::fit(&bvh.bounds(), 91, 4).unwrap();
     assert_ne!(grid.resolution.x % BRICK, 0);
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let voxelize = |grid: &SdfGrid, band, held| {
         voxelizer
             .voxelize_from(&device, &queue, &bvh, grid, band, held)

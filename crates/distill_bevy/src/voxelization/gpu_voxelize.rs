@@ -68,11 +68,11 @@ pub(crate) struct GpuVoxelizer {
 }
 
 impl Compile for GpuVoxelizer {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
         let device = device.wgpu_device();
         Ok(Self {
-            meshes: Voxelizer::new(device)?,
-            blanks: BlankFields::new(device)?,
+            meshes: Voxelizer::new(device).await?,
+            blanks: BlankFields::new(device).await?,
         })
     }
 }
@@ -169,7 +169,7 @@ impl RenderJob for Voxelize {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let voxelizer = voxelizer.get_or_compile(encoder.compiler())?;
+        let voxelizer = voxelizer.get_or_compile(device)?;
         let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
         loop {

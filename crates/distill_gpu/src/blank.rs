@@ -4,6 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
 
 use crate::{
+    compiling::compile,
     shaders::{self, ShaderError},
     sparse::{self, SparseSdf},
     wgpu_helpers::{
@@ -34,7 +35,7 @@ pub struct BlankFields {
 
 impl BlankFields {
     /// Compiles the shader and builds its pass. Do this once.
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(device, "distill blank", shaders::compile(shaders::BLANK)?);
         let layout = group_layout(
             device,
@@ -42,8 +43,9 @@ impl BlankFields {
             &[uniform(0), read_write(1), read_write(2)],
         );
         let pipeline_layout = pipeline_layout(device, "distill blank", &[Some(&layout)]);
+        let fill = || pipeline(device, &pipeline_layout, &shader, "fill", &[]);
         Ok(Self {
-            fill: pipeline(device, &pipeline_layout, &shader, "fill", &[]),
+            fill: compile(device, fill).await,
             layout,
         })
     }
