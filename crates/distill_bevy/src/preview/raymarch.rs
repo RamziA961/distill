@@ -37,7 +37,12 @@ type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);
 fn grid_box(grid: &SdfGrid) -> Mesh {
     let bounds = grid.bounds();
     // A `Cuboid` is centred on the origin, so move it onto the grid.
-    Mesh::from(Cuboid::from_corners(bounds.min, bounds.max)).translated_by(bounds.center())
+    Mesh::from(Cuboid::from_corners(bounds.min, bounds.max))
+        .translated_by(bounds.center())
+        // The preview has no textures, so it needs no texture coordinates. With them, Bevy's shader
+        // contains code that Safari cannot compile, and the app would stop there. See
+        // <https://github.com/bevyengine/bevy/issues/26378>.
+        .with_removed_attribute(Mesh::ATTRIBUTE_UV_0)
 }
 
 /// How the preview draws a model.
@@ -205,5 +210,23 @@ pub(super) fn reset_thin_walls(
 ) {
     if let Some(sdf) = opened.iter().next() {
         thin.threshold = Some(sdf.grid.voxel_size * THIN_WALL_DEFAULT_VOXELS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use distill_core::Aabb;
+
+    use super::*;
+
+    /// Safari cannot compile the shader that Bevy uses for a mesh with texture coordinates.
+    #[test]
+    fn the_box_has_no_texture_coordinates() {
+        let bounds = Aabb {
+            min: Vec3::NEG_ONE,
+            max: Vec3::ONE,
+        };
+        let grid = SdfGrid::fit(&bounds, 32, 2).unwrap();
+        assert!(!grid_box(&grid).contains_attribute(Mesh::ATTRIBUTE_UV_0));
     }
 }

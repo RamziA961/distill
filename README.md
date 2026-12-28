@@ -49,10 +49,10 @@ panel below. The script reruns a moment after you stop typing. Press Ctrl + E to
 result as a mesh, and ? to list the controls.
 
 distill also runs in browsers that support WebGPU, such as recent versions of Chrome and
-Edge: <https://ramzia961.github.io/distill/>. On Linux, you need to turn on Vulkan in Chrome
-or Brave, at `chrome://flags/#enable-vulkan` or `brave://flags/#enable-vulkan`. Your models
-stay on your computer. To serve the page yourself, run `mise run web` and open
-<http://localhost:8080>.
+Edge: <https://ramzia961.github.io/distill/>. If yours cannot run it, the page says why. On
+Linux, you need to turn on Vulkan in Chrome or Brave, at `chrome://flags/#enable-vulkan` or
+`brave://flags/#enable-vulkan`. Your models stay on your computer. To serve the page
+yourself, run `mise run web` and open <http://localhost:8080>.
 
 A step's script is a function that runs at each point. It receives the distance to the
 surface that the previous steps produced, and returns the new distance:
