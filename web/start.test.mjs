@@ -1,11 +1,14 @@
-// Tests what the page says if the app cannot run. `mise run test-web` runs this.
+// Tests what the page says while the app starts, and if it cannot run. `mise run test-web` runs this.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 // The page's script listens for errors as soon as it is loaded.
 globalThis.addEventListener = () => {};
-const { problem } = await import("./start.mjs");
+// The parts of the page that the script changes.
+const page = {};
+globalThis.document = { getElementById: (id) => page[id] };
+const { default: start, problem } = await import("./start.mjs");
 
 const SAFARI = "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
 const CHROME = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
@@ -72,4 +75,39 @@ test("an address that is not secure is named as the reason", async () => {
         false,
     );
     assert.match(title, /secure address/);
+});
+
+/** Puts the page back to how it is before anything is loaded. */
+function reload() {
+    for (const id of ["title", "message", "details"]) page[id] = { textContent: "" };
+    page.cover = { dataset: { stage: "downloading" } };
+    page.progress = { value: 0, dataset: { size: "100" } };
+}
+
+test("the start only moves forward", () => {
+    reload();
+    const { onProgress, onSuccess } = start();
+    onProgress({ current: 50, total: 20 });
+    assert.equal(page.progress.value, 0.5);
+    assert.equal(page.cover.dataset.stage, "downloading");
+    onProgress({ current: 100, total: 20 });
+    assert.equal(page.cover.dataset.stage, "starting");
+    distillReached("preparing");
+    onSuccess();
+    assert.match(page.message.textContent, /Preparing/);
+    distillReached("drawn");
+    distillReached("drawing");
+    assert.equal(page.cover.dataset.stage, "drawn");
+});
+
+test("once the app has stopped, the first reason stays", () => {
+    reload();
+    distillReached("drawn");
+    distillStopped(true, "out of memory");
+    distillStopped(false, "another");
+    distillReached("drawn");
+    start().onFailure();
+    assert.equal(page.cover.dataset.stage, "stopped");
+    assert.match(page.title.textContent, /ran out of memory/);
+    assert.equal(page.details.textContent, "out of memory");
 });

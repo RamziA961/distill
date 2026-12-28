@@ -31,7 +31,8 @@
       canvas {
         display: block;
       }
-      /* This is shown until the app draws, and on top of the app if it stops. */
+      /* This is shown until the app draws, and on top of the app if it stops. `start.mjs` sets its
+      stage. */
       #cover {
         position: fixed;
         inset: 0;
@@ -40,11 +41,20 @@
         justify-items: center;
         gap: 14px;
         padding: 24px;
-        background: #1b1b1bee;
+        background: #1b1b1b;
         text-align: center;
       }
-      #cover[hidden] {
+      #cover[data-stage="stopped"] {
+        background: #1b1b1bee;
+      }
+      #cover[data-stage="drawn"],
+      #cover[data-stage="stopped"] :is(progress, #hint),
+      #details:empty {
         display: none;
+      }
+      /* The bar keeps its space, so that the text stays in place. */
+      #cover:not([data-stage="downloading"]) progress {
+        visibility: hidden;
       }
       #cover h1 {
         margin: 0;
@@ -55,6 +65,19 @@
         max-width: 460px;
         margin: 0;
         color: #969696;
+      }
+      /* This appears if the start is slow. */
+      #hint {
+        visibility: hidden;
+        font-size: 13px;
+      }
+      #cover:not([data-stage="downloading"]) #hint {
+        animation: appear 0s 3s forwards;
+      }
+      @keyframes appear {
+        to {
+          visibility: visible;
+        }
       }
       #details {
         max-width: min(460px, 100%);
@@ -87,14 +110,41 @@
       ::-moz-progress-bar {
         background: #0a84c1;
       }
+      /* Until the app draws, a bright band moves over the message from left to right. The message is
+      under a layer in the colour of the page, which dims it except for a gap in the middle.
+      Only the layer's `transform` changes, because browsers can animate that while the app keeps
+      the page busy. */
+      #cover:not([data-stage="stopped"]) #message {
+        position: relative;
+        overflow: hidden;
+        color: #fff;
+      }
+      #cover:not([data-stage="stopped"]) #message::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 300%;
+        background: linear-gradient(90deg, #1b1b1ba6 38%, #1b1b1b00 50%, #1b1b1ba6 62%);
+        animation: sweep 1.8s linear infinite;
+        will-change: transform;
+      }
+      @keyframes sweep {
+        from {
+          transform: translateX(-66.67%);
+        }
+        to {
+          transform: translateX(0);
+        }
+      }
     </style>
   </head>
   <body>
-    <div id="cover" role="status">
+    <div id="cover" data-stage="downloading" role="status">
       <h1 id="title">distill</h1>
-      <p id="message">Loading…</p>
-      <pre id="details" hidden></pre>
+      <p id="message">Downloading distill…</p>
+      <pre id="details"></pre>
       <progress id="progress" value="0" data-size="0"></progress>
+      <p id="hint">This can take a while the first time.</p>
     </div>
     <noscript>distill needs JavaScript. Turn it on for this page, then reload.</noscript>
   </body>

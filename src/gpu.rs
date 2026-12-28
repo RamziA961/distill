@@ -40,6 +40,50 @@ pub fn say_why_it_stopped(app: &mut App) {
     }));
 }
 
+/// Tells the page how far the start is, and when the first complete picture is drawn, so that it
+/// can take away its cover.
+/// Until then, the canvas is empty or lacks whatever still waits for a shader.
+#[cfg(target_family = "wasm")]
+pub fn say_when_it_draws(app: &mut App) {
+    use bevy::render::{Render, RenderApp, RenderSystems};
+
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app.add_systems(Render, watch_first_frames.after(RenderSystems::Render));
+    }
+}
+
+/// How many frames in a row must have had all their pipelines. Drawing a frame can ask for more
+/// pipelines, which only count as waiting from the next frame on.
+#[cfg(target_family = "wasm")]
+const COMPLETE_FRAMES: u32 = 3;
+
+/// Counts frames whose pipelines were all there. After enough of them, waits for the GPU to finish,
+/// as browsers go on compiling a pipeline after they have handed it out.
+#[cfg(target_family = "wasm")]
+fn watch_first_frames(
+    pipelines: Res<bevy::render::render_resource::PipelineCache>,
+    queue: Res<bevy::render::renderer::RenderQueue>,
+    mut complete: Local<u32>,
+    mut has_begun: Local<bool>,
+) {
+    if *complete >= COMPLETE_FRAMES {
+        return;
+    }
+    // The GPU only finishes the first frame once the browser has compiled what was asked for so far.
+    if !*has_begun {
+        *has_begun = true;
+        // A page other than ours may not have this function, so errors are ignored.
+        _ = page::reached("preparing");
+        queue.on_submitted_work_done(|| _ = page::reached("drawing"));
+    }
+    let is_complete =
+        pipelines.pipelines().next().is_some() && pipelines.waiting_pipelines().next().is_none();
+    *complete = if is_complete { *complete + 1 } else { 0 };
+    if *complete == COMPLETE_FRAMES {
+        queue.on_submitted_work_done(|| _ = page::reached("drawn"));
+    }
+}
+
 #[cfg(target_family = "wasm")]
 mod page {
     use wasm_bindgen::prelude::*;
@@ -49,5 +93,9 @@ mod page {
         /// The function in `web/start.mjs` that covers the page.
         #[wasm_bindgen(catch, js_namespace = globalThis, js_name = distillStopped)]
         pub fn stopped(is_full: bool, details: &str) -> Result<(), JsValue>;
+
+        /// The function in `web/start.mjs` that moves on to a stage of the start.
+        #[wasm_bindgen(catch, js_namespace = globalThis, js_name = distillReached)]
+        pub fn reached(stage: &str) -> Result<(), JsValue>;
     }
 }

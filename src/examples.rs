@@ -47,6 +47,22 @@ pub const EXAMPLES: [Example; 3] = [
     ),
 ];
 
+// Object files are in Git LFS. Without it, a checkout has a few lines of text in their place, and
+// the app would be built with examples that cannot be opened. Only builds for users are checked, so
+// that linting does not need the files.
+#[cfg(not(debug_assertions))]
+const _: () = {
+    let mut i = 0;
+    while i < EXAMPLES.len() {
+        let is_zip = matches!(EXAMPLES[i].file, [b'P', b'K', ..]);
+        assert!(
+            is_zip,
+            "an example is not an object file: run `git lfs pull`"
+        );
+        i += 1;
+    }
+};
+
 #[cfg(test)]
 mod tests {
     use distill_core::object::{KindFile, ObjectFile};
