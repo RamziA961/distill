@@ -1,5 +1,7 @@
 //! Tests that need the steps to run, and therefore a GPU.
 
+mod resolution;
+
 use super::*;
 use distill_bevy::PipelineStatus;
 use distill_protocol::{Command, LengthUnit, MeasureParams, MeshFormat, NewValue, ValueUnit};
@@ -323,15 +325,22 @@ fn add_ready_made(app: &mut TestApp, title: &str) {
     app.settle();
 }
 
-/// The volume of the model, once every step has run.
-fn volume(app: &mut TestApp) -> f32 {
+/// Runs the app until there is a model and every step has run.
+fn run_steps(app: &mut TestApp) {
     // It takes a frame for a change to be noticed.
     app.settle();
     app.run_until(|app| {
         let world = app.app.world_mut();
         let mut statuses = world.query::<&PipelineStatus>();
-        statuses.iter(world).all(PipelineStatus::is_settled)
+        // The mesh may still be loading, and there is no model until then.
+        (statuses.iter(world)).next().is_some()
+            && statuses.iter(world).all(PipelineStatus::is_settled)
     });
+}
+
+/// The volume of the model, once every step has run.
+fn volume(app: &mut TestApp) -> f32 {
+    run_steps(app);
     let params = MeasureParams {
         volume: true,
         ..default()

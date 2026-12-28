@@ -22,8 +22,10 @@ fn step_scale() -> f32 {
 }
 // The smallest step, in voxels, so that the march does not get stuck near the surface.
 const MIN_STEP_VOXELS: f32 = 0.25;
-// The number of steps in the search for the zero crossing, once the march has stepped inside.
-const REFINE_STEPS: u32 = 8u;
+// The number of steps in the search for the zero crossing, once the march has stepped inside. The
+// field is almost linear over the march's last step, so a few steps find it. More make no
+// difference that can be seen, but every pixel of the model pays for them.
+const REFINE_STEPS: u32 = 3u;
 
 // The most steps that a march can take. This is enough to cross the grid's diagonal in the
 // smallest steps, so a ray that creeps along a surface or through a steep field still reaches

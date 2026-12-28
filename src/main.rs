@@ -38,7 +38,7 @@ use crate::{
     },
     view::{
         camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
-        lighting, scene, source_view,
+        lighting, resolution, scene, source_view,
     },
 };
 
@@ -175,6 +175,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             CameraPlugin,
             lighting::LightingPlugin,
             scene::ScenePlugin,
+            resolution::ResolutionPlugin,
             source_view::SourceViewPlugin,
             command::CommandPlugin,
             clipboard::ClipboardPlugin,

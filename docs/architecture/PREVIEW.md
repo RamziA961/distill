@@ -52,3 +52,8 @@ section is on. The size and volume are computed on another thread.
 
 The window is drawn at the display's refresh rate only while something changes. The rest of
 the time it is drawn a few times a second, so that an open model does not keep the GPU busy.
+
+The closer the camera, the more pixels the model covers, and each has a ray to follow. The
+app measures how long the GPU takes to draw the view. If this is too long, the view is drawn
+with fewer pixels while the camera moves, and stretched to its full size. The editor is
+drawn afterwards, so it always stays sharp, and renders are never drawn this way.
