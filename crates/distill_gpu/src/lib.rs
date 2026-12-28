@@ -1,8 +1,106 @@
-//! GPU passes for distill. They are written against wgpu, so they run both inside Bevy's render
-//! world and on a plain wgpu device, as in tests and tools without a window.
+//! Everything that distill computes on the GPU: turning a mesh into a field, running a user's
+//! scripts on it, and checking and reading the result.
 //!
-//! The wgpu version must match Bevy's, so that Bevy's device, queue and textures can be passed
-//! straight in.
+//! `distill_bevy` uses this crate to run the app's pipelines. The crate does not use Bevy itself,
+//! only wgpu, so tests and tools can use it without opening a window.
+//!
+//! # From a mesh to a result
+//!
+//! 1. **Make a field.** A [`Voxelizer`] measures how far each point of a grid is from a mesh. For
+//!    an object without a mesh, [`BlankFields`] makes an empty field.
+//! 2. **Compile a script.** [`Script::compile`] checks what the user wrote and finds its
+//!    parameters. This needs no GPU. [`ScriptStep::new`] then builds it for the GPU.
+//! 3. **Run it as a step.** A [`StepRunner`] plans a run that reads one field and writes another.
+//!    The next step reads what this one wrote. Two steps are built in, because a script cannot do
+//!    what they do: [`TrueDistances`] and [`RemoveCrumbs`].
+//! 4. **Use the result.** The app draws it straight from the GPU. To export or measure it,
+//!    [`read_sparse`] copies it back to the CPU.
+//!
+//! This cuts the bottom of a mesh flat:
+//!
+//! ```
+//! use distill_core::{Bvh, SdfGrid, SparseField};
+//! use distill_gpu::{Band, Script, ScriptStep, SparseSdf, StepRunner, Voxelizer, read_sparse};
+//!
+//! const FLAT_BASE: &str = "
+//!     import distill::sdf::{plane, op_difference};
+//!
+//!     override height: f32 = 0.0;
+//!
+//!     fn sdf(p: vec3<f32>, d: f32) -> f32 {
+//!         return op_difference(d, plane(p, vec3<f32>(0.0, 1.0, 0.0), height));
+//!     }
+//! ";
+//!
+//! fn flat_base(
+//!     device: &wgpu::Device,
+//!     queue: &wgpu::Queue,
+//!     mesh: &Bvh,
+//!     grid: &SdfGrid,
+//! ) -> Result<SparseField, Box<dyn std::error::Error>> {
+//!     // Make a field from the mesh.
+//!     let voxelizer = Voxelizer::new(device)?;
+//!     let (input, bricks) = voxelizer.voxelize(device, queue, mesh, grid, Band::SURFACE)?;
+//!
+//!     // Compile the script, and give its parameter a value.
+//!     let script = Script::compile(FLAT_BASE)?;
+//!     let values = script.values(&[("height", 0.5)])?;
+//!     let runner = StepRunner::new(device)?;
+//!     let step = ScriptStep::new(device, &runner, &script, values).unless_refused()?;
+//!
+//!     // Run it from the mesh's field into a new one with as much room.
+//!     let output = SparseSdf::new(device, grid, bricks)?;
+//!     let (from, into) = (input.banded(Band::SURFACE), output.banded(Band::SURFACE));
+//!     let work = runner.work(device, &step, from, into);
+//!     let mut encoder = device.create_command_encoder(&Default::default());
+//!     work.record_part(device, &mut encoder, 0..work.items());
+//!     queue.submit([encoder.finish()]);
+//!
+//!     // Copy the result to the CPU.
+//!     Ok(read_sparse(device, queue, &output)?)
+//! }
+//! ```
+//!
+//! # Words used here
+//!
+//! - **Field**: the distance to the nearest surface at every point of a grid. It is negative
+//!   inside the solid. A [`SparseSdf`] is a field on the GPU.
+//! - **Voxel**: one small cube of the grid.
+//! - **Cell**: a cube of 8 voxels a side. A field has a value at each corner of every cell.
+//! - **Brick**: the values of all the voxels in one cell. Only cells near the surface have one,
+//!   which saves a lot of memory. [`shaders::sparse`] explains how this works.
+//! - **Pool**: where a field keeps its bricks. Its size is set before a step runs, so it can turn
+//!   out to be too small. [`StepCounts`] tells whether it was.
+//! - **Band**: how far from the surface a field has bricks. A step that reads further from the
+//!   surface needs an input with a wider [`Band`].
+//! - **Rough look**: a quick run that only computes the corners of the cells. It shows how far a
+//!   pipeline's result reaches, so that the grid can be made to fit.
+//!
+//! # Where to find things
+//!
+//! - **Making a field**: [`Voxelizer`], [`BlankFields`] and [`SparseSdf`].
+//! - **Scripts and their parameters**: [`Script`], [`Parameter`] and [`ScriptValues`].
+//!   [`set_value`] and [`read_parameters`] work on a script's text.
+//! - **Running steps**: [`StepRunner`], [`ScriptStep`], [`LookStep`], [`TrueDistances`],
+//!   [`RemoveCrumbs`] and [`StepWork`].
+//! - **Checking a field**: [`FaceCheck`] and [`ExtentCheck`] tell whether it fits its grid.
+//!   [`SteepnessCheck`] tells how far its distances can be trusted. [`StepCounts`] tells what each
+//!   step of a run needed.
+//! - **The shaders**: [`shaders`] compiles them, and has a page on how each one works.
+//!
+//! # Getting an answer from the GPU
+//!
+//! The GPU works on its own while the program goes on, so an answer from it arrives later. The
+//! checks all work in the same way:
+//!
+//! 1. Record the check into a command encoder. This returns a probe, such as a [`FaceProbe`].
+//! 2. Submit the encoder, then call the probe's `start`.
+//! 3. Call its `poll` once a frame until it gives the answer. It never waits.
+//!
+//! # The version of wgpu
+//!
+//! It must be the one that Bevy uses, because `distill_bevy` passes Bevy's device, queue and
+//! textures straight to this crate.
 
 mod attributes;
 mod band;

@@ -1,10 +1,16 @@
-// Checks where a field reaches the edge of its grid, which shows how much room a result needs.
-// It finds the lowest value on each of the grid's six faces, the lowest value that the field
-// would have one voxel past each face, and the box of voxels inside the solid.
+// Checks whether a field fits its grid, which shows how much room a result needs.
+// `distill_gpu::FaceCheck` runs this.
 //
-// The box only depends on the sign of each value. The size of the values is less reliable: a
-// field can be steeper or shallower than a distance, and far from its surface it can depend on
-// the grid itself. Which voxels are inside, on the other hand, is exactly what the result is.
+// It finds:
+//
+// - the lowest value on each of the grid's six faces, which is negative if the solid is cut off
+//   there
+// - the lowest value that the field would have one voxel past each face
+// - the box of the voxels inside the solid
+//
+// The box only depends on the sign of each value. The size of the values is less reliable: a field
+// can be steeper or shallower than a distance, and far from its surface it can depend on the grid
+// itself. Which voxels are inside, on the other hand, is exactly what the result is.
 
 import package::sparse::field_at;
 import package::sparse_field::grid;

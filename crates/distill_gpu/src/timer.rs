@@ -14,14 +14,14 @@ use crate::{
 /// The number of bytes that the two timestamps take.
 const SIZE: wgpu::BufferAddress = 2 * wgpu::QUERY_SIZE as wgpu::BufferAddress;
 
-/// Times one or more compute passes on the GPU. To use it:
+/// Measures how long work takes on the GPU. The app uses this to decide how much to do in each
+/// frame, so that it stays responsive on a slow GPU as well. To use it:
 ///
-/// 1. Record a single pass with [`Self::writes`], or record several passes between
-///    [`Self::begin`] and [`Self::end`].
+/// 1. Record a single pass with [`Self::writes`], or several passes between [`Self::begin`] and
+///    [`Self::end`].
 /// 2. Call [`Self::resolve`] with the same encoder, and submit it.
 /// 3. Call [`Self::start_reading`].
-/// 4. Call [`Self::took`] until it gives the time, which it does once the GPU has run the
-///    passes.
+/// 4. Call [`Self::took`] once a frame until it gives the time.
 pub struct PassTimer {
     queries: wgpu::QuerySet,
     resolved: wgpu::Buffer,

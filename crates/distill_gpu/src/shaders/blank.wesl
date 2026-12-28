@@ -1,5 +1,7 @@
-// Fills a sparse field with a single value, which every corner of the cells then holds. The
-// field has no bricks. An object with no mesh starts from such a field.
+// Fills a field with the same value everywhere. An object with no mesh starts from such a field,
+// which `distill_gpu::BlankFields` makes.
+//
+// Only the corners of the cells need the value. No cell gets a brick, because there is no surface.
 
 import package::sparse::{EMPTY, cell_index_of, cells_of, corner_index_of};
 

@@ -1,5 +1,5 @@
-//! Runs a script on the GPU as a step, which reads one sparse field and writes another. It can
-//! also take a rough look at what a script makes. See `step.wesl` and `script_entry.wesl`.
+//! Runs a script on the GPU as a step, which reads one field and writes another. The comments at
+//! the top of `step.wesl` and `script_entry.wesl` explain how this works on the GPU.
 
 use crate::{
     Band, Banded, Building, Script, ScriptValues, SparseSdf,
@@ -16,8 +16,11 @@ use crate::{
 /// `choose` in `step.wesl`.
 const WORKGROUP_SIZE: u32 = 4;
 
-/// A script built for the GPU, with values for its parameters. A [`StepRunner`] can run it on
-/// any grid.
+/// A script that is ready to run on the GPU, with values for its parameters.
+///
+/// [`Script::compile`] checks what the user wrote, and this builds it for the GPU, which can take
+/// seconds. A [`StepRunner`] then runs it, on any grid and as often as needed. When the user only
+/// changes a value, [`Self::with_values`] makes a new step without building anything again.
 #[derive(Clone)]
 pub struct ScriptStep {
     corners: wgpu::ComputePipeline,
@@ -26,7 +29,8 @@ pub struct ScriptStep {
 }
 
 impl ScriptStep {
-    /// Builds `script` to run on `runner` with `values`.
+    /// Builds `script` for the GPU, with these `values`. `runner` is what will run it. In a
+    /// browser, it takes some time to find out whether this worked: see [`Building`].
     pub fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
@@ -43,8 +47,8 @@ impl ScriptStep {
         })
     }
 
-    /// This step with other `values`, which must be able to share its pipelines: see
-    /// [`ScriptValues::share_pipelines`].
+    /// The same step with other `values`, without building it again. This only works for values
+    /// that can [share its pipelines](ScriptValues::share_pipelines).
     pub fn with_values(&self, values: ScriptValues) -> Self {
         debug_assert!(self.values.share_pipelines(&values));
         Self {
@@ -54,9 +58,11 @@ impl ScriptStep {
     }
 }
 
-/// A script built for the GPU, with values for its parameters, for a rough look at what it
-/// makes. It only computes the corners of the cells, and records how far from its input's
-/// surface it reads: see [`StepRunner::corners_work`].
+/// A script that is ready for a rough look, with values for its parameters.
+///
+/// This is a [`ScriptStep`] that only computes the corners of the cells. It shows how far the
+/// script's result reaches, and how far from its input's surface the script reads. The app needs to
+/// know both before the real run. [`StepRunner::corners_work`] runs it.
 #[derive(Clone)]
 pub struct LookStep {
     look: wgpu::ComputePipeline,
@@ -64,7 +70,7 @@ pub struct LookStep {
 }
 
 impl LookStep {
-    /// Builds `script` for a rough look on `runner`, with `values`.
+    /// Builds `script` for a rough look, as [`ScriptStep::new`] does for a run.
     pub fn new(
         device: &wgpu::Device,
         runner: &StepRunner,
@@ -75,7 +81,7 @@ impl LookStep {
             .map(|([look], values)| Self { look, values })
     }
 
-    /// This look with other `values`, as for [`ScriptStep::with_values`].
+    /// The same look with other `values`: see [`ScriptStep::with_values`].
     pub fn with_values(&self, values: ScriptValues) -> Self {
         debug_assert!(self.values.share_pipelines(&values));
         Self {
@@ -106,8 +112,14 @@ fn build<const N: usize>(
     Building::new((pipelines, values), scope)
 }
 
-/// Runs script steps from one sparse field into another: see `script.wesl` and `step.wesl`.
-/// Steps are built for it with [`ScriptStep::new`].
+/// Runs scripts as steps, each of which reads one field and writes another.
+///
+/// Build it once with [`Self::new`], and use it for every script. [`Self::work`] does not run
+/// anything itself: it returns a [`StepWork`], the list of what the GPU has to do, which can be
+/// recorded a part at a time.
+///
+/// A step cannot write to the field that it reads. With two fields, the steps of a pipeline can
+/// take turns: the first reads one and writes the other, and the next goes back.
 pub struct StepRunner {
     read_layout: wgpu::BindGroupLayout,
     write_layout: wgpu::BindGroupLayout,
@@ -133,6 +145,7 @@ pub struct StepRunner {
 const LEAK_ROUNDS: u32 = 6;
 
 impl StepRunner {
+    /// Compiles the shader and builds its passes. Do this once.
     pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         let shader = shader(device, "distill step", shaders::compile(shaders::STEP)?);
         let read_layout = SparseSdf::read_layout(device);
@@ -192,13 +205,16 @@ impl StepRunner {
         })
     }
 
-    /// Plans the work that runs `step` from `input` into `output`, which must be on the same
-    /// grid. It has these parts, which all run on the GPU:
+    /// Plans a run of `step` that reads `input` and writes `output`. Both must be on the same grid.
+    /// The GPU then does this:
     ///
     /// 1. Run the script at every corner of the cells.
-    /// 2. Give a brick to each cell where the output may come within its band.
-    /// 3. Run the script at every voxel of the bricks that fit in the pool.
-    /// 4. Repeat for the cells that the surface leaked into, for a number of rounds.
+    /// 2. Give a brick to each cell that the output's surface comes near.
+    /// 3. Run the script at every voxel of those bricks.
+    /// 4. Look for cells that the surface reaches but that got no brick, and repeat for those.
+    ///
+    /// If there is not enough room in `output` for all the bricks, the field is left with gaps.
+    /// Check this with a [`BrickTally`](crate::BrickTally).
     pub fn work(
         &self,
         device: &wgpu::Device,
@@ -313,22 +329,21 @@ impl StepRunner {
         pipeline_layout(device, "distill step writer", &groups)
     }
 
-    /// Plans a rough look at what `step` makes from `input`: it writes `output` only at the
-    /// corners of the cells, and gives no cell a brick. This is for grids too large for bricks.
+    /// Plans a rough look at what `step` makes of `input`. It writes `output` only at the corners
+    /// of the cells, and gives no cell a brick, so it is quick even on a very large grid.
     ///
-    /// `input` must also hold only corners, as [`crate::Voxelizer::voxelize_corners`] or an
-    /// earlier call to this function leaves it. The step reads its input through those corners,
-    /// so detail finer than a cell is smoothed out.
+    /// `input` must also have only corners, as [`Voxelizer::voxelize_corners`](crate::Voxelizer) or
+    /// an earlier rough look leaves it. Detail finer than a cell is smoothed out.
     ///
-    /// Two results are left in the output's counter:
+    /// A [`BrickTally`](crate::BrickTally) then gives two results:
     ///
-    /// - How many bricks a run on this grid would need for the output to hold its band. Detail
-    ///   too fine for the corners to show is not counted.
-    /// - How far from its input's surface the step reads, counting only reads that matter. A
-    ///   [`crate::BrickTally`] reads this back as [`crate::Reads`]. A read matters if changing
-    ///   its value by `nudge` changes the result. `nudge` should be the [`interpolation_error`]
-    ///   of the grid that the step will run on, which is what a run there uses, or 0 for an
-    ///   input that is exact everywhere.
+    /// - How many bricks a run on this grid would need. Detail that is too fine for the corners to
+    ///   show is not counted.
+    /// - How far from its input's surface the step reads, as [`Reads`](crate::Reads). Only values
+    ///   that matter count, which are those that change the result when they are moved by `nudge`.
+    ///
+    /// `nudge` should be the [`interpolation_error`] of the grid that the step will run on, or 0 if
+    /// the input is exact everywhere.
     pub fn corners_work(
         &self,
         device: &wgpu::Device,
@@ -448,13 +463,13 @@ impl StepRunner {
     }
 }
 
-/// The most by which a value interpolated from the corners of its cell on `grid` can differ from
-/// the field's own value, in model units. This is for a field that changes no faster than a
-/// distance. It equals the largest possible distance to the nearest corner, which is half a
-/// cell's diagonal.
+/// How far off a value can be in a cell without a brick, in model units. Such a value is worked out
+/// from the corners of the cell, so it can be off by as much as the distance to the nearest corner,
+/// which is at most half the cell's diagonal. This is for a field that is no steeper than a real
+/// distance.
 ///
-/// A run changes each value that its step reads outside the input's bricks by this much, to see
-/// whether the result depends on it.
+/// A run uses this to find out whether a step needs exact values where its input has no bricks: it
+/// changes the values that the step read there by this much, and sees whether the result changes.
 pub fn interpolation_error(grid: &distill_core::SdfGrid) -> f32 {
     0.5 * 3.0_f32.sqrt() * distill_core::BRICK as f32 * grid.voxel_size
 }

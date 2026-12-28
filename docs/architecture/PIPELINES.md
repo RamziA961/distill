@@ -104,8 +104,8 @@ in `SparseFields`, and drops a field when all of its handles are gone.
 ## Built-in steps
 
 Two steps need to see more of the model than the one point a script works out, so they are
-built in. The user adds them like any other step. [Built-in steps](BUILT_IN_STEPS.md)
-explains how they work.
+built in. The user adds them like any other step. The docs of each in `distill_gpu` say what
+it is for, and the comment at the top of its shader explains how it works.
 
 - `TrueDistances` measures a field's distances again from its surface, for the steps after
   one that bent or displaced it.

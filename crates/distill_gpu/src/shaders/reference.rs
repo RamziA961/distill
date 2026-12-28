@@ -1,5 +1,6 @@
-//! The library's documentation for script authors: what each module is for, and which functions
-//! it offers. It is taken from the declarations and comments in the modules' own sources.
+//! Describes the library to people and agents who write scripts: what each shader is for, and which
+//! functions it has. All of it comes from the comments in the shaders, so there is nothing else to
+//! keep up to date.
 
 use std::sync::LazyLock;
 
@@ -8,7 +9,7 @@ use wgsl_parse::lexer::{Lexer, Token};
 
 use super::{LIBRARY, PACKAGE, ShaderFile};
 
-/// The library modules that a script can import, as `distill::<name>`.
+/// The shaders of the library that a script can import, as `distill::<name>`.
 pub const SCRIPT_MODULES: [&str; 6] = ["sdf", "space", "noise", "pattern", "lattice", "script"];
 
 /// The start of each line of a function's docs. Only functions meant for scripts have such docs.
@@ -17,13 +18,13 @@ const DOCS: &str = "///";
 /// The line before and after each example in a function's docs.
 const FENCE: &str = "```";
 
-/// The first paragraph of the comment that `source` opens with, as one line. It says what the
-/// module or script is for. `None` if there is no such comment.
+/// What a script or shader is for, in one line: the first paragraph of the comment at its top. This
+/// is `None` if there is no such comment.
 pub fn summary(source: &str) -> Option<String> {
     paragraphs(source).next()
 }
 
-/// The paragraphs of the comment that `source` opens with, each as one line.
+/// The paragraphs of the comment at the top of a script or shader, each as one line.
 pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     let lines = opening_comment(source);
     let paragraphs: Vec<String> = lines
@@ -34,16 +35,16 @@ pub fn paragraphs(source: &str) -> impl Iterator<Item = String> {
     paragraphs.into_iter()
 }
 
-/// A function that scripts can use, as the library declares and documents it.
+/// A function of the library that a script can use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
-    /// The module that the function is in: one of [`SCRIPT_MODULES`].
+    /// The shader that it is in, which is one of [`SCRIPT_MODULES`].
     pub module: &'static str,
     pub name: String,
-    /// What the function does.
+    /// What it does.
     pub about: String,
     pub inputs: Vec<Input>,
-    /// The type that the function returns.
+    /// The type that it returns.
     pub output: String,
     /// Examples of its use. Each is the body of a script's `sdf`.
     pub examples: Vec<String>,
@@ -57,7 +58,7 @@ pub struct Input {
 }
 
 impl Function {
-    /// The function's declaration, such as `sphere(p: vec3<f32>, r: f32) -> f32`.
+    /// How it is declared, such as `sphere(p: vec3<f32>, r: f32) -> f32`.
     pub fn signature(&self) -> String {
         let inputs = self.inputs.iter();
         let inputs: Vec<_> = inputs
@@ -66,7 +67,7 @@ impl Function {
         format!("{}({}) -> {}", self.name, inputs.join(", "), self.output)
     }
 
-    /// The function's full path, such as `distill::sdf::sphere`.
+    /// Its full name, such as `distill::sdf::sphere`.
     pub fn path(&self) -> String {
         format!("{PACKAGE}::{}::{}", self.module, self.name)
     }
@@ -79,8 +80,8 @@ impl Function {
     }
 }
 
-/// Every function that scripts can use, which are those documented with `///`. They are ordered
-/// by module, as in [`SCRIPT_MODULES`].
+/// Every function that a script can use, in the order of [`SCRIPT_MODULES`]. The app lists these
+/// beside the editor. They are the functions with a `///` comment.
 pub fn functions() -> &'static [Function] {
     static FUNCTIONS: LazyLock<Vec<Function>> = LazyLock::new(|| {
         let modules = SCRIPT_MODULES.iter().flat_map(|module| {
@@ -161,8 +162,8 @@ fn parts(docs: &[&str]) -> Result<(String, Vec<String>), &'static str> {
     }
 }
 
-/// A whole script whose `sdf` has `example` as its body. It imports whatever the example uses
-/// from the library.
+/// Makes a whole script from `example`, which is the body of its `sdf` function. Whatever the
+/// example uses from the library is imported.
 pub fn example_script(example: &str) -> String {
     let mut script = String::new();
     for module in SCRIPT_MODULES {
@@ -195,9 +196,9 @@ fn calls(code: &str, name: &str) -> bool {
     })
 }
 
-/// The documentation of `file` for script authors: its opening comment, then each documented
-/// function, with its docs above its declaration. Examples are given as whole scripts, because
-/// they use other modules too.
+/// Everything that a script author needs to know about one shader of the library, as text: the
+/// comment at its top, and each function with its description. Agents get this as a page to read.
+/// Examples are whole scripts, because they can use other shaders too.
 pub fn reference(file: &ShaderFile) -> String {
     let mut out = String::new();
     for line in opening_comment(file.source) {

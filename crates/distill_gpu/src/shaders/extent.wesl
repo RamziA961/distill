@@ -1,13 +1,17 @@
-// Finds how far a field reaches, using only its values at the corners of the cells. It finds the
-// lowest value on each of the grid's six faces. It also finds the box around the corners inside
-// the solid and the points where the surface crosses an edge between two corners. This is a
-// rough look at a pipeline's result over a large grid, used to fit the grid that the pipeline
-// runs on.
+// Finds how far a field reaches, from only the corners of its cells. `distill_gpu::ExtentCheck`
+// runs this in a rough look, to choose a grid that a pipeline's result fits in.
+//
+// It finds:
+//
+// - the lowest value on each of the grid's six faces, which is negative if the solid is cut off
+//   there
+// - the box around the corners inside the solid, and around the points where the surface crosses an
+//   edge between two corners
 //
 // If the two corners of an edge lie on different sides of the surface, the crossing is where a
 // straight line between their values passes zero. This works for a field of any steepness, and
-// places a flat surface exactly. A curved surface that bulges between edges can reach slightly
-// past the crossings, and detail finer than a cell can lie unseen between corners.
+// places a flat surface exactly. A curved surface that bulges between edges can reach slightly past
+// the crossings, and detail finer than a cell can lie unseen between corners.
 
 import package::faces::order_key;
 import package::sparse::{BRICK, cells_of, corner_index_of, corner_voxel_of};

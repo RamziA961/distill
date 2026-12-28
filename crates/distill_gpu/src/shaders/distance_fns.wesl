@@ -1,3 +1,6 @@
+// How far a point is from a triangle and from a box. `voxelize.wesl` uses these to find the point
+// of a mesh that is nearest to a voxel.
+
 /// The point on the triangle abc that is closest to p. The method is from Ericson, Real-Time
 /// Collision Detection, 5.1.5. Mirrors Triangle::closest_point in distill_core.
 fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {

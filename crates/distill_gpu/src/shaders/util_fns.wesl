@@ -1,3 +1,6 @@
+// Where a ray enters and leaves a box. The preview uses this to find the part of a ray that is
+// inside the grid.
+
 import package::common_types::{Box3, RayHit};
 
 /// Intersects a ray with an axis-aligned bounding box (AABB), using the slab method.

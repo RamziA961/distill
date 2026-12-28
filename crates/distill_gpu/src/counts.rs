@@ -1,13 +1,15 @@
-//! What the steps of a run needed and found. Each step counts the bricks it gave out, records
-//! whether they were enough, and measures how far it read. These counters are stored with the
-//! fields that the steps wrote, and are read back from there.
+//! What the steps of a run found out while they ran. Each step counts the bricks that it needed,
+//! notes whether there was room for them, and measures how far from its input's surface it read.
+//! The GPU stores this with the field that the step wrote, and it is read back from there.
 
 use std::sync::Arc;
 
 use crate::{ReadbackError, SparseSdf, readback::WordProbe, wgpu_helpers::readback_buffer};
 
-/// The number of bricks that a field's cells asked for, while it is read back from the GPU. If
-/// the field's pool ran out, the number is larger than the pool.
+/// How many bricks a field needed, while the answer is on its way from the GPU.
+/// [`SparseSdf::record_count`] returns this. If the number is larger than the field's
+/// [`capacity`](SparseSdf::capacity), there was not enough room. See [Getting an answer from the
+/// GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone)]
 pub struct BrickCount(pub(crate) Arc<WordProbe>);
 
@@ -28,63 +30,64 @@ impl BrickCount {
     }
 }
 
-/// What a step found out while writing a field, stored beside the field's brick count. The flags
-/// say whether its pool ran out, whether its surface reaches a cell that got no brick, and
-/// whether the field is whole, which also depends on the steps before it. They mirror the flags
-/// in `sparse.wesl`.
+/// Whether a field came out complete. The step that writes a field sets these.
+///
+/// A step can run out of room for bricks, or miss a cell that its surface reaches. The field then
+/// has gaps, and so may every field that is made from it.
+// These mirror the flags in `sparse.wesl`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FieldFlags(pub u32);
 
 impl FieldFlags {
-    /// The step asked for more bricks than its pool holds.
+    /// The step needed more bricks than there was room for.
     pub const OVERFLOWED: u32 = 1;
-    /// The step's surface comes within the band of a cell that got no brick, even after repeated
-    /// rounds of giving bricks to such cells. A ray march cannot cross the field's empty cells
-    /// in one step. The field can still be read back, and at worst has a hole there.
+    /// The surface reaches a cell that got no brick, even after several attempts to give it one.
+    /// The field can still be used, and at worst has a hole there. It takes longer to draw, because
+    /// a ray cannot skip its empty cells.
     pub const LEAKED: u32 = 4;
-    /// This field, or one that an earlier step read, ran out of bricks, so cells near its
-    /// surface may have none. The field cannot be read back until the run has been repeated with
-    /// enough room.
+    /// This field, or one that an earlier step read, ran out of room, so cells near its surface may
+    /// have no brick. The field cannot be read back. Run the steps again with more room.
     pub const NOT_WHOLE: u32 = 8;
 
+    /// Whether [`Self::OVERFLOWED`] is set.
     pub fn overflowed(self) -> bool {
         self.0 & Self::OVERFLOWED != 0
     }
 
+    /// Whether [`Self::LEAKED`] is set.
     pub fn leaked(self) -> bool {
         self.0 & Self::LEAKED != 0
     }
 
-    /// Whether this field, and every field that an earlier step read, had a brick for every cell
-    /// that asked for one.
+    /// Whether there was room for every brick, in this field and in all those that earlier steps
+    /// read.
     pub fn is_whole(self) -> bool {
         self.0 & Self::NOT_WHOLE == 0
     }
 }
 
-/// What one step of a run needed and found.
+/// What one step of a run found out. The app uses it to decide whether to run the steps again, with
+/// more room for bricks or with a wider [`Band`](crate::Band).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StepCount {
-    /// The number of bricks that the step's cells asked for. If the pool ran out, this is more
-    /// than its capacity.
+    /// How many bricks the step needed. If this is more than there was room for, the field has
+    /// gaps.
     pub bricks: u32,
     pub flags: FieldFlags,
-    /// How far from its input's surface the step read, counting only reads that mattered: see
-    /// [`Reads`].
+    /// How far from its input's surface the step read.
     pub reads: Reads,
 }
 
-/// How far from its input's surface a step read, inside and outside, in model units. Only reads
-/// that changed the step's result count.
+/// How far from its input's surface a step read, on the inside and on the outside, in model units.
+/// Only values that changed the step's result count.
 ///
-/// In a run, this covers the values that the step read outside its input's bricks, at voxels
-/// within its output's band. It is zero if the input held everything the step needed. Otherwise,
-/// it is how far the input should hold values in bricks for the step to be exact (see
-/// `script.wesl`).
+/// This shows how wide the input's [`Band`](crate::Band) has to be. What it means depends on where
+/// it comes from:
 ///
-/// In a rough look, it covers points near the step's own surface. It is how much further the
-/// step read from its input's surface than the point was from its own surface. This is how much
-/// wider the input's band should be than the output's.
+/// - **In a run**, it is zero if the input had a brick everywhere that the step needed one.
+///   Otherwise, it is how far from the surface the input should have bricks.
+/// - **In a rough look**, it is how much wider the input's band should be than the output's. See
+///   [`Band::read_by`](crate::Band::read_by).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Reads {
     pub inside: f32,
@@ -101,7 +104,8 @@ impl Reads {
     }
 }
 
-/// The counts of a run's steps, while they are read back from the GPU.
+/// What the steps of a run found out, while the answer is on its way from the GPU. A [`BrickTally`]
+/// makes this. See [Getting an answer from the GPU](crate#getting-an-answer-from-the-gpu).
 #[derive(Clone)]
 pub struct StepCounts(Arc<WordProbe>);
 
@@ -138,9 +142,11 @@ fn step_counts(words: Vec<u32>) -> Vec<StepCount> {
         .collect()
 }
 
-/// Collects the bricks and flags of each step of a run. They are copied as each step is
-/// recorded, because the steps of a run write to the same few fields in turn, and a field's
-/// counter only keeps the values of the last step that wrote it.
+/// Collects what each step of a run finds out.
+///
+/// The steps of a run take turns writing to the same few fields, and each overwrites what the one
+/// before it noted down. This copies the notes after each step, so that none are lost. Call
+/// [`Self::record`] after each step, and [`Self::finish`] at the end.
 pub struct BrickTally {
     readback: wgpu::Buffer,
     steps: u32,
@@ -148,7 +154,7 @@ pub struct BrickTally {
 }
 
 impl BrickTally {
-    /// A tally for at most `steps` steps.
+    /// Makes room for at most `steps` steps.
     pub fn new(device: &wgpu::Device, steps: u32) -> Self {
         let readback = readback_buffer(
             device,
@@ -162,9 +168,8 @@ impl BrickTally {
         }
     }
 
-    /// Records a copy of `field`'s counter: how many bricks its cells asked for, its flags, and
-    /// how far its step read. Call this right after recording the step that writes the field, as
-    /// the copy follows the work already in `encoder`.
+    /// Records copying what the step that wrote `field` found out. Call this right after recording
+    /// that step, in the same `encoder`.
     pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, field: &SparseSdf) {
         assert!(
             self.recorded < self.steps,
@@ -175,7 +180,7 @@ impl BrickTally {
         self.recorded += 1;
     }
 
-    /// The counts, ready to read back once the encoder is submitted.
+    /// Everything that was collected. Read it once the encoder is submitted.
     pub fn finish(self) -> StepCounts {
         StepCounts(Arc::new(WordProbe::new(self.readback)))
     }

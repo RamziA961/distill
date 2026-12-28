@@ -1,8 +1,18 @@
-//! WESL sources, and how they are compiled to validated naga modules.
+//! The shaders, and how they are compiled.
 //!
-//! The shared modules form the `distill` WESL package. They import each other as `package::...`,
-//! and other shaders import them as `distill::...`. Bevy registers them as embedded shaders
-//! under the same paths, so Bevy materials can import them too.
+//! They are written in WESL, which is WGSL with imports. [`compile_source`] turns a shader and all
+//! that it imports into one that the GPU can run. It checks it as well, so that a mistake is found
+//! before the GPU sees it.
+//!
+//! Some shaders are a library, which others can import: see [`LIBRARY`]. Scripts can only import
+//! those in [`SCRIPT_MODULES`], as `distill::sdf` for example. Bevy knows the library under the
+//! same names, so the app's own materials use it too.
+//!
+//! [`functions`] and [`reference()`] describe the library to people who write scripts, for the
+//! app's panel and for agents. They read the comments in the shaders.
+//!
+//! The modules below are not Rust modules, but the shaders themselves. Each page says how one
+//! works, and has its code at the end. They only exist in these docs.
 
 use std::fmt;
 
@@ -14,20 +24,21 @@ use wesl::{
 
 use crate::format::WHOLE_FLOATS;
 
-/// The WESL package that the shared modules belong to.
+/// The name under which the library is imported, as in `import distill::sdf::box;`.
 pub const PACKAGE: &str = "distill";
 
-/// A WESL module built into this crate.
+/// A shader that is built into this crate.
 #[derive(Clone, Copy, Debug)]
 pub struct ShaderFile {
-    /// The module's name within [`PACKAGE`], e.g. `common_types`.
+    /// Its name, such as `sdf` for `distill::sdf`.
     pub name: &'static str,
+    /// Its code.
     pub source: &'static str,
 }
 
 impl ShaderFile {
-    /// The path under which Bevy registers the module as an embedded shader, so that
-    /// `distill::<name>` refers to it.
+    /// The path that Bevy has to load it from, so that Bevy's own shaders can import it as
+    /// `distill::<name>`.
     pub fn embedded_path(&self) -> String {
         format!("embedded://{PACKAGE}/{}.wesl", self.name)
     }
@@ -49,7 +60,29 @@ macro_rules! shader_file {
     };
 }
 
-/// The modules that other shaders can import.
+/// Adds a page to the docs for each of these shaders, with the comment at the top of its file and
+/// its code. The build script makes the pages.
+macro_rules! shader_pages {
+    ($($name:ident)*) => {
+        $(
+            #[cfg(doc)]
+            #[doc = include_str!(concat!(env!("OUT_DIR"), "/", stringify!($name), ".md"))]
+            pub mod $name {}
+        )*
+
+        /// The shaders that have a page.
+        #[cfg(test)]
+        const PAGES: &[&str] = &[$(stringify!($name)),*];
+    };
+}
+
+shader_pages! {
+    blank common_types distance_fns extent faces lattice noise pattern remove_crumbs script
+    script_entry sdf space sparse sparse_field steepness step true_distances util_fns voxelize
+}
+
+/// The shaders that others can import. `distill_bevy` gives them to Bevy, so that the preview can
+/// use them.
 pub const LIBRARY: [ShaderFile; 11] = [
     shader_file!("common_types"),
     shader_file!("distance_fns"),
@@ -81,17 +114,16 @@ pub use reference::{
     Function, Input, SCRIPT_MODULES, example_script, functions, paragraphs, reference, summary,
 };
 
-/// A shader that failed to compile or validate.
+/// Why a shader could not be compiled.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderError {
     /// What went wrong, in one line.
     pub message: String,
-    /// Where the error is in the module that was given to [`compile_source`]. `None` if the
-    /// error is in another module, or could not be located.
+    /// Where the mistake is in the shader that was given to [`compile_source`]. This is `None` if
+    /// it is in another one, or if it could not be found.
     pub location: Option<SourceLocation>,
-    /// The compiler's full report. Its positions refer to the WGSL that `wesl` produced. They
-    /// differ from the module's own as soon as it has comments, blank lines or different
-    /// formatting.
+    /// Everything that the compiler said. Its line numbers are those of the WGSL that the shader
+    /// was turned into, and differ from the shader's own.
     pub report: String,
 }
 
@@ -164,9 +196,10 @@ fn without_char_range(message: &str) -> String {
         .to_string()
 }
 
-/// A shader that compiled and validated.
+/// A shader that was compiled and found to be correct.
 #[derive(Clone, Debug)]
 pub struct Compiled {
+    /// The compiled shader, in the form that wgpu takes.
     pub module: naga::Module,
     /// The WGSL that `module` was read from. Browsers are given this text instead of the module.
     pub(crate) wgsl: String,
@@ -177,8 +210,8 @@ pub(crate) fn compile(file: ShaderFile) -> Result<Compiled, ShaderError> {
     compile_module(file.module_path(), file.source, None)
 }
 
-/// Compiles `source`, a WESL module that can import `distill::...` modules, and validates the
-/// result. All of its own declarations are kept, even those that no entry point uses.
+/// Compiles a shader that can import from the library, and checks it. Everything that it declares
+/// is kept, even what no entry point uses.
 pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
     let root = ModulePath {
         origin: PathOrigin::Absolute,
@@ -274,6 +307,29 @@ pub(crate) mod tests {
         match module.types[global.ty].inner {
             TypeInner::Array { stride, .. } => stride,
             _ => layouter[global.ty].size,
+        }
+    }
+
+    #[test]
+    fn every_shader_has_a_page() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders");
+        let mut shaders: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .filter_map(|file| {
+                let name = file.unwrap().file_name().into_string().unwrap();
+                name.strip_suffix(".wesl").map(str::to_string)
+            })
+            .collect();
+        shaders.sort();
+        let mut pages = PAGES.to_vec();
+        pages.sort();
+        assert_eq!(pages, shaders, "list each shader in `shader_pages!`");
+        for shader in shaders {
+            let source = std::fs::read_to_string(format!("{folder}/{shader}.wesl")).unwrap();
+            assert!(
+                summary(&source).is_some(),
+                "say what {shader}.wesl is for at its top"
+            );
         }
     }
 

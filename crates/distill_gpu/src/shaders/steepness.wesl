@@ -1,28 +1,29 @@
-// Measures how steep a sparse field is at its surface. The steepness is the most that its value
-// can change over the width of a voxel, which is 1 for a true distance and 2 for a field twice
-// as steep.
+// Measures how steep a field is at its surface. `distill_gpu::SteepnessCheck` runs this, so that
+// the preview knows how far it can trust the field's values.
 //
-// There is one invocation for each voxel of the grid, but only voxels next to a change of sign
-// are measured. Those lie in cells with bricks, so all other cells are skipped. This is where a
-// ray march needs to trust the field's values. A voxelized mesh is exact there. Outside the band
-// around its surface, it is interpolated from its coarse grid, which can overstate a distance by
-// about a voxel near sharp features. Measuring that too would slow down the march for the whole
-// field.
+// The steepness is the most that the value can change over the width of a voxel. It is 1 for a true
+// distance, and 2 for a field twice as steep. To draw a field, the preview moves along each ray by
+// the distance that the field gives. In a field that is too steep, that distance is too long, and
+// the ray could jump through the surface.
+//
+// Only voxels next to the surface are measured, because that is where the exact distance matters.
+// The values further away are interpolated, and can overstate a distance by about a voxel near
+// sharp features. Measuring those too would slow down the drawing of the whole field.
 //
 // Two measures are taken at each voxel, and the larger one is kept:
 //
 // - The largest change to a neighbour along one axis. This catches a jump in any direction.
-// - The length of the gradient from central differences. If the field slopes diagonally, each
-//   axis only shows a part of the slope, which can be up to √3 times less than all of it. The
-//   gradient's length shows all of it. Central differences are used because forward differences
-//   add up across a ridge, where a distance changes direction. With central differences, a true
-//   distance still measures about 1.
+// - The length of the gradient from central differences. If the field slopes diagonally, each axis
+//   only shows a part of the slope, which can be up to √3 times less than all of it. The gradient's
+//   length shows all of it. Central differences are used because forward differences add up across
+//   a ridge, where a distance changes direction. With central differences, a true distance still
+//   measures about 1.
 //
 // Fields are stored as half floats, so each value may be off by up to 1/2048 of itself. Far from
-// the surface, that is a large part of a voxel, enough to make a distance seem half as steep
-// again. The most that rounding can have added is therefore subtracted from each difference. A
-// march may then overestimate its distances by the rounding error, but that is a small share of
-// them, and does no harm.
+// the surface, that is a large part of a voxel, enough to make a distance seem half as steep again.
+// The most that rounding can have added is therefore subtracted from each difference. A ray may
+// then move too far by the rounding error, but that is a small share of the distance, and does no
+// harm.
 
 import package::sparse::{BRICK, EMPTY, cell_index_of, cells_of, field_at};
 import package::sparse_field::{field_table, grid};

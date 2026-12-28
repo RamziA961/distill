@@ -9,14 +9,24 @@ use crate::{
     wgpu_helpers::{buffer_group, uniform_buffer},
 };
 
-/// Everything that a step does on the GPU, in order, as planned by [`crate::StepRunner`] or
-/// [`crate::TrueDistances`].
+/// Everything that the GPU has to do for a step, ready to be recorded a part at a time.
+/// [`StepRunner::work`](crate::StepRunner::work) returns this, and so do the built-in steps.
 ///
-/// The work is divided into items. Each is at most about as much work as a light script does for
-/// the voxels of one brick. The items can be recorded in several submissions, in order, and each
-/// item once. This matters because nothing else is drawn while a submission runs, and a driver
-/// stops one that takes several seconds. A step on a large grid or with a heavy script therefore
-/// must not have to be a single submission.
+/// Nothing else is drawn while the GPU works on a submission, and a driver stops one that takes
+/// several seconds. A large step therefore has to be split over several frames. For this, the work
+/// is divided into items, each about as much as a light script does for one brick. Record all the
+/// items in order, each once, in as many submissions as needed:
+///
+/// ```
+/// # use distill_gpu::StepWork;
+/// fn run(device: &wgpu::Device, queue: &wgpu::Queue, work: &StepWork) {
+///     for first in (0..work.items()).step_by(1000) {
+///         let mut encoder = device.create_command_encoder(&Default::default());
+///         work.record_part(device, &mut encoder, first..first + 1000);
+///         queue.submit([encoder.finish()]);
+///     }
+/// }
+/// ```
 pub struct StepWork {
     label: &'static str,
     /// The buffers to clear before any of the work.
@@ -127,14 +137,13 @@ impl StepWork {
         }
     }
 
-    /// The total number of items.
+    /// How many items the work is divided into.
     pub fn items(&self) -> u32 {
         self.items
     }
 
-    /// Records the items in `part`, in a single pass. A single pass is used because wgpu gives
-    /// each pass its own command buffers, which take about 100 KB of GPU memory and are never
-    /// freed. A dispatch that must run all at once is recorded together with its first item.
+    /// Records the items in `part` into `encoder`. Some of the work cannot be split. It is recorded
+    /// with its first item, so a part can take longer than its number of items suggests.
     pub fn record_part(
         &self,
         device: &wgpu::Device,
@@ -146,6 +155,8 @@ impl StepWork {
                 encoder.clear_buffer(buffer, 0, None);
             }
         }
+        // This is a single pass, because wgpu gives each pass its own command buffers, which take
+        // about 100 KB of GPU memory and are never freed.
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(self.label),
             timestamp_writes: None,

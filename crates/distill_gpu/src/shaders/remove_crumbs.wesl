@@ -1,21 +1,55 @@
-// Removes the small separate pieces of a solid. See distill_gpu's `RemoveCrumbs`, and
-// docs/architecture/BUILT_IN_STEPS.md for how it works as a whole.
+// Finds the separate pieces of a solid, and removes the small ones. The step
+// `distill_gpu::RemoveCrumbs` runs this.
 //
-// Words used here:
-// - Part: voxels inside the solid that are connected within one brick. A cell with no brick
-//   that is entirely inside is also one part. Voxels are connected if they share a face.
-// - Piece: all the parts that are connected across bricks and cells.
-// - Loose: in a piece that is small enough to remove. Everything else is kept.
+// ## Finding the pieces
 //
-// The passes, in order:
+// Two voxels belong together if they are both inside the solid and share a face. Voxels that
+// touch only at an edge or a corner do not.
+//
+// 1. Within each brick, connected voxels are grouped into **parts**. All bricks do this at the
+//    same time, without looking at each other. A cell that is entirely inside the solid has no
+//    brick, and is one part.
+// 2. Parts that touch are joined into **pieces**, across bricks and cells. Every part has a
+//    number, and holds a link to a part with a lower number or to itself. To join two parts,
+//    follow the links of each to the end, and link the end with the higher number to the other.
+//    All parts that are connected then lead to the same end, which stands for the piece. This is
+//    known as union-find.
+// 3. The voxels of each piece are added up. Pieces that are too small are **loose**, and the
+//    others are **kept**.
+//
+// Many joins happen at once. This is safe because a link only ever changes to a lower number, so
+// links cannot form a loop. If two joins change the same link, the one that comes second notices,
+// and joins what the first one put there as well. Long, thin shapes are quick too: a coil does
+// not have to be followed from one end to the other.
+//
+// ## Removing them without a trace
+//
+// It is not enough to mark the voxels of a loose piece as outside. The values around it would
+// still say how far away it is. A later step that grows the model by 2 mm looks for the places
+// where the field says 2 mm, and would bring the piece back.
+//
+// Near a loose piece, this therefore writes the distance to the kept surface. It measures that in
+// the three stages that `true_distances.wesl` explains, with two differences:
+//
+// - It finds and spreads two sets of points, one for the kept surface and one for the loose
+//   pieces. Comparing them shows where a loose piece is close enough to matter.
+// - Its slides ignore loose pieces. The input still contains them, so a slide can wander off the
+//   model and onto a loose piece. A place only counts if the surface is still there when the
+//   loose voxels are taken to be outside. If it is not, the slide goes halfway back and tries
+//   again from there.
+//
+// Everywhere else, the input's values are copied exactly as they were. If nothing is loose, the
+// passes that spread points are skipped.
+//
+// ## The passes, in order
+//
 // 1. `label` and `cells` find the parts.
-// 2. `link` and `link_cells` join parts that touch, which makes the pieces.
+// 2. `link` and `link_cells` join parts that touch.
 // 3. `gather`, `largest` and `judge` add up each piece's voxels and decide which are loose.
 // 4. `find_apart` finds points on the surfaces of the loose and of the kept pieces. The passes
 //    of `true_distances.wesl` spread them, so that each corner knows a nearby point of both.
 // 5. `tell_corners` copies what is known about the loose pieces into a texture.
-// 6. `corners` and `write_bricks` write the output: the input's value, or near a loose piece
-//    the distance to the kept surface.
+// 6. `corners` and `write_bricks` write the output.
 
 import package::script::{
     brick_slot, brick_voxel, corner_voxel, is_brick, is_corner, write_brick, write_corner,
