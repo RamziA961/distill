@@ -75,10 +75,8 @@ order of the steps, the previewed step or the voxelized mesh.
 - **Only one run happens at a time.** A change made during a run is handled by the next one,
   so the model updates while you drag a value.
 - **Changing a value does not build anything.** Building a script for the GPU takes from
-  milliseconds to seconds. The script therefore reads its values while it runs, and is only
-  built again if something else in it changes. The exceptions are parameters that WGSL needs
-  as constants, such as the size of an array, and those that other parameters are worked out
-  from.
+  milliseconds to seconds. The script therefore reads its values while it runs, and is
+  normally only built again if something else in it changes.
 - **A run waits for its scripts.** On the desktop, the app knows immediately whether the GPU
   accepts a script, but in a browser it finds out some time later.
 
@@ -105,9 +103,9 @@ distill finds out:
   cells get bricks too. If a run needs more bricks than it has, it runs again with room for
   more, within the [brick budget](VOXELIZING.md#staying-within-memory).
 - **How far a step reads.** Values are exact only in bricks, so each field needs bricks as
-  far from its surface as the next step reads. A value counts as read only if changing it a
-  little changes the step's result. If a step reads further than was measured before, the
-  run is repeated. For the same steps this distance only grows, so the runs settle.
+  far from its surface as the next step reads. If a step reads further than was measured
+  before, the run is repeated. For the same steps this distance only grows, so the runs
+  settle.
 
 ## What a run reports
 

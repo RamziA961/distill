@@ -19,9 +19,6 @@ follows a ray through the field for each pixel. The box is a child of the model'
 it moves with the model and is removed with it. Its material extends Bevy's
 `StandardMaterial`, so the model is lit like a mesh and hides what is behind it.
 
-The raymarcher and the GPU passes read fields with the same code, `sparse.wesl`. The app
-only replaces the module that says where the field is bound.
-
 What is around the model belongs to the app, and differs between the window and a render,
 which is a picture made for an agent:
 
@@ -54,10 +51,8 @@ section is on. The size and volume are computed on another thread.
 
 ## Drawing only when needed
 
-The window is drawn at the display's refresh rate while a pipeline has not settled, while
-the window receives events, while an image is being captured, and for half a second after
-that. The rest of the time it is drawn ten times a second, so that an open model does not
-keep the GPU busy.
+The window is drawn at the display's refresh rate only while something changes. The rest of
+the time it is drawn a few times a second, so that an open model does not keep the GPU busy.
 
 ## Where to start in the code
 

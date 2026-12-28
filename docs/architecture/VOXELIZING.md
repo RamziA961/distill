@@ -46,8 +46,7 @@ is the `VoxelResolution` (512 by default). Room for the steps is added around it
 cells, so the voxels stay in place. A mesh that is voxelized again with different room can
 then copy the bricks it already had.
 
-A grid that would become too large gets larger voxels instead. The limits are eight times as
-many voxels as without room, and 2,048 along one axis.
+A grid that would become too large gets larger voxels instead.
 
 ## Room for the steps
 
@@ -70,9 +69,6 @@ Three decisions keep this stable:
 - **Too much room is kept.** It does not cost any detail, while a smaller grid would mean
   running everything again. Room therefore shrinks only when there is far more than needed.
 
-Some steps need the whole surface of their input, such as the built-in ones. They get room
-for that input too, even if later steps trim it.
-
 ## Staying within memory
 
 A field may take as much memory as the `BrickBudget` allows (256 MiB by default) and the GPU
@@ -85,9 +81,7 @@ seconds. It always starts from the resolution that was set, so the outcome does 
 on earlier steps.
 
 Corners do not show detail finer than a cell, so the forecast leaves some spare, and every
-run is still checked. What a run took beyond the forecast is used in later forecasts for the
-same scripts. Without this, dragging a value could voxelize the mesh too finely and then
-coarsen it again on every change.
+run is still checked.
 
 ## Fitting in rounds
 
