@@ -16,11 +16,7 @@ use distill_core::{Aabb, ModelUnit, object::SourceFile};
 use distill_protocol::Side;
 
 use super::{History, OpenObject};
-use crate::{
-    command::{CommandError, Outcome},
-    lengths,
-    measure::Reading,
-};
+use crate::{error::UserError, lengths, measure::Reading};
 
 /// The model that a step added now would start from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,11 +59,7 @@ pub struct ModelSize<'w> {
 impl ModelSize<'_> {
     /// The extent of the result of `object`, whose steps are `steps`, or its work box while the
     /// result is empty. This fails as not ready in the same way as [`Self::solid`].
-    pub fn of(
-        &mut self,
-        object: &OpenObject,
-        steps: &[PipelineStep],
-    ) -> Result<Extent, CommandError> {
+    pub fn of(&mut self, object: &OpenObject, steps: &[PipelineStep]) -> Result<Extent, UserError> {
         if let Some(bounds) = self.solid(object, steps)? {
             return Ok(Extent {
                 bounds,
@@ -76,7 +68,7 @@ impl ModelSize<'_> {
             });
         }
         let side = object.box_size().ok_or_else(|| {
-            CommandError::new("The steps leave nothing of the model to add that to.")
+            UserError::new("The steps leave nothing of the model to add that to.")
         })?;
         let half = Vec3::splat(side / 2.0);
         Ok(Extent {
@@ -93,9 +85,9 @@ impl ModelSize<'_> {
         &mut self,
         object: &OpenObject,
         steps: &[PipelineStep],
-    ) -> Result<Vec3, CommandError> {
+    ) -> Result<Vec3, UserError> {
         let bounds = self.solid(object, steps)?.ok_or_else(|| {
-            CommandError::new(
+            UserError::new(
                 "The model is empty, so it has no size. Add a step that makes a shape, or \
                  switch off the one that removes it.",
             )
@@ -110,7 +102,7 @@ impl ModelSize<'_> {
         &mut self,
         object: &OpenObject,
         steps: &[PipelineStep],
-    ) -> Result<Vec3, CommandError> {
+    ) -> Result<Vec3, UserError> {
         match (self.solid(object, steps)?, &object.source) {
             (None, SourceFile::Mesh(mesh)) => {
                 let positions = mesh.positions.iter();
@@ -128,18 +120,18 @@ impl ModelSize<'_> {
         &mut self,
         object: &OpenObject,
         steps: &[PipelineStep],
-    ) -> Result<Option<Aabb>, CommandError> {
+    ) -> Result<Option<Aabb>, UserError> {
         if object.box_size().is_some() && steps.iter().all(|step| !step.enabled) {
             return Ok(None);
         }
         let version = version(object, &self.history);
         match &self.result.measured {
             Some((of, solid)) if *of == version => solid.clone().map_err(|error| {
-                CommandError::new(format!("The model could not be measured: {error}"))
+                UserError::new(format!("The model could not be measured: {error}"))
             }),
             _ => {
                 self.result.asked = true;
-                Err(CommandError::not_ready(
+                Err(UserError::not_ready(
                     "The model is still being measured. Try again once its steps have run.",
                 ))
             }
@@ -166,15 +158,15 @@ pub fn set_size(
     pipelines: Res<Assets<Pipeline>>,
     mut targets: Query<&mut SdfPipeline>,
     mut model: ModelSize,
-) -> Result<Outcome, CommandError> {
-    let mut object = object.ok_or_else(|| CommandError::new("No object is open."))?;
+) -> Result<(), UserError> {
+    let mut object = object.ok_or_else(|| UserError::new("No object is open."))?;
     let mut unit_for = |size: f32| {
         let pipeline = object
             .pipeline(&pipelines)
-            .ok_or_else(|| CommandError::not_ready("The pipeline has not loaded yet."))?;
+            .ok_or_else(|| UserError::not_ready("The pipeline has not loaded yet."))?;
         let sides = model.sides_to_set(&object, &pipeline.steps)?;
         ModelUnit::new(size / along(sides, side), lengths::from_client(unit))
-            .map_err(|error| CommandError::new(format!("Cannot use this size: {error}")))
+            .map_err(|error| UserError::new(format!("Cannot use this size: {error}")))
     };
     let model_unit = size.map(&mut unit_for).transpose()?;
     if object.model_unit != model_unit {
@@ -183,7 +175,7 @@ pub fn set_size(
             target.model_unit = model_unit;
         }
     }
-    Ok(Outcome::Done)
+    Ok(())
 }
 
 /// Measures the result if something asked for its size, once the steps have run. This runs at

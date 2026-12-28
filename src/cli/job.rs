@@ -14,7 +14,8 @@ use distill_bevy::{Pipeline, PipelineStatus, Scripts, SdfPipeline};
 
 use crate::{
     cli::launch::{ExportArgs, Job},
-    command::{self, Command, CommandError, CommandFailed, Outcome},
+    command::{self, Command, CommandFailed, Outcome},
+    error::UserError,
     object::is_object_file,
 };
 
@@ -106,7 +107,7 @@ fn drive(world: &mut World) {
 /// Reports what went wrong. Exits with code 1 if the app should exit after the job.
 fn fail(world: &mut World, problem: &str) {
     eprintln!("{problem}");
-    world.write_message(CommandFailed(CommandError::new(problem)));
+    world.write_message(CommandFailed(UserError::new(problem)));
     finish(world, AppExit::from_code(1));
 }
 

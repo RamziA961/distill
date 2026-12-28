@@ -18,11 +18,12 @@ use file::ObjectError;
 
 use crate::files::{Mark, Writer};
 pub use files::{
-    FileCommand, Models, failure, is_object_file, not_started, run_file_command, save, set_box_size,
+    FileCommand, Models, NewObject, failure, is_object_file, not_started, replace_open, save,
+    save_open, set_box_size,
 };
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use size::{Extent, ModelSize, along, set_size};
-pub use steps::edit_steps;
+pub use steps::{NewStep, StepEdit, add_step, edit_steps, preview_step, set_script, set_values};
 
 mod drafts;
 mod editing;

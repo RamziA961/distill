@@ -6,11 +6,8 @@ use bevy::prelude::*;
 use distill_core::{Field, LengthUnit, surface_nets};
 use distill_protocol::MeshFormat;
 
-use super::{ReadBack, cannot_write, units::MeshUnits};
-use crate::{
-    command::{CommandError, Outcome},
-    files::Writer,
-};
+use super::{Exported, ReadBack, cannot_write, units::MeshUnits};
+use crate::{error::UserError, files::Writer};
 
 /// Turns each of `fields` into a mesh with its numbers in `units`, and writes it into `folder`
 /// under its name, in the given `format`.
@@ -20,7 +17,7 @@ pub(super) fn write_meshes(
     format: MeshFormat,
     units: MeshUnits,
     fields: impl Iterator<Item = (ReadBack, String)>,
-) -> Result<Outcome, CommandError> {
+) -> Result<Exported, UserError> {
     let fields: Vec<(ReadBack, String)> = fields.collect();
     let path = |name: &str| folder.join(format!("{name}.{}", format.extension()));
     writer.claim(fields.iter().map(|(_, name)| path(name)))?;
@@ -57,7 +54,7 @@ pub(super) fn write_meshes(
         }
     }
     if files.is_empty() {
-        return Err(CommandError::new(format!(
+        return Err(UserError::new(format!(
             "Nothing was exported. {}",
             problems.join(" ")
         )));
@@ -71,7 +68,7 @@ pub(super) fn write_meshes(
         true => warn!("{}", about.text),
         false => info!("{}", about.text),
     }
-    Ok(Outcome::Written {
+    Ok(Exported::Files {
         dir,
         files,
         about_size: Some(about.text),

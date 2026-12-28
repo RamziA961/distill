@@ -17,7 +17,8 @@ use distill_core::object::ObjectFileError;
 use web_time::SystemTime;
 
 use crate::{
-    command::{CommandError, CommandFailed},
+    command::CommandFailed,
+    error::UserError,
     files,
     object::{Draft, DraftAnswered, Drafts},
     ui::{
@@ -308,7 +309,7 @@ fn tend(
             Ok(draft) => drafts.restore(draft, wanted.taken),
             Err(error) => {
                 let place = wanted.copy.place();
-                failures.write(CommandFailed(CommandError::new(format!(
+                failures.write(CommandFailed(UserError::new(format!(
                     "Could not restore unsaved changes: the copy cannot be read: {error}. It is \
                      in {place}"
                 ))));

@@ -24,6 +24,7 @@ use crate::{
 
 mod cli;
 mod command;
+mod error;
 mod files;
 mod gpu;
 mod lengths;

@@ -17,7 +17,7 @@ use distill_bevy::{Pipeline, PipelineStep, ScriptSource, SdfPipeline};
 use distill_core::object::{ScriptFile, StepFile};
 
 use super::{Editing, OpenObject, file::step_of};
-use crate::command::{CommandError, Outcome};
+use crate::error::UserError;
 
 use describe::{Merge, describe};
 
@@ -301,14 +301,14 @@ pub fn note_other_changes(
     }
 }
 
-/// Undoes or redoes a change, for the undo and redo commands. Edits that are still settling in
+/// Undoes or redoes a change, and returns what it was. Edits that are still settling in
 /// the editor are put in first, as a change by the user, so they are the first to be undone.
 pub fn move_history(
     In(to): In<Move>,
     mut steps: Steps,
     editing: Option<ResMut<Editing>>,
     mut targets: Query<&mut SdfPipeline>,
-) -> Result<Outcome, CommandError> {
+) -> Result<String, UserError> {
     if let Some(mut editing) = editing {
         editing.flush(&mut steps.sources);
     }
@@ -317,14 +317,14 @@ pub fn move_history(
         .object
         .as_deref()
         .map(|object| (object.pipeline.clone(), object.model))
-        .ok_or_else(|| CommandError::new("No object is open."))?;
+        .ok_or_else(|| UserError::new("No object is open."))?;
     // Check this before moving through the history, because the history must not move if the
     // steps cannot.
     if steps.pipelines.get(&pipeline).is_none() {
-        return Err(CommandError::new("The pipeline has not loaded yet."));
+        return Err(UserError::new("The pipeline has not loaded yet."));
     }
     let (change, restored) = steps.history.step(to).ok_or_else(|| {
-        CommandError::new(match to {
+        UserError::new(match to {
             Move::Undo => "There is nothing to undo.",
             Move::Redo => "There is nothing to redo.",
         })
@@ -336,10 +336,7 @@ pub fn move_history(
     {
         target.preview = None;
     }
-    Ok(match to {
-        Move::Undo => Outcome::Undone { undone: change },
-        Move::Redo => Outcome::Redone { redone: change },
-    })
+    Ok(change)
 }
 
 #[cfg(test)]

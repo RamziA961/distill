@@ -19,12 +19,14 @@ use distill_protocol::{MeshFormat, SliceKind};
 use strum::IntoEnumIterator;
 
 use crate::{
-    command::{CommandError, Outcome, run_sent},
+    command::run_sent,
+    error::UserError,
     files::{self, Picking, starting_in},
     lengths::Lengths,
     object::{ModelSize, OpenObject},
     output::{
-        ExportKind, ExportRequest, Exporting, SlicesAs, snapshot, start_export, units::MeshUnits,
+        ExportKind, ExportRequest, Exported, Exporting, SlicesAs, snapshot, start_export,
+        units::MeshUnits,
     },
     ui::{
         dialog,
@@ -68,7 +70,7 @@ pub struct ExportPanel {
     /// The folder of the last export.
     folder: Option<PathBuf>,
     /// Why the last export failed. This is kept until the next one.
-    error: Option<CommandError>,
+    error: Option<UserError>,
 }
 
 impl Default for ExportPanel {
@@ -98,7 +100,7 @@ enum Stage {
     /// Reading the result back from the GPU.
     Reading(Exporting, Vec<Warning>),
     /// Writing the result on another thread.
-    Writing(Task<Result<Outcome, CommandError>>, Vec<Warning>),
+    Writing(Task<Result<Exported, UserError>>, Vec<Warning>),
 }
 
 impl ExportPanel {
@@ -108,7 +110,7 @@ impl ExportPanel {
     }
 
     /// The request that writes the picked format to `path`.
-    fn request(&self, path: &Path) -> Result<ExportRequest, CommandError> {
+    fn request(&self, path: &Path) -> Result<ExportRequest, UserError> {
         match self.format {
             Format::Mesh(format) => mesh_request(path, format),
             Format::Slices => slices_request(path, self.slices),
@@ -117,7 +119,7 @@ impl ExportPanel {
 }
 
 /// The request that writes a mesh as `format` to the picked `path`.
-fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, CommandError> {
+fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, UserError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
         .chain(["gltf"])
@@ -131,7 +133,7 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, Comman
 }
 
 /// The request that writes slices of `kind` to the single file `path`, which was picked.
-fn slices_request(path: &Path, kind: SliceKind) -> Result<ExportRequest, CommandError> {
+fn slices_request(path: &Path, kind: SliceKind) -> Result<ExportRequest, UserError> {
     let extension = snapshot::extension(kind);
     let (dir, name) = place_to_write(path, extension, &["zip", "png"])?;
     Ok(ExportRequest {
@@ -148,8 +150,8 @@ fn place_to_write(
     path: &Path,
     extension: &str,
     known: &[&str],
-) -> Result<(PathBuf, String), CommandError> {
-    let unusable = || CommandError::new(format!("Cannot write to {}.", path.display()));
+) -> Result<(PathBuf, String), UserError> {
+    let unusable = || UserError::new(format!("Cannot write to {}.", path.display()));
     let file = path.file_name().and_then(|name| name.to_str());
     let file = file.ok_or_else(unusable)?;
     let name = match file.rsplit_once('.') {
@@ -161,7 +163,7 @@ fn place_to_write(
     let written = path.with_file_name(format!("{name}.{extension}"));
     // The dialog asked before replacing the file that was picked, but not this one.
     if written != path && written.exists() {
-        return Err(CommandError::new(format!(
+        return Err(UserError::new(format!(
             "{} is already there. Pick it to replace it, or give another name.",
             written.file_name().unwrap_or_default().display()
         )));
@@ -275,16 +277,16 @@ fn finish_writing(mut panel: ResMut<ExportPanel>) {
 }
 
 /// What an export wrote, and what may be wrong with the model that it wrote.
-type Done = (Outcome, Vec<Warning>);
+type Done = (Exported, Vec<Warning>);
 
 /// The next stage for an export that is at `stage`, or what it wrote if it is done.
-fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, CommandError> {
+fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, UserError> {
     let stage = match stage {
         Stage::Settling { path, model } => {
             let is_open = |object: &OpenObject| object.model() == model;
             if !world.get_resource::<OpenObject>().is_some_and(is_open) {
                 // An agent did this, or the user did it in the window while the steps settled.
-                return Err(CommandError::new(
+                return Err(UserError::new(
                     "Nothing was exported: the object was replaced first.",
                 ));
             }
@@ -314,9 +316,9 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
     Ok(ControlFlow::Continue(stage))
 }
 
-/// A notice that says what was written, according to `outcome`.
-fn saved(outcome: &Outcome) -> Option<Notice> {
-    let Outcome::Written { dir, files, .. } = outcome else {
+/// A notice that says what was written, according to `exported`.
+fn saved(exported: &Exported) -> Option<Notice> {
+    let Exported::Files { dir, files, .. } = exported else {
         return None;
     };
     let names = files.iter().filter_map(|file| file.file_name()?.to_str());
