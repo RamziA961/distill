@@ -72,7 +72,7 @@ pub struct FaceCheck(FieldPass);
 
 impl FaceCheck {
     /// Compiles the shader and builds its passes. Do this once.
-    pub fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device) -> Result<Self, ShaderError> {
         FieldPass::new(
             device,
             shaders::FACES,
@@ -80,6 +80,7 @@ impl FaceCheck {
             &["faces", "solid"],
             FOUND_WORDS,
         )
+        .await
         .map(Self)
     }
 

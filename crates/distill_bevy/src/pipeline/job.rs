@@ -29,11 +29,11 @@ use crate::{
     VoxelizedSdf,
     gpu::{
         jobs::{Encoder, RecordJobs, RenderJob, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
         slabs::{Slabs, record_steps},
     },
     sdf::{FieldHandle, FieldId, Replay, SparseFields, StepRecipe},
-    steps::{GpuSteps, StepProgram, StepsWork},
+    steps::{GpuSteps, Purpose, StepProgram, StepsWork},
 };
 
 pub(super) struct RunJobPlugin;
@@ -41,26 +41,24 @@ pub(super) struct RunJobPlugin;
 impl Plugin for RunJobPlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Run>(app);
+        add_on_demand::<Arc<GpuSteps>>(app);
+        add_on_demand::<FaceCheck>(app);
+        add_on_demand::<SteepnessCheck>(app);
     }
 
     fn finish(&self, app: &mut App) {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        render_app
-            .init_resource::<SparseFields>()
-            .init_resource::<OnDemand<Arc<GpuSteps>>>()
-            .init_resource::<OnDemand<FaceCheck>>()
-            .init_resource::<OnDemand<SteepnessCheck>>()
-            .add_systems(
-                Render,
-                // Do this before any job takes the fields that it reads, or adds those that it
-                // writes.
-                forget_fields
-                    .after(RenderSystems::PrepareAssets)
-                    .before(RecordJobs)
-                    .before(RenderSystems::Render),
-            );
+        render_app.init_resource::<SparseFields>().add_systems(
+            Render,
+            // Do this before any job takes the fields that it reads, or adds those that it
+            // writes.
+            forget_fields
+                .after(RenderSystems::PrepareAssets)
+                .before(RecordJobs)
+                .before(RenderSystems::Render),
+        );
     }
 }
 
@@ -179,7 +177,7 @@ impl PendingRun {
 #[derive(Clone)]
 pub(super) struct Pass {
     pub(super) step: usize,
-    program: Arc<StepProgram>,
+    pub(super) program: Arc<StepProgram>,
     /// How far from its surface the pass's output holds values in bricks.
     pub(super) band: Band,
     input: FieldId,
@@ -242,14 +240,14 @@ struct Recording {
 }
 
 impl Compile for FaceCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
 impl Compile for SteepnessCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
@@ -298,10 +296,13 @@ impl RenderJob for Run {
         // Wait until the voxelizer has made the mesh's field.
         let source_field = fields.get(job.source)?.clone();
         let capacity = job.capacity;
-        let steps = steps.get(device);
+        let face_check = face_check.get_or_compile(device);
+        let steepness_check = steepness_check.get_or_compile(device);
+        let steps = steps.get_or_compile(device)?;
+        let (face_check, steepness_check) = (face_check?, steepness_check?);
         if job.recording.is_none() {
             let programs = job.passes.iter().map(|pass| &pass.program);
-            if !steps.are_built(device, programs) {
+            if !steps.build(device, programs, Purpose::Run) {
                 return None;
             }
             job.recording = Some(job.plan(steps, device, fields));
@@ -323,15 +324,11 @@ impl RenderJob for Run {
         let field = |id: FieldId| fields.get(id).cloned();
         let result = field(job.result).filter(|_| job.check_faces);
         let wgpu_device = device.wgpu_device();
-        let faces = result.map(|result| {
-            let check = face_check.get(device);
-            check.record(wgpu_device, encoder.get(), &result)
-        });
+        let faces = result.map(|result| face_check.record(wgpu_device, encoder.get(), &result));
         let measured: Option<Vec<_>> = job.measure.iter().map(|&id| field(id)).collect();
         let steepness = measured.and_then(|measured| {
             let measured: Vec<&SparseSdf> = measured.iter().map(|field| &**field).collect();
-            let check = steepness_check.get(device);
-            let probe = check.record(wgpu_device, encoder.get(), &measured)?;
+            let probe = steepness_check.record(wgpu_device, encoder.get(), &measured)?;
             Some((probe, job.measure.clone()))
         });
         Some(RunDone {

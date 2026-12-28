@@ -68,6 +68,8 @@ pub(crate) struct StepSet {
     pub(super) scripts: u64,
     /// The program of each step that runs, in order.
     pub(super) programs: Arc<[Arc<StepProgram>]>,
+    /// The number of each of these steps in the pipeline, which also counts those that do not run.
+    pub(super) numbers: Arc<[usize]>,
 }
 
 /// What a step does, or why it passes its input through.
@@ -107,6 +109,9 @@ impl Wanted {
             fingerprint: self.fingerprint(),
             scripts: scripts_fingerprint(self.steps.iter().map(|(key, _)| key)),
             programs: self.programs().cloned().collect(),
+            numbers: (self.running().into_iter().enumerate())
+                .filter_map(|(step, runs)| runs.then_some(step))
+                .collect(),
         }
     }
 

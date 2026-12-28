@@ -6,6 +6,7 @@ use glam::UVec3;
 
 use crate::{
     SparseSdf,
+    compiling::compile,
     shaders::{self, ShaderError, ShaderFile},
     wgpu_helpers::{
         buffer, buffer_group, group_layout, pipeline, pipeline_layout, read_write, readback_buffer,
@@ -28,7 +29,7 @@ pub(crate) struct FieldPass {
 impl FieldPass {
     /// Builds a pipeline for each of `entry_points` in `file`. Together they find `words` words
     /// for each field.
-    pub(crate) fn new(
+    pub(crate) async fn new(
         device: &wgpu::Device,
         file: ShaderFile,
         label: &'static str,
@@ -39,10 +40,13 @@ impl FieldPass {
         let read_layout = SparseSdf::read_layout(device);
         let layout = group_layout(device, label, &[read_write(0)]);
         let pipeline_layout = pipeline_layout(device, label, &[Some(&read_layout), Some(&layout)]);
-        let pipelines = entry_points
-            .iter()
-            .map(|entry_point| pipeline(device, &pipeline_layout, &shader, entry_point, &[]))
-            .collect();
+        let pipelines = compile(device, || {
+            entry_points
+                .iter()
+                .map(|entry_point| pipeline(device, &pipeline_layout, &shader, entry_point, &[]))
+                .collect()
+        })
+        .await;
         Ok(Self {
             label,
             words,

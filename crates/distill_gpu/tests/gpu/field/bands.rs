@@ -7,9 +7,10 @@ use distill_core::{Aabb, BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BrickTally, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
 };
+use futures_lite::future::block_on;
 use glam::{Quat, UVec3, Vec3};
 
-use crate::{gpu, record, voxelize::cube, voxels};
+use crate::{gpu, made, record, voxelize::cube, voxels};
 
 /// A step's script, its values, and the band that its output holds.
 type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);
@@ -24,16 +25,14 @@ struct Pipeline {
 
 impl Pipeline {
     fn new(device: &wgpu::Device, grid: &SdfGrid, scripts: &[PipelineStep]) -> Self {
-        let runner = StepRunner::new(device).unwrap_or_else(|e| panic!("{e}"));
+        let runner = made(StepRunner::new(device));
         let steps = scripts
             .iter()
             .map(|(source, values, band)| {
                 let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
                 let step = script
                     .values(values)
-                    .and_then(|values| {
-                        ScriptStep::new(device, &runner, &script, values).unless_refused()
-                    })
+                    .and_then(|values| block_on(ScriptStep::new(device, &runner, &script, values)))
                     .unwrap_or_else(|e| panic!("{e}"));
                 (step, *band)
             })
@@ -120,7 +119,7 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
             ),
         ],
     );
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let (source, _) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, mesh)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -183,7 +182,7 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
             Band::SURFACE,
         )],
     );
-    let voxelizer = Voxelizer::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let voxelizer = made(Voxelizer::new(&device));
     let (source, _) = voxelizer
         .voxelize(&device, &queue, &bvh, &grid, Band::SURFACE)
         .unwrap_or_else(|e| panic!("{e}"));

@@ -4,7 +4,7 @@ use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{FaceCheck, FaceReport, SparseSdf};
 use glam::{UVec3, Vec3};
 
-use crate::{gpu, voxels};
+use crate::{gpu, made, voxels};
 
 /// A grid with a different size along each axis, so that a mix-up between the axes shows.
 const GRID: SdfGrid = SdfGrid {
@@ -20,7 +20,7 @@ fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> FaceReport {
     let sparse = SparseField::from_dense(&Field::new(*grid, &values).unwrap());
     let sparse = SparseSdf::upload(&device, &queue, &sparse).unwrap();
 
-    let check = FaceCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let check = made(FaceCheck::new(&device));
     let mut encoder = device.create_command_encoder(&Default::default());
     let probe = check.record(&device, &mut encoder, &sparse);
     queue.submit([encoder.finish()]);

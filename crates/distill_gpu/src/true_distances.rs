@@ -4,6 +4,7 @@ use distill_core::SdfGrid;
 
 use crate::{
     Banded, SparseSdf, StepRunner,
+    compiling::compile,
     shaders::{self, ShaderError},
     sparse,
     step::{BrickWriter, Writer},
@@ -75,7 +76,7 @@ pub struct TrueDistances {
 
 impl TrueDistances {
     /// Builds the step to run on `runner`.
-    pub fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
+    pub async fn new(device: &wgpu::Device, runner: &StepRunner) -> Result<Self, ShaderError> {
         const LABEL: &str = "distill true distances";
         let shader = shader(device, LABEL, shaders::compile(shaders::TRUE_DISTANCES)?);
         let prepare_layout = group_layout(
@@ -99,14 +100,26 @@ impl TrueDistances {
         );
         let write = runner.writer_layout(device, &known_layout);
         let pipeline = |entry_point, layout| pipeline(device, layout, &shader, entry_point, &[]);
+        let [seed, find, gather, spread, corners, bricks, rough] = compile(device, || {
+            [
+                pipeline("seed", &prepare),
+                pipeline("find", &prepare),
+                pipeline("gather", &prepare),
+                pipeline("spread", &prepare),
+                pipeline("corners", &write),
+                pipeline("bricks", &write),
+                pipeline("rough", &write),
+            ]
+        })
+        .await;
         Ok(Self {
-            seed: pipeline("seed", &prepare),
-            find: pipeline("find", &prepare),
-            gather: pipeline("gather", &prepare),
-            spread: pipeline("spread", &prepare),
-            corners: pipeline("corners", &write),
-            bricks: pipeline("bricks", &write),
-            rough: pipeline("rough", &write),
+            seed,
+            find,
+            gather,
+            spread,
+            corners,
+            bricks,
+            rough,
             read_layout,
             prepare_layout,
             known_layout,

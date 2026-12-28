@@ -4,7 +4,7 @@ use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{SparseSdf, SteepnessCheck};
 use glam::Vec3;
 
-use crate::{gpu, voxels};
+use crate::{gpu, made, voxels};
 
 /// A grid around a ball of radius 1 at the origin. 37 is not a multiple of the workgroup size.
 fn grid() -> SdfGrid {
@@ -24,7 +24,7 @@ fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Vec<f32> {
         .collect();
     let sparse: Vec<&SparseSdf> = sparse.iter().collect();
 
-    let check = SteepnessCheck::new(&device).unwrap_or_else(|e| panic!("{e}"));
+    let check = made(SteepnessCheck::new(&device));
     let mut encoder = device.create_command_encoder(&Default::default());
     let probe = check.record(&device, &mut encoder, &sparse).unwrap();
     queue.submit([encoder.finish()]);

@@ -24,6 +24,7 @@ mod legends;
 mod library;
 mod measure;
 mod notes;
+mod progress;
 mod search;
 mod section_gizmo;
 mod size;

@@ -133,8 +133,13 @@ The app can also be built for `wasm32-unknown-unknown`, to run in a browser with
 [Trunk](https://trunkrs.dev) builds the page from `web/index.html`. The script
 `web/start.mjs` shows the loading progress on the page, and any error that occurs. The page
 stays covered until the app says that its first complete picture is drawn. If the browser or
-its GPU cannot run the app, it says why and what to do. `mise run test-web` tests that, and
-needs Node.js.
+its GPU cannot run the app, it says why and what to do.
+
+Safari stops drawing while it compiles shaders, even in the background. In Safari, the page
+therefore compiles each one in a worker first, after which Safari has it ready. The script
+`web/compile_apart.mjs` does this, so the app itself does not have to know.
+
+`mise run test-web` tests these scripts, and needs Node.js.
 
 `mise run web-build` creates a folder of files that any web server can serve from any path.
 The files are small to download but slow to build, and the server should compress them.

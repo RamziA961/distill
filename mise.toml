@@ -86,8 +86,8 @@ usage = 'arg "[area]" var=#true help="Only run the tests of these modules, such 
 run = 'cargo test --workspace --features trace -- $(printf " %s::" ${usage_area:-} | sed "s/^ ::$//")'
 
 [tasks.test-web]
-description = "Run the tests of the web page's own script, with Node.js"
-run = "node --test web/start.test.mjs"
+description = "Run the tests of the web page's own scripts, with Node.js"
+run = "node --test web/*.test.mjs"
 
 [tasks.test-gpu]
 description = "Run the tests that need a GPU, one at a time so the desktop stutters less"

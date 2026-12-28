@@ -19,7 +19,7 @@ use crate::{
         jobs::Encoder,
         slabs::{Slabs, record_slabs, record_steps},
     },
-    steps::{GpuSteps, StepProgram, StepsWork},
+    steps::{GpuSteps, Purpose, StepProgram, StepsWork},
     voxelization::GpuVoxelizer,
 };
 
@@ -65,7 +65,7 @@ pub(super) struct Gpu<'a> {
     pub(super) device: &'a RenderDevice,
     pub(super) queue: &'a RenderQueue,
     pub(super) voxelizer: &'a GpuVoxelizer,
-    pub(super) steps: &'a GpuSteps,
+    pub(super) steps: &'a Arc<GpuSteps>,
 }
 
 /// Steps that run only at the corners, partly recorded.
@@ -116,7 +116,7 @@ impl CornersRun {
         let (device, queue) = (gpu.device, gpu.queue);
         let wgpu_device = device.wgpu_device();
         if matches!(self.part, Part::Start)
-            && !(gpu.steps).looks_are_built(device, self.plan.programs.iter())
+            && !(gpu.steps).build(device, self.plan.programs.iter(), Purpose::Corners)
         {
             return false;
         }

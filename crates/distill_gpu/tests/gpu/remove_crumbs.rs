@@ -5,7 +5,7 @@ use distill_core::{Aabb, Field, SdfGrid, Shape, SparseField};
 use distill_gpu::{Band, RemoveCrumbs, TrueDistances};
 use glam::Vec3;
 
-use super::{script_then, voxels};
+use super::{made, script_then, voxels};
 
 fn grid(resolution: u32) -> SdfGrid {
     let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
@@ -30,8 +30,8 @@ fn removing(least: f32, grid: &SdfGrid, script: &str, band: Band) -> [SparseFiel
         &script,
         [band, band],
         |device, runner, input, output| {
-            let distances = TrueDistances::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
-            let crumbs = RemoveCrumbs::new(device, runner).unwrap_or_else(|e| panic!("{e}"));
+            let distances = made(TrueDistances::new(device, runner));
+            let crumbs = made(RemoveCrumbs::new(device, runner));
             crumbs.work(device, runner, &distances, least, input, output)
         },
     )

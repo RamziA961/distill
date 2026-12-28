@@ -17,6 +17,12 @@ wesl = { workspace = true }
 wgsl-parse = { workspace = true }
 wgpu = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wgpu = { workspace = true, features = ["webgpu"] }
+
 [build-dependencies]
 distill_build = { path = "../distill_build" }
 

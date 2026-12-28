@@ -18,10 +18,7 @@ use bevy::{
         lifetimeless::{Read, SRes},
     },
     prelude::*,
-    render::{
-        RenderApp,
-        renderer::{RenderDevice, RenderQueue},
-    },
+    render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_core::SdfGrid;
 use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads, shaders::ShaderError};
@@ -34,7 +31,7 @@ use crate::{
     FieldSource,
     gpu::{
         jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
     },
     steps::GpuSteps,
     voxelization::{GpuVoxelizer, both_looks, closer_grid, fits_gpu, with_inputs},
@@ -54,8 +51,8 @@ pub(super) struct RoughLook {
 }
 
 impl Compile for ExtentCheck {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
-        Self::new(device.wgpu_device())
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
+        Self::new(device.wgpu_device()).await
     }
 }
 
@@ -64,12 +61,7 @@ pub(super) struct RoughPlugin;
 impl Plugin for RoughPlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Look>(app);
-    }
-
-    fn finish(&self, app: &mut App) {
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.init_resource::<OnDemand<ExtentCheck>>();
-        }
+        add_on_demand::<ExtentCheck>(app);
     }
 }
 
@@ -180,12 +172,17 @@ impl RenderJob for Look {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let check = check.get(device);
+        let check = check.get_or_compile(device);
+        let (voxelizer, steps) = (
+            voxelizer.get_or_compile(device),
+            steps.get_or_compile(device),
+        );
+        let check = check?;
         let gpu = Gpu {
             device,
             queue,
-            voxelizer: voxelizer.get(device),
-            steps: steps.get(device),
+            voxelizer: voxelizer?,
+            steps: steps?,
         };
         if let Stage::Sent(sent) = &mut job.stage {
             let found = match sent.poll(device)? {

@@ -42,7 +42,7 @@ use crate::{
     FieldSource,
     gpu::{
         jobs::{Encoder, JobsDone, RenderJob, add_render_jobs},
-        on_demand::{Compile, OnDemand},
+        on_demand::{Compile, OnDemand, add_on_demand},
         slabs::{Slabs, record_slabs},
         support::FieldsUnavailable,
     },
@@ -68,11 +68,11 @@ pub(crate) struct GpuVoxelizer {
 }
 
 impl Compile for GpuVoxelizer {
-    fn compile(device: &RenderDevice) -> Result<Self, ShaderError> {
+    async fn compile(device: RenderDevice) -> Result<Self, ShaderError> {
         let device = device.wgpu_device();
         Ok(Self {
-            meshes: Voxelizer::new(device)?,
-            blanks: BlankFields::new(device)?,
+            meshes: Voxelizer::new(device).await?,
+            blanks: BlankFields::new(device).await?,
         })
     }
 }
@@ -169,7 +169,7 @@ impl RenderJob for Voxelize {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let voxelizer = voxelizer.get(device);
+        let voxelizer = voxelizer.get_or_compile(device)?;
         let (blanks, voxelizer) = (&voxelizer.blanks, &voxelizer.meshes);
         let wgpu_device = device.wgpu_device();
         loop {
@@ -299,6 +299,7 @@ pub struct GpuVoxelizePlugin;
 impl Plugin for GpuVoxelizePlugin {
     fn build(&self, app: &mut App) {
         add_render_jobs::<Voxelize>(app);
+        add_on_demand::<GpuVoxelizer>(app);
         app.add_systems(
             Update,
             (
@@ -311,9 +312,7 @@ impl Plugin for GpuVoxelizePlugin {
 
     fn finish(&self, app: &mut App) {
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app
-                .init_resource::<SparseFields>()
-                .init_resource::<OnDemand<GpuVoxelizer>>();
+            render_app.init_resource::<SparseFields>();
         }
     }
 }

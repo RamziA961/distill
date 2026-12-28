@@ -150,8 +150,8 @@ main world puts a request on an entity, the render world records the work, and t
 is sent back to the main world.
 
 The shaders for this are compiled the first time that a job needs them, not when the app
-starts. The empty scene uses none of them, and a browser can take seconds to compile them,
-during which it draws nothing.
+starts. The empty scene uses none of them, and compiling them can take seconds. This happens
+in the background, and jobs wait for it, so the app goes on drawing.
 
 While work is queued on the GPU, the whole desktop has to wait for it, including other
 programs. Each job is therefore split into slabs of about 10 ms, which are spread over
