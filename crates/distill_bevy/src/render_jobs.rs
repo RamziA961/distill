@@ -159,6 +159,11 @@ impl<J: RenderJob> Default for Jobs<J> {
     }
 }
 
+/// Exists in the render world if the GPU cannot hold fields. No job is recorded then, because the
+/// GPU would refuse its shaders, and Bevy would end the app.
+#[derive(Resource)]
+pub(crate) struct CannotRun;
+
 /// The set in which all jobs are recorded in the render world, after assets have been prepared.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RecordJobs;
@@ -178,6 +183,7 @@ pub(crate) fn add_render_jobs<J: RenderJob>(app: &mut App) {
         .add_systems(
             Render,
             record_jobs::<J>
+                .run_if(not(resource_exists::<CannotRun>))
                 .in_set(RecordJobs)
                 .after(RenderSystems::PrepareAssets)
                 .before(RenderSystems::Render),

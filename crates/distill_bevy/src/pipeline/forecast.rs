@@ -24,6 +24,7 @@ use super::{
 };
 use crate::{
     Coarsened, FieldSource, MeshBand,
+    on_demand::OnDemand,
     render_jobs::{Encoder, RenderJob, RequestId, add_render_jobs},
     steps::SharedSteps,
     voxelization::{FittedGrid, GpuVoxelizer, fits_gpu},
@@ -125,8 +126,8 @@ impl RenderJob for ForecastJob {
     /// The grid where the steps fit, or `None` if the bricks could not be counted.
     type Done = Option<Fit>;
     type Param = (
-        Option<SRes<GpuVoxelizer>>,
-        Option<SRes<SharedSteps>>,
+        SRes<OnDemand<GpuVoxelizer>>,
+        SRes<OnDemand<SharedSteps>>,
         SRes<RenderQueue>,
     );
 
@@ -152,14 +153,11 @@ impl RenderJob for ForecastJob {
         device: &RenderDevice,
         encoder: &mut Encoder,
     ) -> Option<Self::Done> {
-        let (Some(voxelizer), Some(steps)) = (voxelizer, steps) else {
-            return Some(None);
-        };
         let gpu = Gpu {
             device,
             queue,
-            voxelizer,
-            steps: &steps.0,
+            voxelizer: voxelizer.get(device),
+            steps: &steps.get(device).0,
         };
         if let Stage::Sent(counts, fitted) = &job.stage {
             let corners = match counts.poll(device)? {

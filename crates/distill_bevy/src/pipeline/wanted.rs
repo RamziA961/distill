@@ -121,17 +121,6 @@ impl Wanted {
         self.steps.iter().map(runs).collect()
     }
 
-    /// The same, but with no step running. Each step that would have run gives `error` as the
-    /// reason.
-    pub(super) fn refused(mut self, error: &StepError) -> Self {
-        for (_, plan) in &mut self.steps {
-            if plan.program().is_some() {
-                *plan = StepPlan::Pass(Some(error.clone()));
-            }
-        }
-        self
-    }
-
     /// The program of each step that runs, in order.
     pub(super) fn programs(&self) -> impl Iterator<Item = &Arc<StepProgram>> {
         self.steps.iter().filter_map(|(_, plan)| plan.program())

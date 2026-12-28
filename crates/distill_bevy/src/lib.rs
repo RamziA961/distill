@@ -78,6 +78,7 @@ use bevy::{app::PluginGroupBuilder, prelude::*};
 
 mod bvh;
 mod gpu_types;
+mod on_demand;
 mod pipeline;
 mod preview;
 mod render_jobs;
@@ -104,8 +105,8 @@ pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptSource, Scripts};
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use source::FieldSource;
 pub use voxelization::{
-    BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, GridRoom, MeshBand, Sides, VoxelResolution,
-    VoxelizeTargetMarker, VoxelizedSdf,
+    BRICK_BYTES, BrickBudget, Coarsened, FACE_NAMES, FieldsUnavailable, GridRoom, MeshBand, Sides,
+    VoxelResolution, VoxelizeTargetMarker, VoxelizedSdf,
 };
 
 use bvh::BvhPlugin;

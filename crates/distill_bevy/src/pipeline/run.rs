@@ -42,12 +42,12 @@ use super::{
     fields::{Shown, shown},
     fitting::Fitting,
     forecast::with_slack,
-    job::{PendingRun, Run, RunJobPlugin, StepsUnavailable},
+    job::{PendingRun, Run, RunJobPlugin},
     outputs::{
         Asked, StepOutputs, forget_old_grid, read_steepness, release_fields, update_preview,
     },
     reads::StepReads,
-    status::{PipelineStatus, StepError, explain, settle},
+    status::{PipelineStatus, explain, settle},
     wanted::{PipelineAssets, Wanted},
 };
 use crate::{
@@ -124,7 +124,6 @@ fn queue_runs(
     mut commands: Commands,
     assets: PipelineAssets,
     limit: BrickLimit,
-    unavailable: Option<Res<StepsUnavailable>>,
     mut query: Query<RunState>,
 ) {
     for (entity, voxelized, mut status, mut outputs, pending, room, fitting, pipeline) in
@@ -147,10 +146,6 @@ fn queue_runs(
                 let reads = reads_of(&mut reads, &wanted);
                 (Some(pipeline), wanted, reads)
             }
-        };
-        let wanted = match unavailable {
-            Some(_) => wanted.refused(&StepError::Unavailable),
-            None => wanted,
         };
         let running = wanted.running();
         let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
