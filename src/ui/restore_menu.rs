@@ -19,6 +19,7 @@ const NOTICE: &str = "unsaved changes";
 /// How long the notice is shown, in seconds.
 const NOTICE_SECONDS: f32 = 10.0;
 
+/// Tells the user when the app starts that changes were left behind.
 pub struct RestoreMenuPlugin;
 
 impl Plugin for RestoreMenuPlugin {

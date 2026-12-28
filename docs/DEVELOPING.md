@@ -49,6 +49,11 @@ have their own test targets: `gpu` in `distill_gpu`, and `headless` in `distill_
 the app. They are built only with the `gpu-tests` feature, and they fail on a machine
 without a GPU.
 
+The tests in `tests/code` read our own code as text, and check rules that the compiler does
+not know: which parts may use which others, that everything public has a single path, that
+each file says what it is for, and that public types and functions have a comment.
+`tests/docs.rs` checks the paths and links in the docs.
+
 While you work, run only the tests for the areas you changed, such as
 `mise run test-gpu budget true_distances`. An area is the name of a test file, or of a
 folder of them: `drawing`, `field` and `grid` each hold several. A test that is also about

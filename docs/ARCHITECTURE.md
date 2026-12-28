@@ -26,7 +26,8 @@ makes one of these pages out of date, update the page in the same change.
 ## Rules
 
 The code always follows these rules, and many design choices depend on them. Only change one
-deliberately, and say why in the pull request.
+deliberately, and say why in the pull request. The tests in `tests/code` check those about
+which part may use which other.
 
 - **Every change to the object goes through `command::run`** as a `Command`, no matter who
   sends it. This way the editor, the keys, the control server and the MCP server can all do

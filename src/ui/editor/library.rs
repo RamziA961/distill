@@ -44,6 +44,7 @@ const CARDS_HEIGHT: f32 = 3.0 * (PICTURE.y + CARD_MARGIN + TITLE_HEIGHT) + 2.0 *
 /// same.
 const ABOUT_HEIGHT: f32 = 84.0;
 
+/// Adds the window for adding a step.
 pub struct LibraryPlugin;
 
 impl Plugin for LibraryPlugin {

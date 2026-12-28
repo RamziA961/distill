@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Everything in the file.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Settings {
@@ -14,6 +15,7 @@ pub struct Settings {
     pub agents: Option<Agents>,
 }
 
+/// What agents may do.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Agents {

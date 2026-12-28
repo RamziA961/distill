@@ -25,6 +25,7 @@ const GRAB_PIXELS: f32 = 10.0;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct SectionGizmos;
 
+/// Adds the handles on the section plane.
 pub struct SectionGizmoPlugin;
 
 /// The system that moves the section with its handles. Anything else in the view that uses the

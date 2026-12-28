@@ -38,6 +38,7 @@ use crate::{
     warnings::{ModelWarnings, Warning},
 };
 
+/// Adds the panel for exporting the model.
 pub struct ExportPanelPlugin;
 
 impl Plugin for ExportPanelPlugin {

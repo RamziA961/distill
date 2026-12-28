@@ -22,6 +22,7 @@ const FADE: f32 = 0.6;
 const LONGEST_FRAME: f32 = 0.1;
 const GAP: f32 = space::SMALL;
 
+/// Draws the notices that other parts of the UI ask for.
 pub struct NoticePlugin;
 
 impl Plugin for NoticePlugin {

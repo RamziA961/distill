@@ -22,6 +22,7 @@ pub enum Tone {
 }
 
 impl Tone {
+    /// The colours of the message.
     pub fn role(self) -> Role {
         match self {
             Self::Error => ERROR,
@@ -30,6 +31,7 @@ impl Tone {
         }
     }
 
+    /// The icon in front of the message.
     pub fn icon(self) -> Icon {
         match self {
             Self::Error | Self::Warning => Icon::Failed,

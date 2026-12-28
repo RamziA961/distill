@@ -18,6 +18,7 @@ use crate::{
 /// The width of the page without its margins, in logical pixels.
 const WIDTH: f32 = 480.0;
 
+/// Adds the page on connecting an agent.
 pub struct ConnectPlugin;
 
 impl Plugin for ConnectPlugin {

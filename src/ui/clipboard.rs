@@ -13,6 +13,7 @@ use crate::ui::notice::{Kind, Notice, Notices};
 #[cfg(target_family = "wasm")]
 mod browser;
 
+/// Reads the clipboard for whichever field asks for it.
 pub struct ClipboardPlugin;
 
 impl Plugin for ClipboardPlugin {

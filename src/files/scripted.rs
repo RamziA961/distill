@@ -40,10 +40,12 @@ pub fn suggested() -> Option<String> {
     SUGGESTED.take()
 }
 
+/// Stands in for the dialog that asks which file to read.
 pub fn pick_to_read(_: AsyncFileDialog) -> Picking<Picked> {
     picked(|path| Picked { path })
 }
 
+/// Stands in for the dialog that asks where to write a file, and keeps the suggested `name`.
 pub fn pick_to_write(_: AsyncFileDialog, name: String) -> Picking<PathBuf> {
     SUGGESTED.set(Some(name));
     picked(|path| path)
