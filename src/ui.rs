@@ -10,6 +10,7 @@ pub mod export_panel;
 pub mod keymap;
 pub mod length_field;
 pub mod notice;
+pub mod object_window;
 #[cfg(not(target_family = "wasm"))]
 pub mod settings;
 pub mod start;

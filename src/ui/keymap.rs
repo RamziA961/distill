@@ -22,8 +22,8 @@ use bevy_egui::{
 
 use crate::{
     command::{Command, RunCommand},
-    object::{FileCommand, FileRequest},
-    ui::{dialog, theme::space},
+    object::FileCommand,
+    ui::{dialog, object_window::FileRequest, theme::space},
     view::camera::{MainCamera, pointer::pointer_over_view},
 };
 

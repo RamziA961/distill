@@ -12,16 +12,14 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
-use super::{
-    Actor, DraftAnswered, FileCommand, OpenObject,
-    drafts::RestoreDraft,
-    files::{Models, failure, is_object_file, not_started, save},
-};
+use super::{dialog, export_panel::ExportPanel, theme};
 use crate::{
     command::{CommandFailed, run_sent},
     files::{self, Picked, Picking, is_written_since, starting_in},
-    object::examples::Example,
-    ui::{dialog, export_panel::ExportPanel, theme},
+    object::{
+        Actor, DraftAnswered, FileCommand, Models, OpenObject, RestoreDraft, examples::Example,
+        failure, is_object_file, not_started, save,
+    },
 };
 
 /// What the window adds: opening a first object or mesh, the file dialogs, the questions about
@@ -85,7 +83,7 @@ pub struct OpenExample(pub &'static Example);
 
 /// What the window is waiting for the user to answer, and what went wrong.
 #[derive(Resource, Default)]
-pub(super) struct Prompts {
+struct Prompts {
     asking: Asking,
     error: Option<String>,
     /// A draft that was asked for, and how far it has got.
@@ -105,14 +103,15 @@ enum Restoring {
 
 /// Whether the window is waiting for the user, or will be once a draft is opened.
 #[derive(SystemParam)]
-pub(super) struct Waiting<'w> {
+pub struct Waiting<'w> {
     // Neither of these exists without a window.
     prompts: Option<Res<'w, Prompts>>,
     exporting: Option<Res<'w, ExportPanel>>,
 }
 
 impl Waiting<'_> {
-    pub(super) fn is_waiting(&self) -> bool {
+    /// Whether a draft that is asked for now would have to wait for the user too.
+    pub fn is_waiting(&self) -> bool {
         let asking = |prompts: &Res<Prompts>| !matches!(prompts.asking, Asking::Nothing);
         let picking = |exporting: &Res<ExportPanel>| exporting.is_picking();
         self.prompts.as_ref().is_some_and(asking) || self.exporting.as_ref().is_some_and(picking)
@@ -283,7 +282,7 @@ fn handle_requests(
                 let Some(object) = desk.object.as_deref() else {
                     continue;
                 };
-                if command == FileCommand::SaveAs || object.path.is_none() {
+                if command == FileCommand::SaveAs || object.path().is_none() {
                     let picking = pick_where_to_save(object);
                     desk.prompts.asking = Asking::WhereToSave(picking);
                 } else {
@@ -353,7 +352,7 @@ fn answer_restore(mut prompts: ResMut<Prompts>, mut answers: MessageWriter<Draft
 
 /// A dialog of the system, which starts in the folder of the open object.
 fn dialog_beside(object: Option<&OpenObject>) -> rfd::AsyncFileDialog {
-    starting_in(object.and_then(|object| object.path.as_deref()?.parent()))
+    starting_in(object.and_then(|object| object.path()?.parent()))
 }
 
 /// Asks which file to open with `command`, which is Open or ImportMesh.
@@ -449,7 +448,7 @@ fn show_title(
     let title = match object {
         Some(object) => {
             let star = if unsaved { " *" } else { "" };
-            format!("{}{star} — distill", object.name)
+            format!("{}{star} — distill", object.name())
         }
         None => "distill".to_string(),
     };
@@ -467,10 +466,12 @@ fn draw_prompts(
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     if let Asking::Unsaved { answer, .. } = &mut prompts.asking {
-        let name = object.as_ref().map_or("The object", |object| &object.name);
+        let name = object.as_ref().map_or("The object", |object| object.name());
         // The user could still cancel a download, and the object would then be gone.
-        let can_save =
-            files::ON_DISK && object.as_ref().is_some_and(|object| object.path.is_some());
+        let can_save = files::ON_DISK
+            && object
+                .as_ref()
+                .is_some_and(|object| object.path().is_some());
         let (title, body) = if can_save {
             (
                 format!("Save changes to {name}?"),

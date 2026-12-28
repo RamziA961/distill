@@ -36,10 +36,7 @@ use bevy_egui::{
 use egui::accesskit::{Rect, Role};
 use kittest::{AccessKitNode, NodeT, Queryable, State};
 
-use crate::{
-    object::First,
-    ui::{editor::BLANK, theme::Icon},
-};
+use crate::ui::{editor::BLANK, object_window::First, theme::Icon};
 
 /// The app, running for a test.
 struct TestApp {

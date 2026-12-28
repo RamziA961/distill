@@ -109,7 +109,9 @@ fn the_dialog_goes_when_something_else_opens_an_object() {
     let mut app = starting();
     app.app
         .world_mut()
-        .write_message(crate::object::FileRequest(crate::object::FileCommand::New));
+        .write_message(crate::ui::object_window::FileRequest(
+            crate::object::FileCommand::New,
+        ));
     app.settle();
     assert!(!app.shows(TITLE));
 }

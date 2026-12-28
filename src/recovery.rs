@@ -22,6 +22,7 @@ use crate::{
     object::{Draft, DraftAnswered, Drafts},
     ui::{
         notice::{Kind, Notice, Notices},
+        object_window::Waiting,
         theme::Icon,
     },
 };
@@ -278,12 +279,13 @@ fn find_lost(mut recovery: ResMut<Recovery>) {
 fn tend(
     mut recovery: ResMut<Recovery>,
     mut drafts: Drafts,
+    waiting: Waiting,
     mut answered: MessageReader<DraftAnswered>,
     mut notices: ResMut<Notices>,
     mut failures: MessageWriter<CommandFailed>,
 ) {
     let recovery = &mut *recovery;
-    recovery.must_wait = drafts.must_wait();
+    recovery.must_wait = waiting.is_waiting();
     let answer = answered.read().last();
     if let Some(answer) = answer
         && let Some(Wanted { copy, .. }) = recovery.wanted.take()

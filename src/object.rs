@@ -12,17 +12,17 @@ use distill_core::{
     object::{ObjectFile, SourceFile, StepFile},
 };
 
-pub use drafts::{Draft, DraftAnswered, Drafts};
+pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
 pub use editing::{Editing, EditingPlugin, OpenScript};
 use file::ObjectError;
 
 use crate::files::{Mark, Writer};
-pub(crate) use files::is_object_file;
-pub use files::{FileCommand, run_file_command, set_box_size};
+pub use files::{
+    FileCommand, Models, failure, is_object_file, not_started, run_file_command, save, set_box_size,
+};
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::edit_steps;
-pub use window::{FileRequest, First, ObjectWindowPlugin, OpenExample};
 
 mod drafts;
 mod editing;
@@ -34,7 +34,6 @@ pub mod operation;
 pub mod ready_made;
 mod size;
 mod steps;
-mod window;
 
 /// The open object and its history, with or without a window.
 pub struct ObjectPlugin;
@@ -91,7 +90,6 @@ impl OpenObject {
     }
 
     /// The name that the window's title shows, which is the object's file name.
-    #[cfg(not(target_family = "wasm"))]
     pub fn name(&self) -> &str {
         &self.name
     }

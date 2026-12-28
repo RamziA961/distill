@@ -52,13 +52,13 @@ pub struct Models<'w, 's> {
 
 impl Models<'_, '_> {
     /// Whether `object` has unsaved changes.
-    pub(super) fn unsaved(&self, object: &OpenObject) -> bool {
+    pub fn unsaved(&self, object: &OpenObject) -> bool {
         object.unsaved(&self.pipelines, &self.sources)
     }
 
     /// `object` in its current state, including edits that are still settling in the editor, if
     /// it has unsaved changes. The edits continue to settle.
-    pub(super) fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
+    pub fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
         let mut steps = object.steps(&self.pipelines, &self.sources)?;
         if let Some((typed_in, text)) = self.editing.as_ref().and_then(|editing| editing.typing())
             && let Some(pipeline) = self.pipelines.get(&object.pipeline)
@@ -85,7 +85,7 @@ impl Models<'_, '_> {
 
     /// Puts edits that are still settling in the editor into `object`, because they are part of
     /// what is saved or lost.
-    pub(super) fn flush_edits(&mut self, object: Option<&mut OpenObject>) {
+    pub fn flush_edits(&mut self, object: Option<&mut OpenObject>) {
         let Some(editing) = self.editing.as_mut() else {
             return;
         };
@@ -118,7 +118,7 @@ impl Models<'_, '_> {
 
     /// Opens the object file or imports the mesh at `path`, whose content is `contents`, in
     /// place of `old`.
-    pub(super) fn load(
+    pub fn load(
         &mut self,
         command: FileCommand,
         path: &Path,
@@ -152,7 +152,7 @@ impl Models<'_, '_> {
     }
 
     /// Opens a copy of `example` in place of `old`. It has no file, so saving it asks where to.
-    pub(super) fn open_example(
+    pub fn open_example(
         &mut self,
         example: &Example,
         old: Option<&OpenObject>,
@@ -168,7 +168,7 @@ impl Models<'_, '_> {
 
     /// Starts an object without a mesh or steps, in place of `old`. The sides of its work box
     /// are `size` model units long, or as long as the default.
-    pub(super) fn start_blank(
+    pub fn start_blank(
         &mut self,
         size: Option<f32>,
         old: Option<&OpenObject>,
@@ -190,7 +190,7 @@ impl Models<'_, '_> {
 
     /// Puts `draft` in place of `old`. Unless it is `saved`, it has changes to save. `mark` is
     /// that of the file at its path.
-    pub(super) fn replace(
+    pub fn replace(
         &mut self,
         old: Option<&OpenObject>,
         draft: Draft,
@@ -311,13 +311,13 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 /// Whether `path` has the name of an object file, as opposed to a mesh.
-pub(crate) fn is_object_file(path: &Path) -> bool {
+pub fn is_object_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(OBJECT_EXTENSION))
 }
 
 /// Why `command` failed for `path`, as text for the user.
-pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
+pub fn failure(command: FileCommand, path: &Path, error: &ObjectError) -> String {
     let verb = match command {
         FileCommand::New => "start",
         FileCommand::Open => "open",
@@ -328,7 +328,7 @@ pub(super) fn failure(command: FileCommand, path: &Path, error: &ObjectError) ->
 }
 
 /// Why an object without a mesh could not be started, as text for the user.
-pub(super) fn not_started(error: &ObjectError) -> String {
+pub fn not_started(error: &ObjectError) -> String {
     format!("Could not start an object: {error}")
 }
 
@@ -404,7 +404,7 @@ pub fn set_box_size(
 /// Saves `object` at `path`, or where it was last saved. If `path` does not have the extension
 /// of an object file, it is added. An agent only replaces the object's own file, and only if it
 /// is as it was, unless it is to `overwrite` any.
-pub(super) fn save(
+pub fn save(
     object: Option<&mut OpenObject>,
     path: Option<PathBuf>,
     models: &Models,

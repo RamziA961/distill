@@ -11,8 +11,11 @@ use crate::{
         headless, job,
         launch::{Job, Launch, LaunchCommand},
     },
-    object::First,
-    ui::{clipboard, editor, export_panel, keymap, notice, start},
+    ui::{
+        clipboard, editor, export_panel, keymap, notice,
+        object_window::{self, First},
+        start,
+    },
     view::{
         camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
         lighting, scene, source_view,
@@ -158,7 +161,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             keymap::KeymapPlugin,
             notice::NoticePlugin,
             object::ObjectPlugin,
-            object::ObjectWindowPlugin {
+            object_window::ObjectWindowPlugin {
                 first: first.clone(),
             },
         ))

@@ -203,7 +203,7 @@ read resources.
 | Recovery | `src/recovery.rs`; when to look for changes in `src/recovery/timing.rs`; the copies in `src/recovery/store.rs`, on disk (`disk.rs`) or in a browser (`browser.rs`); `Drafts` in `src/object/drafts.rs` |
 | Step edits | `src/object/steps.rs`; what the user is typing, before it is put in, in `src/object/editing.rs` |
 | History | `src/object/history.rs` |
-| Dialogs and the window's title | `src/object/window.rs`; how they look in `src/ui/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
+| Dialogs and the window's title | `src/ui/object_window.rs`; how they look in `src/ui/dialog.rs`; the user's files and the dialogs that pick them in `src/files.rs`, on disk or in a browser |
 | Editor | `src/ui/editor.rs`: its panels in `src/ui/editor/layout.rs`, toolbar in `src/ui/editor/toolbar.rs`, view cube in `src/ui/editor/view_cube.rs`, key in `src/ui/editor/legends.rs`, window for adding a step in `src/ui/editor/library.rs`, library functions beside the script in `src/ui/editor/layout/functions.rs`, fields to type in and their menu in `src/ui/editor/text_field.rs` |
 | What may be wrong with the model | `src/warnings.rs`, drawn by `src/ui/warning_list.rs`, for the 3D view, the Export panel, the notice after an export and the status |
 | The window's look | `src/ui/theme.rs` for text sizes, spacing and padding, `src/ui/theme/palette.rs` for colours, `src/ui/theme/icon.rs` for icons, and `src/ui/theme/parts.rs` for what panels and dialogs are built from |

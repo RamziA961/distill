@@ -7,7 +7,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_core::object::ObjectFile;
 use web_time::SystemTime;
 
-use super::{ObjectError, OpenObject, files::Models, window::Waiting};
+use super::{ObjectError, OpenObject, files::Models};
 
 /// An object at a certain moment, with everything that is needed to open it again in exactly
 /// that state.
@@ -40,12 +40,13 @@ impl Draft {
     }
 }
 
-/// Asks to open a draft in place of the open object.
+/// Asks to open a draft in place of the open object. The window does this, because it may have to
+/// ask the user about unsaved changes first.
 #[derive(Message, Clone)]
-pub(super) struct RestoreDraft {
-    pub(super) draft: Draft,
+pub struct RestoreDraft {
+    pub draft: Draft,
     /// The time at which the object was in the state of the draft.
-    pub(super) taken: SystemTime,
+    pub taken: SystemTime,
 }
 
 /// What happened to the draft that was last asked for, once this is known.
@@ -61,7 +62,6 @@ pub struct Drafts<'w, 's> {
     object: Option<Res<'w, OpenObject>>,
     models: Models<'w, 's>,
     restore: MessageWriter<'w, RestoreDraft>,
-    waiting: Waiting<'w>,
 }
 
 impl Drafts<'_, '_> {
@@ -73,12 +73,6 @@ impl Drafts<'_, '_> {
             Some(object) => self.models.unsaved_draft(object),
             None => Ok(None),
         }
-    }
-
-    /// Whether the window is waiting for the user. If a draft were asked for now, it would have
-    /// to wait too.
-    pub fn must_wait(&self) -> bool {
-        self.waiting.is_waiting()
     }
 
     /// Opens `draft`, which is from the time `taken`, in place of the open object. Its changes
