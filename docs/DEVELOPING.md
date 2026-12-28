@@ -72,7 +72,7 @@ GPU driver. CI has no real GPU, so it runs the GPU tests in three ways:
 
 - **On every pull request,** the tests of `distill_gpu` that are not slow.
 - **Every night,** if `main` has changed, all tests that are not slow.
-- **On demand,** the "GPU tests" workflow on any branch, for all areas or only some, with or
+- **On demand,** the "Nightly" workflow on any branch, for all areas or only some, with or
   without the slow tests.
 
 Run all of them with `mise run test-gpu` before you open a pull request that touches GPU
@@ -173,6 +173,7 @@ wait for the GPU, start threads or read the clock with `std::time::Instant`, so 
 Pages. The page that `mise run web-build` creates is served at
 <https://ramzia961.github.io/distill/>, and the documentation from `mise run docs` is served
 under `docs/`. The workflow runs when CI passes on `main`, and can also be started by hand.
+GitHub lists each time the website was published under the environment `distill-web`.
 
 ## Cargo features
 

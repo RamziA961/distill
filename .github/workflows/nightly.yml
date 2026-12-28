@@ -1,6 +1,6 @@
 # Runs the GPU tests on Mesa's software Vulkan driver, because GitHub's free Linux runners have
 # no GPU. This is slow, so it only runs at night if main has changed, and on demand.
-name: GPU tests
+name: Nightly
 
 on:
   schedule:
@@ -40,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow gpu.yml --event schedule \
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --event schedule \
             --status success --limit 1 --json headSha --jq '.[].headSha')
           if [[ $GITHUB_EVENT_NAME == schedule && $passed == "$GITHUB_SHA" ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -48,8 +48,8 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
-    name: Build
+  build-linux:
+    name: Build (Linux)
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
@@ -64,9 +64,9 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  test:
-    name: Test ${{ matrix.part }} of 8
-    needs: build
+  test-gpu-linux:
+    name: Full GPU tests (Linux, ${{ matrix.part }} of 8)
+    needs: build-linux
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

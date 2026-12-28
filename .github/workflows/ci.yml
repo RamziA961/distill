@@ -18,8 +18,8 @@ env:
 # which change Bevy's features, and for the browser, and full test builds), so they run
 # side by side.
 jobs:
-  lint:
-    name: Lint
+  lint-dev:
+    name: Lint (developer build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,7 +27,7 @@ jobs:
       - run: mise run lint-dev
 
   lint-release:
-    name: Lint for desktop release
+    name: Lint (release build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -35,15 +35,15 @@ jobs:
       - run: mise run lint-release
 
   lint-web:
-    name: Lint for the browser
+    name: Lint (browser build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: mise run lint-web
 
-  test:
-    name: Test
+  test-linux:
+    name: CPU tests (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,16 +61,16 @@ jobs:
   # This runs what `mise run test-web` does, but without mise, which would first install the Rust
   # toolchain. The tests only need Node.js, which GitHub's machines come with.
   test-web:
-    name: Test the web page
+    name: Web page tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: node --test web/start.test.mjs
 
   # The quick GPU tests, on Mesa's software Vulkan driver. The other GPU tests
-  # are in gpu.yml.
-  test-gpu:
-    name: Quick GPU tests
+  # are in nightly.yml.
+  test-gpu-linux:
+    name: Quick GPU tests (Linux)
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -84,24 +84,39 @@ jobs:
           cargo nextest run --package distill_gpu --all-features --test gpu --profile ci
           --test-threads 2 -E 'not test(/::slow::/)'
 
-  connection-windows:
-    name: Connection on Windows
-    uses: ./.github/workflows/connection.yml
-    with:
-      runner: windows-latest
-
-  # Not part of the required check below, because GitHub is sometimes short of macOS machines.
-  connection-macos:
-    name: Connection on macOS
-    uses: ./.github/workflows/connection.yml
-    with:
-      runner: macos-latest
+  # Windows differs most in how agents reach the app: through named pipes, where Linux and macOS
+  # use sockets. The tests open real ones. Nothing tests macOS, because GitHub is too often short
+  # of macOS machines.
+  test-windows:
+    name: CPU tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: jdx/mise-action@v5
+        with:
+          # The other tools are not needed, and some take minutes to build.
+          install_args: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # What `mise run test` does, whose script needs a Unix shell.
+      - run: cargo test --workspace --features trace --no-fail-fast
 
   # This is the only check that the main branch requires, so the jobs above can change without
   # changing the repository's rules. It only passes if every job in `needs` has passed.
   ci:
     name: CI passed
-    needs: [lint, lint-release, lint-web, test, test-web, test-gpu, connection-windows]
+    needs:
+      - lint-dev
+      - lint-release
+      - lint-web
+      - test-linux
+      - test-windows
+      - test-web
+      - test-gpu-linux
     if: always()
     runs-on: ubuntu-latest
     steps:
