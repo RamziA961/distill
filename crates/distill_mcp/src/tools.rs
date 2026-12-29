@@ -3,7 +3,11 @@
 //! has a tool, described by its schema in `distill_protocol`. The app reads the same types, so
 //! the tools always match the app. The app checks what it is sent and says what is wrong.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use distill_local::folders;
 use distill_protocol::{
@@ -374,18 +378,23 @@ fn image_of(
     )]))
 }
 
-/// Waits for the app to write the file at `path`, which takes a frame or two, and returns its
-/// contents.
+/// How long to wait for a picture. It usually takes a few frames, but the app first waits for the
+/// shaders that the picture needs, and some computers take long to compile them.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Waits for the app to write the file at `path`, and returns its contents.
 fn wait_for(path: &PathBuf) -> Result<Vec<u8>, CallError> {
-    for _ in 0..100 {
+    let start = Instant::now();
+    while start.elapsed() < PICTURE_TIMEOUT {
         if let Ok(bytes) = std::fs::read(path) {
             return Ok(bytes);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     Err(CallError::Broken(format!(
-        "the image was not written to {} within 10 seconds",
-        path.display()
+        "the image was not written to {} within {} seconds",
+        path.display(),
+        PICTURE_TIMEOUT.as_secs()
     )))
 }
 

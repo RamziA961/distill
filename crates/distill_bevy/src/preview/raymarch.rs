@@ -68,7 +68,7 @@ impl Look<'_> {
                 grid: GpuSdfGrid::from(sdf.grid),
                 local_from_world: world_from_local.inverse(),
                 world_from_local,
-                view: self.view.shader_value(),
+                view: *self.view,
                 section: GpuSection::from(*self.section),
                 thin_wall: self.thin.threshold.unwrap_or(0.0),
                 steepness: march_steepness(sdf.preview_steepness),
@@ -191,12 +191,11 @@ pub(super) fn update_raymarch_settings(
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     targets: Query<&MeshMaterial3d<RaymarchMaterial>, With<RaymarchRenderTarget>>,
 ) {
-    let view = view.shader_value();
     let section = GpuSection::from(*section);
     let thin_wall = thin.threshold.unwrap_or(0.0);
     for handle in targets.iter() {
         if let Some(mut material) = materials.get_mut(handle) {
-            material.extension.view = view;
+            material.extension.view = *view;
             material.extension.section = section;
             material.extension.thin_wall = thin_wall;
         }

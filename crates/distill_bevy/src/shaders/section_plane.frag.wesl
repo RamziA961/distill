@@ -4,9 +4,11 @@
 //
 // The plane is opaque inside the solid, where the raymarcher draws nothing. It is partly
 // transparent outside, so that the rest of the model can be seen behind it. The field is bound
-// and sampled in the same way as in the raymarcher.
+// in the same way as in the raymarcher, but read more exactly, because the lines also show it far
+// from the surface.
 
-import distill_bevy::raymarch::field::{grid, grid_extent, sdf};
+import distill::sparse::field_sample;
+import distill_bevy::raymarch::field::{grid, grid_extent, voxel_coord};
 import bevy_pbr::render::forward_io::VertexOutput;
 
 // Converts world space to the grid's space.
@@ -30,7 +32,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (any(p < grid.min) || any(p > grid.min + grid_extent())) {
         discard;
     }
-    let d = sdf(p);
+    let d = field_sample(voxel_coord(p)) * grid.voxel_size;
     // How much the field changes over one pixel here. With this, the lines stay about a pixel
     // wide, however far away or tilted the plane is.
     let pixel = max(fwidth(d), 1e-6);

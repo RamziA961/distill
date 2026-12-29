@@ -40,6 +40,7 @@ use crate::{
     view::camera::{MainCamera, orbit::OrbitCamera},
 };
 
+mod capture;
 mod library;
 pub use library::library;
 mod measure;
@@ -47,6 +48,8 @@ mod render;
 mod socket;
 mod status;
 mod view;
+
+use capture::{CapturePlugin, Countdown, Shaders};
 
 /// Starts the control server, with its methods and its socket.
 pub struct DistillRemotePlugin;
@@ -71,8 +74,16 @@ impl Plugin for DistillRemotePlugin {
                 windows: Windows::users(),
                 settings: SettingsFile::users(),
             },
+            CapturePlugin,
         ))
-        .add_systems(Update, (render::layer_subjects, render::capture_renders));
+        .add_systems(
+            Update,
+            (
+                render::layer_subjects,
+                render::capture_renders,
+                capture_window,
+            ),
+        );
     }
 }
 
@@ -122,15 +133,42 @@ fn screenshot(In(params): In<Option<Value>>, mut commands: Commands) -> BrpResul
             .map_err(BrpError::internal)?
             .join("window.png"),
     };
-    let written = path.clone();
-    commands
-        .spawn(Capture::primary_window())
-        .observe(move |captured: On<ScreenshotCaptured>| {
-            if let Err(error) = save_png(&captured.image, &written) {
-                error!("Cannot write the screenshot {}: {error}", written.display());
-            }
-        });
+    commands.spawn(PendingScreenshot {
+        path: path.clone(),
+        countdown: Countdown::default(),
+    });
     answer(Screenshot { path })
+}
+
+/// A picture of the window that was asked for.
+#[derive(Component)]
+struct PendingScreenshot {
+    path: PathBuf,
+    countdown: Countdown,
+}
+
+/// Takes the pictures of the window that can be taken now, one in each frame. Bevy only captures a
+/// window once per frame, and drops the others.
+fn capture_window(
+    mut commands: Commands,
+    mut pending: Query<(Entity, &mut PendingScreenshot)>,
+    shaders: Res<Shaders>,
+) {
+    for (entity, mut screenshot) in &mut pending {
+        if !screenshot.countdown.is_over(&shaders) {
+            continue;
+        }
+        let path = screenshot.path.clone();
+        commands.entity(entity).despawn();
+        commands.spawn(Capture::primary_window()).observe(
+            move |captured: On<ScreenshotCaptured>| {
+                if let Err(error) = save_png(&captured.image, &path) {
+                    error!("Cannot write the screenshot {}: {error}", path.display());
+                }
+            },
+        );
+        return;
+    }
 }
 
 /// Writes `image` as an RGB PNG to `path`. It is first written to a file next to it, so that
@@ -208,4 +246,35 @@ fn camera(
         yaw: orbit.yaw,
         pitch: orbit.pitch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    /// Both become ready in the same frame, but Bevy would drop the second.
+    #[test]
+    fn two_screenshots_are_taken_one_after_the_other() {
+        let mut app = App::new();
+        let (_sender, receiver) = mpsc::channel();
+        app.insert_resource(Shaders::new(receiver))
+            .add_systems(Update, capture_window);
+        for name in ["a.png", "b.png"] {
+            app.world_mut().spawn(PendingScreenshot {
+                path: name.into(),
+                countdown: Countdown::default(),
+            });
+        }
+        let mut taken = 0;
+        for _ in 0..10 {
+            app.update();
+            let world = app.world_mut();
+            let now = world.query::<&Capture>().iter(world).count();
+            assert!(now <= taken + 1, "{} in one frame", now - taken);
+            taken = now;
+        }
+        assert_eq!(taken, 2);
+    }
 }
