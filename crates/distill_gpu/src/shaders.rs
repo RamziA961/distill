@@ -207,24 +207,39 @@ pub struct Compiled {
 
 /// Compiles one of this crate's modules and validates the result.
 pub(crate) fn compile(file: ShaderFile) -> Result<Compiled, ShaderError> {
-    compile_module(file.module_path(), file.source, None)
+    compile_module(file.module_path(), file.source, &[])
 }
 
 /// Compiles a shader that can import from the library, and checks it. Everything that it declares
 /// is kept, even what no entry point uses.
 pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
-    let root = ModulePath {
+    compile_with(source, &[])
+}
+
+/// SPIKE: the same as [`compile_source`], for a shader that also imports `modules`, each by its
+/// name as `package::name`.
+pub(crate) fn compile_with(
+    source: &str,
+    modules: &[(String, String)],
+) -> Result<Compiled, ShaderError> {
+    let path = |name: &str| ModulePath {
         origin: PathOrigin::Absolute,
-        components: vec!["main".to_string()],
+        components: vec![name.to_string()],
     };
-    compile_module(root.clone(), source, Some((root, source)))
+    let mut extra = vec![(path("main"), source)];
+    extra.extend(
+        modules
+            .iter()
+            .map(|(name, text)| (path(name), text.as_str())),
+    );
+    compile_module(path("main"), source, &extra)
 }
 
 /// Compiles the module at `root`, whose source is `root_source`, and validates the result.
 fn compile_module(
     root: ModulePath,
     root_source: &str,
-    extra: Option<(ModulePath, &str)>,
+    extra: &[(ModulePath, &str)],
 ) -> Result<Compiled, ShaderError> {
     let mut resolver = VirtualResolver::new();
     for file in LIBRARY.iter().chain([
@@ -239,8 +254,8 @@ fn compile_module(
     ]) {
         resolver.add_module(file.module_path(), file.source.into());
     }
-    if let Some((path, source)) = extra {
-        resolver.add_module(path, source.into());
+    for (path, source) in extra {
+        resolver.add_module(path.clone(), (*source).into());
     }
     // Bevy compiles WESL with visibility turned off, which makes every declaration public. Do
     // the same here, so that the modules behave the same in both places.

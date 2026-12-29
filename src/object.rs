@@ -86,7 +86,7 @@ struct Saved {
 }
 
 impl OpenObject {
-    fn steps(
+    pub(crate) fn steps(
         &self,
         pipelines: &Assets<Pipeline>,
         sources: &Assets<ScriptSource>,

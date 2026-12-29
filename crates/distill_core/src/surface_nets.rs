@@ -35,9 +35,14 @@ const CELL_EDGES: [(usize, usize); 12] = [
 /// Where two sheets of the surface pass through the same cell, they share a vertex. The mesh is not
 /// manifold there, which some programs complain about.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
+    surface_nets_with_cells(field).0
+}
+
+/// SPIKE: the same as [`surface_nets`], with the lowest voxel of the cell of each vertex.
+pub fn surface_nets_with_cells(field: &Field) -> (TriangleMesh, Vec<UVec3>) {
     let mut mesh = TriangleMesh::default();
     if field.grid.resolution.min_element() < 2 {
-        return mesh;
+        return (mesh, Vec::new());
     }
 
     let mut vertices = Vertices::new(field.grid.resolution);
@@ -55,6 +60,7 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
 
     // These edges start at a cell's lowest voxel, so any edge that the surface crosses belongs
     // to a cell that it passes through.
+    let cells = crossed.iter().map(|&(cell, _)| cell).collect();
     for (voxel, inside) in crossed {
         for axis in 0..3 {
             if let Some([a, b, c, d]) = edge_quad(&vertices, voxel, inside, axis) {
@@ -63,7 +69,7 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
             }
         }
     }
-    mesh
+    (mesh, cells)
 }
 
 /// The number of cells along each side of a block of [`Vertices`].

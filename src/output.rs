@@ -109,6 +109,8 @@ pub struct Exporting {
     object: Option<String>,
     model_unit: Option<ModelUnit>,
     copies: Vec<(Entity, PendingSparseRead)>,
+    /// SPIKE: set with `DISTILL_EXACT=1`.
+    exact: Option<export::Exact>,
     /// Why other SDFs are left out.
     problems: Vec<String>,
 }
@@ -124,6 +126,8 @@ fn copy_fields(
     In(request): In<ExportRequest>,
     object: Option<Res<OpenObject>>,
     sdfs: Query<(Entity, &SdfData)>,
+    pipelines: Res<Assets<distill_bevy::Pipeline>>,
+    sources: Res<Assets<distill_bevy::ScriptSource>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Exporting {
@@ -135,7 +139,17 @@ fn copy_fields(
             Some(copy) => copies.push((entity, copy)),
         }
     }
+    let exact = std::env::var_os("DISTILL_EXACT")
+        .and(object.as_ref())
+        .map(|object| export::Exact {
+            device: device.clone(),
+            queue: queue.clone(),
+            model_unit: object.model_unit(),
+            blank: object.box_size().is_some(),
+            steps: object.steps(&pipelines, &sources).unwrap_or_default(),
+        });
     Exporting {
+        exact,
         request,
         model_unit: object.as_ref().and_then(|object| object.model_unit()),
         object: object.map(|object| object.export_name().to_string()),
@@ -202,6 +216,7 @@ impl Exporting {
             object,
             model_unit,
             copies,
+            exact,
             problems,
         } = self;
         let fields = fields(copies, problems, read)?;
@@ -211,7 +226,8 @@ impl Exporting {
         match kind {
             ExportKind::Mesh(format) => {
                 let units = MeshUnits::new(format, model_unit);
-                export::write_meshes(&output_dir(dir, "export")?, writer, format, units, fields)
+                let folder = output_dir(dir, "export")?;
+                export::write_meshes(&folder, writer, format, units, fields, exact.as_ref())
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;
