@@ -15,7 +15,7 @@
 //
 // To read the field at a point, look up the point's cell in the table. If the cell has a brick,
 // read the value from it. If not, blend the values at the cell's eight corners. `field_at` and
-// `field_sample` do this. The values are in voxels, so multiply by the size of a voxel to get
+// `field_sample` do this. `value_in` is a faster and less exact way, for drawing. The values are in voxels, so multiply by the size of a voxel to get
 // model units.
 //
 // `field_at` and `field_sample` read the field that `sparse_field.wesl` binds, and a shader that
@@ -337,10 +337,11 @@ fn cell_around(at: vec3<f32>) -> Cell {
     return Cell(index, slot, to_pool);
 }
 
-// The field at `at`, a point in `cell`. This is made for drawing, where it runs for every pixel. It
-// is less exact than `field_sample`: at a voxel by the sampler's rounding, and in a cell with no
-// brick because it only uses the cell's corners. The code for more slows some GPUs down a lot, even
-// if it never runs.
+// The field at `at`, a point in `cell`. This is a faster `field_sample`, for drawing, which reads the
+// field many times for every pixel. It is less exact in two ways. The sampler rounds the value a
+// little, even at a voxel. And in a cell with no brick, only the values at the cell's corners are
+// used, and not the bricks next to it. Some GPUs draw much more slowly if the code for that is in the
+// shader, even when it does not run.
 fn value_in(cell: Cell, at: vec3<f32>) -> f32 {
     let clamped = clamp(at, vec3<f32>(0.0), vec3<f32>(grid.resolution - 1u));
     if (cell.slot == EMPTY) {

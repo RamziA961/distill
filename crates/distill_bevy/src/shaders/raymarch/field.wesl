@@ -44,8 +44,9 @@ struct CellOnRay {
     is_clear: bool,
 }
 
-// The cell that the ray from `origin` along `dir` is in at `t`, all in voxels. Cell k covers voxels
-// 8k to 8k + 8, and the first and the last cell reach to the faces of the grid.
+// Finds the cell that a ray is in, and where the ray leaves it. The ray starts at `origin`, goes along
+// `dir`, and has come as far as `t`, all in voxels. Along each axis, cell k covers voxels 8k to
+// 8k + 8. The first and the last cell reach a little further, to the faces of the grid.
 fn cell_on_ray(origin: vec3<f32>, dir: vec3<f32>, t: f32) -> CellOnRay {
     let cell = cell_around(origin + dir * t);
     let start = vec3<f32>(cell.index * BRICK);

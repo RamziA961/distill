@@ -131,6 +131,8 @@ impl MaterialExtension for RaymarchMaterialExtension {
         "embedded://distill_bevy/shaders/raymarcher.frag.wesl".into()
     }
 
+    // The mesh is only a box, and the shader finds the model's surface inside it. Bevy's own shaders
+    // for the prepass and for shadows would draw the box.
     fn enable_prepass() -> bool {
         false
     }

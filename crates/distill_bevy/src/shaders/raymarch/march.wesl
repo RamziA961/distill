@@ -6,7 +6,8 @@
 // Each march crosses a clear cell in one step and does not sample it, because no surface comes
 // near such a cell. The ray stays on the same side of the surface, a few voxels or more away from
 // it. Interpolating the cell's values from its corners would also be slow. The marches therefore
-// only use the field's values in cells with bricks, where they are exact.
+// only use the field's values in cells with bricks, where they are exact. If parts of the field are
+// missing, no cell counts as clear, and the marches have to use the values from the corners too.
 //
 // Inside a march, all lengths are in voxels, as the field's values are. What the functions take and
 // return is in the grid's units.
@@ -29,9 +30,10 @@ fn step_scale() -> f32 {
 // The smallest step, in voxels, so that the march does not get stuck near the surface.
 const MIN_STEP: f32 = 0.25;
 
-// How far to go from `t`, which is in `here`, where the field is `d`. In a cell with no brick, the
-// field is only known roughly. A step there ends just past the cell, so that it cannot jump over
-// something thin in the next one.
+// The length of a march's next step. The ray is at `t`, in the cell `here`, and the field there is
+// `d`: the further away the surface, the longer the step. If the cell has no brick, `d` is only a
+// rough value and may be too large. The step then ends just past the cell, so that it cannot jump
+// over something thin in the next one.
 fn step_length(here: CellOnRay, t: f32, d: f32) -> f32 {
     let step = max(abs(d) * step_scale(), MIN_STEP);
     if (here.cell.slot == EMPTY) {
@@ -47,8 +49,8 @@ const REFINE_STEPS: u32 = 3u;
 
 // The most steps that a march can take. This is enough to cross the grid's diagonal in the
 // smallest steps, so a ray that creeps along a surface or through a steep field still reaches
-// the far side of any grid. Only a step that ends at a cell's far side
-// can be shorter, and there are few of those.
+// the far side of any grid. Only a step that ends at a cell's far side can be shorter than that,
+// and there are few of those.
 fn max_steps() -> u32 {
     let diagonal = length(vec3<f32>(grid.resolution));
     return u32(ceil(diagonal / MIN_STEP)) + 1u;
