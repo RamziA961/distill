@@ -365,7 +365,8 @@ pub fn set_unit(
         Value::Missing => {}
         Value::Number(number) => {
             let place = declared.value_at.start - start..declared.value_at.end - start;
-            let value = literal(ParameterType::F32, convert(number.value));
+            let ty = ParameterType::F32;
+            let value = ty.literal(ty.bits(convert(number.value)));
             declaration.replace_range(place, &value);
         }
         Value::Formula(formula) => {
@@ -428,20 +429,8 @@ fn write(
     parameter.check(value)?;
     check(&parameter, value)?;
     let mut written = source.to_string();
-    written.replace_range(place, &format!("{equals}{}", literal(ty, value)));
+    written.replace_range(place, &format!("{equals}{}", ty.literal(ty.bits(value))));
     Ok(written)
-}
-
-/// `value` as WGSL for a parameter of type `ty`, which must accept it.
-fn literal(ty: ParameterType, value: f64) -> String {
-    match ty {
-        // Write the shortest number that reads back as the same f32, and never -0.
-        ParameterType::F32 => format!("{:?}", value as f32 + 0.0),
-        ParameterType::I32 => format!("{}", value as i32),
-        // The `u` keeps a parameter without a written type a u32.
-        ParameterType::U32 => format!("{}u", value as u32),
-        ParameterType::Bool => (value != 0.0).to_string(),
-    }
 }
 
 /// The formula of each parameter in `source` that has one.

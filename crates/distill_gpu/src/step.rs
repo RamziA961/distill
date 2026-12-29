@@ -3,7 +3,7 @@
 
 use crate::{
     Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
-    compiling::compile,
+    compiling::{checked_pipelines, compile},
     shaders::{self, ShaderError},
     sparse,
     step_work::{Bricks, Dispatch, Over, StepWork},
@@ -107,25 +107,16 @@ async fn build<const N: usize>(
     values: &ScriptValues,
     entry_points: [&str; N],
 ) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
-    // The script and its values have been checked, so wgpu should have nothing left to refuse.
-    // If it does refuse something, report it here, so that a broken pipeline is not left to fail
-    // when it runs.
-    let checked = || device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let scope = checked();
-    let shader = shader(device, "distill script", (*script.shader).clone());
-    let bad_shader = scope.pop();
-    let constants = values.constants();
-    let (pipelines, bad_pipeline) = compile(device, || {
-        let scope = checked();
-        let pipelines = entry_points
-            .map(|entry_point| pipeline(device, &runner.layout, &shader, entry_point, &constants));
-        (pipelines, scope.pop())
-    })
-    .await;
-    match bad_shader.await.or(bad_pipeline.await) {
-        Some(error) => Err(ScriptError::Pipeline(error.to_string())),
-        None => Ok(pipelines),
-    }
+    checked_pipelines(
+        device,
+        "distill script",
+        &runner.layout,
+        (*script.shader).clone(),
+        entry_points,
+        &values.constants(),
+    )
+    .await
+    .map_err(|error| ScriptError::Pipeline(error.to_string()))
 }
 
 /// Runs scripts as steps, each of which reads one field and writes another.
@@ -458,7 +449,7 @@ impl StepRunner {
         let nudge = uniform_buffer(device, "distill step read nudge", &[nudge, 0.0, 0.0, 0.0]);
         // These have to be bound even for a step that is not a script, although nothing reads them
         // then.
-        let millimetres = values.map_or(0.0, ScriptValues::model_unit);
+        let millimetres = values.map_or(0.0, ScriptValues::millimetres_per_unit);
         let model_unit = [millimetres, 0.0, 0.0, 0.0];
         let model_unit = uniform_buffer(device, "distill step model unit", &model_unit);
         let values = values.map_or_else(|| vec![0; 4], ScriptValues::uniform);

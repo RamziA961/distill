@@ -1,0 +1,184 @@
+//! Tests the exact mesh of shapes whose surface is known.
+
+use distill_core::{Aabb, Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
+use distill_gpu::{ExactSurface, Script};
+use glam::{Vec2, Vec3};
+
+use super::{
+    gpu, made, sampled,
+    scripts::{cuboid, turned_back},
+};
+
+/// The distance that the first step gets everywhere.
+const BLANK: f32 = 20.0;
+
+/// A grid of about 64 voxels along each side of a box around the origin.
+fn grid(half: f32) -> SdfGrid {
+    SdfGrid::fit(&Aabb::new(Vec3::splat(-half), Vec3::splat(half)), 64, 4).unwrap()
+}
+
+/// The usual mesh and the exact one of the surface that `steps` make on `grid`. `distance` is the
+/// same surface, for the field that the grid holds.
+fn meshes(steps: &[&str], grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [TriangleMesh; 2] {
+    let scripts: Vec<_> = (steps.iter())
+        .map(|step| Script::compile(step).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    let values: Vec<_> = scripts.iter().map(|s| s.values(&[]).unwrap()).collect();
+    let steps: Vec<_> = scripts.iter().zip(&values).collect();
+    let field = sampled(grid, distance);
+
+    let (device, queue) = gpu();
+    let exact = made(ExactSurface::new(&device, &steps, grid, BLANK));
+    let mesh = exact.mesh(&device, &queue, &field).unwrap();
+    let usual = surface_nets(&Field::sparse(&field));
+    assert!(tree(&mesh).boundary().is_empty(), "the mesh has a hole");
+    [usual, mesh]
+}
+
+/// The triangles of `mesh`, for finding the closest one quickly.
+fn tree(mesh: &TriangleMesh) -> Bvh {
+    let triangles: Vec<_> = mesh.iter_triangles().collect();
+    Bvh::build(&triangles, 4).unwrap()
+}
+
+/// The average and the largest of `lengths`, in voxels.
+fn mean_and_most(grid: &SdfGrid, lengths: impl Iterator<Item = f32>) -> (f32, f32) {
+    let voxels: Vec<f32> = lengths.map(|length| length / grid.voxel_size).collect();
+    let most = voxels.iter().copied().fold(0.0, f32::max);
+    (voxels.iter().sum::<f32>() / voxels.len() as f32, most)
+}
+
+/// How far the middles of the triangles are from the surface on average, in voxels.
+fn faces_off(mesh: &TriangleMesh, grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> f32 {
+    let off = mesh.iter_triangles().map(|t| distance(t.centroid()).abs());
+    mean_and_most(grid, off).0
+}
+
+/// How far `mesh` is from each of `points`, on average and at most, in voxels.
+fn missed(mesh: &TriangleMesh, grid: &SdfGrid, points: &[Vec3]) -> (f32, f32) {
+    let tree = tree(mesh);
+    mean_and_most(
+        grid,
+        points.iter().map(|point| tree.closest_distance(*point)),
+    )
+}
+
+/// Checks that every vertex of `mesh` lies on the surface.
+fn assert_vertices_on(mesh: &TriangleMesh, grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) {
+    let off = mesh.positions.iter().map(|p| distance(*p).abs());
+    let (_, most) = mean_and_most(grid, off);
+    assert!(most < 1e-3, "a vertex is {most} voxels off");
+}
+
+/// The way that the tube points.
+fn axis() -> Vec3 {
+    Vec3::new(0.4, 1.0, 0.25).normalize()
+}
+
+/// The distance to a tilted tube, with radii of 0.3 and 0.5 and a length of 0.8.
+fn tube(p: Vec3) -> f32 {
+    let along = p.dot(axis());
+    let across = (p - along * axis()).length();
+    let q = Vec2::new((across - 0.4).abs() - 0.1, along.abs() - 0.4);
+    q.max_element().min(0.0) + q.max(Vec2::ZERO).length()
+}
+
+/// The tube as two steps: a cylinder, and a hole cut through it.
+const TUBE: [&str; 2] = [
+    "import distill::sdf::{cylinder, op_union};
+     import distill::space::upright;
+     override radius: f32 = 0.5;
+     fn sdf(p: vec3<f32>, d: f32) -> f32 {
+         let q = upright(p, vec3<f32>(0.0), vec3<f32>(0.4, 1.0, 0.25), 0.0);
+         return op_union(d, cylinder(q, radius, 0.4));
+     }",
+    "import distill::sdf::{cylinder, op_difference};
+     import distill::space::upright;
+     override radius: f32 = 0.3;
+     fn sdf(p: vec3<f32>, d: f32) -> f32 {
+         let q = upright(p, vec3<f32>(0.0), vec3<f32>(0.4, 1.0, 0.25), 0.0);
+         return op_difference(d, cylinder(q, radius, 1.0));
+     }",
+];
+
+/// The curved, sharp edges of a tube are where the usual mesh is worst, and where a cell can miss
+/// an edge that passes through its side.
+#[test]
+fn a_tubes_rims_are_sharp() {
+    let grid = grid(0.7);
+    let [usual, exact] = meshes(&TUBE, &grid, tube);
+    let u = axis().any_orthonormal_vector();
+    let v = axis().cross(u);
+    let rims: Vec<Vec3> = [(0.3, 0.4), (0.3, -0.4), (0.5, 0.4), (0.5, -0.4)]
+        .into_iter()
+        .flat_map(|(radius, along)| {
+            (0..200).map(move |i| {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 200.0).sin_cos();
+                along * axis() + radius * (cos * u + sin * v)
+            })
+        })
+        .collect();
+    let (before, _) = missed(&usual, &grid, &rims);
+    let (mean, most) = missed(&exact, &grid, &rims);
+    eprintln!("the rims are missed by {before} voxels, and now by {mean}, at most {most}");
+    assert!(
+        before > 0.2,
+        "{before}: the usual mesh is no longer a comparison"
+    );
+    assert!(mean < 0.02 && most < 0.1, "{mean}, at most {most}");
+
+    assert_vertices_on(&exact, &grid, tube);
+    let before = faces_off(&usual, &grid, tube);
+    let mean = faces_off(&exact, &grid, tube);
+    assert!(mean < 0.25 * before, "{mean} and {before}");
+}
+
+/// On flat faces with straight edges, triangles can lie exactly on the surface.
+#[test]
+fn a_tilted_box_is_exact() {
+    let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
+    let half = Vec3::new(0.5, 0.35, 0.4);
+    let distance = |p: Vec3| cuboid(turned_back(p, axis, 0.7), half);
+    let script = "import distill::sdf::{box, op_union};
+        import distill::space::rotate;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.7);
+            return op_union(d, box(q, vec3<f32>(0.5, 0.35, 0.4)));
+        }";
+    let grid = grid(0.8);
+    let [usual, exact] = meshes(&[script], &grid, distance);
+    let before = faces_off(&usual, &grid, distance);
+    let mean = faces_off(&exact, &grid, distance);
+    eprintln!("faces are off by {before} voxels, and now by {mean}");
+    assert!(mean < 1e-3, "{mean}");
+    // A few triangles still cut across an edge, where flipping a single edge gains nothing.
+    let cut = (exact.iter_triangles())
+        .filter(|t| distance(t.centroid()).abs() > 0.02 * grid.voxel_size)
+        .count();
+    let share = cut as f32 / exact.triangles.len() as f32;
+    assert!(share < 2e-3, "{cut} triangles are off");
+    let corners: Vec<Vec3> = (0..8)
+        .map(|i| {
+            let side = |bit: u32| if i >> bit & 1 == 1 { 1.0 } else { -1.0 };
+            turned_back(half * Vec3::new(side(0), side(1), side(2)), axis, -0.7)
+        })
+        .collect();
+    let (_, most) = missed(&exact, &grid, &corners);
+    eprintln!("the corners are missed by at most {most} voxels");
+    assert!(most < 0.02, "{most}");
+}
+
+/// A step that reads the model somewhere else gets the exact distance there, not the grid's.
+#[test]
+fn a_step_that_moves_the_model_reads_the_step_before() {
+    let middle = Vec3::new(0.21, -0.13, 0.08);
+    let distance = |p: Vec3| (p - middle).length() - 0.5;
+    let ball = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, length(p) - 0.5); }";
+    let moved = "import distill::script::sample_sdf;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            return sample_sdf(p - vec3<f32>(0.21, -0.13, 0.08));
+        }";
+    let grid = grid(0.8);
+    let [_, exact] = meshes(&[ball, moved], &grid, distance);
+    assert_vertices_on(&exact, &grid, distance);
+}

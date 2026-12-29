@@ -8,13 +8,15 @@
 //! for example as an array's size.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
 };
 
 use distill_core::ModelUnit;
 use naga::{ArraySize, Expression, Literal, Module, ScalarKind, TypeInner};
-use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
+use wesl::syntax::{
+    AddressSpace, DeclarationKind, Expression as WeslExpression, GlobalDeclaration, TranslationUnit,
+};
 
 use crate::{ScriptError, ValueUnit, script::wgsl_type_name, value_unit::millimetres};
 
@@ -53,8 +55,20 @@ impl ParameterType {
         }
     }
 
+    /// The value with these `bits`, as WGSL writes it.
+    pub(crate) fn literal(self, bits: u32) -> String {
+        match self {
+            // This is the shortest number that reads back as the same f32, and never -0.
+            Self::F32 => format!("{:?}", f32::from_bits(bits) + 0.0),
+            Self::I32 => bits.cast_signed().to_string(),
+            // The `u` keeps a parameter without a written type a u32.
+            Self::U32 => format!("{bits}u"),
+            Self::Bool => (bits != 0).to_string(),
+        }
+    }
+
     /// The bits that hold `value` in a uniform, for a value that this type accepts.
-    fn bits(self, value: f64) -> u32 {
+    pub(crate) fn bits(self, value: f64) -> u32 {
         match self {
             Self::F32 => (value as f32).to_bits(),
             Self::I32 => (value as i32).cast_unsigned(),
@@ -221,9 +235,10 @@ pub struct ScriptValues {
     /// The bits of the values that the script loads as it runs, in the order in which it loads
     /// them.
     loaded: Vec<u32>,
-    /// How many millimetres one model unit is, or `None` if the script itself uses no lengths in
-    /// real units, such as `mm(2.0)`. Values with a unit are converted here instead.
-    model_unit: Option<f32>,
+    /// The length of one model unit, in millimetres. The script needs it to convert real lengths
+    /// that it uses, such as `mm(2.0)` or `inches(0.5)`. This is `None` if it uses none, so that
+    /// changing the model's size does not run the step again.
+    millimetres_per_unit: Option<f32>,
 }
 
 impl Hash for ScriptValues {
@@ -233,7 +248,7 @@ impl Hash for ScriptValues {
             (name, (value + 0.0).to_bits()).hash(state);
         }
         self.loaded.hash(state);
-        self.model_unit.map(f32::to_bits).hash(state);
+        self.millimetres_per_unit.map(f32::to_bits).hash(state);
     }
 }
 
@@ -279,14 +294,14 @@ impl ScriptValues {
                 .iter()
                 .map(|parameter| parameter.ty.bits(value(parameter)))
                 .collect(),
-            model_unit: uses_lengths.then(|| millimetres(model_unit)),
+            millimetres_per_unit: uses_lengths.then(|| millimetres(model_unit)),
         }
     }
 
     /// How many millimetres one model unit is, for the uniform that the script reads it from.
     /// Nothing reads it in a script that uses no lengths in real units.
-    pub(crate) fn model_unit(&self) -> f32 {
-        self.model_unit.unwrap_or_default()
+    pub(crate) fn millimetres_per_unit(&self) -> f32 {
+        self.millimetres_per_unit.unwrap_or_default()
     }
 
     /// Whether a step that was built with these values can also run with `other`. Most values can
@@ -462,6 +477,50 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
         })
         .collect();
     format!("{script}\n{uniform}\nfn distill_load_values() {{\n{assignments}}}\n")
+}
+
+/// Rewrites `source`, a script that compiles, so that `values` are built into it and nothing has to
+/// be set. `parameters` are all of its parameters, and `loaded` those that it loads as it runs.
+pub(crate) fn built_in(
+    source: &str,
+    parameters: &[Parameter],
+    loaded: &[Parameter],
+    values: &ScriptValues,
+) -> String {
+    let mut script: TranslationUnit = source.parse().expect("the script compiled");
+    let constants: HashMap<_, _> = values.constants().into_iter().collect();
+    for node in &mut script.global_declarations {
+        let GlobalDeclaration::Declaration(declaration) = node.node_mut() else {
+            continue;
+        };
+        if declaration.kind != DeclarationKind::Override {
+            continue;
+        }
+        let name = declaration.ident.to_string();
+        let ty = (parameters.iter().find(|parameter| parameter.name == name))
+            .expect("every override is a parameter")
+            .ty;
+        let (kind, bits) = match loaded.iter().position(|parameter| parameter.name == name) {
+            // It stays a variable, as when the script runs by itself. The compiler would work out
+            // formulas with a constant, and refuse one that divides by zero in a branch that is
+            // not used.
+            Some(i) => {
+                let variable = DeclarationKind::Var(Some((AddressSpace::Private, None)));
+                (variable, Some(values.loaded[i]))
+            }
+            // One without a value of its own keeps the formula that it has in the script.
+            None => {
+                let value = constants.get(name.as_str());
+                (DeclarationKind::Const, value.map(|value| ty.bits(*value)))
+            }
+        };
+        declaration.kind = kind;
+        if let Some(bits) = bits {
+            let value: WeslExpression = ty.literal(bits).parse().expect("it is a number");
+            declaration.initializer = Some(value.into());
+        }
+    }
+    script.to_string()
 }
 
 #[cfg(test)]
