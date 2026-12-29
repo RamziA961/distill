@@ -104,11 +104,13 @@ pub enum Command {
         /// The file format. By default, STL.
         #[serde(default)]
         format: Option<MeshFormat>,
-        /// Makes a mesh with sharp edges, from the scripts themselves instead of the voxels. This
-        /// is only for objects that start without a mesh, and not every step allows it.
-        // Agents are not told about this yet, as only developer builds can do it.
+        /// Keeps the edges sharp, which the standard mesh rounds off by about half a voxel. Use it
+        /// for parts that have to fit. It takes a few seconds longer, only works for an object that
+        /// starts without a mesh, and not every step allows it. If one does not, the answer says
+        /// which.
         #[serde(default)]
-        #[schemars(skip)]
+        // Only developer builds can do this, so other builds do not tell agents about it.
+        #[cfg_attr(not(feature = "distill-dev"), schemars(skip))]
         sharp_edges: bool,
         /// Replaces files that are already there. Only set this if the user wants that. Without
         /// it, only your own earlier exports from this window are replaced.
@@ -612,6 +614,13 @@ mod tests {
         let text = schema.fields.to_string();
         assert!(text.contains("signed_distance"), "{text}");
         assert!(!text.contains("$ref"), "{text}");
+    }
+
+    #[test]
+    fn only_developer_builds_tell_agents_about_sharp_edges() {
+        let schema = schema_of(CommandKind::ExportMesh);
+        let is_told = schema.fields["properties"].get("sharp_edges").is_some();
+        assert_eq!(is_told, cfg!(feature = "distill-dev"));
     }
 
     /// A command written as its schema describes reads back as that same command.
