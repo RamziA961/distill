@@ -150,6 +150,18 @@ fn surface_normal_over(p: vec3<f32>, reach: f32) -> vec3<f32> {{
     );
     return slope / max(length(slope), 1e-20);
 }}
+fn blur(p: vec3<f32>, radius: f32) -> f32 {{
+    var sum = 0.0;
+    for (var i = 0u; i < 16u; i++) {{
+        let height = 1.0 - (f32(i) + 0.5) / 16.0;
+        let angle = 2.39996323 * f32(i);
+        let across = sqrt(1.0 - height * height);
+        let direction = vec3<f32>(across * cos(angle), height, across * sin(angle));
+        let out = radius * pow(fract(0.618034 * f32(i) + 0.5), 1.0 / 3.0);
+        sum += sample_sdf(p + out * direction) + sample_sdf(p - out * direction);
+    }}
+    return sum / 32.0;
+}}
 "
     )
 }
@@ -324,7 +336,12 @@ fn run(
     points: &[Vec4],
 ) -> Result<Vec<Vec4>, String> {
     let mut out = Vec::with_capacity(points.len());
-    for part in points.chunks(POINTS_AT_ONCE) {
+    // Heavy chains need fewer points at once, or a submission holds up the desktop.
+    let at_once = std::env::var("DISTILL_EXACT_POINTS").ok();
+    let at_once = at_once
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(POINTS_AT_ONCE);
+    for part in points.chunks(at_once) {
         let settings = [voxel.to_bits(), steps, part.len() as u32, 0];
         let settings = uniform_buffer(device, "exact settings", &settings);
         let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
@@ -471,10 +488,12 @@ pub fn refine_mesh(
     }
     let main = format!("import package::chain_{last}::field;\n{REFINE}");
     let compiled = shaders::compile_with(&main, &modules).map_err(|e| e.report)?;
+    let wgsl_bytes = compiled.wgsl.len();
     if let Ok(path) = std::env::var("DISTILL_EXACT_WGSL") {
         _ = std::fs::write(path, &compiled.wgsl);
     }
     let compile_wesl_ms = started.elapsed().as_secs_f64() * 1e3;
+    eprintln!("STAGE joined {compile_wesl_ms:.0} ms, {} bytes", wgsl_bytes);
 
     let started = Instant::now();
     let layout = group_layout(device, "exact", &[uniform(0), read_write(1)]);
@@ -482,10 +501,12 @@ pub fn refine_mesh(
     let module = shader(device, "exact", compiled);
     let pipeline = pipeline(device, &pipelines, &module, "refine", &[]);
     let compile_driver_ms = started.elapsed().as_secs_f64() * 1e3;
+    eprintln!("STAGE refine pipeline {compile_driver_ms:.0} ms");
 
     let started = Instant::now();
     let contour = crate::wgpu_helpers::pipeline(device, &pipelines, &module, "contour", &[]);
     let compile_dual_ms = started.elapsed().as_secs_f64() * 1e3;
+    eprintln!("STAGE contour pipeline {compile_dual_ms:.0} ms");
 
     let voxel = grid.voxel_size;
     let go = |pipeline, steps, points: &[Vec4]| {
