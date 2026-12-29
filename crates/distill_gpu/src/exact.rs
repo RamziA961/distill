@@ -23,6 +23,10 @@ use crate::{
 /// Few enough points for one submission to stay short, however heavy the chain is.
 const POINTS_AT_ONCE: usize = 1 << 15;
 const NEWTON_STEPS: u32 = 12;
+/// The most times that all edges are looked at to flip them.
+const FLIP_ROUNDS: usize = 8;
+/// How much closer to the surface an edge has to get to be flipped, in voxels.
+const FLIP_GAIN: f32 = 0.01;
 
 /// What refining did. All distances are in voxels.
 #[derive(Debug)]
@@ -42,6 +46,13 @@ pub struct ExactReport {
     /// Triangles that ended up facing the other way.
     pub flipped: usize,
     pub flipped_dual: usize,
+    /// The faces of dual contouring before edges are flipped.
+    pub faces_unflipped: Spread,
+    pub edges_flipped: usize,
+    pub flip_ms: f64,
+    /// Triangles that face against the surface: with surface nets, and with dual contouring
+    /// before and after edges are flipped.
+    pub against: [usize; 3],
     /// Cells that the grid's surface passes through, but the exact one does not.
     pub cells_without_crossing: usize,
     /// The vertices of dual contouring, before and after they are moved onto the surface.
@@ -184,6 +195,13 @@ fn onto_surface(start: vec3<f32>) -> vec4<f32> {
 fn refine(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= settings.count) { return; }
     points[id.x] = onto_surface(points[id.x].xyz);
+}
+
+// The way that the surface faces at each point.
+@compute @workgroup_size(64)
+fn facing(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= settings.count) { return; }
+    points[id.x] = vec4<f32>(slope(points[id.x].xyz), 0.0);
 }
 
 fn corner(i: u32) -> vec3<f32> {
@@ -334,6 +352,91 @@ fn run(
     Ok(out)
 }
 
+/// Flips edges between two triangles where the other diagonal lies closer to the surface. This
+/// closes the notches that are left where a sharp edge passes through the side of a cell without
+/// enclosing one of its corners, as that cell gets no vertex. `off` measures points. Returns how
+/// many edges were flipped.
+fn flip_edges(
+    mesh: &mut TriangleMesh,
+    voxel: f32,
+    off: impl Fn(&[Vec4]) -> Result<Vec<Vec4>, String>,
+) -> Result<usize, String> {
+    let key = |a: u32, b: u32| (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+    let mut flipped = 0;
+    for _ in 0..FLIP_ROUNDS {
+        // Each edge with a triangle that it belongs to, and which of its edges it is.
+        let mut edges: Vec<(u64, u32, u8)> = Vec::with_capacity(mesh.triangles.len() * 3);
+        for (t, corners) in mesh.triangles.iter().enumerate() {
+            for i in 0..3 {
+                let edge = key(corners[i], corners[(i + 1) % 3]);
+                edges.push((edge, t as u32, i as u8));
+            }
+        }
+        edges.sort_unstable();
+        let at = |i: u32| mesh.positions[i as usize];
+        let middle = |a: u32, b: u32| ((at(a) + at(b)) / 2.0).extend(0.0);
+        // The edges that join exactly two triangles, as [a, b, x, y] and the triangles: abx, bay.
+        let pairs: Vec<([u32; 4], [u32; 2])> = (edges.chunk_by(|a, b| a.0 == b.0))
+            .filter(|uses| uses.len() == 2)
+            .filter_map(|uses| {
+                let corner = |(_, t, i): (u64, u32, u8), n: usize| {
+                    mesh.triangles[t as usize][(i as usize + n) % 3]
+                };
+                let [one, other] = [uses[0], uses[1]];
+                let [a, b, x, y] = [
+                    corner(one, 0),
+                    corner(one, 1),
+                    corner(one, 2),
+                    corner(other, 2),
+                ];
+                (corner(other, 0) == b && x != y).then_some(([a, b, x, y], [one.1, other.1]))
+            })
+            .collect();
+        let now = off(&pairs
+            .iter()
+            .map(|([a, b, ..], _)| middle(*a, *b))
+            .collect::<Vec<_>>())?;
+        let candidates: Vec<_> = (pairs.iter().zip(&now))
+            .filter(|(_, now)| now.w > FLIP_GAIN * voxel)
+            .map(|(pair, now)| (*pair, now.w))
+            .collect();
+        let then: Vec<Vec4> = (candidates.iter())
+            .map(|(([_, _, x, y], _), _)| middle(*x, *y))
+            .collect();
+        let then = off(&then)?;
+        let normal = |a, b, c| (at(b) - at(a)).cross(at(c) - at(a));
+        let mut gains: Vec<_> = (candidates.iter().zip(&then))
+            .map(|((pair, now), then)| (now - then.w, *pair))
+            .filter(|(gain, ([a, b, x, y], _))| {
+                let before = normal(*a, *b, *x) + normal(*b, *a, *y);
+                let after = [normal(*a, *y, *x), normal(*y, *b, *x)];
+                let exists = edges
+                    .binary_search_by_key(&key(*x, *y), |edge| edge.0)
+                    .is_ok();
+                *gain > FLIP_GAIN * voxel && !exists && after.iter().all(|n| n.dot(before) > 0.0)
+            })
+            .collect();
+        gains.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Best first, and each triangle at most once a round.
+        let mut touched = std::collections::HashSet::new();
+        let mut added = std::collections::HashSet::new();
+        let before = flipped;
+        for (_, ([a, b, x, y], [one, other])) in gains {
+            let free = !touched.contains(&one) && !touched.contains(&other);
+            if free && added.insert(key(x, y)) {
+                touched.extend([one, other]);
+                mesh.triangles[one as usize] = [a, y, x];
+                mesh.triangles[other as usize] = [y, b, x];
+                flipped += 1;
+            }
+        }
+        if flipped == before {
+            break;
+        }
+    }
+    Ok(flipped)
+}
+
 /// Two versions of `nets`, the mesh that surface nets made with a vertex in each of `cells`. They
 /// follow the exact surface of `scripts`, run in order on an empty field. The first only has its
 /// vertices moved onto that surface. The second is made with dual contouring, so it has edges.
@@ -453,6 +556,22 @@ pub fn refine_mesh(
         }
     }
     let dual_ms = started.elapsed().as_secs_f64() * 1e3;
+    let facing = crate::wgpu_helpers::pipeline(device, &pipelines, &module, "facing", &[]);
+    // Triangles that face against the surface, leaving out slivers.
+    let against = |mesh: &TriangleMesh| -> Result<usize, String> {
+        let slopes = go(&facing, 0, &middles(mesh))?;
+        let wrong = (mesh.iter_triangles().zip(&slopes)).filter(|(t, slope)| {
+            let normal = (t.b - t.a).cross(t.c - t.a);
+            normal.length() > 2e-3 * voxel * voxel && normal.dot(slope.truncate()) < 0.0
+        });
+        Ok(wrong.count())
+    };
+    let against_unflipped = against(&dual)?;
+    let faces_unflipped = off(&middles(&dual))?;
+    let flipped_dual = turned(&dual);
+    let started = Instant::now();
+    let edges_flipped = flip_edges(&mut dual, voxel, |points| go(&pipeline, 0, points))?;
+    let flip_ms = started.elapsed().as_secs_f64() * 1e3;
 
     let report = ExactReport {
         steps: scripts.len(),
@@ -467,7 +586,11 @@ pub fn refine_mesh(
         faces_after: off(&middles(&exact))?,
         faces_dual: off(&middles(&dual))?,
         flipped: turned(&exact),
-        flipped_dual: turned(&dual),
+        flipped_dual,
+        faces_unflipped,
+        edges_flipped,
+        flip_ms,
+        against: [against(nets)?, against_unflipped, against(&dual)?],
         cells_without_crossing,
         dual_solved,
         dual_landed: Spread::of(&landed, voxel),
