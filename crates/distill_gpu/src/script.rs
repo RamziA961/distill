@@ -226,12 +226,18 @@ impl Script {
         self.uses.input
     }
 
-    /// How many times the script reads its input at most, for one point.
+    /// Whether the script uses `d`, the distance that the steps before it left.
+    pub(crate) fn uses_distance(&self) -> bool {
+        self.uses.distance
+    }
+
+    /// In how many places the script reads its input for one point, each round of a loop included.
+    /// All branches count, although only one of them runs.
     pub(crate) fn input_reads(&self) -> u32 {
         let module = &self.shader.module;
         let (_, sdf) = entry(module).expect("the script compiled");
         let read = shaders::compiled_name("script_input", "read_input");
-        u32::from(self.uses.distance).saturating_add(calls(module, &sdf.body, &read))
+        u32::from(self.uses_distance()).saturating_add(calls(module, &sdf.body, &read))
     }
 
     /// The script with `values` built into it. It has no parameters any more, and no entry points.
@@ -342,17 +348,17 @@ fn entry(module: &Module) -> Option<(Handle<Function>, &Function)> {
 /// How often a call in a loop is counted, as the number of rounds is not known.
 const LOOP_ROUNDS: u32 = 16;
 
-/// How many times `block` calls the function `name` at most, itself or in the functions that it
-/// calls.
+/// In how many places `block` calls the function `name`, itself or in the functions that it calls.
+/// The compiler copies a function to every place that calls it, so all branches count.
 fn calls(module: &Module, block: &Block, name: &str) -> u32 {
     let inside = |block: &Block| calls(module, block, name);
     (block.iter())
         .map(|statement| match statement {
             Statement::Block(block) => inside(block),
-            Statement::If { accept, reject, .. } => inside(accept).max(inside(reject)),
+            Statement::If { accept, reject, .. } => inside(accept).saturating_add(inside(reject)),
             Statement::Switch { cases, .. } => {
                 let cases = cases.iter().map(|case| inside(&case.body));
-                cases.max().unwrap_or(0)
+                cases.fold(0, u32::saturating_add)
             }
             Statement::Loop {
                 body, continuing, ..

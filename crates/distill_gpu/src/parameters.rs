@@ -497,9 +497,11 @@ pub(crate) fn built_in(
             continue;
         }
         let name = declaration.ident.to_string();
-        let ty = (parameters.iter().find(|parameter| parameter.name == name))
-            .expect("every override is a parameter")
-            .ty;
+        // One that an `@if` leaves out is not a parameter. The compiler leaves it out here too.
+        let Some(parameter) = parameters.iter().find(|parameter| parameter.name == name) else {
+            continue;
+        };
+        let ty = parameter.ty;
         let (kind, bits) = match loaded.iter().position(|parameter| parameter.name == name) {
             // It stays a variable, as when the script runs by itself. The compiler would work out
             // formulas with a constant, and refuse one that divides by zero in a branch that is

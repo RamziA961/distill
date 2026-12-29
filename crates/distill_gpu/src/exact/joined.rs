@@ -22,8 +22,8 @@ use crate::{
     shaders::{LIBRARY, PACKAGE, module_in, package_in},
 };
 
-/// The most times that the first step may run for one distance. Each step runs those before it as
-/// often as it reads its input, so the work multiplies from step to step. Beyond this, compiling
+/// In how many places the first step may be called for one distance. Each step calls those before it
+/// wherever it reads its input, so the number multiplies from step to step. Beyond this, compiling
 /// takes many seconds and running takes minutes.
 const MOST_READS: u32 = 8;
 
@@ -31,6 +31,11 @@ const MOST_READS: u32 = 8;
 const FIELD: &str = "import package::script::sdf;
     import distill::script::sample_sdf;
     fn field(p: vec3<f32>) -> f32 { return sdf(p, sample_sdf(p)); }";
+
+/// The same for a script that does not use `d`. Working `d` out would run the steps before for
+/// nothing, and twice as often with every such step.
+const FIELD_WITHOUT_DISTANCE: &str = "import package::script::sdf;
+    fn field(p: vec3<f32>) -> f32 { return sdf(p, 0.0); }";
 
 /// The modules that join `steps`, for a shader that imports `step::field::field`. The first step
 /// reads a field that is `blank` everywhere. The result is for `grid` only, because its size is
@@ -50,7 +55,12 @@ pub(super) fn join(
     for (step, (script, values)) in steps.iter().enumerate().rev() {
         let source = script.with_values(values).into();
         modules.push((module_in(&package, "script"), source));
-        modules.push((module_in(&package, "field"), FIELD.into()));
+        let field = if script.uses_distance() {
+            FIELD
+        } else {
+            FIELD_WITHOUT_DISTANCE
+        };
+        modules.push((module_in(&package, "field"), field.into()));
         let library = package_in(&package, PACKAGE);
         for file in LIBRARY {
             let source = match file.name {
@@ -209,6 +219,40 @@ mod tests {
             let wgsl = joined(&[BALL, &source], None).unwrap();
             assert!(!wgsl.contains("@binding"), "{source} reads the grid");
         }
+    }
+
+    /// The compiler would copy the first step as often as it is called, and the calls double with
+    /// every step that is asked for a distance that the next one ignores.
+    #[test]
+    fn a_distance_that_a_script_ignores_is_not_worked_out() {
+        let moved = "import distill::script::sample_sdf;
+            fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(p + 0.1); }";
+        let wgsl = joined(&[BALL, moved], None).unwrap();
+        let calls = wgsl.matches("sample_sdf(p").count();
+        assert_eq!(calls, 4, "each step has one call and one declaration");
+    }
+
+    #[test]
+    fn a_parameter_that_is_left_out_is_no_problem() {
+        let source = "@if(false) override old: f32 = 1.0;
+            fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.1; }";
+        joined(&[BALL, source], None).unwrap();
+    }
+
+    /// Only one branch runs, but the compiler copies the steps before into each of them.
+    #[test]
+    fn reads_in_every_branch_count() {
+        let source = "import distill::script::sample_sdf;
+            override way: u32 = 0u;
+            fn sdf(p: vec3<f32>, d: f32) -> f32 {
+                switch way {
+                    case 0u: { return sample_sdf(p + 0.1); }
+                    case 1u: { return sample_sdf(p + 0.2); }
+                    default: { return sample_sdf(p + 0.3); }
+                }
+            }";
+        let too_many = Err(ExactError::TooManyReads { step: 2 });
+        assert!(joined(&[BALL, source, source], None) == too_many);
     }
 
     #[test]
