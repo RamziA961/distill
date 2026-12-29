@@ -13,7 +13,7 @@ use bevy::{
 };
 use distill_bevy::{ExactMesher, FieldAt, FieldSource, NotExact, Pipeline, SdfData, SdfPipeline};
 use distill_core::{Field, ModelUnit, SparseField};
-use distill_gpu::{ExactError, PendingSparseRead, ReadbackError};
+use distill_gpu::{PendingSparseRead, ReadbackError};
 use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
@@ -140,7 +140,7 @@ pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporti
 fn copy_fields(
     In(request): In<ExportRequest>,
     object: Option<Res<OpenObject>>,
-    sdfs: Query<(Entity, &SdfData, &FieldSource, Option<&SdfPipeline>)>,
+    sdfs: Query<(Entity, &SdfData, &FieldSource, &SdfPipeline)>,
     pipelines: Res<Assets<Pipeline>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -165,7 +165,7 @@ fn copy_fields(
             continue;
         };
         let exact = if sharp_edges {
-            let pipeline = pipeline.and_then(|pipeline| pipelines.get(&pipeline.pipeline));
+            let pipeline = pipelines.get(&pipeline.pipeline);
             let mesher = sdf.exact_mesher(source, &device, &queue);
             Some(mesher.map_err(|error| cannot_be_exact(&error, pipeline))?)
         } else {
@@ -188,14 +188,13 @@ fn copy_fields(
 
 /// Says why a model has no exact mesh, and names the step of its `pipeline` that prevents it.
 fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
-    let name = |step: usize| match pipeline.and_then(|pipeline| pipeline.steps.get(step)) {
-        Some(named) => named.numbered(step),
-        None => (step + 1).to_string(),
-    };
     let why = match error {
-        NotExact::BuiltIn { step } => format!("step {} is built in, and not a script", name(*step)),
-        NotExact::Steps(ExactError::TooManyReads { step }) => {
-            format!("step {} reads the model at too many points", name(*step))
+        NotExact::Step { step, why } => {
+            let step = match pipeline.and_then(|pipeline| pipeline.steps.get(*step)) {
+                Some(named) => named.numbered(*step),
+                None => (step + 1).to_string(),
+            };
+            format!("step {step} {why}")
         }
         error => error.to_string(),
     };

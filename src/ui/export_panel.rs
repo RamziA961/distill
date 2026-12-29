@@ -107,6 +107,17 @@ enum Stage {
     Writing(Task<Result<Exported, UserError>>, Vec<Warning>),
 }
 
+impl Stage {
+    /// Whether an export is under way: the user has picked everything, and the file is not written
+    /// yet.
+    fn is_under_way(&self) -> bool {
+        match self {
+            Self::Choosing | Self::Picking { .. } => false,
+            Self::Settling { .. } | Self::Reading(..) | Self::Writing(..) => true,
+        }
+    }
+}
+
 impl ExportPanel {
     /// Whether the system's dialog is open.
     pub fn is_picking(&self) -> bool {
@@ -115,11 +126,9 @@ impl ExportPanel {
 
     /// Whether an export with sharp edges is under way. It can take long, so the user can cancel it.
     fn is_making_sharp_edges(&self) -> bool {
-        let under_way = matches!(
-            self.stage,
-            Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..))
-        );
-        under_way && self.sharp_edges && matches!(self.format, Format::Mesh(_))
+        self.stage.as_ref().is_some_and(Stage::is_under_way)
+            && self.sharp_edges
+            && matches!(self.format, Format::Mesh(_))
     }
 
     /// The request that writes the picked format to `path`.
@@ -261,7 +270,7 @@ fn finish_dialog(mut panel: ResMut<ExportPanel>) {
 /// result once it is done.
 fn export(world: &mut World) {
     let stage = &world.resource::<ExportPanel>().stage;
-    if matches!(stage, None | Some(Stage::Choosing | Stage::Picking { .. })) {
+    if !stage.as_ref().is_some_and(Stage::is_under_way) {
         return;
     }
     let mut panel = world.resource_mut::<ExportPanel>();
@@ -434,7 +443,7 @@ fn draw_panel(
         Some(Stage::Settling { .. }) if !statuses.iter().all(PipelineStatus::is_settled) => {
             Some("Waiting for the steps…")
         }
-        Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..)) => Some("Saving…"),
+        Some(stage) if stage.is_under_way() => Some("Saving…"),
         _ => None,
     };
     let ready = doing.is_none() && object.is_some();
@@ -496,10 +505,11 @@ fn draw_panel(
                         // This drops the work, which stops it.
                         panel.stage = Some(Stage::Choosing);
                     }
-                    return false;
+                    false
+                } else {
+                    ui.add_enabled(ready, Button::primary(text).full_width())
+                        .clicked()
                 }
-                ui.add_enabled(ready, Button::primary(text).full_width())
-                    .clicked()
             })
             .inner
     });

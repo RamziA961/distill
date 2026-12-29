@@ -60,13 +60,7 @@ fn an_export_with_sharp_edges_can_be_cancelled() {
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
     app.click("Export");
-    let list = {
-        let drawn = app.drawn();
-        let mut lists = drawn.query_all_by_role(Role::ComboBox);
-        let list = lists.find(|list| list.0.value().as_deref() == Some("Standard"));
-        list.unwrap().0.bounding_box().unwrap()
-    };
-    app.click_in(list);
+    app.click_in(app.lists_of("Standard")[0]);
     app.click("Sharp edges");
     app.press(egui::Key::Escape, egui::Modifiers::NONE);
     // The steps of a new object still have to run, so the export waits for them first.

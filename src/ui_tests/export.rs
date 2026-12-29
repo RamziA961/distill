@@ -28,12 +28,7 @@ fn the_panel_opens_picks_a_format_and_closes() {
 
 #[test]
 fn only_meshes_can_have_sharp_edges() {
-    const LIST: &str = "Standard";
-    let shows_list = |app: &TestApp| {
-        let drawn = app.drawn();
-        let mut lists = drawn.query_all_by_role(Role::ComboBox);
-        lists.any(|list| list.0.value().as_deref() == Some(LIST))
-    };
+    let shows_list = |app: &TestApp| !app.lists_of("Standard").is_empty();
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click("Export");
     assert_eq!(shows_list(&app), crate::output::OFFERS_SHARP_EDGES);
@@ -62,13 +57,7 @@ fn the_panel_stays_open_while_its_list_is_used() {
     app.click("Export");
     app.click("PNG slices");
     let open_list = |app: &mut TestApp, shown: &str| {
-        let place = {
-            let drawn = app.drawn();
-            let mut lists = drawn.query_all_by_role(Role::ComboBox);
-            let list = lists.find(|list| list.0.value().as_deref() == Some(shown));
-            list.unwrap().0.bounding_box().unwrap()
-        };
-        app.click_in(place);
+        app.click_in(app.lists_of(shown)[0]);
         assert!(app.shows("Absolute distance"), "the list is open");
     };
     open_list(&mut app, "Occupancy");

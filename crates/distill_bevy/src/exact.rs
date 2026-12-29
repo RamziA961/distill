@@ -14,10 +14,11 @@ use crate::{FieldSource, SdfData, steps::StepProgram};
 pub enum NotExact {
     #[error("the model starts from an imported mesh")]
     ImportedMesh,
-    #[error("step {step} is built in, and not a script")]
-    BuiltIn { step: usize },
+    /// One of the steps does not allow it. `why` goes on from the name of the step.
+    #[error("step {step} {why}")]
+    Step { step: usize, why: &'static str },
     #[error(transparent)]
-    Steps(#[from] ExactError),
+    Joining(#[from] ExactError),
     #[error(transparent)]
     Read(#[from] ReadbackError),
 }
@@ -53,16 +54,20 @@ impl SdfData {
                 continue;
             };
             let StepProgram::Script(program) = &**program else {
-                return Err(NotExact::BuiltIn { step });
+                return Err(NotExact::Step {
+                    step,
+                    why: "is built in, and not a script",
+                });
             };
             numbers.push(step);
             steps.push((program.script().clone(), program.values().clone()));
         }
         ExactSurface::check(&borrowed(&steps)).map_err(|error| match error {
-            ExactError::TooManyReads { step } => ExactError::TooManyReads {
+            ExactError::TooManyReads { step } => NotExact::Step {
                 step: numbers[step],
+                why: "reads the model at too many points",
             },
-            error => error,
+            error => error.into(),
         })?;
         Ok(ExactMesher {
             steps,

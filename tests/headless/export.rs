@@ -10,7 +10,7 @@ use super::{asset, distill, edit_steps, folder};
 use test_tag::tag;
 
 /// Runs `distill export` on `file`, writing into `dir`.
-fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
+pub(super) fn export_into(file: &Path, dir: &Path, extra: &[&str]) -> Output {
     let args = ["export", "--headless"].map(OsStr::new);
     let args = args.into_iter().chain([file.as_os_str(), dir.as_os_str()]);
     distill(args.chain(extra.iter().map(OsStr::new)))
