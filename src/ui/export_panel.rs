@@ -32,7 +32,7 @@ use crate::{
     ui::{
         dialog,
         notice::{Kind, Notice, Notices},
-        theme::{self, Icon, PRIMARY, ROUNDING, Tone, padding, space},
+        theme::{self, Button, Icon, PRIMARY, ROUNDING, Tone, padding, space},
         warning_list,
     },
     warnings::{ModelWarnings, Warning},
@@ -482,11 +482,12 @@ fn draw_panel(
                     (None, _, Format::Mesh(MeshFormat::Gltf)) => "Export glTF…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
-                if panel.is_making_exact() && theme::button(ui, "Cancel") {
+                if panel.is_making_exact() && ui.add(Button::secondary("Cancel")).clicked() {
                     // This drops the work, which stops it.
                     panel.stage = Some(Stage::Choosing);
                 }
-                theme::wide_button(ui, text, ready)
+                ui.add_enabled(ready, Button::primary(text).full_width())
+                    .clicked()
             })
             .inner
     });

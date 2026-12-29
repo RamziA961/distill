@@ -3,7 +3,7 @@
 
 use bevy_egui::egui;
 
-use crate::ui::theme::{self, Icon, padding, space};
+use crate::ui::theme::{self, Button, Icon, padding, space};
 
 /// The width of a dialog without its margins, in logical pixels.
 pub const WIDTH: f32 = 340.0;
@@ -79,7 +79,7 @@ pub fn show_error(ctx: &egui::Context, error: &str) -> bool {
     let (title, body) = what_and_why(error);
     let (closed, left) = show(ctx, "error", title, &body, |ui, on_top| {
         let enter = on_top && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        theme::main_button(ui, "OK") || enter
+        ui.add(Button::primary("OK")).clicked() || enter
     });
     closed || left
 }

@@ -16,7 +16,7 @@ use crate::{
     ui::{
         dialog,
         object_window::{FileRequest, OpenExample},
-        theme::{self, Art, Icon, picture, space},
+        theme::{self, Art, Button, Icon, picture, space},
     },
 };
 
@@ -192,7 +192,9 @@ fn choose_example(ui: &mut egui::Ui, pictures: &[egui::TextureHandle]) -> Option
         EXAMPLE_CARD,
         &cards,
     );
-    let back = ui.horizontal(|ui| theme::button(ui, "Back")).inner;
+    let back = ui
+        .horizontal(|ui| ui.add(Button::secondary("Back")).clicked())
+        .inner;
     let back = back.then_some(Picked::Page(Page::Start));
     picked.or(back)
 }

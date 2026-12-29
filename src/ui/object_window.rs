@@ -12,7 +12,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use distill_bevy::{Pipeline, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
-use super::{dialog, export_panel::ExportPanel, theme};
+use super::{dialog, export_panel::ExportPanel, theme::Button};
 use crate::{
     command::{CommandFailed, run_sent},
     files::{self, Picked, Picking, is_written_since, starting_in},
@@ -486,9 +486,9 @@ fn draw_prompts(
         let ((save, discard, cancel), left) =
             dialog::show(&ctx, "unsaved changes", &title, body, |ui, _| {
                 (
-                    can_save && theme::main_button(ui, "Save"),
-                    theme::losing_button(ui, "Discard"),
-                    theme::button(ui, "Cancel"),
+                    can_save && ui.add(Button::primary("Save")).clicked(),
+                    ui.add(Button::danger("Discard")).clicked(),
+                    ui.add(Button::secondary("Cancel")).clicked(),
                 )
             });
         if save {

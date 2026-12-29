@@ -16,7 +16,7 @@ use crate::{
     ui::{
         dialog,
         length_field::length_field,
-        theme::{self, space},
+        theme::{self, Button, space},
     },
 };
 
@@ -235,8 +235,8 @@ fn contents(
     ui.add_space(space::MEDIUM);
     let enter = on_top && !in_list && ui.input(|input| input.key_pressed(egui::Key::Enter));
     dialog::button_row(ui, |ui| {
-        let set = theme::main_button(ui, "Set size") || enter;
-        if is_set && theme::button(ui, "Remove size") {
+        let set = ui.add(Button::primary("Set size")).clicked() || enter;
+        if is_set && ui.add(Button::secondary("Remove size")).clicked() {
             return Some(Command::SetSize {
                 size: None,
                 unit: None,
