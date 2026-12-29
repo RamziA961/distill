@@ -132,9 +132,9 @@ output of any step can be read. If it was not kept, it is computed again first.
 ## Meshes with sharp edges
 
 The usual mesh is made from the result's voxels, which rounds off every edge by about half a
-voxel. An export can also be exact, by asking the scripts themselves for the distance at any
-point. Only developer builds offer this, because it does not work for every object yet.
-These decisions shape it:
+voxel. An export can also keep them sharp, by asking the scripts themselves for the distance
+at any point, which makes an exact mesh. Only developer builds offer this, because it does
+not work for every object yet. These decisions shape it:
 
 - **The scripts are joined into one function.** On a grid, a step looks up what the step
   before it stored. Here it calls the step before instead, so nothing is lost between

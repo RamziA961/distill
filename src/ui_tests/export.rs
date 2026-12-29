@@ -27,8 +27,8 @@ fn the_panel_opens_picks_a_format_and_closes() {
 }
 
 #[test]
-fn only_meshes_can_be_exact() {
-    const LIST: &str = "From the grid";
+fn only_meshes_can_have_sharp_edges() {
+    const LIST: &str = "Standard";
     let shows_list = |app: &TestApp| {
         let drawn = app.drawn();
         let mut lists = drawn.query_all_by_role(Role::ComboBox);
@@ -36,7 +36,7 @@ fn only_meshes_can_be_exact() {
     };
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click("Export");
-    assert_eq!(shows_list(&app), crate::output::OFFERS_EXACT);
+    assert_eq!(shows_list(&app), crate::output::OFFERS_SHARP_EDGES);
     app.click("PNG slices");
     assert!(!shows_list(&app));
 }

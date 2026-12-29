@@ -29,9 +29,10 @@ pub mod units;
 use snapshot::SlicesIn;
 use units::MeshUnits;
 
-/// Whether exact meshes are offered. They do not work for every object yet, so only developer
-/// builds have them. A browser cannot make them, as it cannot wait for the GPU.
-pub const OFFERS_EXACT: bool = cfg!(all(feature = "distill-dev", not(target_family = "wasm")));
+/// Whether meshes with sharp edges are offered. They do not work for every object yet, so only
+/// developer builds have them. A browser cannot make them, as it cannot wait for the GPU.
+pub const OFFERS_SHARP_EDGES: bool =
+    cfg!(all(feature = "distill-dev", not(target_family = "wasm")));
 
 /// The names for the files of an export. This is `name` if given, or else the name of the open
 /// object. It must be a file name, and not a path. If there are several SDFs, all after the
@@ -77,9 +78,9 @@ pub enum ExportKind {
     /// The surface as a mesh, in this format.
     Mesh {
         format: MeshFormat,
-        /// Whether to make it from the scripts themselves instead of the voxels, which gives it
-        /// sharp edges. Not every object allows this: see [`OFFERS_EXACT`].
-        exact: bool,
+        /// Whether to keep its edges sharp, by making it from the scripts themselves instead of the
+        /// voxels. Not every object allows this: see [`OFFERS_SHARP_EDGES`].
+        sharp_edges: bool,
     },
     /// An image for each layer of the grid.
     Slices(SliceKind, SlicesAs),
@@ -125,7 +126,7 @@ pub struct Exporting {
 struct FieldCopy {
     entity: Entity,
     field: PendingSparseRead,
-    /// What makes the mesh, if it should be exact.
+    /// What makes the mesh, if its edges should be sharp.
     exact: Option<ExactMesher>,
 }
 
@@ -144,10 +145,16 @@ fn copy_fields(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Exporting, UserError> {
-    let exact = matches!(request.kind, ExportKind::Mesh { exact: true, .. });
-    if exact && !OFFERS_EXACT {
+    let sharp_edges = matches!(
+        request.kind,
+        ExportKind::Mesh {
+            sharp_edges: true,
+            ..
+        }
+    );
+    if sharp_edges && !OFFERS_SHARP_EDGES {
         return Err(UserError::new(
-            "This build of distill cannot make exact meshes.",
+            "This build of distill cannot make meshes with sharp edges.",
         ));
     }
     let mut copies = Vec::new();
@@ -157,7 +164,7 @@ fn copy_fields(
             problems.push(format!("{entity} is not computed yet."));
             continue;
         };
-        let exact = if exact {
+        let exact = if sharp_edges {
             let pipeline = pipeline.and_then(|pipeline| pipelines.get(&pipeline.pipeline));
             let mesher = sdf.exact_mesher(source, &device, &queue);
             Some(mesher.map_err(|error| cannot_be_exact(&error, pipeline))?)
@@ -193,7 +200,7 @@ fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
         error => error.to_string(),
     };
     UserError::new(format!(
-        "This model cannot be exported exactly: {why}. Export it from the grid instead."
+        "This model cannot be exported with sharp edges: {why}. Use the standard mesh instead."
     ))
 }
 
@@ -262,7 +269,10 @@ impl Exporting {
         let name = names[0].clone();
         let fields = fields.into_iter().zip(names);
         match kind {
-            ExportKind::Mesh { format, exact: _ } => {
+            ExportKind::Mesh {
+                format,
+                sharp_edges: _,
+            } => {
                 let units = MeshUnits::new(format, model_unit);
                 let folder = output_dir(dir, "export")?;
                 export::write_meshes(&folder, writer, format, units, fields).await
@@ -294,7 +304,7 @@ fn cannot_write(path: &Path, error: &std::io::Error) -> UserError {
 struct ReadBack {
     entity: Entity,
     field: SparseField,
-    /// What makes the mesh, if it should be exact.
+    /// What makes the mesh, if its edges should be sharp.
     exact: Option<ExactMesher>,
 }
 

@@ -109,7 +109,7 @@ pub enum Command {
         // Agents are not told about this yet, as only developer builds can do it.
         #[serde(default)]
         #[schemars(skip)]
-        exact: bool,
+        sharp_edges: bool,
         /// Replaces files that are already there. Only set this if the user wants that. Without
         /// it, only your own earlier exports from this window are replaced.
         #[serde(default)]
@@ -530,7 +530,7 @@ mod tests {
                 dir: None,
                 name: Some("bust".into()),
                 format: Some(MeshFormat::Stl),
-                exact: false,
+                sharp_edges: false,
                 overwrite: false,
             }
         );

@@ -114,11 +114,14 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
             dir,
             name,
             format,
-            exact,
+            sharp_edges,
             overwrite,
         } => {
             let format = format.unwrap_or_default();
-            let kind = ExportKind::Mesh { format, exact };
+            let kind = ExportKind::Mesh {
+                format,
+                sharp_edges,
+            };
             let request = ExportRequest { dir, name, kind };
             return output::export(world, request, by, overwrite).map(Outcome::from);
         }

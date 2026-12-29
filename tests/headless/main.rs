@@ -4,9 +4,9 @@
 
 mod benchmark;
 mod blank;
-mod exact;
 mod export;
 mod import;
+mod sharp_edges;
 
 use std::{
     ffi::OsStr,

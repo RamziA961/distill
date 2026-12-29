@@ -1,5 +1,5 @@
-//! Tests `distill export --exact`: that it uses the scripts and their values, and that it says why
-//! an object cannot be exact.
+//! Tests `distill export --sharp-edges`: that it uses the scripts and their values, and that it
+//! says why an object cannot be exported like that.
 
 use std::{ffi::OsStr, path::Path, process::Output};
 
@@ -33,32 +33,32 @@ fn exported(file: &Path, extra: &[&str]) -> TriangleMesh {
     TriangleMesh::read_stl(&std::fs::read(out.join("model.stl")).unwrap()).unwrap()
 }
 
-/// The mesh from the grid has no vertex at a corner of the box, and the exact one does.
+/// The standard mesh has no vertex at a corner of the box, and the one with sharp edges does.
 #[test]
-fn an_exact_export_has_the_corners_that_the_scripts_describe() {
+fn an_export_with_sharp_edges_has_the_corners_that_the_scripts_describe() {
     let steps = [("box", BOX), ("shift", SHIFT)];
     let steps = steps.map(|(name, script)| StepFile::of_script(Some(name), script));
-    let file = blank("exact-box", steps.into());
+    let file = blank("sharp-box", steps.into());
     let corner = Vec3::new(0.51, 0.41, 0.41);
     let missed = |extra: &[&str]| {
         let mesh = exported(&file, extra);
         let far = mesh.positions.iter().map(|p| p.distance(corner));
         far.fold(f32::INFINITY, f32::min)
     };
-    let (grid, exact) = (missed(&[]), missed(&["--exact"]));
-    assert!(exact < 1e-4, "{exact}");
-    assert!(grid > 10.0 * exact.max(1e-4), "{grid} and {exact}");
+    let (standard, sharp) = (missed(&[]), missed(&["--sharp-edges"]));
+    assert!(sharp < 1e-4, "{sharp}");
+    assert!(standard > 10.0 * sharp.max(1e-4), "{standard} and {sharp}");
 }
 
 #[test]
-fn a_step_that_prevents_an_exact_export_is_named() {
+fn a_step_that_prevents_sharp_edges_is_named() {
     let steps = [("box", BOX), ("soften", BLUR)];
     let steps = steps.map(|(name, script)| StepFile::of_script(Some(name), script));
-    let blurred = blank("exact-refused", steps.into());
+    let blurred = blank("sharp-refused", steps.into());
     let cow = asset("objects/cow.distill");
-    let out = folder("exact-refused-out").join("out");
+    let out = folder("sharp-refused-out").join("out");
     for (file, why) in [(blurred, "step 2 (soften)"), (cow, "imported mesh")] {
-        let output = export(&file, &out, &["--exact"]);
+        let output = export(&file, &out, &["--sharp-edges"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains(why), "{stderr}");

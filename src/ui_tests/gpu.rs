@@ -52,8 +52,8 @@ fn exports_are_written_and_give_notice_for_a_while() {
 /// The file is not written once the export is cancelled, and the panel can be used again.
 #[tag(export)]
 #[test]
-fn an_exact_export_can_be_cancelled() {
-    if !crate::output::OFFERS_EXACT {
+fn an_export_with_sharp_edges_can_be_cancelled() {
+    if !crate::output::OFFERS_SHARP_EDGES {
         return;
     }
     let dir = folder("export-cancelled");
@@ -63,11 +63,11 @@ fn an_exact_export_can_be_cancelled() {
     let list = {
         let drawn = app.drawn();
         let mut lists = drawn.query_all_by_role(Role::ComboBox);
-        let list = lists.find(|list| list.0.value().as_deref() == Some("From the grid"));
+        let list = lists.find(|list| list.0.value().as_deref() == Some("Standard"));
         list.unwrap().0.bounding_box().unwrap()
     };
     app.click_in(list);
-    app.click("Exact, with sharp edges");
+    app.click("Sharp edges");
     app.press(egui::Key::Escape, egui::Modifiers::NONE);
     // The steps of a new object still have to run, so the export waits for them first.
     add_step(&mut app);
@@ -76,7 +76,7 @@ fn an_exact_export_can_be_cancelled() {
     app.click("Export STL…");
     wait_for(&mut app, "Cancel");
     app.click("Cancel");
-    assert!(app.shows("Export STL…"));
+    assert!(app.shows("Export STL…") && !app.shows("Cancel"));
     app.run_until(|app| {
         let mut statuses = app.app.world_mut().query::<&PipelineStatus>();
         (statuses.iter(app.app.world())).all(PipelineStatus::is_settled)
@@ -127,7 +127,7 @@ fn export(app: &mut TestApp, dir: &Path, name: &str, format: MeshFormat) -> Path
         dir: Some(dir.to_path_buf()),
         name: Some(name.into()),
         format: Some(format),
-        exact: false,
+        sharp_edges: false,
         overwrite: true,
     };
     command::run(app.app.world_mut(), export).unwrap();

@@ -80,7 +80,10 @@ pub(super) async fn write_meshes(
 async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
     match &read.exact {
         None => Ok(surface_nets(&Field::sparse(&read.field))),
-        Some(exact) => (exact.mesh(&read.field).await)
-            .map_err(|error| UserError::new(format!("The exact mesh could not be made: {error}."))),
+        Some(exact) => (exact.mesh(&read.field).await).map_err(|error| {
+            UserError::new(format!(
+                "The mesh with sharp edges could not be made: {error}."
+            ))
+        }),
     }
 }

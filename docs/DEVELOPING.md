@@ -179,6 +179,6 @@ GitHub lists each time the website was published under the environment `distill-
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | Shows wireframes of the grid's box and the source mesh, reloads files that change outside the app, and offers [exact meshes](architecture/PIPELINES.md#meshes-with-sharp-edges) in the Export panel and with `distill export --exact` |
+| `distill-dev` | Yes | Shows wireframes of the grid's box and the source mesh, reloads files that change outside the app, and offers [meshes with sharp edges](architecture/PIPELINES.md#meshes-with-sharp-edges) in the Export panel and with `distill export --sharp-edges` |
 | `trace` | No | Adds Bevy's tracing spans for profiling, for example with Tracy |
 | `gpu-tests` | No | Builds the tests that need a GPU |

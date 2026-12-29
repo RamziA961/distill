@@ -45,7 +45,7 @@ impl Paths for Command {
                 dir,
                 name: _,
                 format: _,
-                exact: _,
+                sharp_edges: _,
                 overwrite: _,
             }
             | Self::ExportSlices {

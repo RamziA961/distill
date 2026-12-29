@@ -26,7 +26,7 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        ExportKind, ExportRequest, Exported, Exporting, OFFERS_EXACT, SlicesAs, snapshot,
+        ExportKind, ExportRequest, Exported, Exporting, OFFERS_SHARP_EDGES, SlicesAs, snapshot,
         start_export, units::MeshUnits,
     },
     ui::{
@@ -67,7 +67,7 @@ pub struct ExportPanel {
     stage: Option<Stage>,
     format: Format,
     /// Whether meshes are made from the scripts themselves instead of the voxels.
-    exact: bool,
+    sharp_edges: bool,
     /// What the slices show.
     slices: SliceKind,
     /// The folder of the last export.
@@ -81,7 +81,7 @@ impl Default for ExportPanel {
         Self {
             stage: None,
             format: Format::Mesh(MeshFormat::default()),
-            exact: false,
+            sharp_edges: false,
             slices: SliceKind::default(),
             folder: None,
             error: None,
@@ -113,26 +113,30 @@ impl ExportPanel {
         matches!(self.stage, Some(Stage::Picking { .. }))
     }
 
-    /// Whether an exact mesh is being made. This can take long, so the user can cancel it.
-    fn is_making_exact(&self) -> bool {
+    /// Whether an export with sharp edges is under way. It can take long, so the user can cancel it.
+    fn is_making_sharp_edges(&self) -> bool {
         let under_way = matches!(
             self.stage,
             Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..))
         );
-        under_way && self.exact && matches!(self.format, Format::Mesh(_))
+        under_way && self.sharp_edges && matches!(self.format, Format::Mesh(_))
     }
 
     /// The request that writes the picked format to `path`.
     fn request(&self, path: &Path) -> Result<ExportRequest, UserError> {
         match self.format {
-            Format::Mesh(format) => mesh_request(path, format, self.exact),
+            Format::Mesh(format) => mesh_request(path, format, self.sharp_edges),
             Format::Slices => slices_request(path, self.slices),
         }
     }
 }
 
-/// The request that writes a mesh as `format`, `exact` or not, to the picked `path`.
-fn mesh_request(path: &Path, format: MeshFormat, exact: bool) -> Result<ExportRequest, UserError> {
+/// The request that writes a mesh as `format`, with `sharp_edges` or not, to the picked `path`.
+fn mesh_request(
+    path: &Path,
+    format: MeshFormat,
+    sharp_edges: bool,
+) -> Result<ExportRequest, UserError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
         .chain(["gltf"])
@@ -141,7 +145,10 @@ fn mesh_request(path: &Path, format: MeshFormat, exact: bool) -> Result<ExportRe
     Ok(ExportRequest {
         dir: Some(dir),
         name: Some(name),
-        kind: ExportKind::Mesh { format, exact },
+        kind: ExportKind::Mesh {
+            format,
+            sharp_edges,
+        },
     })
 }
 
@@ -447,7 +454,9 @@ fn draw_panel(
                     format_cards(ui, &mut panel.format);
                     match panel.format {
                         Format::Slices => slice_kinds(ui, &mut panel.slices),
-                        Format::Mesh(_) if OFFERS_EXACT => exact_or_not(ui, &mut panel.exact),
+                        Format::Mesh(_) if OFFERS_SHARP_EDGES => {
+                            mesh_edges(ui, &mut panel.sharp_edges)
+                        }
                         Format::Mesh(_) => {}
                     }
                     let about = about(panel.format, panel.slices);
@@ -482,9 +491,12 @@ fn draw_panel(
                     (None, _, Format::Mesh(MeshFormat::Gltf)) => "Export glTF…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
-                if panel.is_making_exact() && ui.add(Button::secondary("Cancel")).clicked() {
-                    // This drops the work, which stops it.
-                    panel.stage = Some(Stage::Choosing);
+                if panel.is_making_sharp_edges() {
+                    if ui.add(Button::secondary("Cancel").full_width()).clicked() {
+                        // This drops the work, which stops it.
+                        panel.stage = Some(Stage::Choosing);
+                    }
+                    return false;
                 }
                 ui.add_enabled(ready, Button::primary(text).full_width())
                     .clicked()
@@ -596,17 +608,22 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     });
 }
 
-/// A list to pick what a mesh is made from.
-fn exact_or_not(ui: &mut egui::Ui, exact: &mut bool) {
-    let name = |exact| match exact {
-        true => "Exact, with sharp edges",
-        false => "From the grid",
+/// A list to pick how the edges of a mesh come out, and what the picked choice means.
+fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
+    let name = |sharp| match sharp {
+        true => "Sharp edges",
+        false => "Standard",
     };
-    list(ui, "exact", name(*exact), |ui| {
+    list(ui, "mesh edges", name(*sharp), |ui| {
         for one in [false, true] {
-            ui.selectable_value(exact, one, name(one));
+            ui.selectable_value(sharp, one, name(one));
         }
     });
+    let about = match sharp {
+        true => "Keeps edges sharp. It takes longer, and not every step allows it.",
+        false => "Works for every model. Edges come out very slightly rounded.",
+    };
+    theme::quiet(ui, about);
 }
 
 /// A list to pick what the slices show.
@@ -655,7 +672,7 @@ mod tests {
                 name: Some(name.into()),
                 kind: ExportKind::Mesh {
                     format: MeshFormat::Stl,
-                    exact: false,
+                    sharp_edges: false,
                 },
             };
             assert_eq!(request, Ok(expected), "{picked}");

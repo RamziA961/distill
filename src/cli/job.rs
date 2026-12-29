@@ -199,7 +199,7 @@ fn write_into(
         dir: Some(dir.to_path_buf()),
         name: args.name.clone(),
         format: Some(args.format),
-        exact: args.exact,
+        sharp_edges: args.sharp_edges,
         overwrite: true,
     }];
     if let Some(kind) = args.slices {
