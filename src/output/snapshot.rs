@@ -100,15 +100,15 @@ pub(super) async fn write_slices(
     let file = |name: &str, i: u32| format!("{name}_{}_{i:03}.png", file_tag(kind));
     match &into {
         SlicesIn::File(path, _) => writer.claim([path.clone()]),
-        SlicesIn::Folder(folder) => writer.claim(fields.iter().flat_map(|((_, field), name)| {
-            (0..layers(field)).map(move |i| folder.join(file(name, i)))
+        SlicesIn::Folder(folder) => writer.claim(fields.iter().flat_map(|(read, name)| {
+            (0..layers(&read.field)).map(move |i| folder.join(file(name, i)))
         })),
     }?;
     let writer = &*writer;
     let mut count = 0;
-    for ((entity, read), name) in fields {
-        let field = Field::sparse(&read);
-        let layers = layers(&read);
+    for (read, name) in fields {
+        let field = Field::sparse(&read.field);
+        let layers = layers(&read.field);
         let file = |i: u32| file(&name, i);
         count += match kind {
             SliceKind::Occupancy => {
@@ -128,7 +128,8 @@ pub(super) async fn write_slices(
             }
         }?;
         info!(
-            "Slices for entity {entity:?} written to {}.",
+            "Slices for entity {:?} written to {}.",
+            read.entity,
             into.path().display()
         );
     }

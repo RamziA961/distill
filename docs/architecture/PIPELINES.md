@@ -132,8 +132,9 @@ output of any step can be read. If it was not kept, it is computed again first.
 ## Meshes with sharp edges
 
 The usual mesh is made from the result's voxels, which rounds off every edge by about half a
-voxel. `distill_gpu` can also make an exact mesh, by asking the scripts themselves for the
-distance at any point. These decisions shape it:
+voxel. An export can also be exact, by asking the scripts themselves for the distance at any
+point. Only developer builds offer this, because it does not work for every object yet.
+These decisions shape it:
 
 - **The scripts are joined into one function.** On a grid, a step looks up what the step
   before it stored. Here it calls the step before instead, so nothing is lost between
@@ -148,3 +149,5 @@ distance at any point. These decisions shape it:
   all the steps before it once for each, and this multiplies with every such script. Past a
   limit, the step is refused by name. Built-in steps and imported meshes are not functions
   of a point, so they cannot be joined either.
+- **It works on another thread, from its own copy of the scripts.** The window stays usable,
+  and an export can be cancelled. The GPU gets a few points at a time for the same reason.

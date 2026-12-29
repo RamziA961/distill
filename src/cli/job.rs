@@ -156,10 +156,7 @@ fn problems(world: &mut World) -> Vec<String> {
             if !step.enabled {
                 continue;
             }
-            let name = match step.label() {
-                Some(name) => format!("{} ({name})", index + 1),
-                None => (index + 1).to_string(),
-            };
+            let name = step.numbered(index);
             // The error starts with its line and column.
             let compiled = step.script().and_then(|script| scripts.get(script));
             if let Some(error) = compiled.and_then(|compiled| compiled.error()) {
@@ -202,6 +199,7 @@ fn write_into(
         dir: Some(dir.to_path_buf()),
         name: args.name.clone(),
         format: Some(args.format),
+        exact: args.exact,
         overwrite: true,
     }];
     if let Some(kind) = args.slices {

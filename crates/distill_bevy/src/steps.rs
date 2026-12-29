@@ -117,6 +117,16 @@ impl ScriptProgram {
         }
     }
 
+    /// The script. Its own numbers may be out of date, as only [`Self::values`] count.
+    pub(crate) fn script(&self) -> &Arc<Script> {
+        &self.pipelines.script
+    }
+
+    /// The values that the script runs with.
+    pub(crate) fn values(&self) -> &ScriptValues {
+        &self.values
+    }
+
     /// What runs the script, or why the GPU refuses it. `None` until it has been built.
     fn step(&self) -> Option<Result<ScriptStep, ScriptError>> {
         let step = self.pipelines.step.get()?.as_ref();

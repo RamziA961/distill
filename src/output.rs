@@ -11,10 +11,9 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
     tasks::block_on,
 };
-use distill_bevy::{FieldAt, SdfData};
+use distill_bevy::{ExactMesher, FieldAt, FieldSource, NotExact, Pipeline, SdfData, SdfPipeline};
 use distill_core::{Field, ModelUnit, SparseField};
-use distill_gpu::PendingSparseRead;
-use distill_gpu::ReadbackError;
+use distill_gpu::{ExactError, PendingSparseRead, ReadbackError};
 use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
@@ -29,6 +28,10 @@ pub mod units;
 
 use snapshot::SlicesIn;
 use units::MeshUnits;
+
+/// Whether exact meshes are offered. They do not work for every object yet, so only developer
+/// builds have them. A browser cannot make them, as it cannot wait for the GPU.
+pub const OFFERS_EXACT: bool = cfg!(all(feature = "distill-dev", not(target_family = "wasm")));
 
 /// The names for the files of an export. This is `name` if given, or else the name of the open
 /// object. It must be a file name, and not a path. If there are several SDFs, all after the
@@ -72,7 +75,12 @@ pub struct ExportRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportKind {
     /// The surface as a mesh, in this format.
-    Mesh(MeshFormat),
+    Mesh {
+        format: MeshFormat,
+        /// Whether to make it from the scripts themselves instead of the voxels, which gives it
+        /// sharp edges. Not every object allows this: see [`OFFERS_EXACT`].
+        exact: bool,
+    },
     /// An image for each layer of the grid.
     Slices(SliceKind, SlicesAs),
 }
@@ -108,40 +116,85 @@ pub struct Exporting {
     request: ExportRequest,
     object: Option<String>,
     model_unit: Option<ModelUnit>,
-    copies: Vec<(Entity, PendingSparseRead)>,
+    copies: Vec<FieldCopy>,
     /// Why other SDFs are left out.
     problems: Vec<String>,
+}
+
+/// A field on its way from the GPU.
+struct FieldCopy {
+    entity: Entity,
+    field: PendingSparseRead,
+    /// What makes the mesh, if it should be exact.
+    exact: Option<ExactMesher>,
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
 pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, UserError> {
     world
         .run_system_cached_with(copy_fields, request)
-        .map_err(|error| UserError::new(format!("The export could not start: {error}")))
+        .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
 }
 
 fn copy_fields(
     In(request): In<ExportRequest>,
     object: Option<Res<OpenObject>>,
-    sdfs: Query<(Entity, &SdfData)>,
+    sdfs: Query<(Entity, &SdfData, &FieldSource, Option<&SdfPipeline>)>,
+    pipelines: Res<Assets<Pipeline>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-) -> Exporting {
+) -> Result<Exporting, UserError> {
+    let exact = matches!(request.kind, ExportKind::Mesh { exact: true, .. });
+    if exact && !OFFERS_EXACT {
+        return Err(UserError::new(
+            "This build of distill cannot make exact meshes.",
+        ));
+    }
     let mut copies = Vec::new();
     let mut problems = Vec::new();
-    for (entity, sdf) in sdfs.iter() {
-        match sdf.start_read_back_at(FieldAt::Result, &device, &queue) {
-            None => problems.push(format!("{entity} is not computed yet.")),
-            Some(copy) => copies.push((entity, copy)),
-        }
+    for (entity, sdf, source, pipeline) in sdfs.iter() {
+        let Some(field) = sdf.start_read_back_at(FieldAt::Result, &device, &queue) else {
+            problems.push(format!("{entity} is not computed yet."));
+            continue;
+        };
+        let exact = if exact {
+            let pipeline = pipeline.and_then(|pipeline| pipelines.get(&pipeline.pipeline));
+            let mesher = sdf.exact_mesher(source, &device, &queue);
+            Some(mesher.map_err(|error| cannot_be_exact(&error, pipeline))?)
+        } else {
+            None
+        };
+        copies.push(FieldCopy {
+            entity,
+            field,
+            exact,
+        });
     }
-    Exporting {
+    Ok(Exporting {
         request,
         model_unit: object.as_ref().and_then(|object| object.model_unit()),
         object: object.map(|object| object.export_name().to_string()),
         copies,
         problems,
-    }
+    })
+}
+
+/// Says why a model has no exact mesh, and names the step of its `pipeline` that prevents it.
+fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
+    let name = |step: usize| match pipeline.and_then(|pipeline| pipeline.steps.get(step)) {
+        Some(named) => named.numbered(step),
+        None => (step + 1).to_string(),
+    };
+    let why = match error {
+        NotExact::BuiltIn { step } => format!("step {} is built in, and not a script", name(*step)),
+        NotExact::Steps(ExactError::TooManyReads { step }) => {
+            format!("step {} reads the model at too many points", name(*step))
+        }
+        error => error.to_string(),
+    };
+    UserError::new(format!(
+        "This model cannot be exported exactly: {why}. Export it from the grid instead."
+    ))
 }
 
 /// The files that agents have exported from this window. They can export to them again without
@@ -172,9 +225,9 @@ pub fn export(
 impl Exporting {
     /// Whether the fields have arrived. This does not wait for them.
     pub fn is_ready(&self, device: &RenderDevice) -> Result<bool, UserError> {
-        for (entity, copy) in &self.copies {
-            let ready = copy.is_ready(device.wgpu_device());
-            if !ready.map_err(|error| cannot_read(*entity, &error))? {
+        for copy in &self.copies {
+            let ready = copy.field.is_ready(device.wgpu_device());
+            if !ready.map_err(|error| cannot_read(copy.entity, &error))? {
                 return Ok(false);
             }
         }
@@ -209,9 +262,10 @@ impl Exporting {
         let name = names[0].clone();
         let fields = fields.into_iter().zip(names);
         match kind {
-            ExportKind::Mesh(format) => {
+            ExportKind::Mesh { format, exact: _ } => {
                 let units = MeshUnits::new(format, model_unit);
-                export::write_meshes(&output_dir(dir, "export")?, writer, format, units, fields)
+                let folder = output_dir(dir, "export")?;
+                export::write_meshes(&folder, writer, format, units, fields).await
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;
@@ -236,24 +290,34 @@ fn cannot_write(path: &Path, error: &std::io::Error) -> UserError {
     UserError::new(format!("Cannot write {}: {error}", path.display()))
 }
 
-/// The entity of an SDF and its field, read back from the GPU.
-type ReadBack = (Entity, SparseField);
+/// A field that was read back from the GPU.
+struct ReadBack {
+    entity: Entity,
+    field: SparseField,
+    /// What makes the mesh, if it should be exact.
+    exact: Option<ExactMesher>,
+}
 
 /// The fields that `read` returns for `copies`. Fails if none can be read, or if all of them are
 /// empty.
 fn fields(
-    copies: Vec<(Entity, PendingSparseRead)>,
+    copies: Vec<FieldCopy>,
     mut problems: Vec<String>,
     read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
 ) -> Result<Vec<ReadBack>, UserError> {
     let mut fields = Vec::new();
-    for (entity, copy) in copies {
-        match read(copy) {
+    for copy in copies {
+        let entity = copy.entity;
+        match read(copy.field) {
             Err(ReadbackError::NotWhole) => problems.push(format!(
                 "{entity}'s steps are still being run again; try once they settle."
             )),
             Err(error) => problems.push(cannot_read(entity, &error).to_string()),
-            Ok(field) => fields.push((entity, field)),
+            Ok(field) => fields.push(ReadBack {
+                entity,
+                field,
+                exact: copy.exact,
+            }),
         }
     }
     if fields.is_empty() {
@@ -271,7 +335,7 @@ fn fields(
         let field = Field::sparse(field);
         field.extent(&field.grid.bounds()).is_none()
     };
-    if fields.iter().all(|(_, field)| empty(field)) {
+    if fields.iter().all(|read| empty(&read.field)) {
         return Err(UserError::new(
             "Nothing to export: the result has no solid in it.",
         ));

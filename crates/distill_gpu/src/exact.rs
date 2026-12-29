@@ -14,6 +14,7 @@ mod flips;
 mod joined;
 
 use distill_core::{Field, SdfGrid, SparseField, TriangleMesh, surface_nets_with_cells};
+use futures_lite::future::yield_now;
 use glam::{Vec3, Vec4};
 
 use crate::{
@@ -63,6 +64,12 @@ pub struct ExactSurface {
 }
 
 impl ExactSurface {
+    /// Checks whether `steps` can be joined, without compiling anything. The GPU may still refuse
+    /// the result, but that is rare.
+    pub fn check(steps: &[(&Script, &ScriptValues)]) -> Result<(), ExactError> {
+        joined::check(steps)
+    }
+
     /// Joins `steps`, in the order in which they run, and compiles them. `grid` is the one that the
     /// steps ran on, and `blank` the distance that the first step got everywhere.
     ///
@@ -97,9 +104,9 @@ impl ExactSurface {
     /// Makes a mesh of the surface. `field` is the result of the steps, read back from the GPU. It
     /// says which cells the surface passes through.
     ///
-    /// This waits for the GPU many times, so call it where waiting is fine, and never on the
-    /// thread that draws.
-    pub fn mesh(
+    /// This waits for the GPU many times, so run it where waiting is fine, and never on the
+    /// thread that draws. It pauses after each wait, so it can be stopped by dropping it.
+    pub async fn mesh(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -112,7 +119,7 @@ impl ExactSurface {
         };
         let (mut mesh, cells) = surface_nets_with_cells(&Field::sparse(field));
         let corners = cells.iter().map(|cell| self.grid.voxel_center(*cell));
-        let placed = surface.run(&self.place, corners.collect())?;
+        let placed = surface.run(&self.place, corners.collect()).await?;
         // Where the grid's surface and the exact one lie on different sides of a voxel, a cell may
         // have no crossing. The vertex of the usual mesh is then a good place to start.
         let starts = (placed.iter().zip(&mesh.positions)).map(|(placed, usual)| {
@@ -122,9 +129,9 @@ impl ExactSurface {
                 placed.truncate()
             }
         });
-        let settled = surface.run(&self.settle, starts.collect())?;
+        let settled = surface.run(&self.settle, starts.collect()).await?;
         mesh.positions = settled.iter().map(|point| point.truncate()).collect();
-        flips::follow_edges(&mut mesh, self.grid.voxel_size, &surface)?;
+        flips::follow_edges(&mut mesh, self.grid.voxel_size, &surface).await?;
         Ok(mesh)
     }
 }
@@ -138,7 +145,7 @@ struct OnGpu<'a> {
 
 impl OnGpu<'_> {
     /// Runs `pipeline` over `points` and waits for what it makes of them.
-    fn run(
+    async fn run(
         &self,
         pipeline: &wgpu::ComputePipeline,
         points: Vec<Vec3>,
@@ -172,6 +179,7 @@ impl OnGpu<'_> {
             let words = words.wait(self.device)?;
             let points = words.as_chunks().0.iter();
             answers.extend(points.map(|point| Vec4::from_array(point.map(f32::from_bits))));
+            yield_now().await;
         }
         Ok(answers)
     }
@@ -180,8 +188,8 @@ impl OnGpu<'_> {
 impl flips::Surface for OnGpu<'_> {
     type Error = ReadbackError;
 
-    fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, ReadbackError> {
-        let measured = self.run(&self.exact.measure, points)?;
+    async fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, ReadbackError> {
+        let measured = self.run(&self.exact.measure, points).await?;
         Ok((measured.iter().map(|point| (point.truncate(), point.w))).collect())
     }
 }

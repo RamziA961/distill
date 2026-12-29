@@ -26,8 +26,8 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        ExportKind, ExportRequest, Exported, Exporting, SlicesAs, snapshot, start_export,
-        units::MeshUnits,
+        ExportKind, ExportRequest, Exported, Exporting, OFFERS_EXACT, SlicesAs, snapshot,
+        start_export, units::MeshUnits,
     },
     ui::{
         dialog,
@@ -66,6 +66,8 @@ pub struct ExportPanel {
     /// How far an export has got, or `None` while the panel is closed.
     stage: Option<Stage>,
     format: Format,
+    /// Whether meshes are made from the scripts themselves instead of the voxels.
+    exact: bool,
     /// What the slices show.
     slices: SliceKind,
     /// The folder of the last export.
@@ -79,6 +81,7 @@ impl Default for ExportPanel {
         Self {
             stage: None,
             format: Format::Mesh(MeshFormat::default()),
+            exact: false,
             slices: SliceKind::default(),
             folder: None,
             error: None,
@@ -110,17 +113,26 @@ impl ExportPanel {
         matches!(self.stage, Some(Stage::Picking { .. }))
     }
 
+    /// Whether an exact mesh is being made. This can take long, so the user can cancel it.
+    fn is_making_exact(&self) -> bool {
+        let under_way = matches!(
+            self.stage,
+            Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..))
+        );
+        under_way && self.exact && matches!(self.format, Format::Mesh(_))
+    }
+
     /// The request that writes the picked format to `path`.
     fn request(&self, path: &Path) -> Result<ExportRequest, UserError> {
         match self.format {
-            Format::Mesh(format) => mesh_request(path, format),
+            Format::Mesh(format) => mesh_request(path, format, self.exact),
             Format::Slices => slices_request(path, self.slices),
         }
     }
 }
 
-/// The request that writes a mesh as `format` to the picked `path`.
-fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, UserError> {
+/// The request that writes a mesh as `format`, `exact` or not, to the picked `path`.
+fn mesh_request(path: &Path, format: MeshFormat, exact: bool) -> Result<ExportRequest, UserError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
         .chain(["gltf"])
@@ -129,7 +141,7 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, UserEr
     Ok(ExportRequest {
         dir: Some(dir),
         name: Some(name),
-        kind: ExportKind::Mesh(format),
+        kind: ExportKind::Mesh { format, exact },
     })
 }
 
@@ -433,8 +445,10 @@ fn draw_panel(
                 ui.spacing_mut().item_spacing.y = space::LARGE;
                 ui.add_enabled_ui(doing.is_none(), |ui| {
                     format_cards(ui, &mut panel.format);
-                    if panel.format == Format::Slices {
-                        slice_kinds(ui, &mut panel.slices);
+                    match panel.format {
+                        Format::Slices => slice_kinds(ui, &mut panel.slices),
+                        Format::Mesh(_) if OFFERS_EXACT => exact_or_not(ui, &mut panel.exact),
+                        Format::Mesh(_) => {}
                     }
                     let about = about(panel.format, panel.slices);
                     theme::quiet(ui, about);
@@ -468,6 +482,10 @@ fn draw_panel(
                     (None, _, Format::Mesh(MeshFormat::Gltf)) => "Export glTF…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
+                if panel.is_making_exact() && theme::button(ui, "Cancel") {
+                    // This drops the work, which stops it.
+                    panel.stage = Some(Stage::Choosing);
+                }
                 theme::wide_button(ui, text, ready)
             })
             .inner
@@ -577,18 +595,36 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     });
 }
 
+/// A list to pick what a mesh is made from.
+fn exact_or_not(ui: &mut egui::Ui, exact: &mut bool) {
+    let name = |exact| match exact {
+        true => "Exact, with sharp edges",
+        false => "From the grid",
+    };
+    list(ui, "exact", name(*exact), |ui| {
+        for one in [false, true] {
+            ui.selectable_value(exact, one, name(one));
+        }
+    });
+}
+
 /// A list to pick what the slices show.
 fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
+    list(ui, "slice kind", picked.name(), |ui| {
+        for kind in SliceKind::iter() {
+            ui.selectable_value(picked, kind, kind.name());
+        }
+    });
+}
+
+/// A list as wide as the panel, which shows what is `picked` and opens to show `choices`.
+fn list(ui: &mut egui::Ui, id: &str, picked: &str, choices: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = theme::ROW_HEIGHT;
-        egui::ComboBox::from_id_salt("slice kind")
+        egui::ComboBox::from_id_salt(id)
             .width(WIDTH)
-            .selected_text(picked.name())
-            .show_ui(ui, |ui| {
-                for kind in SliceKind::iter() {
-                    ui.selectable_value(picked, kind, kind.name());
-                }
-            });
+            .selected_text(picked)
+            .show_ui(ui, choices);
     });
 }
 
@@ -612,11 +648,14 @@ mod tests {
             ("cow.OBJ", "cow"),
             ("cow.v2", "cow.v2"),
         ] {
-            let request = mesh_request(&dir.join(picked), MeshFormat::Stl);
+            let request = mesh_request(&dir.join(picked), MeshFormat::Stl, false);
             let expected = ExportRequest {
                 dir: Some(dir.clone()),
                 name: Some(name.into()),
-                kind: ExportKind::Mesh(MeshFormat::Stl),
+                kind: ExportKind::Mesh {
+                    format: MeshFormat::Stl,
+                    exact: false,
+                },
             };
             assert_eq!(request, Ok(expected), "{picked}");
         }
@@ -629,9 +668,9 @@ mod tests {
     fn a_file_the_dialog_did_not_name_is_not_replaced() {
         let dir = folder("export-replaces");
         std::fs::write(dir.join("cow.stl"), "").unwrap();
-        assert!(mesh_request(&dir.join("cow.stl"), MeshFormat::Stl).is_ok());
-        assert!(mesh_request(&dir.join("cow"), MeshFormat::Stl).is_err());
-        assert!(mesh_request(&dir.join("cow"), MeshFormat::Obj).is_ok());
+        assert!(mesh_request(&dir.join("cow.stl"), MeshFormat::Stl, false).is_ok());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Stl, false).is_err());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Obj, false).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

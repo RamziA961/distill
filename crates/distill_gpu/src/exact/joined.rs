@@ -45,10 +45,7 @@ pub(super) fn join(
     grid: &SdfGrid,
     blank: f32,
 ) -> Result<Vec<(ModulePath, Cow<'static, str>)>, ExactError> {
-    if steps.is_empty() {
-        return Err(ExactError::NoSteps);
-    }
-    check_reads(steps)?;
+    check(steps)?;
     let mut modules = Vec::new();
     let mut package = "step".to_string();
     // The last step is the outermost.
@@ -101,8 +98,11 @@ fn input(step: usize, blank: f32, millimetres_per_unit: f32) -> String {
     )
 }
 
-/// Checks that no step makes the first one run too often.
-fn check_reads(steps: &[(&Script, &ScriptValues)]) -> Result<(), ExactError> {
+/// Checks that there are steps, and that none of them makes the first one run too often.
+pub(super) fn check(steps: &[(&Script, &ScriptValues)]) -> Result<(), ExactError> {
+    if steps.is_empty() {
+        return Err(ExactError::NoSteps);
+    }
     // What the first step reads costs nothing, as no step runs before it.
     let mut runs = 1u32;
     for (step, (script, _)) in steps.iter().enumerate().skip(1) {

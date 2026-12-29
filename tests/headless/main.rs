@@ -4,6 +4,7 @@
 
 mod benchmark;
 mod blank;
+mod exact;
 mod export;
 mod import;
 

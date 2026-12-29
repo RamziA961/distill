@@ -22,7 +22,7 @@ pub(super) trait Surface {
     type Error;
     /// For each point, the way that the surface faces there, and how far off the point is in model
     /// units.
-    fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, Self::Error>;
+    async fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, Self::Error>;
 }
 
 /// An edge that joins two triangles, `a b x` and `b a y`, and which triangles they are.
@@ -71,7 +71,7 @@ fn triangle(mesh: &TriangleMesh, corners: [u32; 3]) -> Triangle {
 /// Flips each edge between two triangles of `mesh` if the other diagonal lies closer to the
 /// surface. The mesh keeps its vertices, stays closed if it was, and gets no edges with more than
 /// two triangles.
-pub(super) fn follow_edges<S: Surface>(
+pub(super) async fn follow_edges<S: Surface>(
     mesh: &mut TriangleMesh,
     voxel: f32,
     surface: &S,
@@ -79,7 +79,7 @@ pub(super) fn follow_edges<S: Surface>(
     // Vertices never move, so after the first round only triangles that just changed matter.
     let mut changed = None;
     for _ in 0..ROUNDS {
-        let flipped = flip_once(mesh, changed.as_ref(), LEAST_GAIN * voxel, surface)?;
+        let flipped = flip_once(mesh, changed.as_ref(), LEAST_GAIN * voxel, surface).await?;
         if flipped.is_empty() {
             break;
         }
@@ -90,7 +90,7 @@ pub(super) fn follow_edges<S: Surface>(
 
 /// Flips the edges that gain most, at most one for each triangle. It looks at the edges of the
 /// triangles in `among`, or at all edges if that is `None`. Returns the triangles that changed.
-fn flip_once<S: Surface>(
+async fn flip_once<S: Surface>(
     mesh: &mut TriangleMesh,
     among: Option<&HashSet<u32>>,
     least_gain: f32,
@@ -98,9 +98,9 @@ fn flip_once<S: Surface>(
 ) -> Result<HashSet<u32>, S::Error> {
     let sides = sides(mesh);
     let joints = joints(mesh, &sides, among);
-    let mut gains = gains(mesh, joints, least_gain, surface)?;
+    let mut gains = gains(mesh, joints, least_gain, surface).await?;
     gains.retain(|(_, joint)| can_flip(mesh, &sides, joint));
-    let gains = facing_out(mesh, gains, surface)?;
+    let gains = facing_out(mesh, gains, surface).await?;
     Ok(flip(mesh, gains))
 }
 
@@ -146,19 +146,23 @@ fn joints(mesh: &TriangleMesh, sides: &[Side], among: Option<&HashSet<u32>>) -> 
 
 /// The joints that get closer to the surface by more than `least_gain` when they are flipped, and
 /// by how much.
-fn gains<S: Surface>(
+async fn gains<S: Surface>(
     mesh: &TriangleMesh,
     joints: Vec<Joint>,
     least_gain: f32,
     surface: &S,
 ) -> Result<Vec<(f32, Joint)>, S::Error> {
-    let now = surface.measure(joints.iter().map(|j| middle(mesh, j.a, j.b)).collect())?;
+    let now = surface
+        .measure(joints.iter().map(|j| middle(mesh, j.a, j.b)).collect())
+        .await?;
     // Most edges are close enough already, so only look at the other diagonal of the rest.
     let (joints, now): (Vec<_>, Vec<_>) = (joints.into_iter().zip(now))
         .map(|(joint, (_, off))| (joint, off))
         .filter(|(_, off)| *off > least_gain)
         .unzip();
-    let then = surface.measure(joints.iter().map(|j| middle(mesh, j.x, j.y)).collect())?;
+    let then = surface
+        .measure(joints.iter().map(|j| middle(mesh, j.x, j.y)).collect())
+        .await?;
     Ok((joints.into_iter().zip(now).zip(then))
         .map(|((joint, now), (_, then))| (now - then, joint))
         .filter(|(gain, _)| *gain > least_gain)
@@ -177,7 +181,7 @@ fn can_flip(mesh: &TriangleMesh, sides: &[Side], joint: &Joint) -> bool {
 }
 
 /// Leaves out the flips that would make a triangle face into the solid.
-fn facing_out<S: Surface>(
+async fn facing_out<S: Surface>(
     mesh: &TriangleMesh,
     gains: Vec<(f32, Joint)>,
     surface: &S,
@@ -186,7 +190,9 @@ fn facing_out<S: Surface>(
         .flat_map(|(_, joint)| joint.flipped())
         .map(|corners| triangle(mesh, corners))
         .collect();
-    let measured = surface.measure(new.iter().map(Triangle::centroid).collect())?;
+    let measured = surface
+        .measure(new.iter().map(Triangle::centroid).collect())
+        .await?;
     let right: Vec<bool> = (new.iter().zip(measured))
         .map(|(new, (facing, _))| new.area_normal().dot(facing) >= 0.0)
         .collect();
@@ -217,6 +223,8 @@ fn flip(mesh: &mut TriangleMesh, mut gains: Vec<(f32, Joint)>) -> HashSet<u32> {
 
 #[cfg(test)]
 mod tests {
+    use futures_lite::future::block_on;
+
     use super::*;
 
     /// A roof whose ridge runs along x at y = 0, at a height of 0.
@@ -224,7 +232,7 @@ mod tests {
 
     impl Surface for Roof {
         type Error = ();
-        fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, ()> {
+        async fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, ()> {
             let measure = |p: &Vec3| {
                 let facing = Vec3::new(0.0, p.y.signum(), 1.0);
                 (facing, (p.z + p.y.abs()).abs())
@@ -249,14 +257,14 @@ mod tests {
     #[test]
     fn an_edge_across_a_ridge_is_flipped_onto_it() {
         let mut mesh = notched();
-        follow_edges(&mut mesh, 1.0, &Roof).unwrap();
+        block_on(follow_edges(&mut mesh, 1.0, &Roof)).unwrap();
         let on_ridge = |t: &[u32; 3]| t.contains(&0) && t.contains(&2);
         assert!(mesh.triangles.iter().all(on_ridge), "{:?}", mesh.triangles);
         for t in mesh.iter_triangles() {
             assert!(t.area_normal().z > 0.0, "it still faces up");
         }
         let flipped = mesh.clone();
-        follow_edges(&mut mesh, 1.0, &Roof).unwrap();
+        block_on(follow_edges(&mut mesh, 1.0, &Roof)).unwrap();
         assert_eq!(mesh, flipped, "there is nothing left to gain");
     }
 
@@ -268,7 +276,7 @@ mod tests {
         mesh.positions.push(Vec3::new(0.5, 0.0, -3.0));
         mesh.triangles.push([0, 2, 4]);
         let before = mesh.clone();
-        follow_edges(&mut mesh, 1.0, &Roof).unwrap();
+        block_on(follow_edges(&mut mesh, 1.0, &Roof)).unwrap();
         assert_eq!(mesh, before);
     }
 }

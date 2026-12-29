@@ -114,9 +114,11 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
             dir,
             name,
             format,
+            exact,
             overwrite,
         } => {
-            let kind = ExportKind::Mesh(format.unwrap_or_default());
+            let format = format.unwrap_or_default();
+            let kind = ExportKind::Mesh { format, exact };
             let request = ExportRequest { dir, name, kind };
             return output::export(world, request, by, overwrite).map(Outcome::from);
         }

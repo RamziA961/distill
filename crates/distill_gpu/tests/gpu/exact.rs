@@ -29,7 +29,7 @@ fn meshes(steps: &[&str], grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [Tr
 
     let (device, queue) = gpu();
     let exact = made(ExactSurface::new(&device, &steps, grid, BLANK));
-    let mesh = exact.mesh(&device, &queue, &field).unwrap();
+    let mesh = made(exact.mesh(&device, &queue, &field));
     let usual = surface_nets(&Field::sparse(&field));
     assert!(tree(&mesh).boundary().is_empty(), "the mesh has a hole");
     [usual, mesh]
