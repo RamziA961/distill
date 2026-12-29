@@ -8,7 +8,7 @@ use distill_gpu::{
 use futures_lite::future::block_on;
 use glam::{UVec3, Vec2, Vec3, Vec3Swizzles};
 
-use super::{gpu, made, record, voxels};
+use super::{gpu, made, record, sampled, voxels};
 
 const RADIUS: f32 = 1.0;
 
@@ -44,8 +44,7 @@ fn run_step(
     grid: &SdfGrid,
     step: &ScriptStep,
 ) -> Vec<f32> {
-    let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
-    let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
+    let input = sampled(grid, sphere);
     let output = SparseSdf::new(device, grid, input.cell_count() as u32).unwrap();
     let input = SparseSdf::upload(device, queue, &input).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
@@ -65,8 +64,7 @@ fn run_step(
 /// step reads the field that the one before it wrote. Returns the result's value at every voxel.
 pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> {
     let (device, queue) = gpu();
-    let input: Vec<f32> = voxels(grid).map(|v| sphere(grid.voxel_center(v))).collect();
-    let input = SparseField::from_dense(&Field::new(*grid, &input).unwrap());
+    let input = sampled(grid, sphere);
     // Make room for a brick in every cell, so that no step runs out.
     let cells = input.cell_count() as u32;
     let fields = [
@@ -347,13 +345,13 @@ fn check(script: &str, tolerance: f32, expected: impl Fn(Vec3) -> f32) {
     assert_field(&grid, &values, tolerance, |_, p| Some(expected(p)));
 }
 
-fn cuboid(p: Vec3, half: Vec3) -> f32 {
+pub(super) fn cuboid(p: Vec3, half: Vec3) -> f32 {
     let q = p.abs() - half;
     q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
 }
 
 /// `p` turned back by `angle` around `axis`, which is what `distill::space::rotate` returns.
-fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+pub(super) fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
     glam::Quat::from_axis_angle(axis, -angle) * p
 }
 

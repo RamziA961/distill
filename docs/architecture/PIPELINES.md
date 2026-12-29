@@ -20,6 +20,7 @@ flowchart LR
 - [What is measured, not declared](#what-is-measured-not-declared)
 - [What a run reports](#what-a-run-reports)
 - [Reading a field back](#reading-a-field-back)
+- [Meshes with sharp edges](#meshes-with-sharp-edges)
 
 ## Scripts
 
@@ -127,3 +128,23 @@ distill finds out:
 Exports and measurements copy a field back to the CPU as a `SparseField`. The editor never
 waits for the GPU while this happens, but the command line and the control server do. The
 output of any step can be read. If it was not kept, it is computed again first.
+
+## Meshes with sharp edges
+
+The usual mesh is made from the result's voxels, which rounds off every edge by about half a
+voxel. `distill_gpu` can also make an exact mesh, by asking the scripts themselves for the
+distance at any point. These decisions shape it:
+
+- **The scripts are joined into one function.** On a grid, a step looks up what the step
+  before it stored. Here it calls the step before instead, so nothing is lost between
+  voxels.
+- **Scripts and the library are the same in both cases.** Only the small module that reads a
+  script's input is replaced. A new library function therefore works in an exact mesh
+  without further work.
+- **The grid still finds the surface.** It says which cells the surface passes through, and
+  only the vertices are placed exactly. This is quick, and the exact mesh has the same parts
+  as the preview. A detail too small for the grid is missing from both.
+- **Not every pipeline can be joined.** A script that reads its input at many points runs
+  all the steps before it once for each, and this multiplies with every such script. Past a
+  limit, the step is refused by name. Built-in steps and imported meshes are not functions
+  of a point, so they cannot be joined either.

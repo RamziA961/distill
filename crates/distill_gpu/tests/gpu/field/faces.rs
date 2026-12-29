@@ -1,10 +1,10 @@
 //! Tests finding where a field reaches the faces of its grid.
 
-use distill_core::{Field, SdfGrid, SparseField};
+use distill_core::SdfGrid;
 use distill_gpu::{FaceCheck, FaceReport, SparseSdf};
 use glam::{UVec3, Vec3};
 
-use crate::{gpu, made, voxels};
+use crate::{gpu, made, sampled, voxels};
 
 /// A grid with a different size along each axis, so that a mix-up between the axes shows.
 const GRID: SdfGrid = SdfGrid {
@@ -16,9 +16,7 @@ const GRID: SdfGrid = SdfGrid {
 /// What a [`FaceCheck`] finds for `field`, sampled on `grid` and stored as a sparse field.
 fn check(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> FaceReport {
     let (device, queue) = gpu();
-    let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
-    let sparse = SparseField::from_dense(&Field::new(*grid, &values).unwrap());
-    let sparse = SparseSdf::upload(&device, &queue, &sparse).unwrap();
+    let sparse = SparseSdf::upload(&device, &queue, &sampled(grid, field)).unwrap();
 
     let check = made(FaceCheck::new(&device));
     let mut encoder = device.create_command_encoder(&Default::default());

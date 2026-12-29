@@ -1,10 +1,10 @@
 //! Tests measuring how steep a field is.
 
-use distill_core::{Aabb, Field, SdfGrid, SparseField};
+use distill_core::{Aabb, SdfGrid};
 use distill_gpu::{SparseSdf, SteepnessCheck};
 use glam::Vec3;
 
-use crate::{gpu, made, voxels};
+use crate::{gpu, made, sampled};
 
 /// A grid around a ball of radius 1 at the origin. 37 is not a multiple of the workgroup size.
 fn grid() -> SdfGrid {
@@ -16,11 +16,7 @@ fn steepness(grid: &SdfGrid, fields: &[&dyn Fn(Vec3) -> f32]) -> Vec<f32> {
     let (device, queue) = gpu();
     let sparse: Vec<SparseSdf> = fields
         .iter()
-        .map(|field| {
-            let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
-            let sparse = SparseField::from_dense(&Field::new(*grid, &values).unwrap());
-            SparseSdf::upload(&device, &queue, &sparse).unwrap()
-        })
+        .map(|field| SparseSdf::upload(&device, &queue, &sampled(grid, field)).unwrap())
         .collect();
     let sparse: Vec<&SparseSdf> = sparse.iter().collect();
 

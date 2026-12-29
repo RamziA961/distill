@@ -94,8 +94,8 @@ import package::common_types::sdf_to_texel;
 import package::sparse::{
     BRICK, Band, Counter, SIDE, atlas_origin, cell_at, cells_of, corner_index_of,
     corner_voxel_of, field_at, field_held_at,
-    field_held_between,
 };
+import package::script_input::{model_unit, read_input};
 import package::sparse_field::grid;
 
 // The step's output, a sparse field as described in `sparse.wesl`. Its corners are written
@@ -134,10 +134,6 @@ var<uniform> input_band: Band;
 // everywhere.
 @group(3) @binding(3)
 var<uniform> read_nudge: f32;
-
-// How many millimetres one model unit is. It is 1 for a model that has no size.
-@group(3) @binding(5)
-var<uniform> model_unit: f32;
 
 // What the script has read of its input at the current point, recorded by `note_read`. These
 // variables hold how many values it read outside the input's bricks, and the first `NOTED_READS`
@@ -238,8 +234,8 @@ fn voxel_center(id: vec3<u32>) -> vec3<f32> {
 /// ```
 fn sample_sdf(p: vec3<f32>) -> f32 {
     var held = true;
-    let value = field_held_between((p - grid.min) / grid.voxel_size - 0.5, &held);
-    return note_read(value * grid.voxel_size, held);
+    let value = read_input(p, &held);
+    return note_read(value, held);
 }
 
 // The number of pairs of points that `blur` averages. With fewer pairs, edges come out with
@@ -284,8 +280,7 @@ struct BlurReads {
 // The input field at `p`, read as `sample_sdf` does, but counted in `reads`.
 fn blur_sample(p: vec3<f32>, reads: ptr<function, BlurReads>) -> f32 {
     var held = true;
-    let at = (p - grid.min) / grid.voxel_size - 0.5;
-    let value = field_held_between(at, &held) * grid.voxel_size;
+    let value = read_input(p, &held);
     if (!held || count_held_reads) {
         let first = (*reads).count == 0u;
         (*reads).least = select(min((*reads).least, value), value, first);

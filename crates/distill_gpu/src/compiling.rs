@@ -9,6 +9,41 @@
 #[cfg(target_arch = "wasm32")]
 mod browser;
 
+use crate::{
+    shaders::Compiled,
+    wgpu_helpers::{pipeline, shader},
+};
+
+/// Builds a pipeline for each of `entry_points` of `compiled`, which was made from a user's
+/// scripts. `constants` are built in.
+///
+/// The scripts have been checked, so wgpu should have nothing left to refuse. If it does refuse
+/// something, this returns the error, so that a broken pipeline is not left to fail when it runs.
+pub(crate) async fn checked_pipelines<const N: usize>(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    compiled: Compiled,
+    entry_points: [&str; N],
+    constants: &[(&str, f64)],
+) -> Result<[wgpu::ComputePipeline; N], wgpu::Error> {
+    let checked = || device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let scope = checked();
+    let shader = shader(device, label, compiled);
+    let bad_shader = scope.pop();
+    let (pipelines, bad_pipeline) = compile(device, || {
+        let scope = checked();
+        let pipelines = entry_points
+            .map(|entry_point| pipeline(device, layout, &shader, entry_point, constants));
+        (pipelines, scope.pop())
+    })
+    .await;
+    match bad_shader.await.or(bad_pipeline.await) {
+        Some(error) => Err(error),
+        None => Ok(pipelines),
+    }
+}
+
 /// What `make` makes, which may only be pipelines and what belongs to them. All other objects have
 /// to be made before, because `make` can be called more than once.
 ///

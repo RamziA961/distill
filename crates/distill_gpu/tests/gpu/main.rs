@@ -3,6 +3,7 @@
 //! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
 //! without a GPU. CI runs most of them on a software GPU driver.
 
+mod exact;
 mod examples;
 mod field;
 mod patterns;
@@ -11,12 +12,12 @@ mod scripts;
 mod true_distances;
 mod voxelize;
 
-use distill_core::{SdfGrid, SparseField};
+use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, Banded, SDF_FEATURE, Script, ScriptStep, SparseSdf, StepRunner, StepWork, read_sparse,
 };
 use futures_lite::future::block_on;
-use glam::UVec3;
+use glam::{UVec3, Vec3};
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let adapter = adapter();
@@ -92,4 +93,10 @@ fn script_then(
 /// Every voxel of `grid`, in [`SdfGrid::linear_index`] order.
 fn voxels(grid: &SdfGrid) -> impl Iterator<Item = UVec3> + '_ {
     grid.indices()
+}
+
+/// `field`, sampled at every voxel of `grid`.
+fn sampled(grid: &SdfGrid, field: impl Fn(Vec3) -> f32) -> SparseField {
+    let values: Vec<f32> = voxels(grid).map(|v| field(grid.voxel_center(v))).collect();
+    SparseField::from_dense(&Field::new(*grid, &values).unwrap())
 }
