@@ -182,3 +182,24 @@ fn a_step_that_moves_the_model_reads_the_step_before() {
     let [_, exact] = meshes(&[ball, moved], &grid, distance);
     assert_vertices_on(&exact, &grid, distance);
 }
+
+/// The library's functions that read the model work on the exact distance too.
+#[test]
+fn a_step_that_asks_which_way_the_surface_faces_gets_the_exact_answer() {
+    let grid = grid(0.8);
+    let ball = |p: Vec3| p.length() - 0.5;
+    // `surface_normal` measures over one voxel to each side.
+    let normal = |p: Vec3| {
+        let slope = Vec3::AXES.map(|axis| {
+            let reach = grid.voxel_size * axis;
+            ball(p + reach) - ball(p - reach)
+        });
+        Vec3::from(slope).normalize_or_zero()
+    };
+    let distance = |p: Vec3| ball(p) - 0.1 * normal(p).y;
+    let first = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return min(d, length(p) - 0.5); }";
+    let raised = "import distill::script::surface_normal;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.1 * surface_normal(p).y; }";
+    let [_, exact] = meshes(&[first, raised], &grid, distance);
+    assert_vertices_on(&exact, &grid, distance);
+}

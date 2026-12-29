@@ -27,6 +27,25 @@ var<uniform> voxel: f32;
 @group(0) @binding(1)
 var<storage, read_write> points: array<vec4<f32>>;
 
+// How far to each side the slope is measured, in voxels. Much less, and the distances are too alike
+// for a float to tell apart. Much more, and it takes in the other side of a sharp edge.
+const SLOPE_REACH: f32 = 0.02;
+
+// How often the stretch in which the surface crosses an edge is halved. This finds the crossing to
+// within a sixty-thousandth of a voxel.
+const HALVINGS: u32 = 16u;
+
+// How firmly the crossings must hold a direction for it to count, compared with the firmest one. On
+// a curved surface they face slightly different ways, which is not a sharp edge.
+const LEAST_FIRMNESS: f32 = 0.02;
+
+// How far outside its cell a vertex may be because of rounding, in voxels.
+const ROUNDING: f32 = 0.001;
+
+// How far from the middle of a cell the tip of its corner may be, in voxels. This takes in the
+// cells around it.
+const TIP_REACH: f32 = 1.5;
+
 // The most times that `settle` moves a point.
 const MOVES: u32 = 12u;
 
@@ -35,7 +54,7 @@ const SETTLED: f32 = 1e-4;
 
 // How the distance changes at `p` along each axis. It points out of the solid.
 fn slope(p: vec3<f32>) -> vec3<f32> {
-    let h = 0.02 * voxel;
+    let h = SLOPE_REACH * voxel;
     let x = vec3<f32>(h, 0.0, 0.0);
     return vec3<f32>(
         field(p + x) - field(p - x),
@@ -65,6 +84,7 @@ fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
             best_off = off;
         }
         if (off < SETTLED * voxel) { break; }
+        // Where the field is flatter than a true distance, this would go too far in one move.
         p -= clamp(d / steep, -0.5 * voxel, 0.5 * voxel) * g / steep;
         let moved = p - start;
         p = start + moved * min(1.0, voxel / max(length(moved), 1e-20));
@@ -124,63 +144,75 @@ fn eigenvectors(matrix: mat3x3<f32>) -> Eigenvectors {
     return Eigenvectors(vectors, vec3<f32>(m[0][0], m[1][1], m[2][2]));
 }
 
-// Replaces the lowest corner of each cell with the cell's vertex. The fourth number is negative if
-// the surface crosses none of the cell's edges, and the point then stays as it was.
-@compute @workgroup_size(64)
-fn place(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= arrayLength(&points)) {
-        return;
-    }
-    let low = points[id.x].xyz;
-    let size = voxel;
+// Where the surface crosses the edges of a cell, and which way it faces there. The points are
+// relative to the cell, whose sides are 1.
+struct Crossings {
+    points: array<vec3<f32>, 12>,
+    normals: array<vec3<f32>, 12>,
+    count: u32,
+}
+
+// Finds the crossings of the cell whose lowest corner is `low`.
+fn crossings_of(low: vec3<f32>) -> Crossings {
     var solid: array<bool, 8>;
     for (var i = 0u; i < 8u; i++) {
-        solid[i] = field(low + size * corner(i)) < 0.0;
+        solid[i] = field(low + voxel * corner(i)) < 0.0;
     }
-    // Everything below is relative to the cell, whose sides are 1.
-    var crossings: array<vec3<f32>, 12>;
-    var normals: array<vec3<f32>, 12>;
-    var count = 0u;
-    var mass = vec3<f32>(0.0);
+    var found: Crossings;
     for (var axis = 0u; axis < 3u; axis++) {
         for (var i = 0u; i < 8u; i++) {
             let j = i | (1u << axis);
             if (i == j || solid[i] == solid[j]) { continue; }
-            // Keep `a` in the solid and `b` out of it.
-            var a = corner(select(j, i, solid[i]));
-            var b = corner(select(i, j, solid[i]));
-            for (var k = 0u; k < 16u; k++) {
-                let middle = 0.5 * (a + b);
-                if (field(low + size * middle) < 0.0) { a = middle; } else { b = middle; }
-            }
-            let at = 0.5 * (a + b);
-            let g = slope(low + size * at);
-            crossings[count] = at;
-            normals[count] = g / max(length(g), 1e-6);
-            mass += at;
-            count++;
+            let inside = corner(select(j, i, solid[i]));
+            let outside = corner(select(i, j, solid[i]));
+            let at = crossing(low, inside, outside);
+            let g = slope(low + voxel * at);
+            found.points[found.count] = at;
+            found.normals[found.count] = g / max(length(g), 1e-6);
+            found.count++;
         }
     }
-    if (count == 0u) {
-        points[id.x].w = -1.0;
-        return;
+    return found;
+}
+
+// Where the surface passes between two corners of the cell at `low`, one in the solid and one out
+// of it.
+fn crossing(low: vec3<f32>, inside: vec3<f32>, outside: vec3<f32>) -> vec3<f32> {
+    var a = inside;
+    var b = outside;
+    for (var i = 0u; i < HALVINGS; i++) {
+        let middle = 0.5 * (a + b);
+        if (field(low + voxel * middle) < 0.0) { a = middle; } else { b = middle; }
     }
-    mass /= f32(count);
+    return 0.5 * (a + b);
+}
+
+// The point nearest to the planes that touch the surface at the crossings, relative to the cell.
+//
+// It starts from the middle of the crossings, and adds one direction at a time, the firmest first,
+// for as long as the vertex stays in its cell: one for a face, two for an edge, three for a corner,
+// which may also be in the next cell.
+fn vertex_of(crossings: Crossings) -> vec3<f32> {
+    // Only a variable can be indexed by a number that changes.
+    var found = crossings;
+    var mass = vec3<f32>(0.0);
+    for (var i = 0u; i < found.count; i++) {
+        mass += found.points[i];
+    }
+    mass /= f32(found.count);
 
     var m = mat3x3<f32>();
     var right = vec3<f32>(0.0);
-    for (var i = 0u; i < count; i++) {
-        let n = normals[i];
+    for (var i = 0u; i < found.count; i++) {
+        let n = found.normals[i];
         m += mat3x3<f32>(n * n.x, n * n.y, n * n.z);
-        right += n * dot(n, crossings[i] - mass);
+        right += n * dot(n, found.points[i] - mass);
     }
     let axes = eigenvectors(m);
     let vectors = axes.vectors;
     let values = axes.values;
     let largest = max(values.x, max(values.y, values.z));
-    // Start from the middle of the crossings. Add one direction at a time, the firmest first,
-    // for as long as the vertex stays in its cell: one for a face, two for an edge, three for a
-    // corner, which may also be in the next cell.
+
     var used = vec3<bool>(false);
     var firmest = 0u;
     var vertex = mass;
@@ -190,29 +222,55 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var i = 0u; i < 3u; i++) {
             if (!used[i] && (next == 3u || values[i] > values[next])) { next = i; }
         }
-        if (values[next] < 0.02 * largest) { break; }
+        if (values[next] < LEAST_FIRMNESS * largest) { break; }
         used[next] = true;
         if (rank == 0u) { firmest = next; }
         sum += vectors[next] * dot(vectors[next], right) / values[next];
-        if (all(sum >= vec3<f32>(-0.001)) && all(sum <= vec3<f32>(1.001))) {
+        let off_middle = abs(sum - 0.5);
+        if (all(off_middle <= vec3<f32>(0.5 + ROUNDING))) {
             vertex = sum;
         } else if (rank == 1u) {
-            // The nearest point of the edge is outside the cell. Slide along the edge, back into
-            // the cell if it passes through it.
+            // The nearest point of the edge is outside the cell.
             let along = cross(vectors[firmest], vectors[next]);
-            let safe = select(along, vec3<f32>(1e-9), abs(along) < vec3<f32>(1e-9));
-            let one = -sum / safe;
-            let other = (1.0 - sum) / safe;
-            let low_t = min(one, other);
-            let high_t = max(one, other);
-            let first = max(low_t.x, max(low_t.y, low_t.z));
-            let last = min(high_t.x, min(high_t.y, high_t.z));
-            if (first <= last) { vertex = sum + along * clamp(0.0, first, last); }
-        } else if (rank == 2u && all(abs(sum - 0.5) < vec3<f32>(1.5))) {
+            vertex = slide_into_cell(sum, along, vertex);
+        } else if (rank == 2u && all(off_middle < vec3<f32>(TIP_REACH))) {
             // The tip of a corner is in the next cell. The surface can cross that cell's edges on
             // only two of the three faces, so only this cell knows where the tip is.
             vertex = sum;
         }
     }
-    points[id.x] = vec4<f32>(low + size * vertex, 0.0);
+    return vertex;
+}
+
+// Moves `point`, which is outside the cell, to where the line through it along `along` enters the
+// cell. Returns `otherwise` if the line misses the cell.
+fn slide_into_cell(point: vec3<f32>, along: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
+    // Do not divide by zero where the line runs along a side of the cell.
+    let safe = select(along, vec3<f32>(1e-9), abs(along) < vec3<f32>(1e-9));
+    let one = -point / safe;
+    let other = (1.0 - point) / safe;
+    let enters = min(one, other);
+    let leaves = max(one, other);
+    let first = max(enters.x, max(enters.y, enters.z));
+    let last = min(leaves.x, min(leaves.y, leaves.z));
+    if (first > last) {
+        return otherwise;
+    }
+    return point + along * clamp(0.0, first, last);
+}
+
+// Replaces the lowest corner of each cell with the cell's vertex. The fourth number is negative if
+// the surface crosses none of the cell's edges, and the point then stays as it was.
+@compute @workgroup_size(64)
+fn place(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= arrayLength(&points)) {
+        return;
+    }
+    let low = points[id.x].xyz;
+    let crossings = crossings_of(low);
+    if (crossings.count == 0u) {
+        points[id.x].w = -1.0;
+        return;
+    }
+    points[id.x] = vec4<f32>(low + voxel * vertex_of(crossings), 0.0);
 }

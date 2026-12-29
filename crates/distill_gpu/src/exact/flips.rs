@@ -48,6 +48,26 @@ fn key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
+/// A side of a triangle.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Side {
+    /// The edge that it lies on: see [`key`].
+    edge: (u32, u32),
+    triangle: u32,
+    /// Which of the triangle's corners it starts at.
+    start: usize,
+}
+
+/// The middle of the edge between two vertices.
+fn middle(mesh: &TriangleMesh, a: u32, b: u32) -> Vec3 {
+    (mesh.positions[a as usize] + mesh.positions[b as usize]) / 2.0
+}
+
+fn triangle(mesh: &TriangleMesh, corners: [u32; 3]) -> Triangle {
+    let [a, b, c] = corners.map(|corner| mesh.positions[corner as usize]);
+    Triangle::new(a, b, c)
+}
+
 /// Flips each edge between two triangles of `mesh` if the other diagonal lies closer to the
 /// surface. The mesh keeps its vertices, stays closed if it was, and gets no edges with more than
 /// two triangles.
@@ -76,95 +96,123 @@ fn flip_once<S: Surface>(
     least_gain: f32,
     surface: &S,
 ) -> Result<HashSet<u32>, S::Error> {
-    // Each edge, with a triangle that has it and where in that triangle it starts.
-    let mut edges = Vec::with_capacity(mesh.triangles.len() * 3);
+    let sides = sides(mesh);
+    let joints = joints(mesh, &sides, among);
+    let mut gains = gains(mesh, joints, least_gain, surface)?;
+    gains.retain(|(_, joint)| can_flip(mesh, &sides, joint));
+    let gains = facing_out(mesh, gains, surface)?;
+    Ok(flip(mesh, gains))
+}
+
+/// The sides of all triangles, sorted by the edge that they lie on.
+fn sides(mesh: &TriangleMesh) -> Vec<Side> {
+    let mut sides = Vec::with_capacity(mesh.triangles.len() * 3);
     for (triangle, corners) in mesh.triangles.iter().enumerate() {
-        for start in 0..3 {
-            let edge = key(corners[start], corners[(start + 1) % 3]);
-            edges.push((edge, triangle as u32, start));
-        }
+        sides.extend((0..3).map(|start| Side {
+            edge: key(corners[start], corners[(start + 1) % 3]),
+            triangle: triangle as u32,
+            start,
+        }));
     }
-    edges.sort_unstable();
+    sides.sort_unstable();
+    sides
+}
 
-    let at = |vertex: u32| mesh.positions[vertex as usize];
-    let middle = |a: u32, b: u32| (at(a) + at(b)) / 2.0;
-    let joints: Vec<Joint> = edges
-        .chunk_by(|one, other| one.0 == other.0)
-        .filter_map(|uses| {
-            let &[(_, one, i), (_, other, j)] = uses else {
-                return None;
-            };
-            if among.is_some_and(|among| !among.contains(&one) && !among.contains(&other)) {
-                return None;
-            }
-            let (first, second) = (
-                &mesh.triangles[one as usize],
-                &mesh.triangles[other as usize],
-            );
-            let joint = Joint {
-                a: first[i],
-                b: first[(i + 1) % 3],
-                x: first[(i + 2) % 3],
-                y: second[(j + 2) % 3],
-                triangles: [one, other],
-            };
-            (second[j] == joint.b && joint.x != joint.y).then_some(joint)
-        })
-        .collect();
-
-    let off = |points| -> Result<Vec<f32>, S::Error> {
-        let measured = surface.measure(points)?;
-        Ok(measured.into_iter().map(|(_, off)| off).collect())
+/// The edges that join exactly two triangles, of which one is in `among`.
+fn joints(mesh: &TriangleMesh, sides: &[Side], among: Option<&HashSet<u32>>) -> Vec<Joint> {
+    let looked_at = |side: &Side| among.is_none_or(|among| among.contains(&side.triangle));
+    // The corner that comes `after` the start of a side.
+    let corner = |side: &Side, after: usize| {
+        mesh.triangles[side.triangle as usize][(side.start + after) % 3]
     };
+    (sides.chunk_by(|one, other| one.edge == other.edge))
+        .filter_map(|on_edge| {
+            let [one, other] = on_edge else {
+                return None;
+            };
+            let joint = Joint {
+                a: corner(one, 0),
+                b: corner(one, 1),
+                x: corner(one, 2),
+                y: corner(other, 2),
+                triangles: [one.triangle, other.triangle],
+            };
+            // Two triangles that face the same way run along their edge in opposite directions.
+            let agree = corner(other, 0) == joint.b && joint.x != joint.y;
+            (agree && (looked_at(one) || looked_at(other))).then_some(joint)
+        })
+        .collect()
+}
+
+/// The joints that get closer to the surface by more than `least_gain` when they are flipped, and
+/// by how much.
+fn gains<S: Surface>(
+    mesh: &TriangleMesh,
+    joints: Vec<Joint>,
+    least_gain: f32,
+    surface: &S,
+) -> Result<Vec<(f32, Joint)>, S::Error> {
+    let now = surface.measure(joints.iter().map(|j| middle(mesh, j.a, j.b)).collect())?;
     // Most edges are close enough already, so only look at the other diagonal of the rest.
-    let now = off(joints.iter().map(|j| middle(j.a, j.b)).collect())?;
     let (joints, now): (Vec<_>, Vec<_>) = (joints.into_iter().zip(now))
+        .map(|(joint, (_, off))| (joint, off))
         .filter(|(_, off)| *off > least_gain)
         .unzip();
-    let then = off(joints.iter().map(|j| middle(j.x, j.y)).collect())?;
-    let triangle = |corners: [u32; 3]| {
-        let [a, b, c] = corners.map(at);
-        Triangle::new(a, b, c)
-    };
-    let normal = |corners| triangle(corners).area_normal();
-    let gains: Vec<(f32, Joint)> = (joints.into_iter().zip(now).zip(then))
-        .map(|((joint, now), then)| (now - then, joint))
-        .filter(|(gain, joint)| {
-            let Joint { a, b, x, y, .. } = *joint;
-            let before = normal([a, b, x]) + normal([b, a, y]);
-            let folds = joint
-                .flipped()
-                .map(normal)
-                .iter()
-                .any(|n| n.dot(before) <= 0.0);
-            let exists = (edges.binary_search_by_key(&key(x, y), |edge| edge.0)).is_ok();
-            *gain > least_gain && !folds && !exists
-        })
-        .collect();
+    let then = surface.measure(joints.iter().map(|j| middle(mesh, j.x, j.y)).collect())?;
+    Ok((joints.into_iter().zip(now).zip(then))
+        .map(|((joint, now), (_, then))| (now - then, joint))
+        .filter(|(gain, _)| *gain > least_gain)
+        .collect())
+}
 
-    // A new triangle must not face into the solid.
-    let new = gains.iter().flat_map(|(_, joint)| joint.flipped());
-    let facing = surface.measure(new.map(|t| triangle(t).centroid()).collect())?;
-    let mut gains: Vec<_> = (gains.into_iter().zip(facing.as_chunks::<2>().0))
-        .filter(|((_, joint), facing)| {
-            (joint.flipped().into_iter().zip(*facing))
-                .all(|(corners, &(facing, _))| normal(corners).dot(facing) >= 0.0)
-        })
+/// Whether the mesh allows this flip: it must not fold over itself, and must not get an edge that
+/// it already has.
+fn can_flip(mesh: &TriangleMesh, sides: &[Side], joint: &Joint) -> bool {
+    let normal = |corners| triangle(mesh, corners).area_normal();
+    let Joint { a, b, x, y, .. } = *joint;
+    let before = normal([a, b, x]) + normal([b, a, y]);
+    let folds = (joint.flipped().into_iter()).any(|corners| normal(corners).dot(before) <= 0.0);
+    let exists = sides.binary_search_by_key(&key(x, y), |side| side.edge);
+    !folds && exists.is_err()
+}
+
+/// Leaves out the flips that would make a triangle face into the solid.
+fn facing_out<S: Surface>(
+    mesh: &TriangleMesh,
+    gains: Vec<(f32, Joint)>,
+    surface: &S,
+) -> Result<Vec<(f32, Joint)>, S::Error> {
+    let new: Vec<Triangle> = (gains.iter())
+        .flat_map(|(_, joint)| joint.flipped())
+        .map(|corners| triangle(mesh, corners))
+        .collect();
+    let measured = surface.measure(new.iter().map(Triangle::centroid).collect())?;
+    let right: Vec<bool> = (new.iter().zip(measured))
+        .map(|(new, (facing, _))| new.area_normal().dot(facing) >= 0.0)
+        .collect();
+    // Each joint has two new triangles.
+    Ok((gains.into_iter().zip(right.as_chunks().0))
+        .filter(|(_, [one, other])| *one && *other)
         .map(|(gain, _)| gain)
-        .collect();
+        .collect())
+}
 
+/// Flips the joints that gain most, at most one for each triangle. Returns the triangles that
+/// changed.
+fn flip(mesh: &mut TriangleMesh, mut gains: Vec<(f32, Joint)>) -> HashSet<u32> {
     gains.sort_by(|one, other| other.0.total_cmp(&one.0));
-    let (mut touched, mut added) = (HashSet::<u32>::new(), HashSet::new());
+    let mut changed = HashSet::new();
+    let mut added = HashSet::new();
     for (_, joint) in gains {
-        let free = joint.triangles.iter().all(|t| !touched.contains(t));
+        let free = joint.triangles.iter().all(|t| !changed.contains(t));
         if free && added.insert(key(joint.x, joint.y)) {
             for (triangle, corners) in joint.triangles.into_iter().zip(joint.flipped()) {
-                touched.insert(triangle);
+                changed.insert(triangle);
                 mesh.triangles[triangle as usize] = corners;
             }
         }
     }
-    Ok(touched)
+    changed
 }
 
 #[cfg(test)]
