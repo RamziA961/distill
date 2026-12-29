@@ -9,7 +9,7 @@ use crate::{
     action::Action,
     ui::{
         dialog,
-        theme::{self, Tone, space},
+        theme::{self, Button, Tone, space},
     },
 };
 
@@ -182,7 +182,7 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         theme::message(ui, Tone::Error, error);
     }
     let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.with_layout(row, |ui| theme::main_button(ui, "Done"))
+    ui.with_layout(row, |ui| ui.add(Button::primary("Done")).clicked())
         .inner
 }
 

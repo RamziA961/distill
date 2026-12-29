@@ -5,20 +5,21 @@
 //! [`apply`] gives the look to egui too, whose own buttons and fields then match. The colours in
 //! which the 3D view draws the model are not here, because the GPU draws those.
 
+mod button;
 mod icon;
 mod palette;
 mod parts;
 
 use bevy_egui::egui::{self, FontFamily, FontId, Stroke, TextStyle, style::WidgetVisuals};
 
+pub use button::Button;
 pub use icon::{Icon, style_windows};
 pub use palette::{
     ERROR, HOVERED, INFO, PRESSED, PRIMARY, Role, SECONDARY, SUCCESS, WARNING, axis, script,
     surface, text,
 };
 pub use parts::{
-    Art, Tone, button, card, choice_card, code_box, losing_button, main_button, message, messages,
-    picture, quiet, spaced, tab, title, wide_button,
+    Art, Tone, card, choice_card, code_box, message, messages, picture, quiet, spaced, tab, title,
 };
 
 /// The size of titles, in logical pixels. Other text has the sizes of egui.

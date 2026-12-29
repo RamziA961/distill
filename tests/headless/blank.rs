@@ -11,7 +11,7 @@ use crate::{distill, folder, measure};
 
 /// An object with `steps` and no mesh, in a box whose sides are 2 long. It is written to a
 /// folder with the name `name`.
-fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
+pub(super) fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
     let file = folder(name).join("blank.distill");
     let source = SourceFile::Blank(WorkBox::default());
     let object = ObjectFile {

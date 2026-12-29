@@ -11,7 +11,7 @@ use crate::{
     ui::{
         dialog,
         settings::Stored,
-        theme::{self, Tone, space},
+        theme::{self, Button, Tone, space},
     },
 };
 
@@ -128,7 +128,7 @@ fn contents(ui: &mut egui::Ui, page: &Page, copied: &mut Option<Copied>) -> bool
          argument. Restart the agent afterwards.",
     );
     let row = egui::Layout::right_to_left(egui::Align::Center);
-    ui.with_layout(row, |ui| theme::main_button(ui, "Done"))
+    ui.with_layout(row, |ui| ui.add(Button::primary("Done")).clicked())
         .inner
 }
 

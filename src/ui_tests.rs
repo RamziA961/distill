@@ -234,6 +234,16 @@ impl TestApp {
         self.click_in(place);
     }
 
+    /// The places of the lists that show `shown`, from the top.
+    fn lists_of(&self, shown: &str) -> Vec<Rect> {
+        let drawn = self.drawn();
+        let lists = drawn.query_all_by_role(Role::ComboBox);
+        let lists = lists.filter(|list| list.0.value().as_deref() == Some(shown));
+        let mut places: Vec<_> = lists.filter_map(|list| list.0.bounding_box()).collect();
+        places.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        places
+    }
+
     /// The text in the script editor.
     fn script(&self) -> String {
         let drawn = self.drawn();

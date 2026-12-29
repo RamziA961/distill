@@ -3,12 +3,9 @@
 use bevy_egui::egui;
 
 use super::{
-    BUTTON_HEIGHT, ERROR, HUGE_ICON_SIZE, Icon, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY,
-    SUCCESS, TITLE_SIZE, WARNING, padding, space, surface, text,
+    ERROR, HUGE_ICON_SIZE, Icon, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY, SUCCESS,
+    TITLE_SIZE, WARNING, padding, space, surface, text,
 };
-
-/// The least width of a button that ends a dialog, in logical pixels.
-const BUTTON_WIDTH: f32 = 84.0;
 
 /// What a message is about, which gives it its colour and icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,43 +177,6 @@ pub fn tab(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
         egui::WidgetInfo::selected(kind, true, shown, name)
     });
     row.clicked()
-}
-
-/// The button that the user most likely wants, with a filled background. Returns whether it was
-/// clicked.
-pub fn main_button(ui: &mut egui::Ui, text: &str) -> bool {
-    add_button(ui, filled(text, PRIMARY))
-}
-
-/// The main button of a panel, which is as wide as the panel. Returns whether it was clicked.
-pub fn wide_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
-    let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
-    let button = filled(text, PRIMARY).corner_radius(ROUNDING).min_size(size);
-    // This keeps the text in the middle.
-    ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
-        .inner
-}
-
-/// A button for another choice. Returns whether it was clicked.
-pub fn button(ui: &mut egui::Ui, text: &str) -> bool {
-    add_button(ui, egui::Button::new(text))
-}
-
-/// A button for a choice that loses something. Returns whether it was clicked.
-pub fn losing_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let text = egui::RichText::new(text).color(ERROR.color);
-    add_button(ui, egui::Button::new(text))
-}
-
-/// A button with the colours of `role`.
-fn filled(text: &str, role: Role) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(text).color(role.on_fill)).fill(role.fill)
-}
-
-fn add_button(ui: &mut egui::Ui, button: egui::Button) -> bool {
-    let size = egui::vec2(BUTTON_WIDTH, BUTTON_HEIGHT);
-    ui.add(button.corner_radius(ROUNDING).min_size(size))
-        .clicked()
 }
 
 /// Gives egui the picture in `png` to draw. It is kept for as long as the handle is.

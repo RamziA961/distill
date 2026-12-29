@@ -77,6 +77,15 @@ impl PipelineStep {
         step_label(self.name.as_deref(), self.operation())
     }
 
+    /// What to call the step in a message, such as `1 (grow)`. It is at `index` in its pipeline,
+    /// counted from 0, but people count from 1.
+    pub fn numbered(&self, index: usize) -> String {
+        match self.label() {
+            Some(name) => format!("{} ({name})", index + 1),
+            None => (index + 1).to_string(),
+        }
+    }
+
     /// Names the step `name`, or removes its name if `name` is blank.
     pub fn rename(&mut self, name: String) {
         self.name = (!name.trim().is_empty()).then_some(name);

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use bevy::prelude::*;
-use distill_core::{Field, LengthUnit, surface_nets};
+use distill_core::{Field, LengthUnit, TriangleMesh, surface_nets};
 use distill_protocol::MeshFormat;
 
 use super::{Exported, ReadBack, cannot_write, units::MeshUnits};
@@ -11,7 +11,7 @@ use crate::{error::UserError, files::Writer};
 
 /// Turns each of `fields` into a mesh with its numbers in `units`, and writes it into `folder`
 /// under its name, in the given `format`.
-pub(super) fn write_meshes(
+pub(super) async fn write_meshes(
     folder: &Path,
     writer: &mut Writer,
     format: MeshFormat,
@@ -23,8 +23,8 @@ pub(super) fn write_meshes(
     writer.claim(fields.iter().map(|(_, name)| path(name)))?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
-    for ((entity, read), name) in fields {
-        let mesh = surface_nets(&Field::sparse(&read)).scaled(units.scale());
+    for (read, name) in fields {
+        let mesh = mesh(&read).await?.scaled(units.scale());
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));
             continue;
@@ -45,7 +45,8 @@ pub(super) fn write_meshes(
                 info!(
                     vertices = mesh.positions.len(),
                     triangles = mesh.triangles.len(),
-                    "Exported entity {entity:?} to {}",
+                    "Exported entity {:?} to {}",
+                    read.entity,
                     path.display()
                 );
                 files.push(path);
@@ -73,4 +74,16 @@ pub(super) fn write_meshes(
         files,
         about_size: Some(about.text),
     })
+}
+
+/// The mesh of the surface in `read`.
+async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
+    match &read.exact {
+        None => Ok(surface_nets(&Field::sparse(&read.field))),
+        Some(exact) => (exact.mesh(&read.field).await).map_err(|error| {
+            UserError::new(format!(
+                "The mesh with sharp edges could not be made: {error}."
+            ))
+        }),
+    }
 }

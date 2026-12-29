@@ -26,13 +26,13 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        ExportKind, ExportRequest, Exported, Exporting, SlicesAs, snapshot, start_export,
-        units::MeshUnits,
+        ExportKind, ExportRequest, Exported, Exporting, OFFERS_SHARP_EDGES, SlicesAs, snapshot,
+        start_export, units::MeshUnits,
     },
     ui::{
         dialog,
         notice::{Kind, Notice, Notices},
-        theme::{self, Icon, PRIMARY, ROUNDING, Tone, padding, space},
+        theme::{self, Button, Icon, PRIMARY, ROUNDING, Tone, padding, space},
         warning_list,
     },
     warnings::{ModelWarnings, Warning},
@@ -66,6 +66,8 @@ pub struct ExportPanel {
     /// How far an export has got, or `None` while the panel is closed.
     stage: Option<Stage>,
     format: Format,
+    /// Whether meshes are made from the scripts themselves instead of the voxels.
+    sharp_edges: bool,
     /// What the slices show.
     slices: SliceKind,
     /// The folder of the last export.
@@ -79,6 +81,7 @@ impl Default for ExportPanel {
         Self {
             stage: None,
             format: Format::Mesh(MeshFormat::default()),
+            sharp_edges: false,
             slices: SliceKind::default(),
             folder: None,
             error: None,
@@ -104,23 +107,45 @@ enum Stage {
     Writing(Task<Result<Exported, UserError>>, Vec<Warning>),
 }
 
+impl Stage {
+    /// Whether an export is under way: the user has picked everything, and the file is not written
+    /// yet.
+    fn is_under_way(&self) -> bool {
+        match self {
+            Self::Choosing | Self::Picking { .. } => false,
+            Self::Settling { .. } | Self::Reading(..) | Self::Writing(..) => true,
+        }
+    }
+}
+
 impl ExportPanel {
     /// Whether the system's dialog is open.
     pub fn is_picking(&self) -> bool {
         matches!(self.stage, Some(Stage::Picking { .. }))
     }
 
+    /// Whether an export with sharp edges is under way. It can take long, so the user can cancel it.
+    fn is_making_sharp_edges(&self) -> bool {
+        self.stage.as_ref().is_some_and(Stage::is_under_way)
+            && self.sharp_edges
+            && matches!(self.format, Format::Mesh(_))
+    }
+
     /// The request that writes the picked format to `path`.
     fn request(&self, path: &Path) -> Result<ExportRequest, UserError> {
         match self.format {
-            Format::Mesh(format) => mesh_request(path, format),
+            Format::Mesh(format) => mesh_request(path, format, self.sharp_edges),
             Format::Slices => slices_request(path, self.slices),
         }
     }
 }
 
-/// The request that writes a mesh as `format` to the picked `path`.
-fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, UserError> {
+/// The request that writes a mesh as `format`, with `sharp_edges` or not, to the picked `path`.
+fn mesh_request(
+    path: &Path,
+    format: MeshFormat,
+    sharp_edges: bool,
+) -> Result<ExportRequest, UserError> {
     let known: Vec<_> = MeshFormat::iter()
         .map(|format| format.extension())
         .chain(["gltf"])
@@ -129,7 +154,10 @@ fn mesh_request(path: &Path, format: MeshFormat) -> Result<ExportRequest, UserEr
     Ok(ExportRequest {
         dir: Some(dir),
         name: Some(name),
-        kind: ExportKind::Mesh(format),
+        kind: ExportKind::Mesh {
+            format,
+            sharp_edges,
+        },
     })
 }
 
@@ -242,7 +270,7 @@ fn finish_dialog(mut panel: ResMut<ExportPanel>) {
 /// result once it is done.
 fn export(world: &mut World) {
     let stage = &world.resource::<ExportPanel>().stage;
-    if matches!(stage, None | Some(Stage::Choosing | Stage::Picking { .. })) {
+    if !stage.as_ref().is_some_and(Stage::is_under_way) {
         return;
     }
     let mut panel = world.resource_mut::<ExportPanel>();
@@ -415,7 +443,7 @@ fn draw_panel(
         Some(Stage::Settling { .. }) if !statuses.iter().all(PipelineStatus::is_settled) => {
             Some("Waiting for the steps…")
         }
-        Some(Stage::Settling { .. } | Stage::Reading(..) | Stage::Writing(..)) => Some("Saving…"),
+        Some(stage) if stage.is_under_way() => Some("Saving…"),
         _ => None,
     };
     let ready = doing.is_none() && object.is_some();
@@ -433,8 +461,12 @@ fn draw_panel(
                 ui.spacing_mut().item_spacing.y = space::LARGE;
                 ui.add_enabled_ui(doing.is_none(), |ui| {
                     format_cards(ui, &mut panel.format);
-                    if panel.format == Format::Slices {
-                        slice_kinds(ui, &mut panel.slices);
+                    match panel.format {
+                        Format::Slices => slice_kinds(ui, &mut panel.slices),
+                        Format::Mesh(_) if OFFERS_SHARP_EDGES => {
+                            mesh_edges(ui, &mut panel.sharp_edges)
+                        }
+                        Format::Mesh(_) => {}
                     }
                     let about = about(panel.format, panel.slices);
                     theme::quiet(ui, about);
@@ -468,7 +500,16 @@ fn draw_panel(
                     (None, _, Format::Mesh(MeshFormat::Gltf)) => "Export glTF…",
                     (None, _, Format::Slices) => "Export slices…",
                 };
-                theme::wide_button(ui, text, ready)
+                if panel.is_making_sharp_edges() {
+                    if ui.add(Button::secondary("Cancel").full_width()).clicked() {
+                        // This drops the work, which stops it.
+                        panel.stage = Some(Stage::Choosing);
+                    }
+                    false
+                } else {
+                    ui.add_enabled(ready, Button::primary(text).full_width())
+                        .clicked()
+                }
             })
             .inner
     });
@@ -577,18 +618,41 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     });
 }
 
+/// A list to pick how the edges of a mesh come out, and what the picked choice means.
+fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
+    let name = |sharp| match sharp {
+        true => "Sharp edges",
+        false => "Standard",
+    };
+    list(ui, "mesh edges", name(*sharp), |ui| {
+        for one in [false, true] {
+            ui.selectable_value(sharp, one, name(one));
+        }
+    });
+    let about = match sharp {
+        true => "Keeps edges sharp. It takes longer, and not every step allows it.",
+        false => "Works for every model. Edges come out very slightly rounded.",
+    };
+    theme::quiet(ui, about);
+}
+
 /// A list to pick what the slices show.
 fn slice_kinds(ui: &mut egui::Ui, picked: &mut SliceKind) {
+    list(ui, "slice kind", picked.name(), |ui| {
+        for kind in SliceKind::iter() {
+            ui.selectable_value(picked, kind, kind.name());
+        }
+    });
+}
+
+/// A list as wide as the panel, which shows what is `picked` and opens to show `choices`.
+fn list(ui: &mut egui::Ui, id: &str, picked: &str, choices: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = theme::ROW_HEIGHT;
-        egui::ComboBox::from_id_salt("slice kind")
+        egui::ComboBox::from_id_salt(id)
             .width(WIDTH)
-            .selected_text(picked.name())
-            .show_ui(ui, |ui| {
-                for kind in SliceKind::iter() {
-                    ui.selectable_value(picked, kind, kind.name());
-                }
-            });
+            .selected_text(picked)
+            .show_ui(ui, choices);
     });
 }
 
@@ -612,11 +676,14 @@ mod tests {
             ("cow.OBJ", "cow"),
             ("cow.v2", "cow.v2"),
         ] {
-            let request = mesh_request(&dir.join(picked), MeshFormat::Stl);
+            let request = mesh_request(&dir.join(picked), MeshFormat::Stl, false);
             let expected = ExportRequest {
                 dir: Some(dir.clone()),
                 name: Some(name.into()),
-                kind: ExportKind::Mesh(MeshFormat::Stl),
+                kind: ExportKind::Mesh {
+                    format: MeshFormat::Stl,
+                    sharp_edges: false,
+                },
             };
             assert_eq!(request, Ok(expected), "{picked}");
         }
@@ -629,9 +696,9 @@ mod tests {
     fn a_file_the_dialog_did_not_name_is_not_replaced() {
         let dir = folder("export-replaces");
         std::fs::write(dir.join("cow.stl"), "").unwrap();
-        assert!(mesh_request(&dir.join("cow.stl"), MeshFormat::Stl).is_ok());
-        assert!(mesh_request(&dir.join("cow"), MeshFormat::Stl).is_err());
-        assert!(mesh_request(&dir.join("cow"), MeshFormat::Obj).is_ok());
+        assert!(mesh_request(&dir.join("cow.stl"), MeshFormat::Stl, false).is_ok());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Stl, false).is_err());
+        assert!(mesh_request(&dir.join("cow"), MeshFormat::Obj, false).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -104,6 +104,12 @@ pub enum Command {
         /// The file format. By default, STL.
         #[serde(default)]
         format: Option<MeshFormat>,
+        /// Makes a mesh with sharp edges, from the scripts themselves instead of the voxels. This
+        /// is only for objects that start without a mesh, and not every step allows it.
+        // Agents are not told about this yet, as only developer builds can do it.
+        #[serde(default)]
+        #[schemars(skip)]
+        sharp_edges: bool,
         /// Replaces files that are already there. Only set this if the user wants that. Without
         /// it, only your own earlier exports from this window are replaced.
         #[serde(default)]
@@ -524,6 +530,7 @@ mod tests {
                 dir: None,
                 name: Some("bust".into()),
                 format: Some(MeshFormat::Stl),
+                sharp_edges: false,
                 overwrite: false,
             }
         );

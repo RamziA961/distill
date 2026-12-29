@@ -77,6 +77,7 @@
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
 mod bvh;
+mod exact;
 mod gpu;
 mod pipeline;
 mod preview;
@@ -91,6 +92,7 @@ mod steps;
 mod voxelization;
 
 pub use bvh::BvhTargetMarker;
+pub use exact::{ExactMesher, NotExact};
 pub use gpu::support::FieldsUnavailable;
 pub use pipeline::{
     CurrentWork, Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind, Work,

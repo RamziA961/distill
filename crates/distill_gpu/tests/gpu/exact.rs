@@ -2,6 +2,7 @@
 
 use distill_core::{Aabb, Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
 use distill_gpu::{ExactSurface, Script};
+use futures_lite::future::{block_on, poll_once};
 use glam::{Vec2, Vec3};
 
 use super::{
@@ -29,7 +30,7 @@ fn meshes(steps: &[&str], grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [Tr
 
     let (device, queue) = gpu();
     let exact = made(ExactSurface::new(&device, &steps, grid, BLANK));
-    let mesh = exact.mesh(&device, &queue, &field).unwrap();
+    let mesh = made(exact.mesh(&device, &queue, &field));
     let usual = surface_nets(&Field::sparse(&field));
     assert!(tree(&mesh).boundary().is_empty(), "the mesh has a hole");
     [usual, mesh]
@@ -131,6 +132,24 @@ fn a_tubes_rims_are_sharp() {
     let before = faces_off(&usual, &grid, tube);
     let mean = faces_off(&exact, &grid, tube);
     assert!(mean < 0.25 * before, "{mean} and {before}");
+}
+
+/// An app stops making a mesh by dropping it, which only works where it pauses.
+#[test]
+fn making_a_mesh_pauses() {
+    let grid = grid(0.7);
+    let script = Script::compile(TUBE[0]).unwrap();
+    let values = script.values(&[]).unwrap();
+    let field = sampled(&grid, tube);
+    let (device, queue) = gpu();
+    let exact = made(ExactSurface::new(
+        &device,
+        &[(&script, &values)],
+        &grid,
+        BLANK,
+    ));
+    let making = exact.mesh(&device, &queue, &field);
+    assert!(block_on(poll_once(making)).is_none(), "it never paused");
 }
 
 /// On flat faces with straight edges, triangles can lie exactly on the surface.

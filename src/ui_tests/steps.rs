@@ -331,23 +331,13 @@ fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
     assert!(app.quit, "it was opened with changes to save");
 }
 
-/// The places of the lists that show `shown`, from the top.
-fn lists_of(app: &TestApp, shown: &str) -> Vec<egui::accesskit::Rect> {
-    let drawn = app.drawn();
-    let lists = drawn.query_all_by_role(Role::ComboBox);
-    let lists = lists.filter(|list| list.0.value().as_deref() == Some(shown));
-    let mut places: Vec<_> = lists.filter_map(|list| list.0.bounding_box()).collect();
-    places.sort_by(|a, b| a.y0.total_cmp(&b.y0));
-    places
-}
-
 /// Picking another unit converts the value, as a single change to undo.
 #[test]
 fn a_unit_is_picked_from_a_list() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click(ADD_STEP);
     app.click("Ball");
-    app.run_until(|app| !lists_of(app, "unit").is_empty());
+    app.run_until(|app| !app.lists_of("unit").is_empty());
     let before = app.script();
     assert!(before.contains("@unit(model)"), "{before}");
     let value = |script: &str| {
@@ -358,9 +348,9 @@ fn a_unit_is_picked_from_a_list() {
         value.trim_end_matches(';').parse::<f64>().unwrap()
     };
     // The blend comes before the radius.
-    app.click_in(lists_of(&app, "unit")[1]);
+    app.click_in(app.lists_of("unit")[1]);
     app.click("centimetres");
-    app.run_until(|app| !lists_of(app, "cm").is_empty());
+    app.run_until(|app| !app.lists_of("cm").is_empty());
     let after = app.script();
     assert!(after.contains("@unit(cm)"), "{after}");
     let (before_value, after_value) = (value(&before), value(&after));
@@ -377,8 +367,8 @@ fn a_choice_is_picked_from_a_list() {
     app.click(ADD_STEP);
     app.click("Cylinder");
     // The choices of the script are known once it has compiled.
-    app.run_until(|app| !lists_of(app, "Union").is_empty());
-    app.click_in(lists_of(&app, "Union")[0]);
+    app.run_until(|app| !app.lists_of("Union").is_empty());
+    app.click_in(app.lists_of("Union")[0]);
     app.click("Subtraction");
-    assert!(lists_of(&app, "Union").is_empty() && !lists_of(&app, "Subtraction").is_empty());
+    assert!(app.lists_of("Union").is_empty() && !app.lists_of("Subtraction").is_empty());
 }

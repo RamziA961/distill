@@ -49,6 +49,36 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The file is not written once the export is cancelled, and the panel can be used again.
+#[tag(export)]
+#[test]
+fn an_export_with_sharp_edges_can_be_cancelled() {
+    if !crate::output::OFFERS_SHARP_EDGES {
+        return;
+    }
+    let dir = folder("export-cancelled");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    app.click("Export");
+    app.click_in(app.lists_of("Standard")[0]);
+    app.click("Sharp edges");
+    app.press(egui::Key::Escape, egui::Modifiers::NONE);
+    // The steps of a new object still have to run, so the export waits for them first.
+    add_step(&mut app);
+    app.click("Export");
+    answer_next(Some(dir.join("ball.stl")));
+    app.click("Export STL…");
+    wait_for(&mut app, "Cancel");
+    app.click("Cancel");
+    assert!(app.shows("Export STL…") && !app.shows("Cancel"));
+    app.run_until(|app| {
+        let mut statuses = app.app.world_mut().query::<&PipelineStatus>();
+        (statuses.iter(app.app.world())).all(PipelineStatus::is_settled)
+    });
+    assert!(!dir.join("ball.stl").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Without this, the window would stay empty and never say why.
 #[tag(voxelize)]
 #[test]
@@ -91,6 +121,7 @@ fn export(app: &mut TestApp, dir: &Path, name: &str, format: MeshFormat) -> Path
         dir: Some(dir.to_path_buf()),
         name: Some(name.into()),
         format: Some(format),
+        sharp_edges: false,
         overwrite: true,
     };
     command::run(app.app.world_mut(), export).unwrap();
