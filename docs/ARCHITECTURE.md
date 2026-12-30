@@ -122,7 +122,7 @@ flowchart TD
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
 | `crates/distill_build` | What the crates' build scripts share, such as making a page of the Rust docs from each shader. It is not part of the app. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
-| `crates/distill_settings` | What the user can set, the defaults, and how the settings are written. Where they are kept is up to the app, because a browser has no files. |
+| `crates/distill_settings` | What the user can set, the defaults, and how the settings are written. Each place where they can be kept is a `SettingsPlace`: a file, or a browser's storage for the website. |
 | `crates/distill_local` | What the app and its clients share because they run on the same computer: the folders that distill uses, the file with the user's settings, and finding windows and connecting to them. What differs between Linux, macOS and Windows is here if both sides need it. The website does not use it. |
 | `crates/distill_mcp` | The MCP server, which offers the control server's methods as tools, and opens and chooses windows. The app's program runs it as `distill mcp`. |
 

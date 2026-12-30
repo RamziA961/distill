@@ -1,9 +1,11 @@
 //! Tests the page for the settings.
 
+use std::sync::Arc;
+
 use bevy::window::WindowFocused;
 use distill_bevy::VoxelResolution;
 use distill_local::settings::SettingsFile;
-use distill_settings::Settings;
+use distill_settings::{Settings, SettingsPlace};
 
 use super::*;
 use crate::{
@@ -17,7 +19,7 @@ const AGENTS: &str = "Let agents use distill";
 fn opened(name: &str) -> (TestApp, SettingsFile) {
     let file = SettingsFile::at(folder(name).join("settings.json"));
     let mut app = TestApp::build(None, no_gpu());
-    let place = file.clone();
+    let place = Arc::new(file.clone());
     app.add_plugins((SettingsPlugin { place }, SettingsPagePlugin));
     let mut app = TestApp::start(app);
     app.click(Icon::Settings.glyph());

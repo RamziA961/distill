@@ -155,7 +155,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
             remote::DistillRemotePlugin,
         ));
     }
-    match settings::Place::users() {
+    match settings::users_place() {
         Some(place) => {
             _ = app.add_plugins((
                 settings::SettingsPlugin { place },

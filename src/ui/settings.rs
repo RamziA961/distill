@@ -10,7 +10,7 @@ use crate::{
     settings::Stored,
     ui::{
         dialog,
-        theme::{self, Button, Tone, space},
+        theme::{self, Button, Setting, StepSlider, Tone, space},
     },
 };
 
@@ -181,48 +181,31 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
 
 /// The settings about the grid.
 fn grid(ui: &mut egui::Ui, settings: &mut Grid) {
-    ui.horizontal(|ui| {
-        let label = ui.label("Detail");
-        // Another detail that was written into the file by hand stays until the slider is moved.
-        let mut step = Grid::DETAILS.partition_point(|detail| *detail < settings.detail);
-        let steps = 0..=Grid::DETAILS.len() - 1;
-        let slider = ui.add(egui::Slider::new(&mut step, steps).show_value(false));
-        if slider.labelled_by(label.id).changed() {
-            settings.detail = Grid::DETAILS[step];
-        }
-        ui.label(settings.detail.to_string());
-    });
-    theme::quiet(
-        ui,
+    let detail = StepSlider::new(&mut settings.detail, &Grid::DETAILS);
+    ui.add(Setting::new(detail).named("Detail").about(
         "The model is held on a grid with about as many voxels as a cube with this many on each \
          side. A finer grid keeps thinner parts, in the view and in exports. Each step takes about \
          four times as much graphics memory, and more time.",
-    );
+    ));
 }
 
 /// The settings about agents.
 fn agents(ui: &mut egui::Ui, settings: &mut Agents) {
-    ui.checkbox(&mut settings.enabled, "Let agents use distill");
-    theme::quiet(
-        ui,
-        "While this is off, no agent or script can use a window or open one.",
+    let enabled = egui::Checkbox::new(&mut settings.enabled, "Let agents use distill");
+    ui.add(
+        Setting::new(enabled)
+            .about("While this is off, no agent or script can use a window or open one."),
     );
     ui.add_space(space::MEDIUM);
-    ui.add_enabled_ui(settings.enabled, |ui| {
-        ui.horizontal(|ui| {
-            // A limit that was written into the file by hand stays, even if it is higher.
-            let label = ui.label("Most windows open at once");
-            ui.add(
-                egui::DragValue::new(&mut settings.max_windows)
-                    .range(WINDOWS)
-                    .clamp_existing_to_range(false),
-            )
-            .labelled_by(label.id);
-        });
-        theme::quiet(
-            ui,
+    // A limit that was written into the file by hand stays, even if it is higher.
+    let windows = egui::DragValue::new(&mut settings.max_windows)
+        .range(WINDOWS)
+        .clamp_existing_to_range(false);
+    let windows = Setting::new(windows)
+        .named("Most windows open at once")
+        .about(
             "Agents cannot open another window once this many are open. Yours count too, but you \
              can always open more.",
         );
-    });
+    ui.add_enabled(settings.enabled, windows);
 }

@@ -1,26 +1,45 @@
 //! The user's settings: what can be set, what the defaults are, and how all of it is written.
 //!
-//! This does not know where the settings are kept, because that differs: on a computer they are in
-//! a file, and in a browser in the storage that it has for each website. Whoever keeps them hands
-//! over the text that is there, and gets the text to put in its place:
+//! Where the settings are kept differs: on a computer they are in a file, and in a browser in the
+//! storage that it has for each website. Each of these is a [`SettingsPlace`], which only has to
+//! know how to get the text that is there, and how to replace it. This keeps them in memory:
 //!
 //! ```
-//! use distill_settings::{Settings, Stored};
+//! use std::{io, sync::Mutex};
 //!
-//! # fn main() -> std::io::Result<()> {
-//! let before = Settings::default();
+//! use distill_settings::{Change, Settings, SettingsPlace};
+//!
+//! struct Memory(Mutex<Option<Vec<u8>>>);
+//!
+//! impl SettingsPlace for Memory {
+//!     fn text(&self) -> io::Result<Option<Vec<u8>>> {
+//!         Ok(self.0.lock().unwrap().clone())
+//!     }
+//!
+//!     fn replace(&self, change: &Change) -> io::Result<Vec<u8>> {
+//!         let mut kept = self.0.lock().unwrap();
+//!         let text = change(kept.as_deref())?;
+//!         *kept = Some(text.clone());
+//!         Ok(text)
+//!     }
+//! }
+//!
+//! # fn main() -> io::Result<()> {
+//! let place = Memory(Mutex::new(None));
+//! let before = place.read()?;
+//! assert_eq!(before, Settings::default());
 //! let mut after = before.clone();
 //! after.grid.detail = 1024;
-//! // Nothing is stored yet.
-//! let text = Stored::changed(None, &before, &after)?.text()?;
-//! assert_eq!(Stored::read(Some(&text))?.settings()?, after);
+//! place.change(&before, &after)?;
+//! assert_eq!(place.read()?, after);
 //! # Ok(())
 //! # }
 //! ```
 
-pub use format::Stored;
+pub use place::{Change, SettingsPlace};
 
 mod format;
+mod place;
 
 /// All settings, in a group for each topic. `format` alone knows how they are written, now and in
 /// earlier versions of distill.

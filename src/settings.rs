@@ -1,24 +1,27 @@
 //! The user's settings in this window: where they are kept, and the grid that follows them. Agents
 //! and the page on which the user changes the settings read them from here too.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use bevy::{prelude::*, window::WindowFocused};
 use distill_bevy::VoxelResolution;
-use distill_settings::Settings;
-
-// Both have the same functions.
-#[cfg(target_family = "wasm")]
-pub use browser::Place;
-#[cfg(not(target_family = "wasm"))]
-pub use distill_local::settings::SettingsFile as Place;
+use distill_settings::{Settings, SettingsPlace};
 
 #[cfg(target_family = "wasm")]
 mod browser;
 
+/// Where the user's settings are kept, if there is a place for them.
+pub fn users_place() -> Option<Arc<dyn SettingsPlace>> {
+    #[cfg(target_family = "wasm")]
+    let place = Some(browser::SiteStorage);
+    #[cfg(not(target_family = "wasm"))]
+    let place = distill_local::settings::SettingsFile::users();
+    place.map(|place| Arc::new(place) as _)
+}
+
 /// Uses the settings that are kept in `place`.
 pub struct SettingsPlugin {
-    pub place: Place,
+    pub place: Arc<dyn SettingsPlace>,
 }
 
 impl Plugin for SettingsPlugin {
@@ -34,7 +37,7 @@ impl Plugin for SettingsPlugin {
 /// The settings as they are stored. They are read again each time, because another window may have
 /// changed them. Bevy sees this resource as changed when this window has changed them.
 #[derive(Resource)]
-pub struct Stored(Place);
+pub struct Stored(Arc<dyn SettingsPlace>);
 
 impl Stored {
     /// The settings as they are now.

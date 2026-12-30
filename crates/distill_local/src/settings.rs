@@ -3,7 +3,7 @@
 
 use std::{fs, io, path::PathBuf};
 
-use distill_settings::{Settings, Stored};
+use distill_settings::{Change, SettingsPlace};
 
 use crate::folders;
 
@@ -25,13 +25,9 @@ impl SettingsFile {
     pub fn at(path: PathBuf) -> Self {
         Self(path)
     }
+}
 
-    /// The settings, which are the defaults until they are first written.
-    pub fn read(&self) -> io::Result<Settings> {
-        Stored::read(self.text()?.as_deref())?.settings()
-    }
-
-    /// What is in the file, if there is one.
+impl SettingsPlace for SettingsFile {
     fn text(&self) -> io::Result<Option<Vec<u8>>> {
         match fs::read(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -39,31 +35,28 @@ impl SettingsFile {
         }
     }
 
-    /// Saves what differs between `before` and `after`, and returns the settings as they are
-    /// then. See [`Stored::changed`] for what happens to the rest of the file.
-    pub fn change(&self, before: &Settings, after: &Settings) -> io::Result<Settings> {
+    fn replace(&self, change: &Change) -> io::Result<Vec<u8>> {
         if let Some(folder) = self.0.parent() {
             fs::create_dir_all(folder)?;
         }
-        // Two windows that save at once take turns, so that neither undoes what the other saves.
+        // Two windows that save at once take turns.
         let lock = fs::File::create(self.0.with_extension("lock"))?;
         lock.lock()?;
-        let stored = Stored::changed(self.text()?.as_deref(), before, after)?;
+        let text = change(self.text()?.as_deref())?;
         // If the file is a link, such as to a folder with all of the user's settings, the file
         // that it leads to is replaced, and not the link.
         let file = fs::canonicalize(&self.0).unwrap_or_else(|_| self.0.clone());
         // Written next to it first, so that nobody reads half a file.
         let part = file.with_extension("part");
-        fs::write(&part, stored.text()?)?;
+        fs::write(&part, &text)?;
         fs::rename(part, &file)?;
-        stored.settings()
+        Ok(text)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use distill_settings::Agents;
-    use serde_json::{Value, json};
+    use distill_settings::{Agents, Settings};
 
     use super::*;
 
@@ -86,38 +79,16 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_the_defaults_until_they_change() {
-        let file = file("defaults");
-        let before = file.read().unwrap();
-        assert_eq!(before, Settings::default());
-        let after = agents(false, 4);
-        assert_eq!(file.change(&before, &after).unwrap(), after);
-        assert_eq!(file.read().unwrap(), after);
-        // Only the change is stored, so the rest follows the defaults.
-        let stored: Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
-        let expected = json!({ "format": 1, "agents": { "enabled": false } });
-        assert_eq!(stored, expected);
-    }
+    fn settings_are_kept_in_the_file() {
+        let file = file("kept");
+        assert_eq!(file.text().unwrap(), None);
+        file.change(&agents(true, 4), &agents(false, 4)).unwrap();
+        assert_eq!(file.read().unwrap(), agents(false, 4));
+        assert_eq!(file.text().unwrap(), Some(fs::read(&file.0).unwrap()));
 
-    #[test]
-    fn a_change_leaves_the_other_settings_alone() {
-        let file = file("others");
-        let opened = file.read().unwrap();
-        file.change(&opened, &agents(false, 4)).unwrap();
-        // Another window still shows the settings from before that.
-        let both = file.change(&opened, &agents(true, 9)).unwrap();
-        assert_eq!(both, agents(false, 9));
-
-        let newer = r#"{"agents": {"enabled": false, "new": 1}, "other": {"a": 2}}"#;
-        fs::write(&file.0, newer).unwrap();
-        file.change(&agents(false, 4), &agents(true, 4)).unwrap();
-        let stored: Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
-        let expected = json!({
-            "format": 1,
-            "agents": {"enabled": true, "new": 1},
-            "other": {"a": 2},
-        });
-        assert_eq!(stored, expected);
+        let refused = file.replace(&|_| Err(io::Error::other("refused")));
+        assert!(refused.is_err());
+        assert_eq!(file.read().unwrap(), agents(false, 4));
     }
 
     #[cfg(unix)]
@@ -130,39 +101,5 @@ mod tests {
         link.change(&agents(true, 2), &agents(true, 3)).unwrap();
         assert!(link.0.is_symlink());
         assert_eq!(real.read().unwrap(), agents(true, 3));
-    }
-
-    #[test]
-    fn a_file_in_a_newer_format_is_neither_read_nor_replaced() {
-        let file = file("newer");
-        fs::create_dir_all(file.0.parent().unwrap()).unwrap();
-        let newer = r#"{"format": 2, "agents": "all"}"#;
-        fs::write(&file.0, newer).unwrap();
-        let error = file.read().unwrap_err().to_string();
-        assert!(error.contains("newer version of distill"), "{error}");
-        assert!(file.change(&agents(false, 4), &agents(true, 4)).is_err());
-        assert_eq!(fs::read_to_string(&file.0).unwrap(), newer);
-    }
-
-    /// It is not taken for the defaults, as agents may have been turned off in it.
-    #[test]
-    fn a_damaged_file_is_an_error_until_a_change_replaces_it() {
-        let file = file("damaged");
-        fs::create_dir_all(file.0.parent().unwrap()).unwrap();
-        for damaged in [
-            "",
-            "{",
-            "[]",
-            r#"{"agents": true}"#,
-            r#"{"agents": {"enabled": null}}"#,
-            r#"{"format": "new"}"#,
-            r#"{"format": 0}"#,
-        ] {
-            fs::write(&file.0, damaged).unwrap();
-            assert!(file.read().is_err(), "{damaged}");
-            let on = agents(true, 4);
-            assert_eq!(file.change(&agents(false, 4), &on).unwrap(), on);
-            assert_eq!(file.read().unwrap(), on);
-        }
     }
 }

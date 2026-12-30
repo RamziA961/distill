@@ -13,7 +13,7 @@ use distill_local::{
     settings::SettingsFile,
 };
 use distill_protocol::method;
-use distill_settings::Agents;
+use distill_settings::{Agents, SettingsPlace};
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde_json::{Value, json};
