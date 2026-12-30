@@ -54,16 +54,14 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Adds a step that makes a small ball with a pattern that is finer than the voxels. Its mesh has
-/// edges with more than two triangles.
-fn add_too_fine(app: &mut TestApp) {
-    let too_fine = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
-        let waves = sin(p * vec3(650.0, 720.0, 690.0));
-        return max(length(p) - 0.4, 0.001 * (waves.x + waves.y + waves.z));
+/// Adds a step that makes a tube longer than the box. Its mesh is open where the box cuts it off.
+fn add_cut_off(app: &mut TestApp) {
+    let endless = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        return length(p.xz) - 0.1;
     }";
     let step = Command::AddStep {
         name: None,
-        script: Some(too_fine.to_string()),
+        script: Some(endless.to_string()),
         built_in: None,
         ready_made: None,
     };
@@ -76,23 +74,26 @@ fn add_too_fine(app: &mut TestApp) {
 #[test]
 fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
     const WARNING: &str = "The mesh is not a clean solid";
+    // The box also cuts the tube off, which the same notice says.
+    let with_cut = format!("{WARNING}\nCut off at -y, +y");
     let dir = folder("export-not-solid");
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
-    add_too_fine(&mut app);
+    add_cut_off(&mut app);
     let export = |app: &mut TestApp| {
         app.click("Export");
         answer_next(Some(dir.join("ball.stl")));
         app.click("Export STL…");
     };
     export(&mut app);
-    wait_for(&mut app, WARNING);
+    wait_for(&mut app, &with_cut);
     assert!(app.shows(SAVED));
 
     command::run(app.app.world_mut(), Command::Undo).unwrap();
     add_step(&mut app);
     export(&mut app);
-    app.run_until(|app| app.shows(SAVED) && !app.shows(WARNING));
+    app.run_until(|app| app.shows(SAVED) && !app.shows(&with_cut));
+    assert!(!app.shows(WARNING));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

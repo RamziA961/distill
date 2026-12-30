@@ -13,11 +13,13 @@ use crate::{field::Field, grid::SdfGrid, mesh::TriangleMesh};
 
 mod cell_map;
 mod exact;
+mod joined;
 mod quad;
 mod sheets;
 
 use cell_map::CellMap;
 pub use exact::{Distances, exact_mesh};
+use joined::joined_sides;
 use quad::Quad;
 use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
 
@@ -27,9 +29,8 @@ use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
 /// The mesh is closed wherever the surface stays inside the grid. If a sparse field lacks a brick
 /// where its surface is, the mesh has a hole there.
 ///
-/// Nearly every edge has two triangles. An edge has four in the rare case that two sheets of the
-/// surface pass through the same two cells side by side, and belong together in both. The mesh is
-/// not manifold there, which some programs complain about.
+/// Everywhere else, an edge has exactly two triangles, however the surface runs. Slicers and CAD
+/// programs rely on this.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
     SurfaceNet::new(field).into_mesh()
 }
@@ -59,18 +60,27 @@ impl SurfaceNet {
             return net;
         }
 
-        // There are only so many ways for a cell's corners to be solid, so each is worked out once.
-        let edges_of_sheets: Vec<_> = (0..=u8::MAX).map(edges_of_sheets).collect();
-        let mut first_vertices = CellMap::new(field.grid.resolution);
         let mut crossed = Vec::new();
         for cell in field.cells_that_may_cross() {
             let values = field.cube(cell);
             let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
-            if inside == 0 || inside == u8::MAX {
-                continue;
+            if inside != 0 && inside != u8::MAX {
+                crossed.push((cell, inside));
             }
+        }
+
+        // There are only so many ways for a cell's corners to be solid, so each is worked out once.
+        let usual_sheets: Vec<_> = (0..=u8::MAX)
+            .map(|solid| edges_of_sheets(solid, 0))
+            .collect();
+        let joined = joined_sides(&crossed);
+        let mut first_vertices = CellMap::new(field.grid.resolution);
+        for &(cell, inside) in &crossed {
             first_vertices.insert(cell, net.positions.len() as u32);
-            let edges_of_sheets = &edges_of_sheets[usize::from(inside)];
+            let values = field.cube(cell);
+            let with_joined = (joined.get(&cell)).map(|&sides| edges_of_sheets(inside, sides));
+            let edges_of_sheets =
+                (with_joined.as_ref()).unwrap_or(&usual_sheets[usize::from(inside)]);
             let all_edges = edges_of_sheets.iter().fold(0, |all, edges| all | edges);
             for &edges in edges_of_sheets {
                 let others = all_edges & !edges;
@@ -82,7 +92,6 @@ impl SurfaceNet {
                 net.positions.push(sheet_vertex(field, &sheet, &values));
                 net.sheets.push(sheet);
             }
-            crossed.push((cell, inside));
         }
 
         // The vertex of the sheet that crosses this edge of the cell, if the cell has one.
@@ -303,6 +312,29 @@ mod tests {
         assert_closed_and_oriented(&mesh);
         assert!(mesh.positions.iter().all(|p| p.x.abs() > 0.4));
         assert!(mesh.signed_volume() > 0.0);
+    }
+
+    /// In noise, a cell can have any of its corners in the solid, whatever the cells beside it have.
+    #[test]
+    fn noise_has_two_triangles_at_every_edge() {
+        let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let grid = SdfGrid::fit(&bounds, 40, 2).unwrap();
+        let mut seed = 1u32;
+        let values: Vec<f32> = (grid.indices())
+            .map(|voxel| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                // The surface has to stay inside the grid.
+                let at_side = voxel.cmpeq(UVec3::ZERO) | voxel.cmpeq(grid.resolution - 1);
+                if at_side.any() {
+                    1.0
+                } else {
+                    seed as f32 / u32::MAX as f32 - 0.5
+                }
+            })
+            .collect();
+        assert_closed_and_oriented(&mesh(&grid, &values));
     }
 
     /// Two balls that nearly touch have cells that both pass through. Each then has a vertex of its

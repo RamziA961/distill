@@ -7,16 +7,16 @@ use crate::view::{
     mode::Mode,
 };
 
-/// The row of the edges with more than two triangles in the list of problems.
-const CROWDED: &str = "Crowded edges";
+/// The row of the edges around holes in the list of problems.
+const OPEN: &str = "Open edges";
 
-/// The app in the mode for the exported mesh, which has edges with more than two triangles.
+/// The app in the mode for the exported mesh, which has holes.
 fn unsound() -> TestApp {
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
-    add_too_fine(&mut app);
+    add_cut_off(&mut app);
     app.enter(Icon::ExportedMesh);
-    app.run_until(|app| count(app, Kind::Crowded).is_some());
+    app.run_until(|app| count(app, Kind::Hole).is_some());
     app.settle();
     app
 }
@@ -25,10 +25,10 @@ fn view(app: &TestApp) -> &ExportedView {
     app.app.world().resource()
 }
 
-/// Whether the edges with more than two triangles are marked.
+/// Whether the edges around holes are marked.
 fn is_marked(app: &TestApp) -> bool {
     let tools = app.app.world().resource::<MeshTools>();
-    (tools.problems.as_ref()).is_some_and(|marking| marking.has(Kind::Crowded))
+    (tools.problems.as_ref()).is_some_and(|marking| marking.has(Kind::Hole))
 }
 
 /// How many problems of this `kind` the mesh has, or `None` if there is no mesh yet.
@@ -51,12 +51,12 @@ fn the_toolbar_has_the_tools_of_the_mode() {
     let mut app = unsound();
     let [section, wireframe] = [Icon::Section, Icon::Wireframe].map(Icon::glyph);
     assert!(app.shows(wireframe) && !app.shows(section));
-    assert!(!app.shows(CROWDED));
+    assert!(!app.shows(OPEN));
 
     app.click(Icon::Problems.glyph());
-    assert!(app.shows(CROWDED));
+    assert!(app.shows(OPEN));
     assert!(!is_marked(&app));
-    app.click(CROWDED);
+    app.click(OPEN);
     assert!(is_marked(&app));
 
     app.enter(Icon::Field);
@@ -69,10 +69,10 @@ fn the_toolbar_has_the_tools_of_the_mode() {
 #[test]
 fn the_camera_goes_from_one_problem_of_the_mesh_to_the_next() {
     let mut app = unsound();
-    let count = count(&app, Kind::Crowded).unwrap();
+    let count = count(&app, Kind::Hole).unwrap();
     assert!(count > 1, "{count}");
     app.click(Icon::Problems.glyph());
-    app.click(CROWDED);
+    app.click(OPEN);
     let start = target(&mut app);
     app.click(Icon::Next.glyph());
     let first = target(&mut app);
@@ -96,7 +96,7 @@ fn the_mesh_is_made_again_when_the_steps_change() {
     // There is nothing to export now, which the corner of the view says.
     app.run_until(|app| matches!(view(app).progress(), Progress::Failed(_)));
     add_step(&mut app);
-    app.run_until(|app| count(app, Kind::Crowded) == Some(0));
+    app.run_until(|app| count(app, Kind::Hole) == Some(0));
     let Progress::Done(found) = view(&app).progress() else {
         panic!("the mesh was there");
     };
@@ -118,7 +118,7 @@ fn the_mesh_is_kept_when_only_the_preview_changes() {
     let mut results = world.query::<&mut distill_bevy::SdfData>();
     results.single_mut(world).unwrap().set_changed();
     app.frame();
-    assert!(count(&app, Kind::Crowded).is_some());
+    assert!(count(&app, Kind::Hole).is_some());
 }
 
 /// The user may have turned the camera away in the meantime.
@@ -130,7 +130,7 @@ fn the_camera_goes_back_to_the_only_problem() {
     let look = |app: &mut TestApp| {
         let mut tools = app.app.world_mut().resource_mut::<MeshTools>();
         let marking = tools.problems.as_mut().unwrap();
-        marking.look_at_next(Kind::Crowded, 1, true);
+        marking.look_at_next(Kind::Hole, 1, true);
         app.frame();
         target(app)
     };
