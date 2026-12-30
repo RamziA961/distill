@@ -29,7 +29,7 @@ pub struct RaymarchRenderTarget {
 /// camera can leave it out. It has no material, so it is only visible in an app that draws
 /// wireframes.
 #[derive(Debug, Component)]
-pub(super) struct GridOutline;
+pub struct GridOutline;
 
 type Outlines = (With<GridOutline>, Without<RaymarchRenderTarget>);
 type MovedTargets = (With<RaymarchRenderTarget>, Changed<GlobalTransform>);

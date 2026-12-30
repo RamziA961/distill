@@ -169,11 +169,11 @@ another screen. To put it back, close that window or press its button.
 
 ## Looking inside and measuring
 
-The toolbar at the top of the 3D view has the tools for inspecting the result:
+The buttons on the left of the toolbar, at the top of the 3D view, choose what you see:
+**Field** is what the steps made, and **Source** is the mesh the object was made from. Press
+M to switch between the two and see what the steps changed. The rest of the toolbar has the
+tools for what you see. For the field, these are:
 
-- **Source mesh** (M): switches between the result and the mesh the object was made from, so
-  you can see what the steps changed. The tools for the result are not available while the
-  source mesh is shown.
 - **View mode**, one of:
   - Shaded: shows the surface.
   - Thin walls: marks walls that are thinner than the thickness set next to it, such as the
@@ -195,6 +195,9 @@ The toolbar at the top of the 3D view has the tools for inspecting the result:
   of the gaps on either side, measured along the surface's normal. Click to keep a
   measurement, which then updates as the model changes. On the cut face of a section, it
   measures across the wall that the cut shows.
+
+Some tools are for more than the field:
+
 - **Light from the camera**: makes the lights follow the camera, so that whatever you look
   at is well lit. Otherwise the lights stay in place and are brightest on the front of the
   model.
@@ -210,9 +213,9 @@ turn it by an eighth of a full turn. The lines along the cube are the model's X,
 axes. The camera button below the cube offers the front, side and top views, and can frame
 the model.
 
-The bottom left corner of the 3D view shows the size and volume of the model, the size of
-the solid that the section cuts, and the colours of the view mode. Hover over any of them
-for an explanation.
+For the field, the bottom left corner of the 3D view shows the size and volume of the model,
+the size of the solid that the section cuts, and the colours of the view mode. Hover over
+any of them for an explanation.
 
 Warnings appear above the size. They tell you when the model is cut off at a side, when it
 has less detail than you set because it has to fit in memory, and when it may have holes or

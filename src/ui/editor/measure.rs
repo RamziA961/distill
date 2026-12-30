@@ -19,7 +19,7 @@ use bevy_egui::EguiPrimaryContextPass;
 use crate::{
     lengths::{Lengths, number},
     measure::ModelTotals,
-    view::source_view::result_is_shown,
+    view::mode::in_field_mode,
 };
 use view::{Frame, Labels, Surface, View};
 
@@ -67,7 +67,7 @@ impl Plugin for MeasurePlugin {
                     field::read_field.run_if(resource_exists::<RenderDevice>),
                     (section::section_extent, ruler::measure, gauge::measure)
                         .chain()
-                        .run_if(result_is_shown),
+                        .run_if(in_field_mode),
                 )
                     .chain()
                     .after(super::section_gizmo::SectionHandles)

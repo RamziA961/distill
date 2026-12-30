@@ -6,6 +6,7 @@ is either the result or the output of a chosen step. It raymarches the field dir
 GPU, without making a mesh first.
 
 - [Drawing](#drawing)
+- [Modes](#modes)
 - [Views and the section](#views-and-the-section)
 - [Measuring in the view](#measuring-in-the-view)
 - [Drawing only when needed](#drawing-only-when-needed)
@@ -27,9 +28,24 @@ which is a picture made for an agent:
   any side.
 - **The floor and the background** appear only in the window. Lines around the model would
   tell an agent nothing.
-- **The source mesh** replaces the result in the window when the user asks for it. Switching
-  between the two reveals small changes that are hard to see side by side. A render does
-  draw them side by side, because an agent gets a single picture.
+
+## Modes
+
+The window shows one of three things in the same place: the field, the mesh that an export
+would write, or the mesh that the object was made from. Switching between them reveals small
+differences that are hard to see side by side. A render does draw the result and the source
+mesh side by side, because an agent gets a single picture.
+
+Each is a mode with tools of its own, because a tool for a field, such as the section, means
+nothing for triangles. `Mode` says which one is on. The toolbar only has the tools of that
+mode, and whatever works on the field in the view stops in the other modes.
+
+The mode for the exported mesh helps developers to find out what is wrong with an export. It
+is only in developer builds. The mesh is made by the same code as an exported file, in the
+background, when the mode is entered and whenever the result changes in it. Leaving the mode
+cancels this. Nothing is marked until the user asks for a kind of problem. Each problem then
+has a ring that stays large enough to see from far away, because most are smaller than a
+pixel.
 
 ## Views and the section
 

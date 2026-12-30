@@ -6,7 +6,7 @@ use bevy::{
     render::renderer::RenderDevice,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use distill_core::{Aabb, Field, SparseField};
+use distill_core::{Aabb, Field, SparseField, TriangleMesh};
 use distill_gpu::PendingSparseRead;
 use distill_gpu::ReadbackError;
 
@@ -21,7 +21,7 @@ pub enum Reading {
 /// A field that has been read back, and its totals.
 pub type ReadField = (Arc<SparseField>, Totals);
 
-/// The size and volume of the solid in a field.
+/// The size and volume of the solid in a field or a mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Totals {
     /// The box around the solid, or `None` if there is no solid.
@@ -34,6 +34,15 @@ impl Totals {
         Self {
             bounds: field.extent(&field.grid.bounds()),
             volume: field.volume(),
+        }
+    }
+
+    /// The size and volume of a mesh.
+    pub fn of_mesh(mesh: &TriangleMesh) -> Self {
+        let bounds = (mesh.positions.iter()).fold(Aabb::EMPTY, |bounds, &p| bounds.grow(p));
+        Self {
+            bounds: (!bounds.is_empty()).then_some(bounds),
+            volume: mesh.signed_volume(),
         }
     }
 }

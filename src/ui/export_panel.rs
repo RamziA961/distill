@@ -22,8 +22,8 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        Background, ExportKind, ExportRequest, Exported, OFFERS_SHARP_EDGES, SlicesAs, not_solid,
-        snapshot, units::MeshUnits,
+        Background, ExportKind, ExportRequest, Exported, Finished, OFFERS_SHARP_EDGES, SlicesAs,
+        not_solid, snapshot, units::MeshUnits,
     },
     ui::{
         dialog,
@@ -98,7 +98,7 @@ enum Stage {
     /// picked.
     Settling { path: PathBuf, model: Entity },
     /// Making and writing the files.
-    Exporting(Background, Vec<Warning>),
+    Exporting(Background<Finished>, Vec<Warning>),
 }
 
 impl Stage {
@@ -313,7 +313,7 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
                 let warnings = world.run_system_cached(|warnings: ModelWarnings| warnings.now());
                 let warnings = warnings.ok().flatten().unwrap_or_default();
                 let writer = Writer::of_user();
-                Stage::Exporting(Background::start(world, request, writer)?, warnings)
+                Stage::Exporting(Background::export(world, request, writer)?, warnings)
             } else {
                 Stage::Settling { path, model }
             }
@@ -604,15 +604,19 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
     });
 }
 
-/// A list to pick how the edges of a mesh come out, and what the picked choice means.
-fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
-    let name = |sharp| match sharp {
+/// What a mesh with `sharp` edges, or one without, is called.
+pub(super) fn edges_name(sharp: bool) -> &'static str {
+    match sharp {
         true => "Sharp edges",
         false => "Standard",
-    };
-    list(ui, "mesh edges", name(*sharp), |ui| {
+    }
+}
+
+/// A list to pick how the edges of a mesh come out, and what the picked choice means.
+fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
+    list(ui, "mesh edges", edges_name(*sharp), |ui| {
         for one in [false, true] {
-            ui.selectable_value(sharp, one, name(one));
+            ui.selectable_value(sharp, one, edges_name(one));
         }
     });
     let about = match sharp {

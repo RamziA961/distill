@@ -146,9 +146,9 @@ impl TriangleMesh {
 
     /// The volume that a closed mesh encloses. It is positive when the triangles face outward.
     pub fn signed_volume(&self) -> f32 {
-        self.iter_triangles()
-            .map(|t| t.a.dot(t.b.cross(t.c)) / 6.0)
-            .sum()
+        // A large mesh has millions of tiny volumes to add, which an `f32` would round away.
+        let volumes = (self.iter_triangles()).map(|t| f64::from(t.a.dot(t.b.cross(t.c)) / 6.0));
+        volumes.sum::<f64>() as f32
     }
 
     /// The mesh, made `factor` times as large about the origin.

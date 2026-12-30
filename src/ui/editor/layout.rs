@@ -240,7 +240,7 @@ pub(super) fn draw_editor(
     if let Some(found) = model.warnings.now() {
         editor.warnings = found;
     }
-    draw_legends(&ctx, view, &shown, &editor.warnings);
+    draw_legends(&ctx, view, &mut shown, &editor.warnings);
     draw_progress(&ctx, view, model.work(), |step| model.step_name(step));
 
     if actions.dragging {

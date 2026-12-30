@@ -1,12 +1,13 @@
-//! The toolbar at the top of the 3D view, in the middle. It controls how the raymarched preview
-//! is shown, or whether the source mesh is shown instead. It also has the section, the measuring
-//! tools, the light, the floor, and the list of controls.
+//! The toolbar at the top of the 3D view, in the middle. It chooses the mode of the view, and has the
+//! tools of that mode. Those for the field are the way it is drawn, the section, the measuring tools
+//! and the light. The floor and the list of controls are there in every mode.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
 
 use super::{
+    exported,
     legends::section_swatches,
     measure::{Measure, Tool},
     size::SizeLabel,
@@ -21,9 +22,10 @@ use crate::{
         theme::{Icon, space},
     },
     view::{
+        exported_view::{ExportedView, MeshTools},
         lighting::CameraLight,
+        mode::{Mode, Modes, OFFERS_MESH_MODE},
         scene::{FloorSpacing, ShowFloor},
-        source_view::ShowSource,
     },
 };
 
@@ -59,13 +61,16 @@ fn icon(view: PreviewView) -> egui::RichText {
 
 /// What the 3D view shows. The toolbar changes this, and the key explains it.
 #[derive(SystemParam)]
-pub(super) struct Shown<'w> {
+pub(super) struct Shown<'w, 's> {
     pub(super) preview: ResMut<'w, PreviewView>,
     pub(super) thin: ResMut<'w, ThinWalls>,
     pub(super) section: ResMut<'w, SectionView>,
     pub(super) measure: ResMut<'w, Measure>,
     pub(super) camera_light: ResMut<'w, CameraLight>,
-    pub(super) source: Res<'w, ShowSource>,
+    pub(super) mode: ResMut<'w, Mode>,
+    pub(super) exported: Res<'w, ExportedView>,
+    pub(super) mesh_tools: ResMut<'w, MeshTools>,
+    modes: Modes<'w, 's>,
     pub(super) floor: ResMut<'w, ShowFloor>,
     pub(super) floor_spacing: Res<'w, FloorSpacing>,
     pub(super) totals: Res<'w, ModelTotals>,
@@ -73,7 +78,7 @@ pub(super) struct Shown<'w> {
     pub(super) size: Res<'w, SizeLabel>,
 }
 
-impl Shown<'_> {
+impl Shown<'_, '_> {
     pub(super) fn lengths(&self) -> Lengths {
         Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
     }
@@ -95,43 +100,51 @@ pub(super) fn draw_toolbar(
     let mut tool = *shown.measure;
     let mut camera_light = *shown.camera_light;
     let mut floor = *shown.floor;
+    let current = *shown.mode;
+    let mut mode = current;
+    let mut mesh_tools = shown.mesh_tools.clone();
     let toolbar = egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
         .show(ctx, |ui| {
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    source_toggle(ui, *shown.source, requests);
+                    mode_buttons(ui, &mut mode, &shown.modes);
                     ui.separator();
-                    // These only affect the result, and not the source mesh.
-                    ui.add_enabled_ui(!shown.source.on, |ui| {
-                        // Only show icons. Tooltips give the names of the closed dropdown and of
-                        // each mode.
-                        egui::ComboBox::from_id_salt("view mode")
-                            .selected_text(icon(chosen))
-                            .width(0.0)
-                            .show_ui(ui, |ui| {
-                                for (mode, _, name) in VIEWS {
-                                    ui.selectable_value(&mut chosen, mode, icon(mode))
-                                        .on_hover_text(name);
-                                }
-                            })
-                            .response
-                            .on_hover_text("View mode");
-                        if chosen == PreviewView::ThinWalls
-                            && let Some(threshold) = threshold.as_mut()
-                        {
-                            thin_wall_threshold(ui, threshold, lengths);
+                    match current {
+                        Mode::Field => {
+                            // Only show icons. Tooltips give the names of the closed dropdown and
+                            // of each view.
+                            egui::ComboBox::from_id_salt("view mode")
+                                .selected_text(icon(chosen))
+                                .width(0.0)
+                                .show_ui(ui, |ui| {
+                                    for (view, _, name) in VIEWS {
+                                        ui.selectable_value(&mut chosen, view, icon(view))
+                                            .on_hover_text(name);
+                                    }
+                                })
+                                .response
+                                .on_hover_text("View mode");
+                            if chosen == PreviewView::ThinWalls
+                                && let Some(threshold) = threshold.as_mut()
+                            {
+                                thin_wall_threshold(ui, threshold, lengths);
+                            }
+                            ui.separator();
+                            ui.toggle_value(&mut cut.enabled, Icon::Section.large())
+                                .on_hover_text("Section");
+                            ui.separator();
+                            measure_tools(ui, &mut tool.0);
+                            ui.separator();
+                            camera_light_toggle(ui, &mut camera_light.0, is_lit(chosen));
                         }
-                        ui.separator();
-                        ui.toggle_value(&mut cut.enabled, Icon::Section.large())
-                            .on_hover_text("Section");
-                        ui.separator();
-                        measure_tools(ui, &mut tool.0);
-                    });
-                    ui.separator();
-                    let lit = shown.source.on || is_lit(chosen);
-                    camera_light_toggle(ui, &mut camera_light.0, lit);
+                        Mode::Mesh => {
+                            exported::tools(ui, &mut mesh_tools);
+                            ui.separator();
+                        }
+                        Mode::Source => camera_light_toggle(ui, &mut camera_light.0, true),
+                    }
                     floor_toggle(ui, &mut floor.0, shown.floor_spacing.0);
                     if ui
                         .button(Icon::Help.large())
@@ -143,7 +156,7 @@ pub(super) fn draw_toolbar(
                 });
                 // Put this on a separate row, so that the bar fits between the panels of a small
                 // window.
-                if cut.enabled && !shown.source.on {
+                if cut.enabled && current == Mode::Field {
                     ui.horizontal(|ui| section_controls(ui, &mut cut));
                 }
             });
@@ -151,6 +164,8 @@ pub(super) fn draw_toolbar(
     // Only mark these as changed if they really changed, because that rewrites the material of
     // every preview.
     shown.preview.set_if_neq(chosen);
+    shown.mode.set_if_neq(mode);
+    shown.mesh_tools.set_if_neq(mesh_tools);
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
     shown.camera_light.set_if_neq(camera_light);
@@ -161,21 +176,27 @@ pub(super) fn draw_toolbar(
     toolbar.response.rect
 }
 
-/// A button that shows the source mesh in place of the result, or the result again.
-fn source_toggle(ui: &mut egui::Ui, source: ShowSource, requests: &mut MessageWriter<Action>) {
-    let button = egui::Button::selectable(source.on, Icon::SourceMesh.large());
-    let hint = match source.on {
-        true => "Show the result again",
-        false => "Show the mesh it was made from",
+/// The buttons that choose the mode of the 3D view.
+fn mode_buttons(ui: &mut egui::Ui, mode: &mut Mode, modes: &Modes) {
+    let mut button = |to: Mode, icon: Icon, hint: &str, without: &str| {
+        let button = egui::Button::selectable(*mode == to, icon.large());
+        let button = ui
+            .add_enabled(modes.has(to), button)
+            .on_hover_text(hint)
+            .on_disabled_hover_text(format!("{hint}. {without}"));
+        if button.clicked() {
+            *mode = to;
+        }
     };
-    let keys = Action::ShowSource.keys().unwrap_or_default();
-    let toggle = ui
-        .add_enabled(source.available, button)
-        .on_hover_text(format!("{hint} ({keys})"))
-        .on_disabled_hover_text("This object was not made from a mesh");
-    if toggle.clicked() {
-        requests.write(Action::ShowSource);
+    button(Mode::Field, Icon::Field, "Field: what the steps made", "");
+    if OFFERS_MESH_MODE {
+        let hint = "Mesh: the triangles that an export writes";
+        button(Mode::Mesh, Icon::ExportedMesh, hint, "No object is open.");
     }
+    let keys = Action::ShowSource.keys().unwrap_or_default();
+    let hint = format!("Source: the mesh that the object was made from ({keys})");
+    let without = "This one was not made from a mesh.";
+    button(Mode::Source, Icon::SourceMesh, &hint, without);
 }
 
 /// Whether the lights affect what `view` draws.

@@ -29,7 +29,7 @@ mod for_agents;
 pub mod snapshot;
 pub mod units;
 
-pub use background::Background;
+pub use background::{Background, Finished};
 use closing::Closing;
 pub use export::{check_mesh, not_solid};
 #[cfg(not(target_family = "wasm"))]
@@ -121,17 +121,19 @@ pub enum Exported {
     Slices { dir: PathBuf, count: usize },
 }
 
-/// An export that is under way, while the copies of its fields are being read back from the GPU.
-/// Once they have arrived, the open object is not needed any more, and the rest can be done on
-/// any thread.
+/// The results of the open object on their way from the GPU. Once they have arrived, the open object
+/// is not needed any more, and the rest can be done on any thread.
+struct Copies {
+    fields: Vec<FieldCopy>,
+    /// Why other SDFs are left out.
+    problems: Vec<String>,
+}
+
+/// What an export needs to know, apart from the fields, to write its files.
 struct Exporting {
     request: ExportRequest,
     object: Option<String>,
     model_unit: Option<ModelUnit>,
-    copies: Vec<FieldCopy>,
-    /// Why other SDFs are left out.
-    problems: Vec<String>,
-    closing: Closing,
 }
 
 /// A field on its way from the GPU.
@@ -143,20 +145,10 @@ struct FieldCopy {
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
-fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, UserError> {
-    world
-        .run_system_cached_with(copy_fields, request)
-        .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
-}
-
-fn copy_fields(
-    In(request): In<ExportRequest>,
-    object: Option<Res<OpenObject>>,
-    sdfs: Query<(Entity, &SdfData, &FieldSource, &SdfPipeline)>,
-    pipelines: Res<Assets<Pipeline>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
-) -> Result<Exporting, UserError> {
+fn start_export(
+    world: &mut World,
+    request: ExportRequest,
+) -> Result<(Copies, Exporting), UserError> {
     let sharp_edges = matches!(
         request.kind,
         ExportKind::Mesh {
@@ -164,12 +156,37 @@ fn copy_fields(
             ..
         }
     );
+    let copies = start_copies(world, sharp_edges)?;
+    let object = world.get_resource::<OpenObject>();
+    let exporting = Exporting {
+        request,
+        model_unit: object.and_then(OpenObject::model_unit),
+        object: object.map(|object| object.export_name().to_string()),
+    };
+    Ok((copies, exporting))
+}
+
+/// Starts to copy every computed SDF from the GPU, without waiting for it. If `sharp_edges` is set,
+/// also gets what makes a mesh with sharp edges, and fails if there can be none.
+fn start_copies(world: &mut World, sharp_edges: bool) -> Result<Copies, UserError> {
+    world
+        .run_system_cached_with(copy_fields, sharp_edges)
+        .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
+}
+
+fn copy_fields(
+    In(sharp_edges): In<bool>,
+    sdfs: Query<(Entity, &SdfData, &FieldSource, &SdfPipeline)>,
+    pipelines: Res<Assets<Pipeline>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) -> Result<Copies, UserError> {
     if sharp_edges && !OFFERS_SHARP_EDGES {
         return Err(UserError::new(
             "This build of distill cannot make meshes with sharp edges.",
         ));
     }
-    let mut copies = Vec::new();
+    let mut fields = Vec::new();
     let mut problems = Vec::new();
     for (entity, sdf, source, pipeline) in sdfs.iter() {
         let Some(field) = sdf.start_read_back_at(FieldAt::Result, &device, &queue) else {
@@ -183,20 +200,13 @@ fn copy_fields(
         } else {
             None
         };
-        copies.push(FieldCopy {
+        fields.push(FieldCopy {
             entity,
             field,
             exact,
         });
     }
-    Ok(Exporting {
-        request,
-        model_unit: object.as_ref().and_then(|object| object.model_unit()),
-        object: object.map(|object| object.export_name().to_string()),
-        copies,
-        problems,
-        closing: Closing::default(),
-    })
+    Ok(Copies { fields, problems })
 }
 
 /// Says why a model has no exact mesh, and names the step of its `pipeline` that prevents it.
@@ -219,16 +229,16 @@ fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
 /// Exports as `request` asks, and waits for the GPU. This is for the command line, which has
 /// nothing else to do until the export is done.
 pub fn export(world: &mut World, request: ExportRequest) -> Result<Exported, UserError> {
-    let exporting = start_export(world, request)?;
-    let mut writer = Writer::of_user();
+    let (copies, exporting) = start_export(world, request)?;
     let device = world.resource::<RenderDevice>().wgpu_device();
-    block_on(exporting.finish(&mut writer, |copy| copy.wait(device)))
+    let fields = copies.read(|copy| copy.wait(device))?;
+    block_on(exporting.write(fields, &mut Writer::of_user(), &Closing::default()))
 }
 
-impl Exporting {
+impl Copies {
     /// Whether the fields have arrived. This does not wait for them.
     fn is_ready(&self, device: &RenderDevice) -> Result<bool, UserError> {
-        for copy in &self.copies {
+        for copy in &self.fields {
             let ready = copy.field.is_ready(device.wgpu_device());
             if !ready.map_err(|error| cannot_read(copy.entity, &error))? {
                 return Ok(false);
@@ -237,22 +247,65 @@ impl Exporting {
         Ok(true)
     }
 
-    /// Writes the files, and returns what was written. `read` gets each field from its copy, and
-    /// either waits for it or is only used once [`Self::is_ready`] has returned true.
-    async fn finish(
+    /// The fields, each as `read` gets it from its copy. That either waits for it, or is only used once
+    /// [`Self::is_ready`] has returned true. Fails if none can be read, or if all of them are empty.
+    fn read(
         self,
-        writer: &mut Writer,
         read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
+    ) -> Result<Vec<ReadBack>, UserError> {
+        let mut problems = self.problems;
+        let mut fields = Vec::new();
+        for copy in self.fields {
+            let entity = copy.entity;
+            match read(copy.field) {
+                Err(ReadbackError::NotWhole) => problems.push(format!(
+                    "{entity}'s steps are still being run again; try once they settle."
+                )),
+                Err(error) => problems.push(cannot_read(entity, &error).to_string()),
+                Ok(field) => fields.push(ReadBack {
+                    entity,
+                    field,
+                    exact: copy.exact,
+                }),
+            }
+        }
+        if fields.is_empty() {
+            let why = if problems.is_empty() {
+                "Nothing to export: no object is open.".to_string()
+            } else {
+                format!("Nothing to export. {}", problems.join(" "))
+            };
+            return Err(UserError::new(why));
+        }
+        for problem in problems {
+            warn!("{problem}");
+        }
+        let empty = |field: &SparseField| {
+            let field = Field::sparse(field);
+            field.extent(&field.grid.bounds()).is_none()
+        };
+        if fields.iter().all(|read| empty(&read.field)) {
+            return Err(UserError::new(
+                "Nothing to export: the result has no solid in it.",
+            ));
+        }
+        Ok(fields)
+    }
+}
+
+impl Exporting {
+    /// Makes the files from `fields` and writes them. Returns what was written.
+    async fn write(
+        self,
+        fields: Vec<ReadBack>,
+        writer: &mut Writer,
+        closing: &Closing,
     ) -> Result<Exported, UserError> {
         let Self {
             request: ExportRequest { dir, name, kind },
             object,
             model_unit,
-            copies,
-            problems,
-            closing,
         } = self;
-        let fields = fields(copies, problems, read)?;
         let names = export_names(name, object.as_deref(), fields.len())?;
         let name = names[0].clone();
         let fields = fields.into_iter().zip(names);
@@ -263,7 +316,7 @@ impl Exporting {
             } => {
                 let units = MeshUnits::new(format, model_unit);
                 let folder = output_dir(dir, "export")?;
-                export::write_meshes(&folder, writer, format, units, fields, &closing).await
+                export::write_meshes(&folder, writer, format, units, fields, closing).await
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;
@@ -294,51 +347,6 @@ struct ReadBack {
     field: SparseField,
     /// What makes the mesh, if its edges should be sharp.
     exact: Option<ExactMesher>,
-}
-
-/// The fields that `read` returns for `copies`. Fails if none can be read, or if all of them are
-/// empty.
-fn fields(
-    copies: Vec<FieldCopy>,
-    mut problems: Vec<String>,
-    read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
-) -> Result<Vec<ReadBack>, UserError> {
-    let mut fields = Vec::new();
-    for copy in copies {
-        let entity = copy.entity;
-        match read(copy.field) {
-            Err(ReadbackError::NotWhole) => problems.push(format!(
-                "{entity}'s steps are still being run again; try once they settle."
-            )),
-            Err(error) => problems.push(cannot_read(entity, &error).to_string()),
-            Ok(field) => fields.push(ReadBack {
-                entity,
-                field,
-                exact: copy.exact,
-            }),
-        }
-    }
-    if fields.is_empty() {
-        let why = if problems.is_empty() {
-            "Nothing to export: no object is open.".to_string()
-        } else {
-            format!("Nothing to export. {}", problems.join(" "))
-        };
-        return Err(UserError::new(why));
-    }
-    for problem in problems {
-        warn!("{problem}");
-    }
-    let empty = |field: &SparseField| {
-        let field = Field::sparse(field);
-        field.extent(&field.grid.bounds()).is_none()
-    };
-    if fields.iter().all(|read| empty(&read.field)) {
-        return Err(UserError::new(
-            "Nothing to export: the result has no solid in it.",
-        ));
-    }
-    Ok(fields)
 }
 
 /// `dir`, which is created if it does not exist, or else a new folder in `temp/` for `kind`.

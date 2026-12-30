@@ -24,8 +24,16 @@ pub enum Icon {
     Thickness,
     Camera,
     CameraLight,
+    /// The distance field that the steps made.
+    Field,
     /// The mesh that the object was made from.
     SourceMesh,
+    /// The mesh that an export would write.
+    ExportedMesh,
+    /// The edges of a mesh's triangles.
+    Wireframe,
+    /// What is wrong with a mesh.
+    Problems,
     /// The grid that the model stands on.
     Floor,
     Help,
@@ -33,6 +41,9 @@ pub enum Icon {
     Agent,
     Settings,
     Preview,
+    /// The one before, and the next one.
+    Previous,
+    Next,
     MoveUp,
     MoveDown,
     Remove,
@@ -84,12 +95,18 @@ impl Icon {
             Self::Thickness => regular::ARROWS_IN_LINE_HORIZONTAL,
             Self::Camera => regular::VIDEO_CAMERA,
             Self::CameraLight => regular::FLASHLIGHT,
+            Self::Field => regular::WAVES,
             Self::SourceMesh => regular::POLYGON,
+            Self::ExportedMesh => regular::TRIANGLE,
+            Self::Wireframe => regular::GLOBE,
+            Self::Problems => regular::BUG,
             Self::Floor => regular::GRID_FOUR,
             Self::Help => regular::QUESTION,
             Self::Agent => regular::ROBOT,
             Self::Settings => regular::GEAR,
             Self::Preview => regular::EYE,
+            Self::Previous => regular::CARET_LEFT,
+            Self::Next => regular::CARET_RIGHT,
             Self::MoveUp => regular::ARROW_UP,
             Self::MoveDown => regular::ARROW_DOWN,
             Self::Remove => regular::TRASH,

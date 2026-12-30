@@ -1,5 +1,5 @@
-//! What is written over the 3D view. In the corner, there is a key with the colours of the view
-//! mode and the model's size and volume.
+//! What is written over the 3D view. In the corner, there is a key to what the mode of the view
+//! shows, with the model's size and volume.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -8,40 +8,61 @@ use distill_bevy::{
     SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE,
 };
 
-use super::toolbar::{MARGIN, Shown};
-use crate::{lengths::Lengths, measure::ModelTotals, ui::warning_list, warnings::Warning};
+use super::{
+    exported,
+    toolbar::{MARGIN, Shown},
+};
+use crate::{
+    lengths::Lengths,
+    measure::{ModelTotals, Totals},
+    ui::{theme, warning_list},
+    view::mode::Mode,
+    warnings::Warning,
+};
 
 /// Draws the key at the bottom left of `view`, the part of the window that the 3D view covers.
-/// From top to bottom, it has the `warnings` about the model, the colours of the view mode if it
-/// has a colour scale, and the model's size and volume.
+/// For the field, it has the `warnings` about the model, and the colours of the way that it is
+/// drawn. For the exported mesh, it has the number of triangles and what is wrong with them. Both
+/// have the size and volume of what is shown.
 pub(super) fn draw_legends(
     ctx: &egui::Context,
     view: egui::Rect,
-    shown: &Shown,
+    shown: &mut Shown,
     warnings: &[Warning],
 ) {
     egui::Area::new(egui::Id::new("legends"))
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(view.left_bottom() + egui::vec2(2.0 * MARGIN, -MARGIN))
-        .show(ctx, |ui| {
-            ui.scope(|ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                warning_list::list(ui, warnings);
-            });
-            match *shown.preview {
-                // The mesh has its own colour.
-                _ if shown.source.on => {}
-                PreviewView::Shaded => {}
-                PreviewView::StepCount => step_count_legend(ui),
-                PreviewView::Sign => sign_legend(ui),
-                PreviewView::ThinWalls => {
-                    if let Some(threshold) = shown.thin.threshold {
-                        thin_walls_legend(ui, threshold, shown.lengths());
-                    }
-                }
+        .show(ctx, |ui| match *shown.mode {
+            Mode::Field => {
+                field_legend(ui, shown, warnings);
+                totals_legend(ui, &shown.totals, shown.lengths());
             }
-            totals_legend(ui, &shown.totals, shown.lengths());
+            Mode::Mesh => {
+                let mut tools = shown.mesh_tools.clone();
+                exported::legend(ui, &shown.exported, &mut tools, shown.lengths());
+                shown.mesh_tools.set_if_neq(tools);
+            }
+            Mode::Source => {}
         });
+}
+
+/// The `warnings` about the model, and the colours of the way that it is drawn.
+fn field_legend(ui: &mut egui::Ui, shown: &Shown, warnings: &[Warning]) {
+    ui.scope(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        warning_list::list(ui, warnings);
+    });
+    match *shown.preview {
+        PreviewView::Shaded => {}
+        PreviewView::StepCount => step_count_legend(ui),
+        PreviewView::Sign => sign_legend(ui),
+        PreviewView::ThinWalls => {
+            if let Some(threshold) = shown.thin.threshold {
+                thin_walls_legend(ui, threshold, shown.lengths());
+            }
+        }
+    }
 }
 
 /// Says in the middle of `view` that the object is still empty, and what to do.
@@ -63,29 +84,25 @@ fn totals_legend(ui: &mut egui::Ui, totals: &ModelTotals, lengths: Lengths) {
     let Some(found) = totals.totals else {
         return;
     };
-    let unit = lengths.unit();
-    let mut line = |text: String, hint: &str| {
-        let text = egui::RichText::new(text);
-        let text = if totals.updating { text.weak() } else { text };
-        let label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
-        ui.add(label.selectable(false)).on_hover_text(hint);
-    };
     if let Some(section) = totals.section {
+        let unit = lengths.unit();
         let hint = format!("The size of the solid the section cuts, in {unit}");
-        line(
-            format!("section {}", lengths.sides(&section.to_array())),
-            &hint,
-        );
+        let text = format!("section {}", lengths.sides(&section.to_array()));
+        theme::over_view(ui, text, totals.updating, &hint);
     }
+    size_and_volume(ui, found, totals.updating, lengths);
+}
+
+/// Shows the size and volume in `found`, in the unit of `lengths`.
+pub(super) fn size_and_volume(ui: &mut egui::Ui, found: Totals, outdated: bool, lengths: Lengths) {
     let size = match found.bounds {
         Some(bounds) => lengths.sides(&bounds.extent().to_array()),
         None => "no solid".to_string(),
     };
     let volume = lengths.volume(found.volume);
-    line(
-        format!("{size}  ·  volume {volume}"),
-        &format!("The model's size along X, Y and Z, and its volume, in {unit}"),
-    );
+    let unit = lengths.unit();
+    let hint = format!("The model's size along X, Y and Z, and its volume, in {unit}");
+    theme::over_view(ui, format!("{size}  ·  volume {volume}"), outdated, &hint);
 }
 
 /// The colours in which the section plane is drawn. Pointing at one shows what it means.
@@ -145,7 +162,7 @@ fn thin_walls_legend(ui: &mut egui::Ui, threshold: f32, lengths: Lengths) {
 }
 
 /// A small square of `color`.
-fn swatch(ui: &mut egui::Ui, color: [f32; 3]) -> egui::Response {
+pub(super) fn swatch(ui: &mut egui::Ui, color: [f32; 3]) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, rgb(color));
     response

@@ -77,6 +77,13 @@ impl OrbitCamera {
         self.target += offset;
     }
 
+    /// Looks at `target`, from `distance` away or as close as the camera can get. If the camera is
+    /// closer already, it stays as close.
+    pub fn look_closer(&mut self, target: Vec3, distance: f32) {
+        self.target = target;
+        self.distance = distance.max(MIN_DISTANCE).min(self.distance);
+    }
+
     /// Zooms by multiplying the camera's distance by `factor`, relative to `point`. The camera
     /// and its target move towards `point`, or away from it for a factor above 1, so that a
     /// point under the cursor stays there. The distance stays between [`MIN_DISTANCE`] and

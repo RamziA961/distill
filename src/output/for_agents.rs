@@ -6,7 +6,10 @@ use std::ops::ControlFlow;
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::SdfPipeline;
 
-use super::{ExportRequest, Exported, background::Background};
+use super::{
+    ExportRequest, Exported,
+    background::{Background, Finished},
+};
 use crate::{
     error::UserError,
     files::{Marks, Writer},
@@ -30,7 +33,7 @@ pub struct AgentExports {
     /// How the finished ones ended, by number. These are kept, as an agent may ask late.
     finished: Vec<Result<Exported, UserError>>,
     /// The one that is under way, which has the next number.
-    under_way: Option<Background>,
+    under_way: Option<Background<Finished>>,
     /// The files they have written. Agents can export to them again without asking, as long as
     /// nobody has changed them.
     files: Marks,
@@ -70,7 +73,7 @@ pub fn start_for_agent(
     }
     let number = exports.finished.len();
     let writer = Writer::of(Actor::Agent, overwrite, exports.files.clone());
-    let started = Background::start(world, request, writer)?;
+    let started = Background::export(world, request, writer)?;
     world.resource_mut::<AgentExports>().under_way = Some(started);
     Ok(number)
 }

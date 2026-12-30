@@ -3,25 +3,18 @@
 //! changed.
 
 use bevy::{
-    camera::{
-        primitives::MeshAabb,
-        visibility::{RenderLayers, VisibilitySystems},
-    },
+    camera::primitives::MeshAabb,
     pbr::wireframe::{Wireframe, WireframeColor},
     prelude::*,
 };
-use distill_bevy::{RaymarchRenderTarget, SdfPipeline, SectionPlane, VoxelizeTargetMarker};
+use distill_bevy::{SdfPipeline, VoxelizeTargetMarker};
 
-use crate::{action::Action, view::camera::pointer::ViewPointerTaken};
+use crate::view::mode::{Mode, ShowMode, ShownIn};
 
 /// The colours of the mesh and of its edges. They are cooler than that of the result, so that
 /// the two can be told apart.
 const COLOR: Color = Color::srgb(0.42, 0.52, 0.66);
 const EDGE_COLOR: Color = Color::srgb(0.2, 0.26, 0.35);
-
-/// The render layer that the window's camera draws. The camera of a render draws other layers,
-/// so what is removed from this one is still there for a render.
-const WINDOW: usize = 0;
 
 /// The mesh of the open object. This is a child of the model's entity, which is not drawn
 /// itself.
@@ -30,21 +23,6 @@ pub struct SourceView {
     /// The length of its longest side, in model units.
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub longest: f32,
-}
-
-/// Whether the window shows the mesh or the result.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ShowSource {
-    /// Whether the mesh is shown, as opposed to the result.
-    pub on: bool,
-    /// Whether the open object has a mesh.
-    pub available: bool,
-}
-
-/// Whether the window shows the result. This is a condition for everything that works on the
-/// result in the view.
-pub fn result_is_shown(show: Res<ShowSource>) -> bool {
-    !show.on
 }
 
 /// A model that has just been opened.
@@ -71,81 +49,38 @@ fn add_source(
             })),
             Wireframe,
             WireframeColor { color: EDGE_COLOR },
-            Visibility::Hidden,
+            ShownIn(Mode::Source),
         ));
     }
 }
 
-/// Adds the source mesh to each model that is opened, and allows showing it in place of the
-/// result.
+/// Adds the source mesh to each model that is opened.
 pub struct SourceViewPlugin;
 
 impl Plugin for SourceViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ShowSource>()
-            .add_systems(Update, toggle)
-            .add_systems(
-                PostUpdate,
-                (add_source, show_one)
-                    .chain()
-                    .before(TransformSystems::Propagate)
-                    .before(VisibilitySystems::VisibilityPropagate),
-            );
-    }
-}
-
-fn toggle(
-    mut actions: MessageReader<Action>,
-    mut show: ResMut<ShowSource>,
-    mut taken: ResMut<ViewPointerTaken>,
-) {
-    for action in actions.read() {
-        if *action == Action::ShowSource {
-            show.on = !show.on && show.available;
-            // Whatever was using the pointer in the view, such as the section's handles, is
-            // gone.
-            taken.0 = false;
-        }
-    }
-}
-
-/// The parts of the result that the window draws.
-type ResultParts = Or<(With<RaymarchRenderTarget>, With<SectionPlane>)>;
-
-/// Makes the window show either the source mesh or the result, according to [`ShowSource`]. If
-/// there is no mesh, the result is shown.
-fn show_one(
-    mut commands: Commands,
-    mut show: ResMut<ShowSource>,
-    mut sources: Query<&mut Visibility, With<SourceView>>,
-    results: Query<(Entity, Option<&RenderLayers>), ResultParts>,
-) {
-    let available = !sources.is_empty();
-    show.set_if_neq(ShowSource {
-        on: show.on && available,
-        available,
-    });
-    for mut visibility in &mut sources {
-        visibility.set_if_neq(match show.on {
-            true => Visibility::Visible,
-            false => Visibility::Hidden,
-        });
-    }
-    for (entity, layers) in &results {
-        let layers = layers.cloned().unwrap_or_default();
-        let wanted = match show.on {
-            true => layers.clone().without(WINDOW),
-            false => layers.clone().with(WINDOW),
-        };
-        if layers != wanted {
-            commands.entity(entity).insert(wanted);
-        }
+        app.add_systems(
+            PostUpdate,
+            add_source
+                .before(ShowMode)
+                .before(TransformSystems::Propagate),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::visibility::RenderLayers;
+    use distill_bevy::RaymarchRenderTarget;
+
     use super::*;
+    use crate::{
+        action::Action,
+        view::{
+            camera::pointer::ViewPointerTaken,
+            mode::{ModePlugin, WINDOW},
+        },
+    };
 
     /// An app with a result that is also on the layer of a render. If `meshed` is set, the model
     /// was made from a mesh.
@@ -155,7 +90,7 @@ mod tests {
             .init_resource::<ViewPointerTaken>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
-            .add_plugins(SourceViewPlugin);
+            .add_plugins((ModePlugin, SourceViewPlugin));
         let pipeline = SdfPipeline::new(Handle::default());
         let model = (app.world_mut())
             .spawn((VoxelizeTargetMarker, pipeline, Visibility::Hidden))

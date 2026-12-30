@@ -1,5 +1,6 @@
 //! Tests that need the steps to run, and therefore a GPU.
 
+mod exported;
 mod picture;
 mod resolution;
 mod views;
@@ -53,18 +54,12 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The mesh of a pattern that is finer than the voxels has edges with more than two triangles. The
-/// notice of what was saved says so, and the next one replaces it.
-#[tag(export)]
-#[test]
-fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
-    const WARNING: &str = "The mesh is not a clean solid";
-    let dir = folder("export-not-solid");
-    let first = Some(First::Blank { size: 2.0 });
-    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+/// Adds a step that makes a small ball with a pattern that is finer than the voxels. Its mesh has
+/// edges with more than two triangles.
+fn add_too_fine(app: &mut TestApp) {
     let too_fine = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
         let waves = sin(p * vec3(650.0, 720.0, 690.0));
-        return max(length(p) - 0.2, 0.001 * (waves.x + waves.y + waves.z));
+        return max(length(p) - 0.4, 0.001 * (waves.x + waves.y + waves.z));
     }";
     let step = Command::AddStep {
         name: None,
@@ -73,6 +68,18 @@ fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
         ready_made: None,
     };
     command::run(app.app.world_mut(), step).unwrap();
+}
+
+/// The notice of what was saved warns that its mesh is not a clean solid, and the next notice
+/// replaces it.
+#[tag(export)]
+#[test]
+fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
+    const WARNING: &str = "The mesh is not a clean solid";
+    let dir = folder("export-not-solid");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_too_fine(&mut app);
     let export = |app: &mut TestApp| {
         app.click("Export");
         answer_next(Some(dir.join("ball.stl")));
