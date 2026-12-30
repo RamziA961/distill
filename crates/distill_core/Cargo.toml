@@ -21,4 +21,5 @@ zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 distill_format = { path = "../distill_format", features = ["check"] }
+futures-lite = "2"
 schemars = { workspace = true }

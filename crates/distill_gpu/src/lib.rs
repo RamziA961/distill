@@ -83,7 +83,7 @@
 //!   [`set_value`] and [`read_parameters`] work on a script's text.
 //! - **Running steps**: [`StepRunner`], [`ScriptStep`], [`LookStep`], [`TrueDistances`],
 //!   [`RemoveCrumbs`] and [`StepWork`].
-//! - **Exporting**: [`ExactSurface`] makes a mesh with sharp edges, from the scripts themselves.
+//! - **Exporting**: [`ExactSurface`] makes a mesh with sharp edges, by asking the scripts themselves.
 //! - **Checking a field**: [`FaceCheck`] and [`ExtentCheck`] tell whether it fits its grid.
 //!   [`SteepnessCheck`] tells how far its distances can be trusted. [`StepCounts`] tells what each
 //!   step of a run needed.
@@ -141,7 +141,7 @@ pub use attributes::{Places, start_at};
 pub use band::Band;
 pub use blank::BlankFields;
 pub use counts::{BrickCount, BrickTally, FieldFlags, Reads, StepCount, StepCounts};
-pub use exact::{ExactError, ExactSurface};
+pub use exact::ExactSurface;
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use format::{SDF_FEATURE, SdfFormatError, check_sdf_format};

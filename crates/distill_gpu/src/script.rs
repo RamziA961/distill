@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use distill_core::ModelUnit;
-use naga::{Block, Expression, Function, Handle, Module, ScalarKind, Statement, TypeInner};
+use naga::{Expression, Function, Handle, Module, ScalarKind, TypeInner};
 
 use crate::{
     attributes,
@@ -19,6 +19,9 @@ pub const ENTRY_FUNCTION: &str = "sdf";
 /// The code that runs a script's `sdf`. It is added after the script and the code that loads its
 /// values, not before, so that errors in the script keep their own line numbers.
 const HOST_ENTRY: &str = include_str!("shaders/script_entry.wesl");
+
+/// The same for a script that runs at a list of points instead of on a grid.
+const POINTS_ENTRY: &str = include_str!("shaders/script_points.wesl");
 
 /// Where `script_input.wesl` binds how long a model unit is, which only lengths in real units read.
 const MODEL_UNIT: naga::ResourceBinding = naga::ResourceBinding {
@@ -123,9 +126,8 @@ impl ScriptError {
 /// [`ScriptStep`](crate::ScriptStep).
 #[derive(Clone, Debug)]
 pub struct Script {
-    /// What the user wrote, without distill's own attributes. The numbers in it may be out of date:
-    /// see [`Self::with_numbers_of`].
-    source: Arc<str>,
+    /// The script with the code that loads its values, but without the entry points that run it.
+    loading: Arc<str>,
     /// The compiled script, including the entry points that run it.
     pub(crate) shader: Arc<Compiled>,
     form: Form,
@@ -177,7 +179,7 @@ impl Script {
         let loading = parameters::loading(&source, &loaded);
         let shader = shaders::compile_source(&format!("{loading}\n{HOST_ENTRY}"))?;
         Ok(Self {
-            source: source.into(),
+            loading: loading.into(),
             shader: Arc::new(shader),
             form: Form::of(written, &loaded).0,
             wording: written::wording(written),
@@ -226,23 +228,29 @@ impl Script {
         self.uses.input
     }
 
-    /// Whether the script uses `d`, the distance that the steps before it left.
-    pub(crate) fn uses_distance(&self) -> bool {
-        self.uses.distance
+    /// Whether the script reads its input at other points than the one it runs at.
+    pub(crate) fn reads_elsewhere(&self) -> bool {
+        self.uses.elsewhere
     }
 
-    /// In how many places the script reads its input for one point, each round of a loop included.
-    /// All branches count, although only one of them runs.
-    pub(crate) fn input_reads(&self) -> u32 {
-        let module = &self.shader.module;
-        let (_, sdf) = entry(module).expect("the script compiled");
-        let read = shaders::compiled_name("script_input", "read_input");
-        u32::from(self.uses_distance()).saturating_add(calls(module, &sdf.body, &read))
+    /// Whether the script reads its input at other points, and never uses `d`, the distance at the
+    /// point itself.
+    pub(crate) fn only_reads_elsewhere(&self) -> bool {
+        self.uses.elsewhere && !self.uses.distance
     }
 
-    /// The script with `values` built into it. It has no parameters any more, and no entry points.
-    pub(crate) fn with_values(&self, values: &ScriptValues) -> String {
-        parameters::built_in(&self.source, self.parameters(), &self.loaded, values)
+    /// The script with the entry point that runs it at a list of points, compiled. If it
+    /// [only reads elsewhere](Self::only_reads_elsewhere), the entry point does not need `d`.
+    pub(crate) fn at_points(&self) -> Result<Compiled, ShaderError> {
+        let before = match self.only_reads_elsewhere() {
+            true => "var held = true; return distill::script_input::read_input(p, &held);",
+            false => "return d;",
+        };
+        let source = format!(
+            "{}\n{POINTS_ENTRY}\nfn distill_before(p: vec3<f32>, d: f32) -> f32 {{ {before} }}",
+            self.loading
+        );
+        shaders::compile_with(&source, &[shaders::ASKED_INPUT])
     }
 
     #[cfg(test)]
@@ -291,6 +299,8 @@ struct Uses {
     input: bool,
     /// Whether it uses `d`, the distance at the point itself.
     distance: bool,
+    /// Whether it reads its input at points of its own choice.
+    elsewhere: bool,
     /// Whether it uses lengths in real units, such as `mm`.
     lengths: bool,
 }
@@ -303,6 +313,7 @@ impl Uses {
         let everything = Self {
             input: true,
             distance: true,
+            elsewhere: true,
             lengths: true,
         };
         let Some((handle, function)) = entry(module) else {
@@ -335,6 +346,7 @@ impl Uses {
         Self {
             input: reads_d || reads_field,
             distance: reads_d,
+            elsewhere: reads_field,
             lengths: (used.iter()).any(|variable| variable.binding == Some(MODEL_UNIT)),
         }
     }
@@ -343,37 +355,6 @@ impl Uses {
 /// The `sdf` of a script.
 fn entry(module: &Module) -> Option<(Handle<Function>, &Function)> {
     (module.functions.iter()).find(|(_, function)| function.name.as_deref() == Some(ENTRY_FUNCTION))
-}
-
-/// How often a call in a loop is counted, as the number of rounds is not known.
-const LOOP_ROUNDS: u32 = 16;
-
-/// In how many places `block` calls the function `name`, itself or in the functions that it calls.
-/// The compiler copies a function to every place that calls it, so all branches count.
-fn calls(module: &Module, block: &Block, name: &str) -> u32 {
-    let inside = |block: &Block| calls(module, block, name);
-    (block.iter())
-        .map(|statement| match statement {
-            Statement::Block(block) => inside(block),
-            Statement::If { accept, reject, .. } => inside(accept).saturating_add(inside(reject)),
-            Statement::Switch { cases, .. } => {
-                let cases = cases.iter().map(|case| inside(&case.body));
-                cases.fold(0, u32::saturating_add)
-            }
-            Statement::Loop {
-                body, continuing, ..
-            } => LOOP_ROUNDS.saturating_mul(inside(body).saturating_add(inside(continuing))),
-            Statement::Call { function, .. } => {
-                let function = &module.functions[*function];
-                if function.name.as_deref() == Some(name) {
-                    1
-                } else {
-                    inside(&function.body)
-                }
-            }
-            _ => 0,
-        })
-        .fold(0, u32::saturating_add)
 }
 
 /// Checks that the script's `sdf` takes a point and a distance, and returns a distance.

@@ -23,12 +23,14 @@ use crate::{
 };
 
 mod background;
+mod closing;
 mod export;
 mod for_agents;
 pub mod snapshot;
 pub mod units;
 
 pub use background::Background;
+use closing::Closing;
 #[cfg(not(target_family = "wasm"))]
 pub use for_agents::AgentExports;
 pub use for_agents::{AgentExportsPlugin, start_for_agent};
@@ -126,6 +128,7 @@ struct Exporting {
     copies: Vec<FieldCopy>,
     /// Why other SDFs are left out.
     problems: Vec<String>,
+    closing: Closing,
 }
 
 /// A field on its way from the GPU.
@@ -189,6 +192,7 @@ fn copy_fields(
         object: object.map(|object| object.export_name().to_string()),
         copies,
         problems,
+        closing: Closing::default(),
     })
 }
 
@@ -243,6 +247,7 @@ impl Exporting {
             model_unit,
             copies,
             problems,
+            closing,
         } = self;
         let fields = fields(copies, problems, read)?;
         let names = export_names(name, object.as_deref(), fields.len())?;
@@ -255,7 +260,7 @@ impl Exporting {
             } => {
                 let units = MeshUnits::new(format, model_unit);
                 let folder = output_dir(dir, "export")?;
-                export::write_meshes(&folder, writer, format, units, fields).await
+                export::write_meshes(&folder, writer, format, units, fields, &closing).await
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;

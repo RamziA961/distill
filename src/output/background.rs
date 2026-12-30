@@ -9,7 +9,11 @@ use bevy::{
 };
 use distill_gpu::PendingSparseRead;
 
-use super::{ExportRequest, Exported, Exporting, start_export};
+use super::{
+    ExportRequest, Exported, Exporting,
+    closing::{Closing, closed_first},
+    start_export,
+};
 use crate::{error::UserError, files::Writer};
 
 /// An export that goes on by itself, as long as [`Self::advance`] is called in each frame. It
@@ -21,7 +25,7 @@ enum Stage {
     /// Reading the result back from the GPU.
     Reading(Box<(Exporting, Writer)>),
     /// Making and writing the files.
-    Writing(Task<Finished>),
+    Writing(Task<Finished>, Closing),
 }
 
 /// What an export wrote, or why it failed, and the writer, which knows the files it wrote.
@@ -45,18 +49,19 @@ impl Background {
                 Ok(false) => ControlFlow::Continue(Self(Stage::Reading(reading))),
                 Ok(true) => {
                     let (exporting, mut writer) = *reading;
+                    let closing = exporting.closing.clone();
                     let write = async move {
                         let read = PendingSparseRead::finish;
                         (exporting.finish(&mut writer, read).await, writer)
                     };
                     let task = AsyncComputeTaskPool::get().spawn(write);
-                    ControlFlow::Continue(Self(Stage::Writing(task)))
+                    ControlFlow::Continue(Self(Stage::Writing(task, closing)))
                 }
                 Err(error) => ControlFlow::Break((Err(error), reading.1)),
             },
-            Stage::Writing(mut task) => match block_on(poll_once(&mut task)) {
+            Stage::Writing(mut task, closing) => match block_on(poll_once(&mut task)) {
                 Some(finished) => ControlFlow::Break(finished),
-                None => ControlFlow::Continue(Self(Stage::Writing(task))),
+                None => ControlFlow::Continue(Self(Stage::Writing(task, closing))),
             },
         }
     }
@@ -65,10 +70,11 @@ impl Background {
     /// what was written. An export that has not got that far is dropped.
     pub fn finish_writing(self) -> Result<Exported, UserError> {
         match self.0 {
-            Stage::Reading(_) => Err(UserError::new(
-                "Nothing was exported: distill was closed first.",
-            )),
-            Stage::Writing(task) => block_on(task).0,
+            Stage::Reading(_) => Err(closed_first()),
+            Stage::Writing(task, closing) => {
+                closing.begin();
+                block_on(task).0
+            }
         }
     }
 }

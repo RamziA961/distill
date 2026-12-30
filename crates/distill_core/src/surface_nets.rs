@@ -11,12 +11,15 @@ use glam::{UVec3, Vec3};
 
 use crate::{field::Field, grid::SdfGrid, mesh::TriangleMesh};
 
+mod cell_map;
+mod exact;
 mod quad;
 mod sheets;
 
+use cell_map::CellMap;
+pub use exact::{Distances, exact_mesh};
 use quad::Quad;
-pub use sheets::Sheet;
-use sheets::{CELL_EDGES, edge_from, edges_of_sheets};
+use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
 
 /// Makes a mesh of the surface of `field`, for example to export it. The positions are in the same
 /// space as the grid.
@@ -32,12 +35,12 @@ pub fn surface_nets(field: &Field) -> TriangleMesh {
 }
 
 /// The surface of a field before it is cut into triangles: a vertex for each sheet of it in each
-/// cell, joined by quads. This is for placing the vertices with something more exact than the grid.
-/// The quads are cut to suit wherever the vertices are then.
-pub struct SurfaceNet {
+/// cell, joined by quads. [`exact_mesh`] moves the vertices before they are cut, and the quads are
+/// cut to suit wherever the vertices are then.
+struct SurfaceNet {
     grid: SdfGrid,
     /// The vertices, in the same space as the grid.
-    pub positions: Vec<Vec3>,
+    positions: Vec<Vec3>,
     /// The sheet that each vertex stands for. Those in the same cell follow each other.
     sheets: Vec<Sheet>,
     quads: Vec<Quad>,
@@ -45,7 +48,7 @@ pub struct SurfaceNet {
 
 impl SurfaceNet {
     /// Finds the surface of `field`, with the vertices of the usual mesh: see [`surface_nets`].
-    pub fn new(field: &Field) -> Self {
+    fn new(field: &Field) -> Self {
         let mut net = Self {
             grid: field.grid,
             positions: Vec::new(),
@@ -58,7 +61,7 @@ impl SurfaceNet {
 
         // There are only so many ways for a cell's corners to be solid, so each is worked out once.
         let edges_of_sheets: Vec<_> = (0..=u8::MAX).map(edges_of_sheets).collect();
-        let mut first_vertices = FirstVertices::new(field.grid.resolution);
+        let mut first_vertices = CellMap::new(field.grid.resolution);
         let mut crossed = Vec::new();
         for cell in field.cells_that_may_cross() {
             let values = field.cube(cell);
@@ -97,13 +100,8 @@ impl SurfaceNet {
         net
     }
 
-    /// The sheet of the surface that each vertex stands for.
-    pub fn sheets(&self) -> &[Sheet] {
-        &self.sheets
-    }
-
     /// Cuts the quads into triangles.
-    pub fn into_mesh(self) -> TriangleMesh {
+    fn into_mesh(self) -> TriangleMesh {
         let triangles = (self.quads.iter())
             .flat_map(|quad| quad.triangles(&self.grid, &self.positions))
             .collect();
@@ -114,67 +112,10 @@ impl SurfaceNet {
     }
 }
 
-/// The number of cells along each side of a block of [`FirstVertices`].
-const BLOCK: u32 = 8;
-
-/// Marks a missing block or a missing vertex.
-const NONE: u32 = u32::MAX;
-
-/// The first vertex of each cell that the surface passes through, looked up by the cell's lowest
-/// voxel. Vertices are stored in blocks of cells, and only blocks with a vertex are stored.
-struct FirstVertices {
-    /// The number of blocks along each axis.
-    size: UVec3,
-    /// The position of each block in `blocks`, or [`NONE`].
-    table: Vec<u32>,
-    blocks: Vec<[u32; BLOCK.pow(3) as usize]>,
-}
-
-impl FirstVertices {
-    fn new(resolution: UVec3) -> Self {
-        let size = (resolution + BLOCK - 1) / BLOCK;
-        Self {
-            size,
-            table: vec![NONE; size.element_product() as usize],
-            blocks: Vec::new(),
-        }
-    }
-
-    /// The position of `cell`'s block in the table, and of `cell` within that block.
-    fn place(&self, cell: UVec3) -> (usize, usize) {
-        let linear = |index: UVec3, size: UVec3| {
-            (index.x + index.y * size.x + index.z * size.x * size.y) as usize
-        };
-        (
-            linear(cell / BLOCK, self.size),
-            linear(cell % BLOCK, UVec3::splat(BLOCK)),
-        )
-    }
-
-    fn insert(&mut self, cell: UVec3, vertex: u32) {
-        let (block, local) = self.place(cell);
-        if self.table[block] == NONE {
-            self.table[block] = self.blocks.len() as u32;
-            self.blocks.push([NONE; BLOCK.pow(3) as usize]);
-        }
-        self.blocks[self.table[block] as usize][local] = vertex;
-    }
-
-    fn get(&self, cell: UVec3) -> Option<u32> {
-        let (block, local) = self.place(cell);
-        let block = self.blocks.get(self.table[block] as usize)?;
-        Some(block[local]).filter(|&vertex| vertex != NONE)
-    }
-}
-
 /// The vertex of a sheet: the average of the points where it crosses the edges of its cell.
 /// `values` are the field at the cell's corners.
 fn sheet_vertex(field: &Field, sheet: &Sheet, values: &[f32; 8]) -> Vec3 {
-    let corner = |i: usize| {
-        let i = i as u32;
-        let corner = sheet.cell + UVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        field.grid.voxel_center(corner)
-    };
+    let corner = |i: usize| field.grid.voxel_center(sheet.corner(i));
     let mut sum = Vec3::ZERO;
     for (edge, (a, b)) in CELL_EDGES.into_iter().enumerate() {
         if sheet.crosses(edge) {
@@ -379,7 +320,7 @@ mod tests {
                 (p - middle).length().min((p + middle).length()) - 0.7
             });
             let net = SurfaceNet::new(&Field::new(grid, &values).unwrap());
-            let sheets = net.sheets().windows(2);
+            let sheets = net.sheets.windows(2);
             shared += sheets.filter(|pair| pair[0].cell == pair[1].cell).count();
             assert_closed_and_oriented(&mesh(&grid, &values));
         }

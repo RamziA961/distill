@@ -14,7 +14,7 @@
 use glam::UVec3;
 
 /// The 12 edges of a cell, as pairs of corner numbers. In a corner's number, bit 0 is +x, bit 1
-/// is +y and bit 2 is +z. [`edge_from`] and `crossings_of` in `contour.wesl` rely on the order.
+/// is +y and bit 2 is +z. [`edge_from`] relies on the order.
 pub(super) const CELL_EDGES: [(usize, usize); 12] = [
     (0, 1),
     (2, 3),
@@ -33,22 +33,33 @@ pub(super) const CELL_EDGES: [(usize, usize); 12] = [
 /// One connected piece of the surface within one cell. A cell can have several, where parts of a
 /// model nearly touch. Each has a vertex of its own in the mesh.
 #[derive(Clone, Copy, Debug)]
-pub struct Sheet {
+pub(super) struct Sheet {
     /// The cell, by its lowest voxel.
-    pub cell: UVec3,
+    pub(super) cell: UVec3,
     /// A bit for each edge of the cell, set if this sheet crosses it. The four edges along x come
     /// first, then those along y and z. Each four are in the order of the corners they start from,
     /// where x counts first and z last.
     pub(super) edges: u16,
     /// The same for the edges that the cell's other sheets cross. An edge that is in neither can
     /// still be crossed by the exact surface, where the grid is too coarse to show it.
-    pub others: u16,
+    pub(super) others: u16,
 }
 
 impl Sheet {
+    /// The voxel at this corner of the cell.
+    pub(super) fn corner(&self, i: usize) -> UVec3 {
+        let i = i as u32;
+        self.cell + UVec3::new(i & 1, i >> 1 & 1, i >> 2 & 1)
+    }
+
     /// Whether the sheet crosses this edge, a position in [`CELL_EDGES`].
     pub(super) fn crosses(&self, edge: usize) -> bool {
         self.edges >> edge & 1 == 1
+    }
+
+    /// Whether another sheet in the same cell crosses this edge.
+    pub(super) fn is_of_other(&self, edge: usize) -> bool {
+        self.others >> edge & 1 == 1
     }
 }
 

@@ -1,9 +1,9 @@
 // What a script knows of the model before it: the field that it reads, and how long a model unit
 // is. This is the version for a step that runs on a grid.
 //
-// This module is separate so that it can be replaced, as `sparse_field.wesl` can. To make an exact
-// mesh, the scripts of a pipeline are joined into one function. Each then gets a version of this
-// module that calls the step before it. `script.wesl` works with either one unchanged.
+// This module is separate so that it can be replaced, as `sparse_field.wesl` can. When a script runs
+// at a list of points instead, to make a mesh with sharp edges, `asked_input.wesl` takes its place.
+// `script.wesl` works with either one unchanged.
 
 import package::sparse::field_held_between;
 import package::sparse_field::grid;
