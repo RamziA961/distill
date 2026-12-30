@@ -76,56 +76,70 @@ pub(super) async fn follow_edges<S: Surface>(
     voxel: f32,
     surface: &S,
 ) -> Result<(), S::Error> {
-    // Vertices never move, so after the first round only triangles that just changed matter.
-    let mut changed = None;
+    let mut sides = sides_of(mesh, 0..mesh.triangles.len() as u32);
+    sides.sort_unstable();
+    let mut joints = joints(mesh, sides.chunk_by(|one, other| one.edge == other.edge));
     for _ in 0..ROUNDS {
-        let flipped = flip_once(mesh, changed.as_ref(), LEAST_GAIN * voxel, surface).await?;
-        if flipped.is_empty() {
+        let mut gains = gains(mesh, joints, LEAST_GAIN * voxel, surface).await?;
+        gains.retain(|(_, joint)| can_flip(mesh, &sides, joint));
+        let gains = facing_out(mesh, gains, surface).await?;
+        let changed = flip(mesh, gains);
+        if changed.is_empty() {
             break;
         }
-        changed = Some(flipped);
+        // Vertices never move, so now only the triangles that just changed matter.
+        joints = joints_around(mesh, &mut sides, &changed);
     }
     Ok(())
 }
 
-/// Flips the edges that gain most, at most one for each triangle. It looks at the edges of the
-/// triangles in `among`, or at all edges if that is `None`. Returns the triangles that changed.
-async fn flip_once<S: Surface>(
-    mesh: &mut TriangleMesh,
-    among: Option<&HashSet<u32>>,
-    least_gain: f32,
-    surface: &S,
-) -> Result<HashSet<u32>, S::Error> {
-    let sides = sides(mesh);
-    let joints = joints(mesh, &sides, among);
-    let mut gains = gains(mesh, joints, least_gain, surface).await?;
-    gains.retain(|(_, joint)| can_flip(mesh, &sides, joint));
-    let gains = facing_out(mesh, gains, surface).await?;
-    Ok(flip(mesh, gains))
+/// The sides of `triangles`.
+fn sides_of(mesh: &TriangleMesh, triangles: impl IntoIterator<Item = u32>) -> Vec<Side> {
+    (triangles.into_iter())
+        .flat_map(|triangle| {
+            let corners = mesh.triangles[triangle as usize];
+            (0..3).map(move |start| Side {
+                edge: key(corners[start], corners[(start + 1) % 3]),
+                triangle,
+                start,
+            })
+        })
+        .collect()
 }
 
-/// The sides of all triangles, sorted by the edge that they lie on.
-fn sides(mesh: &TriangleMesh) -> Vec<Side> {
-    let mut sides = Vec::with_capacity(mesh.triangles.len() * 3);
-    for (triangle, corners) in mesh.triangles.iter().enumerate() {
-        sides.extend((0..3).map(|start| Side {
-            edge: key(corners[start], corners[(start + 1) % 3]),
-            triangle: triangle as u32,
-            start,
-        }));
+/// Brings `sides`, which holds all sides in order, up to date after the triangles in `changed` have
+/// changed. Returns the joints that these are part of.
+fn joints_around(mesh: &TriangleMesh, sides: &mut Vec<Side>, changed: &HashSet<u32>) -> Vec<Joint> {
+    // Asking `changed` about millions of sides would be slow.
+    let mut is_changed = vec![false; mesh.triangles.len()];
+    for triangle in changed {
+        is_changed[*triangle as usize] = true;
     }
-    sides.sort_unstable();
-    sides
+    let new = sides_of(mesh, changed.iter().copied());
+    sides.retain(|side| !is_changed[side.triangle as usize]);
+    sides.extend(&new);
+    // This sort is quick when most of the list is in order already.
+    sides.sort();
+
+    let mut edges: Vec<_> = new.iter().map(|side| side.edge).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let on_edge = |edge| {
+        let first = sides.partition_point(|side| side.edge < edge);
+        let count = (sides[first..].iter()).take_while(|side| side.edge == edge);
+        &sides[first..first + count.count()]
+    };
+    joints(mesh, edges.into_iter().map(on_edge))
 }
 
-/// The edges that join exactly two triangles, of which one is in `among`.
-fn joints(mesh: &TriangleMesh, sides: &[Side], among: Option<&HashSet<u32>>) -> Vec<Joint> {
-    let looked_at = |side: &Side| among.is_none_or(|among| among.contains(&side.triangle));
+/// The joints among some edges, each given as the sides that lie on it: those that join exactly two
+/// triangles.
+fn joints<'a>(mesh: &TriangleMesh, edges: impl Iterator<Item = &'a [Side]>) -> Vec<Joint> {
     // The corner that comes `after` the start of a side.
     let corner = |side: &Side, after: usize| {
         mesh.triangles[side.triangle as usize][(side.start + after) % 3]
     };
-    (sides.chunk_by(|one, other| one.edge == other.edge))
+    edges
         .filter_map(|on_edge| {
             let [one, other] = on_edge else {
                 return None;
@@ -139,7 +153,7 @@ fn joints(mesh: &TriangleMesh, sides: &[Side], among: Option<&HashSet<u32>>) -> 
             };
             // Two triangles that face the same way run along their edge in opposite directions.
             let agree = corner(other, 0) == joint.b && joint.x != joint.y;
-            (agree && (looked_at(one) || looked_at(other))).then_some(joint)
+            agree.then_some(joint)
         })
         .collect()
 }

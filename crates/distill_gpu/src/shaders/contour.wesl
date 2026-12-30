@@ -53,14 +53,20 @@ const MOVES: u32 = 12u;
 const SETTLED: f32 = 1e-4;
 
 // How the distance changes at `p` along each axis. It points out of the solid.
+//
+// This calls `field` in a loop, and not once for each side. The compiler copies all of a pipeline's
+// steps to wherever `field` is called. With six copies next to each other, an AMD driver compiled
+// long pipelines wrongly, and the slope was far off.
 fn slope(p: vec3<f32>) -> vec3<f32> {
     let h = SLOPE_REACH * voxel;
-    let x = vec3<f32>(h, 0.0, 0.0);
-    return vec3<f32>(
-        field(p + x) - field(p - x),
-        field(p + x.yxz) - field(p - x.yxz),
-        field(p + x.yzx) - field(p - x.yzx),
-    ) / (2.0 * h);
+    var change = vec3<f32>(0.0);
+    for (var i = 0u; i < 6u; i++) {
+        let side = select(1.0, -1.0, (i & 1u) == 1u);
+        var offset = vec3<f32>(0.0);
+        offset[i / 2u] = side * h;
+        change[i / 2u] += side * field(p + offset);
+    }
+    return change / (2.0 * h);
 }
 
 // Moves each point onto the surface, with Newton's method along the slope. A point never moves by
