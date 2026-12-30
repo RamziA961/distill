@@ -119,6 +119,29 @@ async fn build<const N: usize>(
     .map_err(|error| ScriptError::Pipeline(error.to_string()))
 }
 
+/// The uniforms that a script reads its `values` from, and the length of a model unit. A step that is
+/// not a script gets them too, because they have to be bound, but nothing reads them then.
+pub(crate) fn value_uniforms(
+    device: &wgpu::Device,
+    values: Option<&ScriptValues>,
+) -> [wgpu::Buffer; 2] {
+    let millimetres = values.map_or(0.0, ScriptValues::millimetres_per_unit);
+    let words = values.map_or_else(|| vec![0; 4], ScriptValues::uniform);
+    [
+        filled_buffer(
+            device,
+            "distill step values",
+            bytemuck::cast_slice(&words),
+            wgpu::BufferUsages::UNIFORM,
+        ),
+        uniform_buffer(
+            device,
+            "distill step model unit",
+            &[millimetres, 0.0, 0.0, 0.0],
+        ),
+    ]
+}
+
 /// Runs scripts as steps, each of which reads one field and writes another.
 ///
 /// Build it once with [`Self::new`], and use it for every script. [`Self::work`] does not run
@@ -447,18 +470,7 @@ impl StepRunner {
         );
         // This is padded to 16 bytes, which a uniform buffer may need.
         let nudge = uniform_buffer(device, "distill step read nudge", &[nudge, 0.0, 0.0, 0.0]);
-        // These have to be bound even for a step that is not a script, although nothing reads them
-        // then.
-        let millimetres = values.map_or(0.0, ScriptValues::millimetres_per_unit);
-        let model_unit = [millimetres, 0.0, 0.0, 0.0];
-        let model_unit = uniform_buffer(device, "distill step model unit", &model_unit);
-        let values = values.map_or_else(|| vec![0; 4], ScriptValues::uniform);
-        let values = filled_buffer(
-            device,
-            "distill step values",
-            bytemuck::cast_slice(&values),
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let [values, model_unit] = value_uniforms(device, values);
         ScriptGroups {
             read: input.read_group(device, &self.read_layout),
             write: group(

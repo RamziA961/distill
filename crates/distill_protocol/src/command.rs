@@ -105,9 +105,10 @@ pub enum Command {
         #[serde(default)]
         format: Option<MeshFormat>,
         /// Keeps the edges sharp, which the standard mesh rounds off by about half a voxel. Use it
-        /// for parts that have to fit. It takes a few seconds longer, only works for an object that
-        /// starts without a mesh, and not every step allows it. If one does not, the answer says
-        /// which.
+        /// for parts that have to fit. It only works for an object that starts without a mesh, and
+        /// whose steps are all scripts. If one is not, the answer says which. It takes a few
+        /// seconds longer. With several steps in a row that read the model at many points, such as
+        /// those that blur, it can take minutes or hours, and you cannot stop it.
         #[serde(default)]
         // Only developer builds can do this, so other builds do not tell agents about it.
         #[cfg_attr(not(feature = "distill-dev"), schemars(skip))]

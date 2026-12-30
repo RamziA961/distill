@@ -75,8 +75,9 @@
 //!
 //! - **Meshes**: [`TriangleMesh`] reads and writes the files. [`Bvh`] finds the nearest triangle.
 //! - **Fields**: [`SdfGrid`] says where the voxels are. [`Field`] answers questions about a field,
-//!   such as its volume or where a ray hits it. [`surface_nets()`] turns it into a mesh, and
-//!   [`Shape`] describes it in numbers.
+//!   such as its volume or where a ray hits it. [`surface_nets()`] turns it into a mesh, or
+//!   [`exact_mesh`] if the distance is known between the voxels too. [`Shape`] describes it in
+//!   numbers.
 //! - **Objects**: [`object`] reads and writes `.distill` files. A [`WorkBox`] takes the place of
 //!   the mesh in an object that has none.
 //! - **Threads**: [`parallel`] shares work between them, and also works in a browser.
@@ -102,5 +103,5 @@ pub use mesh::{ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};
-pub use surface_nets::{Sheet, SurfaceNet, surface_nets};
+pub use surface_nets::{Distances, exact_mesh, surface_nets};
 pub use work_box::{WorkBox, WorkBoxError};

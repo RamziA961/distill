@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use distill_core::{SdfGrid, SparseField, TriangleMesh};
-use distill_gpu::{ExactError, ExactSurface, ReadbackError, Script, ScriptValues};
+use distill_gpu::{ExactSurface, ReadbackError, Script, ScriptError, ScriptValues};
 
 use crate::{FieldSource, SdfData, steps::StepProgram};
 
@@ -18,7 +18,7 @@ pub enum NotExact {
     #[error("step {step} {why}")]
     Step { step: usize, why: &'static str },
     #[error(transparent)]
-    Joining(#[from] ExactError),
+    Script(#[from] ScriptError),
     #[error(transparent)]
     Read(#[from] ReadbackError),
 }
@@ -46,7 +46,6 @@ impl SdfData {
         let FieldSource::Blank(work_box) = source else {
             return Err(NotExact::ImportedMesh);
         };
-        let mut numbers = Vec::new();
         let mut steps = Vec::new();
         for (step, recipe) in self.recipe.iter().enumerate() {
             // A step without a recipe passes its input through.
@@ -59,16 +58,8 @@ impl SdfData {
                     why: "is built in, and not a script",
                 });
             };
-            numbers.push(step);
             steps.push((program.script().clone(), program.values().clone()));
         }
-        ExactSurface::check(&borrowed(&steps)).map_err(|error| match error {
-            ExactError::TooManyReads { step } => NotExact::Step {
-                step: numbers[step],
-                why: "reads the model at too many points",
-            },
-            error => error.into(),
-        })?;
         Ok(ExactMesher {
             steps,
             grid: self.grid,
@@ -86,14 +77,11 @@ impl ExactMesher {
     /// stop it, drop it.
     pub async fn mesh(&self, field: &SparseField) -> Result<TriangleMesh, NotExact> {
         let device = self.device.wgpu_device();
-        let steps = borrowed(&self.steps);
-        let surface = ExactSurface::new(device, &steps, &self.grid, self.blank).await?;
-        Ok(surface.mesh(device, &self.queue, field).await?)
+        let steps: Vec<_> = (self.steps.iter())
+            .map(|(script, values)| (&**script, values))
+            .collect();
+        let mut surface =
+            ExactSurface::new(device, &self.queue, &steps, &self.grid, self.blank).await?;
+        Ok(surface.mesh(field).await?)
     }
-}
-
-fn borrowed(steps: &[(Arc<Script>, ScriptValues)]) -> Vec<(&Script, &ScriptValues)> {
-    (steps.iter())
-        .map(|(script, values)| (&**script, values))
-        .collect()
 }

@@ -8,15 +8,13 @@
 //! for example as an array's size.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     hash::{Hash, Hasher},
 };
 
 use distill_core::ModelUnit;
 use naga::{ArraySize, Expression, Literal, Module, ScalarKind, TypeInner};
-use wesl::syntax::{
-    AddressSpace, DeclarationKind, Expression as WeslExpression, GlobalDeclaration, TranslationUnit,
-};
+use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
 
 use crate::{ScriptError, ValueUnit, script::wgsl_type_name, value_unit::millimetres};
 
@@ -477,52 +475,6 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
         })
         .collect();
     format!("{script}\n{uniform}\nfn distill_load_values() {{\n{assignments}}}\n")
-}
-
-/// Rewrites `source`, a script that compiles, so that `values` are built into it and nothing has to
-/// be set. `parameters` are all of its parameters, and `loaded` those that it loads as it runs.
-pub(crate) fn built_in(
-    source: &str,
-    parameters: &[Parameter],
-    loaded: &[Parameter],
-    values: &ScriptValues,
-) -> String {
-    let mut script: TranslationUnit = source.parse().expect("the script compiled");
-    let constants: HashMap<_, _> = values.constants().into_iter().collect();
-    for node in &mut script.global_declarations {
-        let GlobalDeclaration::Declaration(declaration) = node.node_mut() else {
-            continue;
-        };
-        if declaration.kind != DeclarationKind::Override {
-            continue;
-        }
-        let name = declaration.ident.to_string();
-        // One that an `@if` leaves out is not a parameter. The compiler leaves it out here too.
-        let Some(parameter) = parameters.iter().find(|parameter| parameter.name == name) else {
-            continue;
-        };
-        let ty = parameter.ty;
-        let (kind, bits) = match loaded.iter().position(|parameter| parameter.name == name) {
-            // It stays a variable, as when the script runs by itself. The compiler would work out
-            // formulas with a constant, and refuse one that divides by zero in a branch that is
-            // not used.
-            Some(i) => {
-                let variable = DeclarationKind::Var(Some((AddressSpace::Private, None)));
-                (variable, Some(values.loaded[i]))
-            }
-            // One without a value of its own keeps the formula that it has in the script.
-            None => {
-                let value = constants.get(name.as_str());
-                (DeclarationKind::Const, value.map(|value| ty.bits(*value)))
-            }
-        };
-        declaration.kind = kind;
-        if let Some(bits) = bits {
-            let value: WeslExpression = ty.literal(bits).parse().expect("it is a number");
-            declaration.initializer = Some(value.into());
-        }
-    }
-    script.to_string()
 }
 
 #[cfg(test)]

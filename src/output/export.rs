@@ -2,21 +2,23 @@
 
 use std::path::Path;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, tasks::futures_lite::future::or};
 use distill_core::{Field, LengthUnit, TriangleMesh, surface_nets};
 use distill_protocol::MeshFormat;
 
-use super::{Exported, ReadBack, cannot_write, units::MeshUnits};
+use super::{Exported, ReadBack, cannot_write, closing::Closing, units::MeshUnits};
 use crate::{error::UserError, files::Writer};
 
 /// Turns each of `fields` into a mesh with its numbers in `units`, and writes it into `folder`
-/// under its name, in the given `format`.
+/// under its name, in the given `format`. Making a mesh with sharp edges stops once distill is
+/// `closing`.
 pub(super) async fn write_meshes(
     folder: &Path,
     writer: &mut Writer,
     format: MeshFormat,
     units: MeshUnits,
     fields: impl Iterator<Item = (ReadBack, String)>,
+    closing: &Closing,
 ) -> Result<Exported, UserError> {
     let fields: Vec<(ReadBack, String)> = fields.collect();
     let path = |name: &str| folder.join(format!("{name}.{}", format.extension()));
@@ -24,7 +26,8 @@ pub(super) async fn write_meshes(
     let mut files = Vec::new();
     let mut problems = Vec::new();
     for (read, name) in fields {
-        let mesh = mesh(&read).await?.scaled(units.scale());
+        let mesh = or(mesh(&read), async { Err(closing.begun().await) }).await?;
+        let mesh = mesh.scaled(units.scale());
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));
             continue;

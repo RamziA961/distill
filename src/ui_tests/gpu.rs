@@ -136,6 +136,52 @@ fn an_agents_export_goes_on_in_the_background() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Three blurs in a row would keep the GPU busy for minutes. distill must not wait for that when it
+/// closes.
+#[tag(export)]
+#[test]
+fn closing_does_not_wait_for_a_mesh_with_sharp_edges() {
+    if !crate::output::OFFERS_SHARP_EDGES {
+        return;
+    }
+    let dir = folder("export-closed");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_step(&mut app);
+    let blur = "import distill::script::blur;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 0.05); }";
+    for _ in 0..3 {
+        let step = Command::AddStep {
+            name: None,
+            script: Some(blur.to_string()),
+            built_in: None,
+            ready_made: None,
+        };
+        command::run(app.app.world_mut(), step).unwrap();
+    }
+    let export = Command::ExportMesh {
+        dir: Some(dir.clone()),
+        name: Some("ball".into()),
+        format: None,
+        sharp_edges: true,
+        overwrite: false,
+    };
+    run_steps(&mut app);
+    command::run_by(app.app.world_mut(), export, Actor::Agent).unwrap();
+    // The mesh is being made by now.
+    let started = Instant::now();
+    app.run_until(|_| started.elapsed() > Duration::from_secs(2));
+
+    let closing = Instant::now();
+    app.app.world_mut().write_message(AppExit::Success);
+    app.app.update();
+    assert!(closing.elapsed() < Duration::from_secs(5));
+    let exports = app.app.world().resource::<AgentExports>();
+    let closed = exports.result(0).unwrap_err().to_string();
+    assert!(closed.contains("closed first"), "{closed}");
+    assert!(!dir.join("ball.stl").exists());
+}
+
 /// Without this, the window would stay empty and never say why.
 #[tag(voxelize)]
 #[test]

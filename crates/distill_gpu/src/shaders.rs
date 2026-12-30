@@ -14,11 +14,10 @@
 //! The modules below are not Rust modules, but the shaders themselves. Each page says how one
 //! works, and has its code at the end. They only exist in these docs.
 
-use std::{borrow::Cow, fmt};
+use std::fmt;
 
 use wesl::{
     CompileOptions, Features,
-    mangler::{EscapeMangler, Mangler},
     resolver::VirtualResolver,
     syntax::{ModulePath, PathOrigin},
 };
@@ -45,31 +44,12 @@ impl ShaderFile {
     }
 
     fn module_path(&self) -> ModulePath {
-        module_in(PACKAGE, self.name)
+        ModulePath {
+            origin: PathOrigin::Package(PACKAGE.to_string()),
+            components: vec![self.name.to_string()],
+        }
     }
 }
-
-/// The path of the module `name` in `package`.
-pub(crate) fn module_in(package: &str, name: &str) -> ModulePath {
-    ModulePath {
-        origin: PathOrigin::Package(package.to_string()),
-        components: vec![name.to_string()],
-    }
-}
-
-/// The name of `package` as one that `outer` imports. Each package that imports `distill` can have
-/// a version of its own this way. The compiler looks for it under this name.
-pub(crate) fn package_in(outer: &str, package: &str) -> String {
-    format!("{outer}/{package}")
-}
-
-/// What the function `name` of the library's module `module` is called in a [`Compiled`] shader.
-pub(crate) fn compiled_name(module: &str, name: &str) -> String {
-    MANGLER.mangle(&module_in(PACKAGE, module), name)
-}
-
-/// How the compiler names what a shader imports, so that names from two modules never clash.
-const MANGLER: EscapeMangler = EscapeMangler;
 
 macro_rules! shader_file {
     ($name:literal) => {
@@ -97,8 +77,8 @@ macro_rules! shader_pages {
 }
 
 shader_pages! {
-    blank common_types contour distance_fns extent faces lattice noise pattern remove_crumbs script
-    script_entry script_input sdf space sparse sparse_field steepness step true_distances util_fns voxelize
+    answers asked_input blank common_types distance_fns extent faces lattice noise pattern remove_crumbs script
+    script_entry script_input script_points sdf space sparse sparse_field steepness step true_distances util_fns voxelize
 }
 
 /// The shaders that others can import. `distill_bevy` gives them to Bevy, so that the preview can
@@ -119,8 +99,12 @@ pub const LIBRARY: [ShaderFile; 12] = [
 ];
 
 pub(crate) const BLANK: ShaderFile = shader_file!("blank");
-/// This imports the scripts that `exact` joins, so it only compiles together with them.
-pub(crate) const CONTOUR: ShaderFile = shader_file!("contour");
+pub(crate) const ANSWERS: ShaderFile = shader_file!("answers");
+/// Takes the place of `script_input` in the library, for scripts that run at a list of points.
+pub(crate) const ASKED_INPUT: ShaderFile = ShaderFile {
+    name: "script_input",
+    ..shader_file!("asked_input")
+};
 pub(crate) const VOXELIZE: ShaderFile = shader_file!("voxelize");
 pub(crate) const STEP: ShaderFile = shader_file!("step");
 pub(crate) const TRUE_DISTANCES: ShaderFile = shader_file!("true_distances");
@@ -239,25 +223,22 @@ pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
     compile_with(source, &[])
 }
 
-/// Does the same as [`compile_source`] for a shader that also imports `modules`, each given as its
-/// path and its code.
-pub(crate) fn compile_with(
-    source: &str,
-    modules: &[(ModulePath, Cow<str>)],
-) -> Result<Compiled, ShaderError> {
+/// Does the same as [`compile_source`], with `instead` in the place of the library's modules that
+/// have the same names.
+pub(crate) fn compile_with(source: &str, instead: &[ShaderFile]) -> Result<Compiled, ShaderError> {
     let root = ModulePath {
         origin: PathOrigin::Absolute,
         components: vec!["main".to_string()],
     };
-    compile_module(root, source, modules)
+    compile_module(root, source, instead)
 }
 
-/// Compiles the module at `root`, whose source is `root_source`, and validates the result. It can
-/// import `modules` besides this crate's own.
+/// Compiles the module at `root`, whose source is `root_source`, and validates the result.
+/// `instead` takes the place of this crate's own modules with the same names.
 fn compile_module(
     root: ModulePath,
     root_source: &str,
-    modules: &[(ModulePath, Cow<str>)],
+    instead: &[ShaderFile],
 ) -> Result<Compiled, ShaderError> {
     let mut resolver = VirtualResolver::new();
     for file in LIBRARY.iter().chain([
@@ -269,11 +250,12 @@ fn compile_module(
         &FACES,
         &STEEPNESS,
         &EXTENT,
+        &ANSWERS,
     ]) {
         resolver.add_module(file.module_path(), file.source.into());
     }
-    for (path, code) in modules {
-        resolver.add_module(path.clone(), (&**code).into());
+    for file in instead {
+        resolver.add_module(file.module_path(), file.source.into());
     }
     resolver.add_module(root.clone(), root_source.into());
     // Bevy compiles WESL with visibility turned off, which makes every declaration public. Do
@@ -371,7 +353,7 @@ pub(crate) mod tests {
     /// were only imported, its unused declarations would be left out.
     #[test]
     fn library_modules_compile() {
-        for file in LIBRARY {
+        for file in LIBRARY.into_iter().chain([ASKED_INPUT]) {
             compile(file).unwrap_or_else(|e| panic!("{}: {e}", file.name));
         }
     }

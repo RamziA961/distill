@@ -137,15 +137,31 @@ voxel. An export can also keep them sharp, by asking the scripts themselves for 
 at any point, which makes an exact mesh. Only developer builds offer this, because it does
 not work for every object yet. These decisions shape it:
 
-- **The scripts are joined into one function.** On a grid, a step looks up what the step
-  before it stored. Here it calls the step before instead, so nothing is lost between
-  voxels.
+- **The steps run at the points that are asked for.** On a grid, a step looks up what the
+  step before it stored, and what lies between two voxels is interpolated. For an exact
+  mesh, the steps run one after another at the very points where the distance is needed, so
+  nothing is lost between voxels.
+- **A step can call the steps before it.** Many scripts also read their input beside the
+  point, for example to see which way the surface faces. Such a step first writes down all
+  the points that it needs. The steps before it run there, and then it runs again with the
+  answers. Edges from before a blur or a web therefore stay as exact as any others.
+- **Each script is compiled once, by itself.** Putting all steps into one shader would be
+  simpler. But the GPU's driver copies a function to every place that calls it, so a few
+  steps that read several points each would take minutes to compile.
+- **Exactness costs time, and there is no limit.** The points multiply from step to step. A
+  single blur is no problem, but the steps before three blurs in a row run about 36,000
+  times for each distance. An export is something to wait for, so the user decides how long.
+  They can cancel one from the Export panel at any time, and closing distill stops any
+  other.
 - **Scripts and the library are the same in both cases.** Only the small module that reads a
   script's input is replaced. A new library function therefore works in an exact mesh
   without further work.
 - **The grid still finds the surface.** It says which cells the surface passes through, and
   only the vertices are placed exactly. This is quick, and the exact mesh has the same parts
   as the preview. A detail too small for the grid is missing from both.
+- **Placing the vertices is ordinary code on the CPU.** All it needs is a way to ask for
+  distances, and it asks for many at once, so that the GPU does the heavy part. It can be
+  tested without a GPU, on shapes whose distance is known from a formula.
 - **Parts that nearly touch keep their own vertices.** The mesh has a vertex between every
   eight neighbouring voxels that the surface passes through. Two separate pieces of the
   surface can pass between the same eight. Each then gets its own vertex, in the usual mesh
@@ -154,9 +170,8 @@ not work for every object yet. These decisions shape it:
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would
   avoid more, but would take them off the surface.
-- **Not every pipeline can be joined.** A script that reads its input at many points runs
-  all the steps before it once for each, and this multiplies with every such script. Past a
-  limit, the step is refused by name. Built-in steps and imported meshes are not functions
-  of a point, so they cannot be joined either.
-- **It works on another thread, from its own copy of the scripts.** The window stays usable,
-  and an export can be cancelled. The GPU gets a few points at a time for the same reason.
+- **Imported meshes and built-in steps are refused.** They only exist on a grid, so there is
+  nothing to ask for the distance between its voxels. The error names the step.
+- **It works on another thread, from its own copy of the scripts.** The window stays usable.
+  The GPU gets as many points at a time as it can do in about 10 ms, because the whole
+  desktop waits for each batch.

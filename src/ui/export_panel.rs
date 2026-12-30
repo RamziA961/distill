@@ -621,7 +621,7 @@ fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
         }
     });
     let about = match sharp {
-        true => "Keeps edges sharp. It takes longer, and not every step allows it.",
+        true => "Keeps edges sharp. It takes longer, and built-in steps do not allow it.",
         false => "Works for every model. Edges come out very slightly rounded.",
     };
     theme::quiet(ui, about);
