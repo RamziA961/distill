@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bevy::window::WindowFocused;
-use distill_bevy::VoxelResolution;
+use distill_bevy::{BrickBudget, VoxelResolution};
 use distill_local::settings::SettingsFile;
 use distill_settings::{Settings, SettingsPlace};
 
@@ -121,4 +121,30 @@ fn the_grid_has_the_detail_that_is_set_in_any_window() {
     });
     app.settle();
     assert_eq!(detail(&app), 256);
+}
+
+/// Gives the app a budget of `gib` GiB for each field, as a graphics card of some size does.
+fn set_budget(app: &mut TestApp, gib: u64) {
+    app.app.insert_resource(BrickBudget(gib << 30));
+    app.settle();
+}
+
+#[test]
+fn the_slider_ends_at_what_the_graphics_card_can_hold() {
+    const LIMITED: &str = "Most models would not fit on this graphics card with more than 1024.";
+    let (mut app, _) = opened("settings-card");
+    app.click("Grid");
+    for (gib, finest) in [(1, 1024), (2, 2048)] {
+        set_budget(&mut app, gib);
+        let drawn = app.drawn();
+        let mut slider = drawn.get_by_role(Role::Slider).0.bounding_box().unwrap();
+        slider.x0 = slider.x1 - 2.0;
+        app.click_in(slider);
+        assert_eq!(detail(&app), finest);
+        assert_eq!(app.shows(LIMITED), finest == 1024);
+    }
+    // What was set with another card stays.
+    set_budget(&mut app, 1);
+    assert!(app.shows(LIMITED) && app.shows("2048"));
+    assert_eq!(detail(&app), 2048);
 }

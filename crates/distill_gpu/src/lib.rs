@@ -87,6 +87,8 @@
 //! - **Checking a field**: [`FaceCheck`] and [`ExtentCheck`] tell whether it fits its grid.
 //!   [`SteepnessCheck`] tells how far its distances can be trusted. [`StepCounts`] tells what each
 //!   step of a run needed.
+//! - **The graphics card**: [`check_sdf_format`] tells whether it can hold fields, and
+//!   [`card_memory`] how much memory it has.
 //! - **The shaders**: [`shaders`] compiles them, and has a page on how each one works.
 //!
 //! # Getting an answer from the GPU
@@ -120,6 +122,7 @@ mod extent;
 mod faces;
 mod field_pass;
 mod format;
+mod memory;
 mod parameters;
 mod readback;
 mod remove_crumbs;
@@ -145,6 +148,7 @@ pub use exact::ExactSurface;
 pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use format::{SDF_FEATURE, SdfFormatError, check_sdf_format};
+pub use memory::{CardMemory, card_memory};
 pub use parameters::{Limits, Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use remove_crumbs::RemoveCrumbs;

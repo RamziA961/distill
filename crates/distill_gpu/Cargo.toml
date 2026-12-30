@@ -24,12 +24,25 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wgpu = { workspace = true, features = ["webgpu"] }
 
+# The drivers on each system, which `memory.rs` asks how much memory the graphics card has. These
+# must be the versions that wgpu uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { version = "0.38", default-features = false }
+wgpu = { workspace = true, features = ["vulkan"] }
+
+[target.'cfg(windows)'.dependencies]
+ash = { version = "0.38", default-features = false }
+wgpu = { workspace = true, features = ["dx12", "vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-metal = { version = "0.3", default-features = false, features = ["MTLDevice"] }
+wgpu = { workspace = true, features = ["metal"] }
+
 [build-dependencies]
 distill_build = { path = "../distill_build" }
 
 [dev-dependencies]
 test-tag = { workspace = true }
-wgpu = { workspace = true, features = ["vulkan", "metal", "dx12"] }
 
 [features]
 # Builds the tests that need a GPU (`mise run test-gpu`). docs/DEVELOPING.md says when CI runs them.

@@ -80,6 +80,6 @@ mod tests {
         let default = Grid::default().detail;
         assert_eq!(VoxelResolution(default), VoxelResolution::default());
         assert!(Grid::DETAILS.contains(&default));
-        assert_eq!(Grid::DETAILS.last(), Some(&MAX_AXIS_VOXELS));
+        assert!(Grid::DETAILS.iter().all(|detail| *detail < MAX_AXIS_VOXELS));
     }
 }

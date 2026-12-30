@@ -324,17 +324,19 @@ are lost. If steps grow or move the model, the grid makes room for it automatica
 To make the grid finer or coarser, press the gear in the top bar and move **Detail** in the
 **Grid** tab. A finer grid keeps thinner parts, in the view and in what the window exports,
 but each step of the slider takes about four times as much graphics memory, and more time.
-This is a setting of yours and not of the object, because it depends on your computer. Other
-open windows use it once you go back to them. `distill export` and `distill measure` always
-use 512 when they run without a window.
+The slider ends at the detail for which most models fit on your graphics card. In a browser
+it does not, because a browser does not say how much memory there is. This is a setting of
+yours and not of the object, because it depends on your computer. Other open windows use it
+once you go back to them. `distill export` and `distill measure` always use 512 when they
+run without a window.
 
 A spinner in the bottom right corner shows that a change is being computed, and the text
 under it says what distill is doing. Until it disappears, the view may still show the
 previous version of the model.
 
-The voxels are larger if the model's surface would need more memory than its budget of 256
-MiB, or if the result extends far past the mesh. A result that is endless on some side, such
-as a ground plane, is cut off at the edge of the grid.
+The voxels are larger than you set if the model's surface would need more graphics memory
+than distill lets it have, or if the result extends far past the mesh. A result that is
+endless on some side, such as a ground plane, is cut off at the edge of the grid.
 
 ## Controls
 

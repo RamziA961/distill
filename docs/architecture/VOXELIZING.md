@@ -70,9 +70,12 @@ Three decisions keep this stable:
 
 ## Staying within memory
 
-A field may take as much memory as the `BrickBudget` allows (256 MiB by default) and the GPU
-can hold. If the bricks of a mesh or of its steps would exceed this, the mesh is voxelized
-with larger voxels. Its entity then has a `Coarsened` component, and the status reports it.
+A field may take as much memory as the `BrickBudget` allows and the GPU can hold. The app
+sets the budget to a twelfth of the graphics card's memory, or to 256 MiB if that is more or
+if the card does not say how much it has, as in a browser. It is only a part because there
+are several fields at once while steps run. If the bricks of a mesh or of its steps would
+exceed this, the mesh is voxelized with larger voxels. Its entity then has a `Coarsened`
+component, and the status reports it.
 
 This is decided before voxelizing, by a forecast that counts the bricks at the corners of
 cells. It takes about a tenth of a second, while a run that turns out not to fit takes

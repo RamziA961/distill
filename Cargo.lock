@@ -2757,6 +2757,7 @@ dependencies = [
 name = "distill_gpu"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "bytemuck",
  "distill_build",
  "distill_core",
@@ -2765,6 +2766,7 @@ dependencies = [
  "half",
  "js-sys",
  "naga",
+ "objc2-metal 0.3.2",
  "test-tag",
  "thiserror 2.0.27",
  "wasm-bindgen",

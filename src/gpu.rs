@@ -5,9 +5,11 @@ use bevy::{
     prelude::*,
     render::{
         RenderPlugin,
+        renderer::RenderAdapter,
         settings::{MemoryHints, RenderCreation, WgpuSettings},
     },
 };
+use distill_bevy::BrickBudget;
 
 /// Bevy's render plugin, set up to allocate GPU memory in small blocks. A block is only given
 /// back once everything in it has been freed. Changing the resolution replaces fields of
@@ -20,6 +22,22 @@ pub fn render_plugin() -> RenderPlugin {
             ..default()
         })),
         ..default()
+    }
+}
+
+/// Lets fields use as much memory as suits the user's graphics card.
+pub struct MemoryPlugin;
+
+impl Plugin for MemoryPlugin {
+    fn build(&self, _: &mut App) {}
+
+    // There is no graphics card before this.
+    fn finish(&self, app: &mut App) {
+        if let Some(adapter) = app.world().get_resource::<RenderAdapter>() {
+            let budget = BrickBudget::of_card(adapter);
+            info!("A field may use {} MiB of graphics memory.", budget.0 >> 20);
+            app.insert_resource(budget);
+        }
     }
 }
 

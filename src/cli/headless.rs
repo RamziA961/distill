@@ -39,7 +39,12 @@ pub fn run(job: Job) -> AppExit {
     )
     // Without a window, nothing else runs frames, and the default runner only runs one.
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
-    .add_plugins((DistillPlugins, CommandPlugin, ObjectPlugin))
+    .add_plugins((
+        DistillPlugins,
+        gpu::MemoryPlugin,
+        CommandPlugin,
+        ObjectPlugin,
+    ))
     .add_plugins(JobPlugin { job, exits: true });
     app.run()
 }
