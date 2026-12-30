@@ -102,5 +102,5 @@ pub use mesh::{ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};
-pub use surface_nets::{surface_nets, surface_nets_with_cells};
+pub use surface_nets::{SurfaceNet, surface_nets};
 pub use work_box::{WorkBox, WorkBoxError};

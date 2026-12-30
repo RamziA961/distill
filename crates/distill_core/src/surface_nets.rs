@@ -3,11 +3,16 @@
 //! A cell here is a cube of eight neighbouring voxels. Each cell that the surface passes through
 //! gets one vertex, at the average of the points where the surface crosses the cell's edges.
 //! Each edge between two voxels that the surface crosses becomes a quad, which joins the four
-//! cells around that edge. The result is closed wherever the surface stays inside the grid.
+//! cells around that edge. Last, each quad is cut into two triangles. The result is closed wherever
+//! the surface stays inside the grid.
 
 use glam::{UVec3, Vec3};
 
-use crate::{field::Field, mesh::TriangleMesh};
+use crate::{field::Field, grid::SdfGrid, mesh::TriangleMesh};
+
+mod quad;
+
+use quad::Quad;
 
 /// The 12 edges of a cell, as pairs of corner numbers. In a corner's number, bit 0 is +x, bit 1
 /// is +y and bit 2 is +z.
@@ -35,43 +40,72 @@ const CELL_EDGES: [(usize, usize); 12] = [
 /// Where two sheets of the surface pass through the same cell, they share a vertex. The mesh is not
 /// manifold there, which some programs complain about.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
-    surface_nets_with_cells(field).0
+    SurfaceNet::new(field).into_mesh()
 }
 
-/// Does the same as [`surface_nets`], and also returns the cell of each vertex, by its lowest
-/// voxel. This is for placing the vertices again with something more exact than the grid.
-pub fn surface_nets_with_cells(field: &Field) -> (TriangleMesh, Vec<UVec3>) {
-    let mut mesh = TriangleMesh::default();
-    if field.grid.resolution.min_element() < 2 {
-        return (mesh, Vec::new());
-    }
+/// The surface of a field before it is cut into triangles: a vertex in each cell that it passes
+/// through, joined by quads. This is for placing the vertices with something more exact than the
+/// grid. The quads are cut to suit wherever the vertices are then.
+pub struct SurfaceNet {
+    grid: SdfGrid,
+    /// The vertices, in the same space as the grid.
+    pub positions: Vec<Vec3>,
+    /// The cell of each vertex, by its lowest voxel.
+    cells: Vec<UVec3>,
+    quads: Vec<Quad>,
+}
 
-    let mut vertices = Vertices::new(field.grid.resolution);
-    let mut crossed = Vec::new();
-    for cell in field.cells_that_may_cross() {
-        let values = field.cube(cell);
-        let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
-        if inside == 0 || inside == u8::MAX {
-            continue;
+impl SurfaceNet {
+    /// Finds the surface of `field`, with the vertices of the usual mesh: see [`surface_nets`].
+    pub fn new(field: &Field) -> Self {
+        let mut net = Self {
+            grid: field.grid,
+            positions: Vec::new(),
+            cells: Vec::new(),
+            quads: Vec::new(),
+        };
+        if field.grid.resolution.min_element() < 2 {
+            return net;
         }
-        vertices.insert(cell, mesh.positions.len() as u32);
-        mesh.positions.push(cell_vertex(field, cell, &values));
-        crossed.push((cell, inside));
-    }
 
-    let cells = crossed.iter().map(|&(cell, _)| cell).collect();
-
-    // These edges start at a cell's lowest voxel, so any edge that the surface crosses belongs
-    // to a cell that it passes through.
-    for (voxel, inside) in crossed {
-        for axis in 0..3 {
-            if let Some([a, b, c, d]) = edge_quad(&vertices, voxel, inside, axis) {
-                mesh.triangles.push([a, b, c]);
-                mesh.triangles.push([a, c, d]);
+        let mut vertices = Vertices::new(field.grid.resolution);
+        let mut solid_corners = Vec::new();
+        for cell in field.cells_that_may_cross() {
+            let values = field.cube(cell);
+            let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
+            if inside == 0 || inside == u8::MAX {
+                continue;
             }
+            vertices.insert(cell, net.positions.len() as u32);
+            net.positions.push(cell_vertex(field, cell, &values));
+            net.cells.push(cell);
+            solid_corners.push(inside);
+        }
+
+        // These edges start at a cell's lowest voxel, so any edge that the surface crosses belongs
+        // to a cell that it passes through.
+        for (&voxel, inside) in net.cells.iter().zip(solid_corners) {
+            let quads = (0..3).filter_map(|axis| edge_quad(&vertices, voxel, inside, axis));
+            net.quads.extend(quads);
+        }
+        net
+    }
+
+    /// The cell that each vertex belongs to, by the cell's lowest voxel.
+    pub fn cells(&self) -> &[UVec3] {
+        &self.cells
+    }
+
+    /// Cuts the quads into triangles.
+    pub fn into_mesh(self) -> TriangleMesh {
+        let triangles = (self.quads.iter())
+            .flat_map(|quad| quad.triangles(&self.grid, &self.positions))
+            .collect();
+        TriangleMesh {
+            positions: self.positions,
+            triangles,
         }
     }
-    (mesh, cells)
 }
 
 /// The number of cells along each side of a block of [`Vertices`].
@@ -155,7 +189,7 @@ fn cell_vertex(field: &Field, cell: UVec3, values: &[f32; 8]) -> Vec3 {
 ///
 /// The result is `None` if the surface does not cross the edge, or if a cell around the edge has
 /// no vertex. That happens when the cell lies past the grid, or its brick is missing.
-fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Option<[u32; 4]> {
+fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Option<Quad> {
     // `axis`, `u` and `v` are in cyclic order, so u × v points along +axis.
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     // The cells around the edge are the voxel's own and those before it along `u` and `v`.
@@ -176,7 +210,21 @@ fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Opti
     };
     // This order is counter-clockwise around +axis, which points outside when `voxel` is inside.
     let [a, b, c, d] = [vertex(1, 1)?, vertex(0, 1)?, vertex(0, 0)?, vertex(1, 0)?];
-    Some(if inside { [a, b, c, d] } else { [a, d, c, b] })
+    let mut next = voxel;
+    next[axis] += 1;
+    Some(if inside {
+        Quad {
+            corners: [a, b, c, d],
+            inside: voxel,
+            outside: next,
+        }
+    } else {
+        Quad {
+            corners: [a, d, c, b],
+            inside: next,
+            outside: voxel,
+        }
+    })
 }
 
 #[cfg(test)]
