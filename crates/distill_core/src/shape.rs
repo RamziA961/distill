@@ -11,6 +11,7 @@ use crate::{
     field::Field,
     geometry::Aabb,
     grid::SdfGrid,
+    groups::Groups,
     sparse::{BRICK, box_indices},
 };
 
@@ -286,31 +287,6 @@ impl Layers {
         let mut pieces: Vec<_> = pieces.into_iter().flatten().collect();
         pieces.sort_by(|(_, a), (_, b)| b.volume.total_cmp(&a.volume));
         (pieces, roots)
-    }
-}
-
-/// Things joined into groups. Each group is identified by one of its members.
-struct Groups(Vec<usize>);
-
-impl Groups {
-    fn new(count: usize) -> Self {
-        Self((0..count).collect())
-    }
-
-    fn root(&mut self, mut index: usize) -> usize {
-        while self.0[index] != index {
-            // Point halfway up the chain, so that the next search is shorter.
-            self.0[index] = self.0[self.0[index]];
-            index = self.0[index];
-        }
-        index
-    }
-
-    /// Joins the groups of `a` and `b`, and returns whether they were separate.
-    fn join(&mut self, a: usize, b: usize) -> bool {
-        let (a, b) = (self.root(a), self.root(b));
-        self.0[a.max(b)] = a.min(b);
-        a != b
     }
 }
 

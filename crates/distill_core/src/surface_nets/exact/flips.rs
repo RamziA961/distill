@@ -10,7 +10,10 @@ use std::collections::HashSet;
 use glam::Vec3;
 
 use super::{Distances, Probe, SLOPE_REACH};
-use crate::{Triangle, TriangleMesh};
+use crate::{
+    Triangle, TriangleMesh,
+    mesh::sides::{Side, key, sides_of},
+};
 
 /// The most times that all edges are looked at. Flipping one can make it worth flipping another.
 const ROUNDS: usize = 8;
@@ -39,21 +42,6 @@ impl Joint {
         let Self { a, b, x, y, .. } = self;
         [[a, y, x], [y, b, x]]
     }
-}
-
-/// An edge between two vertices, whichever way it runs.
-fn key(a: u32, b: u32) -> (u32, u32) {
-    (a.min(b), a.max(b))
-}
-
-/// A side of a triangle.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Side {
-    /// The edge that it lies on: see [`key`].
-    edge: (u32, u32),
-    triangle: u32,
-    /// Which of the triangle's corners it starts at.
-    start: usize,
 }
 
 /// The middle of the edge between two vertices.
@@ -88,20 +76,6 @@ pub(super) async fn follow_edges<S: Distances>(
         joints = joints_around(mesh, &mut sides, &changed);
     }
     Ok(())
-}
-
-/// The sides of `triangles`.
-fn sides_of(mesh: &TriangleMesh, triangles: impl IntoIterator<Item = u32>) -> Vec<Side> {
-    (triangles.into_iter())
-        .flat_map(|triangle| {
-            let corners = mesh.triangles[triangle as usize];
-            (0..3).map(move |start| Side {
-                edge: key(corners[start], corners[(start + 1) % 3]),
-                triangle,
-                start,
-            })
-        })
-        .collect()
 }
 
 /// Brings `sides`, which holds all sides in order, up to date after the triangles in `changed` have
