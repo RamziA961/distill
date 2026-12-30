@@ -42,9 +42,9 @@ const LEAST_FIRMNESS: f32 = 0.02;
 // How far outside its cell a vertex may be because of rounding, in voxels.
 const ROUNDING: f32 = 0.001;
 
-// How far from the middle of a cell the tip of its corner may be, in voxels. This takes in the
-// cells around it.
-const TIP_REACH: f32 = 1.5;
+// How far from the middle of a cell its sharp edge or the tip of its corner may be, in voxels. This
+// takes in the cells around it.
+const REACH: f32 = 1.5;
 
 // The most times that `settle` moves a point.
 const MOVES: u32 = 12u;
@@ -190,8 +190,10 @@ fn crossing(low: vec3<f32>, inside: vec3<f32>, outside: vec3<f32>) -> vec3<f32> 
 // The point nearest to the planes that touch the surface at the crossings, relative to the cell.
 //
 // It starts from the middle of the crossings, and adds one direction at a time, the firmest first,
-// for as long as the vertex stays in its cell: one for a face, two for an edge, three for a corner,
-// which may also be in the next cell.
+// for as long as the vertex stays in its cell: one for a face, two for an edge, three for a corner.
+// If an edge or the tip of a corner is just outside, the vertex goes there all the same. The next
+// cell may not know of it, because the faces can meet in a cell without all of them crossing its
+// sides. The edge would then have a notch.
 fn vertex_of(crossings: Crossings) -> vec3<f32> {
     // Only a variable can be indexed by a number that changes.
     var found = crossings;
@@ -227,15 +229,14 @@ fn vertex_of(crossings: Crossings) -> vec3<f32> {
         if (rank == 0u) { firmest = next; }
         sum += vectors[next] * dot(vectors[next], right) / values[next];
         let off_middle = abs(sum - 0.5);
+        let is_near = all(off_middle < vec3<f32>(REACH));
         if (all(off_middle <= vec3<f32>(0.5 + ROUNDING))) {
             vertex = sum;
         } else if (rank == 1u) {
-            // The nearest point of the edge is outside the cell.
+            // This point of the edge is outside the cell, but another may be inside.
             let along = cross(vectors[firmest], vectors[next]);
-            vertex = slide_into_cell(sum, along, vertex);
-        } else if (rank == 2u && all(off_middle < vec3<f32>(TIP_REACH))) {
-            // The tip of a corner is in the next cell. The surface can cross that cell's edges on
-            // only two of the three faces, so only this cell knows where the tip is.
+            vertex = slide_into_cell(sum, along, select(vertex, sum, is_near));
+        } else if (rank == 2u && is_near) {
             vertex = sum;
         }
     }
