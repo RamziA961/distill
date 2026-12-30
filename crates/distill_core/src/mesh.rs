@@ -7,10 +7,14 @@ use rustc_hash::FxHashMap;
 
 use crate::geometry::Triangle;
 
+mod check;
 mod glb;
 mod gltf;
 mod obj;
+pub(crate) mod sides;
 mod stl;
+
+pub use check::MeshCheck;
 
 /// The reasons a mesh file could not be read. Lines and triangles are counted from 1.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -74,6 +74,7 @@
 //! # Where to find things
 //!
 //! - **Meshes**: [`TriangleMesh`] reads and writes the files. [`Bvh`] finds the nearest triangle.
+//!   [`MeshCheck`] finds what is wrong with one, such as holes.
 //! - **Fields**: [`SdfGrid`] says where the voxels are. [`Field`] answers questions about a field,
 //!   such as its volume or where a ray hits it. [`surface_nets()`] turns it into a mesh, or
 //!   [`exact_mesh`] if the distance is known between the voxels too. [`Shape`] describes it in
@@ -86,6 +87,7 @@ mod bvh;
 mod field;
 mod geometry;
 mod grid;
+mod groups;
 mod mesh;
 mod model_unit;
 pub mod object;
@@ -99,7 +101,7 @@ pub use bvh::{Bvh, BvhError, GpuBoundary, GpuBvhNode, GpuDipole, GpuTriangle};
 pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
-pub use mesh::{ReadMeshError, TriangleMesh};
+pub use mesh::{MeshCheck, ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};
