@@ -105,9 +105,9 @@ mod tests {
     #[test]
     fn a_client_calls_distills_methods_and_no_others() {
         let folder = std::env::temp_dir().join(format!("distill-app-{}", std::process::id()));
-        let windows = Windows::in_folder(folder);
-        let settings = std::env::temp_dir().join(format!("distill-off-{}", std::process::id()));
-        let settings = SettingsFile::at(settings);
+        _ = std::fs::remove_dir_all(&folder);
+        let windows = Windows::in_folder(folder.join("windows"));
+        let settings = SettingsFile::at(folder.join("settings.json"));
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -169,5 +169,7 @@ mod tests {
 
         drop(app);
         assert_eq!(windows.open().unwrap(), []);
+        // Another program can get the same process id later, and must not find this.
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
