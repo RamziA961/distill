@@ -78,6 +78,7 @@ impl SlicesIn {
                     dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
                     files: vec![path],
                     about_size: None,
+                    meshes: Vec::new(),
                 })
             }
         }

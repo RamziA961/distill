@@ -85,7 +85,10 @@ Three rules keep the window easy to learn:
 ## Exports and measuring
 
 - **Meshes** are made from the result and written as STL, OBJ or glTF. Each format has a
-  rule for which unit its numbers are in, and the user is told.
+  rule for which unit its numbers are in, and the user is told. Every mesh is checked for
+  holes and other problems, because a file can be written without fault and still be of no
+  use to a slicer. Agents get the counts, and the log has a warning if it is not a clean
+  solid.
 - **Slices** are PNGs, one for each layer of the grid, in one zip. The command line and the
   control server can also write them as separate files, so that an agent can look at them.
 - **Exports from the Export panel and from agents go on in the background.** The window

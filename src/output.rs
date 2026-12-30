@@ -14,7 +14,7 @@ use bevy::{
 use distill_bevy::{ExactMesher, FieldAt, FieldSource, NotExact, Pipeline, SdfData, SdfPipeline};
 use distill_core::{Field, ModelUnit, SparseField};
 use distill_gpu::{PendingSparseRead, ReadbackError};
-use distill_protocol::{MeshFormat, SliceKind};
+use distill_protocol::{MeshFormat, MeshReport, SliceKind};
 
 use crate::{
     error::UserError,
@@ -31,6 +31,7 @@ pub mod units;
 
 pub use background::Background;
 use closing::Closing;
+pub use export::check_mesh;
 #[cfg(not(target_family = "wasm"))]
 pub use for_agents::AgentExports;
 pub use for_agents::{AgentExportsPlugin, start_for_agent};
@@ -113,6 +114,8 @@ pub enum Exported {
         files: Vec<PathBuf>,
         /// The unit of the numbers in a mesh's file, as a sentence for the user.
         about_size: Option<String>,
+        /// How sound each mesh is, in the order of `files`.
+        meshes: Vec<MeshReport>,
     },
     /// This many slices, each as a separate file in the folder `dir`.
     Slices { dir: PathBuf, count: usize },

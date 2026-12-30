@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use bevy::{prelude::*, tasks::futures_lite::future::or};
-use distill_core::{Field, LengthUnit, TriangleMesh, surface_nets};
-use distill_protocol::MeshFormat;
+use distill_core::{Field, LengthUnit, MeshCheck, TriangleMesh, parallel, surface_nets};
+use distill_protocol::{MeshFormat, MeshReport};
 
 use super::{Exported, ReadBack, cannot_write, closing::Closing, units::MeshUnits};
 use crate::{error::UserError, files::Writer};
@@ -25,6 +25,7 @@ pub(super) async fn write_meshes(
     writer.claim(fields.iter().map(|(_, name)| path(name)))?;
     let mut files = Vec::new();
     let mut problems = Vec::new();
+    let mut meshes = Vec::new();
     for (read, name) in fields {
         let mesh = or(mesh(&read), async { Err(closing.begun().await) }).await?;
         let mesh = mesh.scaled(units.scale());
@@ -33,7 +34,7 @@ pub(super) async fn write_meshes(
             continue;
         }
         let path = path(&name);
-        let written = writer.write(&path, |out| match format {
+        let write = |out: &mut dyn std::io::Write| match format {
             MeshFormat::Stl => mesh.write_stl(out),
             MeshFormat::Obj => {
                 // Programs skip this comment, but it tells people the unit.
@@ -42,7 +43,8 @@ pub(super) async fn write_meshes(
                 mesh.write_obj(out)
             }
             MeshFormat::Gltf => mesh.write_glb(out),
-        });
+        };
+        let (written, report) = parallel::both(|| writer.write(&path, write), || check_mesh(&mesh));
         match written {
             Ok(_) => {
                 info!(
@@ -52,6 +54,10 @@ pub(super) async fn write_meshes(
                     read.entity,
                     path.display()
                 );
+                if let Some(warning) = not_solid(&name, &report) {
+                    warn!("{warning}");
+                }
+                meshes.push(report);
                 files.push(path);
             }
             Err(error) => problems.push(cannot_write(&path, &error).to_string()),
@@ -76,7 +82,47 @@ pub(super) async fn write_meshes(
         dir,
         files,
         about_size: Some(about.text),
+        meshes,
     })
+}
+
+/// Counts what is wrong with `mesh`.
+pub fn check_mesh(mesh: &TriangleMesh) -> MeshReport {
+    let check = MeshCheck::of(mesh);
+    MeshReport {
+        solid: check.is_solid(),
+        triangles: mesh.triangles.len(),
+        parts: check.parts,
+        open_edges: check.open_edges.len(),
+        crowded_edges: check.crowded_edges.len(),
+        turned_edges: check.turned_edges.len(),
+        folds: check.folds.len(),
+        slivers: check.slivers.len(),
+    }
+}
+
+/// Says what is wrong with the mesh `name`, if `report` says that it does not enclose a solid
+/// everywhere. Folds and slivers are left out. Nearly every mesh with sharp edges has some, and it
+/// is still clear what is inside.
+fn not_solid(name: &str, report: &MeshReport) -> Option<String> {
+    if report.solid {
+        return None;
+    }
+    let found = [
+        (report.open_edges, "around holes"),
+        (report.crowded_edges, "with more than two triangles"),
+        (report.turned_edges, "where a triangle faces inwards"),
+    ];
+    let found = found
+        .iter()
+        .filter(|(edges, _)| *edges > 0)
+        .map(|(edges, what)| format!("{edges} {what}"))
+        .collect::<Vec<_>>();
+    Some(format!(
+        "The mesh {name} is not a clean solid everywhere. It has these edges: {}. A slicer or a CAD \
+         program may have to repair it.",
+        found.join(", ")
+    ))
 }
 
 /// The mesh of the surface in `read`.
@@ -88,5 +134,27 @@ async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
                 "The mesh with sharp edges could not be made: {error}."
             ))
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_mesh_that_is_not_solid_is_spoken_of() {
+        let mut report = MeshReport {
+            solid: true,
+            folds: 1,
+            slivers: 1,
+            ..MeshReport::default()
+        };
+        assert_eq!(not_solid("cow", &report), None);
+        report.solid = false;
+        report.open_edges = 3;
+        report.turned_edges = 1;
+        let said = not_solid("cow", &report).unwrap();
+        let edges = "3 around holes, 1 where a triangle faces inwards.";
+        assert!(said.contains("cow") && said.contains(edges), "{said}");
     }
 }

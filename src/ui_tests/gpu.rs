@@ -111,10 +111,11 @@ fn an_agents_export_goes_on_in_the_background() {
     assert_eq!(result(&app, 0), Ok(None), "it is under way");
     assert!(start(&mut app).unwrap_err().is_not_ready(), "one at a time");
     app.run_until(|app| result(app, 0) != Ok(None));
-    let Ok(Some(Exported::Files { files, .. })) = result(&app, 0) else {
+    let Ok(Some(Exported::Files { files, meshes, .. })) = result(&app, 0) else {
         panic!("{:?}", result(&app, 0));
     };
     assert_eq!(files, [dir.join("ball.stl")]);
+    assert!(matches!(&meshes[..], [mesh] if mesh.solid && mesh.parts == 1));
     assert!(result(&app, 1).is_err(), "it was never started");
 
     // The agent can replace its own file, but not once someone else has changed it.

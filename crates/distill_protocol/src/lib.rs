@@ -21,6 +21,7 @@ use serde_json::Value;
 mod command;
 mod library;
 mod measure;
+mod mesh;
 mod message;
 mod paths;
 mod shape;
@@ -33,6 +34,7 @@ pub use command::{
 };
 pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region, Size};
+pub use mesh::MeshReport;
 pub use message::{Answer, Refusal, Request};
 pub use paths::Paths;
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};

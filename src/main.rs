@@ -29,7 +29,8 @@ use distill_bevy::DistillPlugins;
 use crate::{
     cli::{
         headless, job,
-        launch::{Job, Launch, LaunchCommand},
+        launch::{Job, Launch, LaunchCommand, MeshCommand},
+        mesh,
     },
     ui::{
         clipboard, editor, export_panel, keymap, notice,
@@ -71,6 +72,16 @@ fn main() -> AppExit {
     match launch.command {
         Some(LaunchCommand::Job(job)) if job.object().headless => headless::run(job),
         Some(LaunchCommand::Job(job)) => window(None, Some(job)),
+        Some(LaunchCommand::Mesh(MeshCommand::Check { file })) => match mesh::check(&file) {
+            Ok(answer) => {
+                println!("{answer}");
+                AppExit::Success
+            }
+            Err(problem) => {
+                eprintln!("{problem}");
+                AppExit::from_code(1)
+            }
+        },
         Some(LaunchCommand::New { size }) => window(Some(First::Blank { size }), None),
         Some(LaunchCommand::Open { file }) => window(Some(First::File(file)), None),
         #[cfg(not(target_family = "wasm"))]
