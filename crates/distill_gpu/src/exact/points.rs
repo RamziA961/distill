@@ -1,5 +1,7 @@
 //! Lists of points on the GPU, and the distance at each.
 
+use std::ops::Range;
+
 use glam::Vec3;
 
 use super::{LABEL, runner::Runner};
@@ -42,10 +44,19 @@ impl PointBuffers {
         queue.write_buffer(&self.points, 0, bytemuck::cast_slice(&points));
     }
 
-    /// What a step needs to run at `count` points, from the point `first` on. `starts` says that no
-    /// step has run at them yet.
-    pub fn group(&self, runner: &Runner, first: u32, count: u32, starts: bool) -> wgpu::BindGroup {
-        let part = [first, count, u32::from(starts), runner.blank.to_bits()];
+    /// What a step needs to run at `part` of a batch of points. The batch starts at the point
+    /// `first`. `starts` says that no step has run at them yet.
+    pub fn group(
+        &self,
+        runner: &Runner,
+        first: u32,
+        part: Range<u32>,
+        starts: bool,
+    ) -> wgpu::BindGroup {
+        let count = part.len() as u32;
+        let blank = runner.blank.to_bits();
+        // A uniform buffer's size must be a multiple of 16 bytes.
+        let part = [first, part.start, count, u32::from(starts), blank, 0, 0, 0];
         let part = uniform_buffer(&runner.device, LABEL, &part);
         let buffers = [
             (0, &part),
@@ -73,7 +84,7 @@ impl PointBuffers {
     /// The distance at the first `count` points.
     pub async fn read(&self, runner: &Runner, count: u32) -> Result<Vec<f32>, ReadbackError> {
         let encoder = runner.device.create_command_encoder(&Default::default());
-        let words = runner.read(encoder, &self.distances, count).await?;
+        let words = runner.read(encoder, &self.distances, count, None).await?;
         Ok(words.into_iter().map(f32::from_bits).collect())
     }
 }

@@ -233,15 +233,24 @@ impl Script {
         self.uses.elsewhere
     }
 
-    /// The script with the entry point that runs it at a list of points, compiled.
-    pub(crate) fn at_points(&self) -> Result<Compiled, ShaderError> {
-        let source = format!("{}\n{POINTS_ENTRY}", self.loading);
-        shaders::compile_with(&source, &[shaders::ASKED_INPUT])
+    /// Whether the script reads its input at other points, and never uses `d`, the distance at the
+    /// point itself.
+    pub(crate) fn only_reads_elsewhere(&self) -> bool {
+        self.uses.elsewhere && !self.uses.distance
     }
 
-    /// Whether the script uses `d`, the distance that the steps before it left.
-    pub(crate) fn uses_distance(&self) -> bool {
-        self.uses.distance
+    /// The script with the entry point that runs it at a list of points, compiled. If it
+    /// [only reads elsewhere](Self::only_reads_elsewhere), the entry point does not need `d`.
+    pub(crate) fn at_points(&self) -> Result<Compiled, ShaderError> {
+        let before = match self.only_reads_elsewhere() {
+            true => "var held = true; return distill::script_input::read_input(p, &held);",
+            false => "return d;",
+        };
+        let source = format!(
+            "{}\n{POINTS_ENTRY}\nfn distill_before(p: vec3<f32>, d: f32) -> f32 {{ {before} }}",
+            self.loading
+        );
+        shaders::compile_with(&source, &[shaders::ASKED_INPUT])
     }
 
     #[cfg(test)]

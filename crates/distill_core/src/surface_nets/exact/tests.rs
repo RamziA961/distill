@@ -224,3 +224,30 @@ fn a_grid_that_is_rounded_off_still_gives_sharp_edges() {
     let (mean, _) = faces_off(&exact, &grid, tilted_box);
     assert!(mean < 0.005, "{mean}");
 }
+
+/// A script can return any number where it cuts something away. The distance then jumps, and says
+/// nothing about how far the cut is.
+#[test]
+fn a_cut_where_the_distance_jumps_is_found() {
+    let grid = grid(0.7);
+    let cut = 0.1037;
+    for high in [0.1, 1.0, 100.0 * grid.voxel_size] {
+        let distance = |p: Vec3| {
+            let q = p.abs() - Vec3::splat(0.4);
+            let solid = q.max_element().min(0.0) + q.max(Vec3::ZERO).length();
+            if p.y > cut { high } else { solid }
+        };
+        let values: Vec<f32> = (grid.indices())
+            .map(|voxel| distance(grid.voxel_center(voxel)))
+            .collect();
+        let field = Field::new(grid, &values).unwrap();
+        let Ok(mesh) = block_on(exact_mesh(&field, &mut Formula(distance)));
+        let on_cut = |p: &&Vec3| p.y > 0.0 && p.x.abs().max(p.z.abs()) < 0.35;
+        let off = mesh.positions.iter().filter(on_cut);
+        let (_, most) = mean_and_most(&grid, off.map(|p| (p.y - cut).abs()));
+        assert!(
+            most < 0.05,
+            "the cut is {most} voxels off with a jump to {high}"
+        );
+    }
+}

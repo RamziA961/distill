@@ -60,9 +60,11 @@ impl ExactSurface {
         blank: f32,
     ) -> Result<Self, ScriptError> {
         let runner = Runner::new(device, queue, grid, blank).await?;
+        let asking = steps.iter().filter(|(script, _)| script.reads_elsewhere());
+        let sharing = asking.count() as u32;
         let mut built = Vec::with_capacity(steps.len());
         for (script, values) in steps {
-            built.push(Step::new(&runner, script, values).await?);
+            built.push(Step::new(&runner, sharing, script, values).await?);
         }
         Ok(Self {
             points: PointBuffers::new(device, POINTS_AT_ONCE as u32),

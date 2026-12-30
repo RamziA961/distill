@@ -1,19 +1,25 @@
 //! Lets a step ask for its input at any points. The comment at the top of `asked_input.wesl`
 //! explains how that works on the GPU.
 
+use std::ops::RangeInclusive;
+
 use super::{
     LABEL,
     points::PointBuffers,
     runner::{Runner, dispatch},
 };
 use crate::{
-    ReadbackError,
+    PassTimer, ReadbackError,
     wgpu_helpers::{buffer, buffer_group, uniform_buffer},
 };
 
-/// The most points that a step can ask for at once. This takes 44 bytes of memory for each, so about
-/// 90 MB for each step that asks.
-const MOST_ASKED: u32 = 1 << 21;
+/// How many points all steps together have room to ask for at once. Each takes 44 bytes of memory,
+/// so this is about 180 MB.
+const ROOM: u32 = 1 << 22;
+
+/// The least and the most room that one step gets. With less, the GPU would get too little to do at
+/// once. More would not make it faster.
+const ROOM_OF_STEP: RangeInclusive<u32> = 1 << 18..=1 << 21;
 
 /// How many reads of a point there is room for at first. Most scripts read less.
 const FIRST_READS: u32 = 16;
@@ -27,6 +33,8 @@ pub(super) struct Asking {
     asking: wgpu::Buffer,
     /// All of this, for the step's shader.
     pub group: wgpu::BindGroup,
+    /// How many points it can ask for at once.
+    room: u32,
     /// How many reads of each point there is room for.
     reads_kept: u32,
 }
@@ -41,7 +49,9 @@ pub(super) struct Needs {
 }
 
 impl Asking {
-    pub fn new(runner: &Runner) -> Self {
+    /// `sharing` is the number of steps that ask, which share the memory.
+    pub fn new(runner: &Runner, sharing: u32) -> Self {
+        let room = (ROOM / sharing).clamp(*ROOM_OF_STEP.start(), *ROOM_OF_STEP.end());
         let storage = |bytes, usage| {
             let usage = wgpu::BufferUsages::STORAGE | usage;
             buffer(&runner.device, LABEL, bytes, usage)
@@ -51,9 +61,9 @@ impl Asking {
             wgpu::BufferUsages::empty(),
             wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
         );
-        let asked = PointBuffers::new(&runner.device, MOST_ASKED);
-        let asked_for = storage(words(MOST_ASKED), none);
-        let answers = storage(words(4 * MOST_ASKED), none);
+        let asked = PointBuffers::new(&runner.device, room);
+        let asked_for = storage(words(room), none);
+        let answers = storage(words(4 * room), none);
         let asking = storage(words(3), copied);
         let buffers = [
             (0, &answers),
@@ -68,25 +78,31 @@ impl Asking {
             answers,
             asking,
             group,
+            room,
             reads_kept: FIRST_READS,
         }
     }
 
     /// The most points that the step can run at, so that there is room for all that it asks.
     pub fn most_points(&self) -> u32 {
-        MOST_ASKED / self.reads_kept
+        self.room / self.reads_kept
     }
 
-    /// Submits the work in `encoder`, which runs the step, and returns what the step needs then.
+    /// Forgets what the step has asked for. Call this before it runs.
+    pub fn begin(&self, runner: &Runner) {
+        let asking = [0, 0, self.reads_kept];
+        (runner.queue).write_buffer(&self.asking, 0, bytemuck::cast_slice(&asking));
+    }
+
+    /// Submits the work in `encoder`, with which the step is done running, and returns what the step
+    /// needs then. `timer` is the one that times it, if any.
     pub async fn needs(
         &self,
         runner: &Runner,
         encoder: wgpu::CommandEncoder,
+        timer: Option<&PassTimer>,
     ) -> Result<Needs, ReadbackError> {
-        // Nothing is asked yet. This is written before the work in `encoder` starts.
-        let asking = [0, 0, self.reads_kept];
-        (runner.queue).write_buffer(&self.asking, 0, bytemuck::cast_slice(&asking));
-        let words = runner.read(encoder, &self.asking, 2).await?;
+        let words = runner.read(encoder, &self.asking, 2, timer).await?;
         Ok(Needs {
             asked: words[0],
             most_reads: words[1],
@@ -98,15 +114,14 @@ impl Asking {
         let size = uniform_buffer(&runner.device, LABEL, &[count, 0, 0, 0]);
         let buffers = [
             (0, &size),
-            (1, &self.asked.points),
-            (2, &self.asked_for),
-            (3, &self.asked.distances),
-            (4, &self.answers),
+            (1, &self.asked_for),
+            (2, &self.asked.distances),
+            (3, &self.answers),
         ];
         let group = buffer_group(&runner.device, LABEL, &runner.answers_layout, &buffers);
         let mut encoder = runner.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, &runner.answer, &[Some(&group)], count);
-        runner.submit(encoder).await
+        runner.submit(encoder, None).await
     }
 
     /// Makes room for more reads of each point, if `needs` says that there was too little. Returns
@@ -118,7 +133,7 @@ impl Asking {
         let is_short = needs.most_reads > self.reads_kept;
         if is_short {
             // Running on a grid would have taken the GPU forever long before this limit.
-            self.reads_kept = needs.most_reads.min(MOST_ASKED);
+            self.reads_kept = needs.most_reads.min(self.room);
         }
         is_short
     }

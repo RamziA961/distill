@@ -6,7 +6,7 @@ use futures_lite::future::yield_now;
 
 use super::LABEL;
 use crate::{
-    ReadbackError, ScriptError,
+    PassTimer, ReadbackError, ScriptError,
     compiling::checked_pipelines,
     format::GpuSdfGrid,
     readback::WordProbe,
@@ -46,10 +46,10 @@ impl Runner {
         let layout = |entries: &[_]| group_layout(device, LABEL, entries);
         let grid_layout = layout(&[uniform(0)]);
         let points_layout = layout(&[uniform(0), read(1), read(2), read_write(3)]);
-        let asking_layout = layout(&[read(0), read_write(1), read_write(2), read_write(3)]);
+        let asking_layout = layout(&[0, 1, 2, 3].map(read_write));
         // These are the bindings that the script has when it runs on a grid.
         let values_layout = layout(&[uniform(4), uniform(5)]);
-        let answers_layout = layout(&[uniform(0), read(1), read(2), read(3), read_write(4)]);
+        let answers_layout = layout(&[uniform(0), read(1), read(2), read_write(3)]);
 
         let answer_layout = pipeline_layout(device, LABEL, &[Some(&answers_layout)]);
         let answers = shaders::compile(shaders::ANSWERS)?;
@@ -84,9 +84,17 @@ impl Runner {
         pipeline_layout(&self.device, LABEL, &groups)
     }
 
-    /// Submits the work in `encoder` and waits until it is done.
-    pub async fn submit(&self, encoder: wgpu::CommandEncoder) -> Result<(), ReadbackError> {
+    /// Submits the work in `encoder` and waits until it is done. `timer` is the one that times it,
+    /// if any.
+    pub async fn submit(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        timer: Option<&PassTimer>,
+    ) -> Result<(), ReadbackError> {
         let submission = self.queue.submit([encoder.finish()]);
+        if let Some(timer) = timer {
+            timer.start_reading();
+        }
         self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),
@@ -98,17 +106,21 @@ impl Runner {
     }
 
     /// Submits the work in `encoder`, waits until it is done, and returns the first `count` words
-    /// that `from` then holds.
+    /// that `from` then holds. `timer` is the one that times it, if any.
     pub async fn read(
         &self,
         mut encoder: wgpu::CommandEncoder,
         from: &wgpu::Buffer,
         count: u32,
+        timer: Option<&PassTimer>,
     ) -> Result<Vec<u32>, ReadbackError> {
         let bytes = u64::from(count) * size_of::<u32>() as u64;
         let copy = readback_buffer(&self.device, LABEL, bytes);
         encoder.copy_buffer_to_buffer(from, 0, &copy, 0, bytes);
         self.queue.submit([encoder.finish()]);
+        if let Some(timer) = timer {
+            timer.start_reading();
+        }
         let words = WordProbe::new(copy);
         words.start();
         let words = words.wait(&self.device)?;

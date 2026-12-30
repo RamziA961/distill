@@ -6,9 +6,15 @@
 // before it left there. A script that also reads its input at other points gets those from
 // `asked_input.wesl`. It then has to run several times, until all of them are known, and only the
 // results of the last time count.
+//
+// `distill_before` is added below. It gives the distance that the step before left at `p`. This is
+// `d`, unless the script never uses that. The steps before then do not run at `p` just for this, and
+// it is asked for like any other point.
 
 struct DistillPart {
-    // The points to work on.
+    // Where the batch starts that these points are a part of, in the list.
+    batch: u32,
+    // The points to work on: where they start in the batch, and how many they are.
     first: u32,
     count: u32,
     // Whether no step has run at these points yet. Every distance is then `blank`.
@@ -35,8 +41,14 @@ fn distill_script_points(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     distill_load_values();
-    distill::script_input::begin_asking(id.x);
-    let i = distill_part.first + id.x;
+    distill::script_input::begin_asking(distill_part.first + id.x);
+    let i = distill_part.batch + distill_part.first + id.x;
     let d = select(distill_distances[i], distill_part.blank, distill_part.starts != 0u);
-    distill_results[i] = distill::script::kept(sdf(distill_points[i].xyz, d), d);
+    let p = distill_points[i].xyz;
+    var distance = sdf(p, d);
+    // Where the script gives no number, the model stays as it was before.
+    if (!distill::script::is_number(distance)) {
+        distance = distill_before(p, d);
+    }
+    distill_results[i] = distill::script::kept(distance, d);
 }

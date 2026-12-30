@@ -37,8 +37,12 @@ fn points() -> Vec<Vec3> {
 
 /// Checks that `steps` give the distances of `expected`.
 fn assert_gives(steps: &[&str], expected: impl Fn(Vec3) -> f32) {
-    let points = points();
-    let distances = made_at(&mut surface(steps), &points);
+    assert_gives_at(&points(), steps, expected);
+}
+
+/// Checks that `steps` give the distances of `expected` at `points`.
+fn assert_gives_at(points: &[Vec3], steps: &[&str], expected: impl Fn(Vec3) -> f32) {
+    let distances = made_at(&mut surface(steps), points);
     let off = (points.iter().zip(&distances)).map(|(p, d)| ((expected(*p) - d).abs(), p));
     let (most, at) = off.max_by(|one, other| one.0.total_cmp(&other.0)).unwrap();
     assert!(most < 1e-4, "off by {most} at {at}");
@@ -103,6 +107,16 @@ fn steps_that_read_elsewhere_can_follow_each_other() {
     );
 }
 
+/// The GPU gets this many points in several submissions, which must not mix up their answers.
+#[test]
+fn a_step_can_read_elsewhere_at_very_many_points() {
+    let grid = grid();
+    let points: Vec<_> = (grid.indices().map(|v| grid.voxel_center(v))).collect();
+    assert!(points.len() >= 1 << 18);
+    let twice = |p: Vec3| tilted_box(p - 0.2 * Vec3::X);
+    assert_gives_at(&points, &[TILTED_BOX, MOVE, MOVE], twice);
+}
+
 /// The distance after this is known even at the edges of the box, because blurring a flat field
 /// changes nothing.
 #[test]
@@ -165,11 +179,37 @@ fn there_is_nothing_before_the_first_step() {
     assert!(distances.iter().all(is_far), "{distances:?}");
 }
 
-/// A script must not be able to put a hole in the mesh with a result that is not a number.
+/// The start of a script that gives a number which is not one. It is made from its bits, as a
+/// compiler may leave out a calculation that can only give NaN.
+const NAN: &str = "import distill::script::sample_sdf;
+    fn nan(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | 0x7fc00000u); }";
+
+/// A script must not be able to put a hole in the mesh with a result that is not a number. The model
+/// stays as the step before left it, also if the script never uses `d`.
 #[test]
 fn a_result_that_is_not_a_number_changes_nothing() {
-    let broken = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d + 0.0 * sqrt(p.x - 10.0); }";
-    assert_gives(&[TILTED_BOX, broken], tilted_box);
+    for otherwise in ["d", "sample_sdf(p)"] {
+        let broken = format!(
+            "{NAN} fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                if (p.x > 0.1) {{ return nan(p.x); }}
+                return {otherwise};
+            }}"
+        );
+        assert_gives(&[TILTED_BOX, &broken], tilted_box);
+    }
+}
+
+/// NaN does not equal itself, so a step that waits for the answer at such a point must not wait
+/// forever.
+#[test]
+fn a_step_can_read_where_there_is_no_point() {
+    let lost = format!(
+        "{NAN} fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+            let nowhere = sample_sdf(vec3<f32>(p.x, nan(p.y), p.z));
+            return select(d, d + 1.0, nowhere == 12345.0);
+        }}"
+    );
+    assert_gives(&[TILTED_BOX, &lost], tilted_box);
 }
 
 /// The mesh that `steps` make. `distance` is the same surface, for the field that the grid holds.

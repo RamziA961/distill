@@ -11,9 +11,12 @@ use crate::{
     },
 };
 
-/// How many times the place of a crossing is guessed. Each guess is far better than the one before.
-/// More than these make no vertex better, as each is moved the last bit onto the surface later.
-const GUESSES: usize = 4;
+/// The most times that the place of a crossing is guessed. Three or four are enough for most. Where
+/// the distance jumps, it says little about how far the crossing is, and it takes many more.
+const GUESSES: usize = 28;
+
+/// How closely a crossing has to be known, in voxels.
+const CLOSE: f32 = 1e-4;
 
 /// A plane that touches the surface.
 #[derive(Clone, Copy, Debug)]
@@ -158,6 +161,10 @@ impl Stretch {
         }
     }
 
+    fn length(&self) -> f32 {
+        self.solid.point.distance(self.air.point)
+    }
+
     /// Where the distance is 0 if it changes evenly between the ends.
     fn guess(&self) -> Vec3 {
         let (solid, air) = (self.solid.distance, self.air.distance);
@@ -186,13 +193,29 @@ async fn narrow_down<S: Distances>(
     mut stretches: Vec<Stretch>,
     probe: &mut Probe<'_, S>,
 ) -> Result<Vec<Vec3>, S::Error> {
+    let close = CLOSE * probe.voxel;
+    let mut crossings: Vec<Vec3> = stretches.iter().map(Stretch::guess).collect();
+    // The positions of those that are not known closely enough yet.
+    let mut open: Vec<usize> = (0..stretches.len()).collect();
     for _ in 0..GUESSES {
-        let guesses: Vec<Vec3> = stretches.iter().map(Stretch::guess).collect();
-        let distances = probe.distances(&guesses).await?;
-        let guesses = guesses.into_iter().zip(distances);
-        for (stretch, (point, distance)) in stretches.iter_mut().zip(guesses) {
-            stretch.narrow(Measured { point, distance });
+        if open.is_empty() {
+            break;
         }
+        let guesses: Vec<Vec3> = open.iter().map(|&i| crossings[i]).collect();
+        let mut distances = probe.distances(&guesses).await?.into_iter();
+        open.retain(|&i| {
+            let distance = distances.next().expect("each point has a distance");
+            if distance.abs() < close {
+                return false;
+            }
+            let stretch = &mut stretches[i];
+            stretch.narrow(Measured {
+                point: crossings[i],
+                distance,
+            });
+            crossings[i] = stretch.guess();
+            stretch.length() >= close
+        });
     }
-    Ok(stretches.iter().map(Stretch::guess).collect())
+    Ok(crossings)
 }

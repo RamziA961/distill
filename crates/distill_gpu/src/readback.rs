@@ -225,6 +225,13 @@ impl PendingSparseRead {
         device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(ReadbackError::Poll)?;
+        // Another thread may be the one that sets these: see `WordProbe::wait`.
+        for layer in &self.layers {
+            layer.mapped.wait();
+        }
+        for probe in [&self.coarse, &self.table, &self.counter] {
+            probe.mapped.wait();
+        }
         self.finish()
     }
 
@@ -334,7 +341,9 @@ impl WordProbe {
                 timeout: None,
             })
             .map_err(ReadbackError::Poll)?;
-        self.poll(device)
-            .expect("the GPU has finished, so the buffer is mapped")
+        // If another thread uses the GPU too, wgpu may have left it to that thread to say that the
+        // buffer is mapped. It can still be about to do so.
+        self.mapped.wait();
+        self.take().expect("the buffer is mapped")
     }
 }

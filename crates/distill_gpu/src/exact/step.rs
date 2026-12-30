@@ -1,11 +1,11 @@
 //! Runs a pipeline's steps at a list of points.
 
-use std::{pin::Pin, time::Instant};
+use std::pin::Pin;
 
 use super::{
     LABEL,
     asking::{Asking, Needs},
-    pace::Pace,
+    pace::{Pace, Stopwatch, submissions},
     points::PointBuffers,
     runner::{Runner, dispatch},
 };
@@ -18,8 +18,9 @@ use crate::{
 pub(super) struct Step {
     run: wgpu::ComputePipeline,
     values: wgpu::BindGroup,
-    /// Whether it uses the distance that the step before left at the same point.
-    uses_distance: bool,
+    /// Whether it asks for all that it needs of the steps before it: see
+    /// [`Script::only_reads_elsewhere`].
+    only_asks: bool,
     /// What it asks for its input at other points with, if it does that.
     asking: Option<Asking>,
     pace: Pace,
@@ -40,8 +41,8 @@ pub(super) fn run_all<'a>(
         if steps.is_empty() {
             points.fill(&runner.queue, count, runner.blank);
         }
-        // Whatever came before a step that ignores its distance makes no difference to it here.
-        let first = steps.iter().rposition(|step| !step.uses_distance);
+        // A step that asks for all that it needs does not need the ones before it to run here.
+        let first = steps.iter().rposition(|step| step.only_asks);
         let first = first.unwrap_or_default();
         for i in first..steps.len() {
             let (before, rest) = steps.split_at_mut(i);
@@ -65,8 +66,10 @@ struct List<'a> {
 }
 
 impl Step {
+    /// `sharing` is the number of steps that ask for their input at other points.
     pub async fn new(
         runner: &Runner,
+        sharing: u32,
         script: &Script,
         values: &ScriptValues,
     ) -> Result<Self, ScriptError> {
@@ -85,8 +88,10 @@ impl Step {
         Ok(Self {
             run,
             values: buffer_group(&runner.device, LABEL, &runner.values_layout, &values),
-            uses_distance: script.uses_distance(),
-            asking: script.reads_elsewhere().then(|| Asking::new(runner)),
+            only_asks: script.only_reads_elsewhere(),
+            asking: script
+                .reads_elsewhere()
+                .then(|| Asking::new(runner, sharing)),
             pace: Pace::new(),
         })
     }
@@ -102,26 +107,46 @@ impl Step {
         while first < list.count {
             let room = self.asking.as_ref().map_or(u32::MAX, Asking::most_points);
             let count = self.pace.points().min(room).min(list.count - first);
-            let group = list.points.group(runner, first, count, list.starts);
+            let parts: Vec<_> = submissions(count)
+                .map(|part| {
+                    let points = part.len() as u32;
+                    (list.points.group(runner, first, part, list.starts), points)
+                })
+                .collect();
             // A step that asks runs again and again, until it knows all that it asks for.
             loop {
-                let groups = [
-                    Some(&runner.grid),
-                    Some(&group),
-                    self.asking.as_ref().map(|asking| &asking.group),
-                    Some(&self.values),
-                ];
-                let mut encoder = runner.device.create_command_encoder(&Default::default());
-                dispatch(&mut encoder, &self.run, &groups, count);
-                let started = Instant::now();
+                if let Some(asking) = &self.asking {
+                    asking.begin(runner);
+                }
+                let watch = Stopwatch::start(runner);
+                let encoder = || runner.device.create_command_encoder(&Default::default());
+                let mut last = encoder();
+                watch.begin(&mut last);
+                for (i, (points, count)) in parts.iter().enumerate() {
+                    if i > 0 {
+                        let full = std::mem::replace(&mut last, encoder());
+                        runner.queue.submit([full.finish()]);
+                    }
+                    let groups = [
+                        Some(&runner.grid),
+                        Some(points),
+                        self.asking.as_ref().map(|asking| &asking.group),
+                        Some(&self.values),
+                    ];
+                    dispatch(&mut last, &self.run, &groups, *count);
+                }
+                watch.end(&mut last);
+                let timer = watch.timer.as_ref();
                 let needs = match &self.asking {
-                    Some(asking) => asking.needs(runner, encoder).await?,
+                    Some(asking) => asking.needs(runner, last, timer).await?,
                     None => {
-                        runner.submit(encoder).await?;
+                        runner.submit(last, timer).await?;
                         Needs::default()
                     }
                 };
-                self.pace.took(count, started.elapsed());
+                if let Some(took) = watch.took() {
+                    self.pace.took(count, took);
+                }
                 if let Some(asking) = &mut self.asking {
                     if needs.asked > 0 {
                         run_all(runner, before, &asking.asked, needs.asked).await?;
