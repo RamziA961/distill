@@ -2,19 +2,18 @@
 //! asks for it. Both are in the same place, so switching between them shows what the steps
 //! changed.
 
-use bevy::{
-    camera::primitives::MeshAabb,
-    pbr::wireframe::{Wireframe, WireframeColor},
-    prelude::*,
-};
+use bevy::{camera::primitives::MeshAabb, light::NotShadowCaster, prelude::*};
 use distill_bevy::{SdfPipeline, VoxelizeTargetMarker};
+use distill_core::Triangle;
 
-use crate::view::mode::{Mode, ShowMode, ShownIn};
+use crate::view::{
+    mode::{Mode, ShowMode, ShownIn},
+    triangles::{TriangleMaterial, usual_edge},
+};
 
-/// The colours of the mesh and of its edges. They are cooler than that of the result, so that
-/// the two can be told apart.
-const COLOR: Color = Color::srgb(0.42, 0.52, 0.66);
-const EDGE_COLOR: Color = Color::srgb(0.2, 0.26, 0.35);
+/// The colour of the mesh. It is cooler than that of the result, so that the two can be told
+/// apart.
+const COLOR: LinearRgba = LinearRgba::rgb(0.27, 0.4, 0.62);
 
 /// The mesh of the open object. This is a child of the model's entity, which is not drawn
 /// itself.
@@ -33,22 +32,24 @@ fn add_source(
     mut commands: Commands,
     models: Query<(Entity, &Mesh3d), NewModel>,
     meshes: Res<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<TriangleMaterial>>,
 ) {
     for (model, mesh) in &models {
-        let bounds = meshes.get(mesh).and_then(MeshAabb::get_aabb);
+        let drawn = meshes.get(mesh);
+        let bounds = drawn.and_then(MeshAabb::get_aabb);
+        let triangles = drawn.and_then(|mesh| mesh.triangles().ok());
+        let triangles = triangles.into_iter().flatten().map(|triangle| {
+            let [a, b, c] = triangle.vertices;
+            Triangle::new(a, b, c)
+        });
         commands.spawn((
             ChildOf(model),
             SourceView {
                 longest: bounds.map_or(0.0, |bounds| 2.0 * bounds.half_extents.max_element()),
             },
             mesh.clone(),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: COLOR,
-                ..default()
-            })),
-            Wireframe,
-            WireframeColor { color: EDGE_COLOR },
+            MeshMaterial3d(materials.add(TriangleMaterial::new(COLOR, usual_edge(triangles)))),
+            NotShadowCaster,
             ShownIn(Mode::Source),
         ));
     }
@@ -89,7 +90,7 @@ mod tests {
         app.add_message::<Action>()
             .init_resource::<ViewPointerTaken>()
             .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<TriangleMaterial>>()
             .add_plugins((ModePlugin, SourceViewPlugin));
         let pipeline = SdfPipeline::new(Handle::default());
         let model = (app.world_mut())

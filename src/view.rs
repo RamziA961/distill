@@ -8,3 +8,4 @@ pub mod mode;
 pub mod resolution;
 pub mod scene;
 pub mod source_view;
+pub mod triangles;

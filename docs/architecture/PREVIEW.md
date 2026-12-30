@@ -40,6 +40,11 @@ Each is a mode with tools of its own, because a tool for a field, such as the se
 nothing for triangles. `Mode` says which one is on. The toolbar only has the tools of that
 mode, and whatever works on the field in the view stops in the other modes.
 
+Both meshes are drawn in the same way, so that their triangles can be compared. Each
+triangle has one shade, and the light is always at the camera. The shader of the mesh also
+draws the edges, so that they can fade out where they would cover the surface. A render
+lights the source mesh like the result instead, because it is for comparing their shapes.
+
 The mode for the exported mesh helps developers to find out what is wrong with an export. It
 is only in developer builds. The mesh is made by the same code as an exported file, in the
 background, when the mode is entered and whenever the result changes in it. Leaving the mode

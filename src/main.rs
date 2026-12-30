@@ -39,7 +39,7 @@ use crate::{
     },
     view::{
         camera::{CameraPlugin, MainCamera, orbit::OrbitCamera},
-        exported_view, lighting, mode, resolution, scene, source_view,
+        exported_view, lighting, mode, resolution, scene, source_view, triangles,
     },
 };
 
@@ -189,6 +189,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             resolution::ResolutionPlugin,
             (
                 mode::ModePlugin,
+                triangles::TrianglesPlugin,
                 source_view::SourceViewPlugin,
                 exported_view::ExportedViewPlugin,
             ),
@@ -210,7 +211,7 @@ fn editing(first: Option<First>) -> impl Plugin {
     }
 }
 
-/// Draws wireframes: the box around the grid, and the edges of the source mesh.
+/// Draws the box around the grid, as a wireframe.
 #[cfg(feature = "distill-dev")]
 fn wireframes(app: &mut App) {
     use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
