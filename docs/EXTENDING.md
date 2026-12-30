@@ -78,7 +78,9 @@ measuring or reading the status.
 ## A command-line command
 
 A command-line command does a job on an object, with a window or with `--headless`. The
-existing ones are `distill export` and `distill measure`.
+existing ones are `distill export` and `distill measure`. A command that only needs a mesh
+file, such as `distill mesh check`, is not a job: add it to `MeshCommand` instead, and carry
+it out in `src/cli/mesh.rs`.
 
 1. Add a variant to `Job` in `src/cli/launch.rs`, with an `Args` struct. The struct flattens
    in `ObjectArgs`, which provides the file, `--headless` and `--timeout`, and adds the

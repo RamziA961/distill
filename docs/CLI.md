@@ -2,7 +2,7 @@
 
 Most commands tell distill what to do and open the window. The two that do a job and report
 the result, `export` and `measure`, can also run without a window if you add `--headless`.
-This is useful for scripts, batch work and tests.
+This is useful for scripts, batch work and tests. `mesh check` never opens one.
 
 ```sh
 distill                        # open the window with nothing loaded
@@ -10,6 +10,7 @@ distill new                    # start an object with no mesh
 distill open FILE              # open an object or a mesh
 distill export FILE DIR …      # open it and write the result as a mesh, and slices if asked for
 distill measure FILE …         # open it and measure the result
+distill mesh check FILE        # find what is wrong with a mesh, such as holes
 distill mcp                    # let an agent use the app, as an MCP server
 distill call METHOD [PARAMS]   # call an open window from a script
 ```
@@ -98,6 +99,9 @@ The files are first written next to `DIR`, and are moved into it once all of the
 complete. If an export fails partway, it leaves nothing in `DIR`. Existing files with the
 same names are replaced.
 
+If a mesh does not enclose a solid everywhere, a warning on stderr says why. It is written
+all the same. [`distill mesh check`](#distill-mesh-check-file) explains the problems.
+
 ## `distill measure FILE`
 
 Measures the result and prints the answer as one line of JSON. It gives the same
@@ -145,3 +149,29 @@ The numbers here are shortened. The answer has these fields:
 To measure the thickness of a wall, take a crossing's normal, reverse it, and send a ray
 into the wall in that direction. This ray crosses the wall at a right angle, which is the
 shortest way through.
+
+## `distill mesh check FILE`
+
+Finds what is wrong with an OBJ, STL or glTF mesh, and prints the answer as one line of
+JSON. The mesh can come from any program. The command needs neither a window nor a GPU.
+
+```sh
+$ distill mesh check out/cow.stl
+{"solid":true,"triangles":2391900,"parts":1,"open_edges":0,"crowded_edges":0,"turned_edges":0,"folds":0,"slivers":259}
+```
+
+The answer has these fields:
+
+| Field | Holds |
+| --- | --- |
+| `solid` | Whether it is clear everywhere what is inside the solid. This is so if the next three kinds of edges are all 0. |
+| `triangles` | How many triangles the mesh has. |
+| `parts` | How many separate parts the mesh has. Several are not a problem in themselves. |
+| `open_edges` | Edges with only one triangle, which are those around holes. |
+| `crowded_edges` | Edges with more than two triangles. |
+| `turned_edges` | Edges between two triangles of which one faces inwards. |
+| `folds` | Places where the surface goes back over itself, like paper with a crease. Most are too small to see. A CAD program may refuse them. |
+| `slivers` | Triangles that are at least 100 times as long as they are high. They are harmless in most programs. |
+
+Corners in the same place count as one, whatever the format says. The exit code is 0 even if
+there are problems. It is 1 if the file cannot be read, and the message on stderr says why.

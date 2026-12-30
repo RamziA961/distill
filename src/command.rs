@@ -234,10 +234,12 @@ impl From<Exported> for Outcome {
                 dir,
                 files,
                 about_size,
+                meshes,
             } => Self::Written {
                 dir,
                 files,
                 about_size,
+                meshes,
             },
             Exported::Slices { dir, count } => Self::Slices { dir, count },
         }

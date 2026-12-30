@@ -252,6 +252,7 @@ mod tests {
                     dir: path.clone(),
                     files: vec![path.clone()],
                     about_size: None,
+                    meshes: Vec::new(),
                 },
                 json!({ "dir": text, "files": [text] }),
             ),

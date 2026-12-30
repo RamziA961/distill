@@ -51,9 +51,10 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 - An export goes on in the background, so that the window does not freeze. `distill call`
   waits for it and prints the files. A client that talks to the window itself gets a number
   at once, such as `{"export": 0}`, and passes it to `distill/export` until that answers
-  with the files or the error. Until then, it answers `null`. While the steps or another
-  export are still running, an export is refused with the error code 3. Send it again until
-  it starts, as `distill call` does.
+  with the files or the error. For a mesh, the answer also says how sound it is, with the
+  [same fields](CLI.md#distill-mesh-check-file) as `distill mesh check`. Until then, it
+  answers `null`. While the steps or another export are still running, an export is refused
+  with the error code 3. Send it again until it starts, as `distill call` does.
 - `save` and the exports do not replace a file that is already there, unless you pass
   `overwrite`. The exceptions are the open object's own file and your own earlier exports
   from the same window, as long as nothing else has changed them.

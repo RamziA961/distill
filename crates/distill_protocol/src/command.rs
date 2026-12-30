@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::{EnumDiscriminants, EnumIter, EnumString, IntoStaticStr};
 
-use crate::Operation;
+use crate::{MeshReport, Operation};
 
 /// One thing to do to the open object. It carries everything it needs, so no dialog or question
 /// follows. In JSON, its name is in `command`, such as `{"command": "set_enabled", "step": 1,
@@ -91,7 +91,7 @@ pub enum Command {
         side: Option<Side>,
     },
     /// Makes a mesh of the result and writes it to a file. Answers with the file, and with what
-    /// the user has to know about its size, such as its unit.
+    /// the user has to know about its size, such as its unit, and with how sound the mesh is.
     ExportMesh {
         /// The folder to write into, which is created if it does not exist. By default, a new
         /// folder in `temp/`.
@@ -346,6 +346,9 @@ pub enum Outcome {
         /// What the user has to know about the size of an exported mesh.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about_size: Option<String>,
+        /// How sound each exported mesh is, in the order of `files`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        meshes: Vec<MeshReport>,
     },
     /// The folder that the slices were written into, and how many there are. They are named
     /// `<name>_<kind>_<layer>.png`.

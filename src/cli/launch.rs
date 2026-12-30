@@ -60,6 +60,22 @@ pub enum LaunchCommand {
     },
     #[command(flatten)]
     Job(Job),
+    /// Works on a mesh file, without a window or a GPU.
+    #[command(subcommand)]
+    Mesh(MeshCommand),
+}
+
+/// Something to do with a mesh file.
+#[derive(Subcommand, Clone, Debug, PartialEq)]
+pub enum MeshCommand {
+    /// Finds what is wrong with a mesh, such as holes.
+    ///
+    /// Prints one line of JSON, which counts each kind of problem. The mesh can come from any
+    /// program. The exit code is 1 only if the file cannot be read, and not if problems are found.
+    Check {
+        /// An OBJ, STL or glTF mesh.
+        file: PathBuf,
+    },
 }
 
 /// Something to do with an object once its pipeline has run. If a step that is switched on does
@@ -304,6 +320,19 @@ mod tests {
                 file: "cow.obj".into()
             })
         );
+    }
+
+    #[test]
+    fn a_mesh_is_checked_by_its_file() {
+        assert_eq!(
+            read("mesh check cow.stl").unwrap().command,
+            Some(LaunchCommand::Mesh(MeshCommand::Check {
+                file: "cow.stl".into()
+            }))
+        );
+        for line in ["mesh", "mesh check", "mesh cow.stl"] {
+            assert!(read(line).is_err(), "{line}");
+        }
     }
 
     #[test]
