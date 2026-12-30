@@ -38,11 +38,14 @@ pub fn card_memory(adapter: &wgpu::Adapter) -> Option<CardMemory> {
         used_here,
         budget,
     } = answer.filter(|answer| answer.total > 0)?;
+    // Without a graphics card, a driver can use the processor instead. It then has no memory of its
+    // own to count, and what it says is in use leaves out large blocks.
+    let is_card = info.device_type != wgpu::DeviceType::Cpu;
     Some(CardMemory {
         total,
         is_shared: info.device_type != wgpu::DeviceType::DiscreteGpu,
-        used_here,
-        used_elsewhere: budget.map(|budget| total.saturating_sub(budget)),
+        used_here: used_here.filter(|_| is_card),
+        used_elsewhere: (budget.filter(|_| is_card)).map(|budget| total.saturating_sub(budget)),
     })
 }
 
