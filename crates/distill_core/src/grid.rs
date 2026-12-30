@@ -23,9 +23,10 @@ pub struct SdfGrid {
     pub resolution: UVec3,
 }
 
-/// The most voxels a grid can have along any axis. Every GPU that wgpu supports can hold a 3D
-/// texture of this size.
-pub const MAX_AXIS_VOXELS: u32 = 2048;
+/// The most voxels a grid can have along any axis. This is twice the finest detail that the app
+/// offers, so a model that is up to about twice as long as it is wide gets all of that detail.
+/// Whether a GPU can hold a grid depends on more than this, and is checked for each one.
+pub const MAX_AXIS_VOXELS: u32 = 4096;
 
 /// Why an [`SdfGrid`] could not be fitted.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -188,7 +189,15 @@ mod tests {
     }
 
     #[test]
-    fn no_axis_has_more_voxels_than_a_texture_holds() {
+    fn a_long_box_gets_all_the_detail() {
+        let long = Aabb::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
+        let grid = SdfGrid::fit(&long, 2048, 8).unwrap();
+        let voxels = grid.resolution.as_dvec3().element_product();
+        assert!(voxels.cbrt() > 2000.0, "{}", grid.resolution);
+    }
+
+    #[test]
+    fn no_axis_has_too_many_voxels() {
         let needle = Aabb::new(Vec3::ZERO, Vec3::new(1000.0, 0.001, 0.001));
         let grid = SdfGrid::fit(&needle, 256, 8).unwrap();
         assert!(grid.resolution.max_element() <= MAX_AXIS_VOXELS);
@@ -197,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_grown_grid_keeps_its_voxels_where_they_were() {
-        let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::new(3.0, 1.0, 1.0));
+        let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::new(2.0, 1.0, 1.0));
         let grid = SdfGrid::fit(&bounds, 100, 4).unwrap();
         let (low, high) = (Vec3::new(0.3, 0.0, 1.7), Vec3::new(0.0, 0.01, 2.0));
         let grown = grid.grown(low, high);

@@ -3,6 +3,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use distill_bevy::BrickBudget;
 use distill_settings::{Agents, Grid, Settings};
 
 use crate::{
@@ -130,12 +131,17 @@ fn open(mut actions: MessageReader<Action>, mut page: ResMut<Page>, stored: Res<
     }
 }
 
-fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, mut stored: ResMut<Stored>) -> Result {
+fn draw(
+    mut contexts: EguiContexts,
+    mut page: ResMut<Page>,
+    mut stored: ResMut<Stored>,
+    budget: Res<BrickBudget>,
+) -> Result {
     let Some(edit) = &mut page.0 else {
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
-    let (closed, left) = dialog::modal(ctx, "settings", |ui, _| contents(ui, edit));
+    let (closed, left) = dialog::modal(ctx, "settings", |ui, _| contents(ui, edit, *budget));
     if closed || left {
         if edit.finish(&mut stored) {
             page.0 = None;
@@ -148,7 +154,7 @@ fn draw(mut contexts: EguiContexts, mut page: ResMut<Page>, mut stored: ResMut<S
 }
 
 /// Draws the page, with its tabs on the left, and returns whether it was closed.
-fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
+fn contents(ui: &mut egui::Ui, edit: &mut Edit, budget: BrickBudget) -> bool {
     ui.set_width(SIZE.x);
     theme::spaced(ui);
     theme::title(ui, "Settings");
@@ -167,7 +173,7 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         });
         ui.separator();
         ui.allocate_ui_with_layout(ui.available_size(), top_down, |ui| match edit.tab {
-            Tab::Grid => grid(ui, &mut edit.settings.grid),
+            Tab::Grid => grid(ui, &mut edit.settings.grid, details(budget)),
             Tab::Agents => agents(ui, &mut edit.settings.agents),
         });
     });
@@ -179,14 +185,34 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit) -> bool {
         .inner
 }
 
-/// The settings about the grid.
-fn grid(ui: &mut egui::Ui, settings: &mut Grid) {
-    let detail = StepSlider::new(&mut settings.detail, &Grid::DETAILS);
+/// The details that a model usually has room for if a field may use `budget`. In a browser these are
+/// all of them, because it does not say how much memory there is.
+fn details(budget: BrickBudget) -> &'static [u32] {
+    let all = &Grid::DETAILS;
+    if cfg!(target_family = "wasm") {
+        return all;
+    }
+    let most = budget.usual_resolution();
+    &all[..all.partition_point(|detail| *detail <= most).max(1)]
+}
+
+/// The settings about the grid, whose detail can be one of `details`.
+fn grid(ui: &mut egui::Ui, settings: &mut Grid, details: &[u32]) {
+    let detail = StepSlider::new(&mut settings.detail, details);
     ui.add(Setting::new(detail).named("Detail").about(
         "The model is held on a grid with about as many voxels as a cube with this many on each \
          side. A finer grid keeps thinner parts, in the view and in exports. Each step takes about \
          four times as much graphics memory, and more time.",
     ));
+    if let Some(last) = details.last()
+        && details.len() < Grid::DETAILS.len()
+    {
+        ui.add_space(space::MEDIUM);
+        theme::quiet(
+            ui,
+            &format!("Most models would not fit on this graphics card with more than {last}."),
+        );
+    }
 }
 
 /// The settings about agents.

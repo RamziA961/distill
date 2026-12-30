@@ -1,9 +1,13 @@
 //! How fine meshes are voxelized, how much memory their fields may use, and what to give up if
 //! they would use more.
 
-use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
-use distill_core::SdfGrid;
-use distill_gpu::SparseSdf;
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::*,
+    render::renderer::{RenderAdapter, RenderDevice},
+};
+use distill_core::{BRICK, SdfGrid};
+use distill_gpu::{SparseSdf, card_memory};
 
 /// How fine the voxels of every mesh are. The box around the mesh gets as many voxels as a cube
 /// with this many voxels along each side. The room that the steps need adds more voxels of the
@@ -31,9 +35,8 @@ impl Default for VoxelResolution {
 /// budget changes, meshes with a pipeline are fitted again. Other meshes use it the next time
 /// they are voxelized.
 ///
-/// The default is 256 MiB, or about 180,000 bricks. This is a starting point and not the result
-/// of measurements. A pipeline has about four fields, so it uses about 1 GiB, which a machine
-/// with 8 GB can spare. A GPU with more memory can be given more.
+/// The default is 256 MiB, or about 180,000 bricks. Most graphics cards can spare more:
+/// [`Self::of_card`] says how much.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrickBudget(pub u64);
 
@@ -44,6 +47,30 @@ impl Default for BrickBudget {
 }
 
 impl BrickBudget {
+    /// The budget for the graphics card of `adapter`. This is the default if the card does not say
+    /// how much memory it has, as in a browser, and never less than that.
+    ///
+    /// While a mesh is voxelized and its steps run, there are several fields at once, with
+    /// everything that is needed to make them. At its peak, this was measured to take up to ten
+    /// times as much as the bricks of one field. A twelfth of the card's memory therefore leaves
+    /// some of it for other programs. A card that shares the computer's memory gets half of that,
+    /// because all programs need that memory.
+    pub fn of_card(adapter: &RenderAdapter) -> Self {
+        let default = Self::default();
+        card_memory(adapter).map_or(default, |memory| {
+            let part = if memory.is_shared { 24 } else { 12 };
+            Self((memory.bytes / part).max(default.0))
+        })
+    }
+
+    /// The finest resolution at which a model usually fits in this budget. A model with a large
+    /// surface for its size, such as a lattice, only fits at a coarser one.
+    pub fn usual_resolution(self) -> u32 {
+        // The bricks that cover the six sides of a cube in two layers, at a resolution of 1.
+        let bricks = 6.0 * 2.0 / f64::from(BRICK).powi(2);
+        (f64::from(self.bricks()) / bricks).sqrt() as u32
+    }
+
     /// The most bricks that fit in this budget.
     pub fn bricks(self) -> u32 {
         (self.0 / BRICK_BYTES).min(u64::from(u32::MAX)) as u32
@@ -141,6 +168,12 @@ impl Coarsened {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_budget_is_for_a_finer_grid() {
+        let usual = |mib: u64| BrickBudget(mib << 20).usual_resolution();
+        assert_eq!([256, 1024, 2048].map(usual), [990, 1981, 2802]);
+    }
 
     #[test]
     fn meshes_are_voxelized_at_512_unless_set() {

@@ -3,6 +3,7 @@
 //! These tests are only built with the `gpu-tests` feature (`mise run test-gpu`), and fail
 //! without a GPU. CI runs most of them on a software GPU driver.
 
+mod card;
 mod exact;
 mod examples;
 mod field;

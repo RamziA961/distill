@@ -127,7 +127,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
     #[cfg(feature = "distill-dev")]
     app.add_plugins(wireframes);
     let is_empty = first.is_none() && job.is_none();
-    app.add_plugins(editing(first));
+    app.add_plugins((editing(first), gpu::MemoryPlugin));
     if is_empty {
         app.add_plugins(start::StartPlugin);
     }
