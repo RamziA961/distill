@@ -195,17 +195,17 @@ tools for what you see. For the field, these are:
   of the gaps on either side, measured along the surface's normal. Click to keep a
   measurement, which then updates as the model changes. On the cut face of a section, it
   measures across the wall that the cut shows.
-
-Some tools are for more than the field:
-
 - **Light from the camera**: makes the lights follow the camera, so that whatever you look
   at is well lit. Otherwise the lights stay in place and are brightest on the front of the
   model.
-- **Floor**: shows or hides the grid under the model's lowest point. The spacing of its
-  lines is in model units, and grows in powers of ten as you zoom out. Hover over the button
-  to see the current spacing. The red line is where Z is 0, and the blue line is where X
-  is 0. The floor is not drawn when you look from below, so that you can see the underside
-  of the model.
+
+For the source mesh, there is a **Wireframe**, which draws the edges of its triangles. They
+fade out where the triangles are too small to tell apart.
+
+Both have the **Floor**, a grid under the model's lowest point. The spacing of its lines is
+in model units, and grows in powers of ten as you zoom out. Hover over the button to see the
+current spacing. The red line is where Z is 0, and the blue line is where X is 0. The floor
+is not drawn when you look from below, so that you can see the underside of the model.
 
 The cube in the top right corner shows which way you are looking. Click a side, edge or
 corner of the cube to look from there. Drag the cube to turn the model, or click an arrow to

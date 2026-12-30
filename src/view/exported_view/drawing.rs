@@ -21,53 +21,19 @@ use bevy::{
 use distill_core::TriangleMesh;
 
 use super::problems::{Kind, Problem};
+use crate::view::triangles::{TriangleMaterial, usual_edge};
 
 pub(super) fn plugin(app: &mut App) {
-    embedded_asset!(app, "surface.wesl");
     embedded_asset!(app, "problem.wesl");
     embedded_asset!(app, "marker.wesl");
     app.add_plugins((
-        MaterialPlugin::<SurfaceMaterial>::default(),
         MaterialPlugin::<ProblemMaterial>::default(),
         MaterialPlugin::<MarkerMaterial>::default(),
     ));
 }
 
-/// Shades each triangle by the way it faces, and draws its edges.
-#[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
-pub(super) struct SurfaceMaterial {
-    /// 1 if the edges are drawn, or else 0.
-    #[uniform(0)]
-    pub(super) edges: f32,
-    /// About how long an edge is, in the units of the mesh.
-    #[uniform(0)]
-    edge_length: f32,
-}
-
-impl Material for SurfaceMaterial {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://distill/view/exported_view/surface.wesl".into()
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        "embedded://distill/view/exported_view/surface.wesl".into()
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    /// Draws the backs of triangles as well.
-    fn specialize(
-        _: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _: &MeshVertexBufferLayoutRef,
-        _: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
+/// The colour of the mesh.
+const COLOR: LinearRgba = LinearRgba::rgb(0.42, 0.47, 0.5);
 
 /// Draws the triangles and edges that are wrong, in front of the surface that they lie in.
 #[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
@@ -153,13 +119,6 @@ impl Drawing {
         let corners: Vec<Vec3> = triangles.flat_map(|t| [t.a, t.b, t.c]).collect();
         let surface = empty(PrimitiveTopology::TriangleList)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners);
-        let area: f32 = mesh
-            .iter_triangles()
-            .map(|t| t.area_normal().length())
-            .sum();
-        // In a grid of squares cut in two, the short edges are as long as the root of twice the area
-        // of a triangle.
-        let edge_length = (2.0 * area / mesh.triangles.len().max(1) as f32).sqrt();
         let marks = (problems.iter())
             .filter(|(_, problems)| !problems.is_empty())
             .map(|(kind, problems)| {
@@ -172,7 +131,7 @@ impl Drawing {
         Self {
             bounds: surface.get_aabb(),
             surface,
-            edge_length,
+            edge_length: usual_edge(mesh.iter_triangles()),
             marks: marks.collect(),
         }
     }
@@ -180,13 +139,7 @@ impl Drawing {
     /// Adds what draws the mesh to the entity `parent`.
     pub(super) fn spawn(self, world: &mut World, parent: Entity) {
         let surface = add(world, self.surface);
-        let shading = add(
-            world,
-            SurfaceMaterial {
-                edges: 0.0,
-                edge_length: self.edge_length,
-            },
-        );
+        let shading = add(world, TriangleMaterial::new(COLOR, self.edge_length));
         let mut surface = world.spawn((
             ChildOf(parent),
             Mesh3d(surface),

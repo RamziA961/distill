@@ -1,6 +1,7 @@
 //! The toolbar at the top of the 3D view, in the middle. It chooses the mode of the view, and has the
 //! tools of that mode. Those for the field are the way it is drawn, the section, the measuring tools
-//! and the light. The floor and the list of controls are there in every mode.
+//! and the light. Both meshes have a wireframe. The floor and the list of controls are there in every
+//! mode.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
@@ -26,6 +27,7 @@ use crate::{
         lighting::CameraLight,
         mode::{Mode, Modes, OFFERS_MESH_MODE},
         scene::{FloorSpacing, ShowFloor},
+        triangles::ShowEdges,
     },
 };
 
@@ -70,6 +72,7 @@ pub(super) struct Shown<'w, 's> {
     pub(super) mode: ResMut<'w, Mode>,
     pub(super) exported: Res<'w, ExportedView>,
     pub(super) mesh_tools: ResMut<'w, MeshTools>,
+    edges: ResMut<'w, ShowEdges>,
     modes: Modes<'w, 's>,
     pub(super) floor: ResMut<'w, ShowFloor>,
     pub(super) floor_spacing: Res<'w, FloorSpacing>,
@@ -103,6 +106,7 @@ pub(super) fn draw_toolbar(
     let current = *shown.mode;
     let mut mode = current;
     let mut mesh_tools = shown.mesh_tools.clone();
+    let mut edges = *shown.edges;
     let toolbar = egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
         .fixed_pos(egui::pos2(view.center().x, view.top() + MARGIN))
@@ -140,10 +144,13 @@ pub(super) fn draw_toolbar(
                             camera_light_toggle(ui, &mut camera_light.0, is_lit(chosen));
                         }
                         Mode::Mesh => {
-                            exported::tools(ui, &mut mesh_tools);
+                            exported::tools(ui, &mut mesh_tools, &mut edges.0);
                             ui.separator();
                         }
-                        Mode::Source => camera_light_toggle(ui, &mut camera_light.0, true),
+                        Mode::Source => {
+                            wireframe_toggle(ui, &mut edges.0);
+                            ui.separator();
+                        }
                     }
                     floor_toggle(ui, &mut floor.0, shown.floor_spacing.0);
                     if ui
@@ -166,6 +173,7 @@ pub(super) fn draw_toolbar(
     shown.preview.set_if_neq(chosen);
     shown.mode.set_if_neq(mode);
     shown.mesh_tools.set_if_neq(mesh_tools);
+    shown.edges.set_if_neq(edges);
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
     shown.camera_light.set_if_neq(camera_light);
@@ -211,6 +219,12 @@ fn camera_light_toggle(ui: &mut egui::Ui, on: &mut bool, lit: bool) {
         .inner
         .on_hover_text("Light from the camera")
         .on_disabled_hover_text("Light from the camera: this view is not lit");
+}
+
+/// A button that shows or hides the edges of the triangles of a mesh.
+pub(super) fn wireframe_toggle(ui: &mut egui::Ui, on: &mut bool) {
+    ui.toggle_value(on, Icon::Wireframe.large())
+        .on_hover_text("Wireframe: the edges of the triangles, once they are large enough to see");
 }
 
 /// A button that shows or hides the floor. It also says how far apart the floor's lines are.

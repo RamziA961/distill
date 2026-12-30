@@ -7,6 +7,7 @@ use strum::IntoEnumIterator;
 use super::{
     legends::{size_and_volume, swatch},
     progress::spinner,
+    toolbar::wireframe_toggle,
 };
 use crate::{
     lengths::Lengths,
@@ -45,7 +46,7 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
 }
 
 /// Draws the tools for the mesh.
-pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools) {
+pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) {
     if OFFERS_SHARP_EDGES {
         for (sharp, hint) in [
             (false, "Made from the voxels"),
@@ -56,8 +57,7 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools) {
         }
         ui.separator();
     }
-    ui.toggle_value(&mut tools.wireframe, Icon::Wireframe.large())
-        .on_hover_text("Wireframe: the edges of the triangles, once they are large enough to see");
+    wireframe_toggle(ui, edges);
     let is_on = tools.problems.is_some();
     let problems = ui.selectable_label(is_on, Icon::Problems.large());
     if problems

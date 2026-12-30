@@ -63,18 +63,16 @@ const RESULT: Layers = Layers {
 /// around its middle.
 const SOURCE_APART: f32 = 1.5;
 
+/// The colour of the source mesh. It is cooler than that of the result.
+const SOURCE_COLOR: Color = Color::srgb(0.42, 0.52, 0.66);
+
 /// The source mesh for renders. It is next to the result, while the window only shows one of the
 /// two at a time.
 #[derive(Component)]
 pub(super) struct RenderedSource;
 
 /// The window's source mesh when it has just been created, with what it draws and its parent.
-type NewSource = (
-    &'static SourceView,
-    &'static ChildOf,
-    &'static Mesh3d,
-    &'static MeshMaterial3d<StandardMaterial>,
-);
+type NewSource = (&'static SourceView, &'static ChildOf, &'static Mesh3d);
 
 /// A new preview or section.
 type NewResult = Or<(Added<RaymarchRenderTarget>, Added<SectionPlane>)>;
@@ -88,17 +86,19 @@ type NewSceneLight = (Added<DirectionalLight>, Without<RenderLayers>);
 /// The app's camera uses the default layer, so nothing changes for it.
 pub(super) fn layer_subjects(
     mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     sources: Query<NewSource, Added<SourceView>>,
     results: Query<Entity, NewResult>,
     lights: Query<Entity, NewSceneLight>,
 ) {
     let layers = |of: Layers| RenderLayers::from_layers(&[0, of.scene_lit, of.camera_lit]);
-    for (source, model, mesh, material) in &sources {
+    for (source, model, mesh) in &sources {
         commands.spawn((
             RenderedSource,
             model.clone(),
             mesh.clone(),
-            material.clone(),
+            // It is lit like the result, so that a picture shows how the two differ.
+            MeshMaterial3d(materials.add(SOURCE_COLOR)),
             Transform::from_translation(-Vec3::X * SOURCE_APART * source.longest),
             RenderLayers::from_layers(&[SOURCE.scene_lit, SOURCE.camera_lit]),
             // Its parent, the model, is not drawn itself and is hidden.

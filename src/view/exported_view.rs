@@ -20,7 +20,7 @@ use crate::{
         mode::{Mode, OFFERS_MESH_MODE, ShownIn},
     },
 };
-use drawing::{Drawing, MarkerMaterial, Marks, SurfaceMaterial};
+use drawing::{Drawing, MarkerMaterial, Marks};
 pub use problems::Kind;
 use problems::Problem;
 
@@ -52,7 +52,6 @@ impl Plugin for ExportedViewPlugin {
                     look_at_picked.before(CameraControls),
                     highlight_picked,
                     show_marks,
-                    show_edges,
                 )
                     .run_if(changed),
             )
@@ -120,24 +119,12 @@ impl ExportedView {
 }
 
 /// What the user has chosen to see of the exported mesh.
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct MeshTools {
     /// Whether the mesh is made with sharp edges.
     pub sharp_edges: bool,
-    /// Whether the edges of its triangles are drawn.
-    pub wireframe: bool,
     /// The tool that marks what is wrong, if it is on.
     pub problems: Option<Marking>,
-}
-
-impl Default for MeshTools {
-    fn default() -> Self {
-        Self {
-            sharp_edges: false,
-            wireframe: true,
-            problems: None,
-        }
-    }
 }
 
 /// Which problems the user has asked to see. At first, none are marked.
@@ -368,21 +355,5 @@ fn show_marks(tools: Res<MeshTools>, mut marks: Query<(&Marks, &mut Visibility)>
             true => Visibility::Inherited,
             false => Visibility::Hidden,
         });
-    }
-}
-
-/// Draws the edges of the triangles while the wireframe is on.
-fn show_edges(
-    tools: Res<MeshTools>,
-    surfaces: Query<&MeshMaterial3d<SurfaceMaterial>>,
-    mut materials: ResMut<Assets<SurfaceMaterial>>,
-) {
-    let edges = f32::from(u8::from(tools.wireframe));
-    for MeshMaterial3d(surface) in &surfaces {
-        if let Some(mut surface) = materials.get_mut(surface)
-            && surface.edges != edges
-        {
-            surface.edges = edges;
-        }
     }
 }

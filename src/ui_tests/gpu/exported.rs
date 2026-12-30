@@ -51,7 +51,6 @@ fn the_toolbar_has_the_tools_of_the_mode() {
     let mut app = unsound();
     let [section, wireframe] = [Icon::Section, Icon::Wireframe].map(Icon::glyph);
     assert!(app.shows(wireframe) && !app.shows(section));
-    assert!(app.app.world().resource::<MeshTools>().wireframe);
     assert!(!app.shows(CROWDED));
 
     app.click(Icon::Problems.glyph());
