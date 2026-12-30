@@ -13,7 +13,7 @@
 mod flips;
 mod joined;
 
-use distill_core::{Field, SdfGrid, SparseField, TriangleMesh, surface_nets_with_cells};
+use distill_core::{Field, SdfGrid, SparseField, SurfaceNet, TriangleMesh};
 use futures_lite::future::yield_now;
 use glam::{Vec3, Vec4};
 
@@ -117,12 +117,12 @@ impl ExactSurface {
             device,
             queue,
         };
-        let (mut mesh, cells) = surface_nets_with_cells(&Field::sparse(field));
-        let corners = cells.iter().map(|cell| self.grid.voxel_center(*cell));
+        let mut net = SurfaceNet::new(&Field::sparse(field));
+        let corners = net.cells().iter().map(|cell| self.grid.voxel_center(*cell));
         let placed = surface.run(&self.place, corners.collect()).await?;
         // Where the grid's surface and the exact one lie on different sides of a voxel, a cell may
         // have no crossing. The vertex of the usual mesh is then a good place to start.
-        let starts = (placed.iter().zip(&mesh.positions)).map(|(placed, usual)| {
+        let starts = (placed.iter().zip(&net.positions)).map(|(placed, usual)| {
             if placed.w < 0.0 {
                 *usual
             } else {
@@ -130,7 +130,8 @@ impl ExactSurface {
             }
         });
         let settled = surface.run(&self.settle, starts.collect()).await?;
-        mesh.positions = settled.iter().map(|point| point.truncate()).collect();
+        net.positions = settled.iter().map(|point| point.truncate()).collect();
+        let mut mesh = net.into_mesh();
         flips::follow_edges(&mut mesh, self.grid.voxel_size, &surface).await?;
         Ok(mesh)
     }

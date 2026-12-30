@@ -146,6 +146,10 @@ not work for every object yet. These decisions shape it:
 - **The grid still finds the surface.** It says which cells the surface passes through, and
   only the vertices are placed exactly. This is quick, and the exact mesh has the same parts
   as the preview. A detail too small for the grid is missing from both.
+- **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
+  vertices lie in one line, and a few of the thin triangles between them fold back on their
+  neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would
+  avoid more, but would take them off the surface.
 - **Not every pipeline can be joined.** A script that reads its input at many points runs
   all the steps before it once for each, and this multiplies with every such script. Past a
   limit, the step is refused by name. Built-in steps and imported meshes are not functions
