@@ -6,12 +6,8 @@ description = "What distill's app and its clients share because they run on the 
 
 [dependencies]
 dirs = { workspace = true }
-distill_format = { path = "../distill_format" }
 distill_protocol = { path = "../distill_protocol" }
+distill_settings = { path = "../distill_settings" }
 interprocess = "2.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[dev-dependencies]
-distill_format = { path = "../distill_format", features = ["check"] }
-schemars = { workspace = true }

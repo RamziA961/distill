@@ -68,22 +68,28 @@ pub(super) fn contents(
             ui.toggle_value(&mut editor.show_pipeline, Icon::Pipeline.glyph())
                 .on_hover_text("Pipeline");
             ui.separator();
-            // Agents cannot reach the website, and all settings are about them.
+            action_button(ui, Icon::Settings, Action::Settings, requests);
+            // Agents cannot reach the website.
             if !cfg!(target_family = "wasm") {
-                for (icon, action) in [
-                    (Icon::Settings, Action::Settings),
-                    (Icon::Agent, Action::ConnectAgent),
-                ] {
-                    let button = ui.button(icon.glyph());
-                    if button.on_hover_text(action.hint()).clicked() {
-                        requests.write(action);
-                    }
-                }
-                ui.separator();
+                action_button(ui, Icon::Agent, Action::ConnectAgent, requests);
             }
+            ui.separator();
             frame_rate::label(ui, editor.frame_rate);
         });
     });
+}
+
+/// A button with an icon that asks for `action`.
+fn action_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    action: Action,
+    requests: &mut MessageWriter<Action>,
+) {
+    let button = ui.button(icon.glyph());
+    if button.on_hover_text(action.hint()).clicked() {
+        requests.write(action);
+    }
 }
 
 /// The menu to start, open, import and save an object. Saving is only possible if one is open.

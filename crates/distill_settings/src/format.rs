@@ -1,5 +1,5 @@
-//! How the settings are written in `settings.json`. Only this module and the formats in it know
-//! that there are versions. The rest of the app reads and changes [`Settings`].
+//! How the settings are written, which is as JSON. Only this module and the formats in it know
+//! that there are versions. Everything else reads and changes [`Settings`].
 //!
 //! Each format is a module with everything that a file in it contains, as plain data without
 //! defaults or checks. It describes files that exist, so it must not change.
@@ -11,7 +11,7 @@ use distill_format::{Contents, Format};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use super::{Agents, Settings};
+use super::{Agents, Grid, Settings};
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +25,7 @@ distill_format::formats! {
 /// The name of the format's number in the file.
 const FORMAT: &str = "format";
 
-/// The contents of a file.
+/// The settings as they are written.
 struct Json<'a>(&'a Value);
 
 impl Contents for Json<'_> {
@@ -44,7 +44,7 @@ impl Contents for Json<'_> {
     }
 }
 
-/// All that is stored in the file, in the newest format. This can be more than this version of
+/// All that is stored, in the newest format. This can be more than this version of
 /// distill knows, as a newer one may have added to it.
 pub struct Stored(Value);
 
@@ -55,8 +55,12 @@ impl Default for Stored {
 }
 
 impl Stored {
-    /// Reads `text`, whichever version of distill wrote it.
-    pub fn read(text: &[u8]) -> io::Result<Self> {
+    /// Reads `text`, whichever version of distill wrote it. Without a text, nothing is stored yet,
+    /// so all settings are the defaults.
+    pub fn read(text: Option<&[u8]>) -> io::Result<Self> {
+        let Some(text) = text else {
+            return Ok(Self::default());
+        };
         let stored: Map<String, Value> = serde_json::from_slice(text)?;
         let stored = Value::Object(stored);
         let settings: Newest = distill_format::read(&Json(&stored))?;
@@ -73,12 +77,22 @@ impl Stored {
         Ok(Json(&self.0).parse::<Newest>()?.into())
     }
 
-    /// Changes what differs between `before` and `after`, and leaves the rest as it is.
-    pub fn change(&mut self, before: &Settings, after: &Settings) {
-        copy_changes(&value(before), &value(after), &mut self.0);
+    /// Reads `text`, and changes what differs between `before` and `after`. Everything else in it
+    /// stays as it is: another window may have changed it, or a newer version of distill may have
+    /// added it. A damaged text is replaced, but one that a newer version of distill has written in
+    /// another format is not.
+    pub fn changed(text: Option<&[u8]>, before: &Settings, after: &Settings) -> io::Result<Self> {
+        match Self::read(text) {
+            Ok(mut stored) => {
+                copy_changes(&value(before), &value(after), &mut stored.0);
+                Ok(stored)
+            }
+            Err(error) if is_damaged(&error) => Ok(Self::from(after)),
+            Err(error) => Err(error),
+        }
     }
 
-    /// What to write to the file.
+    /// The text to store.
     pub fn text(&self) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec_pretty(&self.0)?)
     }
@@ -90,6 +104,12 @@ impl From<&Settings> for Stored {
         stored.0[FORMAT] = Newest::NUMBER.into();
         stored
     }
+}
+
+/// Whether a text does not have settings in it, as opposed to ones in a newer format.
+fn is_damaged(error: &io::Error) -> bool {
+    use io::ErrorKind::{InvalidData, UnexpectedEof};
+    matches!(error.kind(), InvalidData | UnexpectedEof)
 }
 
 /// All of the `settings` as they are written, with those that are the defaults.
@@ -119,8 +139,11 @@ fn copy_changes(before: &Value, after: &Value, stored: &mut Value) {
 }
 
 impl From<&Settings> for v1::Settings {
-    fn from(Settings { agents }: &Settings) -> Self {
+    fn from(Settings { grid, agents }: &Settings) -> Self {
         Self {
+            grid: Some(v1::Grid {
+                detail: Some(grid.detail),
+            }),
             agents: Some(v1::Agents {
                 enabled: Some(agents.enabled),
                 max_windows: Some(agents.max_windows),
@@ -132,6 +155,12 @@ impl From<&Settings> for v1::Settings {
 impl From<v1::Settings> for Settings {
     fn from(stored: v1::Settings) -> Self {
         let mut settings = Self::default();
+        if let Some(v1::Grid { detail }) = stored.grid {
+            let [least, .., most] = Grid::DETAILS;
+            let detail = detail.unwrap_or(settings.grid.detail);
+            // Someone may have written another number by hand.
+            settings.grid.detail = detail.clamp(least, most);
+        }
         if let Some(v1::Agents {
             enabled,
             max_windows,

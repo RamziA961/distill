@@ -57,6 +57,7 @@ mod pace;
 mod recovery;
 #[cfg(not(target_family = "wasm"))]
 mod remote;
+mod settings;
 mod ui;
 #[cfg(test)]
 mod ui_tests;
@@ -154,9 +155,13 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
             remote::DistillRemotePlugin,
         ));
     }
-    #[cfg(not(target_family = "wasm"))]
-    match distill_local::settings::SettingsFile::users() {
-        Some(file) => _ = app.add_plugins(ui::settings::SettingsPlugin { file }),
+    match settings::users_place() {
+        Some(place) => {
+            _ = app.add_plugins((
+                settings::SettingsPlugin { place },
+                ui::settings::SettingsPagePlugin,
+            ))
+        }
         None => warn!("There is nowhere to keep the settings in."),
     }
 

@@ -7,6 +7,7 @@ description = "The MCP server of distill, which drives its windows through their
 [dependencies]
 distill_local = { path = "../distill_local" }
 distill_protocol = { path = "../distill_protocol" }
+distill_settings = { path = "../distill_settings" }
 rmcp = { version = "3.13.0", default-features = false, features = ["server", "transport-io"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

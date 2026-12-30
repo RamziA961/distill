@@ -67,10 +67,12 @@ recorded in the same way, along with whether the user or an agent made it.
 
 ## The editor
 
-The panels are drawn with `bevy_egui`, which only the app uses. Buttons and keys send
-commands. File dialogs and the question about unsaved changes come before the command is
-sent. The question comes last, after a file has been picked, so that the answer applies to
-the object as it is at that moment.
+The panels are drawn with `bevy_egui`, which only the app uses. They are put together from
+the parts in `src/ui/theme`. A control there is an egui widget, which is first described and
+then added, as in `ui.add(Button::primary("Export").full_width())`, so that controls can be
+combined. Buttons and keys send commands. File dialogs and the question about unsaved
+changes come before the command is sent. The question comes last, after a file has been
+picked, so that the answer applies to the object as it is at that moment.
 
 Three rules keep the window easy to learn:
 

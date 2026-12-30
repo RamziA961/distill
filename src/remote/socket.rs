@@ -96,8 +96,9 @@ mod tests {
     use std::{thread, time::Duration};
 
     use bevy_remote::RemotePlugin;
-    use distill_local::settings::{AGENTS_OFF, Settings};
+    use distill_local::settings::AGENTS_OFF;
     use distill_protocol::method;
+    use distill_settings::{Settings, SettingsPlace};
     use serde_json::json;
 
     use super::*;
