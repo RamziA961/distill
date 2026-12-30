@@ -76,7 +76,7 @@ fn describe(work: &Work, name: impl Fn(usize) -> Option<String>) -> String {
 
 /// Three quarters of a circle that turn once per second. egui's own spinner shrinks to a dot as
 /// it turns.
-fn spinner(ui: &mut egui::Ui) {
+pub(super) fn spinner(ui: &mut egui::Ui) {
     const POINTS: usize = 32;
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SPINNER_SIZE), egui::Sense::hover());
     let stroke = egui::Stroke::new(2.5, ui.visuals().text_color());

@@ -83,6 +83,29 @@ pub fn messages<'a>(
     });
 }
 
+/// A line of text that is written straight over the 3D view. It is dimmed if it is `outdated`, and
+/// pointing at it shows `hint`. The letters are bright and have a dark outline, because the model can
+/// be behind them.
+pub fn over_view(ui: &mut egui::Ui, line: String, outdated: bool, hint: &str) {
+    // The outline goes below the text, but its place is only known once the text is there.
+    let outline = ui.painter().add(egui::Shape::Noop);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let letters = (ui.painter()).layout_no_wrap(line.clone(), font, text::OUTLINE);
+
+    let text = egui::RichText::new(line);
+    let text = if outdated { text.weak() } else { text.strong() };
+    let label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+    let label = ui.add(label.selectable(false)).on_hover_text(hint);
+
+    let around = (0..8).map(|i| egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4));
+    let copies = around.map(|away| {
+        let place = label.rect.min + 1.2 * away;
+        egui::Shape::galley(place, letters.clone(), text::OUTLINE)
+    });
+    ui.painter()
+        .set(outline, egui::Shape::Vec(copies.collect()));
+}
+
 /// Shows `contents` on a background of its own, which has the tint of `role`.
 pub fn card(ui: &mut egui::Ui, role: Role, contents: impl FnOnce(&mut egui::Ui)) {
     boxed(ui, role.tint(), padding::CARD, contents);

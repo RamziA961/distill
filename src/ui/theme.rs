@@ -19,7 +19,8 @@ pub use palette::{
     surface, text,
 };
 pub use parts::{
-    Art, Tone, card, choice_card, code_box, message, messages, picture, quiet, spaced, tab, title,
+    Art, Tone, card, choice_card, code_box, message, messages, over_view, picture, quiet, spaced,
+    tab, title,
 };
 
 /// The size of titles, in logical pixels. Other text has the sizes of egui.

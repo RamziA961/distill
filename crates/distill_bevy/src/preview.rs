@@ -12,7 +12,7 @@ mod section_plane;
 mod view;
 
 pub use field_binding::FieldBinding;
-pub use raymarch::RaymarchRenderTarget;
+pub use raymarch::{GridOutline, RaymarchRenderTarget};
 pub use raymarch_material::{MAX_MARCH_STEEPNESS, RaymarchMaterialExtension, march_steepness};
 pub use section::{
     SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SectionAxis, SectionView,

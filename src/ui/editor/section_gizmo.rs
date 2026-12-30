@@ -11,7 +11,7 @@ use distill_bevy::{SectionPlane, SectionView};
 
 use crate::view::{
     camera::pointer::{CameraView, ViewPointer, ViewPointerTaken},
-    source_view::result_is_shown,
+    mode::in_field_mode,
 };
 use handles::{Handles, Part, PlaneAxes};
 
@@ -40,7 +40,7 @@ impl Plugin for SectionGizmoPlugin {
             .add_systems(
                 Update,
                 drag_section
-                    .run_if(result_is_shown)
+                    .run_if(in_field_mode)
                     .in_set(SectionHandles)
                     .before(crate::view::camera::CameraControls),
             );

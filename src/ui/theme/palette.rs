@@ -65,6 +65,8 @@ pub mod text {
     pub const PLAIN: Color32 = Color32::from_gray(140);
     pub const STRONG: Color32 = Color32::WHITE;
     pub const QUIET: Color32 = Color32::from_gray(150);
+    /// Around text that is written over the 3D view.
+    pub const OUTLINE: Color32 = Color32::from_black_alpha(200);
 }
 
 /// What lies behind everything else.

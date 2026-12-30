@@ -126,7 +126,7 @@ pub fn not_solid(report: &MeshReport) -> Option<String> {
 }
 
 /// The mesh of the surface in `read`.
-async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
+pub(super) async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
     match &read.exact {
         None => Ok(surface_nets(&Field::sparse(&read.field))),
         Some(exact) => (exact.mesh(&read.field).await).map_err(|error| {

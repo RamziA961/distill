@@ -17,6 +17,7 @@ use distill_bevy::{PipelineStep, SCRIPT_EXTENSION};
 
 use crate::{object::EditingPlugin, ui::theme};
 
+mod exported;
 mod frame_rate;
 mod highlight;
 mod layout;

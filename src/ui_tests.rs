@@ -234,6 +234,13 @@ impl TestApp {
         self.click_in(place);
     }
 
+    /// Chooses the mode of the 3D view whose button has this `icon`.
+    fn enter(&mut self, icon: Icon) {
+        self.click(icon.glyph());
+        // The toolbar has other tools now, and takes a few frames to find its place.
+        self.settle();
+    }
+
     /// The places of the lists that show `shown`, from the top.
     fn lists_of(&self, shown: &str) -> Vec<Rect> {
         let drawn = self.drawn();

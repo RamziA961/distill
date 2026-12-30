@@ -1,80 +1,129 @@
-//! Exports while the window keeps drawing.
+//! Exports, and meshes for the window, that are made while the window keeps drawing.
 
 use std::ops::ControlFlow;
 
 use bevy::{
     prelude::*,
     render::renderer::RenderDevice,
-    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
+    tasks::{
+        AsyncComputeTaskPool, BoxedFuture, Task, block_on, futures_lite::future::yield_now,
+        poll_once,
+    },
 };
+use distill_core::TriangleMesh;
 use distill_gpu::PendingSparseRead;
 
 use super::{
-    ExportRequest, Exported, Exporting,
+    Copies, ExportRequest, Exported, ReadBack,
     closing::{Closing, closed_first},
-    start_export,
+    export, start_copies, start_export,
 };
 use crate::{error::UserError, files::Writer};
 
-/// An export that goes on by itself, as long as [`Self::advance`] is called in each frame. It
-/// never waits for the GPU, and makes and writes the files on another thread. Dropping it stops
-/// it.
-pub struct Background(Stage);
+/// Work on the result that goes on by itself and ends with a `T`, as long as [`Self::advance`] is
+/// called in each frame. It never waits for the GPU, and does the rest on another thread. Dropping it
+/// stops it.
+pub struct Background<T>(Stage<T>);
 
-enum Stage {
+enum Stage<T> {
     /// Reading the result back from the GPU.
-    Reading(Box<(Exporting, Writer)>),
-    /// Making and writing the files.
-    Writing(Task<Finished>, Closing),
+    Reading(Copies, Work<T>),
+    /// Working on it, such as making and writing the files.
+    Working(Task<T>, Closing),
 }
+
+/// What to do with the fields once they have been read, or with the error if they could not be.
+type Work<T> = Box<
+    dyn FnOnce(Result<Vec<ReadBack>, UserError>, Closing) -> BoxedFuture<'static, T> + Send + Sync,
+>;
 
 /// What an export wrote, or why it failed, and the writer, which knows the files it wrote.
 pub type Finished = (Result<Exported, UserError>, Writer);
 
-impl Background {
-    /// Starts to export what `request` asks for. The files are written with `writer`.
-    pub fn start(
-        world: &mut World,
-        request: ExportRequest,
-        writer: Writer,
-    ) -> Result<Self, UserError> {
-        let exporting = start_export(world, request)?;
-        Ok(Self(Stage::Reading(Box::new((exporting, writer)))))
-    }
-
+impl<T: Send + 'static> Background<T> {
     /// Goes on as far as possible without waiting, and returns the result once it is done.
-    pub fn advance(self, device: &RenderDevice) -> ControlFlow<Finished, Self> {
+    pub fn advance(self, device: &RenderDevice) -> ControlFlow<T, Self> {
         match self.0 {
-            Stage::Reading(reading) => match reading.0.is_ready(device) {
-                Ok(false) => ControlFlow::Continue(Self(Stage::Reading(reading))),
-                Ok(true) => {
-                    let (exporting, mut writer) = *reading;
-                    let closing = exporting.closing.clone();
-                    let write = async move {
-                        let read = PendingSparseRead::finish;
-                        (exporting.finish(&mut writer, read).await, writer)
-                    };
-                    let task = AsyncComputeTaskPool::get().spawn(write);
-                    ControlFlow::Continue(Self(Stage::Writing(task, closing)))
+            Stage::Reading(copies, work) => {
+                let ready = copies.is_ready(device);
+                if ready == Ok(false) {
+                    return ControlFlow::Continue(Self(Stage::Reading(copies, work)));
                 }
-                Err(error) => ControlFlow::Break((Err(error), reading.1)),
-            },
-            Stage::Writing(mut task, closing) => match block_on(poll_once(&mut task)) {
+                let closing = Closing::default();
+                let for_work = closing.clone();
+                let task = AsyncComputeTaskPool::get().spawn(async move {
+                    let fields = ready.and_then(|_| copies.read(PendingSparseRead::finish));
+                    work(fields, for_work).await
+                });
+                ControlFlow::Continue(Self(Stage::Working(task, closing)))
+            }
+            Stage::Working(mut task, closing) => match block_on(poll_once(&mut task)) {
                 Some(finished) => ControlFlow::Break(finished),
-                None => ControlFlow::Continue(Self(Stage::Writing(task, closing))),
+                None => ControlFlow::Continue(Self(Stage::Working(task, closing))),
             },
         }
+    }
+}
+
+impl Background<Finished> {
+    /// Starts to export what `request` asks for. The files are written with `writer`.
+    pub fn export(
+        world: &mut World,
+        request: ExportRequest,
+        mut writer: Writer,
+    ) -> Result<Self, UserError> {
+        let (copies, exporting) = start_export(world, request)?;
+        let write: Work<Finished> = Box::new(|fields, closing| {
+            Box::pin(async move {
+                let written = match fields {
+                    Ok(fields) => exporting.write(fields, &mut writer, &closing).await,
+                    Err(error) => Err(error),
+                };
+                (written, writer)
+            })
+        });
+        Ok(Self(Stage::Reading(copies, write)))
     }
 
     /// Lets files that are being written finish, which the app does before it closes, and returns
     /// what was written. An export that has not got that far is dropped.
     pub fn finish_writing(self) -> Result<Exported, UserError> {
         match self.0 {
-            Stage::Reading(_) => Err(closed_first()),
-            Stage::Writing(task, closing) => {
+            Stage::Reading(..) => Err(closed_first()),
+            Stage::Working(task, closing) => {
                 closing.begin();
                 block_on(task).0
             }
         }
+    }
+}
+
+impl<T: Send + 'static> Background<Result<T, UserError>> {
+    /// Starts to make the mesh that an export would write, in model units, with `sharp_edges` or
+    /// not. Nothing is written: `use_mesh` gets the mesh, on the other thread.
+    pub fn mesh(
+        world: &mut World,
+        sharp_edges: bool,
+        use_mesh: impl FnOnce(TriangleMesh) -> T + Send + Sync + 'static,
+    ) -> Result<Self, UserError> {
+        let copies = start_copies(world, sharp_edges)?;
+        let make: Work<Result<T, UserError>> = Box::new(move |fields, _| {
+            Box::pin(async move {
+                // Work that was dropped stops where it yields.
+                yield_now().await;
+                let read = fields?.swap_remove(0);
+                let mesh = export::mesh(&read).await?;
+                // The fields can be much larger than the mesh.
+                drop(read);
+                if mesh.is_empty() {
+                    return Err(UserError::new(
+                        "Nothing to export: the result has no surface.",
+                    ));
+                }
+                yield_now().await;
+                Ok(use_mesh(mesh))
+            })
+        });
+        Ok(Self(Stage::Reading(copies, make)))
     }
 }
