@@ -28,6 +28,8 @@ use crate::{
     },
 };
 
+const LABEL: &str = "distill exact";
+
 /// Must match `@workgroup_size` in `contour.wesl`.
 const WORKGROUP_SIZE: u32 = 64;
 
@@ -84,12 +86,11 @@ impl ExactSurface {
     ) -> Result<Self, ExactError> {
         let modules = joined::join(steps, grid, blank)?;
         let joined = shaders::compile_with(shaders::CONTOUR.source, &modules)?;
-        let label = "distill exact";
-        let layout = group_layout(device, label, &[uniform(0), read_write(1)]);
-        let pipelines = pipeline_layout(device, label, &[Some(&layout)]);
+        let layout = group_layout(device, LABEL, &[uniform(0), read_write(1)]);
+        let pipelines = pipeline_layout(device, LABEL, &[Some(&layout)]);
         let entry_points = ["place", "settle", "measure"];
         let [place, settle, measure] =
-            checked_pipelines(device, label, &pipelines, joined, entry_points, &[])
+            checked_pipelines(device, LABEL, &pipelines, joined, entry_points, &[])
                 .await
                 .map_err(|error| ExactError::Pipeline(error.to_string()))?;
         Ok(Self {
@@ -155,21 +156,20 @@ impl OnGpu<'_> {
         pipeline: &wgpu::ComputePipeline,
         points: Vec<Vec4>,
     ) -> Result<Vec<Vec4>, ReadbackError> {
-        let label = "distill exact";
-        let voxel = uniform_buffer(self.device, label, &[self.exact.grid.voxel_size.to_bits()]);
+        let voxel = uniform_buffer(self.device, LABEL, &[self.exact.grid.voxel_size.to_bits()]);
         let mut answers = Vec::with_capacity(points.len());
         for part in points.chunks(POINTS_AT_ONCE) {
             let count = part.len() as u32;
             let part: Vec<[f32; 4]> = part.iter().map(|p| p.to_array()).collect();
             let buffer = filled_buffer(
                 self.device,
-                label,
+                LABEL,
                 bytemuck::cast_slice(&part),
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             );
-            let readback = readback_buffer(self.device, label, buffer.size());
+            let readback = readback_buffer(self.device, LABEL, buffer.size());
             let buffers = [(0, &voxel), (1, &buffer)];
-            let group = buffer_group(self.device, label, &self.exact.layout, &buffers);
+            let group = buffer_group(self.device, LABEL, &self.exact.layout, &buffers);
             let mut encoder = self.device.create_command_encoder(&Default::default());
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());

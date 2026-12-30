@@ -315,3 +315,58 @@ fn a_step_that_asks_which_way_the_surface_faces_gets_the_exact_answer() {
     let [_, exact] = meshes(&[first, raised], &grid, distance);
     assert_vertices_on(&exact, &grid, distance);
 }
+
+/// Steps in front that do not touch a shape make no difference to it, however long they are. An AMD
+/// driver used to compile long pipelines wrongly, and the mesh was then ragged along its edges.
+#[test]
+fn long_steps_before_a_shape_do_not_change_it() {
+    let grid = grid(0.8);
+    let (axis, half) = (
+        Vec3::new(1.0, 2.0, 3.0).normalize(),
+        Vec3::new(0.5, 0.35, 0.4),
+    );
+    let distance = |p: Vec3| cuboid(turned_back(p, axis, 0.7), half);
+    let shape = "import distill::sdf::{box, op_union};
+        import distill::space::rotate;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.7);
+            return op_union(d, box(q, vec3<f32>(0.5, 0.35, 0.4)));
+        }";
+    // Rough, curved horns, far outside the grid.
+    let rough = "import distill::pattern::cells;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.02 * cells(p / 0.1); }";
+    let horns = "import distill::sdf::op_union;
+        fn horn(q: vec3<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+            var best = 1e6;
+            var before = a;
+            for (var i = 1; i <= 16; i++) {
+                let t = f32(i) / 16.0;
+                let next = mix(mix(a, b, t), mix(b, c, t), t);
+                let side = next - before;
+                let h = clamp(dot(q.xy - before, side) / dot(side, side), 0.0, 1.0);
+                let radius = mix(0.2, 0.02, pow((f32(i) - 1.0 + h) / 16.0, 1.15));
+                best = min(best, length(vec3<f32>(q.xy - before - side * h, q.z * 1.1)) - radius);
+                before = next;
+            }
+            return best / 1.1;
+        }
+        fn hand(q: vec3<f32>) -> f32 {
+            let one = horn(q, vec2<f32>(5.0, 5.0), vec2<f32>(6.0, 7.0), vec2<f32>(4.0, 8.0));
+            let two = horn(q, vec2<f32>(5.5, 4.0), vec2<f32>(6.5, 4.1), vec2<f32>(7.0, 5.0));
+            let three = horn(q, vec2<f32>(4.0, 3.0), vec2<f32>(5.0, 2.8), vec2<f32>(5.5, 3.5));
+            return min(one, min(two, three));
+        }
+        fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
+            let q = vec3<f32>(abs(p.x), p.yz);
+            return vec3<f32>(q.x * sin(by) + q.z * cos(by), q.y, q.x * cos(by) - q.z * sin(by));
+        }
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            return op_union(d, min(hand(turned(p, 1.0)), hand(turned(p, 2.4))));
+        }";
+    let [_, alone] = meshes(&[shape], &grid, distance);
+    let [_, after] = meshes(&[rough, horns, shape], &grid, distance);
+    let (alone, _) = faces_off(&alone, &grid, distance);
+    let (after, _) = faces_off(&after, &grid, distance);
+    eprintln!("faces are off by {alone} voxels, and by {after} after long steps");
+    assert!((after - alone).abs() < 1e-5, "{after} instead of {alone}");
+}
