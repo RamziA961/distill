@@ -7,6 +7,7 @@
 //!
 //! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or button
 //!   would.
+//! - `export` says whether an export has finished that a command started, and what it wrote.
 //! - `status`, `measure` and `library` answer questions about the open object, its field, and the
 //!   modules that scripts can import.
 //! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window. The
@@ -35,12 +36,14 @@ use serde_json::{Value, json};
 use crate::{
     action::Action,
     command,
+    error::UserError,
     object::Actor,
     output::new_output_dir,
     view::camera::{MainCamera, orbit::OrbitCamera},
 };
 
 mod capture;
+mod export;
 mod library;
 pub use library::library;
 mod measure;
@@ -60,6 +63,7 @@ impl Plugin for DistillRemotePlugin {
             RemotePlugin::default()
                 .with_method_main(method::SCREENSHOT, screenshot)
                 .with_method_main(method::COMMAND, command)
+                .with_method_main(method::EXPORT, export::export)
                 .with_method_main(method::ACTION, action)
                 .with_method_main(method::CAMERA, camera)
                 .with_method_main(method::RENDER, render::render)
@@ -117,6 +121,18 @@ fn refused(message: &str) -> BrpError {
     BrpError {
         code: REFUSED,
         message: message.to_string(),
+        data: None,
+    }
+}
+
+/// The error for a command that failed.
+fn failed(error: &UserError) -> BrpError {
+    BrpError {
+        code: match error.is_not_ready() {
+            true => NOT_READY,
+            false => COMMAND_FAILED,
+        },
+        message: error.to_string(),
         data: None,
     }
 }
@@ -183,14 +199,7 @@ fn save_png(image: &Image, path: &Path) -> Result<(), Box<dyn std::error::Error>
 
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let command: Command = parse(params)?;
-    let outcome = command::run_by(world, command, Actor::Agent).map_err(|error| BrpError {
-        code: match error.is_not_ready() {
-            true => NOT_READY,
-            false => COMMAND_FAILED,
-        },
-        message: error.to_string(),
-        data: None,
-    })?;
+    let outcome = command::run_by(world, command, Actor::Agent).map_err(|error| failed(&error))?;
     answer(outcome)
 }
 

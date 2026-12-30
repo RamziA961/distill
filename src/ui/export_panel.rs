@@ -8,11 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use bevy::{
-    prelude::*,
-    render::renderer::RenderDevice,
-    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
-};
+use bevy::{prelude::*, render::renderer::RenderDevice};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_bevy::{Pipeline, PipelineStatus};
 use distill_protocol::{MeshFormat, SliceKind};
@@ -22,12 +18,12 @@ use crate::{
     action::Action,
     command::run_sent,
     error::UserError,
-    files::{self, Picking, starting_in},
+    files::{self, Picking, Writer, starting_in},
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        ExportKind, ExportRequest, Exported, Exporting, OFFERS_SHARP_EDGES, SlicesAs, snapshot,
-        start_export, units::MeshUnits,
+        Background, ExportKind, ExportRequest, Exported, OFFERS_SHARP_EDGES, SlicesAs, snapshot,
+        units::MeshUnits,
     },
     ui::{
         dialog,
@@ -101,10 +97,8 @@ enum Stage {
     /// Waiting for the steps of `model` to settle before it is written to the path that was
     /// picked.
     Settling { path: PathBuf, model: Entity },
-    /// Reading the result back from the GPU.
-    Reading(Exporting, Vec<Warning>),
-    /// Writing the result on another thread.
-    Writing(Task<Result<Exported, UserError>>, Vec<Warning>),
+    /// Making and writing the files.
+    Exporting(Background, Vec<Warning>),
 }
 
 impl Stage {
@@ -113,7 +107,7 @@ impl Stage {
     fn is_under_way(&self) -> bool {
         match self {
             Self::Choosing | Self::Picking { .. } => false,
-            Self::Settling { .. } | Self::Reading(..) | Self::Writing(..) => true,
+            Self::Settling { .. } | Self::Exporting(..) => true,
         }
     }
 }
@@ -298,8 +292,8 @@ fn export(world: &mut World) {
 
 /// Lets files that are being written finish before the app closes.
 fn finish_writing(mut panel: ResMut<ExportPanel>) {
-    if let Some(Stage::Writing(task, _)) = panel.stage.take()
-        && let Err(error) = block_on(task)
+    if let Some(Stage::Exporting(export, _)) = panel.stage.take()
+        && let Err(error) = export.finish_writing()
     {
         error!("{error}");
     }
@@ -323,23 +317,20 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
             if settled(world) {
                 let warnings = world.run_system_cached(|warnings: ModelWarnings| warnings.now());
                 let warnings = warnings.ok().flatten().unwrap_or_default();
-                Stage::Reading(start_export(world, request)?, warnings)
+                let writer = Writer::of_user();
+                Stage::Exporting(Background::start(world, request, writer)?, warnings)
             } else {
                 Stage::Settling { path, model }
             }
         }
-        Stage::Reading(exporting, warnings) => {
-            if exporting.is_ready(world.resource::<RenderDevice>())? {
-                let task = AsyncComputeTaskPool::get().spawn(exporting.write());
-                Stage::Writing(task, warnings)
-            } else {
-                Stage::Reading(exporting, warnings)
+        Stage::Exporting(export, warnings) => {
+            match export.advance(world.resource::<RenderDevice>()) {
+                ControlFlow::Continue(export) => Stage::Exporting(export, warnings),
+                ControlFlow::Break((written, _)) => {
+                    return Ok(ControlFlow::Break((written?, warnings)));
+                }
             }
         }
-        Stage::Writing(mut task, warnings) => match block_on(poll_once(&mut task)) {
-            Some(written) => return Ok(ControlFlow::Break((written?, warnings))),
-            None => Stage::Writing(task, warnings),
-        },
         stage => stage,
     };
     Ok(ControlFlow::Continue(stage))

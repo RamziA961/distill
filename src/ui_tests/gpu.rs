@@ -6,11 +6,15 @@ mod views;
 
 use super::*;
 use distill_bevy::PipelineStatus;
-use distill_protocol::{Command, LengthUnit, MeasureParams, MeshFormat, NewValue, ValueUnit};
+use distill_protocol::{
+    Command, LengthUnit, MeasureParams, MeshFormat, NewValue, Outcome, ValueUnit,
+};
 
 use crate::{
     command,
     files::scripted::{answer_next, suggested},
+    object::Actor,
+    output::{AgentExports, Exported},
 };
 use test_tag::tag;
 
@@ -76,6 +80,59 @@ fn an_export_with_sharp_edges_can_be_cancelled() {
         (statuses.iter(app.app.world())).all(PipelineStatus::is_settled)
     });
     assert!(!dir.join("ball.stl").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The window goes on drawing while an agent's export is under way.
+#[tag(export)]
+#[test]
+fn an_agents_export_goes_on_in_the_background() {
+    let dir = folder("export-agent");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_step(&mut app);
+    let export = Command::ExportMesh {
+        dir: Some(dir.clone()),
+        name: Some("ball".into()),
+        format: None,
+        sharp_edges: false,
+        overwrite: false,
+    };
+    let start =
+        |app: &mut TestApp| command::run_by(app.app.world_mut(), export.clone(), Actor::Agent);
+    let result = |app: &TestApp, number| {
+        let exports = app.app.world().resource::<AgentExports>();
+        exports.result(number).map(|exported| exported.cloned())
+    };
+    let early = start(&mut app).unwrap_err();
+    assert!(early.is_not_ready(), "the steps have not run: {early}");
+    run_steps(&mut app);
+    assert_eq!(start(&mut app), Ok(Outcome::Exporting { export: 0 }));
+    assert_eq!(result(&app, 0), Ok(None), "it is under way");
+    assert!(start(&mut app).unwrap_err().is_not_ready(), "one at a time");
+    app.run_until(|app| result(app, 0) != Ok(None));
+    let Ok(Some(Exported::Files { files, .. })) = result(&app, 0) else {
+        panic!("{:?}", result(&app, 0));
+    };
+    assert_eq!(files, [dir.join("ball.stl")]);
+    assert!(result(&app, 1).is_err(), "it was never started");
+
+    // The agent can replace its own file, but not once someone else has changed it.
+    assert_eq!(start(&mut app), Ok(Outcome::Exporting { export: 1 }));
+    app.run_until(|app| result(app, 1) != Ok(None));
+    assert!(result(&app, 1).is_ok());
+    std::fs::write(&files[0], "someone else's").unwrap();
+    assert_eq!(start(&mut app), Ok(Outcome::Exporting { export: 2 }));
+    app.run_until(|app| result(app, 2) != Ok(None));
+    let refused = result(&app, 2).unwrap_err().to_string();
+    assert!(refused.contains("has changed"), "{refused}");
+
+    // An agent that asks while the app closes hears how its export ended.
+    assert_eq!(start(&mut app), Ok(Outcome::Exporting { export: 3 }));
+    app.app.world_mut().write_message(AppExit::Success);
+    app.app.update();
+    let closed = result(&app, 3).unwrap_err().to_string();
+    assert!(!closed.contains("No export"), "{closed}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    CameraParams, Command, MeasureParams, RenderParams, ScreenshotParams, StatusParams, ViewParams,
+    CameraParams, Command, ExportParams, MeasureParams, RenderParams, ScreenshotParams,
+    StatusParams, ViewParams,
 };
 
 /// The parameters of a method, which can hold paths.
@@ -107,6 +108,13 @@ impl Paths for RenderParams {
             height: _,
         } = self;
         path.iter_mut().collect()
+    }
+}
+
+impl Paths for ExportParams {
+    fn paths(&mut self) -> Vec<&mut PathBuf> {
+        let Self { export: _ } = self;
+        Vec::new()
     }
 }
 

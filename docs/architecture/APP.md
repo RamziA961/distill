@@ -88,6 +88,9 @@ Three rules keep the window easy to learn:
   rule for which unit its numbers are in, and the user is told.
 - **Slices** are PNGs, one for each layer of the grid, in one zip. The command line and the
   control server can also write them as separate files, so that an agent can look at them.
+- **Exports from the Export panel and from agents go on in the background.** The window
+  keeps drawing, and the files are made on another thread. Only the command line waits for
+  them.
 - **Measuring** works on a copy of the field, not on a mesh. It can also describe the
   overall shape, which tells an agent much of what a picture would.
 
@@ -132,7 +135,9 @@ outlives the server.
 - **It has no logic of its own.** Each tool is a call to the control server, and its schema
   comes from `distill_protocol`, so the tools always match what the app accepts.
 - **It waits for the steps to run.** A command is answered once the pipeline has settled,
-  and exports, renders and measurements are delayed until then.
+  and exports, renders and measurements are delayed until then. It also waits for an export
+  to finish, by asking the window again and again. If the agent leaves, the export still
+  finishes, so the window never has to find out whether anyone is waiting.
 - **It says little.** The answer to a command contains what it did and what went wrong, but
   not the full status. The status grows with every step, and an agent would pay to read it
   again after every change.
