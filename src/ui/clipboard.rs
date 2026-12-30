@@ -94,6 +94,7 @@ fn hand_over(
             about: "clipboard",
             kind: Kind::Reminder,
             text: "Could not read the clipboard. Try Ctrl+V.".to_string(),
+            caption: String::new(),
             more: why,
             seconds: 8.0,
         }),
