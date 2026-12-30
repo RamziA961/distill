@@ -76,6 +76,17 @@ fn axis() -> Vec3 {
     Vec3::new(0.4, 1.0, 0.25).normalize()
 }
 
+/// Points on a circle around the axis, at `along` from the origin.
+fn circle(radius: f32, along: f32) -> impl Iterator<Item = Vec3> {
+    const POINTS: u16 = 1000;
+    let u = axis().any_orthonormal_vector();
+    let v = axis().cross(u);
+    (0..POINTS).map(move |i| {
+        let (sin, cos) = (f32::from(i) * std::f32::consts::TAU / f32::from(POINTS)).sin_cos();
+        along * axis() + radius * (cos * u + sin * v)
+    })
+}
+
 /// The distance to a tilted tube, with radii of 0.3 and 0.5 and a length of 0.8.
 fn tube(p: Vec3) -> f32 {
     let along = p.dot(axis());
@@ -108,16 +119,9 @@ const TUBE: [&str; 2] = [
 fn a_tubes_rims_are_sharp() {
     let grid = grid(0.7);
     let [usual, exact] = meshes(&TUBE, &grid, tube);
-    let u = axis().any_orthonormal_vector();
-    let v = axis().cross(u);
     let rims: Vec<Vec3> = [(0.3, 0.4), (0.3, -0.4), (0.5, 0.4), (0.5, -0.4)]
         .into_iter()
-        .flat_map(|(radius, along)| {
-            (0..200).map(move |i| {
-                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 200.0).sin_cos();
-                along * axis() + radius * (cos * u + sin * v)
-            })
-        })
+        .flat_map(|(radius, along)| circle(radius, along))
         .collect();
     let (before, _) = missed(&usual, &grid, &rims);
     let (mean, most) = missed(&exact, &grid, &rims);
@@ -132,6 +136,29 @@ fn a_tubes_rims_are_sharp() {
     let before = faces_off(&usual, &grid, tube);
     let mean = faces_off(&exact, &grid, tube);
     assert!(mean < 0.25 * before, "{mean} and {before}");
+}
+
+/// The rim of a lens is so thin that it often passes through a cell without crossing its sides. A
+/// cell beside it then has to place the vertex, or the rim has a notch there.
+#[test]
+fn a_thin_rim_has_no_notches() {
+    // The lens is where two balls overlap.
+    let (radius, apart) = (1.0f32, 0.85f32);
+    let distance = |p: Vec3| {
+        let ball = |side: f32| (p - side * apart * axis()).length() - radius;
+        ball(1.0).max(ball(-1.0))
+    };
+    let script = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let middle = 0.85 * normalize(vec3<f32>(0.4, 1.0, 0.25));
+            return min(d, max(length(p - middle), length(p + middle)) - 1.0);
+        }";
+    let grid = grid(0.6);
+    let [_, exact] = meshes(&[script], &grid, distance);
+    let rim: Vec<Vec3> = circle((radius * radius - apart * apart).sqrt(), 0.0).collect();
+    let (mean, most) = missed(&exact, &grid, &rim);
+    eprintln!("the rim is missed by {mean} voxels, at most {most}");
+    assert!(most < 0.1, "{mean}, at most {most}");
+    assert_vertices_on(&exact, &grid, distance);
 }
 
 /// An app stops making a mesh by dropping it, which only works where it pauses.
