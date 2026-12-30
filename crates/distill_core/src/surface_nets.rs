@@ -1,8 +1,9 @@
 //! Turns a sampled SDF back into a triangle mesh, with naive surface nets.
 //!
 //! A cell here is a cube of eight neighbouring voxels. Each cell that the surface passes through
-//! gets one vertex, at the average of the points where the surface crosses the cell's edges.
-//! Each edge between two voxels that the surface crosses becomes a quad, which joins the four
+//! gets a vertex, at the average of the points where the surface crosses the cell's edges. If
+//! several separate pieces of the surface pass through, called sheets, each gets its own. Each edge
+//! between two voxels that the surface crosses becomes a quad, which joins the vertices of the four
 //! cells around that edge. Last, each quad is cut into two triangles. The result is closed wherever
 //! the surface stays inside the grid.
 
@@ -11,25 +12,11 @@ use glam::{UVec3, Vec3};
 use crate::{field::Field, grid::SdfGrid, mesh::TriangleMesh};
 
 mod quad;
+mod sheets;
 
 use quad::Quad;
-
-/// The 12 edges of a cell, as pairs of corner numbers. In a corner's number, bit 0 is +x, bit 1
-/// is +y and bit 2 is +z.
-const CELL_EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (2, 3),
-    (4, 5),
-    (6, 7),
-    (0, 2),
-    (1, 3),
-    (4, 6),
-    (5, 7),
-    (0, 4),
-    (1, 5),
-    (2, 6),
-    (3, 7),
-];
+pub use sheets::Sheet;
+use sheets::{CELL_EDGES, edge_from, edges_of_sheets};
 
 /// Makes a mesh of the surface of `field`, for example to export it. The positions are in the same
 /// space as the grid.
@@ -37,21 +24,22 @@ const CELL_EDGES: [(usize, usize); 12] = [
 /// The mesh is closed wherever the surface stays inside the grid. If a sparse field lacks a brick
 /// where its surface is, the mesh has a hole there.
 ///
-/// Where two sheets of the surface pass through the same cell, they share a vertex. The mesh is not
-/// manifold there, which some programs complain about.
+/// Nearly every edge has two triangles. An edge has four in the rare case that two sheets of the
+/// surface pass through the same two cells side by side, and belong together in both. The mesh is
+/// not manifold there, which some programs complain about.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
     SurfaceNet::new(field).into_mesh()
 }
 
-/// The surface of a field before it is cut into triangles: a vertex in each cell that it passes
-/// through, joined by quads. This is for placing the vertices with something more exact than the
-/// grid. The quads are cut to suit wherever the vertices are then.
+/// The surface of a field before it is cut into triangles: a vertex for each sheet of it in each
+/// cell, joined by quads. This is for placing the vertices with something more exact than the grid.
+/// The quads are cut to suit wherever the vertices are then.
 pub struct SurfaceNet {
     grid: SdfGrid,
     /// The vertices, in the same space as the grid.
     pub positions: Vec<Vec3>,
-    /// The cell of each vertex, by its lowest voxel.
-    cells: Vec<UVec3>,
+    /// The sheet that each vertex stands for. Those in the same cell follow each other.
+    sheets: Vec<Sheet>,
     quads: Vec<Quad>,
 }
 
@@ -61,39 +49,57 @@ impl SurfaceNet {
         let mut net = Self {
             grid: field.grid,
             positions: Vec::new(),
-            cells: Vec::new(),
+            sheets: Vec::new(),
             quads: Vec::new(),
         };
         if field.grid.resolution.min_element() < 2 {
             return net;
         }
 
-        let mut vertices = Vertices::new(field.grid.resolution);
-        let mut solid_corners = Vec::new();
+        // There are only so many ways for a cell's corners to be solid, so each is worked out once.
+        let edges_of_sheets: Vec<_> = (0..=u8::MAX).map(edges_of_sheets).collect();
+        let mut first_vertices = FirstVertices::new(field.grid.resolution);
+        let mut crossed = Vec::new();
         for cell in field.cells_that_may_cross() {
             let values = field.cube(cell);
             let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
             if inside == 0 || inside == u8::MAX {
                 continue;
             }
-            vertices.insert(cell, net.positions.len() as u32);
-            net.positions.push(cell_vertex(field, cell, &values));
-            net.cells.push(cell);
-            solid_corners.push(inside);
+            first_vertices.insert(cell, net.positions.len() as u32);
+            let edges_of_sheets = &edges_of_sheets[usize::from(inside)];
+            let all_edges = edges_of_sheets.iter().fold(0, |all, edges| all | edges);
+            for &edges in edges_of_sheets {
+                let others = all_edges & !edges;
+                let sheet = Sheet {
+                    cell,
+                    edges,
+                    others,
+                };
+                net.positions.push(sheet_vertex(field, &sheet, &values));
+                net.sheets.push(sheet);
+            }
+            crossed.push((cell, inside));
         }
 
+        // The vertex of the sheet that crosses this edge of the cell, if the cell has one.
+        let vertex_on = |cell: UVec3, edge: usize| {
+            let first = first_vertices.get(cell)?;
+            let mut in_cell = (net.sheets[first as usize..].iter()).take_while(|s| s.cell == cell);
+            Some(first + in_cell.position(|sheet| sheet.crosses(edge))? as u32)
+        };
         // These edges start at a cell's lowest voxel, so any edge that the surface crosses belongs
         // to a cell that it passes through.
-        for (&voxel, inside) in net.cells.iter().zip(solid_corners) {
-            let quads = (0..3).filter_map(|axis| edge_quad(&vertices, voxel, inside, axis));
+        for (voxel, inside) in crossed {
+            let quads = (0..3).filter_map(|axis| edge_quad(vertex_on, voxel, inside, axis));
             net.quads.extend(quads);
         }
         net
     }
 
-    /// The cell that each vertex belongs to, by the cell's lowest voxel.
-    pub fn cells(&self) -> &[UVec3] {
-        &self.cells
+    /// The sheet of the surface that each vertex stands for.
+    pub fn sheets(&self) -> &[Sheet] {
+        &self.sheets
     }
 
     /// Cuts the quads into triangles.
@@ -108,15 +114,15 @@ impl SurfaceNet {
     }
 }
 
-/// The number of cells along each side of a block of [`Vertices`].
+/// The number of cells along each side of a block of [`FirstVertices`].
 const BLOCK: u32 = 8;
 
 /// Marks a missing block or a missing vertex.
 const NONE: u32 = u32::MAX;
 
-/// The vertex of each cell that the surface passes through, looked up by the cell's lowest
+/// The first vertex of each cell that the surface passes through, looked up by the cell's lowest
 /// voxel. Vertices are stored in blocks of cells, and only blocks with a vertex are stored.
-struct Vertices {
+struct FirstVertices {
     /// The number of blocks along each axis.
     size: UVec3,
     /// The position of each block in `blocks`, or [`NONE`].
@@ -124,7 +130,7 @@ struct Vertices {
     blocks: Vec<[u32; BLOCK.pow(3) as usize]>,
 }
 
-impl Vertices {
+impl FirstVertices {
     fn new(resolution: UVec3) -> Self {
         let size = (resolution + BLOCK - 1) / BLOCK;
         Self {
@@ -161,35 +167,38 @@ impl Vertices {
     }
 }
 
-/// The vertex of the cell whose lowest voxel is `cell`: the average of the points where the
-/// surface crosses its edges. `values` are the field at the cell's corners, and must lie on both
-/// sides of the surface.
-fn cell_vertex(field: &Field, cell: UVec3, values: &[f32; 8]) -> Vec3 {
+/// The vertex of a sheet: the average of the points where it crosses the edges of its cell.
+/// `values` are the field at the cell's corners.
+fn sheet_vertex(field: &Field, sheet: &Sheet, values: &[f32; 8]) -> Vec3 {
     let corner = |i: usize| {
         let i = i as u32;
-        let corner = cell + UVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        let corner = sheet.cell + UVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         field.grid.voxel_center(corner)
     };
     let mut sum = Vec3::ZERO;
-    let mut crossings = 0;
-    for (a, b) in CELL_EDGES {
-        let (va, vb) = (values[a], values[b]);
-        if (va < 0.0) != (vb < 0.0) {
+    for (edge, (a, b)) in CELL_EDGES.into_iter().enumerate() {
+        if sheet.crosses(edge) {
+            let (va, vb) = (values[a], values[b]);
             let (pa, pb) = (corner(a), corner(b));
             sum += pa + (pb - pa) * (va / (va - vb));
-            crossings += 1;
         }
     }
-    sum / crossings as f32
+    sum / sheet.edges.count_ones() as f32
 }
 
 /// The quad across the edge from `voxel` to the next voxel along `axis`. It joins the vertices
-/// of the four cells around the edge, counter-clockwise seen from outside. `inside` has a bit
-/// for each corner of the voxel's own cell, set if that corner is in the solid.
+/// of the four cells around the edge, counter-clockwise seen from outside. `vertex_on` gives the
+/// vertex of a cell whose sheet crosses one of its edges. `inside` has a bit for each corner of the
+/// voxel's own cell, set if that corner is in the solid.
 ///
 /// The result is `None` if the surface does not cross the edge, or if a cell around the edge has
 /// no vertex. That happens when the cell lies past the grid, or its brick is missing.
-fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Option<Quad> {
+fn edge_quad(
+    vertex_on: impl Fn(UVec3, usize) -> Option<u32>,
+    voxel: UVec3,
+    inside: u8,
+    axis: usize,
+) -> Option<Quad> {
     // `axis`, `u` and `v` are in cyclic order, so u × v points along +axis.
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     // The cells around the edge are the voxel's own and those before it along `u` and `v`.
@@ -206,7 +215,9 @@ fn edge_quad(vertices: &Vertices, voxel: UVec3, inside: u8, axis: usize) -> Opti
         let mut cell = voxel;
         cell[u] -= du;
         cell[v] -= dv;
-        vertices.get(cell)
+        // The edge as this cell sees it, from its corner at `voxel`.
+        let start = (du as usize) << u | (dv as usize) << v;
+        vertex_on(cell, edge_from(start, axis))
     };
     // This order is counter-clockwise around +axis, which points outside when `voxel` is inside.
     let [a, b, c, d] = [vertex(1, 1)?, vertex(0, 1)?, vertex(0, 0)?, vertex(1, 0)?];
@@ -351,6 +362,28 @@ mod tests {
         assert_closed_and_oriented(&mesh);
         assert!(mesh.positions.iter().all(|p| p.x.abs() > 0.4));
         assert!(mesh.signed_volume() > 0.0);
+    }
+
+    /// Two balls that nearly touch have cells that both pass through. Each then has a vertex of its
+    /// own there, so no edge has more than two triangles.
+    #[test]
+    fn balls_that_nearly_touch_do_not_share_vertices() {
+        let bounds = Aabb::new(Vec3::splat(-1.6), Vec3::splat(1.6));
+        let grid = SdfGrid::fit(&bounds, 40, 2).unwrap();
+        let towards = Vec3::new(1.0, 1.0, 0.2).normalize();
+        let mut shared = 0;
+        for step in 0..10 {
+            let gap = 0.1 * step as f32 * grid.voxel_size;
+            let middle = towards * (0.7 + 0.5 * gap);
+            let values = sample(&grid, |p| {
+                (p - middle).length().min((p + middle).length()) - 0.7
+            });
+            let net = SurfaceNet::new(&Field::new(grid, &values).unwrap());
+            let sheets = net.sheets().windows(2);
+            shared += sheets.filter(|pair| pair[0].cell == pair[1].cell).count();
+            assert_closed_and_oriented(&mesh(&grid, &values));
+        }
+        assert!(shared > 0, "no cell had two sheets");
     }
 
     /// Three spheres along a long, flat grid are meshed closed and in the right place. Each is a
