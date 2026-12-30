@@ -1,13 +1,13 @@
 //! Tests the exact mesh of shapes whose surface is known.
 
-use distill_core::{Aabb, Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
+use distill_core::{Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
 use distill_gpu::{ExactSurface, Script};
 use futures_lite::future::{block_on, poll_once};
 use glam::{Vec2, Vec3};
 
 use super::{
-    gpu, made, sampled,
-    scripts::{cuboid, turned_back},
+    compiled, gpu, grid_around, made, sampled,
+    shapes::{cuboid, tilt, turned_back},
 };
 
 /// The distance that the first step gets everywhere.
@@ -15,15 +15,13 @@ const BLANK: f32 = 20.0;
 
 /// A grid of about 64 voxels along each side of a box around the origin.
 fn grid(half: f32) -> SdfGrid {
-    SdfGrid::fit(&Aabb::new(Vec3::splat(-half), Vec3::splat(half)), 64, 4).unwrap()
+    grid_around(half, 64, 4)
 }
 
 /// The usual mesh and the exact one of the surface that `steps` make on `grid`. `distance` is the
 /// same surface, for the field that the grid holds.
 fn meshes(steps: &[&str], grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [TriangleMesh; 2] {
-    let scripts: Vec<_> = (steps.iter())
-        .map(|step| Script::compile(step).unwrap_or_else(|e| panic!("{e}")))
-        .collect();
+    let scripts: Vec<_> = (steps.iter()).map(|step| compiled(step)).collect();
     let values: Vec<_> = scripts.iter().map(|s| s.values(&[]).unwrap()).collect();
     let steps: Vec<_> = scripts.iter().zip(&values).collect();
     let field = sampled(grid, distance);
@@ -202,34 +200,40 @@ fn making_a_mesh_pauses() {
     assert!(block_on(poll_once(making)).is_none(), "it never paused");
 }
 
+/// Half the size of [`TILTED_BOX`].
+const HALF: Vec3 = Vec3::new(0.5, 0.35, 0.4);
+
+/// The distance to [`TILTED_BOX`].
+fn tilted_box(p: Vec3) -> f32 {
+    cuboid(tilt().inverse() * p, HALF)
+}
+
+const TILTED_BOX: &str = "import distill::sdf::{box, op_union};
+    import distill::space::rotate;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.7);
+        return op_union(d, box(q, vec3<f32>(0.5, 0.35, 0.4)));
+    }";
+
 /// On flat faces with straight edges, triangles can lie exactly on the surface.
 #[test]
 fn a_tilted_box_is_exact() {
-    let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
-    let half = Vec3::new(0.5, 0.35, 0.4);
-    let distance = |p: Vec3| cuboid(turned_back(p, axis, 0.7), half);
-    let script = "import distill::sdf::{box, op_union};
-        import distill::space::rotate;
-        fn sdf(p: vec3<f32>, d: f32) -> f32 {
-            let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.7);
-            return op_union(d, box(q, vec3<f32>(0.5, 0.35, 0.4)));
-        }";
     let grid = grid(0.8);
-    let [usual, exact] = meshes(&[script], &grid, distance);
-    let (before, _) = faces_off(&usual, &grid, distance);
-    let (mean, _) = faces_off(&exact, &grid, distance);
+    let [usual, exact] = meshes(&[TILTED_BOX], &grid, tilted_box);
+    let (before, _) = faces_off(&usual, &grid, tilted_box);
+    let (mean, _) = faces_off(&exact, &grid, tilted_box);
     eprintln!("faces are off by {before} voxels, and now by {mean}");
     assert!(mean < 1e-3, "{mean}");
     // A few triangles still cut across an edge, where flipping a single edge gains nothing.
     let cut = (exact.iter_triangles())
-        .filter(|t| distance(t.centroid()).abs() > 0.02 * grid.voxel_size)
+        .filter(|t| tilted_box(t.centroid()).abs() > 0.02 * grid.voxel_size)
         .count();
     let share = cut as f32 / exact.triangles.len() as f32;
     assert!(share < 2e-3, "{cut} triangles are off");
     let corners: Vec<Vec3> = (0..8)
         .map(|i| {
             let side = |bit: u32| if i >> bit & 1 == 1 { 1.0 } else { -1.0 };
-            turned_back(half * Vec3::new(side(0), side(1), side(2)), axis, -0.7)
+            tilt() * (HALF * Vec3::new(side(0), side(1), side(2)))
         })
         .collect();
     let (_, most) = missed(&exact, &grid, &corners);
@@ -316,57 +320,20 @@ fn a_step_that_asks_which_way_the_surface_faces_gets_the_exact_answer() {
     assert_vertices_on(&exact, &grid, distance);
 }
 
+/// Curved horns, far outside the grids of these tests.
+const HORNS: &str = include_str!("exact/horns.wesl");
+
 /// Steps in front that do not touch a shape make no difference to it, however long they are. An AMD
 /// driver used to compile long pipelines wrongly, and the mesh was then ragged along its edges.
 #[test]
 fn long_steps_before_a_shape_do_not_change_it() {
     let grid = grid(0.8);
-    let (axis, half) = (
-        Vec3::new(1.0, 2.0, 3.0).normalize(),
-        Vec3::new(0.5, 0.35, 0.4),
-    );
-    let distance = |p: Vec3| cuboid(turned_back(p, axis, 0.7), half);
-    let shape = "import distill::sdf::{box, op_union};
-        import distill::space::rotate;
-        fn sdf(p: vec3<f32>, d: f32) -> f32 {
-            let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.7);
-            return op_union(d, box(q, vec3<f32>(0.5, 0.35, 0.4)));
-        }";
-    // Rough, curved horns, far outside the grid.
     let rough = "import distill::pattern::cells;
         fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.02 * cells(p / 0.1); }";
-    let horns = "import distill::sdf::op_union;
-        fn horn(q: vec3<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
-            var best = 1e6;
-            var before = a;
-            for (var i = 1; i <= 16; i++) {
-                let t = f32(i) / 16.0;
-                let next = mix(mix(a, b, t), mix(b, c, t), t);
-                let side = next - before;
-                let h = clamp(dot(q.xy - before, side) / dot(side, side), 0.0, 1.0);
-                let radius = mix(0.2, 0.02, pow((f32(i) - 1.0 + h) / 16.0, 1.15));
-                best = min(best, length(vec3<f32>(q.xy - before - side * h, q.z * 1.1)) - radius);
-                before = next;
-            }
-            return best / 1.1;
-        }
-        fn hand(q: vec3<f32>) -> f32 {
-            let one = horn(q, vec2<f32>(5.0, 5.0), vec2<f32>(6.0, 7.0), vec2<f32>(4.0, 8.0));
-            let two = horn(q, vec2<f32>(5.5, 4.0), vec2<f32>(6.5, 4.1), vec2<f32>(7.0, 5.0));
-            let three = horn(q, vec2<f32>(4.0, 3.0), vec2<f32>(5.0, 2.8), vec2<f32>(5.5, 3.5));
-            return min(one, min(two, three));
-        }
-        fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
-            let q = vec3<f32>(abs(p.x), p.yz);
-            return vec3<f32>(q.x * sin(by) + q.z * cos(by), q.y, q.x * cos(by) - q.z * sin(by));
-        }
-        fn sdf(p: vec3<f32>, d: f32) -> f32 {
-            return op_union(d, min(hand(turned(p, 1.0)), hand(turned(p, 2.4))));
-        }";
-    let [_, alone] = meshes(&[shape], &grid, distance);
-    let [_, after] = meshes(&[rough, horns, shape], &grid, distance);
-    let (alone, _) = faces_off(&alone, &grid, distance);
-    let (after, _) = faces_off(&after, &grid, distance);
+    let [_, alone] = meshes(&[TILTED_BOX], &grid, tilted_box);
+    let [_, after] = meshes(&[rough, HORNS, TILTED_BOX], &grid, tilted_box);
+    let (alone, _) = faces_off(&alone, &grid, tilted_box);
+    let (after, _) = faces_off(&after, &grid, tilted_box);
     eprintln!("faces are off by {alone} voxels, and by {after} after long steps");
     assert!((after - alone).abs() < 1e-5, "{after} instead of {alone}");
 }

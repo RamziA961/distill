@@ -8,10 +8,14 @@ use distill_bevy::{
 };
 
 use crate::{
-    OFFSET, add_pipeline, add_script, headless_app, is_offset, piped_sphere, read_back, set_values,
-    settle, settle_counting_grids, spawn_mesh, spawn_sphere, step_with, update_until,
+    OFFSET, UNCHANGED, add_pipeline, add_script, headless_app, is_offset, piped_sphere, read_back,
+    set_values, settle, settle_counting_grids, spawn_mesh, spawn_sphere, step_with, update_until,
 };
 use test_tag::tag;
+
+/// Moves the model by 1 along x.
+const MOVED: &str = "import distill::script::sample_sdf;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0)); }";
 
 fn room(world: &World, entity: Entity) -> &GridRoom {
     world.get::<GridRoom>(entity).unwrap()
@@ -187,11 +191,7 @@ fn a_ground_plane_leaves_the_grid_as_it_was() {
         .resource_mut::<Assets<ScriptSource>>()
         .get_mut(&script)
         .unwrap()
-        .text = "import distill::script::sample_sdf;
-                 fn sdf(p: vec3<f32>, d: f32) -> f32 {
-                     return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
-                 }"
-    .into();
+        .text = MOVED.into();
     update_until(&mut app, "room for the moved sphere", |world| {
         room(world, sphere)
             .applied()
@@ -207,13 +207,7 @@ fn a_ground_plane_leaves_the_grid_as_it_was() {
 #[test]
 fn room_a_passing_edit_grew_is_taken_back() {
     let mut app = headless_app();
-    let script = add_script(
-        &mut app,
-        "import distill::script::sample_sdf;
-         fn sdf(p: vec3<f32>, d: f32) -> f32 {
-             return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
-         }",
-    );
+    let script = add_script(&mut app, MOVED);
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the moved sphere to settle");
@@ -228,7 +222,7 @@ fn room_a_passing_edit_grew_is_taken_back() {
         .resource_mut::<Assets<ScriptSource>>()
         .get_mut(&script)
         .unwrap()
-        .text = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }".into();
+        .text = UNCHANGED.into();
     // This is back to within an eighth of the sphere's width.
     update_until(&mut app, "the grown room to be taken back", |world| {
         room(world, sphere).reached().high.max_element() <= 0.25
@@ -356,10 +350,7 @@ fn a_result_whose_values_depend_on_the_room_settles() {
 #[test]
 fn a_part_just_past_the_grid_is_reported() {
     let mut app = headless_app();
-    let script = add_script(
-        &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
-    );
+    let script = add_script(&mut app, UNCHANGED);
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     settle(&mut app, sphere, "the sphere to settle");
@@ -456,21 +447,14 @@ fn a_ground_plane_is_cut_without_growing_the_grid() {
 #[test]
 fn an_edit_moving_the_model_voxelizes_it_once_more() {
     let mut app = headless_app();
-    let script = add_script(
-        &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
-    );
+    let script = add_script(&mut app, UNCHANGED);
     let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script.clone())]);
     let sphere = piped_sphere(&mut app, SdfPipeline::new(pipeline));
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
         .get_mut(&script)
         .unwrap()
-        .text = "import distill::script::sample_sdf;
-                 fn sdf(p: vec3<f32>, d: f32) -> f32 {
-                     return sample_sdf(p - vec3<f32>(1.0, 0.0, 0.0));
-                 }"
-    .into();
+        .text = MOVED.into();
     let grids = settle_counting_grids(&mut app, sphere, "the moved sphere to settle");
     assert_eq!(grids.len(), 2, "voxelized on {grids:?}");
     assert_eq!(room(app.world(), sphere).cut(), [false; 6]);

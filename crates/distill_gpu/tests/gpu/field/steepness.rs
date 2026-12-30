@@ -1,14 +1,14 @@
 //! Tests measuring how steep a field is.
 
-use distill_core::{Aabb, SdfGrid};
+use distill_core::SdfGrid;
 use distill_gpu::{SparseSdf, SteepnessCheck};
 use glam::Vec3;
 
-use crate::{gpu, made, sampled};
+use crate::{gpu, grid_around, made, sampled};
 
 /// A grid around a ball of radius 1 at the origin. 37 is not a multiple of the workgroup size.
 fn grid() -> SdfGrid {
-    SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 37, 4).unwrap()
+    grid_around(1.0, 37, 4)
 }
 
 /// How steep each of `fields` is, sampled on `grid` and stored as a sparse field.

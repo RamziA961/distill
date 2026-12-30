@@ -15,9 +15,9 @@ use distill_bevy::{
 use distill_gpu::ScriptError;
 
 use super::{
-    OFFSET, add_pipeline, add_script, assert_offset, edit_pipeline, edit_script, headless_app,
-    is_offset, offset_by, piped_sphere, read_back, read_back_at, set_values, status, step_with,
-    take_amount_out, try_read_back_at, update, update_until,
+    OFFSET, UNCHANGED, add_pipeline, add_script, assert_offset, edit_pipeline, edit_script,
+    headless_app, is_offset, offset_by, piped_sphere, read_back, read_back_at, set_values, status,
+    step_with, take_amount_out, try_read_back_at, update, update_until,
 };
 use test_tag::tag;
 
@@ -463,10 +463,7 @@ fn a_step_that_leaks_past_its_bricks_says_so() {
     let mut app = headless_app();
     // This is fine enough for the sphere to be many more cells wide than the rounds can reach.
     app.insert_resource(VoxelResolution(256));
-    let off = add_script(
-        &mut app,
-        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
-    );
+    let off = add_script(&mut app, UNCHANGED);
     let tunnel = step_with(
         &mut app,
         "override x: f32; override z: f32; override width: f32;

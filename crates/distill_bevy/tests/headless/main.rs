@@ -40,6 +40,9 @@ use distill_core::{Field, SdfGrid, SparseField};
 /// still being compiled, which takes long on a slow machine.
 const MAX_WAIT: Duration = Duration::from_secs(180);
 
+/// A script that changes nothing.
+const UNCHANGED: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }";
+
 /// distill_bevy's plugins, without a window or pipelined rendering. Each `update` therefore runs
 /// one frame of the main world and one of the render world. Logs go to stderr if
 /// `DISTILL_TEST_LOG` asks for them: see [`log_as_asked`].
