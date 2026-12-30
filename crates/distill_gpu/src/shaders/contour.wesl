@@ -6,11 +6,11 @@
 //
 // Each entry point works on a list of points:
 //
-// 1. `place` gets the lowest corner of each cell that the surface passes through. It finds where
-//    the surface crosses the cell's edges, and which way it faces there. Each crossing gives a
-//    plane that touches the surface. The cell's vertex goes to the point nearest to all of these
-//    planes: on a flat face that is the face itself, and at an edge or a corner it is where the
-//    faces meet.
+// 1. `place` gets the lowest corner of a cell, and places the vertex of one sheet: a connected piece
+//    of the surface in that cell. It finds where the surface crosses the cell's edges, and which way
+//    it faces there, but leaves out the edges that other sheets cross. Each crossing gives a plane
+//    that touches the surface. The vertex goes to the point nearest to all of these planes: on a
+//    flat face that is the face itself, and at an edge or a corner it is where the faces meet.
 // 2. `settle` moves each point the last bit onto the surface.
 // 3. `measure` tells which way the surface faces at each point, and how far off the point is.
 //
@@ -144,25 +144,34 @@ fn eigenvectors(matrix: mat3x3<f32>) -> Eigenvectors {
     return Eigenvectors(vectors, vec3<f32>(m[0][0], m[1][1], m[2][2]));
 }
 
-// Where the surface crosses the edges of a cell, and which way it faces there. The points are
-// relative to the cell, whose sides are 1.
+// Where a sheet of the surface crosses the edges of a cell, and which way it faces there. The
+// points are relative to the cell, whose sides are 1.
 struct Crossings {
     points: array<vec3<f32>, 12>,
     normals: array<vec3<f32>, 12>,
     count: u32,
 }
 
-// Finds the crossings of the cell whose lowest corner is `low`.
-fn crossings_of(low: vec3<f32>) -> Crossings {
+// Finds the crossings of a sheet in the cell whose lowest corner is `low`. `others` has a bit for
+// each edge that the cell's other sheets cross. It mirrors `distill_core::Sheet::others`, so the
+// loops must come to the edges in the same order.
+//
+// Those are known from the grid, which rounds sharp edges off when a step reads it between voxels.
+// The exact surface can then cross more edges, and all of them count.
+fn crossings_of(low: vec3<f32>, others: u32) -> Crossings {
     var solid: array<bool, 8>;
     for (var i = 0u; i < 8u; i++) {
         solid[i] = field(low + voxel * corner(i)) < 0.0;
     }
     var found: Crossings;
+    var edge = 0u;
     for (var axis = 0u; axis < 3u; axis++) {
         for (var i = 0u; i < 8u; i++) {
             let j = i | (1u << axis);
-            if (i == j || solid[i] == solid[j]) { continue; }
+            if (i == j) { continue; }
+            let is_of_other = extractBits(others, edge, 1u) == 1u;
+            edge++;
+            if (is_of_other || solid[i] == solid[j]) { continue; }
             let inside = corner(select(j, i, solid[i]));
             let outside = corner(select(i, j, solid[i]));
             let at = crossing(low, inside, outside);
@@ -260,15 +269,16 @@ fn slide_into_cell(point: vec3<f32>, along: vec3<f32>, otherwise: vec3<f32>) -> 
     return point + along * clamp(0.0, first, last);
 }
 
-// Replaces the lowest corner of each cell with the cell's vertex. The fourth number is negative if
-// the surface crosses none of the cell's edges, and the point then stays as it was.
+// Replaces the lowest corner of each cell with the vertex of a sheet in it. The fourth number is
+// which edges the cell's other sheets cross. It becomes negative if the surface crosses none of the
+// rest, and the point then stays as it was.
 @compute @workgroup_size(64)
 fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= arrayLength(&points)) {
         return;
     }
     let low = points[id.x].xyz;
-    let crossings = crossings_of(low);
+    let crossings = crossings_of(low, u32(points[id.x].w));
     if (crossings.count == 0u) {
         points[id.x].w = -1.0;
         return;

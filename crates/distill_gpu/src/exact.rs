@@ -118,15 +118,19 @@ impl ExactSurface {
             queue,
         };
         let mut net = SurfaceNet::new(&Field::sparse(field));
-        let corners = net.cells().iter().map(|cell| self.grid.voxel_center(*cell));
-        let placed = surface.run(&self.place, corners.collect()).await?;
-        // Where the grid's surface and the exact one lie on different sides of a voxel, a cell may
-        // have no crossing. The vertex of the usual mesh is then a good place to start.
+        let sheets = net.sheets().iter().map(|sheet| {
+            let lowest = self.grid.voxel_center(sheet.cell);
+            lowest.extend(f32::from(sheet.others))
+        });
+        let placed = surface.run(&self.place, sheets.collect()).await?;
+        // Where the grid's surface and the exact one lie on different sides of a voxel, the exact
+        // one may not cross the cell's edges. The vertex of the usual mesh is then a good place to
+        // start.
         let starts = (placed.iter().zip(&net.positions)).map(|(placed, usual)| {
             if placed.w < 0.0 {
-                *usual
+                usual.extend(0.0)
             } else {
-                placed.truncate()
+                *placed
             }
         });
         let settled = surface.run(&self.settle, starts.collect()).await?;
@@ -149,14 +153,14 @@ impl OnGpu<'_> {
     async fn run(
         &self,
         pipeline: &wgpu::ComputePipeline,
-        points: Vec<Vec3>,
+        points: Vec<Vec4>,
     ) -> Result<Vec<Vec4>, ReadbackError> {
         let label = "distill exact";
         let voxel = uniform_buffer(self.device, label, &[self.exact.grid.voxel_size.to_bits()]);
         let mut answers = Vec::with_capacity(points.len());
         for part in points.chunks(POINTS_AT_ONCE) {
             let count = part.len() as u32;
-            let part: Vec<[f32; 4]> = part.iter().map(|p| p.extend(0.0).to_array()).collect();
+            let part: Vec<[f32; 4]> = part.iter().map(|p| p.to_array()).collect();
             let buffer = filled_buffer(
                 self.device,
                 label,
@@ -190,6 +194,7 @@ impl flips::Surface for OnGpu<'_> {
     type Error = ReadbackError;
 
     async fn measure(&self, points: Vec<Vec3>) -> Result<Vec<(Vec3, f32)>, ReadbackError> {
+        let points = points.iter().map(|point| point.extend(0.0)).collect();
         let measured = self.run(&self.exact.measure, points).await?;
         Ok((measured.iter().map(|point| (point.truncate(), point.w))).collect())
     }

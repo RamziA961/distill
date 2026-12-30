@@ -49,10 +49,10 @@ fn mean_and_most(grid: &SdfGrid, lengths: impl Iterator<Item = f32>) -> (f32, f3
     (voxels.iter().sum::<f32>() / voxels.len() as f32, most)
 }
 
-/// How far the middles of the triangles are from the surface on average, in voxels.
-fn faces_off(mesh: &TriangleMesh, grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> f32 {
+/// How far the middles of the triangles are from the surface, on average and at most, in voxels.
+fn faces_off(mesh: &TriangleMesh, grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> (f32, f32) {
     let off = mesh.iter_triangles().map(|t| distance(t.centroid()).abs());
-    mean_and_most(grid, off).0
+    mean_and_most(grid, off)
 }
 
 /// How far `mesh` is from each of `points`, on average and at most, in voxels.
@@ -133,8 +133,8 @@ fn a_tubes_rims_are_sharp() {
     assert!(mean < 0.02 && most < 0.1, "{mean}, at most {most}");
 
     assert_vertices_on(&exact, &grid, tube);
-    let before = faces_off(&usual, &grid, tube);
-    let mean = faces_off(&exact, &grid, tube);
+    let (before, _) = faces_off(&usual, &grid, tube);
+    let (mean, _) = faces_off(&exact, &grid, tube);
     assert!(mean < 0.25 * before, "{mean} and {before}");
 }
 
@@ -159,6 +159,29 @@ fn a_thin_rim_has_no_notches() {
     eprintln!("the rim is missed by {mean} voxels, at most {most}");
     assert!(most < 0.1, "{mean}, at most {most}");
     assert_vertices_on(&exact, &grid, distance);
+}
+
+/// Where two balls almost touch or just overlap, both pass through the same cells. Triangles must
+/// not be stretched between them.
+#[test]
+fn balls_that_nearly_touch_have_no_spikes() {
+    let grid = grid(0.8);
+    // In voxels. The grid cannot see a much narrower gap, and joins the balls there.
+    for gap in [-0.3, 1.0] {
+        let middle = (0.35 + 0.5 * gap * grid.voxel_size) * axis();
+        let distance = |p: Vec3| (p - middle).length().min((p + middle).length()) - 0.35;
+        let script = format!(
+            "fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                let middle = vec3<f32>({}, {}, {});
+                return min(d, min(length(p - middle), length(p + middle)) - 0.35);
+            }}",
+            middle.x, middle.y, middle.z
+        );
+        let [_, exact] = meshes(&[&script], &grid, distance);
+        let (mean, most) = faces_off(&exact, &grid, distance);
+        eprintln!("with a gap of {gap}, faces are off by {mean} voxels, at most {most}");
+        assert!(most < 0.1, "{gap}: {mean}, at most {most}");
+    }
 }
 
 /// An app stops making a mesh by dropping it, which only works where it pauses.
@@ -193,8 +216,8 @@ fn a_tilted_box_is_exact() {
         }";
     let grid = grid(0.8);
     let [usual, exact] = meshes(&[script], &grid, distance);
-    let before = faces_off(&usual, &grid, distance);
-    let mean = faces_off(&exact, &grid, distance);
+    let (before, _) = faces_off(&usual, &grid, distance);
+    let (mean, _) = faces_off(&exact, &grid, distance);
     eprintln!("faces are off by {before} voxels, and now by {mean}");
     assert!(mean < 1e-3, "{mean}");
     // A few triangles still cut across an edge, where flipping a single edge gains nothing.
@@ -212,6 +235,49 @@ fn a_tilted_box_is_exact() {
     let (_, most) = missed(&exact, &grid, &corners);
     eprintln!("the corners are missed by at most {most} voxels");
     assert!(most < 0.02, "{most}");
+}
+
+/// The grid rounds a sharp edge off whenever a step reads it between voxels. The exact surface is
+/// then outside the grid's, and still has to be found.
+#[test]
+fn a_twisted_box_keeps_its_edges() {
+    let grid = grid(0.85);
+    let (half, tilt) = (
+        Vec3::new(0.45, 0.6, 0.35),
+        Vec3::new(1.0, 2.0, 3.0).normalize(),
+    );
+    let flat = |p: Vec3| cuboid(turned_back(p, tilt, 0.3), half);
+    let first = "import distill::sdf::box;
+        import distill::space::rotate;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let q = rotate(p, normalize(vec3<f32>(1.0, 2.0, 3.0)), 0.3);
+            return min(d, box(q, vec3<f32>(0.45, 0.6, 0.35)));
+        }";
+    let twist = "import distill::script::sample_sdf;
+        import distill::space::twist;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return sample_sdf(twist(p, 0.8)); }";
+    let held = sampled(&grid, flat);
+    let [_, exact] = meshes(&[first, twist], &grid, |p| {
+        Field::sparse(&held).sample(turned_back(p, Vec3::Y, 0.8 * p.y))
+    });
+
+    // Points along the box's twelve edges, twisted as the box is.
+    let edges: Vec<Vec3> = (0..3)
+        .flat_map(|axis| (0..4).map(move |side| (axis, side)))
+        .flat_map(|(axis, side)| {
+            (0..=200).map(move |i| {
+                let mut p = Vec3::ZERO;
+                p[axis] = i as f32 / 100.0 - 1.0;
+                p[(axis + 1) % 3] = if side & 1 == 1 { 1.0 } else { -1.0 };
+                p[(axis + 2) % 3] = if side & 2 == 2 { 1.0 } else { -1.0 };
+                let q = turned_back(half * p, tilt, -0.3);
+                turned_back(q, Vec3::Y, -0.8 * q.y)
+            })
+        })
+        .collect();
+    let (mean, most) = missed(&exact, &grid, &edges);
+    eprintln!("the edges are missed by {mean} voxels, at most {most}");
+    assert!(most < 0.1, "{mean}, at most {most}");
 }
 
 /// A step that reads the model somewhere else gets the exact distance there, not the grid's.

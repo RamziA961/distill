@@ -146,6 +146,10 @@ not work for every object yet. These decisions shape it:
 - **The grid still finds the surface.** It says which cells the surface passes through, and
   only the vertices are placed exactly. This is quick, and the exact mesh has the same parts
   as the preview. A detail too small for the grid is missing from both.
+- **Parts that nearly touch keep their own vertices.** The mesh has a vertex between every
+  eight neighbouring voxels that the surface passes through. Two separate pieces of the
+  surface can pass between the same eight. Each then gets its own vertex, in the usual mesh
+  too. If they shared one, triangles would stretch across the gap as spikes.
 - **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would
