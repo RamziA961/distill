@@ -4,7 +4,11 @@
 use bevy_egui::egui;
 use distill_gpu::CardMemory;
 
-use crate::ui::theme::{self, INFO, Meter, SECONDARY};
+use crate::ui::theme::{self, INFO, Meter, SECONDARY, Tone};
+
+/// What the user is told when hardly any memory is free.
+const ALMOST_FULL: &str = "Graphics memory is almost full. Lower the detail if distill or other \
+                           programs get slow.";
 
 /// Shows `memory`, or says that it is not known.
 pub fn show(ui: &mut egui::Ui, memory: Option<CardMemory>) {
@@ -15,18 +19,18 @@ pub fn show(ui: &mut egui::Ui, memory: Option<CardMemory>) {
         return;
     };
     ui.label(format!("{name}: {}", written(memory.total)));
-    let Some(Use {
-        here,
-        elsewhere,
-        rest,
-    }) = Use::of(memory)
-    else {
+    let Some(used) = Use::of(memory) else {
         theme::quiet(
             ui,
             "This graphics card does not say how much of it is in use.",
         );
         return;
     };
+    let Use {
+        here,
+        elsewhere,
+        rest,
+    } = used;
     let part = |bytes: u64| bytes as f32 / memory.total as f32;
     let text = |who, bytes| format!("{who}: {}", written(bytes));
     let meter = Meter::new(name).share(&text("distill", here), part(here), INFO);
@@ -36,6 +40,9 @@ pub fn show(ui: &mut egui::Ui, memory: Option<CardMemory>) {
             .rest(&text("Free", rest)),
         None => meter.rest(&text("Free or used by others", rest)),
     });
+    if used.is_almost_all() {
+        theme::message(ui, Tone::Warning, ALMOST_FULL);
+    }
 }
 
 /// Why nothing is known about the memory.
@@ -68,6 +75,12 @@ impl Use {
             rest: left - elsewhere.unwrap_or_default(),
         })
     }
+
+    /// Whether less than a tenth of the memory is left.
+    fn is_almost_all(&self) -> bool {
+        let used = self.here + self.elsewhere.unwrap_or_default();
+        self.rest < (used + self.rest) / 10
+    }
 }
 
 /// `bytes` in the unit in which the memory of graphics cards is sold.
@@ -95,6 +108,21 @@ mod tests {
         assert_eq!(of(None, None), None);
         assert_eq!(of(Some(10), Some(9)), Some((10, Some(6), 0)));
         assert_eq!(of(Some(20), Some(1)), Some((16, Some(0), 0)));
+    }
+
+    #[test]
+    fn less_than_a_tenth_left_is_almost_all() {
+        let is_almost_all = |here, elsewhere, rest| {
+            let used = Use {
+                here,
+                elsewhere,
+                rest,
+            };
+            used.is_almost_all()
+        };
+        assert!(!is_almost_all(500, Some(400), 100));
+        assert!(is_almost_all(500, Some(401), 99));
+        assert!(is_almost_all(950, None, 50));
     }
 
     #[test]

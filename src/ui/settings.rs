@@ -27,6 +27,12 @@ const TABS_WIDTH: f32 = 120.0;
 /// the user opens.
 const WINDOWS: std::ops::RangeInclusive<usize> = 0..=32;
 
+/// How to choose the detail of the grid.
+const DETAIL_HINT: &str = "Too low: thin parts and small details get lost.
+Too high: changes take seconds, and other programs may run out of graphics memory.
+
+Start at 512, and go up if thin parts are missing. Each step takes about four times the memory.";
+
 /// Adds the page for the settings, which needs the [`SettingsPlugin`](crate::settings::SettingsPlugin).
 pub struct SettingsPagePlugin;
 
@@ -220,11 +226,12 @@ impl Card<'_> {
 /// The settings about the grid, whose detail can be one of `details`.
 fn grid(ui: &mut egui::Ui, settings: &mut Grid, details: &[u32]) {
     let detail = StepSlider::new(&mut settings.detail, details);
-    ui.add(Setting::new(detail).named("Detail").about(
-        "The model is held on a grid with about as many voxels as a cube with this many on each \
-         side. A finer grid keeps thinner parts, in the view and in exports. Each step takes about \
-         four times as much graphics memory, and more time.",
-    ));
+    ui.add(
+        Setting::new(detail)
+            .named("Detail")
+            .about("A finer grid keeps thinner parts, but takes more memory and time.")
+            .hint(DETAIL_HINT),
+    );
     if let Some(last) = details.last()
         && details.len() < Grid::DETAILS.len()
     {
