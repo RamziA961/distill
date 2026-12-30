@@ -2,7 +2,8 @@
 // sharp edges and corners. This is known as dual contouring.
 //
 // `field` gives the distance at any point. It is made from the scripts, by joining them into one
-// function. No grid is read here, so nothing is lost between voxels.
+// function, so nothing is lost between voxels. If some steps could not be joined, it starts from
+// their stored result, which it reads through group 0.
 //
 // Each entry point works on a list of points:
 //
@@ -20,11 +21,11 @@
 import step::field::field;
 
 // The width of a voxel, in model units.
-@group(0) @binding(0)
+@group(1) @binding(0)
 var<uniform> voxel: f32;
 
 // The points, in model units. What the fourth number means depends on the entry point.
-@group(0) @binding(1)
+@group(1) @binding(1)
 var<storage, read_write> points: array<vec4<f32>>;
 
 // How far to each side the slope is measured, in voxels. Much less, and the distances are too alike

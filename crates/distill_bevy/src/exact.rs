@@ -1,10 +1,10 @@
-//! Makes an exact mesh of a finished model, with sharp edges, if all its steps allow that.
+//! Makes an exact mesh of a finished model, with sharp edges, if its steps allow that.
 
 use std::sync::Arc;
 
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use distill_core::{SdfGrid, SparseField, TriangleMesh};
-use distill_gpu::{ExactError, ExactSurface, ReadbackError, Script, ScriptValues};
+use distill_gpu::{ExactError, ExactStart, ExactSurface, ReadbackError, Script, ScriptValues};
 
 use crate::{FieldSource, SdfData, steps::StepProgram};
 
@@ -26,10 +26,10 @@ pub enum NotExact {
 /// Makes the exact mesh of a model as it was when [`SdfData::exact_mesher`] returned this. The model
 /// can change in the meantime, and the work can be done on any thread.
 pub struct ExactMesher {
+    /// The steps that are exact. Those before them are in `start`.
     steps: Vec<(Arc<Script>, ScriptValues)>,
+    start: ExactStart,
     grid: SdfGrid,
-    /// The distance that the first step gets everywhere.
-    blank: f32,
     device: RenderDevice,
     queue: RenderQueue,
 }
@@ -37,6 +37,14 @@ pub struct ExactMesher {
 impl SdfData {
     /// What makes the exact mesh of this model, which starts from `source`. If one of the steps
     /// prevents that, this says which.
+    ///
+    /// If a step reads its input at many points, only the last steps are exact, and start from the
+    /// stored output of the step before them. That output is computed again for this, and the work
+    /// is submitted to `queue`.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the model has not been computed: see [`Self::is_computed`].
     pub fn exact_mesher(
         &self,
         source: &FieldSource,
@@ -46,33 +54,50 @@ impl SdfData {
         let FieldSource::Blank(work_box) = source else {
             return Err(NotExact::ImportedMesh);
         };
-        let mut numbers = Vec::new();
-        let mut steps = Vec::new();
+        let mut scripts = Vec::new();
+        let mut last_built_in = None;
         for (step, recipe) in self.recipe.iter().enumerate() {
             // A step without a recipe passes its input through.
-            let Some((program, _)) = recipe else {
-                continue;
-            };
-            let StepProgram::Script(program) = &**program else {
-                return Err(NotExact::Step {
-                    step,
-                    why: "is built in, and not a script",
-                });
-            };
-            numbers.push(step);
-            steps.push((program.script().clone(), program.values().clone()));
+            match recipe.as_ref().map(|(program, _)| &**program) {
+                None => {}
+                Some(StepProgram::Script(program)) => scripts.push((step, program)),
+                Some(_) => last_built_in = Some(step),
+            }
         }
-        ExactSurface::check(&borrowed(&steps)).map_err(|error| match error {
-            ExactError::TooManyReads { step } => NotExact::Step {
-                step: numbers[step],
-                why: "reads the model at too many points",
-            },
-            error => error.into(),
-        })?;
+        let all: Vec<&Script> = scripts
+            .iter()
+            .map(|(_, program)| &**program.script())
+            .collect();
+        let exact = scripts.split_off(ExactSurface::first_step(&all));
+        // The steps before the first exact one, if any of those is a script.
+        let before = if scripts.is_empty() {
+            0..0
+        } else {
+            0..exact[0].0
+        };
+        if let Some(step) = last_built_in.filter(|step| !before.contains(step)) {
+            return Err(NotExact::Step {
+                step,
+                why: "is built in, and not a script",
+            });
+        }
+        if exact.is_empty() {
+            return Err(ExactError::NoSteps.into());
+        }
+        let start = match before.last() {
+            None => ExactStart::Blank(work_box.blank_distance()),
+            Some(step) => {
+                let stored = self.compute_again(step, device, queue);
+                ExactStart::Stored(stored.expect("the steps have run"))
+            }
+        };
+        let steps = (exact.iter())
+            .map(|(_, program)| (program.script().clone(), program.values().clone()))
+            .collect();
         Ok(ExactMesher {
             steps,
+            start,
             grid: self.grid,
-            blank: work_box.blank_distance(),
             device: device.clone(),
             queue: queue.clone(),
         })
@@ -86,14 +111,10 @@ impl ExactMesher {
     /// stop it, drop it.
     pub async fn mesh(&self, field: &SparseField) -> Result<TriangleMesh, NotExact> {
         let device = self.device.wgpu_device();
-        let steps = borrowed(&self.steps);
-        let surface = ExactSurface::new(device, &steps, &self.grid, self.blank).await?;
+        let steps: Vec<_> = (self.steps.iter())
+            .map(|(script, values)| (&**script, values))
+            .collect();
+        let surface = ExactSurface::new(device, &steps, &self.grid, &self.start).await?;
         Ok(surface.mesh(device, &self.queue, field).await?)
     }
-}
-
-fn borrowed(steps: &[(Arc<Script>, ScriptValues)]) -> Vec<(&Script, &ScriptValues)> {
-    (steps.iter())
-        .map(|(script, values)| (&**script, values))
-        .collect()
 }

@@ -3,17 +3,18 @@
 use bevy::{
     prelude::*,
     render::renderer::{RenderDevice, RenderQueue},
+    tasks::block_on,
 };
 use distill_bevy::{
-    FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
+    FieldAt, FieldSource, GridRoom, MeshBand, PipelineStatus, PipelineStep, SdfData, SdfPipeline,
     VoxelizeTargetMarker, VoxelizedSdf,
 };
 use distill_core::{SparseField, WorkBox, object::Operation};
 use distill_gpu::ReadbackError;
 
 use super::{
-    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, step_with,
-    update, update_until,
+    add_pipeline, add_script, edit_pipeline, headless_app, matches_distance, read_back, set_values,
+    step_with, try_read_sparse_at, update, update_until,
 };
 use test_tag::tag;
 
@@ -364,4 +365,57 @@ fn a_shape_past_the_box_is_whole() {
     });
     let room = app.world().get::<GridRoom>(entity).unwrap();
     assert!(room.is_settled());
+}
+
+/// Averages the model at many points, too many for an exact mesh to run the steps before for each.
+const BLUR: &str = "
+    import distill::script::blur;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 { return blur(p, 0.05); }
+";
+
+/// An exact mesh is of the model as it was when it was asked for. It can start from the output of a
+/// step in the middle, which the preview may show at the time. Later runs write over that one.
+#[tag(readback)]
+#[test]
+fn an_exact_mesh_is_not_changed_by_later_runs() {
+    let mut app = headless_app();
+    let steps = vec![
+        step_with(&mut app, SPHERE, &[]),
+        PipelineStep::new(add_script(&mut app, BLUR)),
+    ];
+    let blank = blank(&mut app, steps);
+    let pipeline = {
+        let mut piped = app.world_mut().get_mut::<SdfPipeline>(blank).unwrap();
+        piped.preview = Some(0);
+        piped.pipeline.clone()
+    };
+    update_until(&mut app, "the first step to be previewed", |world| {
+        let sdf = world.get::<SdfData>(blank).unwrap();
+        sdf.preview != sdf.sdf
+    });
+    // Changes the ball's size on every frame, down from `from`. The pipeline does not settle in the
+    // meantime, so its runs take turns with the same few fields.
+    let drag = |app: &mut App, from: f64| {
+        for change in 0..20 {
+            let r = from - 0.005 * f64::from(change);
+            set_values(app, &pipeline, 0, &[("r", r)]);
+            update(app);
+        }
+    };
+    // The first runs still change how much room the fields have, and make new ones for that.
+    drag(&mut app, 0.6);
+    settle(&mut app, blank);
+
+    let world = app.world();
+    let field = try_read_sparse_at(world, blank, FieldAt::Result).unwrap();
+    let mesher = world.get::<SdfData>(blank).unwrap().exact_mesher(
+        world.get::<FieldSource>(blank).unwrap(),
+        world.resource::<RenderDevice>(),
+        world.resource::<RenderQueue>(),
+    );
+    let mesher = mesher.unwrap();
+    let before = block_on(mesher.mesh(&field)).unwrap();
+    drag(&mut app, 0.49);
+    let after = block_on(mesher.mesh(&field)).unwrap();
+    assert!(before.positions == after.positions, "the mesh has changed");
 }

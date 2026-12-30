@@ -154,9 +154,17 @@ not work for every object yet. These decisions shape it:
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would
   avoid more, but would take them off the surface.
-- **Not every pipeline can be joined.** A script that reads its input at many points runs
-  all the steps before it once for each, and this multiplies with every such script. Past a
-  limit, the step is refused by name. Built-in steps and imported meshes are not functions
-  of a point, so they cannot be joined either.
+- **A heavy step starts from a stored result.** A script that reads its input at many
+  points, such as one that blurs, would run all the steps before it once for each. This
+  multiplies with every such script, and compiling would take very long. Past a limit, the
+  steps before are therefore not joined, and their result is read from the grid. Edges that
+  they made are as round as in the usual mesh. The heavy step and everything after it are
+  exact. If later steps would run the heavy step too often, it is read from the grid too.
+- **An export has its own copy of that stored result.** It is computed again for the export,
+  because the next run may write over the fields that a run kept, while the export still
+  reads its own.
+- **Not every pipeline can be joined.** Built-in steps and imported meshes are not functions
+  of a point. A built-in step is refused by name, unless it comes before a heavy step and so
+  is part of the stored result.
 - **It works on another thread, from its own copy of the scripts.** The window stays usable,
   and an export can be cancelled. The GPU gets a few points at a time for the same reason.

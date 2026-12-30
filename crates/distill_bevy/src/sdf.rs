@@ -220,14 +220,9 @@ impl SdfData {
         device: &RenderDevice,
         queue: &RenderQueue,
     ) -> Option<Arc<SparseSdf>> {
-        let Replay {
-            source,
-            source_band,
-            steps,
-            capacity,
-        } = self.replay.clone()?;
+        let replay = self.replay.as_ref()?;
         let step = match at {
-            FieldAt::Source => return Some(source),
+            FieldAt::Source => return Some(replay.source.clone()),
             FieldAt::Result => return self.fields.get(&self.sdf.id()).cloned(),
             FieldAt::Step(step) => step,
         };
@@ -236,12 +231,29 @@ impl SdfData {
         }
         // The output was written by the last step that runs, up to and including this one. If
         // there is none, it is the mesh.
-        let Some(last) = (0..=step).rev().find(|&s| self.recipe[s].is_some()) else {
-            return Some(source);
-        };
-        if let Some((_, field)) = self.kept.iter().find(|(s, _)| *s == last) {
-            return Some(field.clone());
+        let last = (0..=step).rev().find(|&s| self.recipe[s].is_some());
+        let kept = self.kept.iter().find(|(s, _)| Some(*s) == last);
+        match kept {
+            Some((_, field)) => Some(field.clone()),
+            None => self.compute_again(step, device, queue),
         }
+    }
+
+    /// Computes the output of `step` again, and submits the work to `queue`. No run ever writes to
+    /// the field that this returns, so it can be used for as long as needed. An output that was
+    /// kept does not allow that. Returns `None` if the SDF has not been computed yet.
+    pub(crate) fn compute_again(
+        &self,
+        step: usize,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<Arc<SparseSdf>> {
+        let Replay {
+            source,
+            source_band,
+            steps,
+            capacity,
+        } = self.replay.clone()?;
         // Always start from the voxelized mesh, and never from an output that was kept. A newer
         // run may already be writing its own outputs over those.
         let spare = [(); 2].map(|()| {
@@ -251,7 +263,7 @@ impl SdfData {
         });
         let mut input = source;
         let mut input_band = source_band;
-        let running = self.recipe[..=last].iter().flatten();
+        let running = self.recipe[..=step].iter().flatten();
         for (index, (program, band)) in running.enumerate() {
             // Each step writes the spare field that the step before it did not write. It gives
             // bricks to the same cells as in the run, because these only depend on the step's

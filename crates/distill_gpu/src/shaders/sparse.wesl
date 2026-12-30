@@ -363,6 +363,11 @@ fn field_sample(at: vec3<f32>) -> f32 {
     return brick_value(cell.slot, clamped - vec3<f32>(cell.index * BRICK));
 }
 
+// The field at the point `p`, both in model units. It is interpolated as `field_held_between` does.
+fn field_held_near(p: vec3<f32>, held: ptr<function, bool>) -> f32 {
+    return field_held_between((p - grid.min) / grid.voxel_size - 0.5, held) * grid.voxel_size;
+}
+
 // The field at `at`, like `field_sample`, but interpolated here instead of by a sampler, whose
 // weights are less precise. If no brick holds the voxels around the point, this sets `held` to
 // false.

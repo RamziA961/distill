@@ -1,7 +1,9 @@
 //! Tests the exact mesh of shapes whose surface is known.
 
+use std::sync::Arc;
+
 use distill_core::{Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
-use distill_gpu::{ExactSurface, Script};
+use distill_gpu::{ExactStart, ExactSurface, Script, SparseSdf};
 use futures_lite::future::{block_on, poll_once};
 use glam::{Vec2, Vec3};
 
@@ -10,8 +12,8 @@ use super::{
     shapes::{cuboid, tilt, turned_back},
 };
 
-/// The distance that the first step gets everywhere.
-const BLANK: f32 = 20.0;
+/// The first step gets this distance everywhere.
+const BLANK: ExactStart = ExactStart::Blank(20.0);
 
 /// A grid of about 64 voxels along each side of a box around the origin.
 fn grid(half: f32) -> SdfGrid {
@@ -21,14 +23,26 @@ fn grid(half: f32) -> SdfGrid {
 /// The usual mesh and the exact one of the surface that `steps` make on `grid`. `distance` is the
 /// same surface, for the field that the grid holds.
 fn meshes(steps: &[&str], grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [TriangleMesh; 2] {
+    let (device, queue) = gpu();
+    meshes_from(&BLANK, steps, grid, distance, &device, &queue)
+}
+
+/// The same for steps of which the first reads `start`.
+fn meshes_from(
+    start: &ExactStart,
+    steps: &[&str],
+    grid: &SdfGrid,
+    distance: impl Fn(Vec3) -> f32,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> [TriangleMesh; 2] {
     let scripts: Vec<_> = (steps.iter()).map(|step| compiled(step)).collect();
     let values: Vec<_> = scripts.iter().map(|s| s.values(&[]).unwrap()).collect();
     let steps: Vec<_> = scripts.iter().zip(&values).collect();
     let field = sampled(grid, distance);
 
-    let (device, queue) = gpu();
-    let exact = made(ExactSurface::new(&device, &steps, grid, BLANK));
-    let mesh = made(exact.mesh(&device, &queue, &field));
+    let exact = made(ExactSurface::new(device, &steps, grid, start));
+    let mesh = made(exact.mesh(device, queue, &field));
     let usual = surface_nets(&Field::sparse(&field));
     assert!(tree(&mesh).boundary().is_empty(), "the mesh has a hole");
     [usual, mesh]
@@ -194,7 +208,7 @@ fn making_a_mesh_pauses() {
         &device,
         &[(&script, &values)],
         &grid,
-        BLANK,
+        &BLANK,
     ));
     let making = exact.mesh(&device, &queue, &field);
     assert!(block_on(poll_once(making)).is_none(), "it never paused");
@@ -282,6 +296,40 @@ fn a_twisted_box_keeps_its_edges() {
     let (mean, most) = missed(&exact, &grid, &edges);
     eprintln!("the edges are missed by {mean} voxels, at most {most}");
     assert!(most < 0.1, "{mean}, at most {most}");
+}
+
+/// Steps that start from a stored field agree with it between its voxels too, and the edges that
+/// they make themselves are sharp.
+#[test]
+fn steps_after_a_stored_field_are_exact() {
+    let grid = grid(0.8);
+    let (device, queue) = gpu();
+    let ball = sampled(&grid, |p| p.length() - 0.5);
+    let stored = SparseSdf::upload(&device, &queue, &ball).unwrap();
+    let start = ExactStart::Stored(Arc::new(stored));
+    let grow = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - 0.05; }";
+    let cut = "import distill::script::sample_sdf;
+        fn sdf(p: vec3<f32>, d: f32) -> f32 {
+            let axis = normalize(vec3<f32>(0.4, 1.0, 0.25));
+            return max(sample_sdf(p), dot(p, axis) - 0.2);
+        }";
+    let distance = |p: Vec3| {
+        let grown = Field::sparse(&ball).sample(p) - 0.05;
+        grown.max(p.dot(axis()) - 0.2)
+    };
+    let [usual, exact] = meshes_from(&start, &[grow, cut], &grid, distance, &device, &queue);
+
+    let off = exact.positions.iter().map(|p| distance(*p).abs());
+    let (mean, most) = mean_and_most(&grid, off);
+    eprintln!("vertices are off by {mean} voxels, at most {most}");
+    // The stored field is rounded to half floats.
+    assert!(most < 5e-3, "a vertex is {most} voxels off");
+    let rim: Vec<Vec3> = circle((0.55f32 * 0.55 - 0.2 * 0.2).sqrt(), 0.2).collect();
+    let (before, _) = missed(&usual, &grid, &rim);
+    let (mean, most) = missed(&exact, &grid, &rim);
+    eprintln!("the rim is missed by {before} voxels, and now by {mean}, at most {most}");
+    assert!(mean < 0.02 && most < 0.1, "{mean}, at most {most}");
+    assert!(before > 5.0 * mean, "{before} and {mean}");
 }
 
 /// A step that reads the model somewhere else gets the exact distance there, not the grid's.

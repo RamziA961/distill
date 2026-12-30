@@ -5,6 +5,10 @@
 //! are joined into one function, and the vertices are placed with that. The page of
 //! [`shaders::contour`] explains how.
 //!
+//! A script that reads its input at many points would run the steps before it far too often. The
+//! exact function then starts at that script or after it, from the stored result of the steps
+//! before: see [`ExactSurface::first_step`].
+//!
 //! The grid still says which cells the surface passes through, so a detail that is too small for
 //! the grid is missing here too.
 //!
@@ -13,12 +17,14 @@
 mod flips;
 mod joined;
 
+use std::sync::Arc;
+
 use distill_core::{Field, SdfGrid, SparseField, SurfaceNet, TriangleMesh};
 use futures_lite::future::yield_now;
 use glam::{Vec3, Vec4};
 
 use crate::{
-    ReadbackError, Script, ScriptValues,
+    ReadbackError, Script, ScriptValues, SparseSdf,
     compiling::checked_pipelines,
     readback::WordProbe,
     shaders::{self, ShaderError},
@@ -42,10 +48,6 @@ const POINTS_AT_ONCE: usize = 1 << 13;
 pub enum ExactError {
     #[error("there are no steps")]
     NoSteps,
-    /// Joining this step to those before it would take too long, because it reads its input at
-    /// many points. Steps are counted from 0.
-    #[error("step {step} reads the model at too many points")]
-    TooManyReads { step: usize },
     #[error(transparent)]
     Shader(#[from] ShaderError),
     /// The GPU refused the joined scripts.
@@ -53,7 +55,17 @@ pub enum ExactError {
     Pipeline(String),
 }
 
-/// The exact surface of a pipeline that starts without a mesh, and whose steps are all scripts.
+/// What the first of the joined steps reads.
+#[derive(Clone, Debug)]
+pub enum ExactStart {
+    /// This distance everywhere, as in a model that starts without a mesh.
+    Blank(f32),
+    /// The stored result of the steps before. The sharp edges that those made are as round as the
+    /// grid has them. Nothing may write to this field for as long as it is used here.
+    Stored(Arc<SparseSdf>),
+}
+
+/// The exact surface of steps that are all scripts.
 ///
 /// Build it with [`Self::new`] for the pipeline as it is, and make a mesh with [`Self::mesh`]. The
 /// values of the scripts are built in, so any change needs a new one.
@@ -63,17 +75,21 @@ pub struct ExactSurface {
     settle: wgpu::ComputePipeline,
     measure: wgpu::ComputePipeline,
     grid: SdfGrid,
+    /// The stored field that the first step reads, if it starts from one.
+    stored: Option<wgpu::BindGroup>,
 }
 
 impl ExactSurface {
-    /// Checks whether `steps` can be joined, without compiling anything. The GPU may still refuse
-    /// the result, but that is rare.
-    pub fn check(steps: &[(&Script, &ScriptValues)]) -> Result<(), ExactError> {
-        joined::check(steps)
+    /// The first of `scripts` that should be joined, counted from 0. Leave out those before it, and
+    /// start from their stored result: joining them too would take far too long, because the
+    /// scripts after them read their input at many points. This is 0 if all can be joined.
+    pub fn first_step(scripts: &[&Script]) -> usize {
+        joined::first_step(scripts)
     }
 
     /// Joins `steps`, in the order in which they run, and compiles them. `grid` is the one that the
-    /// steps ran on, and `blank` the distance that the first step got everywhere.
+    /// steps ran on, and `start` is what the first of them reads. [`Self::first_step`] says which
+    /// steps to give.
     ///
     /// # Errors
     ///
@@ -82,12 +98,21 @@ impl ExactSurface {
         device: &wgpu::Device,
         steps: &[(&Script, &ScriptValues)],
         grid: &SdfGrid,
-        blank: f32,
+        start: &ExactStart,
     ) -> Result<Self, ExactError> {
-        let modules = joined::join(steps, grid, blank)?;
+        let modules = joined::join(steps, grid, start)?;
         let joined = shaders::compile_with(shaders::CONTOUR.source, &modules)?;
         let layout = group_layout(device, LABEL, &[uniform(0), read_write(1)]);
-        let pipelines = pipeline_layout(device, LABEL, &[Some(&layout)]);
+        let (stored_layout, stored) = match start {
+            ExactStart::Blank(_) => (None, None),
+            ExactStart::Stored(field) => {
+                let layout = SparseSdf::read_layout(device);
+                let group = field.read_group(device, &layout);
+                (Some(layout), Some(group))
+            }
+        };
+        let layouts = [stored_layout.as_ref(), Some(&layout)];
+        let pipelines = pipeline_layout(device, LABEL, &layouts);
         let entry_points = ["place", "settle", "measure"];
         let [place, settle, measure] =
             checked_pipelines(device, LABEL, &pipelines, joined, entry_points, &[])
@@ -99,6 +124,7 @@ impl ExactSurface {
             settle,
             measure,
             grid: *grid,
+            stored,
         })
     }
 
@@ -174,7 +200,10 @@ impl OnGpu<'_> {
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[]);
+                if let Some(stored) = &self.exact.stored {
+                    pass.set_bind_group(0, stored, &[]);
+                }
+                pass.set_bind_group(1, &group, &[]);
                 pass.dispatch_workgroups(count.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
             encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, buffer.size());
