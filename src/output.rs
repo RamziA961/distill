@@ -18,14 +18,20 @@ use distill_protocol::{MeshFormat, SliceKind};
 
 use crate::{
     error::UserError,
-    files::{self, Marks, Pack, Writer},
-    object::{Actor, OpenObject},
+    files::{self, Pack, Writer},
+    object::OpenObject,
 };
 
+mod background;
 mod export;
+mod for_agents;
 pub mod snapshot;
 pub mod units;
 
+pub use background::Background;
+#[cfg(not(target_family = "wasm"))]
+pub use for_agents::AgentExports;
+pub use for_agents::{AgentExportsPlugin, start_for_agent};
 use snapshot::SlicesIn;
 use units::MeshUnits;
 
@@ -113,7 +119,7 @@ pub enum Exported {
 /// An export that is under way, while the copies of its fields are being read back from the GPU.
 /// Once they have arrived, the open object is not needed any more, and the rest can be done on
 /// any thread.
-pub struct Exporting {
+struct Exporting {
     request: ExportRequest,
     object: Option<String>,
     model_unit: Option<ModelUnit>,
@@ -131,7 +137,7 @@ struct FieldCopy {
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
-pub fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, UserError> {
+fn start_export(world: &mut World, request: ExportRequest) -> Result<Exporting, UserError> {
     world
         .run_system_cached_with(copy_fields, request)
         .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
@@ -203,34 +209,18 @@ fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
     ))
 }
 
-/// The files that agents have exported from this window. They can export to them again without
-/// asking, as long as nobody has changed them.
-#[derive(Resource, Clone, Default)]
-struct AgentExports(Marks);
-
-/// Exports as `request` asks for `by`, and waits for the GPU. This is for the command line and
-/// the control server, which only answer once the export is done.
-pub fn export(
-    world: &mut World,
-    request: ExportRequest,
-    by: Actor,
-    overwrite: bool,
-) -> Result<Exported, UserError> {
+/// Exports as `request` asks, and waits for the GPU. This is for the command line, which has
+/// nothing else to do until the export is done.
+pub fn export(world: &mut World, request: ExportRequest) -> Result<Exported, UserError> {
     let exporting = start_export(world, request)?;
-    let known = world.get_resource_or_init::<AgentExports>().0.clone();
-    let mut writer = Writer::of(by, overwrite, known);
+    let mut writer = Writer::of_user();
     let device = world.resource::<RenderDevice>().wgpu_device();
-    let exported = block_on(exporting.finish(&mut writer, |copy| copy.wait(device)));
-    if by == Actor::Agent {
-        let mut exports = world.resource_mut::<AgentExports>();
-        exports.0.extend(writer.written());
-    }
-    exported
+    block_on(exporting.finish(&mut writer, |copy| copy.wait(device)))
 }
 
 impl Exporting {
     /// Whether the fields have arrived. This does not wait for them.
-    pub fn is_ready(&self, device: &RenderDevice) -> Result<bool, UserError> {
+    fn is_ready(&self, device: &RenderDevice) -> Result<bool, UserError> {
         for copy in &self.copies {
             let ready = copy.field.is_ready(device.wgpu_device());
             if !ready.map_err(|error| cannot_read(copy.entity, &error))? {
@@ -240,17 +230,8 @@ impl Exporting {
         Ok(true)
     }
 
-    /// Writes the files, and returns what was written.
-    ///
-    /// # Panics
-    ///
-    /// Panics if [`Self::is_ready`] has not returned true yet.
-    pub async fn write(self) -> Result<Exported, UserError> {
-        let mut writer = Writer::of_user();
-        self.finish(&mut writer, PendingSparseRead::finish).await
-    }
-
-    /// The same as [`Self::write`], but uses `read` to get each field from its copy.
+    /// Writes the files, and returns what was written. `read` gets each field from its copy, and
+    /// either waits for it or is only used once [`Self::is_ready`] has returned true.
     async fn finish(
         self,
         writer: &mut Writer,

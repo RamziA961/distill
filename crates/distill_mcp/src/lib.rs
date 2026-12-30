@@ -25,20 +25,24 @@ use distill_local::{
     connection::{WindowId, Windows},
     settings::SettingsFile,
 };
-use distill_protocol::Library;
+use distill_protocol::{Library, method};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
         CallToolRequestParams, CallToolResponse, Implementation, ListResourcesResult,
-        ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, ServerCapabilities, ServerConfig,
+        ListToolsResult, PaginatedRequestParams, ProgressNotificationParam,
+        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
     transport::stdio,
 };
 use serde_json::Value;
 
-use crate::local::{App, Session};
+use crate::{
+    local::{App, CallError, Session},
+    updates::Updates,
+};
 
 mod base64;
 #[cfg(test)]
@@ -48,6 +52,7 @@ mod local;
 mod reply;
 mod resources;
 mod tools;
+mod updates;
 
 /// What the client is told about distill when it connects. It is written for the model that uses
 /// the tools.
@@ -112,10 +117,26 @@ before a parameter of your own.";
 
 /// Serves one agent over stdin and stdout until it leaves. `library` is what scripts can import,
 /// which the agent can read about.
+pub fn serve(library: Library) -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("The MCP server could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(serve_until_left(library));
+    // A tool may still be waiting for the app, which nobody needs any more.
+    runtime.shutdown_background();
+    code
+}
+
 // Calls to the app block, so each tool runs on one of tokio's blocking threads. The server can then
 // keep answering in the meantime.
-#[tokio::main(flavor = "current_thread")]
-pub async fn serve(library: Library) -> ExitCode {
+async fn serve_until_left(library: Library) -> ExitCode {
     let Some(windows) = Windows::users() else {
         eprintln!("There is no folder in which to find the windows of distill.");
         return ExitCode::FAILURE;
@@ -164,7 +185,7 @@ pub fn call(window: Option<WindowId>, method: &str, params: &str) -> ExitCode {
         .map_err(|error| format!("The parameters are not JSON: {error}"))
         .and_then(|params| {
             App::find(window)
-                .and_then(|app| app.call(method, params))
+                .and_then(|app| answer(&app, method, params))
                 .map_err(|error| error.to_string())
         });
     match result {
@@ -177,6 +198,30 @@ pub fn call(window: Option<WindowId>, method: &str, params: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Calls `method` in `app` and returns its answer. For a command, this is the final outcome, as a
+/// shell has nothing to do with an export that has only started.
+fn answer(app: &App, method: &str, params: Value) -> Result<Value, CallError> {
+    match method {
+        method::COMMAND => app.command(params, |_| {}),
+        _ => app.call(method, params),
+    }
+}
+
+/// The updates of the call in `context`, as MCP's progress messages. Without a token from the
+/// agent's program, which asks for them, none are sent.
+fn updates(context: RequestContext<RoleServer>) -> Updates {
+    let token = context.meta.get_progress_token();
+    let runtime = tokio::runtime::Handle::current();
+    Updates::new(move |seconds, waiting_for| {
+        if let Some(token) = &token {
+            let progress = ProgressNotificationParam::new(token.clone(), seconds)
+                .with_message(waiting_for.to_string());
+            // The tool goes on even if nobody hears of it.
+            _ = runtime.block_on(context.peer.notify_progress(progress));
+        }
+    })
 }
 
 /// The server, with what it knows of its agent.
@@ -207,15 +252,18 @@ impl ServerHandler for Distill {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (library, session) = (self.library.clone(), self.session.clone());
         let name = request.name.into_owned();
+        let mut updates = updates(context);
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        tokio::task::spawn_blocking(move || tools::call(&library, &session, &name, arguments))
-            .await
-            .map(Into::into)
-            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+        tokio::task::spawn_blocking(move || {
+            tools::call(&library, &session, &name, arguments, &mut updates)
+        })
+        .await
+        .map(Into::into)
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
     }
 
     async fn list_resources(

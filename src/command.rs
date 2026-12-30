@@ -8,6 +8,7 @@
 //! There are two ways to send a command. The panels and keys write a [`RunCommand`] message, which
 //! runs in the same frame, and the user is shown an error if it fails. Code that needs the answer
 //! calls [`run`] or [`run_by`], and gets an [`Outcome`] or the reason why it failed.
+//! The outcome of an agent's export only says that it has started.
 
 use bevy::{
     ecs::system::{RegisteredSystemError, SystemInput},
@@ -123,7 +124,7 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
                 sharp_edges,
             };
             let request = ExportRequest { dir, name, kind };
-            return output::export(world, request, by, overwrite).map(Outcome::from);
+            return export(world, request, by, overwrite);
         }
         Command::ExportSlices {
             dir,
@@ -138,7 +139,7 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
             };
             let kind = ExportKind::Slices(kind.unwrap_or_default(), written_as);
             let request = ExportRequest { dir, name, kind };
-            return output::export(world, request, by, overwrite).map(Outcome::from);
+            return export(world, request, by, overwrite);
         }
         Command::Undo => {
             let undone = ran(world.run_system_cached_with(object::move_history, Move::Undo))?;
@@ -184,6 +185,23 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
         Command::RenameStep { step, name } => StepEdit::Rename(step, name),
     };
     done(world.run_system_cached_with(object::edit_steps, edit))
+}
+
+/// Exports what `request` asks for. For an agent, this only starts the export, so that the window
+/// keeps drawing for the user, and the outcome has the number to ask about it with.
+fn export(
+    world: &mut World,
+    request: ExportRequest,
+    by: Actor,
+    overwrite: bool,
+) -> Result<Outcome, UserError> {
+    match by {
+        Actor::You => output::export(world, request).map(Outcome::from),
+        Actor::Agent => {
+            let export = output::start_for_agent(world, request, overwrite)?;
+            Ok(Outcome::Exporting { export })
+        }
+    }
 }
 
 /// Opens or starts `new` in place of the open object.

@@ -126,8 +126,9 @@ distill finds out:
 ## Reading a field back
 
 Exports and measurements copy a field back to the CPU as a `SparseField`. The editor never
-waits for the GPU while this happens, but the command line and the control server do. The
-output of any step can be read. If it was not kept, it is computed again first.
+waits for the GPU while this happens, and neither do the exports of agents. The command line
+does, and so does the control server to measure. The output of any step can be read. If it
+was not kept, it is computed again first.
 
 ## Meshes with sharp edges
 

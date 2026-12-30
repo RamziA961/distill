@@ -1,17 +1,25 @@
 //! Finds a window of the app and calls its control server, over the window's local socket.
 
-use std::{env, io, path::PathBuf, time::Duration};
+use std::{
+    env, io,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use distill_local::{
     connection::{WindowId, Windows},
     settings::AGENTS_OFF,
 };
-use distill_protocol::{Answer, NOT_READY, Request};
+use distill_protocol::{Answer, ExportParams, NOT_READY, Request, method};
 use serde_json::Value;
 
-/// How long to wait for an answer. An export reads the field back from the GPU and writes files
-/// before it answers.
+/// How long to wait for an answer. The app answers in its next frame, which can take long while the
+/// computer is busy.
 const PATIENCE: Duration = Duration::from_secs(120);
+
+/// How long to wait before asking again whether something is done.
+const ASK_AGAIN: Duration = Duration::from_millis(50);
 
 /// Why a call gave no result.
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +62,7 @@ pub enum CallError {
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
-    /// The app cannot carry out the command until its steps have run.
+    /// The app cannot carry out the command until something else is done, such as its steps.
     #[error("{0}")]
     NotReady(String),
     /// The answer could not be read.
@@ -89,7 +97,40 @@ impl App {
         self.call_within(PATIENCE, method, params)
     }
 
-    /// Does the same, but waits for at most `patience`.
+    /// Carries out `command` and returns its final outcome. If the app is not ready for it, such as
+    /// while another export is under way, this tries again for up to [`PATIENCE`]. If the command
+    /// starts an export, it waits until that is done. While it waits, it calls `waiting` again and
+    /// again with the reason.
+    ///
+    /// There is no time limit on an export that has started, because a large model can take long,
+    /// and the export would go on anyway. If the window closes, asking it fails.
+    pub fn command(
+        &self,
+        command: Value,
+        mut waiting: impl FnMut(&str),
+    ) -> Result<Value, CallError> {
+        let started = Instant::now();
+        let outcome = loop {
+            match self.call(method::COMMAND, command.clone()) {
+                Err(CallError::NotReady(why)) if started.elapsed() < PATIENCE => waiting(&why),
+                answer => break answer?,
+            }
+            thread::sleep(ASK_AGAIN);
+        };
+        if serde_json::from_value::<ExportParams>(outcome.clone()).is_err() {
+            return Ok(outcome);
+        }
+        loop {
+            let written = self.call(method::EXPORT, outcome.clone())?;
+            if !written.is_null() {
+                return Ok(written);
+            }
+            waiting("Exporting");
+            thread::sleep(ASK_AGAIN);
+        }
+    }
+
+    /// Does the same as [`Self::call`], but waits for at most `patience`.
     pub(super) fn call_within(
         &self,
         patience: Duration,

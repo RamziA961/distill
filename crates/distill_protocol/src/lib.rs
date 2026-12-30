@@ -28,8 +28,8 @@ mod status;
 mod view;
 
 pub use command::{
-    Command, CommandKind, CommandSchema, Effect, LengthUnit, MeshFormat, NewValue, Outcome, Side,
-    SliceKind, ValueUnit, command_schemas,
+    Command, CommandKind, CommandSchema, Effect, ExportParams, LengthUnit, MeshFormat, NewValue,
+    Outcome, Side, SliceKind, ValueUnit, command_schemas,
 };
 pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region, Size};
@@ -49,8 +49,13 @@ pub use view::{
 pub mod method {
     /// Gives the app's status. Takes [`crate::StatusParams`] and answers with [`crate::Status`].
     pub const STATUS: &str = "distill/status";
-    /// Carries out a [`crate::Command`] and answers with its [`crate::Outcome`].
+    /// Carries out a [`crate::Command`] and answers with its [`crate::Outcome`]. For an export, this
+    /// is [`crate::Outcome::Exporting`], and [`EXPORT`] has the rest.
     pub const COMMAND: &str = "distill/command";
+    /// Says how an export ended that a [`crate::Command`] started. Takes [`crate::ExportParams`]
+    /// and answers with the [`crate::Outcome`], or with nothing while the export is under way. If
+    /// the export failed, the answer is the error.
+    pub const EXPORT: &str = "distill/export";
     /// Writes a picture of the window to a PNG. Takes [`crate::ScreenshotParams`] and answers
     /// with [`crate::Screenshot`].
     pub const SCREENSHOT: &str = "distill/screenshot";
@@ -81,8 +86,8 @@ pub const COMMAND_FAILED: i16 = 1;
 /// with no object open. The message says why.
 pub const REFUSED: i16 = 2;
 
-/// The error code for a command that the app cannot carry out until the steps have run, such as
-/// one that starts from the result's size. Send the command again until it succeeds.
+/// The error code for a command that the app cannot carry out until something else is done, such
+/// as the steps or another export. Send the command again until it succeeds.
 pub const NOT_READY: i16 = 3;
 
 /// The JSON schema of `T`, with every type it uses written out in place, for clients that need a

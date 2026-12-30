@@ -5,8 +5,8 @@
 #[error("{message}")]
 pub struct UserError {
     message: String,
-    /// Whether the only problem is that the steps are still running. The same request will then
-    /// work once they are done.
+    /// Whether the only problem is that something is still under way, such as the steps. The same
+    /// request will then work once that is done.
     not_ready: bool,
 }
 
@@ -18,7 +18,7 @@ impl UserError {
         }
     }
 
-    /// An error for a request that has to wait until the steps have run.
+    /// An error for a request that has to wait until something is done, such as the steps.
     pub fn not_ready(message: impl Into<String>) -> Self {
         Self {
             not_ready: true,
@@ -26,7 +26,7 @@ impl UserError {
         }
     }
 
-    /// Whether the same request will work once the steps have run.
+    /// Whether the same request will work once what is under way is done.
     pub fn is_not_ready(&self) -> bool {
         self.not_ready
     }

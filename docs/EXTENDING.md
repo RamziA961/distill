@@ -66,9 +66,11 @@ measuring or reading the status.
    request cannot be done in the current state. List the method in the comment at the top of
    `src/remote.rs` and in [DRIVING.md](DRIVING.md).
 3. In the MCP server, in `crates/distill_mcp/src/tools.rs`, add a `Tool` to `list` and its
-   call to `call_in`. Write the tool's description for an agent, take its schema from the
+   call to `Call::tool`. Write the tool's description for an agent, take its schema from the
    protocol type, and mark it as read-only if it changes nothing. A method that reads the
-   model has to wait for `settled` first, so that it sees every change made before it.
+   model has to wait for `settled` first, so that it sees every change made before it. A
+   method that only helps another tool with its work, as `distill/export` does, needs no
+   tool of its own.
 4. Add the tool to the `allowed_tools` of every eval. A test fails until you do.
 5. If the method changes the best way to work on a model, describe this in the modelling
    guide.

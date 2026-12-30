@@ -354,10 +354,21 @@ pub enum Outcome {
         dir: PathBuf,
         count: usize,
     },
+    /// An export has started, and goes on by itself. This is its number, with which
+    /// [`crate::method::EXPORT`] says whether it is done.
+    Exporting { export: usize },
     /// The change that was undone.
     Undone { undone: String },
     /// The change that was redone.
     Redone { redone: String },
+}
+
+/// Which export to ask about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportParams {
+    /// The number that the command that started it answered with.
+    pub export: usize,
 }
 
 /// A file format that a mesh can be written in.

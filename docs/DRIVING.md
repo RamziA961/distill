@@ -33,6 +33,7 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 | --- | --- |
 | `distill/status` | Returns the object, its sizes, its steps and their errors, and whether its pipeline has settled. |
 | `distill/command` | Changes the object: edits its steps, or starts, opens, imports, saves or exports an object. |
+| `distill/export` | Says whether an export that a command started is done, and what it wrote. |
 | `distill/measure` | Measures the model: its overall shape, its volume, the box around it, where rays cross its surface, and the distance at given points. |
 | `distill/render` | Writes a PNG of the result, the source mesh or both, using a separate camera. It can also show only the part in a given region. |
 | `distill/screenshot` | Writes a PNG of the whole window. |
@@ -47,6 +48,12 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 - Steps are counted from 0.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
+- An export goes on in the background, so that the window does not freeze. `distill call`
+  waits for it and prints the files. A client that talks to the window itself gets a number
+  at once, such as `{"export": 0}`, and passes it to `distill/export` until that answers
+  with the files or the error. Until then, it answers `null`. While the steps or another
+  export are still running, an export is refused with the error code 3. Send it again until
+  it starts, as `distill call` does.
 - `save` and the exports do not replace a file that is already there, unless you pass
   `overwrite`. The exceptions are the open object's own file and your own earlier exports
   from the same window, as long as nothing else has changed them.
@@ -87,6 +94,9 @@ say so and do not change to another. Relative paths start at the folder the serv
 The tools do the waiting for the agent. A command answers once the steps have run, and
 reports its outcome and anything that went wrong. Exports, renders and measurements wait
 until all earlier changes have finished. Renders and screenshots are returned as images.
+
+While a tool waits, it says what for about once a second, in progress messages. Whether the
+user or the agent sees them is up to the client.
 
 The server also offers these resources:
 

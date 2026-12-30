@@ -177,7 +177,7 @@ fn editing(first: Option<First>) -> impl Plugin {
             scene::ScenePlugin,
             resolution::ResolutionPlugin,
             source_view::SourceViewPlugin,
-            command::CommandPlugin,
+            (command::CommandPlugin, output::AgentExportsPlugin),
             clipboard::ClipboardPlugin,
             export_panel::ExportPanelPlugin,
             editor::EditorPlugin,
