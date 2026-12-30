@@ -334,9 +334,9 @@ The bar under the slider shows how much of the graphics card's memory distill us
 other programs use, and how much is free. A warning below it says when hardly any is free.
 The bar is not available in a browser.
 
-A spinner in the bottom right corner shows that a change is being computed, and the text
-under it says what distill is doing. Until it disappears, the view may still show the
-previous version of the model.
+A spinner in the bottom right corner shows that a change is being computed, or the mesh to
+export, and the text under it says what distill is doing. Until it disappears, the view may
+still show the previous version of the model.
 
 The voxels are larger than you set if the model's surface would need more graphics memory
 than distill lets it have, or if the result extends far past the mesh. A result that is

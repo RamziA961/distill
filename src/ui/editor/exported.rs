@@ -6,7 +6,6 @@ use strum::IntoEnumIterator;
 
 use super::{
     legends::{size_and_volume, swatch},
-    progress::spinner,
     toolbar::wireframe_toggle,
 };
 use crate::{
@@ -68,8 +67,8 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) 
     }
 }
 
-/// Says how far the mesh has got, or how many triangles it has, its size and its volume. If the tool for it is on, also lists
-/// the problems.
+/// Says how many triangles the mesh has, its size and its volume, or why there is no mesh. If the
+/// tool for it is on, also lists the problems.
 pub(super) fn legend(
     ui: &mut egui::Ui,
     view: &ExportedView,
@@ -77,12 +76,8 @@ pub(super) fn legend(
     lengths: Lengths,
 ) {
     match view.progress() {
-        Progress::Making => {
-            ui.horizontal(|ui| {
-                spinner(ui);
-                ui.label("Making the mesh…");
-            });
-        }
+        // The spinner in the other corner says so.
+        Progress::Making => {}
         Progress::Failed(error) => {
             ui.set_max_width(WIDTH);
             theme::message(ui, theme::Tone::Error, &error.to_string());

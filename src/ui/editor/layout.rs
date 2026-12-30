@@ -9,7 +9,7 @@ use bevy_egui::{
 };
 use distill_bevy::{
     Coarsened, CurrentWork, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, StepError, Work,
+    Scripts, SdfData, SdfPipeline, StepError,
 };
 use distill_core::{ModelUnit, WorkBox};
 use distill_gpu::Parameter;
@@ -18,7 +18,7 @@ use distill_protocol::Command;
 use super::{
     Editor, ScriptPlace,
     legends::{draw_empty, draw_legends},
-    progress::draw_progress,
+    progress::{self, draw_progress},
     step_name,
     toolbar::{Shown, draw_toolbar},
     view_cube::draw_view_cube,
@@ -134,10 +134,11 @@ impl Model<'_, '_> {
         })
     }
 
-    /// What is being worked on, or `None` if what is shown is what the pipeline asks for.
-    fn work(&self) -> Option<Work> {
+    /// Says what is being worked on, or `None` if the model is what the pipeline asks for.
+    fn work(&self) -> Option<String> {
         let (.., model) = self.targets.iter().next()?;
-        self.work.of(model)
+        let work = self.work.of(model)?;
+        Some(progress::describe(&work, |step| self.step_name(step)))
     }
 
     /// The name of the step number `step`, as the pipeline panel shows it.
@@ -241,7 +242,9 @@ pub(super) fn draw_editor(
         editor.warnings = found;
     }
     draw_legends(&ctx, view, &mut shown, &editor.warnings);
-    draw_progress(&ctx, view, model.work(), |step| model.step_name(step));
+    // The mesh is made from the model, so the model comes first.
+    let mesh = || shown.waits_for_mesh().then(|| progress::MAKING_MESH.into());
+    draw_progress(&ctx, view, model.work().or_else(mesh));
 
     if actions.dragging {
         history.hold(now);

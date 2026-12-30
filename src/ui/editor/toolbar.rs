@@ -23,7 +23,7 @@ use crate::{
         theme::{Icon, space},
     },
     view::{
-        exported_view::{ExportedView, MeshTools},
+        exported_view::{ExportedView, MeshTools, Progress},
         lighting::CameraLight,
         mode::{Mode, Modes, OFFERS_MESH_MODE},
         scene::{FloorSpacing, ShowFloor},
@@ -84,6 +84,11 @@ pub(super) struct Shown<'w, 's> {
 impl Shown<'_, '_> {
     pub(super) fn lengths(&self) -> Lengths {
         Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
+    }
+
+    /// Whether the view is to show the exported mesh, which is still being made.
+    pub(super) fn waits_for_mesh(&self) -> bool {
+        *self.mode == Mode::Mesh && matches!(self.exported.progress(), Progress::Making)
     }
 }
 
