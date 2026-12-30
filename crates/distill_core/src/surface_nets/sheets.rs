@@ -9,7 +9,8 @@
 //! to side. A side with two crossed edges has one line of the surface between them. A side with
 //! four has two lines, and its solid corners are across from each other. The lines are then taken
 //! to go around the solid corners, which keeps two parts of a model apart rather than joining them.
-//! The cell on the other side sees the same corners and does the same, so the sheets always meet.
+//! On a few sides they go around the corners in the air instead: see [`joined`](super::joined). The
+//! cell on the other side always does the same, so the sheets meet.
 
 use glam::UVec3;
 
@@ -71,32 +72,44 @@ pub(super) fn edge_from(start: usize, axis: usize) -> usize {
     4 * axis + (above | below)
 }
 
+/// The four edges around a side of a cell, as in [`Sheet::edges`]. The two sides across x come first,
+/// then those across y and z, and the lower of the two is always first.
+pub(super) fn edges_of_side(side: usize) -> u16 {
+    let is_on_side = |corner: usize| corner >> (side / 2) & 1 == side % 2;
+    (0..12)
+        .filter(|&edge| {
+            let (a, b) = CELL_EDGES[edge];
+            is_on_side(a) && is_on_side(b)
+        })
+        .fold(0, |edges, edge| edges | 1 << edge)
+}
+
 /// The edges that each sheet in a cell crosses, as in [`Sheet::edges`]. `solid` has a bit for each
-/// corner of the cell, set if that corner is in the solid.
-pub(super) fn edges_of_sheets(solid: u8) -> Vec<u16> {
+/// corner of the cell, set if that corner is in the solid. `joined` has a bit for each side, set if two
+/// lines on it go around the corners in the air. The sides are numbered as for [`edges_of_side`].
+pub(super) fn edges_of_sheets(solid: u8, joined: u8) -> Vec<u16> {
     let is_solid = |corner: usize| solid >> corner & 1 == 1;
     let is_crossed = |edge: usize| {
         let (a, b) = CELL_EDGES[edge];
         is_solid(a) != is_solid(b)
     };
-    let solid_end = |edge: usize| {
+    // The end of a crossed edge that is in the solid, or else the one in the air.
+    let end_in = |in_solid: bool, edge: usize| {
         let (a, b) = CELL_EDGES[edge];
-        if is_solid(a) { a } else { b }
+        if is_solid(a) == in_solid { a } else { b }
     };
 
     // The sheet of each edge. At first, each crossed edge has one to itself.
     let mut sheets: [u16; 12] = std::array::from_fn(|edge| u16::from(is_crossed(edge)) << edge);
-    for (axis, end) in (0..3).flat_map(|axis| [(axis, 0), (axis, 1)]) {
-        let is_on_side = |corner: usize| corner >> axis & 1 == end;
+    for side in 0..6 {
+        let on_side = edges_of_side(side);
+        let around_solid = joined >> side & 1 == 0;
         let crossed: Vec<usize> = (0..12)
-            .filter(|&edge| {
-                let (a, b) = CELL_EDGES[edge];
-                is_crossed(edge) && is_on_side(a) && is_on_side(b)
-            })
+            .filter(|&edge| is_crossed(edge) && on_side >> edge & 1 == 1)
             .collect();
         for (i, &one) in crossed.iter().enumerate() {
             for &other in &crossed[i + 1..] {
-                if crossed.len() == 2 || solid_end(one) == solid_end(other) {
+                if crossed.len() == 2 || end_in(around_solid, one) == end_in(around_solid, other) {
                     let joined = sheets[one] | sheets[other];
                     for sheet in sheets.iter_mut().filter(|sheet| **sheet & joined != 0) {
                         *sheet = joined;
@@ -128,7 +141,7 @@ mod tests {
     fn corners_across_from_each_other_have_a_sheet_each() {
         let sheets = |corners: &[u8]| {
             let solid = corners.iter().fold(0, |bits, corner| bits | 1 << corner);
-            edges_of_sheets(solid).len()
+            edges_of_sheets(solid, 0).len()
         };
         assert_eq!(sheets(&[0]), 1);
         assert_eq!(sheets(&[0, 1]), 1, "they share an edge");
@@ -148,7 +161,7 @@ mod tests {
                 solid >> a & 1 != solid >> b & 1
             });
             let crossed = crossed.fold(0u16, |bits, edge| bits | 1 << edge);
-            let sheets = edges_of_sheets(solid);
+            let sheets = edges_of_sheets(solid, 0);
             assert_eq!(sheets.iter().fold(0, |all, sheet| all | sheet), crossed);
             let count: u32 = sheets.iter().map(|sheet| sheet.count_ones()).sum();
             assert_eq!(

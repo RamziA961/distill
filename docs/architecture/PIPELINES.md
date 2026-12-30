@@ -166,6 +166,10 @@ not work for every object yet. These decisions shape it:
   eight neighbouring voxels that the surface passes through. Two separate pieces of the
   surface can pass between the same eight. Each then gets its own vertex, in the usual mesh
   too. If they shared one, triangles would stretch across the gap as spikes.
+- **Every edge has two triangles.** Slicers and CAD programs need this to tell what is
+  inside. Where the grid cannot tell whether two corners of the solid touch, the mesh keeps
+  them apart. In rare places that would put four triangles at one edge, and the mesh joins
+  them there. Only where the box cuts a model off is the mesh open.
 - **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would

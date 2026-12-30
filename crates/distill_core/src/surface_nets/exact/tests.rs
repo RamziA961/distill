@@ -6,7 +6,9 @@ use futures_lite::future::block_on;
 use glam::{Quat, Vec2, Vec3};
 
 use super::{Distances, exact_mesh};
-use crate::{Aabb, Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
+use crate::{Aabb, Bvh, Field, MeshCheck, SdfGrid, TriangleMesh, surface_nets};
+
+mod accuracy;
 
 /// A surface whose distance is given by a function.
 struct Formula<F>(F);
@@ -24,15 +26,19 @@ fn grid(half: f32) -> SdfGrid {
     SdfGrid::fit(&bounds, 64, 4).unwrap()
 }
 
-/// The usual mesh and the exact one of the surface where `distance` is 0.
+/// The usual mesh and the exact one of the surface where `distance` is 0. Both have to enclose a solid.
 fn meshes(grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [TriangleMesh; 2] {
     let values: Vec<f32> = (grid.indices())
         .map(|voxel| distance(grid.voxel_center(voxel)))
         .collect();
     let field = Field::new(*grid, &values).unwrap();
     let Ok(exact) = block_on(exact_mesh(&field, &mut Formula(distance)));
-    assert!(tree(&exact).boundary().is_empty(), "the mesh has a hole");
-    [surface_nets(&field), exact]
+    let meshes = [surface_nets(&field), exact];
+    for mesh in &meshes {
+        let check = MeshCheck::of(mesh);
+        assert!(check.is_solid(), "the mesh is not solid: {check:?}");
+    }
+    meshes
 }
 
 /// The triangles of `mesh`, for finding the closest one quickly.
