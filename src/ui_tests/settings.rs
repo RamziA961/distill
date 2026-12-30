@@ -148,3 +148,11 @@ fn the_slider_ends_at_what_the_graphics_card_can_hold() {
     assert!(app.shows(LIMITED) && app.shows("2048"));
     assert_eq!(detail(&app), 2048);
 }
+
+#[test]
+fn the_memory_bar_says_when_nothing_is_known() {
+    let (mut app, _) = opened("settings-memory");
+    app.click("Grid");
+    let unknown = "Not available, because the graphics card does not say how much there is.";
+    assert!(app.shows(unknown));
+}

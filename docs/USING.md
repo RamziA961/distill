@@ -330,6 +330,9 @@ yours and not of the object, because it depends on your computer. Other open win
 once you go back to them. `distill export` and `distill measure` always use 512 when they
 run without a window.
 
+The bar under the slider shows how much of the graphics card's memory distill uses, how much
+other programs use, and how much is free. It is not available in a browser.
+
 A spinner in the bottom right corner shows that a change is being computed, and the text
 under it says what distill is doing. Until it disappears, the view may still show the
 previous version of the model.

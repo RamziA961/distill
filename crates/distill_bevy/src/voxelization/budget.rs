@@ -59,7 +59,7 @@ impl BrickBudget {
         let default = Self::default();
         card_memory(adapter).map_or(default, |memory| {
             let part = if memory.is_shared { 24 } else { 12 };
-            Self((memory.bytes / part).max(default.0))
+            Self((memory.total / part).max(default.0))
         })
     }
 
