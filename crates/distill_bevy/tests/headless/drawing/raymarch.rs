@@ -7,21 +7,14 @@
 //! depth with cubes just in front of and behind the surface, and its shading against the
 //! reference.
 
-use bevy::{
-    camera::{RenderTarget, visibility::RenderLayers},
-    core_pipeline::tonemapping::Tonemapping,
-    math::Affine3A,
-    prelude::*,
-};
+use bevy::{camera::visibility::RenderLayers, math::Affine3A, prelude::*};
 
-use crate::{
-    Slot, add_pipeline, add_script, capture, headless_app, new_image, spawn_mesh, spawn_sphere,
-    update_until,
-};
+use super::{camera, drawn, in_view, light, pixels, preview_of};
+use crate::{add_pipeline, add_script, headless_app, new_image, settle, spawn_mesh, spawn_sphere};
 use distill_bevy::{
-    BvhTargetMarker, PipelineStatus, PipelineStep, PreviewView, RaymarchMaterial,
-    RaymarchRenderTarget, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR,
-    STEP_COUNT_SCALE, SdfData, SdfPipeline, VoxelResolution, VoxelizeTargetMarker,
+    BvhTargetMarker, PipelineStep, PreviewView, RaymarchMaterial, SIGN_EDGE_COLOR,
+    SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SdfData, SdfPipeline,
+    VoxelResolution, VoxelizeTargetMarker,
 };
 use distill_core::SdfGrid;
 use test_tag::tag;
@@ -31,8 +24,6 @@ const IMAGE_SIZE: u32 = 128;
 const MIDDLE: (u32, u32) = (IMAGE_SIZE / 2, IMAGE_SIZE / 2);
 /// A colour that the green spheres cannot reflect, so that even their unlit side stands out.
 const CLEAR: Color = Color::srgb(0.0, 0.0, 1.0);
-/// This is bright enough to see the shading, but not so bright that the image saturates.
-const LIGHT_LUX: f32 = 2_000.0;
 /// How much the raymarched shading may differ from the mesh's, in linear light, where the lit
 /// side of the sphere is about 0.9. On a Radeon GPU, the error over all tests is at most 0.0002
 /// on average and 0.0073 at worst. The worst case is about two steps of the 8-bit image from
@@ -126,29 +117,9 @@ impl View {
         }
     }
 
-    /// A camera for this view that draws into `image`.
-    fn spawn_camera(&self, setup: &Setup, image: &Handle<Image>) -> impl Bundle {
-        (
-            Camera3d::default(),
-            Projection::Perspective(PerspectiveProjection {
-                fov: setup.fov,
-                ..default()
-            }),
-            RenderTarget::Image(image.clone().into()),
-            Tonemapping::None,
-            self.camera,
-        )
-    }
-
-    /// The unit direction of the ray through the middle of pixel `(x, y)`, in world space. The
-    /// rows of an image go downwards.
+    /// The unit direction of the ray through the middle of pixel `(x, y)`, in world space.
     fn ray(&self, x: u32, y: u32) -> Vec3 {
-        let ndc = |i: u32| (i as f32 + 0.5) / IMAGE_SIZE as f32 * 2.0 - 1.0;
-        let in_camera = Vec3::new(
-            ndc(x) * self.tan_half_fov,
-            -ndc(y) * self.tan_half_fov,
-            -1.0,
-        );
+        let in_camera = (in_view(IMAGE_SIZE, (x, y)) * self.tan_half_fov).extend(-1.0);
         (self.camera.rotation * in_camera).normalize()
     }
 
@@ -193,6 +164,23 @@ struct Rendered {
     reference: Image,
 }
 
+/// Runs `script` on `source`, if there is one, and waits for the preview. Returns the preview.
+fn preview_with(app: &mut App, source: Entity, script: Option<&str>) -> Entity {
+    if let Some(text) = script {
+        let script = add_script(app, text);
+        let pipeline = add_pipeline(app, vec![PipelineStep::new(script)]);
+        app.world_mut()
+            .entity_mut(source)
+            .insert(SdfPipeline::new(pipeline));
+    }
+    let preview = preview_of(app, source);
+    // A step can make the grid grow after its first run, which moves the preview.
+    if script.is_some() {
+        settle(app, source, "the pipeline to settle");
+    }
+    preview
+}
+
 /// Voxelizes a sphere, and draws it both with the raymarcher and as a mesh, as `setup`
 /// describes.
 fn render(setup: &Setup) -> Rendered {
@@ -207,36 +195,7 @@ fn render(setup: &Setup) -> Rendered {
         Shape::Sphere => spawn_sphere(&mut app, Vec3::ZERO, RADIUS),
         Shape::Torus => spawn_mesh(&mut app, torus()),
     };
-    if let Some(text) = setup.script {
-        let script = add_script(&mut app, text);
-        let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
-        app.world_mut()
-            .entity_mut(sphere)
-            .insert(SdfPipeline::new(pipeline));
-    }
-
-    let mut target = None;
-    update_until(&mut app, "the raymarch target", |world| {
-        let mut targets = world.query::<(
-            Entity,
-            &RaymarchRenderTarget,
-            &MeshMaterial3d<RaymarchMaterial>,
-        )>();
-        target = targets
-            .iter(world)
-            .find(|(_, t, _)| t.source_entity == sphere)
-            .map(|(entity, _, material)| (entity, material.0.clone()));
-        target.is_some()
-    });
-    let (target, raymarch_material) = target.unwrap();
-    // A step can make the grid grow after its first run, which moves the preview.
-    if setup.script.is_some() {
-        update_until(&mut app, "the pipeline to settle", |world| {
-            world
-                .get::<PipelineStatus>(sphere)
-                .is_some_and(PipelineStatus::is_settled)
-        });
-    }
+    let target = preview_with(&mut app, sphere, setup.script);
     let grid = app.world().get::<SdfData>(sphere).unwrap().grid;
     let world = app.world_mut();
 
@@ -257,17 +216,21 @@ fn render(setup: &Setup) -> Rendered {
     let raymarched = new_image(world, IMAGE_SIZE);
     let reference = new_image(world, IMAGE_SIZE);
     world.spawn((
-        view.spawn_camera(setup, &raymarched),
+        camera(view.camera, setup.fov, &raymarched),
         RenderLayers::layer(0),
     ));
     world.spawn((
-        reference_view.spawn_camera(setup, &reference),
+        camera(reference_view.camera, setup.fov, &reference),
         REFERENCE_LAYER,
     ));
 
+    let raymarch_material = &world
+        .get::<MeshMaterial3d<RaymarchMaterial>>(target)
+        .unwrap()
+        .0;
     let base = world
         .resource::<Assets<RaymarchMaterial>>()
-        .get(&raymarch_material)
+        .get(raymarch_material)
         .unwrap()
         .base
         .clone();
@@ -279,12 +242,7 @@ fn render(setup: &Setup) -> Rendered {
     // The light comes from the front, above and to the right of the default view, so that the
     // shading depends on every component of the normals.
     world.spawn((
-        DirectionalLight {
-            illuminance: LIGHT_LUX,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::default().looking_to(Vec3::new(-0.5, -0.5, -1.0), Vec3::Y),
+        light(Vec3::new(-0.5, -0.5, -1.0)),
         RenderLayers::from_layers(&[0, 1]),
     ));
 
@@ -318,26 +276,16 @@ fn render(setup: &Setup) -> Rendered {
         ));
     }
 
-    // In the first frames, some materials may not be ready yet, so capture until they are
-    // visible.
-    let (raymarched_slot, reference_slot) = (Slot::default(), Slot::default());
-    let mut frames = None;
-    update_until(&mut app, "both spheres and the probe", |world| {
-        let raymarched_frame = raymarched_slot.lock().unwrap().take();
-        let reference_frame = reference_slot.lock().unwrap().take();
-        if let (Some(drawn), Some(mesh)) = (raymarched_frame, reference_frame)
-            && is_drawn(&drawn, MIDDLE)
-            && (probes.is_empty() || is_probe(&drawn, FRONT_PROBE))
-            && is_drawn(&mesh, MIDDLE)
-        {
-            frames = Some((drawn, mesh));
-            return true;
-        }
-        capture(world, &raymarched, &raymarched_slot);
-        capture(world, &reference, &reference_slot);
-        false
-    });
-    let (raymarched, reference) = frames.unwrap();
+    let [raymarched, reference] = drawn(
+        &mut app,
+        "both spheres and the probe",
+        [&raymarched, &reference],
+        |[raymarched, reference]| {
+            is_drawn(raymarched, MIDDLE)
+                && (probes.is_empty() || is_probe(raymarched, FRONT_PROBE))
+                && is_drawn(reference, MIDDLE)
+        },
+    );
     Rendered {
         view,
         voxel: grid.voxel_size,
@@ -373,15 +321,11 @@ fn linear_green(image: &Image, (x, y): (u32, u32)) -> f32 {
     image.get_color_at(x, y).unwrap().to_linear().green
 }
 
-fn pixels() -> impl Iterator<Item = (u32, u32)> {
-    (0..IMAGE_SIZE).flat_map(|y| (0..IMAGE_SIZE).map(move |x| (x, y)))
-}
-
 /// Away from the probes, a pixel shows the sphere exactly if its ray meets the sphere. Rays that
 /// pass within `OUTLINE_BAND_VOXELS` of the outline may do either, because the field is
 /// interpolated between voxels.
 fn assert_outline(rendered: &Rendered) {
-    let wrong: Vec<_> = pixels()
+    let wrong: Vec<_> = pixels(IMAGE_SIZE)
         .filter(|&(x, y)| {
             let miss = rendered.view.miss_distance(x, y);
             !near_probe(x, y)
@@ -409,7 +353,7 @@ fn assert_depth(rendered: &Rendered) {
 /// The shading depends on the normals. Inside the outline, each pixel must therefore be about as
 /// bright as in the drawing of the mesh, which has smooth normals of its own.
 fn assert_shading(rendered: &Rendered) {
-    let inside = pixels()
+    let inside = pixels(IMAGE_SIZE)
         .filter(|&(x, y)| !near_probe(x, y) && rendered.view.miss_distance(x, y) < 0.9 * RADIUS);
     assert_shading_at(rendered, inside, MEAN_SHADING_ERROR, MAX_SHADING_ERROR);
 }
@@ -567,30 +511,7 @@ fn assert_slab_drawn(half: Vec3, thickness: std::ops::Range<f32>, setup: &Setup)
             REFERENCE_LAYER,
         ))
         .id();
-    if let Some(text) = setup.script {
-        let script = add_script(&mut app, text);
-        let pipeline = add_pipeline(&mut app, vec![PipelineStep::new(script)]);
-        app.world_mut()
-            .entity_mut(slab)
-            .insert(SdfPipeline::new(pipeline));
-    }
-
-    let mut target = None;
-    update_until(&mut app, "the raymarch target", |world| {
-        let mut targets = world.query::<(Entity, &RaymarchRenderTarget)>();
-        target = targets
-            .iter(world)
-            .find(|(_, t)| t.source_entity == slab)
-            .map(|(entity, _)| entity);
-        target.is_some()
-    });
-    if setup.script.is_some() {
-        update_until(&mut app, "the pipeline to settle", |world| {
-            world
-                .get::<PipelineStatus>(slab)
-                .is_some_and(PipelineStatus::is_settled)
-        });
-    }
+    let target = preview_with(&mut app, slab, setup.script);
     let world = app.world_mut();
     let voxel = world.get::<SdfData>(slab).unwrap().grid.voxel_size;
     let voxels = 2.0 * half.y / voxel;
@@ -599,35 +520,24 @@ fn assert_slab_drawn(half: Vec3, thickness: std::ops::Range<f32>, setup: &Setup)
         "the slab should be {thickness:?} voxels thick, not {voxels}"
     );
 
-    let object = *world.get::<Transform>(target.unwrap()).unwrap();
+    let object = *world.get::<Transform>(target).unwrap();
     let view = View::new(setup, &object);
     let image = new_image(world, IMAGE_SIZE);
-    world.spawn(view.spawn_camera(setup, &image));
+    world.spawn(camera(view.camera, setup.fov, &image));
 
-    // In the first frames, the material may not be ready yet. Take the first frame that shows
-    // the slab, or the last of a few. If the slab is never drawn, the test then fails because of
-    // holes.
-    let slot = Slot::default();
-    let mut drawn = None;
+    // Take the first frame that shows the slab, or the last of a few. If the slab is never drawn,
+    // the test then fails because of holes.
     let mut frames = 0;
-    update_until(&mut app, "a frame of the slab", |world| {
-        if let Some(frame) = slot.lock().unwrap().take() {
-            frames += 1;
-            if is_drawn(&frame, MIDDLE) || frames == 30 {
-                drawn = Some(frame);
-                return true;
-            }
-        }
-        capture(world, &image, &slot);
-        false
+    let [drawn] = drawn(&mut app, "a frame of the slab", [&image], |[image]| {
+        frames += 1;
+        is_drawn(image, MIDDLE) || frames == 30
     });
-    let drawn = drawn.unwrap();
 
     // Rays that pass inside the slab must show it, and rays that pass well outside must not.
     // Within a quarter of a voxel of its faces, either is allowed.
     let margin = Vec3::splat(0.25 * voxel);
     let (mut holes, mut extra) = (Vec::new(), Vec::new());
-    for (x, y) in pixels() {
+    for (x, y) in pixels(IMAGE_SIZE) {
         let (origin, dir) = view.local_ray(x, y);
         let shown = is_drawn(&drawn, (x, y));
         if !shown && ray_meets_box(origin, dir, half - margin) {
@@ -648,20 +558,12 @@ fn the_proxy_box_covers_the_grid_of_a_mesh_away_from_its_origin() {
     let mut app = headless_app();
     let sphere = spawn_sphere(&mut app, Vec3::new(0.5, 2.0, -1.0), RADIUS);
 
-    let mut mesh = None;
-    update_until(&mut app, "the raymarch target", |world| {
-        let mut targets = world.query::<(&RaymarchRenderTarget, &Mesh3d)>();
-        mesh = targets
-            .iter(world)
-            .find(|(t, _)| t.source_entity == sphere)
-            .map(|(_, mesh)| mesh.0.clone());
-        mesh.is_some()
-    });
+    let preview = preview_of(&mut app, sphere);
     let world = app.world();
     let grid = world.get::<SdfData>(sphere).unwrap().grid.bounds();
     let mesh = world
         .resource::<Assets<Mesh>>()
-        .get(&mesh.unwrap())
+        .get(&world.get::<Mesh3d>(preview).unwrap().0)
         .unwrap();
     let positions = mesh
         .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -701,7 +603,7 @@ fn the_step_count_view_shows_where_rays_work_hardest() {
     let mean = |pixels: &[(u32, u32)]| {
         pixels.iter().map(|&p| samples(p)).sum::<f32>() / pixels.len() as f32
     };
-    let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
+    let away_from_probes = || pixels(IMAGE_SIZE).filter(|&(x, y)| !near_probe(x, y));
 
     let misses: Vec<_> = away_from_probes()
         .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
@@ -775,7 +677,7 @@ fn the_sign_view_shows_how_much_of_each_ray_is_inside() {
         ..default()
     });
     let (view, voxel, image) = (&rendered.view, rendered.voxel, &rendered.raymarched);
-    let away_from_probes = || pixels().filter(|&(x, y)| !near_probe(x, y));
+    let away_from_probes = || pixels(IMAGE_SIZE).filter(|&(x, y)| !near_probe(x, y));
 
     for (x, y) in away_from_probes() {
         let miss = view.miss_distance(x, y);
@@ -840,7 +742,7 @@ fn the_sign_view_marks_the_inside_at_the_grids_edge() {
         is_sign_error(image, MIDDLE),
         "the ray through the middle is not red"
     );
-    let beside = pixels()
+    let beside = pixels(IMAGE_SIZE)
         .filter(|&(x, y)| !near_probe(x, y))
         .find(|&(x, y)| {
             let miss = view.miss_distance(x, y);
@@ -897,7 +799,7 @@ fn shades_a_thin_tube_like_the_mesh() {
                 })
             })
     };
-    let tube: Vec<_> = pixels().filter(|&p| drawn_around(p)).collect();
+    let tube: Vec<_> = pixels(IMAGE_SIZE).filter(|&p| drawn_around(p)).collect();
     assert!(tube.len() > 1000, "only {} pixels of the tube", tube.len());
     assert_shading_at(
         &rendered,
@@ -974,7 +876,7 @@ fn rays_cross_cells_in_one_step_at(resolution: Option<u32>) {
         let c = rendered.raymarched.get_color_at(x, y).unwrap().to_linear();
         (c.red - c.blue + 1.0) / 2.0 * STEP_COUNT_SCALE as f32
     };
-    let far: Vec<_> = pixels()
+    let far: Vec<_> = pixels(IMAGE_SIZE)
         .filter(|&(x, y)| !near_probe(x, y))
         .filter(|&(x, y)| view.miss_distance(x, y) > RADIUS + 24.0 * voxel)
         .filter(|&p| is_drawn(&rendered.raymarched, p))

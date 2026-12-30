@@ -3,13 +3,11 @@
 //! result reaches.
 
 use distill_core::{Aabb, Bvh, SdfGrid};
-use distill_gpu::{
-    Band, CornerExtent, ExtentCheck, LookStep, Script, SparseSdf, StepRunner, Voxelizer,
-};
+use distill_gpu::{Band, CornerExtent, ExtentCheck, LookStep, SparseSdf, StepRunner, Voxelizer};
 use futures_lite::future::block_on;
 use glam::{Quat, Vec3};
 
-use crate::{gpu, made, record, voxelize::cube};
+use crate::{compiled, gpu, grid_around, made, record, shapes::cube};
 
 /// The cube's centre, and half the length of its side.
 const CENTER: Vec3 = Vec3::new(0.3, 0.0, -0.2);
@@ -17,7 +15,7 @@ const HALF: f32 = 0.5;
 
 /// A grid much larger than the cube, as it is for a rough look, with cells about 0.19 wide.
 fn grid() -> SdfGrid {
-    SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap()
+    grid_around(3.0, 256, 0)
 }
 
 /// How far the result of `scripts` reaches. They run at the corners only, on a cube that was
@@ -33,7 +31,7 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut field = voxelizer.voxelize_corners(&device, &mut encoder, &bvh, &grid, Band::SURFACE);
     for source in scripts {
-        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let script = compiled(source);
         let step = script
             .values(&[])
             .and_then(|values| block_on(LookStep::new(&device, &runner, &script, values)))

@@ -5,12 +5,17 @@
 
 use distill_core::{Aabb, BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BrickTally, Script, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
+    Band, BrickTally, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
 };
 use futures_lite::future::block_on;
-use glam::{Quat, UVec3, Vec3};
+use glam::{UVec3, Vec3};
 
-use crate::{gpu, made, record, voxelize::cube, voxels};
+use super::SHELL;
+use crate::{
+    UNCHANGED, compiled, gpu, grid_around, made, record,
+    shapes::{cube, tilt},
+    voxels,
+};
 
 /// A step's script, its values, and the band that its output holds.
 type PipelineStep<'a> = (&'a str, &'a [(&'a str, f64)], Band);
@@ -29,7 +34,7 @@ impl Pipeline {
         let steps = scripts
             .iter()
             .map(|(source, values, band)| {
-                let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+                let script = compiled(source);
                 let step = script
                     .values(values)
                     .and_then(|values| block_on(ScriptStep::new(device, &runner, &script, values)))
@@ -91,9 +96,8 @@ impl Pipeline {
 #[test]
 fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     let (device, queue) = gpu();
-    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let (half, centre) = (0.75, Vec3::ZERO);
-    let bvh = Bvh::build(&cube(centre, half, tilt), 4).unwrap();
+    let bvh = Bvh::build(&cube(centre, half, tilt()), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
     let depth = 24.0;
     let thickness = depth * grid.voxel_size;
@@ -106,17 +110,8 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
         &device,
         &grid,
         &[
-            (
-                "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }",
-                &[],
-                passed,
-            ),
-            (
-                "override thickness: f32;
-                 fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
-                &[("thickness", f64::from(thickness))],
-                shell,
-            ),
+            (UNCHANGED, &[], passed),
+            (SHELL, &[("thickness", f64::from(thickness))], shell),
         ],
     );
     let voxelizer = made(Voxelizer::new(&device));
@@ -137,7 +132,7 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
     let mut inner = 0;
     for voxel in voxels(&grid) {
         let p = grid.voxel_center(voxel);
-        let local = tilt.inverse() * (p - centre);
+        let local = tilt().inverse() * (p - centre);
         let distance = bvh.closest_distance(p);
         let d = if (local.abs() - half).max_element() < 0.0 {
             -distance
@@ -167,20 +162,14 @@ fn a_shell_as_deep_as_its_band_is_exact_in_one_run() {
 #[test]
 fn a_shell_deeper_than_its_band_is_read_off_corners() {
     let (device, queue) = gpu();
-    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
     let (half, centre) = (0.75, Vec3::ZERO);
-    let bvh = Bvh::build(&cube(centre, half, tilt), 4).unwrap();
+    let bvh = Bvh::build(&cube(centre, half, tilt()), 4).unwrap();
     let grid = SdfGrid::fit(&bvh.bounds(), 96, 4).unwrap();
     let thickness = 24.0 * grid.voxel_size;
     let pipeline = Pipeline::new(
         &device,
         &grid,
-        &[(
-            "override thickness: f32;
-             fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }",
-            &[("thickness", f64::from(thickness))],
-            Band::SURFACE,
-        )],
+        &[(SHELL, &[("thickness", f64::from(thickness))], Band::SURFACE)],
     );
     let voxelizer = made(Voxelizer::new(&device));
     let (source, _) = voxelizer
@@ -192,7 +181,7 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
     let worst = voxels(&grid)
         .filter_map(|voxel| {
             let p = grid.voxel_center(voxel);
-            let local = tilt.inverse() * (p - centre);
+            let local = tilt().inverse() * (p - centre);
             let inside = (local.abs() - half).max_element() < 0.0;
             let distance = bvh.closest_distance(p);
             let d = if inside { -distance } else { distance };
@@ -215,7 +204,7 @@ fn a_shell_deeper_than_its_band_is_read_off_corners() {
 #[test]
 fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
     let (device, queue) = gpu();
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 96, 4).unwrap();
+    let grid = grid_around(1.0, 96, 4);
     // A small sphere low in the grid, with room above it for the column.
     let (centre, radius) = (Vec3::new(0.0, -0.5, 0.0), 0.4);
     let dense: Vec<f32> = voxels(&grid)
@@ -284,7 +273,7 @@ fn a_surface_the_corners_miss_gets_bricks_where_it_leaks() {
 #[test]
 fn a_surface_moved_away_takes_its_bricks_with_it() {
     let (device, queue) = gpu();
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 96, 4).unwrap();
+    let grid = grid_around(1.0, 96, 4);
     let (left, right, radius) = (Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0), 0.3);
     let dense: Vec<f32> = voxels(&grid)
         .map(|v| (grid.voxel_center(v) - left).length() - radius)

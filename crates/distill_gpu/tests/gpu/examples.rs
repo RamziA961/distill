@@ -1,10 +1,8 @@
 //! Runs each of the examples in the library's docs on a model.
 
-use distill_core::{Aabb, SdfGrid};
 use distill_gpu::shaders::{example_script, functions};
-use glam::Vec3;
 
-use super::scripts::run;
+use super::{grid_around, scripts::run};
 use test_tag::tag;
 
 /// A block that is not centred, so that turning, mirroring or twisting it makes a difference.
@@ -18,7 +16,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 #[tag(scripts, slow)]
 #[test]
 fn every_example_changes_the_model() {
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::NEG_ONE, Vec3::ONE), 64, 4).unwrap();
+    let grid = grid_around(1.0, 64, 4);
     let block = run(&grid, &[(BLOCK, &[])]);
     let mut wrong = Vec::new();
     for function in functions() {

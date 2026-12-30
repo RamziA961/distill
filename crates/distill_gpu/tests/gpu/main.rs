@@ -9,10 +9,11 @@ mod field;
 mod patterns;
 mod remove_crumbs;
 mod scripts;
+mod shapes;
 mod true_distances;
 mod voxelize;
 
-use distill_core::{Field, SdfGrid, SparseField};
+use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, Banded, SDF_FEATURE, Script, ScriptStep, SparseSdf, StepRunner, StepWork, read_sparse,
 };
@@ -47,9 +48,23 @@ fn device(adapter: &wgpu::Adapter, features: wgpu::Features) -> (wgpu::Device, w
         .expect("the adapter gives a device with default limits")
 }
 
+/// A script that changes nothing.
+const UNCHANGED: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }";
+
 /// What `making` makes, such as a pass with its shaders.
 fn made<T, E: std::fmt::Display>(making: impl Future<Output = Result<T, E>>) -> T {
     block_on(making).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The script with this source.
+fn compiled(source: &str) -> Script {
+    Script::compile(source).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The grid that [`SdfGrid::fit`] makes for the box from -`half` to `half` along each axis.
+fn grid_around(half: f32, resolution: u32, margin: u32) -> SdfGrid {
+    let bounds = Aabb::new(Vec3::splat(-half), Vec3::splat(half));
+    SdfGrid::fit(&bounds, resolution, margin).unwrap()
 }
 
 /// Records all of `work` at once.
@@ -67,7 +82,7 @@ fn script_then(
 ) -> [SparseField; 2] {
     let (device, queue) = gpu();
     let runner = made(StepRunner::new(&device));
-    let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+    let script = compiled(script);
     let step = block_on(ScriptStep::new(
         &device,
         &runner,

@@ -1,15 +1,14 @@
 //! Tests removing crumbs. The pieces are compared with those that `distill_core` finds on the
 //! CPU, and the values with a field that never had the crumbs.
 
-use distill_core::{Aabb, Field, SdfGrid, Shape, SparseField};
+use distill_core::{Field, SdfGrid, Shape, SparseField};
 use distill_gpu::{Band, RemoveCrumbs, TrueDistances};
 use glam::Vec3;
 
-use super::{made, script_then, voxels};
+use super::{grid_around, made, script_then, voxels};
 
 fn grid(resolution: u32) -> SdfGrid {
-    let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
-    SdfGrid::fit(&bounds, resolution, 4).unwrap()
+    grid_around(1.0, resolution, 4)
 }
 
 /// The field that `script` makes on `grid`, before and after removing crumbs. Both have bricks as

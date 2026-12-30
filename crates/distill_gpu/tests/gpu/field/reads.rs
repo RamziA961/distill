@@ -2,28 +2,31 @@
 //! this where its input did not hold what it read. A rough look finds it before the run, using
 //! only the corners of the cells.
 
-use distill_core::{Aabb, BRICK, Bvh, SdfGrid};
+use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
     Band, BrickTally, LookStep, Reads, Script, ScriptStep, ScriptValues, SparseSdf, StepRunner,
     Voxelizer, interpolation_error,
 };
-use glam::{Quat, Vec3};
+use glam::Vec3;
 
-use crate::{gpu, made, record, voxelize::cube};
+use super::SHELL;
+use crate::{
+    compiled, gpu, grid_around, made, record,
+    shapes::{cube, tilt},
+};
 
 /// Half the length of the cube's side. The cube is centred on the origin and tilted, so that no
 /// face lies along the grid.
 const HALF: f32 = 0.75;
 
 fn bvh() -> Bvh {
-    let tilt = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
-    Bvh::build(&cube(Vec3::ZERO, HALF, tilt), 4).unwrap()
+    Bvh::build(&cube(Vec3::ZERO, HALF, tilt()), 4).unwrap()
 }
 
 /// The grid for the runs. It holds the cube and has room for a distant shape. Its voxels are
 /// about 0.027 wide.
 fn grid() -> SdfGrid {
-    SdfGrid::fit(&Aabb::new(Vec3::splat(-2.5), Vec3::splat(2.5)), 192, 2).unwrap()
+    grid_around(2.5, 192, 2)
 }
 
 fn step<T>(
@@ -38,7 +41,7 @@ fn step<T>(
     source: &str,
     values: &[(&str, f64)],
 ) -> T {
-    let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let script = compiled(source);
     let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
     made(build(device, runner, &script, values))
 }
@@ -80,7 +83,7 @@ fn run_reads(source: &str, values: &[(&str, f64)], input_band: Band) -> Reads {
 /// of that.
 fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     let (device, queue) = gpu();
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 512, 2).unwrap();
+    let grid = grid_around(3.0, 512, 2);
     let runner = made(StepRunner::new(&device));
     let step = step(LookStep::new, &device, &runner, source, values);
     let voxelizer = made(Voxelizer::new(&device));
@@ -109,9 +112,6 @@ fn look_reads(source: &str, values: &[(&str, f64)]) -> Reads {
     counts.start();
     counts.wait(&device).unwrap()[0].reads
 }
-
-const SHELL: &str = "override thickness: f32;
-    fn sdf(p: vec3<f32>, d: f32) -> f32 { return max(d, -d - thickness); }";
 
 const OFFSET: &str = "override amount: f32;
     fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }";

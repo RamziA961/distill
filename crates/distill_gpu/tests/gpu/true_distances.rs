@@ -1,19 +1,18 @@
 //! Tests measuring distances again, from the surface of fields that a step has distorted. The
 //! results are compared with the distances to points spread closely over the same surface.
 
-use distill_core::{Aabb, Field, SdfGrid, SparseField};
+use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BlankFields, ExtentCheck, LookStep, Script, ScriptStep, ScriptValues, SparseSdf,
     StepRunner, TrueDistances, read_sparse,
 };
 use glam::{UVec3, Vec3};
 
-use super::{gpu, made, record, script_then, voxels};
+use super::{compiled, gpu, grid_around, made, record, script_then, voxels};
 
 /// A grid of `resolution` voxels along the box from -1.5 to 1.5, with some room around it.
 fn grid(resolution: u32) -> SdfGrid {
-    let bounds = Aabb::new(Vec3::splat(-1.5), Vec3::splat(1.5));
-    SdfGrid::fit(&bounds, resolution, 4).unwrap()
+    grid_around(1.5, resolution, 4)
 }
 
 /// The GPU, and what these tests run on it.
@@ -52,7 +51,7 @@ impl Setup {
         ) -> Result<T, distill_gpu::ScriptError>,
         script: &str,
     ) -> T {
-        let script = Script::compile(script).unwrap_or_else(|e| panic!("{e}"));
+        let script = compiled(script);
         let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
         made(build(&self.device, &self.runner, &script, values))
     }
@@ -322,7 +321,7 @@ fn a_step_in_parts_is_the_step_all_at_once() {
 /// true distance would, to within a small part of a cell.
 #[test]
 fn a_rough_look_sees_how_far_true_distances_reach() {
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-3.0), Vec3::splat(3.0)), 256, 0).unwrap();
+    let grid = grid_around(3.0, 256, 0);
     let setup = Setup::new();
     let Setup {
         device,

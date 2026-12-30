@@ -1,21 +1,25 @@
 //! Runs scripts on the GPU, starting from the exact field of a sphere, and checks the results
 //! against the values that they should compute.
 
-use distill_core::{Aabb, BAND_VOXELS, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField};
+use distill_core::{BAND_VOXELS, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
 use futures_lite::future::block_on;
 use glam::{UVec3, Vec2, Vec3, Vec3Swizzles};
 
-use super::{gpu, made, record, sampled, voxels};
+use super::{
+    UNCHANGED, compiled, gpu, grid_around, made, record, sampled,
+    shapes::{cuboid, turned_back},
+    voxels,
+};
 
 const RADIUS: f32 = 1.0;
 
 /// A grid around the unit sphere. 37 is not a multiple of the workgroup size, and rows of this
 /// length need padding when they are read back.
 pub(super) fn grid() -> SdfGrid {
-    SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 37, 4).unwrap()
+    grid_around(RADIUS, 37, 4)
 }
 
 fn sphere(p: Vec3) -> f32 {
@@ -76,7 +80,7 @@ pub(super) fn run(grid: &SdfGrid, steps: &[(&str, &[(&str, f64)])]) -> Vec<f32> 
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut last = 0;
     for (i, (source, values)) in steps.iter().enumerate() {
-        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let script = compiled(source);
         let step = build(&device, &runner, &script, values);
         let output = 1 + i % 2;
         record(
@@ -144,7 +148,7 @@ pub(super) fn assert_field(
 #[test]
 fn the_identity_returns_its_input() {
     let grid = grid();
-    let identity = ("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }", &[][..]);
+    let identity = (UNCHANGED, &[][..]);
     let input = run(&grid, &[identity]);
     let values = run(&grid, &[identity; 8]);
     for (i, (value, input)) in values.iter().zip(&input).enumerate() {
@@ -343,16 +347,6 @@ fn check(script: &str, tolerance: f32, expected: impl Fn(Vec3) -> f32) {
     let grid = grid();
     let values = run(&grid, &[(script, &[])]);
     assert_field(&grid, &values, tolerance, |_, p| Some(expected(p)));
-}
-
-pub(super) fn cuboid(p: Vec3, half: Vec3) -> f32 {
-    let q = p.abs() - half;
-    q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
-}
-
-/// `p` turned back by `angle` around `axis`, which is what `distill::space::rotate` returns.
-pub(super) fn turned_back(p: Vec3, axis: Vec3, angle: f32) -> Vec3 {
-    glam::Quat::from_axis_angle(axis, -angle) * p
 }
 
 /// An L shape, with an inward corner: a square with a quarter cut away.
@@ -1210,7 +1204,7 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
     let roomy = SparseSdf::new(&device, &grid, cells).unwrap();
     let cramped = SparseSdf::new(&device, &grid, 4).unwrap();
     let runner = made(StepRunner::new(&device));
-    let script = Script::compile(OFFSET).unwrap_or_else(|e| panic!("{e}"));
+    let script = compiled(OFFSET);
     let step = build(&device, &runner, &script, &[("amount", 0.1)]);
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
@@ -1257,7 +1251,7 @@ fn a_step_past_its_pool_counts_the_bricks_it_wanted() {
 #[test]
 fn a_steep_step_gets_bricks_where_its_corners_show_it_steep() {
     let (device, queue) = gpu();
-    let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-RADIUS), Vec3::splat(RADIUS)), 64, 4).unwrap();
+    let grid = grid_around(RADIUS, 64, 4);
     let input: Vec<f32> = voxels(&grid)
         .map(|v| sphere(grid.voxel_center(v)))
         .collect();
@@ -1322,13 +1316,13 @@ fn a_tally_counts_each_step_though_a_later_one_writes_its_field() {
     let output = SparseSdf::new(&device, &grid, input.cell_count() as u32).unwrap();
     let runner = made(StepRunner::new(&device));
     let step = |source: &str| {
-        let script = Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
+        let script = compiled(source);
         build(&device, &runner, &script, &[])
     };
     let slabs = step(
         "fn sdf(p: vec3<f32>, d: f32) -> f32 { return abs(fract(p.x * 4.0) - 0.5) / 4.0 - 0.01; }",
     );
-    let identity = step("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+    let identity = step(UNCHANGED);
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut tally = BrickTally::new(&device, 2);
     record(

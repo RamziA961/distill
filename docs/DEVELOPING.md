@@ -54,6 +54,10 @@ not know: which parts may use which others, that everything public has a single 
 each file says what it is for, and that public types and functions have a comment.
 `tests/docs.rs` checks the paths and links in the docs.
 
+Keep the short scripts that a test runs in the test, next to the numbers that they have to
+match. Put one that is longer than about ten lines in a `.wesl` file beside the test, and
+load it with `include_str!`.
+
 While you work, run only the tests for the areas you changed, such as
 `mise run test-gpu budget true_distances`. An area is the name of a test file, or of a
 folder of them: `drawing`, `field` and `grid` each hold several. A test that is also about
