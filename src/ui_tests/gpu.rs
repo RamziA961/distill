@@ -53,6 +53,42 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The mesh of a pattern that is finer than the voxels has edges with more than two triangles. The
+/// notice of what was saved says so, and the next one replaces it.
+#[tag(export)]
+#[test]
+fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
+    const WARNING: &str = "The mesh is not a clean solid";
+    let dir = folder("export-not-solid");
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let too_fine = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
+        let waves = sin(p * vec3(650.0, 720.0, 690.0));
+        return max(length(p) - 0.2, 0.001 * (waves.x + waves.y + waves.z));
+    }";
+    let step = Command::AddStep {
+        name: None,
+        script: Some(too_fine.to_string()),
+        built_in: None,
+        ready_made: None,
+    };
+    command::run(app.app.world_mut(), step).unwrap();
+    let export = |app: &mut TestApp| {
+        app.click("Export");
+        answer_next(Some(dir.join("ball.stl")));
+        app.click("Export STL…");
+    };
+    export(&mut app);
+    wait_for(&mut app, WARNING);
+    assert!(app.shows(SAVED));
+
+    command::run(app.app.world_mut(), Command::Undo).unwrap();
+    add_step(&mut app);
+    export(&mut app);
+    app.run_until(|app| app.shows(SAVED) && !app.shows(WARNING));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The file is not written once the export is cancelled, and the panel can be used again.
 #[tag(export)]
 #[test]

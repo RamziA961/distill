@@ -22,8 +22,8 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        Background, ExportKind, ExportRequest, Exported, OFFERS_SHARP_EDGES, SlicesAs, snapshot,
-        units::MeshUnits,
+        Background, ExportKind, ExportRequest, Exported, OFFERS_SHARP_EDGES, SlicesAs, not_solid,
+        snapshot, units::MeshUnits,
     },
     ui::{
         dialog,
@@ -274,13 +274,8 @@ fn export(world: &mut World) {
     match result {
         Ok(ControlFlow::Continue(stage)) => panel.stage = Some(stage),
         Ok(ControlFlow::Break((outcome, warnings))) => {
-            let mut notices = world.resource_mut::<Notices>();
-            if let Some(notice) = saved(&outcome) {
-                notices.show(notice);
-            }
-            notices.dismiss(WARNINGS);
-            if !warnings.is_empty() {
-                notices.show(saved_with(&warnings));
+            if let Some(notice) = saved(&outcome, &warnings) {
+                world.resource_mut::<Notices>().show(notice);
             }
         }
         Err(error) => {
@@ -336,41 +331,41 @@ fn advance(world: &mut World, stage: Stage) -> Result<ControlFlow<Done, Stage>, 
     Ok(ControlFlow::Continue(stage))
 }
 
-/// A notice that says what was written, according to `exported`.
-fn saved(exported: &Exported) -> Option<Notice> {
-    let Exported::Files { dir, files, .. } = exported else {
+/// A notice that says what was written, according to `exported`, and what may be wrong with it.
+/// The `warnings` are about the model.
+fn saved(exported: &Exported, warnings: &[Warning]) -> Option<Notice> {
+    let Exported::Files {
+        dir, files, meshes, ..
+    } = exported
+    else {
         return None;
     };
     let names = files.iter().filter_map(|file| file.file_name()?.to_str());
+    let mut warnings: Vec<_> = warnings.iter().map(Warning::text).collect();
+    let mut more = files::place(dir);
+    if let Some(found) = meshes.iter().find_map(not_solid) {
+        warnings.insert(0, "The mesh is not a clean solid".to_string());
+        more = format!("{more}\n{found}");
+    }
+    let (kind, seconds) = match warnings.is_empty() {
+        true => (Kind::Done, SAVED_SECONDS),
+        false => (Kind::Warning, WARNED_SECONDS),
+    };
     Some(Notice {
         about: "export",
-        kind: Kind::Done,
+        kind,
         text: format!("Saved {}", names.collect::<Vec<_>>().join(", ")),
-        more: files::place(dir),
-        seconds: SAVED_SECONDS,
+        caption: warnings.join("\n"),
+        more,
+        seconds,
     })
 }
 
-/// A notice of the `warnings` about the model that was saved.
-fn saved_with(warnings: &[Warning]) -> Notice {
-    let texts: Vec<_> = warnings.iter().map(Warning::text).collect();
-    let text = texts.join(". ");
-    Notice {
-        about: WARNINGS,
-        kind: Kind::Warning,
-        more: format!("This may be wrong with the model that was saved: {text}."),
-        text,
-        seconds: WARNED_SECONDS,
-    }
-}
-
-/// The subject of the notice of what may be wrong with the model that was saved.
-const WARNINGS: &str = "export warnings";
 /// The width of the panel without its margins, in logical pixels.
 const WIDTH: f32 = 336.0;
 /// How long to show the notice about what was saved, in seconds.
 const SAVED_SECONDS: f32 = 5.0;
-/// How long to show the notice about what may be wrong with it, in seconds.
+/// How long to show it if something may be wrong with that, in seconds.
 const WARNED_SECONDS: f32 = 10.0;
 
 fn button_id() -> egui::Id {

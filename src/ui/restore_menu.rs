@@ -46,6 +46,7 @@ fn notice_of(names: &[Option<String>]) -> Notice {
         about: NOTICE,
         kind: Kind::Reminder,
         text: format!("Unsaved changes to {whose} are under {MENU}"),
+        caption: String::new(),
         more: "At the top of the window".to_string(),
         seconds: NOTICE_SECONDS,
     }

@@ -31,7 +31,7 @@ pub mod units;
 
 pub use background::Background;
 use closing::Closing;
-pub use export::check_mesh;
+pub use export::{check_mesh, not_solid};
 #[cfg(not(target_family = "wasm"))]
 pub use for_agents::AgentExports;
 pub use for_agents::{AgentExportsPlugin, start_for_agent};

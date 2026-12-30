@@ -41,7 +41,10 @@ pub struct Notice {
     /// What the notice is about. There is only one notice at a time for each subject.
     pub about: &'static str,
     pub kind: Kind,
+    /// What happened, in one line. It is cut off if it is too long.
     pub text: String,
+    /// What else the user has to know, below the text. Empty if there is nothing.
+    pub caption: String,
     /// More details, shown when the pointer is over the notice.
     pub more: String,
     /// How long the notice is shown, in seconds.
@@ -141,6 +144,11 @@ fn draw_one(ui: &mut egui::Ui, id: egui::Id, notice: &Notice) -> bool {
                 let text = egui::RichText::new(&notice.text).color(text::STRONG);
                 ui.add(egui::Label::new(text).selectable(false).truncate());
             });
+            if !notice.caption.is_empty() {
+                // The greys of other text are too faint on the tinted background.
+                let caption = egui::RichText::new(&notice.caption).color(text::STRONG);
+                ui.add(egui::Label::new(caption).selectable(false).wrap());
+            }
         });
     let whole = shown.response.interact(egui::Sense::click());
     let clicked = whole.clicked();

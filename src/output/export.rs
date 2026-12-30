@@ -54,8 +54,8 @@ pub(super) async fn write_meshes(
                     read.entity,
                     path.display()
                 );
-                if let Some(warning) = not_solid(&name, &report) {
-                    warn!("{warning}");
+                if let Some(warning) = not_solid(&report) {
+                    warn!("{name}: {warning}");
                 }
                 meshes.push(report);
                 files.push(path);
@@ -101,10 +101,10 @@ pub fn check_mesh(mesh: &TriangleMesh) -> MeshReport {
     }
 }
 
-/// Says what is wrong with the mesh `name`, if `report` says that it does not enclose a solid
-/// everywhere. Folds and slivers are left out. Nearly every mesh with sharp edges has some, and it
-/// is still clear what is inside.
-fn not_solid(name: &str, report: &MeshReport) -> Option<String> {
+/// Says what is wrong with a mesh, as sentences for the user, if `report` says that it does not
+/// enclose a solid everywhere. Folds and slivers are left out. Nearly every mesh with sharp edges
+/// has some, and it is still clear what is inside.
+pub fn not_solid(report: &MeshReport) -> Option<String> {
     if report.solid {
         return None;
     }
@@ -119,7 +119,7 @@ fn not_solid(name: &str, report: &MeshReport) -> Option<String> {
         .map(|(edges, what)| format!("{edges} {what}"))
         .collect::<Vec<_>>();
     Some(format!(
-        "The mesh {name} is not a clean solid everywhere. It has these edges: {}. A slicer or a CAD \
+        "The mesh is not a clean solid everywhere. It has these edges: {}. A slicer or a CAD \
          program may have to repair it.",
         found.join(", ")
     ))
@@ -149,12 +149,12 @@ mod tests {
             slivers: 1,
             ..MeshReport::default()
         };
-        assert_eq!(not_solid("cow", &report), None);
+        assert_eq!(not_solid(&report), None);
         report.solid = false;
         report.open_edges = 3;
         report.turned_edges = 1;
-        let said = not_solid("cow", &report).unwrap();
+        let said = not_solid(&report).unwrap();
         let edges = "3 around holes, 1 where a triangle faces inwards.";
-        assert!(said.contains("cow") && said.contains(edges), "{said}");
+        assert!(said.contains(edges), "{said}");
     }
 }
