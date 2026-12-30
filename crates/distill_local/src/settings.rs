@@ -3,42 +3,13 @@
 
 use std::{fs, io, path::PathBuf};
 
-use format::Stored;
+use distill_settings::{Settings, Stored};
 
 use crate::folders;
-
-mod format;
 
 /// What agents are told while they are turned off.
 pub const AGENTS_OFF: &str = "The user has turned off agents in distill's settings. Only the user \
                               can turn them on again, with the gear in distill's top bar.";
-
-/// All settings, in a group for each topic. `format` alone knows how they are written, now and in
-/// earlier versions of distill.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Settings {
-    /// What agents can do.
-    pub agents: Agents,
-}
-
-/// What agents, and scripts that call the app, can do.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Agents {
-    /// Whether they can use the app at all.
-    pub enabled: bool,
-    /// How many windows can be open before agents cannot open another. All windows count, but
-    /// the user can always open more.
-    pub max_windows: usize,
-}
-
-impl Default for Agents {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_windows: 4,
-        }
-    }
-}
 
 /// Where the settings are stored.
 #[derive(Clone, Debug)]
@@ -57,21 +28,19 @@ impl SettingsFile {
 
     /// The settings, which are the defaults until they are first written.
     pub fn read(&self) -> io::Result<Settings> {
-        self.stored()?.settings()
+        Stored::read(self.text()?.as_deref())?.settings()
     }
 
-    /// All that is stored in the file.
-    fn stored(&self) -> io::Result<Stored> {
+    /// What is in the file, if there is one.
+    fn text(&self) -> io::Result<Option<Vec<u8>>> {
         match fs::read(&self.0) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Stored::default()),
-            text => Stored::read(&text?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            text => text.map(Some),
         }
     }
 
     /// Saves what differs between `before` and `after`, and returns the settings as they are
-    /// then. Everything else in the file stays as it is: another window may have changed it, or
-    /// a newer version of distill may have added it. A damaged file is replaced,
-    /// but one that a newer version of distill has written in another format is not.
+    /// then. See [`Stored::changed`] for what happens to the rest of the file.
     pub fn change(&self, before: &Settings, after: &Settings) -> io::Result<Settings> {
         if let Some(folder) = self.0.parent() {
             fs::create_dir_all(folder)?;
@@ -79,14 +48,7 @@ impl SettingsFile {
         // Two windows that save at once take turns, so that neither undoes what the other saves.
         let lock = fs::File::create(self.0.with_extension("lock"))?;
         lock.lock()?;
-        let stored = match self.stored() {
-            Ok(mut stored) => {
-                stored.change(before, after);
-                stored
-            }
-            Err(error) if is_damaged(&error) => Stored::from(after),
-            Err(error) => return Err(error),
-        };
+        let stored = Stored::changed(self.text()?.as_deref(), before, after)?;
         // If the file is a link, such as to a folder with all of the user's settings, the file
         // that it leads to is replaced, and not the link.
         let file = fs::canonicalize(&self.0).unwrap_or_else(|_| self.0.clone());
@@ -98,14 +60,9 @@ impl SettingsFile {
     }
 }
 
-/// Whether the file could be read, but does not have settings in it.
-fn is_damaged(error: &io::Error) -> bool {
-    use io::ErrorKind::{InvalidData, UnexpectedEof};
-    matches!(error.kind(), InvalidData | UnexpectedEof)
-}
-
 #[cfg(test)]
 mod tests {
+    use distill_settings::Agents;
     use serde_json::{Value, json};
 
     use super::*;
@@ -124,6 +81,7 @@ mod tests {
                 enabled,
                 max_windows,
             },
+            ..Settings::default()
         }
     }
 

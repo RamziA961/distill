@@ -8,9 +8,9 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::{
     action::Action,
+    settings::Stored,
     ui::{
         dialog,
-        settings::Stored,
         theme::{self, Button, Tone, space},
     },
 };

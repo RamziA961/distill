@@ -3,7 +3,7 @@
 //! What distill saves changes over time: a value gets another name, or another unit. The files that
 //! people already have must still open. Each kind of file therefore has a *format*, which is a
 //! number written in the file. This crate reads a file in any of its formats, and brings it up to
-//! date. `distill_core` uses it for objects, and `distill_local` for the user's settings.
+//! date. `distill_core` uses it for objects, and `distill_settings` for the user's settings.
 //!
 //! # Changing what a file contains
 //!

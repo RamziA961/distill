@@ -2688,6 +2688,7 @@ dependencies = [
  "distill_local",
  "distill_mcp",
  "distill_protocol",
+ "distill_settings",
  "egui-phosphor",
  "image",
  "js-sys",
@@ -2778,10 +2779,9 @@ name = "distill_local"
 version = "0.1.0"
 dependencies = [
  "dirs",
- "distill_format",
  "distill_protocol",
+ "distill_settings",
  "interprocess",
- "schemars",
  "serde",
  "serde_json",
 ]
@@ -2792,6 +2792,7 @@ version = "0.1.0"
 dependencies = [
  "distill_local",
  "distill_protocol",
+ "distill_settings",
  "rmcp",
  "serde",
  "serde_json",
@@ -2808,6 +2809,16 @@ dependencies = [
  "serde",
  "serde_json",
  "strum",
+]
+
+[[package]]
+name = "distill_settings"
+version = "0.1.0"
+dependencies = [
+ "distill_format",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -81,13 +81,11 @@ mod tests {
         sync::{Mutex, mpsc},
     };
 
+    use distill_settings::Settings;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{
-        connection::{WindowId, Windows},
-        settings::Settings,
-    };
+    use crate::connection::{WindowId, Windows};
 
     const PATIENCE: Duration = Duration::from_secs(10);
 

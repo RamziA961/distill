@@ -10,9 +10,10 @@ use std::{
 
 use distill_local::{
     connection::{WindowId, Windows},
-    settings::{Agents, SettingsFile},
+    settings::SettingsFile,
 };
 use distill_protocol::method;
+use distill_settings::Agents;
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -214,8 +215,8 @@ impl Session {
 mod tests {
     use std::env;
 
-    use distill_local::settings::Settings;
     use distill_protocol::{Answer, Request};
+    use distill_settings::Settings;
 
     use super::*;
 

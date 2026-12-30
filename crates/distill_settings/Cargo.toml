@@ -1,0 +1,14 @@
+[package]
+name = "distill_settings"
+version = "0.1.0"
+edition = "2024"
+description = "The user's settings, and how they are written"
+
+[dependencies]
+distill_format = { path = "../distill_format" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+distill_format = { path = "../distill_format", features = ["check"] }
+schemars = { workspace = true }

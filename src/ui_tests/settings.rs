@@ -1,19 +1,27 @@
 //! Tests the page for the settings.
 
-use distill_local::settings::{Settings, SettingsFile};
+use bevy::window::WindowFocused;
+use distill_bevy::VoxelResolution;
+use distill_local::settings::SettingsFile;
+use distill_settings::Settings;
 
 use super::*;
-use crate::ui::{settings::SettingsPlugin, theme::Icon};
+use crate::{
+    settings::SettingsPlugin,
+    ui::{settings::SettingsPagePlugin, theme::Icon},
+};
 
 const AGENTS: &str = "Let agents use distill";
 
-/// The app with its settings in a folder of its own, and the page open.
+/// The app with its settings in a folder of its own, and the page open at those for agents.
 fn opened(name: &str) -> (TestApp, SettingsFile) {
     let file = SettingsFile::at(folder(name).join("settings.json"));
     let mut app = TestApp::build(None, no_gpu());
-    app.add_plugins(SettingsPlugin { file: file.clone() });
+    let place = file.clone();
+    app.add_plugins((SettingsPlugin { place }, SettingsPagePlugin));
     let mut app = TestApp::start(app);
     app.click(Icon::Settings.glyph());
+    app.click("Agents");
     assert!(app.shows(AGENTS));
     (app, file)
 }
@@ -75,4 +83,40 @@ fn a_change_that_could_not_be_saved_is_not_lost() {
     app.click("Done");
     assert!(!app.shows(AGENTS));
     assert!(!file.read().unwrap().agents.enabled);
+}
+
+fn detail(app: &TestApp) -> u32 {
+    app.app.world().resource::<VoxelResolution>().0
+}
+
+#[test]
+fn the_grid_has_the_detail_that_is_set_in_any_window() {
+    let (mut app, file) = opened("settings-detail");
+    assert_eq!(detail(&app), 512);
+    app.click("Grid");
+    let drawn = app.drawn();
+    let mut slider = drawn.get_by_role(Role::Slider).0.bounding_box().unwrap();
+    // The coarsest is at its left end.
+    slider.x1 = slider.x0 + 2.0;
+    app.click_in(slider);
+    let mut expected = Settings::default();
+    expected.grid.detail = 64;
+    assert_eq!(file.read().unwrap(), expected);
+    assert_eq!(detail(&app), 64);
+    assert!(app.shows("64"));
+
+    let before = expected.clone();
+    expected.grid.detail = 256;
+    file.change(&before, &expected).unwrap();
+    app.settle();
+    assert_eq!(detail(&app), 64);
+    let world = app.app.world_mut();
+    let mut windows = world.query_filtered::<Entity, With<PrimaryWindow>>();
+    let window = windows.single(world).unwrap();
+    world.write_message(WindowFocused {
+        window,
+        focused: true,
+    });
+    app.settle();
+    assert_eq!(detail(&app), 256);
 }

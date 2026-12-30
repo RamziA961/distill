@@ -77,7 +77,7 @@ run = "cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D 
 [tasks.update-formats]
 description = "Describe the formats of saved files again after a change to one that is not released"
 env = { UPDATE_FORMATS = "1" }
-run = "cargo test -p distill_core -p distill_local format::tests::"
+run = "cargo test -p distill_core -p distill_settings format::tests::"
 
 # This uses every feature except gpu-tests, because CI's test job has no GPU.
 [tasks.test]

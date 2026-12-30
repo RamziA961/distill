@@ -277,8 +277,8 @@ An agent does not replace your files when it saves or exports, unless it says ex
 that it means to, which it is told to do only if you want that. It can save the object that
 is open, if its file has not been changed elsewhere.
 
-The gear in the top bar opens the settings. Those in the **Agents** tab apply to every
-window at once:
+The gear in the top bar opens the settings. Those in the **Agents** tab, which the website
+does not have, apply to every window at once:
 
 - **Let agents use distill**: while this is off, no agent or script can use a window or open
   one. The windows stay open for you.
@@ -320,6 +320,13 @@ the size is.
 The model is held on a grid of voxels. By default the grid has as many voxels as a cube with
 512 on each side, spread over the box around the mesh. Details thinner than about two voxels
 are lost. If steps grow or move the model, the grid makes room for it automatically.
+
+To make the grid finer or coarser, press the gear in the top bar and move **Detail** in the
+**Grid** tab. A finer grid keeps thinner parts, in the view and in what the window exports,
+but each step of the slider takes about four times as much graphics memory, and more time.
+This is a setting of yours and not of the object, because it depends on your computer. Other
+open windows use it once you go back to them. `distill export` and `distill measure` always
+use 512 when they run without a window.
 
 A spinner in the bottom right corner shows that a change is being computed, and the text
 under it says what distill is doing. Until it disappears, the view may still show the

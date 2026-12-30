@@ -18,6 +18,19 @@
         }
       },
       "type": "object"
+    },
+    "Grid": {
+      "properties": {
+        "detail": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     }
   },
   "properties": {
@@ -25,6 +38,16 @@
       "anyOf": [
         {
           "$ref": "#/$defs/Agents"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "grid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Grid"
         },
         {
           "type": "null"
