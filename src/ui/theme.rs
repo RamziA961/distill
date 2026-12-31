@@ -62,6 +62,8 @@ pub mod padding {
     pub const FIELD: Vec2 = Vec2::new(8.0, 6.0);
     /// A small button inside a panel.
     pub const BUTTON: Vec2 = Vec2::new(4.0, 1.0);
+    /// A short label drawn over something else, such as a card's picture.
+    pub const TAG: Vec2 = Vec2::new(6.0, 2.0);
 }
 
 /// How round the corners of everything that has a background are, in logical pixels.

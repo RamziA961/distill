@@ -61,10 +61,23 @@ impl<'a> ChoiceCard<'a> {
     pub fn new(size: egui::Vec2, art: Art, name: &'a str) -> Self {
         Self { size, art, name }
     }
+
+    /// Where the card draws its art, relative to the card's top-left corner.
+    pub fn art_rect(&self, style: &egui::Style) -> egui::Rect {
+        let name_font = egui::TextStyle::Button.resolve(style);
+        let art_size = match self.art {
+            Art::Icon(_) => HUGE_ICON_SIZE,
+            Art::Picture(_) => self.size.x - 2.0 * space::SMALL,
+        };
+        let top = (self.size.y - (art_size + space::MEDIUM + name_font.size)) / 2.0;
+        let left = (self.size.x - art_size) / 2.0;
+        egui::Rect::from_min_size(egui::pos2(left, top), egui::Vec2::splat(art_size))
+    }
 }
 
 impl egui::Widget for ChoiceCard<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let place = self.art_rect(ui.style());
         let Self { size, art, name } = self;
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
@@ -73,22 +86,14 @@ impl egui::Widget for ChoiceCard<'_> {
         let painter = ui.painter();
         painter.rect_filled(rect, ROUNDING, role.fill);
         let name_font = egui::TextStyle::Button.resolve(ui.style());
-        let art_size = match art {
-            Art::Icon(_) => HUGE_ICON_SIZE,
-            Art::Picture(_) => size.x - 2.0 * space::SMALL,
-        };
-        let top = rect.center().y - (art_size + space::MEDIUM + name_font.size) / 2.0;
-        let place = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, top + art_size / 2.0),
-            egui::Vec2::splat(art_size),
-        );
+        let place = place.translate(rect.min.to_vec2());
         match art {
             Art::Icon(icon) => {
                 _ = painter.text(
                     place.center(),
                     egui::Align2::CENTER_CENTER,
                     icon.glyph(),
-                    egui::FontId::proportional(art_size),
+                    egui::FontId::proportional(place.width()),
                     role.on_fill,
                 )
             }

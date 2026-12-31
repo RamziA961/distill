@@ -16,7 +16,7 @@ use crate::{
     ui::{
         dialog,
         object_window::{FileRequest, OpenExample},
-        theme::{self, Art, Button, ChoiceCard, Icon, picture, space},
+        theme::{self, Art, Button, ChoiceCard, INFO, Icon, ROUNDING, padding, picture, space},
     },
 };
 
@@ -170,6 +170,7 @@ fn start(ui: &mut egui::Ui) -> Option<Picked> {
         art: Art::Icon(card.icon),
         title: card.title,
         about: card.about,
+        tag: None,
         picks: card.picks,
     });
     choices(ui, "How do you want to start?", CARD, &cards)
@@ -183,6 +184,7 @@ fn choose_example(ui: &mut egui::Ui, pictures: &[egui::TextureHandle]) -> Option
             art: Art::Picture(picture.id()),
             title: example.title,
             about: example.about,
+            tag: Some(example.category.label()),
             picks: Picked::Example(example),
         })
         .collect();
@@ -204,7 +206,26 @@ struct Choice {
     art: Art,
     title: &'static str,
     about: &'static str,
+    /// A short label drawn over the card's art, such as the category of an example.
+    tag: Option<&'static str>,
     picks: Picked,
+}
+
+/// Adds `card` to `ui` and writes `tag` over the top-right corner of its art.
+fn tagged_card(ui: &mut egui::Ui, card: ChoiceCard, tag: &str) -> egui::Response {
+    let art = card.art_rect(ui.style());
+    let response = ui.add(card);
+    let art = art.translate(response.rect.min.to_vec2());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let tag = ui
+        .painter()
+        .layout_no_wrap(tag.to_owned(), font, INFO.on_fill);
+    let size = tag.size() + 2.0 * padding::TAG;
+    let place = egui::Rect::from_min_size(egui::pos2(art.max.x - size.x, art.min.y), size);
+    let painter = ui.painter();
+    painter.rect_filled(place, ROUNDING, INFO.fill);
+    painter.galley(place.min + padding::TAG, tag, INFO.on_fill);
+    response
 }
 
 /// Draws `cards` of this `size`, as many in a row as fit, and below them what the one under the
@@ -221,7 +242,11 @@ fn choices(
     for row in cards.chunks(in_a_row) {
         ui.horizontal(|ui| {
             for card in row {
-                let response = ui.add(ChoiceCard::new(size, card.art, card.title));
+                let choice = ChoiceCard::new(size, card.art, card.title);
+                let response = match card.tag {
+                    Some(tag) => tagged_card(ui, choice, tag),
+                    None => ui.add(choice),
+                };
                 if response.hovered() || response.has_focus() {
                     about = card.about;
                 }

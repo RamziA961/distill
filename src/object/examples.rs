@@ -10,18 +10,37 @@ pub struct Example {
     pub title: &'static str,
     /// What there is to learn from it.
     pub about: &'static str,
+    pub category: Category,
     /// The content of its object file.
     pub file: &'static [u8],
     /// A picture of it, as a PNG.
     pub picture: &'static [u8],
 }
 
+/// The category that an example belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Printing,
+    Engineering,
+}
+
+impl Category {
+    /// The name that the card shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Printing => "Printing",
+            Self::Engineering => "Engineering",
+        }
+    }
+}
+
 macro_rules! example {
-    ($name:literal, $title:literal, $about:literal) => {
+    ($name:literal, $title:literal, $about:literal, $category:expr) => {
         Example {
             name: $name,
             title: $title,
             about: $about,
+            category: $category,
             file: include_bytes!(concat!("../../assets/examples/", $name, ".distill")),
             picture: include_bytes!(concat!("../../assets/examples/", $name, ".png")),
         }
@@ -29,21 +48,36 @@ macro_rules! example {
 }
 
 /// The examples, with the easiest to follow first.
-pub const EXAMPLES: [Example; 3] = [
+pub const EXAMPLES: [Example; 5] = [
     example!(
         "phone_stand",
         "Phone stand",
-        "Shapes that are joined and cut. Move the lip to fit your phone."
+        "Shapes that are joined and cut. Move the lip to fit your phone.",
+        Category::Printing
     ),
     example!(
         "pot",
         "Pot",
-        "A tiled surface, and a wall that stays 3 mm thick when you change the size."
+        "A tiled surface, and a wall that stays 3 mm thick when you change the size.",
+        Category::Printing
     ),
     example!(
         "lantern",
         "Lantern",
-        "An open web around a candle. Three of its steps are scripts to read and change."
+        "An open web around a candle, with scripts to read and change.",
+        Category::Printing
+    ),
+    example!(
+        "shaft_support",
+        "Shaft support",
+        "A bearing support with ribs and bolt slots. Each part is a script with sizes and places you can change.",
+        Category::Engineering
+    ),
+    example!(
+        "planetary_gears",
+        "Planetary gears",
+        "A ring, a sun and four planets, and a flange with bolt holes. Each gear script draws its teeth with the same function.",
+        Category::Engineering
     ),
 ];
 
