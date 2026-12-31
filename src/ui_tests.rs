@@ -6,6 +6,7 @@ mod export;
 mod files;
 #[cfg(feature = "gpu-tests")]
 mod gpu;
+mod modules;
 mod notices;
 mod panels;
 mod recovery;
@@ -116,6 +117,24 @@ fn edited() -> TestApp {
     add_step(&mut app);
     assert!(app.title().contains(" * "), "{}", app.title());
     app
+}
+
+/// Runs `command`, as an agent does.
+fn run(app: &mut TestApp, command: distill_protocol::Command) {
+    crate::command::run(app.app.world_mut(), command).unwrap();
+    app.settle();
+}
+
+/// The position of the number field that shows `value`.
+fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
+    let drawn = app.drawn();
+    let mut fields = drawn.query_all_by_role(Role::SpinButton);
+    let field = fields.find(|field| field.0.numeric_value() == Some(value))?;
+    let place = field.0.bounding_box()?;
+    Some(egui::pos2(
+        ((place.x0 + place.x1) / 2.0) as f32,
+        ((place.y0 + place.y1) / 2.0) as f32,
+    ))
 }
 
 impl TestApp {

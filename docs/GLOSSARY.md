@@ -24,8 +24,9 @@ mean something specific here, and update its entry when the meaning changes.
 - **Module**: a named text of parameters and functions that belongs to an object. Its
   scripts import from it, so that several steps can share a size or a formula. This is
   different from the library, which belongs to distill.
-- **Value**: the number that a script gives one of its parameters. It is written in the
-  script and nowhere else. A built-in step can have values too, which the step holds itself.
+- **Value**: the number that a script or a module gives one of its parameters. It is written
+  in the script, or in the module that declares the parameter, and nowhere else. A built-in
+  step can have values too, which the step holds itself.
 - **Ready-made step**: a script that comes with the app and can be added as a step. Its
   values start out suited to the model. This is different from a built-in step, which has no
   script.

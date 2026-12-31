@@ -11,7 +11,7 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
-use distill_gpu::{Modules, Script, ScriptError};
+use distill_gpu::{Modules, Parameter, Script, ScriptError};
 
 /// The file extension of scripts. Bevy's shader loader already uses plain `.wesl`. Bevy picks
 /// the loader with the longest matching extension, so scripts need a longer one.
@@ -93,6 +93,8 @@ impl CompiledScript {
 pub struct Scripts {
     scripts: HashMap<AssetId<ScriptSource>, CompiledScript>,
     modules: HashMap<AssetId<ScriptModules>, Modules>,
+    /// The parameters of each module when it last compiled, by the module's name.
+    known: HashMap<AssetId<ScriptModules>, BTreeMap<String, Vec<Parameter>>>,
 }
 
 impl Scripts {
@@ -104,6 +106,18 @@ impl Scripts {
     /// What came of compiling the modules `id`. This is `None` until it has been tried.
     pub fn modules(&self, id: impl Into<AssetId<ScriptModules>>) -> Option<&Modules> {
         self.modules.get(&id.into())
+    }
+
+    /// The parameters that the module `name` of the modules `id` declares, according to `text`, its
+    /// current text, even if it does not compile at the moment.
+    pub fn module_parameters(
+        &self,
+        id: impl Into<AssetId<ScriptModules>>,
+        name: &str,
+        text: &str,
+    ) -> Vec<Parameter> {
+        let known = self.known.get(&id.into()).and_then(|known| known.get(name));
+        distill_gpu::read_parameters(text, known.map_or(&[], Vec::as_slice))
     }
 
     /// Whether the script `id`, which is now `source`, was compiled as it is now.
@@ -124,7 +138,12 @@ impl Scripts {
             return false;
         }
         let modules = Modules::compile(&texts.0);
+        let known = self.known.entry(id).or_default();
+        known.retain(|name, _| texts.0.contains_key(name));
         for name in texts.0.keys() {
+            if let Some(parameters) = modules.parameters(name) {
+                known.insert(name.clone(), parameters.to_vec());
+            }
             if let Some(error) = modules.error(name) {
                 error!("Module {name} does not compile:\n{error}");
             }
@@ -216,6 +235,7 @@ pub(super) fn compile_scripts(
             }
             AssetEvent::Removed { id } => {
                 scripts.modules.remove(&id);
+                scripts.known.remove(&id);
             }
             AssetEvent::Unused { .. } | AssetEvent::LoadedWithDependencies { .. } => {}
         }

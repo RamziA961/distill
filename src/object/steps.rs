@@ -204,6 +204,9 @@ pub fn add_step(
         step.rename(name);
     }
     open.apply(StepEdit::Add(step));
+    if let Some(editing) = &mut open.editing {
+        editing.select_step(count);
+    }
     Ok(count)
 }
 
@@ -298,10 +301,7 @@ struct StepList<'a> {
 impl StepList<'_> {
     fn apply(&mut self, edit: StepEdit) {
         match edit {
-            StepEdit::Add(step) => {
-                self.steps.push(step);
-                *self.selected = self.steps.len() - 1;
-            }
+            StepEdit::Add(step) => self.steps.push(step),
             StepEdit::Remove(index) => {
                 if index >= self.steps.len() {
                     return;
@@ -396,10 +396,9 @@ mod tests {
     }
 
     #[test]
-    fn an_added_step_goes_last_and_is_selected() {
-        let (steps, selected, _) = edited(StepEdit::Add(step(5)), 0, None);
+    fn an_added_step_goes_last() {
+        let (steps, ..) = edited(StepEdit::Add(step(5)), 0, None);
         assert_eq!(ids(&steps), order(&[1, 2, 3, 4, 5]));
-        assert_eq!(selected, 4);
     }
 
     #[test]

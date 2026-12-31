@@ -72,6 +72,8 @@ pub enum Icon {
     Functions,
     /// A step that is built into the app.
     BuiltIn,
+    /// A module of the object, which its scripts can use.
+    Module,
     /// Move the script editor to a separate window.
     PopOut,
     /// Move back into the app's window.
@@ -126,6 +128,7 @@ impl Icon {
             Self::Script => regular::CODE,
             Self::Functions => regular::BOOK_OPEN,
             Self::BuiltIn => regular::PACKAGE,
+            Self::Module => regular::PUZZLE_PIECE,
             Self::PopOut => regular::ARROW_SQUARE_OUT,
             Self::PutBack => regular::ARROW_SQUARE_IN,
             Self::OpenFile => regular::FOLDER_OPEN,

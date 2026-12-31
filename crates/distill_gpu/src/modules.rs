@@ -33,7 +33,8 @@ struct ObjectModule {
     /// The text without distill's own attributes, which the compiler does not know. This is empty if
     /// the module imports a name in a circle, which the compiler would follow forever.
     plain: String,
-    /// The names of the modules that this one uses.
+    /// The names of the other modules that this one uses, itself or through others. If it does not
+    /// compile, these are only the ones that the compiler came to.
     uses: BTreeSet<String>,
     /// The parameters, with their names in the module, or why the module does not compile.
     parameters: Result<Vec<Parameter>, ScriptError>,
@@ -105,10 +106,12 @@ impl Modules {
                 parameters::finish(&mut own, said, text)?;
                 Ok(own)
             });
+            let mut uses = attempt.modules;
+            uses.remove(&name);
             let module = ObjectModule {
                 written: text.clone(),
                 plain: plain.clone(),
-                uses: attempt.modules,
+                uses,
                 parameters,
             };
             (name, Arc::new(module))
@@ -167,6 +170,12 @@ impl Modules {
             .collect();
         written.insert(name.to_string(), source.to_string());
         Self::compile(&written).0[name].parameters.clone()
+    }
+
+    /// The names of the other modules that the module `name` uses, itself or through others. If it does
+    /// not compile, these are only the ones that the compiler came to.
+    pub fn uses(&self, name: &str) -> Option<&BTreeSet<String>> {
+        Some(&self.0.get(name)?.uses)
     }
 
     /// Fails if one of the modules does not compile.
@@ -229,6 +238,11 @@ impl Modules {
 /// The name of a module's parameter outside that module.
 pub(crate) fn full_name(module: &str, parameter: &str) -> String {
     format!("{module}::{parameter}")
+}
+
+/// The name that the parameter called `full_name` has in `module`, if it is one of that module's.
+pub(crate) fn name_in<'a>(module: &str, full_name: &'a str) -> Option<&'a str> {
+    full_name.strip_prefix(module)?.strip_prefix("::")
 }
 
 /// How a script refers to the parameter `name`, which is a [`full_name`] if a module has it.
@@ -322,6 +336,17 @@ mod tests {
     fn defaults(script: &Script) -> Vec<(&str, Option<f64>)> {
         let parameters = script.parameters().iter();
         parameters.map(|p| (p.name.as_str(), p.default)).collect()
+    }
+
+    /// `radius` is in both modules, and comes to the step from each.
+    #[test]
+    fn a_step_knows_which_module_a_parameter_is_from() {
+        let script = step(&modules(WHEEL, BLADES));
+        let of = |module: &str| script.parameters_of(module).collect::<Vec<_>>();
+        assert_eq!(of("wheel"), ["radius"]);
+        assert_eq!(of("blades"), ["radius"]);
+        assert!(of("whee").is_empty());
+        assert!(script.modules().iter().eq(["blades", "wheel"]));
     }
 
     /// Two modules can use the same name, and a step only has the parameters that it uses.
@@ -425,6 +450,17 @@ mod tests {
         let wrong = compiled([("wheel", &wheel), ("blades", blades)]);
         assert_eq!(wrong.error("wheel"), Some(&error));
         assert_eq!(wrong.error("blades"), Some(&named));
+    }
+
+    #[test]
+    fn a_module_says_which_others_it_uses() {
+        let cart = "import object::wheel::rim;\nfn cart() -> f32 { return rim(1.0); }";
+        let wheel = "fn rim(r: f32) -> f32 { return r; }";
+        let written = [("wheel", wheel), ("cart", cart)];
+        let written = written.map(|(name, text)| (name.to_string(), text.to_string()));
+        let all = Modules::compile(&written.into());
+        assert_eq!(all.uses("wheel"), Some(&BTreeSet::new()));
+        assert_eq!(all.uses("cart"), Some(&["wheel".to_string()].into()));
     }
 
     #[test]

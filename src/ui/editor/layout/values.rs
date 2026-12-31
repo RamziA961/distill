@@ -1,6 +1,6 @@
-//! The values of the selected step. There is a field to drag or type in for each parameter that
-//! its script declares, or for each setting of a built-in step. The values of a script are
-//! written into its text, which is the only place where they are stored.
+//! The values of a step or a module. There is a field to drag or type in for each parameter that
+//! its text declares, or for each setting of a built-in step. The values are written into the
+//! text, which is the only place where they are stored.
 
 use std::ops::RangeInclusive;
 
@@ -18,7 +18,16 @@ const DRAG_RATE: f64 = 0.01;
 /// How much a whole number changes for each pixel dragged.
 const WHOLE_DRAG_RATE: f64 = 0.1;
 
-/// What the user did to a step's values in this frame.
+/// What the values belong to.
+#[derive(Clone, Copy)]
+pub(super) enum Owner<'a> {
+    /// The step with this number.
+    Step(usize),
+    /// The module of this name.
+    Module(&'a str),
+}
+
+/// What the user did to the values in this frame.
 #[derive(Default)]
 pub(super) struct Edited {
     pub(super) command: Option<Command>,
@@ -26,15 +35,15 @@ pub(super) struct Edited {
     pub(super) dragging: bool,
 }
 
-/// Draws the values of the step number `index`. `id` distinguishes it from other steps. The
-/// model is `longest` along its longest side, and its units are `model_unit` long.
+/// Draws the values of `owner`. `id` distinguishes it from others. The model is `longest` along its
+/// longest side, and its units are `model_unit` long.
 ///
-/// The `parameters` of a script must be read from its current text, and not from the version
-/// that last compiled. Otherwise, if a value is dragged back to where it was, this would look as
-/// if it had never changed.
+/// The `parameters` of a script or a module must be read from its current text, and not from the
+/// version that last compiled. Otherwise, if a value is dragged back to where it was, this would
+/// look as if it had never changed.
 pub(super) fn values(
     ui: &mut egui::Ui,
-    index: usize,
+    owner: Owner,
     id: impl egui::AsIdSalt + Copy,
     parameters: &[Parameter],
     longest: f32,
@@ -44,7 +53,7 @@ pub(super) fn values(
     let any_units = parameters.iter().any(|parameter| parameter.unit.is_some());
     for parameter in parameters {
         let name = &parameter.name;
-        // Each step has fields of its own, so that text typed for one is not still there for the
+        // Each owner has fields of its own, so that text typed for one is not still there for the
         // next.
         ui.push_id((id, name), |ui| {
             row(ui, name, parameter.about.as_deref(), |ui| {
@@ -57,10 +66,14 @@ pub(super) fn values(
                 // Without a new value, the command converts the one it has.
                 let (value, dragged) = field(ui, parameter, longest, model_unit);
                 if value.is_some() || unit.is_some() {
+                    let (step, module) = match owner {
+                        Owner::Step(step) => (Some(step), None),
+                        Owner::Module(module) => (None, Some(module.to_string())),
+                    };
                     edited.command = Some(Command::SetValue {
                         values: vec![NewValue {
-                            step: Some(index),
-                            module: None,
+                            step,
+                            module,
                             name: name.clone(),
                             value,
                             unit: unit.map(lengths::value_unit_for_client),
@@ -109,11 +122,11 @@ fn unit_list(ui: &mut egui::Ui, parameter: &Parameter, any_units: bool) -> Optio
 }
 
 /// Shows the formula of a parameter that is computed from others. It can only be changed in the
-/// script.
+/// text.
 fn formula(ui: &mut egui::Ui, text: &str) {
     ui.add_enabled(false, egui::Button::new(text).truncate())
         .on_disabled_hover_text(format!(
-            "Worked out by the script as {text}. Change it there"
+            "Worked out as {text}. Only a change to the text can change it"
         ));
 }
 
@@ -134,8 +147,8 @@ fn row(ui: &mut egui::Ui, name: &str, about: Option<&str>, contents: impl FnOnce
 }
 
 /// A field for `parameter`, or a list if it has choices. Returns the value that the user changed
-/// it to, and whether it is being dragged. If the script has a value that the parameter does not
-/// accept, it is shown as it is, because it has to be corrected in the script.
+/// it to, and whether it is being dragged. If the text has a value that the parameter does not
+/// accept, it is shown as it is, because it has to be corrected in the text.
 fn field(
     ui: &mut egui::Ui,
     parameter: &Parameter,
@@ -145,7 +158,7 @@ fn field(
     let shown = parameter.default;
     let hint = match shown {
         Some(_) => "Drag, or click to type",
-        None => "The step needs a value for this: drag, or click to type",
+        None => "This needs a value: drag, or click to type",
     };
     let limits = parameter.limits;
     let hint = match limits.in_words() {
@@ -395,7 +408,7 @@ mod tests {
             let mut command = None;
             let mut output = ctx.run_ui(input, |ui| {
                 let parameters = std::slice::from_ref(&parameter);
-                let edited = values(ui, 2, 0, parameters, 2.0, model_unit);
+                let edited = values(ui, Owner::Step(2), 0, parameters, 2.0, model_unit);
                 command = command.take().or(edited.command);
             });
             // Nothing draws the frame, so its font textures are never uploaded.

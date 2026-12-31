@@ -151,9 +151,15 @@ Scripts can import these modules from the `distill` library:
 
 An object can also have modules of its own, for sizes and functions that several steps need.
 A script imports from the module `wheel` with `import object::wheel::radius;`. When a module
-changes, every step that uses it follows. For now, only agents can add and change modules:
-the window does not show them, but undo and the history include them, and they are saved
-with the object.
+changes, every step that uses it follows. Undo and the history include modules, and they are
+saved with the object.
+
+The modules are listed above the steps. Select one to see its values and its text. The steps
+and modules that use it are then highlighted in the lists. One that does not compile may not
+be highlighted until it does. A step also shows the values that it uses of each module,
+below its own, under a line with the module's name. Click the name to go to the module.
+Changing one of these values changes it in the module, and so for every step. For now, only
+agents can add and remove modules, and change the rest of their text.
 
 To find a function, click **Functions** at the top of the script panel. Type what you want,
 such as "hole" or "round", and click a function to see what it does and how to use it.
