@@ -12,7 +12,8 @@ use crate::ValueUnit;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusParams {
-    /// Whether to include each step's whole script, which can be long.
+    /// Whether to include the whole script of each step, and the text of each module, which can be
+    /// long.
     #[serde(default)]
     pub scripts: bool,
 }
@@ -153,6 +154,9 @@ pub struct PipelineStatus {
     pub settled: bool,
     /// The steps, in the order in which they run, counted from 0.
     pub steps: Vec<StepStatus>,
+    /// The modules that the steps share, by name. Left out if there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<ModuleStatus>,
     /// The step whose output the preview shows, or none if it shows the result.
     pub preview: Option<usize>,
     /// Whether the model is not what these steps make, because one of them is broken. It is then
@@ -210,14 +214,29 @@ pub struct StepStatus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaked: bool,
     /// The parameters that the script declares, whether or not it compiles, or the values of a
-    /// built-in step.
+    /// built-in step. Those that it imports are with their module.
     pub parameters: Vec<Parameter>,
     /// The step's script, if asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
 }
 
-/// An `override` declaration in a step's script, or a value of a built-in step.
+/// A module: parameters and functions that several steps share, by importing them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModuleStatus {
+    /// The name that scripts import it by, as in `import object::<name>::radius;`.
+    pub name: String,
+    /// Why the module does not compile. The steps that use it are then broken too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_error: Option<CompileError>,
+    /// The parameters that the module declares, whether or not it compiles.
+    pub parameters: Vec<Parameter>,
+    /// The module's text, if scripts were asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// An `override` declaration in a step's script or in a module, or a value of a built-in step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Parameter {
     /// The name that the script declares it with, which `set_value` takes.
@@ -250,12 +269,12 @@ pub struct Parameter {
     pub max: Option<f64>,
 }
 
-/// Why a script does not compile.
+/// Why a script or a module does not compile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CompileError {
     /// What is wrong.
     pub message: String,
-    /// The line of the script where the mistake is, counted from 1. Left out if the mistake is not
-    /// in one place, or if its place could not be found.
+    /// The line of the script or module where the mistake is, counted from 1. Left out if the
+    /// mistake is not in one place, or if its place could not be found.
     pub line: Option<u32>,
 }

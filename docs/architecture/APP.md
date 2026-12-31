@@ -32,8 +32,8 @@ importing an object replaces the old model with a new one.
 An object file (`.distill`) is a zip, so it opens on any computer and other programs can
 unpack it. It contains:
 
-- `object.ron`: the number of its [format](FILE_FORMATS.md) and the pipeline's steps, with
-  their full scripts. You can read the scripts line by line.
+- `object.ron`: the number of its [format](FILE_FORMATS.md), the pipeline's steps with their
+  full scripts, and the modules that the scripts share. You can read them line by line.
 - `mesh.glb`: the source mesh, unless the object has none. It contains only positions and
   triangles, whatever format it was imported from. This takes far less space than text, and
   could also hold colours and textures in the future.

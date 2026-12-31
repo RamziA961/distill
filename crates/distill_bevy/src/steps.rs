@@ -494,7 +494,7 @@ mod tests {
         assert!(Arc::ptr_eq(&moved.pipelines, &pipelines));
         assert_ne!(moved.values, value);
         let text = SOURCE.replace("0.5", "0.7");
-        let rewritten = Arc::new(script.with_numbers_of(&text).unwrap());
+        let rewritten = Arc::new(script.with_numbers_of(&text, &default()).unwrap());
         let rewritten = programs.get(&rewritten, rewritten.values(&[]).unwrap());
         assert!(Arc::ptr_eq(&rewritten.pipelines, &pipelines));
         let again = amount(&programs, &self::script(), 0.1);

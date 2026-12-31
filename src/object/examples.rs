@@ -100,7 +100,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use distill_core::object::{KindFile, ObjectFile};
-    use distill_gpu::Script;
+    use distill_gpu::{Modules, Script};
 
     use super::*;
 
@@ -111,10 +111,11 @@ mod tests {
             let name = example.name;
             let object = ObjectFile::read(example.file).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(object.model_unit.is_some(), "{name} has no size");
-            for step in &object.steps {
+            let modules = Modules::compile(&object.pipeline.modules);
+            for step in &object.pipeline.steps {
                 let title = step.name.as_deref().expect("every step has a name");
                 if let KindFile::Script(script) = &step.kind {
-                    Script::compile(&script.text)
+                    Script::compile_with(&script.text, &modules)
                         .unwrap_or_else(|e| panic!("{name}, {title}: {e}"));
                 }
             }

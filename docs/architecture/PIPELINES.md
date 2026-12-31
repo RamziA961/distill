@@ -37,15 +37,29 @@ example.
 [`script`](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/script/index.html)
 explains how to write a script and how it is run.
 
+### Modules
+
+Steps that make parts of one shape often need the same sizes and functions. These go in a
+module of the object, a named text that scripts and other modules import from, as in
+`import object::wheel::radius;`.
+
+- **A parameter of a module is one that its steps share.** Its value is loaded as each of
+  them runs, just like their own, so dragging it compiles nothing.
+- **Only the steps that use a module depend on it.** When it changes, they run again. While
+  it does not compile, they are broken, and the others are not.
+- **A mistake belongs to the module it is in.** Each is also compiled by itself, so the
+  error has a line there, and the steps that it stops only name the module.
+- **An object holds its modules**, as it holds its scripts, so it can be opened anywhere.
+
 ## Pipelines
 
 A `Pipeline` is an asset that holds steps in order. Each step reads what the previous one
 wrote, and runs either a script or a built-in operation. The scripts of the open object's
 steps are held in memory and saved in the object's file.
 
-**A value is kept in one place: its script's text.** The panel, the `set_value` command, the
-history and the status all read and change that text, so they cannot disagree. A script that
-does not compile, or is half typed, still has its values.
+**A value is kept in one place: the text of its script or module.** The panel, the
+`set_value` command, the history and the status all read and change that text, so they
+cannot disagree. A script that does not compile, or is half typed, still has its values.
 
 **A ready-made step is only a script to add.** Its starting values are worked out from the
 size of the result once, and written into the script. An object therefore contains

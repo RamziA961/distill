@@ -161,7 +161,8 @@ fn a_category_shows_its_steps_alone_and_a_search_looks_in_all() {
 
 fn set_value(app: &mut TestApp, name: &str, value: f64) {
     let values = vec![distill_protocol::NewValue {
-        step: 0,
+        step: Some(0),
+        module: None,
         name: name.to_string(),
         value: Some(value),
         unit: None,

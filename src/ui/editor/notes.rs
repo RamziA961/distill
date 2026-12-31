@@ -118,7 +118,11 @@ fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
         | ScriptError::UnsupportedParameter { name, .. } => {
             declaration(text, &Token::KwOverride, name)
         }
-        ScriptError::UnknownParameter(_) | ScriptError::Pipeline(_) => None,
+        ScriptError::UnknownParameter(_)
+        | ScriptError::ModuleName(_)
+        | ScriptError::ReservedModuleName(_)
+        | ScriptError::Module { .. }
+        | ScriptError::Pipeline(_) => None,
     }
 }
 

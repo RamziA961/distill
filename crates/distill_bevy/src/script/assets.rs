@@ -1,14 +1,17 @@
 //! Scripts as Bevy assets: `.distill.wesl` files that are loaded as text and compiled whenever
 //! the text changes. If a new version does not compile, the last one that did is kept.
+//!
+//! Scripts can share modules, which are an asset too. When one changes, the scripts that may import
+//! from it are compiled again.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
-    platform::collections::HashMap,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
 };
-use distill_gpu::{Script, ScriptError};
+use distill_gpu::{Modules, Script, ScriptError};
 
 /// The file extension of scripts. Bevy's shader loader already uses plain `.wesl`. Bevy picks
 /// the loader with the longest matching extension, so scripts need a longer one.
@@ -20,14 +23,36 @@ pub const SCRIPT_EXTENSION: &str = "distill.wesl";
 pub struct ScriptSource {
     /// The script's text.
     pub text: String,
+    /// The modules that it can import from, if it has any.
+    pub modules: Option<Handle<ScriptModules>>,
 }
 
 impl ScriptSource {
     /// A script with this text.
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            modules: None,
+        }
+    }
+
+    /// The same script, which can import from `modules`.
+    pub fn with_modules(self, modules: Handle<ScriptModules>) -> Self {
+        Self {
+            modules: Some(modules),
+            ..self
+        }
+    }
+
+    fn modules_id(&self) -> Option<AssetId<ScriptModules>> {
+        self.modules.as_ref().map(Handle::id)
     }
 }
+
+/// The texts of modules by name: parameters and functions that several scripts share. A script
+/// imports from the module `wheel` with `import object::wheel::radius;`.
+#[derive(Asset, TypePath, Clone, Debug, Default, PartialEq)]
+pub struct ScriptModules(pub BTreeMap<String, String>);
 
 /// What came of compiling a script. While the user is typing, a script often does not compile.
 /// [`Self::error`] then says why, and the last version that did compile is kept.
@@ -57,25 +82,82 @@ impl CompiledScript {
         self.error.as_ref()
     }
 
-    /// The text that was last given to the compiler, whether or not it compiled.
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
-
     pub(crate) fn latest(&self) -> Option<(u64, &Arc<Script>)> {
         self.script.as_ref().map(|script| (self.revision, script))
     }
 }
 
-/// Every script that is loaded, with what came of compiling it. The app reads this to show errors
-/// beside the script.
+/// Every script and module that is loaded, with what came of compiling it. The app reads this to show
+/// errors beside the script.
 #[derive(Resource, Debug, Default)]
-pub struct Scripts(HashMap<AssetId<ScriptSource>, CompiledScript>);
+pub struct Scripts {
+    scripts: HashMap<AssetId<ScriptSource>, CompiledScript>,
+    modules: HashMap<AssetId<ScriptModules>, Modules>,
+}
 
 impl Scripts {
     /// What came of compiling the script `id`. This is `None` until it has been tried.
     pub fn get(&self, id: impl Into<AssetId<ScriptSource>>) -> Option<&CompiledScript> {
-        self.0.get(&id.into())
+        self.scripts.get(&id.into())
+    }
+
+    /// What came of compiling the modules `id`. This is `None` until it has been tried.
+    pub fn modules(&self, id: impl Into<AssetId<ScriptModules>>) -> Option<&Modules> {
+        self.modules.get(&id.into())
+    }
+
+    /// Whether the script `id`, which is now `source`, was compiled as it is now.
+    pub(crate) fn is_current(&self, id: AssetId<ScriptSource>, source: &ScriptSource) -> bool {
+        let compiled = self.scripts.get(&id);
+        compiled.is_some_and(|compiled| compiled.text == source.text)
+    }
+
+    /// Whether the modules `id`, which are now `texts`, were compiled as they are now.
+    pub(crate) fn are_current(&self, id: AssetId<ScriptModules>, texts: &ScriptModules) -> bool {
+        let compiled = self.modules.get(&id);
+        compiled.is_some_and(|compiled| compiled.are_of(&texts.0))
+    }
+
+    /// Compiles `texts`, the modules `id`, unless this was done already. Returns whether it was not.
+    fn compile_modules(&mut self, id: AssetId<ScriptModules>, texts: &ScriptModules) -> bool {
+        if self.are_current(id, texts) {
+            return false;
+        }
+        let modules = Modules::compile(&texts.0);
+        for name in texts.0.keys() {
+            if let Some(error) = modules.error(name) {
+                error!("Module {name} does not compile:\n{error}");
+            }
+        }
+        self.modules.insert(id, modules);
+        true
+    }
+
+    /// Compiles `source`, the script `id`, which is called `name` in the log.
+    fn compile_script(&mut self, id: AssetId<ScriptSource>, source: &ScriptSource, name: &str) {
+        let none = Modules::default();
+        let modules = source.modules_id().and_then(|id| self.modules.get(&id));
+        let modules = modules.unwrap_or(&none);
+        let compiled = self.scripts.entry(id).or_default();
+        compiled.text.clone_from(&source.text);
+        let last = compiled.script.as_ref();
+        if let Some(script) = last.and_then(|last| last.with_numbers_of(&source.text, modules)) {
+            compiled.script = Some(Arc::new(script));
+            compiled.error = None;
+            return;
+        }
+        match Script::compile_with(&source.text, modules) {
+            Ok(script) => {
+                info!("Compiled script {name}.");
+                compiled.script = Some(Arc::new(script));
+                compiled.revision += 1;
+                compiled.error = None;
+            }
+            Err(error) => {
+                error!("Script {name} does not compile:\n{error}");
+                compiled.error = Some(error);
+            }
+        }
     }
 }
 
@@ -111,50 +193,62 @@ impl AssetLoader for ScriptLoader {
     }
 }
 
-/// Compiles each script when it loads or changes, whether that happens in its file or in memory.
+/// Compiles each script when it loads or changes, whether that happens in its file or in memory, and
+/// when the modules that it can import from change.
 pub(super) fn compile_scripts(
     mut events: MessageReader<AssetEvent<ScriptSource>>,
+    mut module_events: MessageReader<AssetEvent<ScriptModules>>,
     sources: Res<Assets<ScriptSource>>,
+    modules: Res<Assets<ScriptModules>>,
     mut scripts: ResMut<Scripts>,
     asset_server: Res<AssetServer>,
 ) {
-    for event in events.read() {
+    // The modules come first, because the scripts need them.
+    let mut changed_modules = HashSet::new();
+    for event in module_events.read() {
         match *event {
             AssetEvent::Added { id } | AssetEvent::Modified { id } => {
-                let Some(source) = sources.get(id) else {
-                    continue;
-                };
-                let name = asset_server
-                    .get_path(id)
-                    .map_or_else(|| format!("{id}"), |path| path.to_string());
-                if scripts.0.get(&id).is_some_and(|c| c.text == source.text) {
-                    continue;
-                }
-                let compiled = scripts.0.entry(id).or_default();
-                compiled.text.clone_from(&source.text);
-                let same = compiled.script.as_ref();
-                if let Some(script) = same.and_then(|last| last.with_numbers_of(&source.text)) {
-                    compiled.script = Some(Arc::new(script));
-                    compiled.error = None;
-                    continue;
-                }
-                match Script::compile(&source.text) {
-                    Ok(script) => {
-                        info!("Compiled script {name}.");
-                        compiled.script = Some(Arc::new(script));
-                        compiled.revision += 1;
-                        compiled.error = None;
-                    }
-                    Err(error) => {
-                        error!("Script {name} does not compile:\n{error}");
-                        compiled.error = Some(error);
-                    }
+                if let Some(texts) = modules.get(id)
+                    && scripts.compile_modules(id, texts)
+                {
+                    changed_modules.insert(id);
                 }
             }
             AssetEvent::Removed { id } => {
-                scripts.0.remove(&id);
+                scripts.modules.remove(&id);
             }
             AssetEvent::Unused { .. } | AssetEvent::LoadedWithDependencies { .. } => {}
+        }
+    }
+    let mut to_compile = HashSet::new();
+    for event in events.read() {
+        match *event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } => {
+                let compiled = scripts.scripts.get(&id);
+                if let Some(source) = sources.get(id)
+                    && compiled.is_none_or(|compiled| compiled.text != source.text)
+                {
+                    to_compile.insert(id);
+                }
+            }
+            AssetEvent::Removed { id } => {
+                scripts.scripts.remove(&id);
+            }
+            AssetEvent::Unused { .. } | AssetEvent::LoadedWithDependencies { .. } => {}
+        }
+    }
+    if !changed_modules.is_empty() {
+        let with_modules = sources.iter().filter(|(_, source)| {
+            let modules = source.modules_id();
+            modules.is_some_and(|id| changed_modules.contains(&id))
+        });
+        to_compile.extend(with_modules.map(|(id, _)| id));
+    }
+    for id in to_compile {
+        if let Some(source) = sources.get(id) {
+            let path = asset_server.get_path(id);
+            let name = path.map_or_else(|| format!("{id}"), |path| path.to_string());
+            scripts.compile_script(id, source, &name);
         }
     }
 }

@@ -59,7 +59,8 @@ pub(super) fn values(
                 if value.is_some() || unit.is_some() {
                     edited.command = Some(Command::SetValue {
                         values: vec![NewValue {
-                            step: index,
+                            step: Some(index),
+                            module: None,
                             name: name.clone(),
                             value,
                             unit: unit.map(lengths::value_unit_for_client),
@@ -402,7 +403,7 @@ mod tests {
             if let Some(Command::SetValue { values }) = command {
                 let [
                     NewValue {
-                        step: 2,
+                        step: Some(2),
                         value: Some(value),
                         ..
                     },

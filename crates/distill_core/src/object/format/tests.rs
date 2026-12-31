@@ -31,6 +31,7 @@ fn a_saved_object_with_a_mesh_and_each_kind_of_step_opens() {
     let mesh = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
     let script = "// \"Quoted\", with a \\ in it.\noverride amount: f32 = 0.25;\n\n\
                   fn sdf(p: vec3<f32>, d: f32) -> f32 {\n    return d - amount;\n}\n";
+    let sizes = "// The \"radius\".\noverride radius: f32 = 2.0;\n";
     let mut unnamed = StepFile::of_script(None, script);
     unnamed.enabled = false;
     let built_in = |operation| StepFile {
@@ -46,12 +47,15 @@ fn a_saved_object_with_a_mesh_and_each_kind_of_step_opens() {
     check_samples(
         "mesh",
         &ObjectFile {
-            steps: vec![
-                StepFile::of_script(Some("grow"), script),
-                unnamed,
-                built_in(Operation::TrueDistances),
-                crumbs,
-            ],
+            pipeline: PipelineFile {
+                steps: vec![
+                    StepFile::of_script(Some("grow"), script),
+                    unnamed,
+                    built_in(Operation::TrueDistances),
+                    crumbs,
+                ],
+                modules: [("sizes".to_string(), sizes.to_string())].into(),
+            },
             source: SourceFile::Mesh(Arc::new(TriangleMesh::read_obj(mesh).unwrap())),
             model_unit: Some(ModelUnit::new(40.0, LengthUnit::Millimetres).unwrap()),
         },
@@ -63,7 +67,7 @@ fn a_saved_object_without_a_mesh_opens() {
     check_samples(
         "blank",
         &ObjectFile {
-            steps: Vec::new(),
+            pipeline: PipelineFile::default(),
             source: SourceFile::Blank(WorkBox::new(3.5).unwrap()),
             model_unit: None,
         },

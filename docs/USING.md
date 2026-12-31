@@ -74,9 +74,9 @@ produced. In the panel on the left you can add steps, switch them off, and click
 preview the model as it is after any step. Select a step to rename, move or remove it. A
 change shows as soon as the steps have run again.
 
-Undo and Redo in the top bar apply to changes to the steps, their scripts and their values.
-The clock next to them lists every change since the object was opened, and marks the changes
-made by an agent. Click a change to go back or forward to the moment just after it.
+Undo and Redo in the top bar apply to changes to the steps, their scripts, modules and
+values. The clock next to them lists every change since the object was opened, and marks the
+changes made by an agent. Click a change to go back or forward to the moment just after it.
 
 To add a step, click **+ Add step**, or press A with the cursor over the 3D view. This opens
 a window with a picture of what each step does. Type a few letters to search, choose a step
@@ -148,6 +148,12 @@ Scripts can import these modules from the `distill` library:
 - `distill::lattice`: rods, a gyroid and a honeycomb, to fill a model with or make one of,
   and a web of strands along a surface
 - `distill::script`: functions for reading and smoothing the field
+
+An object can also have modules of its own, for sizes and functions that several steps need.
+A script imports from the module `wheel` with `import object::wheel::radius;`. When a module
+changes, every step that uses it follows. For now, only agents can add and change modules:
+the window does not show them, but undo and the history include them, and they are saved
+with the object.
 
 To find a function, click **Functions** at the top of the script panel. Type what you want,
 such as "hole" or "round", and click a function to see what it does and how to use it.

@@ -52,7 +52,8 @@ which part may use which other.
 - **Steps are counted from 0** in every command, method and answer. Their default names
   ("step 1", "step 2" and so on) are meant for people, so they start from 1.
 - **Scripts share library functions, not copies.** Code that several steps need belongs in a
-  documented library function that each of them imports.
+  documented library function that each of them imports, or in a module of the object if it
+  is about that object alone.
 - **`distill_protocol`, `distill_settings`, `distill_local` and `distill_mcp` do not use
   Bevy**, and the MCP server reaches the app only over its local socket, although both are
   in one program. A Bevy upgrade therefore affects only `distill` and `distill_bevy`.

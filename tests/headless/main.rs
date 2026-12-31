@@ -51,7 +51,7 @@ fn distill(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Outpu
 /// Writes the object in `file` to `edited`, with its steps changed by `change`.
 fn edit_steps(file: &Path, edited: &Path, change: impl FnOnce(&mut [StepFile])) {
     let mut object = ObjectFile::read(&std::fs::read(file).unwrap()).unwrap();
-    change(&mut object.steps);
+    change(&mut object.pipeline.steps);
     std::fs::write(edited, object.write().unwrap()).unwrap();
 }
 

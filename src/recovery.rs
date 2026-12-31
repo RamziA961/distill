@@ -408,7 +408,7 @@ fn forget_on_quitting(mut exits: MessageReader<AppExit>, mut recovery: ResMut<Re
 mod tests {
     use distill_core::{
         WorkBox,
-        object::{ObjectFile, SourceFile},
+        object::{ObjectFile, PipelineFile, SourceFile},
     };
 
     use super::*;
@@ -423,7 +423,7 @@ mod tests {
                 name: name.to_string(),
                 path: None,
                 file: ObjectFile {
-                    steps: Vec::new(),
+                    pipeline: PipelineFile::default(),
                     source: SourceFile::Blank(WorkBox::default()),
                     model_unit: None,
                 },

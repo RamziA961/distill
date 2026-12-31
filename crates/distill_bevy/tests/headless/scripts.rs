@@ -2,7 +2,9 @@
 //! compared with the voxelized sphere that they started from.
 
 use bevy::prelude::*;
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource, Scripts, SdfPipeline};
+use distill_bevy::{
+    Pipeline, PipelineStatus, PipelineStep, ScriptModules, ScriptSource, Scripts, SdfPipeline,
+};
 
 use super::{
     OFFSET, add_pipeline, add_script, assert_offset, headless_app, is_offset, piped_sphere,
@@ -141,4 +143,85 @@ fn an_example_script_loads_from_its_file() {
     let (piped, _) = one_step(&mut app, PipelineStep::new(script));
     // This is the default value of the example.
     assert_offset(app.world(), piped, 0.05);
+}
+
+fn settled(world: &World, entity: Entity) -> bool {
+    let status = world.get::<PipelineStatus>(entity).unwrap();
+    status.is_settled()
+}
+
+/// Grows the shape by a parameter of a module.
+const BY_MODULE: &str = "
+    import object::sizes::amount;
+    fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount; }
+";
+
+fn set_module(app: &mut App, modules: &Handle<ScriptModules>, text: &str) {
+    let mut assets = app.world_mut().resource_mut::<Assets<ScriptModules>>();
+    let mut modules = assets.get_mut(modules).unwrap();
+    modules.0.insert("sizes".into(), text.into());
+}
+
+/// A change of a module runs the steps that use it again. While it does not compile, the model stays
+/// as it was, but only if a step uses it.
+#[test]
+fn a_step_follows_the_module_it_imports() {
+    let mut app = headless_app();
+    let sizes = |amount: &str| format!("override amount: f32 = {amount};");
+    let world = app.world_mut();
+    let mut assets = world.resource_mut::<Assets<ScriptModules>>();
+    let texts = [("sizes".to_string(), sizes("0.25"))].into();
+    let modules = assets.add(ScriptModules(texts));
+    let add = |app: &mut App, text: &str| {
+        let source = ScriptSource::new(text).with_modules(modules.clone());
+        let mut sources = app.world_mut().resource_mut::<Assets<ScriptSource>>();
+        PipelineStep::new(sources.add(source))
+    };
+    let uses = add(&mut app, BY_MODULE);
+    let (piped, _) = one_step(&mut app, uses);
+    let does_not = add(&mut app, OFFSET);
+    let (other, _) = one_step(&mut app, does_not);
+    assert_offset(app.world(), piped, 0.25);
+
+    set_module(&mut app, &modules, &sizes("0.5"));
+    update(&mut app);
+    assert!(!settled(app.world(), piped), "it is not compiled yet");
+    update_until(&mut app, "the new value to apply", |world| {
+        is_offset(world, piped, 0.5) && settled(world, piped)
+    });
+    set_module(&mut app, &modules, &sizes("0.1 +"));
+    update_until(&mut app, "the module's mistake to be reported", |world| {
+        step_error(world, piped) && settled(world, piped)
+    });
+    for _ in 0..3 {
+        update(&mut app);
+    }
+    assert_offset(app.world(), piped, 0.5);
+    assert!(!step_error(app.world(), other));
+    set_module(&mut app, &modules, &sizes("0.1"));
+    update_until(&mut app, "the mended module to apply", |world| {
+        is_offset(world, piped, 0.1) && settled(world, piped)
+    });
+    assert_offset(app.world(), other, 0.25);
+}
+
+/// The mistake would otherwise not be known yet when everything seems to be done.
+#[test]
+fn modules_that_no_step_uses_are_compiled_before_it_is_settled() {
+    let mut app = headless_app();
+    let mut assets = app.world_mut().resource_mut::<Assets<ScriptModules>>();
+    let modules = assets.add(ScriptModules::default());
+    let (piped, _) = one_step(
+        &mut app,
+        PipelineStep::built_in(distill_core::object::Operation::TrueDistances),
+    );
+    update_until(&mut app, "the step to run", |world| settled(world, piped));
+    set_module(&mut app, &modules, "fn wrong( {");
+    update(&mut app);
+    assert!(!settled(app.world(), piped), "it is not compiled yet");
+    update_until(&mut app, "the module to compile", |world| {
+        settled(world, piped)
+    });
+    let scripts = app.world().resource::<Scripts>();
+    assert!(scripts.modules(&modules).unwrap().error("sizes").is_some());
 }

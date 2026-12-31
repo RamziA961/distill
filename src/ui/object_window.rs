@@ -9,7 +9,7 @@ use bevy::{
     window::{PrimaryWindow, WindowCloseRequested},
 };
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
-use distill_bevy::{Pipeline, ScriptSource};
+use distill_bevy::{Pipeline, ScriptModules, ScriptSource};
 use distill_core::object::OBJECT_EXTENSION;
 
 use super::{dialog, export_panel::ExportPanel, theme::Button};
@@ -17,8 +17,8 @@ use crate::{
     command::{CommandFailed, run_sent},
     files::{self, Picked, Picking, is_written_since, starting_in},
     object::{
-        Actor, DraftAnswered, FileCommand, Models, OpenObject, RestoreDraft, examples::Example,
-        failure, is_object_file, not_started, save,
+        Actor, DraftAnswered, FileCommand, Models, OpenObject, RestoreDraft, StepEvents,
+        examples::Example, failure, is_object_file, not_started, save,
     },
 };
 
@@ -433,18 +433,19 @@ fn show_failures(mut failures: MessageReader<CommandFailed>, mut prompts: ResMut
 /// The title is "cow.obj * — distill". The star is shown while there are unsaved changes.
 fn show_title(
     object: Option<Res<OpenObject>>,
-    mut pipeline_events: MessageReader<AssetEvent<Pipeline>>,
-    mut script_events: MessageReader<AssetEvent<ScriptSource>>,
+    mut events: StepEvents,
     pipelines: Res<Assets<Pipeline>>,
     sources: Res<Assets<ScriptSource>>,
+    modules: Res<Assets<ScriptModules>>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
-    let edited = pipeline_events.read().count() + script_events.read().count() > 0;
+    let edited = events.any();
     let replaced = object.as_ref().is_some_and(|object| object.is_changed());
     if !edited && !replaced {
         return;
     }
-    let unsaved = (object.as_ref()).is_some_and(|object| object.unsaved(&pipelines, &sources));
+    let unsaved =
+        (object.as_ref()).is_some_and(|object| object.unsaved(&pipelines, &sources, &modules));
     let title = match object {
         Some(object) => {
             let star = if unsaved { " *" } else { "" };

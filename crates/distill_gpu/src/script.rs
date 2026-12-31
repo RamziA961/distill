@@ -1,13 +1,14 @@
 //! Compiles and checks the scripts that users write. This runs on the CPU, so a script can be
 //! checked on every edit, without a GPU. The `step` module then runs it on the GPU.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use distill_core::ModelUnit;
 use naga::{Expression, Function, Handle, Module, ScalarKind, TypeInner};
 
 use crate::{
     attributes,
+    modules::{Modules, wgsl_name},
     parameters::{self, Parameter, ParameterType, ScriptValues},
     shaders::{self, Compiled, ShaderError},
     written::{self, Form},
@@ -91,6 +92,18 @@ pub enum ScriptError {
     ParameterId(String),
     #[error("parameter `{name}` is {ty}; parameters must be f32, i32, u32 or bool")]
     UnsupportedParameter { name: String, ty: String },
+    /// A module that the script imports is wrong, so the mistake is not in the script itself.
+    #[error("module `{name}` does not compile: {error}")]
+    Module { name: String, error: Box<Self> },
+    #[error(
+        "a module cannot be called `{0}`: use lowercase letters, digits and `_`, and start with \
+         a letter"
+    )]
+    ModuleName(String),
+    #[error(
+        "a module cannot be called `{0}`, because WGSL reserves that word; add to it or use another"
+    )]
+    ReservedModuleName(String),
     /// The GPU refused the step. The earlier checks should have caught any mistake in the script
     /// or its values, so this is a bug in distill or in the driver.
     #[error("the GPU refused the script: {0}")]
@@ -98,6 +111,17 @@ pub enum ScriptError {
 }
 
 impl ScriptError {
+    /// What is wrong with a script that uses the module `name`, given what is wrong with that.
+    pub(crate) fn of_module(name: &str, error: &Self) -> Self {
+        match error {
+            Self::Module { .. } => error.clone(),
+            _ => Self::Module {
+                name: name.to_string(),
+                error: Box::new(error.clone()),
+            },
+        }
+    }
+
     /// Where the mistake is in the script. This is `None` if it is not in one place, or if it could
     /// not be found.
     pub fn location(&self) -> Option<crate::shaders::SourceLocation> {
@@ -128,9 +152,14 @@ impl ScriptError {
 pub struct Script {
     /// The script with the code that loads its values, but without the entry points that run it.
     loading: Arc<str>,
+    /// The modules of its object that it uses, whose parameters are loaded in the same way.
+    object: Arc<[(String, String)]>,
+    /// The names of the modules that the compiler read for it.
+    modules: Arc<BTreeSet<String>>,
     /// The compiled script, including the entry points that run it.
     pub(crate) shader: Arc<Compiled>,
-    form: Form,
+    /// The forms of the script and of the modules that it uses.
+    forms: Vec<Form>,
     /// See [`Self::wording`].
     wording: u64,
     parameters: Vec<Parameter>,
@@ -149,55 +178,80 @@ impl Script {
     /// comes from. For a `return` of the wrong type, that can be the parameter that it returns, and
     /// not the `return` itself.
     pub fn compile(source: &str) -> Result<Self, ScriptError> {
+        Self::compile_with(source, &Modules::default())
+    }
+
+    /// Does the same as [`Self::compile`], for a script that can import from `modules`, those of its
+    /// object. The parameters that it uses of them become its own, with names such as
+    /// `wheel::radius`.
+    pub fn compile_with(source: &str, modules: &Modules) -> Result<Self, ScriptError> {
         // Compile the script on its own first. A missing or wrong `sdf` is then reported as
         // such, and not as an error in the entry point that is added later.
         let written = source;
         let (source, said) = attributes::take(source)?;
-        let alone = shaders::compile_source(&source)?.module;
+        let attempt = shaders::compile_with(&source, &[], &modules.plain());
+        let modules = modules.used(&attempt.modules);
+        // A mistake in a module is not one of the script.
+        modules.check()?;
+        let alone = attempt.compiled?.module;
         check_entry(&alone)?;
         let uses = Uses::of(&alone);
 
-        // The library modules have no overrides, so all of these belong to the script.
-        let mut parameters = parameters::declared(&alone)?;
-        attributes::describe(&mut parameters, said)?;
-        for (name, formula) in written::formulas(written) {
-            if let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) {
-                parameter.formula = Some(formula);
-            }
-        }
-        if let Some(parameter) =
-            (parameters.iter()).find(|p| p.unit.is_some() && p.formula.is_some())
-        {
-            return Err(ScriptError::UnitOfFormula(parameter.name.clone()));
-        }
+        // The library has no overrides, so these are the script's or its object's. What a module
+        // says of its own is known already.
+        let mut own = parameters::declared(&alone, |_| true)?;
+        let mut imported = Vec::new();
+        own.retain(
+            |parameter| match modules.parameter_called(&parameter.name) {
+                Some(found) => {
+                    imported.push(found);
+                    false
+                }
+                None => true,
+            },
+        );
+        parameters::finish(&mut own, said, written)?;
+        let parameters = [own, imported].concat();
         let constants = parameters::needed_to_build(&alone);
         let loaded: Vec<_> = parameters
             .iter()
-            .filter(|parameter| !constants.contains(parameter.name.as_str()))
+            .filter(|parameter| !constants.contains(wgsl_name(&parameter.name).as_str()))
             .cloned()
             .collect();
         let loading = parameters::loading(&source, &loaded);
-        let shader = shaders::compile_source(&format!("{loading}\n{HOST_ENTRY}"))?;
+        let object: Vec<_> = (modules.plain().into_iter())
+            .map(|(name, source)| {
+                let source = parameters::with_variables(&source, Some(&name), &loaded);
+                (name, source)
+            })
+            .collect();
+        let shader =
+            shaders::compile_with(&format!("{loading}\n{HOST_ENTRY}"), &[], &object).compiled?;
         Ok(Self {
             loading: loading.into(),
+            object: object.into(),
+            modules: attempt.modules.into(),
             shader: Arc::new(shader),
-            form: Form::of(written, &loaded).0,
-            wording: written::wording(written),
+            forms: written::forms(written, &modules, &parameters, &loaded).0,
+            wording: written::wording(written, &modules),
             parameters,
             loaded,
             uses,
         })
     }
 
-    /// Compiles `source` quickly, if it only differs from this script in the numbers of its
-    /// parameters. Nothing has to be built again, so the model can change while the user drags a
-    /// value.
+    /// Compiles `source` quickly, with `modules` to import from, if it only differs from this script in the
+    /// numbers of its parameters. Those of the modules that it uses count too. Nothing has to be
+    /// built again, so the model can change while the user drags a value.
     ///
     /// This returns `None` if anything else differs, if a number is not allowed, or if a changed
-    /// number is one that WGSL needs as a constant. Use [`Self::compile`] then.
-    pub fn with_numbers_of(&self, source: &str) -> Option<Self> {
-        let (form, numbers) = Form::of(source, &self.loaded);
-        if form != self.form {
+    /// number is one that WGSL needs as a constant. Use [`Self::compile_with`] then.
+    pub fn with_numbers_of(&self, source: &str, modules: &Modules) -> Option<Self> {
+        // The same text uses the same modules, and any other text is refused below.
+        let modules = modules.used(&self.modules);
+        modules.check().ok()?;
+        let (forms, numbers) = written::forms(source, &modules, &self.parameters, &self.loaded);
+        if forms != self.forms {
             return None;
         }
         let mut script = self.clone();
@@ -250,7 +304,7 @@ impl Script {
             "{}\n{POINTS_ENTRY}\nfn distill_before(p: vec3<f32>, d: f32) -> f32 {{ {before} }}",
             self.loading
         );
-        shaders::compile_with(&source, &[shaders::ASKED_INPUT])
+        shaders::compile_with(&source, &[shaders::ASKED_INPUT], &self.object).compiled
     }
 
     #[cfg(test)]

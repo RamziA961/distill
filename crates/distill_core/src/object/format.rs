@@ -11,8 +11,8 @@ use distill_format::{Contents, Format};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
-    BuiltIn, KindFile, MESH, ObjectFile, ObjectFileError, Operation, ScriptFile, SourceFile,
-    StepFile,
+    BuiltIn, KindFile, MESH, ObjectFile, ObjectFileError, Operation, PipelineFile, ScriptFile,
+    SourceFile, StepFile,
 };
 use crate::{LengthUnit, ModelUnit, ModelUnitError, TriangleMesh, WorkBox};
 
@@ -53,6 +53,7 @@ pub fn read(
     let Newest {
         source,
         model_unit,
+        modules,
         steps,
         ..
     } = distill_format::read(&Ron(text))?;
@@ -70,7 +71,7 @@ pub fn read(
     };
     let model_unit = model_unit.map(ModelUnit::try_from).transpose()?;
     Ok(ObjectFile {
-        steps,
+        pipeline: PipelineFile { steps, modules },
         source,
         model_unit,
     })
@@ -87,7 +88,8 @@ pub fn write(object: &ObjectFile) -> String {
             },
         },
         model_unit: object.model_unit.map(v1::ModelUnit::from),
-        steps: object.steps.iter().map(v1::Step::from).collect(),
+        modules: object.pipeline.modules.clone(),
+        steps: object.pipeline.steps.iter().map(v1::Step::from).collect(),
     };
     let config = ron::ser::PrettyConfig::new().escape_strings(false);
     // This is plain data, which RON can always write.
