@@ -1,6 +1,6 @@
-//! Shows that the model is still being computed, with a spinner in a corner of the 3D view. The text
-//! under it says what the app is doing. All the words for this are here: the crates below the app
-//! only say which [`Work`] is going on.
+//! Shows that what the 3D view shows is still being computed, with a spinner in a corner of it. The
+//! text under it says what the app is doing. All the words for this are here: the crates below the
+//! app only say which [`Work`] is going on.
 
 use bevy_egui::egui;
 use distill_bevy::Work;
@@ -15,21 +15,18 @@ const FADE: f32 = 0.3;
 /// The width of the spinner, in logical pixels.
 const SPINNER_SIZE: f32 = 22.0;
 
-/// Shows a spinner in the bottom right corner of `view` while there is `work` to do, and says what
-/// it is. What is drawn may then still be the model from before the last change. `name` gives the
-/// name of a step from its number.
-pub(super) fn draw_progress(
-    ctx: &egui::Context,
-    view: egui::Rect,
-    work: Option<Work>,
-    name: impl Fn(usize) -> Option<String>,
-) {
+/// What to tell the user while the mesh that an export would write is being made.
+pub(super) const MAKING_MESH: &str = "Making the mesh…";
+
+/// Shows a spinner in the bottom right corner of `view` while there is something to wait for, which
+/// `text` says. What is drawn may then still be from before the last change.
+pub(super) fn draw_progress(ctx: &egui::Context, view: egui::Rect, text: Option<String>) {
     let id = egui::Id::new("progress");
-    let opacity = ctx.animate_bool_with_time(id, work.is_some(), FADE);
+    let opacity = ctx.animate_bool_with_time(id, text.is_some(), FADE);
     if opacity == 0.0 {
         return;
     }
-    let text = work.map(|work| describe(&work, name)).unwrap_or_default();
+    let text = text.unwrap_or_default();
     let style = ctx.global_style();
     let font = egui::TextStyle::Body.resolve(&style);
     let text = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(text, font, style.visuals.text_color()));
@@ -55,8 +52,8 @@ pub(super) fn draw_progress(
     ui.add(egui::Label::new(text).selectable(false));
 }
 
-/// What to tell the user about `work`.
-fn describe(work: &Work, name: impl Fn(usize) -> Option<String>) -> String {
+/// What to tell the user about `work`. `name` gives the name of a step from its number.
+pub(super) fn describe(work: &Work, name: impl Fn(usize) -> Option<String>) -> String {
     match work {
         Work::PreparingMesh => "Reading the mesh…".into(),
         Work::Compiling { steps } => match steps[..] {
@@ -76,7 +73,7 @@ fn describe(work: &Work, name: impl Fn(usize) -> Option<String>) -> String {
 
 /// Three quarters of a circle that turn once per second. egui's own spinner shrinks to a dot as
 /// it turns.
-pub(super) fn spinner(ui: &mut egui::Ui) {
+fn spinner(ui: &mut egui::Ui) {
     const POINTS: usize = 32;
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SPINNER_SIZE), egui::Sense::hover());
     let stroke = egui::Stroke::new(2.5, ui.visuals().text_color());
@@ -111,7 +108,10 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                draw_progress(ui.ctx(), VIEW, work.clone(), |_| Some("Hollow".into()));
+                let text = work
+                    .as_ref()
+                    .map(|work| describe(work, |_| Some("Hollow".into())));
+                draw_progress(ui.ctx(), VIEW, text);
             });
             // Nothing draws the frame, so its font textures are never uploaded.
             output.textures_delta.clear();

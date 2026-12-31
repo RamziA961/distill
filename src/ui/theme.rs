@@ -7,6 +7,7 @@
 
 mod button;
 mod icon;
+mod meter;
 mod palette;
 mod parts;
 mod setting;
@@ -16,6 +17,7 @@ use bevy_egui::egui::{self, FontFamily, FontId, Stroke, TextStyle, style::Widget
 
 pub use button::Button;
 pub use icon::{Icon, style_windows};
+pub use meter::Meter;
 pub use palette::{
     ERROR, HOVERED, INFO, PRESSED, PRIMARY, Role, SECONDARY, SUCCESS, WARNING, axis, script,
     surface, text,

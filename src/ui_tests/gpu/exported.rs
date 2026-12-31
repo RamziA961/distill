@@ -44,6 +44,28 @@ fn target(app: &mut TestApp) -> Vec3 {
     cameras.single(app.app.world()).unwrap().target
 }
 
+/// This is said in the same corner as all other work.
+#[tag(export)]
+#[test]
+fn the_view_says_at_the_right_that_the_mesh_is_being_made() {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    add_cut_off(&mut app);
+    app.settle();
+    let making = "Making the mesh…";
+    assert!(!app.shows(making));
+    app.enter(Icon::ExportedMesh);
+    app.run_until(|app| app.shows(making));
+    let place = |label| {
+        let node = app.drawn().get_by_label(label).0;
+        node.bounding_box().unwrap()
+    };
+    // The toolbar is in the middle, and this is its last button.
+    assert!(place(making).x0 > place(Icon::Help.glyph()).x1);
+    app.run_until(|app| count(app, Kind::Hole).is_some());
+    app.run_until(|app| !app.shows(making));
+}
+
 /// Each mode only has its own tools, and nothing is marked in a mesh at first.
 #[tag(export)]
 #[test]

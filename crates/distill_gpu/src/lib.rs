@@ -88,7 +88,7 @@
 //!   [`SteepnessCheck`] tells how far its distances can be trusted. [`StepCounts`] tells what each
 //!   step of a run needed.
 //! - **The graphics card**: [`check_sdf_format`] tells whether it can hold fields, and
-//!   [`card_memory`] how much memory it has.
+//!   [`card_memory`] how much memory it has and how much is in use.
 //! - **The shaders**: [`shaders`] compiles them, and has a page on how each one works.
 //!
 //! # Getting an answer from the GPU

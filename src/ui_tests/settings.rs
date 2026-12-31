@@ -148,3 +148,29 @@ fn the_slider_ends_at_what_the_graphics_card_can_hold() {
     assert!(app.shows(LIMITED) && app.shows("2048"));
     assert_eq!(detail(&app), 2048);
 }
+
+#[test]
+fn the_memory_bar_says_when_nothing_is_known() {
+    let (mut app, _) = opened("settings-memory");
+    app.click("Grid");
+    let unknown = "Not available, because the graphics card does not say how much there is.";
+    assert!(app.shows(unknown));
+}
+
+#[test]
+fn pointing_at_the_icon_by_the_detail_says_how_to_choose_it() {
+    let (mut app, _) = opened("settings-hint");
+    app.click("Grid");
+    let advice = |app: &TestApp| {
+        let drawn = app.drawn();
+        let mut found = drawn.query_all_by_label_contains("Start at 512");
+        found.next().is_some()
+    };
+    assert!(!advice(&app));
+    let icon = app.drawn().get_by_label(Icon::Hint.glyph()).0;
+    let place = icon.bounding_box().unwrap();
+    let at = egui::pos2(place.x0 as f32 + 4.0, place.y0 as f32 + 4.0);
+    app.send(egui::Event::PointerMoved(at));
+    // It takes a moment to open.
+    app.run_until(|app| advice(app));
+}

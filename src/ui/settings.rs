@@ -1,9 +1,10 @@
 //! The page for the user's settings. On the website it has none about agents, because they cannot
 //! reach that.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderAdapter};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use distill_bevy::BrickBudget;
+use distill_gpu::{CardMemory, card_memory};
 use distill_settings::{Agents, Grid, Settings};
 
 use crate::{
@@ -15,6 +16,8 @@ use crate::{
     },
 };
 
+mod memory;
+
 /// The size of the tabs and the settings next to them, in logical pixels. It is the same for
 /// every tab, so that the page does not move when another is chosen.
 const SIZE: egui::Vec2 = egui::vec2(560.0, 260.0);
@@ -23,6 +26,12 @@ const TABS_WIDTH: f32 = 120.0;
 /// The limits that can be set for the open windows. With 0, agents can only use the windows that
 /// the user opens.
 const WINDOWS: std::ops::RangeInclusive<usize> = 0..=32;
+
+/// How to choose the detail of the grid.
+const DETAIL_HINT: &str = "Too low: thin parts and small details get lost.
+Too high: changes take seconds, and other programs may run out of graphics memory.
+
+Start at 512, and go up if thin parts are missing. Each step takes about four times the memory.";
 
 /// Adds the page for the settings, which needs the [`SettingsPlugin`](crate::settings::SettingsPlugin).
 pub struct SettingsPagePlugin;
@@ -135,13 +144,13 @@ fn draw(
     mut contexts: EguiContexts,
     mut page: ResMut<Page>,
     mut stored: ResMut<Stored>,
-    budget: Res<BrickBudget>,
+    card: Card,
 ) -> Result {
     let Some(edit) = &mut page.0 else {
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
-    let (closed, left) = dialog::modal(ctx, "settings", |ui, _| contents(ui, edit, *budget));
+    let (closed, left) = dialog::modal(ctx, "settings", |ui, _| contents(ui, edit, &card));
     if closed || left {
         if edit.finish(&mut stored) {
             page.0 = None;
@@ -154,7 +163,7 @@ fn draw(
 }
 
 /// Draws the page, with its tabs on the left, and returns whether it was closed.
-fn contents(ui: &mut egui::Ui, edit: &mut Edit, budget: BrickBudget) -> bool {
+fn contents(ui: &mut egui::Ui, edit: &mut Edit, card: &Card) -> bool {
     ui.set_width(SIZE.x);
     theme::spaced(ui);
     theme::title(ui, "Settings");
@@ -173,7 +182,11 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit, budget: BrickBudget) -> bool {
         });
         ui.separator();
         ui.allocate_ui_with_layout(ui.available_size(), top_down, |ui| match edit.tab {
-            Tab::Grid => grid(ui, &mut edit.settings.grid, details(budget)),
+            Tab::Grid => {
+                grid(ui, &mut edit.settings.grid, card.details());
+                ui.add_space(space::LARGE);
+                memory::show(ui, card.memory());
+            }
             Tab::Agents => agents(ui, &mut edit.settings.agents),
         });
     });
@@ -185,25 +198,40 @@ fn contents(ui: &mut egui::Ui, edit: &mut Edit, budget: BrickBudget) -> bool {
         .inner
 }
 
-/// The details that a model usually has room for if a field may use `budget`. In a browser these are
-/// all of them, because it does not say how much memory there is.
-fn details(budget: BrickBudget) -> &'static [u32] {
-    let all = &Grid::DETAILS;
-    if cfg!(target_family = "wasm") {
-        return all;
+/// What the page has to know about the graphics card.
+#[derive(SystemParam)]
+struct Card<'w> {
+    budget: Res<'w, BrickBudget>,
+    adapter: Option<Res<'w, RenderAdapter>>,
+}
+
+impl Card<'_> {
+    /// The details that a model usually has room for. In a browser these are all of them, because it
+    /// does not say how much memory there is.
+    fn details(&self) -> &'static [u32] {
+        let all = &Grid::DETAILS;
+        if cfg!(target_family = "wasm") {
+            return all;
+        }
+        let most = self.budget.usual_resolution();
+        &all[..all.partition_point(|detail| *detail <= most).max(1)]
     }
-    let most = budget.usual_resolution();
-    &all[..all.partition_point(|detail| *detail <= most).max(1)]
+
+    /// The memory as it is now, if it is known.
+    fn memory(&self) -> Option<CardMemory> {
+        card_memory(self.adapter.as_deref()?)
+    }
 }
 
 /// The settings about the grid, whose detail can be one of `details`.
 fn grid(ui: &mut egui::Ui, settings: &mut Grid, details: &[u32]) {
     let detail = StepSlider::new(&mut settings.detail, details);
-    ui.add(Setting::new(detail).named("Detail").about(
-        "The model is held on a grid with about as many voxels as a cube with this many on each \
-         side. A finer grid keeps thinner parts, in the view and in exports. Each step takes about \
-         four times as much graphics memory, and more time.",
-    ));
+    ui.add(
+        Setting::new(detail)
+            .named("Detail")
+            .about("A finer grid keeps thinner parts, but takes more memory and time.")
+            .hint(DETAIL_HINT),
+    );
     if let Some(last) = details.last()
         && details.len() < Grid::DETAILS.len()
     {

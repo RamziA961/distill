@@ -37,6 +37,8 @@ pub enum Icon {
     /// The grid that the model stands on.
     Floor,
     Help,
+    /// Shows advice while the pointer is over it.
+    Hint,
     /// Connect an agent.
     Agent,
     Settings,
@@ -102,6 +104,7 @@ impl Icon {
             Self::Problems => regular::BUG,
             Self::Floor => regular::GRID_FOUR,
             Self::Help => regular::QUESTION,
+            Self::Hint => regular::INFO,
             Self::Agent => regular::ROBOT,
             Self::Settings => regular::GEAR,
             Self::Preview => regular::EYE,
