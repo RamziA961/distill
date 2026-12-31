@@ -14,7 +14,7 @@ This page explains how to build, check and profile distill.
 | `mise run web` | Serves the app as a web page on this computer and rebuilds it when files change |
 | `mise run web-build` | Builds the web page into `target/web`, optimized for a small download |
 | `mise run docs` | Builds the code's documentation into `target/web/docs`. Run it after `web-build`, which empties `target/web` |
-| `mise run fmt` | Formats all code, Markdown and JSON |
+| `mise run fmt` | Formats all code, Markdown, JSON and shell scripts |
 | `mise run lint` | Checks formatting and the links in the Rust docs, and runs clippy with `-D warnings`, with and without developer overlays and for the browser |
 | `mise run test` | Runs the tests that do not need a GPU. Name modules to run only their tests, as in `mise run test recovery` |
 | `mise run update-formats` | Describes the formats of saved files again and saves samples in them, after a change to one that is not released. See [File formats](architecture/FILE_FORMATS.md#what-catches-a-mistake) |

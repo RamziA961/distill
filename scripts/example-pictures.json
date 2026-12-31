@@ -1,0 +1,29 @@
+{
+  "defaults": {
+    "yaw": 0.6,
+    "pitch": -0.35,
+    "fill": 230
+  },
+  "examples": {
+    "phone_stand": {
+      "yaw": 0.6,
+      "pitch": -0.3
+    },
+    "pot": {
+      "yaw": 0.6,
+      "pitch": -0.4
+    },
+    "lantern": {
+      "yaw": 0.6,
+      "pitch": -0.3
+    },
+    "shaft_support": {
+      "yaw": 0.6,
+      "pitch": -0.35
+    },
+    "planetary_gears": {
+      "yaw": 0.35,
+      "pitch": -0.75
+    }
+  }
+}

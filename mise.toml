@@ -6,6 +6,8 @@ rust = { version = "1.101", components = "clippy,rustfmt,rust-analyzer", targets
 cargo-nextest = "0.9.154"
 # Formats Markdown, JavaScript and JSON, as set in `dprint.json`.
 dprint = "0.67.2"
+# Formats the shell scripts in `scripts`.
+shfmt = "3.15.0"
 # Builds the web page, as set in `web/Trunk.toml`.
 trunk-rs = "0.22.3"
 
@@ -49,8 +51,8 @@ run = [
 ]
 
 [tasks.fmt]
-description = "Format all code, Markdown and JSON"
-run = ["cargo fmt --all", "dprint fmt"]
+description = "Format all code, Markdown, JSON and shell scripts"
+run = ["cargo fmt --all", "dprint fmt", "shfmt -i 2 -ci -w scripts"]
 
 [tasks.lint]
 description = "Check formatting and the Rust docs, and run clippy in both feature configurations and for the browser"
@@ -61,6 +63,7 @@ description = "Check formatting and the Rust docs, and run clippy with every fea
 run = [
   "cargo fmt --all -- --check",
   "dprint check",
+  "shfmt -i 2 -ci -d scripts",
   "cargo clippy --workspace --all-targets --all-features -- -D warnings",
   # Finds broken links in the Rust docs.
   "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --all-features",
