@@ -366,7 +366,8 @@ fn a_wall_in_millimetres_keeps_its_thickness_when_the_size_changes() {
     let mut app = with_step("length(p) - 0.5", "hollow", &[]);
     let set = Command::SetValue {
         values: vec![NewValue {
-            step: 1,
+            step: Some(1),
+            module: None,
             name: "thickness".into(),
             value: Some(2.0),
             unit: Some(ValueUnit::Real(LengthUnit::Millimetres)),
@@ -556,6 +557,53 @@ fn a_model_with_a_broken_step_is_not_exported_or_sized() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Two steps take a size from one module, so setting it changes both, and undoing it takes both back.
+/// The module is saved with the object.
+#[tag(modules)]
+#[test]
+fn steps_share_a_module_that_is_saved_with_the_object() {
+    let step = |shape: &str| {
+        let script = format!(
+            "import object::sizes::side;\n\
+             import distill::sdf::box;\n\
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {shape}; }}"
+        );
+        serde_json::json!({ "command": "add_step", "script": script }).to_string()
+    };
+    let module =
+        r#"{"command": "set_module", "name": "sizes", "text": "override side: f32 = 0.5;"}"#;
+    let set = r#"{"command": "set_value",
+        "values": [{"module": "sizes", "name": "side", "value": 0.4}]}"#;
+    let mut app = TestApp::rendering(
+        Some(First::Blank { size: 2.0 }),
+        crate::gpu::render_plugin(),
+    );
+    // A box with half as wide a box cut out of it.
+    let outer = step("box(p, vec3<f32>(side))");
+    let inner = step("max(d, -box(p, vec3<f32>(side * 0.5)))");
+    run_all(&mut app, &[module, &outer, &inner]);
+    let expected = |side: f32| (2.0 * side).powi(3) - side.powi(3);
+    let is = |volume: f32, side| (volume / expected(side) - 1.0).abs() < 0.02;
+    let large = volume(&mut app);
+    assert!(is(large, 0.5), "{large}");
+    run_all(&mut app, &[set]);
+    let small = volume(&mut app);
+    assert!(is(small, 0.4), "{small}");
+    run_all(&mut app, &[r#"{"command": "undo"}"#]);
+    assert_eq!(volume(&mut app), large);
+
+    let dir = folder("modules");
+    let path = dir.join("frame.distill");
+    let save = Command::Save {
+        path: Some(path.clone()),
+        overwrite: true,
+    };
+    command::run(app.app.world_mut(), save).unwrap();
+    let mut app = TestApp::rendering(Some(First::File(path)), crate::gpu::render_plugin());
+    assert_eq!(volume(&mut app), large);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Adds the ready-made step with the title `title` from the window, once the model has been
 /// measured.
 fn add_ready_made(app: &mut TestApp, title: &str) {
@@ -699,7 +747,8 @@ fn with_step(shape: &str, ready_made: &str, values: &[(&str, f64)]) -> TestApp {
     app.run_until(|app| command::run(app.app.world_mut(), ready_made.clone()).is_ok());
     app.settle();
     let values = values.iter().map(|&(name, value)| NewValue {
-        step: 1,
+        step: Some(1),
+        module: None,
         name: name.to_string(),
         value: Some(value),
         unit: None,
@@ -1174,7 +1223,8 @@ fn a_shape_is_a_union_subtraction_or_intersection() {
     let mut with = |operation: f64| {
         let set = Command::SetValue {
             values: vec![distill_protocol::NewValue {
-                step: 1,
+                step: Some(1),
+                module: None,
                 name: "operation".to_string(),
                 value: Some(operation),
                 unit: None,

@@ -68,7 +68,8 @@
 //!
 //! - **The model**: [`SdfPipeline`], [`Pipeline`] and [`PipelineStep`] say what to compute.
 //!   [`SdfData`] is the result, and can be copied to the CPU.
-//! - **Scripts**: [`ScriptSource`] is a script's text. [`Scripts`] says whether each compiles.
+//! - **Scripts**: [`ScriptSource`] is a script's text, and [`ScriptModules`] are what several scripts
+//!   share. [`Scripts`] says whether each compiles.
 //! - **How fine and how large**: [`VoxelResolution`], [`BrickBudget`], and [`Coarsened`] if they do
 //!   not fit together.
 //! - **The preview**: [`PreviewView`] chooses what it shows, and [`SectionView`] cuts the model
@@ -103,7 +104,7 @@ pub use preview::{
     SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionPlane, SectionView,
     SurfaceColor, ThinWalls,
 };
-pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptSource, Scripts};
+pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptModules, ScriptSource, Scripts};
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};
 pub use source::FieldSource;
 pub use voxelization::{

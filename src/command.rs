@@ -155,6 +155,12 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
         Command::SetScript { step, script } => {
             return done(world.run_system_cached_with(object::set_script, (step, script)));
         }
+        Command::SetModule { name, text } => {
+            return done(world.run_system_cached_with(object::set_module, (name, text)));
+        }
+        Command::RemoveModule { name } => {
+            return done(world.run_system_cached_with(object::remove_module, name));
+        }
         Command::SetValue { values } => {
             return done(world.run_system_cached_with(object::set_values, values));
         }

@@ -257,7 +257,10 @@ mod tests {
     use std::{fs::File, path::Path, sync::Arc};
 
     use bevy::tasks::block_on;
-    use distill_core::{LengthUnit, ModelUnit, TriangleMesh, WorkBox, object::StepFile};
+    use distill_core::{
+        LengthUnit, ModelUnit, TriangleMesh, WorkBox,
+        object::{PipelineFile, StepFile},
+    };
 
     use super::*;
 
@@ -295,7 +298,10 @@ mod tests {
             name: "cow.distill".into(),
             path: Some(std::path::absolute("models/cow.distill").unwrap()),
             file: ObjectFile {
-                steps: vec![StepFile::of_script(None, script)],
+                pipeline: PipelineFile {
+                    steps: vec![StepFile::of_script(None, script)],
+                    modules: [("sizes".into(), script.into())].into(),
+                },
                 source,
                 model_unit: Some(ModelUnit::new(40.0, LengthUnit::Millimetres).unwrap()),
             },

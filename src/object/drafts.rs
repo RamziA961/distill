@@ -28,13 +28,13 @@ impl Draft {
         // that is not compared. A change to that part would be missing from the recovery copy.
         let Self { name, path, file } = self;
         let ObjectFile {
-            steps,
+            pipeline,
             source,
             model_unit,
         } = file;
         *name == other.name
             && *path == other.path
-            && *steps == other.file.steps
+            && *pipeline == other.file.pipeline
             && *model_unit == other.file.model_unit
             && source.is(&other.file.source)
     }

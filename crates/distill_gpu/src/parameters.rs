@@ -16,7 +16,14 @@ use distill_core::ModelUnit;
 use naga::{ArraySize, Expression, Literal, Module, ScalarKind, TypeInner};
 use wesl::syntax::{DeclarationKind, GlobalDeclaration, TranslationUnit};
 
-use crate::{ScriptError, ValueUnit, script::wgsl_type_name, value_unit::millimetres};
+use crate::{
+    ScriptError, ValueUnit,
+    attributes::{self, Said},
+    modules::{self, wgsl_name},
+    script::wgsl_type_name,
+    value_unit::millimetres,
+    written,
+};
 
 /// The type of a parameter, which decides what values it can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,7 +285,7 @@ impl ScriptValues {
                 // The script holds its own default, but in the parameter's unit.
                 let default = parameter.default.filter(|_| factor != 1.0);
                 let value = given(parameter).or(default)?;
-                Some((parameter.name.clone(), value * factor))
+                Some((wgsl_name(&parameter.name), value * factor))
             })
             .collect();
         constants.sort_by(|(a, _), (b, _)| a.cmp(b));
@@ -343,12 +350,17 @@ pub(crate) fn check(parameters: &[Parameter], given: &[(&str, f64)]) -> Result<(
     }
 }
 
-/// The parameters that the script `module` declares.
-pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
+/// The parameters that the script `module` declares, of those whose name `is_wanted`. The others
+/// are not looked at, so what is wrong with them does not matter.
+pub(crate) fn declared(
+    module: &Module,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<Parameter>, ScriptError> {
     module
         .overrides
         .iter()
         .filter_map(|(_, o)| Some((o.name.clone()?, o)))
+        .filter(|(name, _)| is_wanted(name))
         .map(|(name, o)| {
             if o.id.is_some() {
                 return Err(ScriptError::ParameterId(name));
@@ -389,6 +401,25 @@ pub(crate) fn declared(module: &Module) -> Result<Vec<Parameter>, ScriptError> {
             })
         })
         .collect()
+}
+
+/// Adds to `parameters` what their script says of them: what was `said` in attributes and comments,
+/// and the formulas in `written`, its text.
+pub(crate) fn finish(
+    parameters: &mut [Parameter],
+    said: Vec<Said>,
+    written: &str,
+) -> Result<(), ScriptError> {
+    attributes::describe(parameters, said)?;
+    for (name, formula) in written::formulas(written) {
+        if let Some(parameter) = parameters.iter_mut().find(|p| p.name == name) {
+            parameter.formula = Some(formula);
+        }
+    }
+    match (parameters.iter()).find(|p| p.unit.is_some() && p.formula.is_some()) {
+        Some(parameter) => Err(ScriptError::UnitOfFormula(parameter.name.clone())),
+        None => Ok(()),
+    }
 }
 
 fn literal_value(literal: Literal) -> Option<f64> {
@@ -437,6 +468,14 @@ pub(crate) fn needed_to_build(module: &Module) -> HashSet<&str> {
 /// keep their line numbers. A function `distill_load_values` is added, which the entry points
 /// call to fill the variables.
 pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
+    let script = with_variables(source, None, loaded);
+    let load = load_values(loaded);
+    format!("{script}\n{load}")
+}
+
+/// Rewrites `source` so that each parameter in `loaded` is a private variable instead of an
+/// override. `module` is the name of the object's module that this is, or `None` for a script.
+pub(crate) fn with_variables(source: &str, module: Option<&str>, loaded: &[Parameter]) -> String {
     let unit: TranslationUnit = source.parse().expect("the script compiled");
     let mut script = source.to_string();
     // Edit from the last to the first, so that the positions of the earlier ones stay valid.
@@ -445,7 +484,8 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
             continue;
         };
         let name = declaration.ident.to_string();
-        let Some(parameter) = loaded.iter().find(|parameter| parameter.name == name) else {
+        let full = module.map_or(name.clone(), |module| modules::full_name(module, &name));
+        let Some(parameter) = loaded.iter().find(|parameter| parameter.name == full) else {
             continue;
         };
         if declaration.kind == DeclarationKind::Override {
@@ -455,7 +495,11 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
             script.replace_range(place, &variable);
         }
     }
+    script
+}
 
+/// The function `distill_load_values`, and the uniform that it reads.
+fn load_values(loaded: &[Parameter]) -> String {
     // Pack four values into each vector, because the elements of an array in a uniform take 16
     // bytes each.
     let uniform = if loaded.is_empty() {
@@ -471,10 +515,11 @@ pub(crate) fn loading(source: &str, loaded: &[Parameter]) -> String {
         .enumerate()
         .map(|(i, parameter)| {
             let word = format!("distill_values[{}][{}]", i / 4, i % 4);
-            format!("    {} = {};\n", parameter.name, parameter.ty.read(&word))
+            let value = parameter.ty.read(&word);
+            format!("    {} = {value};\n", modules::wesl_name(&parameter.name))
         })
         .collect();
-    format!("{script}\n{uniform}\nfn distill_load_values() {{\n{assignments}}}\n")
+    format!("{uniform}\nfn distill_load_values() {{\n{assignments}}}\n")
 }
 
 #[cfg(test)]
@@ -670,7 +715,9 @@ mod tests {
              var<workgroup> scratch: array<f32, size>;
              fn sdf(p: vec3<f32>, d: f32) -> f32 { return d - amount * bare * f32(count); }";
         let script = compile(source).unwrap_or_else(|e| panic!("{e}"));
-        let with = |from: &str, to: &str| script.with_numbers_of(&source.replace(from, to));
+        let with = |from: &str, to: &str| {
+            script.with_numbers_of(&source.replace(from, to), &modules::Modules::default())
+        };
         for (from, to) in [
             ("0.5", "-0.1"),
             ("0.5", "2e3"),

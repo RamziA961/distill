@@ -12,7 +12,7 @@ use bevy::{
     mesh::{Mesh, PrimitiveTopology},
     prelude::*,
 };
-use distill_bevy::{Pipeline, PipelineStep, ScriptSource, StepKind};
+use distill_bevy::{Pipeline, PipelineStep, ScriptModules, ScriptSource, StepKind};
 use distill_core::{
     LengthUnit, ModelUnit, ReadMeshError, TriangleMesh, WorkBox, WorkBoxError,
     object::{KindFile, ObjectFileError, ScriptFile, SourceFile, StepFile},
@@ -44,6 +44,8 @@ pub enum ObjectError {
     WorkBox(#[from] WorkBoxError),
     #[error("a script has not loaded yet")]
     ScriptNotLoaded,
+    #[error("the modules have not loaded yet")]
+    ModulesNotLoaded,
     /// No object can be shown, for this reason: see [`super::cannot_show`].
     #[error("{0}")]
     CannotShow(String),
@@ -189,14 +191,19 @@ pub fn steps_of(
         .collect()
 }
 
-/// A pipeline with `steps`, each with a new script asset of its own.
-pub fn pipeline_of(steps: &[StepFile], sources: &mut Assets<ScriptSource>) -> Pipeline {
+/// A pipeline with `steps`, each with a new script asset of its own, which can import from `modules`.
+pub fn pipeline_of(
+    steps: &[StepFile],
+    modules: &Handle<ScriptModules>,
+    sources: &mut Assets<ScriptSource>,
+) -> Pipeline {
     Pipeline {
         steps: steps
             .iter()
             .map(|step| {
                 step_of(step, |script| {
-                    sources.add(ScriptSource::new(script.text.clone()))
+                    let source = ScriptSource::new(script.text.clone());
+                    sources.add(source.with_modules(modules.clone()))
                 })
             })
             .collect(),
@@ -315,7 +322,7 @@ mod tests {
         let mut grow = step(Some("grow"), "a");
         grow.enabled = false;
         let steps = vec![grow, true_distances(), step(None, "b")];
-        let pipeline = pipeline_of(&steps, &mut sources);
+        let pipeline = pipeline_of(&steps, &Handle::default(), &mut sources);
         assert_eq!(steps_of(&pipeline, &sources).unwrap(), steps);
     }
 
@@ -358,8 +365,9 @@ mod tests {
                 let object =
                     ObjectFile::read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 load(&object.source);
-                for script in object.steps.iter().filter_map(StepFile::script) {
-                    distill_gpu::Script::compile(&script.text)
+                let modules = distill_gpu::Modules::compile(&object.pipeline.modules);
+                for script in object.pipeline.steps.iter().filter_map(StepFile::script) {
+                    distill_gpu::Script::compile_with(&script.text, &modules)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 }
                 opened += 1;
@@ -371,7 +379,11 @@ mod tests {
     #[test]
     fn every_step_gets_a_script_of_its_own() {
         let mut sources = Assets::<ScriptSource>::default();
-        let pipeline = pipeline_of(&[step(None, "same"), step(None, "same")], &mut sources);
+        let pipeline = pipeline_of(
+            &[step(None, "same"), step(None, "same")],
+            &Handle::default(),
+            &mut sources,
+        );
         let script = |step: usize| pipeline.steps[step].script().unwrap();
         assert_ne!(script(0), script(1));
     }

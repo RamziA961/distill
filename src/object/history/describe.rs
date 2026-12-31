@@ -1,23 +1,97 @@
-//! Describes the difference between two lists of steps in a few words, for the history.
+//! Describes the difference between two states of the steps and modules in a few words, for the
+//! history.
 
-use distill_core::object::KindFile;
+use std::collections::BTreeSet;
 
-use super::StepFile;
+use distill_core::object::{KindFile, PipelineFile, StepFile};
 
 /// What is being changed in a run of changes that counts as one: the name of a step, a value, or
-/// its script. The name field renames the step with every letter that is typed.
+/// the text of its script. A module has values and a text of its own. The name field renames the
+/// step with every letter that is typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Merge {
     Name(usize),
     Value(usize, String),
     Script(usize),
+    ModuleValue(String, String),
+    Module(String),
 }
 
 /// A change in a few words, and which later changes are merged into it.
 type Described = (String, Option<Merge>);
 
 /// Describes the change from `before` to `after`.
-pub(super) fn describe(before: &[StepFile], after: &[StepFile]) -> Described {
+pub(super) fn describe(before: &PipelineFile, after: &PipelineFile) -> Described {
+    if before.modules == after.modules {
+        return steps_changed(&before.steps, &after.steps);
+    }
+    let changed = changed_modules(before, after);
+    if before.steps != after.steps {
+        let of_steps = values_in_steps(&before.steps, &after.steps);
+        let of_modules = values_in_modules(&changed);
+        return match (of_steps, of_modules) {
+            (Some((of_steps, _)), Some(of_modules)) => {
+                let count = of_steps.len() + of_modules.len();
+                (format!("Set {count} values"), None)
+            }
+            _ => ("Changed the steps and modules".into(), None),
+        };
+    }
+    match changed[..] {
+        [(name, None, _)] => (format!("Added module {name}"), None),
+        [(name, _, None)] => (format!("Removed module {name}"), None),
+        [(name, Some(old), Some(new))] => text_changed(name, old, new),
+        _ => match values_in_modules(&changed) {
+            Some(values) => (format!("Set {} values", values.len()), None),
+            None => ("Changed the modules".into(), None),
+        },
+    }
+}
+
+/// The modules that differ between `before` and `after`: each one's name, and its text in both if it
+/// has one there.
+fn changed_modules<'a>(
+    before: &'a PipelineFile,
+    after: &'a PipelineFile,
+) -> Vec<(&'a str, Option<&'a str>, Option<&'a str>)> {
+    let names: BTreeSet<_> = before.modules.keys().chain(after.modules.keys()).collect();
+    let text = |file: &'a PipelineFile, name| file.modules.get(name).map(String::as_str);
+    (names.into_iter())
+        .map(|name| (name.as_str(), text(before, name), text(after, name)))
+        .filter(|(_, old, new)| old != new)
+        .collect()
+}
+
+/// The names of the values that differ in `changed` modules, if nothing else differs.
+fn values_in_modules(changed: &[(&str, Option<&str>, Option<&str>)]) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for (_, old, new) in changed {
+        let values = distill_gpu::changed_values((*old)?, (*new)?)?;
+        names.extend(values.into_iter().map(|(name, _)| name));
+    }
+    Some(names)
+}
+
+/// Describes a change of the text of the module `name` from `old` to `new`.
+fn text_changed(name: &str, old: &str, new: &str) -> Described {
+    match distill_gpu::changed_values(old, new).as_deref() {
+        Some([(value, to)]) => (
+            format!("Set {value} in module {name} to {to}"),
+            Some(Merge::ModuleValue(name.to_string(), value.clone())),
+        ),
+        Some(values @ [_, ..]) => (
+            format!("Set {} values in module {name}", values.len()),
+            None,
+        ),
+        Some([]) | None => (
+            format!("Edited module {name}"),
+            Some(Merge::Module(name.to_string())),
+        ),
+    }
+}
+
+/// Describes a change of the steps alone.
+fn steps_changed(before: &[StepFile], after: &[StepFile]) -> Described {
     added(before, after)
         .or_else(|| removed(before, after))
         .or_else(|| changed(before, after))
@@ -116,6 +190,19 @@ fn changed_values(old: &KindFile, new: &KindFile) -> Option<Vec<(String, f64)>> 
 
 /// Values were set on several steps at once.
 fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
+    let (names, steps) = values_in_steps(before, after)?;
+    let set = match &names[..] {
+        [first, rest @ ..] if rest.iter().all(|name| name == first) => {
+            format!("Set {first} on {steps} steps")
+        }
+        _ => format!("Set {} values", names.len()),
+    };
+    Some((set, None))
+}
+
+/// The names of the values that differ between `before` and `after`, if nothing else differs, and on
+/// how many steps.
+fn values_in_steps(before: &[StepFile], after: &[StepFile]) -> Option<(Vec<String>, usize)> {
     if before.len() != after.len() {
         return None;
     }
@@ -130,19 +217,10 @@ fn values_set(before: &[StepFile], after: &[StepFile]) -> Option<Described> {
             return None;
         }
         steps += 1;
-        names.extend(
-            changed_values(&old.kind, &new.kind)?
-                .into_iter()
-                .map(|v| v.0),
-        );
+        let values = changed_values(&old.kind, &new.kind)?;
+        names.extend(values.into_iter().map(|(name, _)| name));
     }
-    let set = match &names[..] {
-        [first, rest @ ..] if rest.iter().all(|name| name == first) => {
-            format!("Set {first} on {steps} steps")
-        }
-        _ => format!("Set {} values", names.len()),
-    };
-    Some((set, None))
+    Some((names, steps))
 }
 
 /// A step was moved, and the ones in between shifted by one.
@@ -192,7 +270,7 @@ mod tests {
     }
 
     fn change(before: &[StepFile], after: &[StepFile]) -> String {
-        describe(before, after).0
+        steps_changed(before, after).0
     }
 
     #[test]
@@ -257,5 +335,38 @@ mod tests {
         let moved = change(&[ball(1.0), ball(2.0)], &[ball(2.0), ball(1.0)]);
         assert_eq!(moved, "Moved ball to place 2");
         assert_eq!(change(&before, &with(0.25, 0.5)), "Set 4 values");
+    }
+
+    #[test]
+    fn changes_of_modules_are_described() {
+        let file = |radius: f64, modules: &[(&str, &str)]| PipelineFile {
+            steps: vec![step("grow", &format!("override a: f32 = {radius:?};"))],
+            modules: (modules.iter())
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect(),
+        };
+        let [one, two] = ["override r: f32 = 1.0;", "override r: f32 = 2.0;"];
+        let before = file(1.0, &[("hub", one), ("rim", one)]);
+        for (after, change) in [
+            (file(1.0, &[("hub", one)]), "Removed module rim"),
+            (
+                file(1.0, &[("hub", two), ("rim", one)]),
+                "Set r in module hub to 2",
+            ),
+            (
+                file(1.0, &[("hub", "fn f() {}"), ("rim", one)]),
+                "Edited module hub",
+            ),
+            (file(1.0, &[("hub", two), ("rim", two)]), "Set 2 values"),
+            (file(1.0, &[("hub", two)]), "Changed the modules"),
+            (file(2.0, &[("hub", two), ("rim", one)]), "Set 2 values"),
+            (file(2.0, &[("hub", one)]), "Changed the steps and modules"),
+        ] {
+            assert_eq!(describe(&before, &after).0, change);
+        }
+        assert_eq!(
+            describe(&file(1.0, &[]), &file(1.0, &[("hub", one)])).0,
+            "Added module hub"
+        );
     }
 }

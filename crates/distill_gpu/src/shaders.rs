@@ -14,15 +14,23 @@
 //! The modules below are not Rust modules, but the shaders themselves. Each page says how one
 //! works, and has its code at the end. They only exist in these docs.
 
-use std::fmt;
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use wesl::{
     CompileOptions, Features,
-    resolver::VirtualResolver,
+    error::{ResolveError, UsageError},
+    pass::Module,
+    resolver::{Resolver, VirtualResolver},
     syntax::{ModulePath, PathOrigin},
 };
+use wgsl_parse::SyntaxNode;
 
-use crate::format::WHOLE_FLOATS;
+use crate::{format::WHOLE_FLOATS, written};
 
 /// The name under which the library is imported, as in `import distill::sdf::box;`.
 pub const PACKAGE: &str = "distill";
@@ -165,8 +173,28 @@ impl ShaderError {
             }
             innermost = &diagnostic.error;
         }
+        let mut message = without_char_range(&innermost.to_string());
+        // The compiler does not say where a wrong import is.
+        let place = |words: &[&str]| {
+            let at = written::place_of(source, words)?;
+            SourceLocation::of_offset(source, at)
+        };
+        match innermost {
+            wesl::Error::ResolveError(ResolveError::ModuleNotFound(path, _)) => {
+                if let Some(name) = crate::modules::name_at(path) {
+                    message = format!("the object has no module `{name}`");
+                    location = place(&[name]);
+                }
+            }
+            wesl::Error::UsageError(UsageError::NotFound(path, name)) => {
+                message = format!("`{path}` has nothing called `{name}`");
+                let module = path.components.last();
+                location = module.and_then(|module| place(&[module, name]));
+            }
+            _ => {}
+        }
         Self {
-            message: without_char_range(&innermost.to_string()),
+            message,
             location,
             report: error.to_string(),
         }
@@ -214,23 +242,135 @@ pub struct Compiled {
 
 /// Compiles one of this crate's modules and validates the result.
 pub(crate) fn compile(file: ShaderFile) -> Result<Compiled, ShaderError> {
-    compile_module(file.module_path(), file.source, &[])
+    compile_module(file.module_path(), file.source, &[], &[]).compiled
 }
 
 /// Compiles a shader that can import from the library, and checks it. Everything that it declares
 /// is kept, even what no entry point uses.
 pub fn compile_source(source: &str) -> Result<Compiled, ShaderError> {
-    compile_with(source, &[])
+    compile_with(source, &[], &[]).compiled
+}
+
+/// What came of compiling a shader that can import the modules of an object.
+pub(crate) struct Attempt {
+    pub compiled: Result<Compiled, ShaderError>,
+    /// The names of the modules that it uses, itself or through others. If it does not compile,
+    /// these are the ones that the compiler came to.
+    pub modules: BTreeSet<String>,
 }
 
 /// Does the same as [`compile_source`], with `instead` in the place of the library's modules that
 /// have the same names.
-pub(crate) fn compile_with(source: &str, instead: &[ShaderFile]) -> Result<Compiled, ShaderError> {
+///
+/// `object` are the names and texts of the object's own modules, which the source can import too.
+pub(crate) fn compile_with(
+    source: &str,
+    instead: &[ShaderFile],
+    object: &[(String, String)],
+) -> Attempt {
     let root = ModulePath {
         origin: PathOrigin::Absolute,
         components: vec!["main".to_string()],
     };
-    compile_module(root, source, instead)
+    compile_module(root, source, instead, object)
+}
+
+/// Compiles the module `name` of `object`, the names and texts of an object's modules, by itself.
+pub(crate) fn compile_object_module(name: &str, object: &[(String, String)]) -> Attempt {
+    let (_, source) = (object.iter().find(|(other, _)| other == name)).expect("it is one of them");
+    compile_module(crate::modules::path(name), source, &[], object)
+}
+
+/// Finds the library under one name, whoever imports it. WESL lets every package have libraries of
+/// its own, so it calls the library `object/distill` where a module of an object imports it.
+struct OnePlace {
+    sources: VirtualResolver<'static>,
+    /// The names of the object's modules that were asked for. The compiler only asks for what the
+    /// shader uses.
+    asked: RefCell<BTreeSet<String>>,
+}
+
+/// The name of `package` by itself: `distill` for `object/distill`.
+pub(crate) fn own_name(package: &str) -> &str {
+    package.rsplit_once('/').map_or(package, |(_, last)| last)
+}
+
+impl Resolver for OnePlace {
+    fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
+        if let Some(name) = crate::modules::name_at(path) {
+            self.asked.borrow_mut().insert(name.to_string());
+        }
+        self.sources.resolve_source(&self.canonical_path(path))
+    }
+
+    fn canonical_path(&self, path: &ModulePath) -> ModulePath {
+        in_one_place(path)
+    }
+}
+
+/// The path of the module at `path`, whichever package imports it.
+fn in_one_place(path: &ModulePath) -> ModulePath {
+    let mut path = path.clone();
+    if let PathOrigin::Package(name) = &mut path.origin {
+        *name = own_name(name).to_string();
+    }
+    path
+}
+
+/// Finds the shaders in `sources` that import a name in a circle: each of them only has it from the
+/// next, and none declares it. The compiler would follow such a circle forever, so it must not be
+/// given one. Returns the path of each with the mistake.
+pub(crate) fn circular_imports(sources: &[(ModulePath, &str)]) -> Vec<(ModulePath, ShaderError)> {
+    // The compiler says what is wrong with those that cannot be read.
+    let modules: BTreeMap<_, _> = (sources.iter())
+        .filter_map(|(path, source)| {
+            let module = Module::new(path.clone(), source.parse().ok()?);
+            Some((path.to_string(), (module, *source)))
+        })
+        .collect();
+    // Where the shader at `path` has `name` from, if it does not declare it.
+    let next = |(path, name): &(String, String)| {
+        let (module, _) = modules.get(path)?;
+        let mut declared = module.syntax.global_declarations.iter();
+        if declared.any(|declared| declared.ident().is_some_and(|it| *it.name() == *name)) {
+            return None;
+        }
+        let mut imports = module.imports.iter();
+        let (_, item) = imports.find(|(import, _)| *import.name() == *name)?;
+        let from = in_one_place(&item.path).to_string();
+        Some((from, item.ident.name().to_string()))
+    };
+    let circle = |path: &str, name: &str| {
+        let start = (path.to_string(), name.to_string());
+        let mut passed = BTreeSet::new();
+        let mut at = next(&start)?;
+        while at != start {
+            if !passed.insert(at.clone()) {
+                // The circle is further on, and this only leads to it.
+                return None;
+            }
+            at = next(&at)?;
+        }
+        Some(())
+    };
+    let wrong = modules.iter().filter_map(|(path, (module, source))| {
+        let mut names: Vec<_> = (module.imports.iter())
+            .map(|(name, item)| (name.name().to_string(), item.ident.name().to_string()))
+            .collect();
+        names.sort();
+        let (_, name) = names
+            .iter()
+            .find(|(name, _)| circle(path, name).is_some())?;
+        let message = format!("`{name}` is imported in a circle, and declared nowhere");
+        let at = written::place_of(source, &[name]);
+        let error = ShaderError {
+            location: at.and_then(|at| SourceLocation::of_offset(source, at)),
+            report: message.clone(),
+            message,
+        };
+        Some((module.path.clone(), error))
+    });
+    wrong.collect()
 }
 
 /// Compiles the module at `root`, whose source is `root_source`, and validates the result.
@@ -239,7 +379,8 @@ fn compile_module(
     root: ModulePath,
     root_source: &str,
     instead: &[ShaderFile],
-) -> Result<Compiled, ShaderError> {
+    object: &[(String, String)],
+) -> Attempt {
     let mut resolver = VirtualResolver::new();
     for file in LIBRARY.iter().chain([
         &BLANK,
@@ -257,7 +398,38 @@ fn compile_module(
     for file in instead {
         resolver.add_module(file.module_path(), file.source.into());
     }
-    resolver.add_module(root.clone(), root_source.into());
+    for (name, source) in object {
+        resolver.add_module(crate::modules::path(name), source.clone().into());
+    }
+    resolver.add_module(root.clone(), root_source.to_string().into());
+    let shaders = OnePlace {
+        sources: resolver,
+        asked: RefCell::default(),
+    };
+    let compiled = compile_root(&root, root_source, &shaders).map_err(|error| {
+        let is_module = |path: &ModulePath| shaders.sources.resolve_source(path).is_ok();
+        ShaderError {
+            message: crate::modules::with_wesl_names(&error.message, is_module),
+            ..error
+        }
+    });
+    Attempt {
+        compiled,
+        modules: shaders.asked.into_inner(),
+    }
+}
+
+/// Compiles the module at `root`, whose source is `root_source`, with those in `shaders`.
+fn compile_root(
+    root: &ModulePath,
+    root_source: &str,
+    shaders: &OnePlace,
+) -> Result<Compiled, ShaderError> {
+    // Those of an object's modules were found before, so only the root can still have one.
+    let circular = circular_imports(&[(root.clone(), root_source)]);
+    if let Some((_, error)) = circular.into_iter().next() {
+        return Err(error);
+    }
     // Bevy compiles WESL with visibility turned off, which makes every declaration public. Do
     // the same here, so that the modules behave the same in both places.
     let options = CompileOptions {
@@ -269,8 +441,8 @@ fn compile_module(
         },
         ..Default::default()
     };
-    let wgsl = wesl::compile(&root, &options, &resolver)
-        .map_err(|e| ShaderError::from_wesl(&e, &root, root_source))?
+    let wgsl = wesl::compile(root, &options, shaders)
+        .map_err(|e| ShaderError::from_wesl(&e, root, root_source))?
         .to_string();
 
     let module = naga::front::wgsl::parse_str(&wgsl).map_err(|e| {

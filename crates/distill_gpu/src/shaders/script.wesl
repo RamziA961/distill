@@ -48,6 +48,9 @@
 // value, where the user can choose another. For a length that is not a parameter, use `mm`, `cm`,
 // `metres` or `inches`, as in `shell(d, mm(2.0))`.
 //
+// If several steps need the same parameter or function, put it in a module of the object. Scripts
+// import from the module `wheel` with `import object::wheel::radius;`.
+//
 // Give each step a single job, and name it after that job. The step can then be previewed,
 // switched off, moved and tuned separately, and its errors point at it. Each step reads the
 // field that the step before it left, so a pipeline of small steps gives the same result as one

@@ -7,6 +7,7 @@ mod card;
 mod exact;
 mod examples;
 mod field;
+mod modules;
 mod patterns;
 mod remove_crumbs;
 mod scripts;

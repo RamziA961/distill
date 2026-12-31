@@ -41,6 +41,9 @@ struct Trouble {
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing_steps: Vec<FailingStep>,
+    /// The modules that do not compile, whether or not a step uses them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failing_modules: Vec<FailingModule>,
     /// What may be wrong with the model. Each is a sentence, as a bare value would not say what it
     /// means. Most name the guide to read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -49,7 +52,8 @@ struct Trouble {
 
 /// Said with everything that is shown or measured while a step is broken.
 pub const OUTDATED: &str = "The model has not changed: a step is broken, so this is still what it \
-    was when all steps last worked, or only what they start from. Fix the step or switch it off.";
+    was when all steps last worked, or only what they start from. Fix the step, or the \
+    module that it uses, or switch the step off.";
 
 /// The guide that says what each warning means, and what to do about it.
 const TROUBLESHOOTING: &str = "distill://skill/modelling/troubleshooting";
@@ -64,6 +68,13 @@ struct FailingStep {
     compile_error: Option<CompileError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_error: Option<String>,
+}
+
+/// A module that does not compile.
+#[derive(Debug, Serialize)]
+struct FailingModule {
+    module: String,
+    compile_error: CompileError,
 }
 
 impl Reply {
@@ -100,12 +111,21 @@ impl Trouble {
         let grid = status.model.as_ref().and_then(|model| model.grid.as_ref());
         let pipeline = status.pipeline.as_ref();
         let steps = pipeline.map_or(&[][..], |pipeline| &pipeline.steps);
+        let modules = pipeline.map_or(&[][..], |pipeline| &pipeline.modules);
         Self {
             error: pipeline.and_then(|pipeline| pipeline.error.clone()),
             failing_steps: steps
                 .iter()
                 .enumerate()
                 .filter_map(|(index, step)| FailingStep::new(index, step))
+                .collect(),
+            failing_modules: (modules.iter())
+                .filter_map(|module| {
+                    Some(FailingModule {
+                        module: module.name.clone(),
+                        compile_error: module.compile_error.clone()?,
+                    })
+                })
                 .collect(),
             warnings: pipeline
                 .filter(|pipeline| pipeline.outdated)
@@ -227,6 +247,11 @@ mod tests {
             status["pipeline"]["steps"][0]["leaked"] = json!(true);
             status["pipeline"]["steps"][1]["compile_error"] =
                 json!({ "message": "no such name", "line": 3 });
+            let error = json!({ "message": "no such name", "line": 1 });
+            status["pipeline"]["modules"] = json!([
+                { "name": "hub", "parameters": [] },
+                { "name": "rim", "parameters": [], "compile_error": error },
+            ]);
             status["model"]["grid"]["cut"] = json!(["+y"]);
             status["model"]["grid"]["parts_may_be_missing_past"] = json!(["-x", "+z"]);
             status["model"]["grid"]["coarsened"] = json!({
@@ -240,6 +265,10 @@ mod tests {
                 { "step": 1, "name": "hollow",
                   "compile_error": { "message": "no such name", "line": 3 } },
             ])
+        );
+        assert_eq!(
+            reply["failing_modules"],
+            json!([{ "module": "rim", "compile_error": { "message": "no such name", "line": 1 } }])
         );
         let warnings = [
             "The model is cut off at +y.",

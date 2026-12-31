@@ -5,11 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource};
+use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
+use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptModules, ScriptSource};
 use distill_core::{
     ModelUnit,
-    object::{ObjectFile, SourceFile, StepFile},
+    object::{ObjectFile, PipelineFile, SourceFile},
 };
 
 pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
@@ -26,6 +26,7 @@ pub use files::{
     replace_open, save, save_open, set_box_size,
 };
 pub use history::{Actor, History, Move, move_history, note_changes};
+pub use modules::{remove_module, set_module};
 pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::{NewStep, StepEdit, add_step, edit_steps, preview_step, set_script, set_values};
 
@@ -35,6 +36,7 @@ pub mod examples;
 mod file;
 mod files;
 mod history;
+mod modules;
 pub mod operation;
 pub mod ready_made;
 mod size;
@@ -53,6 +55,24 @@ impl Plugin for ObjectPlugin {
                 // There is no GPU device in tests that run without one.
                 size::measure_result.run_if(resource_exists::<RenderDevice>),
             );
+    }
+}
+
+/// Notices changes to the steps of the open object, their scripts and their modules, whoever makes
+/// them.
+#[derive(SystemParam)]
+pub struct StepEvents<'w, 's> {
+    pipelines: MessageReader<'w, 's, AssetEvent<Pipeline>>,
+    scripts: MessageReader<'w, 's, AssetEvent<ScriptSource>>,
+    modules: MessageReader<'w, 's, AssetEvent<ScriptModules>>,
+}
+
+impl StepEvents<'_, '_> {
+    /// Whether something changed since the last time that this was asked.
+    pub fn any(&mut self) -> bool {
+        // Read all of each, so that nothing is left for the next frame.
+        let steps = self.pipelines.read().count() + self.scripts.read().count();
+        steps + self.modules.read().count() > 0
     }
 }
 
@@ -90,6 +110,8 @@ pub struct OpenObject {
     source: SourceFile,
     model_unit: Option<ModelUnit>,
     pipeline: Handle<Pipeline>,
+    /// The modules that the scripts of the steps can import from.
+    modules: Handle<ScriptModules>,
     /// What was last opened or saved, to tell whether there is anything to save. If this is
     /// `None`, there always is, as for an object that has been restored.
     saved: Option<Saved>,
@@ -98,22 +120,38 @@ pub struct OpenObject {
 
 /// What the user can change about an object, as it was last opened or saved.
 struct Saved {
-    steps: Vec<StepFile>,
+    pipeline: PipelineFile,
     /// The size of the work box, if there is no mesh.
     box_size: Option<f32>,
     model_unit: Option<ModelUnit>,
 }
 
 impl OpenObject {
-    fn steps(
+    /// The steps and the modules, as they are written in a file.
+    fn pipeline_file(
         &self,
         pipelines: &Assets<Pipeline>,
         sources: &Assets<ScriptSource>,
-    ) -> Result<Vec<StepFile>, ObjectError> {
-        match pipelines.get(&self.pipeline) {
-            Some(pipeline) => file::steps_of(pipeline, sources),
-            None => Ok(Vec::new()),
-        }
+        modules: &Assets<ScriptModules>,
+    ) -> Result<PipelineFile, ObjectError> {
+        let modules = modules.get(&self.modules);
+        Ok(PipelineFile {
+            steps: match pipelines.get(&self.pipeline) {
+                Some(pipeline) => file::steps_of(pipeline, sources)?,
+                None => Vec::new(),
+            },
+            modules: modules.ok_or(ObjectError::ModulesNotLoaded)?.0.clone(),
+        })
+    }
+
+    /// A script with this text, for a step of the object.
+    fn script(&self, text: impl Into<String>) -> ScriptSource {
+        ScriptSource::new(text).with_modules(self.modules.clone())
+    }
+
+    /// The object's modules.
+    pub fn modules(&self) -> &Handle<ScriptModules> {
+        &self.modules
     }
 
     /// The name that the window's title shows, which is the object's file name.
@@ -153,19 +191,25 @@ impl OpenObject {
         self.model_unit
     }
 
-    /// Whether the object, whose steps are now `steps`, differs from what was last saved.
-    fn differs_from_saved(&self, steps: &[StepFile]) -> bool {
+    /// Whether the object, whose steps and modules are now `pipeline`, differs from what was last
+    /// saved.
+    fn differs_from_saved(&self, pipeline: &PipelineFile) -> bool {
         self.saved.as_ref().is_none_or(|saved| {
-            saved.steps != steps
+            saved.pipeline != *pipeline
                 || saved.box_size != self.box_size()
                 || saved.model_unit != self.model_unit
         })
     }
 
     /// Whether the object has changes that would be lost if it were closed.
-    pub fn unsaved(&self, pipelines: &Assets<Pipeline>, sources: &Assets<ScriptSource>) -> bool {
-        self.steps(pipelines, sources)
-            .map_or(true, |steps| self.differs_from_saved(&steps))
+    pub fn unsaved(
+        &self,
+        pipelines: &Assets<Pipeline>,
+        sources: &Assets<ScriptSource>,
+        modules: &Assets<ScriptModules>,
+    ) -> bool {
+        self.pipeline_file(pipelines, sources, modules)
+            .map_or(true, |pipeline| self.differs_from_saved(&pipeline))
     }
 
     fn save(
@@ -174,11 +218,12 @@ impl OpenObject {
         writer: &Writer,
         pipelines: &Assets<Pipeline>,
         sources: &Assets<ScriptSource>,
+        modules: &Assets<ScriptModules>,
     ) -> Result<(), ObjectError> {
-        let steps = self.steps(pipelines, sources)?;
+        let pipeline = self.pipeline_file(pipelines, sources, modules)?;
         let source = self.source.clone();
         let file = ObjectFile {
-            steps,
+            pipeline,
             source,
             model_unit: self.model_unit,
         };
@@ -188,7 +233,7 @@ impl OpenObject {
         self.path = Some(path);
         self.mark = Some(mark);
         self.saved = Some(Saved {
-            steps: file.steps,
+            pipeline: file.pipeline,
             box_size: self.box_size(),
             model_unit: self.model_unit,
         });
@@ -214,6 +259,30 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Saving it without them would lose them.
+    #[test]
+    fn an_object_whose_modules_are_missing_cannot_be_written() {
+        let mut modules = Assets::<ScriptModules>::default();
+        let wheel = ScriptModules([("wheel".to_string(), "fn rim() {}".to_string())].into());
+        let object = OpenObject {
+            path: None,
+            mark: None,
+            name: "test".into(),
+            source: SourceFile::Blank(distill_core::WorkBox::default()),
+            model_unit: None,
+            pipeline: Handle::default(),
+            modules: modules.add(wheel.clone()),
+            saved: None,
+            model: Entity::PLACEHOLDER,
+        };
+        let file = |modules| object.pipeline_file(&Assets::default(), &Assets::default(), modules);
+        assert_eq!(file(&modules).unwrap().modules, wheel.0);
+        assert!(matches!(
+            file(&Assets::default()),
+            Err(ObjectError::ModulesNotLoaded)
+        ));
+    }
 
     #[test]
     fn exports_are_named_after_the_file_without_its_extension() {

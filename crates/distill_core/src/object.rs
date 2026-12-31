@@ -1,9 +1,10 @@
 //! Reads and writes `.distill` files, in which users save their objects.
 //!
 //! Such a file is a zip with `object.ron` and, if the object has a mesh, `mesh.glb`. `object.ron`
-//! has the steps of the pipeline, with the text of every script that they run, so the file opens
-//! anywhere and needs nothing else. Other programs can unpack it and read what is in it. Text is
-//! written without escapes, so that scripts can be read line by line.
+//! has the steps of the pipeline, with the text of every script that they run and of the modules
+//! that the scripts share, so the file opens anywhere and needs nothing else. Other programs can
+//! unpack it and read what is in it. Text is written without escapes, so that scripts can be read
+//! line by line.
 //!
 //! [`ObjectFile`] is a whole object. Use [`ObjectFile::read`] and [`ObjectFile::write`] on the
 //! bytes of a file.
@@ -45,12 +46,22 @@ const _: () = assert!(MOST_TRIANGLES as u64 * 48 < MOST_BYTES);
 /// An object as it is saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectFile {
-    /// The steps of the pipeline, in the order in which they run.
-    pub steps: Vec<StepFile>,
+    /// What turns the source into the model.
+    pub pipeline: PipelineFile,
     /// What the first step starts from.
     pub source: SourceFile,
     /// How long a model unit is, if the user has set the model's size.
     pub model_unit: Option<ModelUnit>,
+}
+
+/// The steps of an object, and what they share.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PipelineFile {
+    /// The steps, in the order in which they run.
+    pub steps: Vec<StepFile>,
+    /// The texts of the modules by name. The scripts of the steps, and other modules, import
+    /// parameters and functions from them.
+    pub modules: BTreeMap<String, String>,
 }
 
 /// What the pipeline's steps start from.
@@ -379,7 +390,10 @@ mod tests {
 
     fn object(steps: Vec<StepFile>) -> ObjectFile {
         ObjectFile {
-            steps,
+            pipeline: PipelineFile {
+                steps,
+                ..PipelineFile::default()
+            },
             source: triangle(),
             model_unit: None,
         }
@@ -423,7 +437,10 @@ mod tests {
     #[test]
     fn an_object_without_a_mesh_reads_back_as_written() {
         let blank = ObjectFile {
-            steps: vec![step(None, "s"), true_distances()],
+            pipeline: PipelineFile {
+                steps: vec![step(None, "s"), true_distances()],
+                modules: [("sizes".into(), "line one\nline two\n".into())].into(),
+            },
             source: SourceFile::Blank(WorkBox::new(3.5).unwrap()),
             model_unit: Some(ModelUnit::new(1.0, LengthUnit::Inches).unwrap()),
         };
@@ -461,8 +478,9 @@ mod tests {
         assert!(!text.contains("name"), "{text}");
         assert!(!text.contains("values"), "{text}");
         assert!(!text.contains("model_unit"), "{text}");
+        assert!(!text.contains("modules"), "{text}");
         let file = of_text("(format: 1, source: Blank(size: 2.0), steps: [(script: \"s\")])");
-        assert!(ObjectFile::read(&file).unwrap().steps[0].enabled);
+        assert!(ObjectFile::read(&file).unwrap().pipeline.steps[0].enabled);
     }
 
     #[test]
@@ -497,7 +515,7 @@ mod tests {
     /// Reads an object whose only step is written as `step`.
     fn read_step(step: &str) -> Result<StepFile, ObjectFileError> {
         let text = format!("(format: 1, source: Blank(size: 2.0), steps: [{step}])");
-        ObjectFile::read(&of_text(&text)).map(|mut object| object.steps.remove(0))
+        ObjectFile::read(&of_text(&text)).map(|mut object| object.pipeline.steps.remove(0))
     }
 
     #[test]

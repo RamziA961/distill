@@ -688,9 +688,11 @@ mod tests {
         let script = format!("@min(0.0) @max(1.0) override a: f32 = 5.0;{SDF}");
         let compiled = Script::compile(&script).unwrap();
         assert_eq!(compiled.parameters()[0].default, Some(5.0));
-        let error = crate::set_value(&script, "a", 2.0).unwrap_err().to_string();
+        let error = crate::set_value(&script, &crate::Modules::default(), None, "a", 2.0)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("from 0 to 1"), "{error}");
-        let set = crate::set_value(&script, "a", 1.0).unwrap();
+        let set = crate::set_value(&script, &crate::Modules::default(), None, "a", 1.0).unwrap();
         assert!(set.contains("a: f32 = 1.0;"), "{set}");
     }
 

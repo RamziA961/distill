@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use distill_core::{
     WorkBox,
-    object::{ObjectFile, SourceFile, StepFile},
+    object::{ObjectFile, PipelineFile, SourceFile, StepFile},
 };
 
 use crate::{distill, folder, measure};
@@ -15,7 +15,10 @@ pub(super) fn blank(name: &str, steps: Vec<StepFile>) -> PathBuf {
     let file = folder(name).join("blank.distill");
     let source = SourceFile::Blank(WorkBox::default());
     let object = ObjectFile {
-        steps,
+        pipeline: PipelineFile {
+            steps,
+            ..PipelineFile::default()
+        },
         source,
         model_unit: None,
     };

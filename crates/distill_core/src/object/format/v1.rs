@@ -18,6 +18,9 @@ pub struct Object {
         skip_serializing_if = "Option::is_none"
     )]
     pub model_unit: Option<ModelUnit>,
+    /// The texts of the modules that scripts import from, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modules: BTreeMap<String, String>,
     /// The steps come last, as scripts are long.
     pub steps: Vec<Step>,
 }

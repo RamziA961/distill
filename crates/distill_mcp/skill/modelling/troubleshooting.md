@@ -11,10 +11,13 @@
 - **Compile error**: the answer gives the line; the usual causes are a missing import, a
   misspelt name, or mixing integers and floats (`let n = 3;` is an `i32`, so `n * p.x`
   fails: write `3.0`).
+- **A module does not compile** (`failing_modules`): every step that uses it is broken too.
+  Fix the module, not the steps.
 - **Step error naming a parameter**: its `override` has no value; give it one with
   `set_value`.
 - **`set_value` is refused**: the name is not an `override` in the script (the status lists
-  each step's parameters), or its value is a formula, which only `set_script` changes.
+  each step's parameters, and those of each module), or its value is a formula, which only
+  `set_script` or `set_module` changes.
 - **The result vanished or is everything**: a sign is flipped, usually an `op_difference`
   with its arguments swapped or a plane whose normal points the wrong way.
 - **A wall has holes or a detail is missing**: thinner than two voxels; thicken it.

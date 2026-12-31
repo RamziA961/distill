@@ -6,8 +6,8 @@ mean something specific here, and update its entry when the meaning changes.
 ## The object
 
 - **Object**: a pipeline and the mesh it starts from, if there is one. An object is opened
-  from and saved to a single `.distill` file, which includes its scripts. The app has one
-  object open at a time.
+  from and saved to a single `.distill` file, which includes its scripts and modules. The
+  app has one object open at a time.
 - **Source**: what an object starts from before any step runs, which is either a mesh or
   nothing.
 - **Blank object**: an object with no mesh. Its steps add the shapes.
@@ -21,6 +21,9 @@ mean something specific here, and update its entry when the meaning changes.
 - **Script**: a WESL file that defines `fn sdf(p, d) -> f32`. The function runs at each
   point `p` and receives `d`, the distance that the previous steps produced there. The
   script's parameters are its `override` declarations.
+- **Module**: a named text of parameters and functions that belongs to an object. Its
+  scripts import from it, so that several steps can share a size or a formula. This is
+  different from the library, which belongs to distill.
 - **Value**: the number that a script gives one of its parameters. It is written in the
   script and nowhere else. A built-in step can have values too, which the step holds itself.
 - **Ready-made step**: a script that comes with the app and can be added as a step. Its

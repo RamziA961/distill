@@ -129,8 +129,9 @@ impl Model<'_, '_> {
     fn parameters(&self, script: &Handle<ScriptSource>) -> Vec<Parameter> {
         let compiled = self.scripts.get(script);
         let compiled = compiled.and_then(|compiled| compiled.script());
+        let known = compiled.map_or(&[][..], |script| script.parameters());
         self.sources.get(script).map_or_else(Vec::new, |source| {
-            distill_gpu::read_parameters(&source.text, compiled)
+            distill_gpu::read_parameters(&source.text, known)
         })
     }
 

@@ -197,12 +197,29 @@ pub enum Command {
         /// The WESL script, which defines `fn sdf(p: vec3<f32>, d: f32) -> f32`.
         script: String,
     },
-    /// Sets the values of one or more parameters, in one or more steps. Each number is written
-    /// into its `override` declaration in the step's script, and nothing else in the script
-    /// changes. The values of a built-in step are set in the same way. The whole call is a
-    /// single change to undo, and if any value is refused, none is set. Two kinds of value are
-    /// refused: one for a parameter that the script works out, such as `a * 2.0`, and one past
-    /// the `min` or `max` given in the status. Use set_script for those.
+    /// Adds a module, or replaces its text if there is one with this name. A module holds
+    /// parameters and functions that several steps share. Scripts, and other modules, import from
+    /// it, as in `import object::wheel::{radius, rim};`. Every step that uses it runs again. If it
+    /// does not compile, the error is in the status.
+    SetModule {
+        /// The module's name: lowercase letters, digits and `_`, starting with a letter. Words that
+        /// WGSL reserves, such as `layout` and `shared`, cannot be used.
+        name: String,
+        /// The module's WESL text: `override` parameters and functions, without an `sdf`.
+        text: String,
+    },
+    /// Removes a module. Steps that still import from it no longer compile.
+    RemoveModule {
+        /// The module's name.
+        name: String,
+    },
+    /// Sets the values of one or more parameters, in one or more steps and modules. Each number is
+    /// written into its `override` declaration in the script or module, and nothing else in it
+    /// changes. A value of a module changes for every step that uses it. The values of a built-in
+    /// step are set in the same way. The whole call is a single change to undo, and if any value is
+    /// refused, none is set. Two kinds of value are refused: one for a parameter that the script
+    /// works out, such as `a * 2.0`, and one past the `min` or `max` given in the status. Use
+    /// set_script or set_module for those.
     SetValue {
         /// The values to set.
         values: Vec<NewValue>,
@@ -213,10 +230,10 @@ pub enum Command {
         #[serde(default)]
         step: Option<usize>,
     },
-    /// Undoes the last change to the steps, whoever made it. That covers adding, removing,
-    /// moving, renaming and switching steps, and editing scripts and values. Opening, saving,
-    /// exporting and choosing what to preview cannot be undone. Answers with the change that was
-    /// undone.
+    /// Undoes the last change to the steps or modules, whoever made it. That covers adding,
+    /// removing, moving, renaming and switching steps, and editing scripts, modules and values.
+    /// Opening, saving, exporting and choosing what to preview cannot be undone. Answers with the
+    /// change that was undone.
     Undo,
     /// Redoes the last change that was undone. Making any other change clears what can be
     /// redone. Answers with the change that was redone.
@@ -227,8 +244,12 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewValue {
-    /// The step, counted from 0.
-    pub step: usize,
+    /// The step that has the parameter, counted from 0. Leave it out for a parameter of a module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    /// The name of the module that has the parameter, instead of a step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     /// The parameter's name.
     pub name: String,
     /// The parameter's value, in `unit`. For a `bool`, 0 or 1. If left out, `unit` changes and
@@ -311,6 +332,8 @@ impl CommandKind {
             | Self::SetEnabled
             | Self::RenameStep
             | Self::SetScript
+            | Self::SetModule
+            | Self::RemoveModule
             | Self::SetValue
             | Self::Preview
             | Self::SetSize => Effect::KeepsSteps,
@@ -560,13 +583,25 @@ mod tests {
             read(r#"{"command": "set_value", "values": [{"step": 1, "name": "a", "value": 2}]}"#),
             Command::SetValue {
                 values: vec![NewValue {
-                    step: 1,
+                    step: Some(1),
+                    module: None,
                     name: "a".into(),
                     value: Some(2.0),
                     unit: None,
                 }]
             }
         );
+        assert_eq!(
+            read(r#"{"command": "set_module", "name": "wheel", "text": "override r: f32 = 1.0;"}"#),
+            Command::SetModule {
+                name: "wheel".into(),
+                text: "override r: f32 = 1.0;".into(),
+            }
+        );
+        let value = serde_json::json!({"module": "wheel", "name": "r", "value": 2.0});
+        let of_module: NewValue = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(of_module.module.as_deref(), Some("wheel"));
+        assert_eq!(serde_json::to_value(of_module).unwrap(), value);
         for (name, unit) in [
             ("model", ValueUnit::Model),
             ("mm", ValueUnit::Real(LengthUnit::Millimetres)),

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 mod assets;
 
-pub use assets::{CompiledScript, SCRIPT_EXTENSION, ScriptSource, Scripts};
+pub use assets::{CompiledScript, SCRIPT_EXTENSION, ScriptModules, ScriptSource, Scripts};
 
 /// Loads scripts from `.distill.wesl` files, and compiles them whenever they change.
 pub struct ScriptPlugin;
@@ -18,6 +18,7 @@ pub struct ScriptSystems;
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<ScriptSource>()
+            .init_asset::<ScriptModules>()
             .register_asset_loader(assets::ScriptLoader)
             .init_resource::<Scripts>()
             .add_systems(Update, assets::compile_scripts.in_set(ScriptSystems));

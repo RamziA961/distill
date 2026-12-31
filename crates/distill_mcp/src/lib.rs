@@ -93,7 +93,8 @@ whole script and the rules a field follows; distill://library/sdf holds shapes a
 combine, hollow and cut them; distill://library/space turns, places, mirrors, repeats, twists and \
 bends shapes or the model itself; distill://library/noise roughens; distill://library/pattern textures a surface, as knurls, \
 scales or leather do; distill://library/lattice fills a model with rods or thin walls, or makes a web of its surface. Each says how to call \
-it. Import and reuse them rather than writing your own.
+it. Import and reuse them rather than writing your own. Sizes and functions that several steps need go \
+in a module of the object: see distill://skill/modelling/modules.
 
 Build the pipeline from small steps, one job each, named for it (\"flat base\", \"hollow\", \
 \"drain hole\"), rather than one script doing everything: each can then be previewed, \

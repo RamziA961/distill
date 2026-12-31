@@ -124,6 +124,12 @@
         }
       ]
     },
+    "modules": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
     "source": {
       "$ref": "#/$defs/Source"
     },

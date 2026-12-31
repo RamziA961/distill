@@ -40,7 +40,7 @@ const FIRST: Guide = guide!(
 );
 
 /// The guides to read when a task needs them, in the order in which they are listed.
-const OTHERS: [Guide; 10] = [
+const OTHERS: [Guide; 11] = [
     guide!(
         "modelling/from-nothing",
         "Starting from nothing",
@@ -65,6 +65,12 @@ const OTHERS: [Guide; 10] = [
         "Before hollowing or offsetting after any other step, or when `status` shows a high \
          `steepness`, `cut` or `coarsened`: which steps keep distances true, and how the grid \
          follows them.",
+    ),
+    guide!(
+        "modelling/modules",
+        "Sharing sizes and functions between steps",
+        "Before writing scripts for several steps that depend on the same sizes or formulas, such \
+         as the parts of one wheel: how to keep those in one place.",
     ),
     guide!(
         "modelling/printing",

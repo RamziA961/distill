@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use bevy::{camera::primitives::Aabb, ecs::system::SystemParam, prelude::*};
 use distill_bevy::{
-    BvhTargetMarker, FieldSource, FieldsUnavailable, Pipeline, ScriptSource, SdfPipeline,
-    VoxelizeTargetMarker,
+    BvhTargetMarker, FieldSource, FieldsUnavailable, Pipeline, ScriptModules, ScriptSource,
+    SdfPipeline, VoxelizeTargetMarker,
 };
 use distill_core::{
     ModelUnit, WorkBox,
-    object::{OBJECT_EXTENSION, ObjectFile, SourceFile},
+    object::{OBJECT_EXTENSION, ObjectFile, PipelineFile, SourceFile},
 };
 
 use super::{
@@ -45,6 +45,7 @@ pub struct Models<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     pipelines: ResMut<'w, Assets<Pipeline>>,
     sources: ResMut<'w, Assets<ScriptSource>>,
+    modules: ResMut<'w, Assets<ScriptModules>>,
     targets: Query<'w, 's, &'static SdfPipeline>,
     /// This does not exist without a window.
     editing: Option<ResMut<'w, Editing>>,
@@ -63,17 +64,17 @@ impl Models<'_, '_> {
 
     /// Whether `object` has unsaved changes.
     pub fn unsaved(&self, object: &OpenObject) -> bool {
-        object.unsaved(&self.pipelines, &self.sources)
+        object.unsaved(&self.pipelines, &self.sources, &self.modules)
     }
 
     /// `object` in its current state, including edits that are still settling in the editor, if
     /// it has unsaved changes. The edits continue to settle.
     pub fn unsaved_draft(&self, object: &OpenObject) -> Result<Option<Draft>, ObjectError> {
-        let mut steps = object.steps(&self.pipelines, &self.sources)?;
+        let mut pipeline = object.pipeline_file(&self.pipelines, &self.sources, &self.modules)?;
         if let Some((typed_in, text)) = self.editing.as_ref().and_then(|editing| editing.typing())
-            && let Some(pipeline) = self.pipelines.get(&object.pipeline)
+            && let Some(loaded) = self.pipelines.get(&object.pipeline)
         {
-            for (step, file) in pipeline.steps.iter().zip(&mut steps) {
+            for (step, file) in loaded.steps.iter().zip(&mut pipeline.steps) {
                 if step.script().is_some_and(|script| script.id() == typed_in)
                     && let Some(script) = file.script_mut()
                 {
@@ -81,12 +82,12 @@ impl Models<'_, '_> {
                 }
             }
         }
-        let unsaved = object.differs_from_saved(&steps);
+        let unsaved = object.differs_from_saved(&pipeline);
         Ok(unsaved.then(|| Draft {
             name: object.name.clone(),
             path: object.path.clone(),
             file: ObjectFile {
-                steps,
+                pipeline,
                 source: object.source.clone(),
                 model_unit: object.model_unit,
             },
@@ -142,12 +143,11 @@ impl Models<'_, '_> {
             (Some(absolute(path)), Some(Mark::of(&bytes)), file)
         } else {
             let (source, model_unit) = file::import(path, bytes)?;
-            let steps = Vec::new();
             (
                 None,
                 None,
                 ObjectFile {
-                    steps,
+                    pipeline: PipelineFile::default(),
                     source,
                     model_unit,
                 },
@@ -188,7 +188,7 @@ impl Models<'_, '_> {
         self.can_be_shown()?;
         let work_box = size.map_or(Ok(WorkBox::default()), WorkBox::new)?;
         let file = ObjectFile {
-            steps: Vec::new(),
+            pipeline: PipelineFile::default(),
             source: SourceFile::Blank(work_box),
             model_unit: None,
         };
@@ -215,14 +215,16 @@ impl Models<'_, '_> {
             path,
             mut file,
         } = draft;
-        file::write_old_values(&mut file.steps);
+        file::write_old_values(&mut file.pipeline.steps);
         let source = file::load(&file.source);
         if let Some(old) = old {
             self.commands.entity(old.model).despawn();
         }
-        let pipeline = self
-            .pipelines
-            .add(file::pipeline_of(&file.steps, &mut self.sources));
+        let modules = ScriptModules(file.pipeline.modules.clone());
+        let modules = self.modules.add(modules);
+        let steps = &file.pipeline.steps;
+        let pipeline = file::pipeline_of(steps, &modules, &mut self.sources);
+        let pipeline = self.pipelines.add(pipeline);
         let model = self.spawn_model(source, target(&pipeline, file.model_unit));
         if let Some(editing) = self.editing.as_mut() {
             editing.object_replaced();
@@ -232,13 +234,14 @@ impl Models<'_, '_> {
             mark,
             name,
             saved: saved.then(|| super::Saved {
-                steps: file.steps,
+                pipeline: file.pipeline,
                 box_size: file.source.box_size(),
                 model_unit: file.model_unit,
             }),
             model_unit: file.model_unit,
             source: file.source,
             pipeline,
+            modules,
             model,
         });
     }
@@ -453,7 +456,13 @@ pub fn save(
     let mut writer = Writer::of(by, overwrite, own_file.into_iter().collect());
     writer.claim([path.clone()])?;
     object
-        .save(path.clone(), &writer, &models.pipelines, &models.sources)
+        .save(
+            path.clone(),
+            &writer,
+            &models.pipelines,
+            &models.sources,
+            &models.modules,
+        )
         .map_err(|error| UserError::new(failure(FileCommand::Save, &path, &error)))?;
     Ok(path)
 }
@@ -473,6 +482,7 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Assets<ScriptModules>>();
         world.init_resource::<Messages<RestoreDraft>>();
         let unsaved = |world: &mut World| {
             let look = |drafts: Drafts| drafts.unsaved().map(|draft| draft.is_some());
@@ -497,6 +507,7 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Assets<ScriptModules>>();
         let folder = std::env::temp_dir().join(format!("distill-agent-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -546,6 +557,7 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<Pipeline>>();
         world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Assets<ScriptModules>>();
         world.init_resource::<Editing>();
         world
             .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())

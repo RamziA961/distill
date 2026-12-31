@@ -19,6 +19,7 @@ use wgsl_parse::lexer::{Lexer, Token};
 use crate::{
     Limits, Parameter, ParameterType, Script, ScriptError, ValueUnit,
     attributes::{self, Said},
+    modules::{Modules, full_name},
 };
 
 /// Why a value could not be written into a script. The app shows this to the user.
@@ -312,13 +313,14 @@ fn read(source: &str, place: &Place, aliases: &Aliases) -> Option<Declared> {
     })
 }
 
-/// The parameters that `source` declares, even if the script does not compile at the moment.
+/// The parameters that `source`, a script or a module, declares, even if it does not compile at the
+/// moment.
 ///
-/// If the text does not say what type a parameter has, `compiled` is asked, which is the last
-/// version of the script that did compile. If that does not know either, the parameter is left out.
-pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter> {
+/// If the text does not say what type a parameter has, it is looked up in `known`, the parameters of
+/// the last version that did compile. If it is not there either, the parameter is left out.
+pub fn read_parameters(source: &str, known: &[Parameter]) -> Vec<Parameter> {
     let known = |name: &str| {
-        let mut parameters = compiled?.parameters().iter();
+        let mut parameters = known.iter();
         Some(parameters.find(|parameter| parameter.name == name)?.ty)
     };
     let parameters = declared(source).into_iter().filter_map(|declared| {
@@ -328,12 +330,19 @@ pub fn read_parameters(source: &str, compiled: Option<&Script>) -> Vec<Parameter
     parameters.collect()
 }
 
-/// Changes the value of the parameter `name` in the text of a script, and leaves everything else as
-/// it was. Returns the changed script.
+/// Changes the value of the parameter `name` in `source`, the text of a script or a module, and
+/// leaves everything else as it was. Returns the changed text. `modules` are those that it can
+/// import from. If `source` is one of them, `module` is its name.
 ///
 /// This fails if the value is outside the parameter's limits, or if the script works it out with a
 /// formula, which only an edit can change.
-pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValueError> {
+pub fn set_value(
+    source: &str,
+    modules: &Modules,
+    module: Option<&str>,
+    name: &str,
+    value: f64,
+) -> Result<String, SetValueError> {
     let declared = find(source, name)?;
     if let Value::Formula(formula) = declared.value {
         return Err(SetValueError::Formula {
@@ -341,7 +350,14 @@ pub fn set_value(source: &str, name: &str, value: f64) -> Result<String, SetValu
             formula,
         });
     }
-    Ok(write(source, declared, value, Parameter::check_limits)?)
+    Ok(write(
+        source,
+        modules,
+        module,
+        declared,
+        value,
+        Parameter::check_limits,
+    )?)
 }
 
 /// Changes the unit of the parameter `name` in the text of a script, for example from millimetres
@@ -389,7 +405,15 @@ pub fn set_unit(
 /// Does the same as [`set_value`], but without its rules: it also replaces a formula, and accepts a
 /// value outside the limits.
 pub fn replace_value(source: &str, name: &str, value: f64) -> Result<String, ScriptError> {
-    write(source, find(source, name)?, value, |_, _| Ok(()))
+    let modules = Modules::default();
+    write(
+        source,
+        &modules,
+        None,
+        find(source, name)?,
+        value,
+        |_, _| Ok(()),
+    )
 }
 
 fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
@@ -403,6 +427,8 @@ fn find(source: &str, name: &str) -> Result<Declared, ScriptError> {
 /// take it and `check` accepts it.
 fn write(
     source: &str,
+    modules: &Modules,
+    module: Option<&str>,
     declared: Declared,
     value: f64,
     check: impl Fn(&Parameter, f64) -> Result<(), ScriptError>,
@@ -411,13 +437,14 @@ fn write(
         Some(ty) => ty,
         // Only the compiler can tell what type this is.
         None => {
-            let script = Script::compile(source)?;
             let name = &declared.said.name;
-            let mut parameters = script.parameters().iter();
-            let parameter = parameters.find(|parameter| parameter.name == *name);
-            parameter
-                .ok_or_else(|| ScriptError::UnknownParameter(name.clone()))?
-                .ty
+            let parameters = match module {
+                Some(module) => modules.parameters_with(module, source)?,
+                None => Script::compile_with(source, modules)?.parameters().to_vec(),
+            };
+            let parameter = parameters.iter().find(|parameter| parameter.name == *name);
+            let unknown = || ScriptError::UnknownParameter(name.clone());
+            parameter.ok_or_else(unknown)?.ty
         }
     };
     let equals = match declared.value {
@@ -431,6 +458,27 @@ fn write(
     let mut written = source.to_string();
     written.replace_range(place, &format!("{equals}{}", ty.literal(ty.bits(value))));
     Ok(written)
+}
+
+/// Whether `text` is a single word that can name something, and not one that the language keeps for
+/// itself.
+pub(crate) fn is_name(text: &str) -> bool {
+    matches!(&tokens(text)[..], [(_, Token::Ident(name), _)] if name == text)
+}
+
+/// Where the last of `words` is in `source`, which has them in this order, maybe with others in
+/// between. Comments do not count.
+pub(crate) fn place_of(source: &str, words: &[&str]) -> Option<usize> {
+    let mut tokens = tokens(source).into_iter();
+    let mut place = None;
+    for word in words {
+        place = Some(
+            tokens
+                .find(|(start, _, end)| source[*start..*end] == **word)?
+                .0,
+        );
+    }
+    place
 }
 
 /// The formula of each parameter in `source` that has one.
@@ -462,9 +510,12 @@ pub fn changed_values(old: &str, new: &str) -> Option<Vec<(String, f64)>> {
 
 /// A hash of `source` without its parameters' numbers. It changes with anything else in the
 /// script.
-pub(crate) fn wording(source: &str) -> u64 {
+pub(crate) fn wording(source: &str, modules: &Modules) -> u64 {
     let mut hasher = DefaultHasher::new();
     without_numbers(source).0.hash(&mut hasher);
+    for (name, source) in modules.written() {
+        (name, without_numbers(source).0).hash(&mut hasher);
+    }
     hasher.finish()
 }
 
@@ -487,30 +538,51 @@ fn without_numbers(source: &str) -> (String, Vec<(String, Option<f64>)>) {
     (rest, numbers)
 }
 
-/// A script as far as the compiler can tell it from others. This is its text, but for each
-/// parameter that it loads as it runs, only the kind of number is kept. Scripts with the same
-/// form compile to the same result, whatever those numbers are, as long as the parameters can
-/// take them.
+/// The text of a script or a module, as far as the compiler can tell it from others. For each
+/// parameter that the script loads as it runs, only the kind of number is kept. Scripts whose texts
+/// have the same forms compile to the same result, whatever those numbers are, as long as the
+/// parameters can take them.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Form(String);
+pub(crate) struct Form {
+    /// The name of the module, if it is one.
+    module: Option<String>,
+    text: String,
+}
 
-impl Form {
-    /// The form of `source`, and the numbers that it gives to the parameters in `loaded`, which
-    /// are those it loads as it runs.
-    pub(crate) fn of(source: &str, loaded: &[Parameter]) -> (Self, Vec<(String, f64)>) {
-        let mut form = source.to_string();
-        let mut numbers = Vec::new();
+/// The [`Form`] of a script and of the modules that it uses, with the numbers in them that it loads
+/// as it runs. `parameters` are all that it has, and `loaded` those that it loads.
+pub(crate) fn forms(
+    source: &str,
+    modules: &Modules,
+    parameters: &[Parameter],
+    loaded: &[Parameter],
+) -> (Vec<Form>, Vec<(String, f64)>) {
+    let mut numbers = Vec::new();
+    let has = |among: &[Parameter], name: &str| among.iter().any(|p| p.name == name);
+    let modules = modules.written().map(|(name, text)| (Some(name), text));
+    let texts = std::iter::once((None, source)).chain(modules);
+    let forms = texts.map(|(module, source)| {
+        let mut text = source.to_string();
         for declared in declared(source).into_iter().rev() {
+            let Value::Number(Number { value, ty }) = declared.value else {
+                continue;
+            };
             let name = declared.said.name;
-            if let Value::Number(Number { value, ty }) = declared.value
-                && loaded.iter().any(|parameter| parameter.name == name)
-            {
-                form.replace_range(declared.value_at, &format!("{ty:?}"));
+            let name = module.map_or(name.clone(), |module| full_name(module, &name));
+            if has(loaded, &name) {
+                text.replace_range(declared.value_at, &format!("{ty:?}"));
                 numbers.push((name, value));
+            } else if !has(parameters, &name) {
+                // The script does not use this one of a module, so its number does not matter.
+                text.replace_range(declared.value_at, "");
             }
         }
-        (Self(form), numbers)
-    }
+        Form {
+            module: module.map(str::to_string),
+            text,
+        }
+    });
+    (forms.collect(), numbers)
 }
 
 #[cfg(test)]
@@ -522,9 +594,33 @@ mod tests {
     const SDF: &str = "\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }\n";
 
     fn set(parameters: &str, name: &str, value: f64) -> Result<String, SetValueError> {
-        let set = set_value(&format!("{parameters}{SDF}"), name, value)?;
+        let set = set_value(
+            &format!("{parameters}{SDF}"),
+            &Modules::default(),
+            None,
+            name,
+            value,
+        )?;
         Script::compile(&set).unwrap_or_else(|e| panic!("{set}: {e}"));
         Ok(set.strip_suffix(SDF).expect("the rest is as it was").into())
+    }
+
+    /// The text does not say what an alias stands for.
+    #[test]
+    fn a_type_can_come_from_a_module() {
+        let modules = Modules::compile(&[("types".into(), "alias Count = u32;".into())].into());
+        let from =
+            |package: &str| format!("import {package}::types::Count;\noverride teeth: Count = 12;");
+        for (module, source) in [
+            (Some("gear"), from("object")),
+            (Some("gear"), from("super")),
+            (Some("gear"), from("package")),
+            (None, format!("{}{SDF}", from("object"))),
+        ] {
+            let set = |value| set_value(&source, &modules, module, "teeth", value);
+            assert_eq!(set(14.0).unwrap(), source.replace("12", "14u"));
+            assert!(set(0.5).is_err());
+        }
     }
 
     #[test]
@@ -636,14 +732,14 @@ mod tests {
             override c: f32 = 1.0\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return d + $; }
             override e: f32 = a * 2.0;";
         assert!(Script::compile(source).is_err());
-        let parameters = read_parameters(source, None);
+        let parameters = read_parameters(source, &[]);
         let [x, a, e] = &parameters[..] else {
             panic!("{parameters:?}");
         };
         assert_eq!((a.name.as_str(), a.default), ("a", Some(0.0)));
         assert_eq!((x.name.as_str(), x.ty), ("x", ParameterType::F32));
         assert!(
-            set_value(source, "x", 0.25)
+            set_value(source, &Modules::default(), None, "x", 0.25)
                 .unwrap()
                 .contains("x: Real = 0.25;")
         );
@@ -651,7 +747,7 @@ mod tests {
         assert_eq!(a.choices, ["One", "Two"]);
         assert_eq!(e.formula.as_deref(), Some("a * 2.0"));
         assert_eq!(
-            set_value(source, "a", 1.0).unwrap(),
+            set_value(source, &Modules::default(), None, "a", 1.0).unwrap(),
             source.replace("0u", "1u")
         );
     }
@@ -665,7 +761,10 @@ mod tests {
             // A choice.\n@choices(One, Two) override h: i32 = 1; override i: f32 = f * 2.0;{SDF}"
         );
         let script = Script::compile(&source).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(read_parameters(&source, Some(&script)), script.parameters());
+        assert_eq!(
+            read_parameters(&source, script.parameters()),
+            script.parameters()
+        );
     }
 
     /// This also covers a parameter that others are worked out from, although the script then
@@ -676,7 +775,11 @@ mod tests {
         let compile = |source: &str| Script::compile(source).unwrap_or_else(|e| panic!("{e}"));
         let script = compile(&source);
         let valued = source.replace("1.0", "2.0");
-        assert!(script.with_numbers_of(&valued).is_none());
+        assert!(
+            script
+                .with_numbers_of(&valued, &Modules::default())
+                .is_none()
+        );
         assert_eq!(compile(&valued).wording(), script.wording());
         let reworded = source.replace("0.8", "0.9");
         assert_ne!(compile(&reworded).wording(), script.wording());
@@ -685,7 +788,7 @@ mod tests {
     #[test]
     fn a_formula_is_only_changed_when_that_is_asked() {
         let source = format!("override a: f32 = 1.0; override b: f32 = a * 2.0;{SDF}");
-        let error = set_value(&source, "b", 3.0).unwrap_err();
+        let error = set_value(&source, &Modules::default(), None, "b", 3.0).unwrap_err();
         assert!(error.to_string().contains("`a * 2.0`"), "{error}");
         assert_eq!(
             replace_value(&source, "b", 3.0).unwrap(),

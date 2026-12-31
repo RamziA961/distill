@@ -18,7 +18,7 @@ use super::{
     status::{Problems, StepError},
 };
 use crate::{
-    ScriptSource, Scripts,
+    ScriptModules, ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
 };
 
@@ -218,6 +218,7 @@ pub(super) struct PipelineAssets<'w> {
     pipelines: Res<'w, Assets<Pipeline>>,
     scripts: Res<'w, Scripts>,
     sources: Res<'w, Assets<ScriptSource>>,
+    modules: Res<'w, Assets<ScriptModules>>,
     asset_server: Res<'w, AssetServer>,
 }
 
@@ -350,10 +351,15 @@ impl PipelineAssets<'_> {
         Some(Ok((key, StepPlan::Run(Arc::new(program)))))
     }
 
-    /// Whether the current text of every enabled step's script has compiled, or failed to. If a
-    /// script is edited in this frame, it compiles in a later one. Until then, the steps run its
-    /// last version.
+    /// Whether the current text of every enabled step's script, and of all modules, has compiled, or
+    /// failed to. If one is edited in this frame, it compiles in a later one. Until then, the steps
+    /// run its last version. Modules count even if no step uses them, so that what is wrong with them
+    /// is known.
     pub(super) fn scripts_compiled(&self, pipeline: &SdfPipeline) -> bool {
+        let mut modules = self.modules.iter();
+        if !modules.all(|(id, texts)| self.scripts.are_current(id, texts)) {
+            return false;
+        }
         let Some(pipeline) = self.pipelines.get(&pipeline.pipeline) else {
             return true;
         };
@@ -363,10 +369,7 @@ impl PipelineAssets<'_> {
             .filter(|step| step.enabled)
             .filter_map(PipelineStep::script)
             .all(|script| match self.sources.get(script) {
-                Some(source) => self
-                    .scripts
-                    .get(script)
-                    .is_some_and(|compiled| compiled.text() == source.text),
+                Some(source) => self.scripts.is_current(script.id(), source),
                 None => !self.asset_server.load_state(script).is_loading(),
             })
     }

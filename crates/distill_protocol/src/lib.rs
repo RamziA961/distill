@@ -39,8 +39,8 @@ pub use message::{Answer, Refusal, Request};
 pub use paths::Paths;
 pub use shape::{Base, LEVELS, Level, PIECES_TOLD, Piece, Shape};
 pub use status::{
-    Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Operation, Parameter,
-    PipelineStatus, Sides, Status, StatusParams, StepStatus,
+    Bounds, Coarsened, CompileError, Grid, ModelStatus, ModuleStatus, ObjectStatus, Operation,
+    Parameter, PipelineStatus, Sides, Status, StatusParams, StepStatus,
 };
 pub use view::{
     Axis, CameraParams, CameraState, Lighting, PreviewMode, RenderParams, Screenshot,
