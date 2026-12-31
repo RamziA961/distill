@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Makes the pictures in `assets/examples` that the start dialog shows for each example. Each
+# picture is drawn from the example's object file through the running app, trimmed to the model
+# and placed on the same square background as the others. The camera angles and fill for each
+# example are in `scripts/example-pictures.json`.
+#
+# One distill window must be open (`mise run run`), and the object in it is replaced.
+#
+#   scripts/example-pictures                      # all of them
+#   scripts/example-pictures shaft_support        # one or more
+#   scripts/example-pictures --yaw 0.5 --pitch -0.4 new_example
+#
+# Options override the file for the examples chosen. The model is found by trimming the
+# background, so `--fill` does not depend on its size.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+settings=scripts/example-pictures.json
+size=256
+resolution=1024
+yaw=
+pitch=
+fill=
+names=()
+
+usage() { sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p;}' "$0"; }
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --fill)
+      fill=$2
+      shift 2
+      ;;
+    --yaw)
+      yaw=$2
+      shift 2
+      ;;
+    --pitch)
+      pitch=$2
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      names+=("${1%.distill}")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#names[@]} -eq 0 ]]; then
+  for file in assets/examples/*.distill; do names+=("$(basename "$file" .distill)"); done
+fi
+
+if [[ ! -f $settings ]]; then
+  echo "There is no settings file $settings." >&2
+  exit 1
+fi
+
+# Waits until the opened example has run every step.
+settle() {
+  for _ in $(seq 400); do
+    scripts/call distill/status |
+      jq --exit-status '.pipeline.settled' >/dev/null && return
+    sleep 0.05
+  done
+  echo "The steps did not finish." >&2
+  exit 1
+}
+
+folder=$(mktemp --directory)
+trap 'rm -r "$folder"' EXIT
+
+for name in "${names[@]}"; do
+  file=assets/examples/$name.distill
+  if [[ ! -f $file ]]; then
+    echo "There is no example $file." >&2
+    exit 1
+  fi
+  read -r turn tilt extent <<<"$(
+    jq --raw-output --arg name "$name" \
+      '.defaults + (.examples[$name] // {}) | "\(.yaw) \(.pitch) \(.fill)"' "$settings"
+  )"
+  turn=${yaw:-$turn}
+  tilt=${pitch:-$tilt}
+  extent=${fill:-$extent}
+
+  scripts/call distill/command "$(jq --null-input --arg path "$file" \
+    '{command: "open", path: $path, discard_unsaved: true}')" >/dev/null
+  settle
+
+  drawn=$folder/$name.png
+  scripts/call distill/render "$(jq --null-input \
+    --arg path "$drawn" --argjson width "$resolution" --argjson height "$resolution" \
+    --argjson yaw "$turn" --argjson pitch "$tilt" \
+    '{path: $path, width: $width, height: $height, yaw: $yaw, pitch: $pitch}')" >/dev/null
+
+  background=$(magick "$drawn" -format '%[hex:p{0,0}]' info:)
+  magick "$drawn" -trim +repage -resize "${extent}x${extent}" -gravity center \
+    -background "#$background" -extent "${size}x${size}" -alpha off -type TrueColor \
+    "PNG24:$folder/picture.png"
+  cp "$folder/picture.png" "assets/examples/$name.png"
+  echo "$name: drawn"
+done

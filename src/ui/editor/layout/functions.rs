@@ -6,7 +6,7 @@ use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
 
 use crate::ui::{
     editor::{highlight, search::found, text_field::text_field},
-    theme::{self, INFO, ROUNDING, padding, space},
+    theme::{self, Card, INFO, ROUNDING, padding, space},
 };
 
 /// The list's initial and smallest width, in logical pixels.
@@ -95,7 +95,7 @@ fn contents(ui: &mut egui::Ui, shown: &mut Functions) {
                 shown.open = (!open).then_some(index);
             }
             if open {
-                theme::card(ui, INFO, |ui| details(ui, function));
+                ui.add(Card::new(INFO, |ui| details(ui, function)));
                 ui.add_space(GAP);
             }
         }
