@@ -3,8 +3,8 @@
 use bevy_egui::egui;
 
 use super::{
-    ERROR, HUGE_ICON_SIZE, Icon, PRIMARY, ROUNDING, ROW_HEIGHT, Role, SECONDARY, SUCCESS,
-    TITLE_SIZE, WARNING, padding, space, surface, text,
+    ERROR, Icon, ROUNDING, ROW_HEIGHT, Role, SUCCESS, TITLE_SIZE, WARNING, padding, space, surface,
+    text,
 };
 
 /// What a message is about, which gives it its colour and icon.
@@ -104,64 +104,6 @@ pub fn over_view(ui: &mut egui::Ui, line: String, outdated: bool, hint: &str) {
     });
     ui.painter()
         .set(outline, egui::Shape::Vec(copies.collect()));
-}
-
-/// Shows `contents` on a background of its own, which has the tint of `role`.
-pub fn card(ui: &mut egui::Ui, role: Role, contents: impl FnOnce(&mut egui::Ui)) {
-    boxed(ui, role.tint(), padding::CARD, contents);
-}
-
-/// What a card that can be picked shows above its name.
-#[derive(Clone, Copy)]
-pub enum Art {
-    Icon(Icon),
-    /// A square picture, which fills the width of the card.
-    Picture(egui::TextureId),
-}
-
-/// A card of this `size` to click, with `art` above its `name`. While the pointer is over it, or
-/// the keyboard has picked it, it has the colour of what the user most likely wants.
-pub fn choice_card(ui: &mut egui::Ui, size: egui::Vec2, art: Art, name: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
-    let is_picked = response.hovered() || response.has_focus();
-    let role = if is_picked { PRIMARY } else { SECONDARY };
-    let painter = ui.painter();
-    painter.rect_filled(rect, ROUNDING, role.fill);
-    let name_font = egui::TextStyle::Button.resolve(ui.style());
-    let art_size = match art {
-        Art::Icon(_) => HUGE_ICON_SIZE,
-        Art::Picture(_) => size.x - 2.0 * space::SMALL,
-    };
-    let top = rect.center().y - (art_size + space::MEDIUM + name_font.size) / 2.0;
-    let place = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, top + art_size / 2.0),
-        egui::Vec2::splat(art_size),
-    );
-    match art {
-        Art::Icon(icon) => {
-            _ = painter.text(
-                place.center(),
-                egui::Align2::CENTER_CENTER,
-                icon.glyph(),
-                egui::FontId::proportional(art_size),
-                role.on_fill,
-            )
-        }
-        Art::Picture(picture) => {
-            egui::Image::new((picture, place.size()))
-                .corner_radius(ROUNDING)
-                .paint_at(ui, place);
-        }
-    }
-    ui.painter().text(
-        place.center_bottom() + egui::vec2(0.0, space::MEDIUM),
-        egui::Align2::CENTER_TOP,
-        name,
-        name_font,
-        role.on_fill,
-    );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Shows `contents`, which is code to read or to copy, on a dark background.

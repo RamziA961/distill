@@ -6,6 +6,7 @@
 //! which the 3D view draws the model are not here, because the GPU draws those.
 
 mod button;
+mod card;
 mod icon;
 mod meter;
 mod palette;
@@ -16,16 +17,14 @@ mod step_slider;
 use bevy_egui::egui::{self, FontFamily, FontId, Stroke, TextStyle, style::WidgetVisuals};
 
 pub use button::Button;
+pub use card::{Art, Card, ChoiceCard};
 pub use icon::{Icon, style_windows};
 pub use meter::Meter;
 pub use palette::{
     ERROR, HOVERED, INFO, PRESSED, PRIMARY, Role, SECONDARY, SUCCESS, WARNING, axis, script,
     surface, text,
 };
-pub use parts::{
-    Art, Tone, card, choice_card, code_box, message, messages, over_view, picture, quiet, spaced,
-    tab, title,
-};
+pub use parts::{Tone, code_box, message, messages, over_view, picture, quiet, spaced, tab, title};
 pub use setting::Setting;
 pub use step_slider::StepSlider;
 

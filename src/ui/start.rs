@@ -16,7 +16,7 @@ use crate::{
     ui::{
         dialog,
         object_window::{FileRequest, OpenExample},
-        theme::{self, Art, Button, Icon, picture, space},
+        theme::{self, Art, Button, ChoiceCard, Icon, picture, space},
     },
 };
 
@@ -221,7 +221,7 @@ fn choices(
     for row in cards.chunks(in_a_row) {
         ui.horizontal(|ui| {
             for card in row {
-                let response = theme::choice_card(ui, size, card.art, card.title);
+                let response = ui.add(ChoiceCard::new(size, card.art, card.title));
                 if response.hovered() || response.has_focus() {
                     about = card.about;
                 }
