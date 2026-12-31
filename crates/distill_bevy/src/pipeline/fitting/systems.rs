@@ -15,7 +15,7 @@ use crate::{
         reads::StepReads,
         rough::{Found, Look, RoughLook},
         status::{PipelineStatus, settle},
-        wanted::{PipelineAssets, StepSet},
+        wanted::{LastWorking, PipelineAssets, StepSet},
     },
     script::ScriptSystems,
     sdf::SdfData,
@@ -61,7 +61,7 @@ fn forget_pipelines(
         };
         let mut entity = commands.entity(entity);
         entity.remove::<(Fitting, RoughLook, Forecast, GridRoom, StepReads)>();
-        entity.remove::<(StepPrograms, MeshBand, Coarsened)>();
+        entity.remove::<(StepPrograms, LastWorking, MeshBand, Coarsened)>();
         if let Some(voxelized) = voxelized
             && (coarsened || voxelized.room != Sides::ZERO || voxelized.band != MeshBand::default())
         {
@@ -295,6 +295,7 @@ struct ToFit {
     entity: Entity,
     pipeline: &'static SdfPipeline,
     programs: &'static mut StepPrograms,
+    last: &'static mut LastWorking,
     fitting: &'static mut Fitting,
     room: &'static mut GridRoom,
     reads: &'static mut StepReads,
@@ -324,6 +325,7 @@ fn fit_grids(
         entity,
         pipeline,
         mut programs,
+        mut last,
         mut fitting,
         mut room,
         mut reads,
@@ -335,7 +337,7 @@ fn fit_grids(
     } in query.iter_mut()
     {
         // What the grid needs is only known once every script has loaded.
-        let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
+        let Some(wanted) = assets.wanted(pipeline, &mut programs, &mut last) else {
             continue;
         };
         let wanted = wanted.step_set();

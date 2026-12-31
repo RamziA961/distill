@@ -16,6 +16,9 @@
 //! enough room for everything it wrote. If something changes in the meantime, another run
 //! follows.
 //!
+//! **When a step is broken.** The steps as they last all worked run instead, so that the model is
+//! never a mix of old and new ones. A run in which the GPU refuses a step is not shown.
+//!
 //! **How large its fields are.** Fields are sparse. The render world holds them in
 //! [`crate::SparseFields`], and the main world refers to each by a [`crate::sdf::FieldHandle`]. The
 //! main world decides how many bricks the pool of each step's output has, starting from the size
@@ -48,13 +51,13 @@ use super::{
     },
     reads::StepReads,
     status::{PipelineStatus, explain, settle},
-    wanted::{PipelineAssets, Wanted},
+    wanted::{LastWorking, PipelineAssets, Wanted},
 };
 use crate::{
     GridRoom, VoxelizedSdf,
     gpu::jobs::JobsDone,
     script::ScriptSystems,
-    sdf::SdfData,
+    sdf::{FieldAt, SdfData},
     steps::StepPrograms,
     voxelization::{BrickLimit, VoxelizationSystems},
 };
@@ -92,6 +95,7 @@ fn add_sdf(mut commands: Commands, voxelized: Query<(Entity, &VoxelizedSdf), Wit
                 grid: voxelized.grid,
                 sdf: voxelized.field.clone(),
                 preview: voxelized.field.clone(),
+                previewed: FieldAt::Result,
                 steepness: 1.0,
                 preview_steepness: 1.0,
                 replay: None,
@@ -114,7 +118,12 @@ type RunState<'a> = (
     Option<&'a PendingRun>,
     Option<&'a GridRoom>,
     Option<&'a Fitting>,
-    Option<(&'a SdfPipeline, &'a mut StepPrograms, &'a mut StepReads)>,
+    Option<(
+        &'a SdfPipeline,
+        &'a mut StepPrograms,
+        &'a mut LastWorking,
+        &'a mut StepReads,
+    )>,
 );
 
 /// Asks for a run of an entity's steps whenever one of these changes: what the steps compute,
@@ -138,8 +147,8 @@ fn queue_runs(
         // Without a pipeline, the result is the voxelized mesh.
         let (pipeline, wanted, reads) = match pipeline {
             None => (None, Wanted::default(), Vec::new()),
-            Some((pipeline, mut programs, mut reads)) => {
-                let Some(wanted) = assets.wanted(pipeline, &mut programs) else {
+            Some((pipeline, mut programs, mut last, mut reads)) => {
+                let Some(wanted) = assets.wanted(pipeline, &mut programs, &mut last) else {
                     settle(&mut status, false);
                     continue;
                 };
@@ -148,7 +157,9 @@ fn queue_runs(
             }
         };
         let running = wanted.running();
-        let preview = match shown(&running, pipeline.and_then(|pipeline| pipeline.preview)) {
+        explain(&mut status, wanted.problems.clone());
+        outputs.previewing = wanted.preview;
+        let preview = match shown(&running, wanted.preview) {
             Shown::Step(step) => Some(step),
             // This is shown without a field of its own.
             Shown::Result | Shown::Mesh => None,
@@ -171,7 +182,6 @@ fn queue_runs(
             // Wait for the brick counts, because they may show that the run has to be repeated
             // with more room.
             let done = pending.is_none() && outputs.is_read_back();
-            explain(&mut status, wanted);
             settle(&mut status, compiled && fitted && done);
             continue;
         }
@@ -203,22 +213,18 @@ fn queue_runs(
         ));
         outputs.asked = Some(asked);
         outputs.past_limit = None;
-        status.start(wanted);
+        status.start();
     }
 }
 
 /// The components that `receive_runs` reads and writes.
-type Received<'a> = (
-    &'a mut PipelineStatus,
-    &'a mut StepOutputs,
-    Option<&'a PendingRun>,
-);
+type Received<'a> = (&'a mut StepOutputs, Option<&'a PendingRun>);
 
 /// Starts reading back what each newly submitted run found, which decides whether it is shown.
 fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Query<Received>) {
     for (entity, generation, done) in done.take() {
         // The entity may have been despawned in the meantime.
-        let Ok((mut status, mut outputs, pending)) = query.get_mut(entity) else {
+        let Ok((mut outputs, pending)) = query.get_mut(entity) else {
             continue;
         };
         // Only the last run that was asked for says what the SDF is now. If an earlier one
@@ -241,9 +247,8 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
                 outputs.measured(run.generation, &run.measure, Some(ones));
             }
         }
-        for (step, error) in done.errors {
+        for (step, error) in &done.errors {
             error!("Cannot run step {step} of the pipeline on entity {entity:?}:\n{error}");
-            status.refuse(step, error);
         }
         // The scratch field is no longer needed, whether or not the run is shown.
         outputs.released.extend(run.scratch.clone());
@@ -256,6 +261,7 @@ fn receive_runs(mut commands: Commands, done: Res<JobsDone<Run>>, mut query: Que
                 fields: done.fields,
             },
             counts: done.count,
+            refused: !done.errors.is_empty(),
             faces: done.faces,
         });
         commands.entity(entity).remove::<PendingRun>();

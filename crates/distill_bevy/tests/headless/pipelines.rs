@@ -12,6 +12,7 @@ use distill_bevy::{
     FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData, SdfPipeline, SparseFields, StepError,
     VoxelResolution,
 };
+use distill_core::object::Operation;
 use distill_gpu::ScriptError;
 
 use super::{
@@ -75,25 +76,163 @@ fn a_step_switched_off_passes_its_input_through() {
     });
 }
 
-/// If a step cannot run, this is reported and its input is passed through. The steps after it
-/// still run.
-#[tag(slow)]
-#[test]
-fn steps_after_one_that_cannot_run_still_run() {
-    let mut app = headless_app();
-    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
-
-    take_amount_out(&mut app, &pipeline, 0);
-    update_until(&mut app, "the first step to pass its input", |world| {
-        is_offset(world, piped, 0.5)
-    });
-    let status = status(app.world(), piped);
-    assert!(status.step_error(0).is_some());
-    assert!(status.step_error(1).is_none());
+/// Previews the output of the step number `step`, or the result if it is `None`.
+fn show_step(app: &mut App, piped: Entity, step: Option<usize>) {
+    let mut pipeline = app.world_mut().get_mut::<SdfPipeline>(piped).unwrap();
+    pipeline.preview = step;
 }
 
-/// If a step that passes its input through is replaced by another such step, no run is needed.
-/// Each must still say why it does so.
+/// Waits until the pipeline has settled with the steps `broken`.
+fn settle_broken(app: &mut App, piped: Entity, broken: &[usize]) {
+    update_until(app, "the pipeline to settle", |world| {
+        let status = status(world, piped);
+        status.is_settled() && status.broken().eq(broken.iter().copied())
+    });
+}
+
+/// While a step is broken, no other change shows either. All of them do once it is mended.
+#[test]
+fn the_model_stays_as_it_was_while_a_step_is_broken() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    settle_broken(&mut app, piped, &[]);
+
+    take_amount_out(&mut app, &pipeline, 0);
+    settle_broken(&mut app, piped, &[0]);
+    let now = status(app.world(), piped);
+    assert!(now.is_older());
+    assert!(now.step_error(0).is_some() && now.step_error(1).is_none());
+    set_values(&mut app, &pipeline, 1, &[("amount", 0.4)]);
+    settle_broken(&mut app, piped, &[0]);
+    assert_offset(app.world(), piped, 0.75);
+
+    // A step that is switched off is not in the way.
+    edit_pipeline(&mut app, &pipeline, |p| p.steps[0].enabled = false);
+    settle_broken(&mut app, piped, &[]);
+    assert!(!status(app.world(), piped).is_older());
+    assert_offset(app.world(), piped, 0.4);
+}
+
+/// The same for a step whose script no longer compiles, though an earlier version of it did.
+#[test]
+fn a_script_that_does_not_compile_holds_back_the_other_steps() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    settle_broken(&mut app, piped, &[]);
+
+    edit_script(&mut app, &pipeline, 0, |text| {
+        text.replace("d - amount", "d -")
+    });
+    set_values(&mut app, &pipeline, 1, &[("amount", 0.4)]);
+    settle_broken(&mut app, piped, &[0]);
+    assert_offset(app.world(), piped, 0.75);
+    edit_script(&mut app, &pipeline, 0, |text| {
+        text.replace("d -", "d - amount")
+    });
+    settle_broken(&mut app, piped, &[]);
+    assert_offset(app.world(), piped, 0.65);
+}
+
+/// The model still has two steps after a broken one is put before them. The previewed step is then one
+/// that the model does not have, so the preview stays as it was as well.
+#[test]
+fn a_broken_step_that_is_added_changes_nothing() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    show_step(&mut app, piped, Some(0));
+    settle_broken(&mut app, piped, &[]);
+    let shown = |app: &App| {
+        let sdf = app.world().get::<SdfData>(piped).unwrap();
+        (sdf.preview.clone(), sdf.previewed, sdf.steps())
+    };
+    let before = shown(&app);
+    assert_eq!(before.1, FieldAt::Step(0));
+
+    let broken = step_with(
+        &mut app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return d -; }",
+        &[],
+    );
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.insert(0, broken));
+    show_step(&mut app, piped, Some(2));
+    settle_broken(&mut app, piped, &[0]);
+    assert_offset(app.world(), piped, 0.75);
+    assert!(shown(&app) == before, "the preview changed");
+
+    // The result can always be shown.
+    show_step(&mut app, piped, None);
+    settle_broken(&mut app, piped, &[0]);
+    assert_eq!(shown(&app).1, FieldAt::Result);
+}
+
+/// Another step can be previewed while one is broken. That choice is kept if a step is added then.
+/// Built-in steps that change places are not taken for each other.
+#[test]
+fn the_preview_can_change_while_a_step_is_broken() {
+    let mut app = headless_app();
+    let offset = step_with(&mut app, OFFSET, &[("amount", 0.25)]);
+    let operations = [Operation::TrueDistances, Operation::RemoveCrumbs];
+    let mut steps = vec![offset];
+    steps.extend(operations.map(PipelineStep::built_in));
+    let pipeline = add_pipeline(&mut app, steps);
+    let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
+    settle_broken(&mut app, piped, &[]);
+    take_amount_out(&mut app, &pipeline, 0);
+    settle_broken(&mut app, piped, &[0]);
+    let previewed = |app: &App| app.world().get::<SdfData>(piped).unwrap().previewed;
+
+    show_step(&mut app, piped, Some(1));
+    settle_broken(&mut app, piped, &[0]);
+    assert_eq!(previewed(&app), FieldAt::Step(1));
+
+    edit_pipeline(&mut app, &pipeline, |p| p.steps.swap(1, 2));
+    show_step(&mut app, piped, Some(2));
+    settle_broken(&mut app, piped, &[0]);
+    assert_eq!(previewed(&app), FieldAt::Step(1));
+}
+
+/// While the grid is replaced, the previewed step stays the same one.
+#[test]
+fn a_new_grid_keeps_the_previewed_step() {
+    let mut app = headless_app();
+    let (piped, _) = two_offsets(&mut app, 0.25, 0.5);
+    show_step(&mut app, piped, Some(0));
+    settle_broken(&mut app, piped, &[]);
+    let before = app.world().get::<SdfData>(piped).unwrap().grid;
+    (app.world_mut())
+        .resource_mut::<distill_bevy::VoxelResolution>()
+        .0 /= 2;
+    update_until(&mut app, "the new grid", |world| {
+        let sdf = world.get::<SdfData>(piped).unwrap();
+        assert_eq!(sdf.previewed, FieldAt::Step(0));
+        sdf.grid != before && is_settled(world, piped)
+    });
+}
+
+/// The mesh is voxelized on another grid here, so the steps that last worked have to run again.
+#[tag(slow)]
+#[test]
+fn the_last_working_steps_run_again_on_a_new_grid() {
+    let mut app = headless_app();
+    let (piped, pipeline) = two_offsets(&mut app, 0.25, 0.5);
+    settle_broken(&mut app, piped, &[]);
+    take_amount_out(&mut app, &pipeline, 0);
+    settle_broken(&mut app, piped, &[0]);
+
+    let before = app.world().get::<SdfData>(piped).unwrap().grid;
+    app.world_mut()
+        .resource_mut::<distill_bevy::VoxelResolution>()
+        .0 /= 2;
+    update_until(&mut app, "the new grid", |world| {
+        world
+            .get::<SdfData>(piped)
+            .is_some_and(|sdf| sdf.grid != before)
+            && status(world, piped).is_settled()
+    });
+    assert_offset(app.world(), piped, 0.75);
+}
+
+/// If nothing has to run again, the status still follows the steps.
 #[test]
 fn a_steps_error_follows_it_when_nothing_runs_again() {
     let mut app = headless_app();
@@ -115,10 +254,11 @@ fn a_steps_error_follows_it_when_nothing_runs_again() {
     });
 }
 
-/// The GPU refuses this step, because its array has no elements. The step passes its input
-/// through and says why. It runs once its value is one that the GPU accepts.
+/// The GPU refuses the first step if its array has no elements, which is only found when it is
+/// built. No step runs then, until the value is one that the GPU accepts. If it is refused later,
+/// the model stays as it was.
 #[test]
-fn a_step_the_gpu_refuses_passes_its_input_through() {
+fn a_step_the_gpu_refuses_is_broken() {
     let mut app = headless_app();
     let sized = step_with(
         &mut app,
@@ -130,22 +270,31 @@ fn a_step_the_gpu_refuses_passes_its_input_through() {
     let offset = step_with(&mut app, OFFSET, &[("amount", 0.15)]);
     let pipeline = add_pipeline(&mut app, vec![sized, offset]);
     let piped = piped_sphere(&mut app, SdfPipeline::new(pipeline.clone()));
-    let settle = |app: &mut App| {
-        update_until(app, "the pipeline to settle", |world| {
-            is_settled(world, piped)
-        });
-    };
-    settle(&mut app);
-    let refused = status(app.world(), piped).step_error(0);
+    settle_broken(&mut app, piped, &[0]);
+    let now = status(app.world(), piped);
+    let refused = now.step_error(0);
     assert!(
         matches!(refused, Some(StepError::Script(ScriptError::Pipeline(_)))),
         "{refused:?}"
     );
-    assert_offset(app.world(), piped, 0.15);
+    assert!(!now.is_older());
+    assert_offset(app.world(), piped, 0.0);
 
     set_values(&mut app, &pipeline, 0, &[("size", 4.0)]);
-    settle(&mut app);
-    assert!(status(app.world(), piped).step_error(0).is_none());
+    settle_broken(&mut app, piped, &[]);
+    assert_offset(app.world(), piped, 0.25);
+
+    set_values(&mut app, &pipeline, 0, &[("size", 0.0)]);
+    set_values(&mut app, &pipeline, 1, &[("amount", 0.3)]);
+    update_until(&mut app, "the pipeline to settle", |world| {
+        // There is nothing to read while the grid is being replaced.
+        if try_read_back_at(world, piped, FieldAt::Result).is_some() {
+            assert_offset(world, piped, 0.25);
+        }
+        is_settled(world, piped)
+    });
+    settle_broken(&mut app, piped, &[0]);
+    assert!(status(app.world(), piped).is_older());
     assert_offset(app.world(), piped, 0.25);
 }
 
@@ -183,20 +332,14 @@ fn the_preview_shows_the_chosen_step() {
     let (result, preview) = sdf(app.world());
     assert_eq!(preview, result, "the last step by default");
 
-    app.world_mut()
-        .get_mut::<SdfPipeline>(piped)
-        .unwrap()
-        .preview = Some(0);
+    show_step(&mut app, piped, Some(0));
     update_until(&mut app, "the preview to change", |world| {
         let (result, preview) = sdf(world);
         preview != result
     });
     assert_offset(app.world(), piped, 0.75);
 
-    app.world_mut()
-        .get_mut::<SdfPipeline>(piped)
-        .unwrap()
-        .preview = None;
+    show_step(&mut app, piped, None);
     update_until(&mut app, "the preview to return", |world| {
         let (result, preview) = sdf(world);
         preview == result

@@ -54,7 +54,8 @@ impl Plugin for PipelinePlugin {
     crate::GridRoom,
     reads::StepReads,
     fitting::Fitting,
-    crate::steps::StepPrograms
+    crate::steps::StepPrograms,
+    wanted::LastWorking
 )]
 pub struct SdfPipeline {
     /// The steps to run.

@@ -15,7 +15,7 @@ use distill_bevy::{FieldAt, Pipeline, PipelineStatus, PipelineStep, SdfData, Sdf
 use distill_core::{Aabb, ModelUnit, object::SourceFile};
 use distill_protocol::Side;
 
-use super::{History, OpenObject};
+use super::{History, OpenObject, refuse_broken};
 use crate::{error::UserError, lengths, measure::Reading};
 
 /// The model that a step added now would start from.
@@ -51,12 +51,13 @@ pub struct ResultSize {
 
 /// Gives access to the size of the result.
 #[derive(SystemParam)]
-pub struct ModelSize<'w> {
+pub struct ModelSize<'w, 's> {
     result: ResMut<'w, ResultSize>,
     history: Res<'w, History>,
+    statuses: Query<'w, 's, &'static PipelineStatus>,
 }
 
-impl ModelSize<'_> {
+impl ModelSize<'_, '_> {
     /// The extent of the result of `object`, whose steps are `steps`, or its work box while the
     /// result is empty. This fails as not ready in the same way as [`Self::solid`].
     pub fn of(&mut self, object: &OpenObject, steps: &[PipelineStep]) -> Result<Extent, UserError> {
@@ -115,7 +116,7 @@ impl ModelSize<'_> {
 
     /// The box around the result of `object`, whose steps are `steps`, or `None` if there is no
     /// solid. If it is not known yet, this fails as not ready, and starts a measurement. Ask
-    /// again in each frame until it succeeds.
+    /// again in each frame until it succeeds. While a step is broken, it cannot be known.
     fn solid(
         &mut self,
         object: &OpenObject,
@@ -130,6 +131,9 @@ impl ModelSize<'_> {
                 UserError::new(format!("The model could not be measured: {error}"))
             }),
             _ => {
+                if let Ok(status) = self.statuses.get(object.model) {
+                    refuse_broken(status, steps)?;
+                }
                 self.result.asked = true;
                 Err(UserError::not_ready(
                     "The model is still being measured. Try again once its steps have run.",
@@ -217,6 +221,7 @@ pub(super) fn measure_result(
     }
     if let Ok((sdf, status)) = models.get(version.0)
         && status.is_settled()
+        && status.broken().next().is_none()
         && let Some(pending) = sdf.start_read_back_at(FieldAt::Result, &device, &queue)
     {
         size.reading = Some((version, Reading::new(pending)));

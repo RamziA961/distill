@@ -12,7 +12,7 @@ use bevy::{
     },
 };
 use bevy_remote::{BrpError, BrpResult};
-use distill_bevy::{FieldAt, RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
+use distill_bevy::{RaymarchRenderTarget, SdfData, SdfPipeline, SectionPlane};
 use distill_core::Field;
 use distill_protocol::{Lighting, Region, RenderParams, Screenshot, Subject};
 use serde_json::Value;
@@ -181,8 +181,8 @@ pub(super) fn capture_renders(
     }
 }
 
-/// The entity of the model, its pipeline and its result.
-type Model = (Entity, &'static SdfPipeline, &'static SdfData);
+/// The entity of the model, and its result.
+type Model = (Entity, &'static SdfData);
 
 /// The source mesh that is drawn next to the result, with its parent, its bounds and its
 /// position.
@@ -194,7 +194,7 @@ type Preview = (&'static RaymarchRenderTarget, &'static GlobalTransform);
 /// What a render can show.
 #[derive(SystemParam)]
 pub(super) struct Subjects<'w, 's> {
-    models: Query<'w, 's, Model>,
+    models: Query<'w, 's, Model, With<SdfPipeline>>,
     previews: Query<'w, 's, Preview>,
     sources: Query<'w, 's, Source, With<RenderedSource>>,
     device: Res<'w, RenderDevice>,
@@ -258,7 +258,7 @@ impl Subjects<'_, '_> {
     /// leaked past its bricks, this is the grid that it is on. A picture then helps to see why.
     fn result(
         &self,
-        (model, pipeline, sdf): (Entity, &SdfPipeline, &SdfData),
+        (model, sdf): (Entity, &SdfData),
         region: &Region,
     ) -> Result<Framed, BrpError> {
         let (_, place) = self
@@ -266,8 +266,7 @@ impl Subjects<'_, '_> {
             .iter()
             .find(|(target, _)| target.source_entity == model)
             .ok_or_else(|| refused("The result is not computed yet."))?;
-        let at = pipeline.preview.map_or(FieldAt::Result, FieldAt::Step);
-        let framed = match read_field(sdf, at, &self.device, &self.queue) {
+        let framed = match read_field(sdf, sdf.previewed, &self.device, &self.queue) {
             Ok(read) => {
                 let field = Field::sparse(&read);
                 Framed::new(|region| field.extent(region), region, place)
@@ -281,11 +280,7 @@ impl Subjects<'_, '_> {
     }
 
     /// The source mesh next to the result.
-    fn source(
-        &self,
-        (model, ..): (Entity, &SdfPipeline, &SdfData),
-        region: &Region,
-    ) -> Result<Framed, BrpError> {
+    fn source(&self, (model, _): (Entity, &SdfData), region: &Region) -> Result<Framed, BrpError> {
         let (_, bounds, place) = self
             .sources
             .iter()

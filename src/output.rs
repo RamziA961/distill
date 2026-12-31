@@ -11,7 +11,9 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
     tasks::block_on,
 };
-use distill_bevy::{ExactMesher, FieldAt, FieldSource, NotExact, Pipeline, SdfData, SdfPipeline};
+use distill_bevy::{
+    ExactMesher, FieldAt, FieldSource, NotExact, Pipeline, PipelineStatus, SdfData, SdfPipeline,
+};
 use distill_core::{Field, ModelUnit, SparseField};
 use distill_gpu::{PendingSparseRead, ReadbackError};
 use distill_protocol::{MeshFormat, MeshReport, SliceKind};
@@ -19,7 +21,7 @@ use distill_protocol::{MeshFormat, MeshReport, SliceKind};
 use crate::{
     error::UserError,
     files::{self, Pack, Writer},
-    object::OpenObject,
+    object::{OpenObject, refuse_broken},
 };
 
 mod background;
@@ -156,6 +158,8 @@ fn start_export(
             ..
         }
     );
+    let broken = world.run_system_cached(refuse_broken_models);
+    broken.map_err(|error| UserError::new(format!("The export could not start: {error}")))??;
     let copies = start_copies(world, sharp_edges)?;
     let object = world.get_resource::<OpenObject>();
     let exporting = Exporting {
@@ -164,6 +168,19 @@ fn start_export(
         object: object.map(|object| object.export_name().to_string()),
     };
     Ok((copies, exporting))
+}
+
+/// Fails if a step of a model is broken.
+fn refuse_broken_models(
+    models: Query<(&SdfPipeline, &PipelineStatus)>,
+    pipelines: Res<Assets<Pipeline>>,
+) -> Result<(), UserError> {
+    for (pipeline, status) in &models {
+        if let Some(pipeline) = pipelines.get(&pipeline.pipeline) {
+            refuse_broken(status, &pipeline.steps)?;
+        }
+    }
+    Ok(())
 }
 
 /// Starts to copy every computed SDF from the GPU, without waiting for it. If `sharp_edges` is set,

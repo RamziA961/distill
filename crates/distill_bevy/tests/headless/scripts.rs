@@ -45,17 +45,18 @@ fn values_set_parameters_and_changing_them_reruns() {
     });
 }
 
-/// If a parameter has no value, this is reported and the step passes its input through.
+/// If a parameter has no value, this is reported and the model stays as it was.
 #[test]
-fn a_missing_value_passes_the_input_through() {
+fn a_missing_value_leaves_the_model_as_it_was() {
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, pipeline) = one_step(&mut app, PipelineStep::new(script));
 
     take_amount_out(&mut app, &pipeline, 0);
     update_until(&mut app, "the missing value to be reported", |world| {
-        step_error(world, piped) && is_offset(world, piped, 0.0)
+        step_error(world, piped)
     });
+    assert_offset(app.world(), piped, 0.25);
 }
 
 /// If the script's source changes, as when its file is saved, the new version runs.
@@ -75,8 +76,7 @@ fn editing_the_script_reruns_it() {
     });
 }
 
-/// If a new version does not compile, this is reported and the last version that did compile
-/// keeps running.
+/// If a new version does not compile, this is reported and the model stays as it was.
 #[test]
 fn a_broken_edit_keeps_the_last_version() {
     let mut app = headless_app();
@@ -100,9 +100,9 @@ fn a_broken_edit_keeps_the_last_version() {
     assert_offset(app.world(), piped, 0.25);
 }
 
-/// A script that never compiled passes its input through, and says why.
+/// Without a version of the steps that worked, there is only the mesh that they start from.
 #[test]
-fn a_script_that_never_compiles_passes_the_input_through() {
+fn a_script_that_never_compiles_leaves_the_mesh() {
     let mut app = headless_app();
     let script = add_script(
         &mut app,
@@ -113,10 +113,9 @@ fn a_script_that_never_compiles_passes_the_input_through() {
     assert_offset(app.world(), piped, 0.0);
 }
 
-/// If a script is removed while a step still refers to it, the step passes its input through.
-/// Otherwise its last result would stay, with nothing to explain why.
+/// If a script is removed while a step still refers to it, the step is broken, and says so.
 #[test]
-fn removing_the_script_asset_passes_the_input_through() {
+fn removing_the_script_asset_breaks_the_step() {
     let mut app = headless_app();
     let script = add_script(&mut app, OFFSET);
     let (piped, _) = one_step(&mut app, PipelineStep::new(script.clone()));
@@ -124,9 +123,10 @@ fn removing_the_script_asset_passes_the_input_through() {
     app.world_mut()
         .resource_mut::<Assets<ScriptSource>>()
         .remove(&script);
-    update_until(&mut app, "the voxelized mesh to return", |world| {
-        step_error(world, piped) && is_offset(world, piped, 0.0)
+    update_until(&mut app, "the step to be broken", |world| {
+        step_error(world, piped)
     });
+    assert_offset(app.world(), piped, 0.25);
 }
 
 /// The examples are loaded from `.distill.wesl` files by the script loader. Bevy's own shader

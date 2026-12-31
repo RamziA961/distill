@@ -8,7 +8,6 @@ use distill_core::SdfGrid;
 use distill_gpu::{Band, SteepnessProbe};
 
 use super::{
-    SdfPipeline,
     counts::Counting,
     fields::{Shown, shown},
     job::PendingRun,
@@ -18,7 +17,7 @@ use super::{
 use crate::{
     VoxelizedSdf,
     preview::MAX_MARCH_STEEPNESS,
-    sdf::{FieldHandle, FieldId, SdfData},
+    sdf::{FieldAt, FieldHandle, FieldId, SdfData},
 };
 
 /// What a run is asked for. This is compared to decide whether the steps have to run again.
@@ -58,6 +57,8 @@ pub(super) struct StepOutputs {
     pub(super) released: Vec<FieldHandle>,
     /// Which steps run, as they were last asked for.
     pub(super) running: Vec<bool>,
+    /// The one of these steps whose output is previewed, if it is not the last.
+    pub(super) previewing: Option<usize>,
     /// What the last run was asked for. If this is `None`, the steps run again in any case.
     pub(super) asked: Option<Asked>,
     /// The number of bricks that the last run took, if that was more than the limit at the time.
@@ -252,10 +253,9 @@ pub(super) fn read_steepness(
 /// If a run has been asked to write a field since it was last measured, the field is marched as
 /// carefully as any unknown field. What is reported is its last measurement or, before the first
 /// one, the steepness of a distance.
-pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Option<&SdfPipeline>)>) {
-    for (mut sdf, outputs, pipeline) in query.iter_mut() {
-        let asked = pipeline.and_then(|pipeline| pipeline.preview);
-        let preview = match shown(&outputs.running, asked) {
+pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs)>) {
+    for (mut sdf, outputs) in query.iter_mut() {
+        let preview = match shown(&outputs.running, outputs.previewing) {
             Shown::Result => sdf.sdf.clone(),
             Shown::Mesh => outputs.mesh.clone().unwrap_or_else(|| sdf.preview.clone()),
             Shown::Step(step) => match &outputs.previewed {
@@ -275,6 +275,13 @@ pub(super) fn update_preview(mut query: Query<(&mut SdfData, &StepOutputs, Optio
         };
         if sdf.preview != preview {
             sdf.preview = preview;
+        }
+        // A step past the end stands for the last one.
+        let step = (outputs.previewing).filter(|&step| step < outputs.running.len());
+        let at = step.map_or(FieldAt::Result, FieldAt::Step);
+        // While the mesh is voxelized again, no steps have been asked for yet, and what is drawn stays.
+        if outputs.asked.is_some() && sdf.previewed != at {
+            sdf.previewed = at;
         }
         if sdf.steepness != result || sdf.preview_steepness != previewed {
             sdf.steepness = result;

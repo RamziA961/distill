@@ -64,16 +64,11 @@ impl Problems {
         holes: bool,
     ) -> Self {
         let mut problems = Self::default();
-        if let Some(error) = compile {
-            problems.add(text, error);
-        }
-        match step {
-            // If the current version does not compile, this error is about the last version that
-            // did.
-            Some(StepError::Script(_)) if compile.is_some() => {}
-            Some(StepError::Script(error)) => problems.add(text, error),
-            Some(error) => problems.elsewhere.push(error.to_string()),
-            None => {}
+        match (compile, step) {
+            // This also says why the step does not run.
+            (Some(error), _) | (None, Some(StepError::Script(error))) => problems.add(text, error),
+            (None, Some(error)) => problems.elsewhere.push(error.to_string()),
+            (None, None) => {}
         }
         if holes && let Some(span) = declaration(text, &Token::KwFn, ENTRY_FUNCTION) {
             problems.notes.push(Note {

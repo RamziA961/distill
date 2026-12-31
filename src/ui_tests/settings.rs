@@ -170,6 +170,9 @@ fn pointing_at_the_icon_by_the_detail_says_how_to_choose_it() {
     let icon = app.drawn().get_by_label(Icon::Hint.glyph()).0;
     let place = icon.bounding_box().unwrap();
     let at = egui::pos2(place.x0 as f32 + 4.0, place.y0 as f32 + 4.0);
+    // A hint never opens if the pointer comes to rest within a tenth of a second of a click.
+    let clicked = Instant::now();
+    app.run_until(|_| clicked.elapsed() > Duration::from_millis(200));
     app.send(egui::Event::PointerMoved(at));
     // It takes a moment to open.
     app.run_until(|app| advice(app));

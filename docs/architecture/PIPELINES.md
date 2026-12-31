@@ -25,8 +25,8 @@ flowchart LR
 ## Scripts
 
 Scripts are Bevy assets with the extension `.distill.wesl`. A script is compiled whenever it
-is loaded or changed. If an edit breaks it, the last version that compiled keeps running,
-and the error is kept in the `Scripts` resource.
+is loaded or changed. If an edit breaks it, the error is kept in the `Scripts` resource, and
+the pipeline [stays as it was](#pipelines).
 
 Scripts import the shared modules of the `distill` package: `script`, `sdf`, `space`,
 `noise`, `pattern` and `lattice`. Their reference is generated from the comments in these
@@ -53,8 +53,15 @@ everything it needs, a change to the app's ready-made steps never changes a save
 no step depends on the model's size while it runs. If the current result has not been
 measured yet, the command to add one is refused as not ready.
 
-A step that is switched off passes its input through unchanged. So does a step that the GPU
-rejects, and its error is put in the entity's `PipelineStatus`.
+A step that is switched off passes its input through unchanged.
+
+**The model is always what one whole pipeline makes.** A step is broken if its script does
+not compile, a value does not suit it, or the GPU refuses it. None of the current steps run
+then. The steps from when all of them last worked run instead, also if the grid changes. If
+the steps have never all worked, there is only what they start from. `PipelineStatus` says
+which steps are broken, and exports are refused, as is setting the model's size. The other
+steps wait as well because the model would otherwise be a mix of old and new sizes, which
+might look right.
 
 ## Runs
 

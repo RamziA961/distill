@@ -7,10 +7,16 @@ use std::{
 };
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use distill_core::{ModelUnit, object::BuiltIn};
+use distill_core::{
+    ModelUnit,
+    object::{BuiltIn, Operation},
+};
 use distill_gpu::ScriptValues;
 
-use super::{Pipeline, PipelineStep, SdfPipeline, StepKind, status::StepError};
+use super::{
+    Pipeline, PipelineStep, SdfPipeline, StepKind,
+    status::{Problems, StepError},
+};
 use crate::{
     ScriptSource, Scripts,
     steps::{StepProgram, StepPrograms},
@@ -19,7 +25,7 @@ use crate::{
 /// What a step computes. This is compared to decide whether the step has to run again.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub(super) enum StepKey {
-    /// Passes its input through, because it is switched off or cannot run.
+    /// Passes its input through, because it is switched off or the steps have never all worked.
     Pass,
     Script {
         script: AssetId<ScriptSource>,
@@ -72,9 +78,10 @@ pub(crate) struct StepSet {
     pub(super) numbers: Arc<[usize]>,
 }
 
-/// What a step does, or why it passes its input through.
+/// What a step does.
+#[derive(Clone)]
 pub(super) enum StepPlan {
-    Pass(Option<StepError>),
+    Pass,
     Run(Arc<StepProgram>),
 }
 
@@ -82,8 +89,79 @@ impl StepPlan {
     /// What the step runs, or `None` if it passes its input through.
     pub(super) fn program(&self) -> Option<&Arc<StepProgram>> {
         match self {
-            Self::Pass(_) => None,
+            Self::Pass => None,
             Self::Run(program) => Some(program),
+        }
+    }
+}
+
+/// The steps of an entity as they were when all of them last worked. They keep running while one of
+/// the current steps is broken, so that the model is always what one whole pipeline makes.
+#[derive(Component, Default)]
+pub(crate) struct LastWorking(Option<Working>);
+
+struct Working {
+    pipeline: AssetId<Pipeline>,
+    /// What each step was, to tell whether the current steps are still the same ones.
+    identities: Vec<StepIdentity>,
+    steps: Vec<(StepKey, StepPlan)>,
+    /// The one of `steps` that is previewed.
+    preview: Option<usize>,
+}
+
+/// What stays the same about a step while its script and its values are edited.
+#[derive(PartialEq)]
+enum StepIdentity {
+    Script(AssetId<ScriptSource>),
+    BuiltIn(Operation),
+}
+
+impl From<&PipelineStep> for StepIdentity {
+    fn from(step: &PipelineStep) -> Self {
+        match &step.kind {
+            StepKind::Script(script) => Self::Script(script.id()),
+            StepKind::BuiltIn(built_in) => Self::BuiltIn(built_in.operation()),
+        }
+    }
+}
+
+impl LastWorking {
+    /// The steps that last worked, if they were those of `pipeline`.
+    fn of(&self, pipeline: AssetId<Pipeline>) -> Option<&Working> {
+        self.0.as_ref().filter(|last| last.pipeline == pipeline)
+    }
+
+    /// What is wanted instead of the steps of `pipeline`, of which some are broken: see `errors`.
+    /// `identities` says what these steps are, and `preview` is the one that is previewed.
+    fn instead_of(
+        &mut self,
+        pipeline: AssetId<Pipeline>,
+        identities: &[StepIdentity],
+        preview: Option<usize>,
+        errors: Vec<Option<StepError>>,
+    ) -> Wanted {
+        let last = self.0.as_mut().filter(|last| last.pipeline == pipeline);
+        let older = last.is_some();
+        let (steps, preview) = match last {
+            Some(last) => {
+                // If steps were added, removed or moved, the number may now be that of another step,
+                // and the preview stays as it was. The result can always be shown.
+                if preview.is_none() || last.identities == identities {
+                    last.preview = preview;
+                }
+                (last.steps.clone(), last.preview)
+            }
+            // These steps have never all worked, so there is no model that they make.
+            None => (vec![(StepKey::Pass, StepPlan::Pass); errors.len()], None),
+        };
+        Wanted {
+            steps,
+            preview,
+            problems: Problems {
+                pipeline: None,
+                steps: errors,
+                older,
+            },
         }
     }
 }
@@ -91,10 +169,12 @@ impl StepPlan {
 /// What an entity's pipeline should compute now. Without a pipeline, this is nothing.
 #[derive(Default)]
 pub(super) struct Wanted {
-    /// Why the pipeline itself cannot run, if that is the case.
-    pub(super) error: Option<StepError>,
-    /// Each step's key and plan.
+    /// Each step's key and plan. While a step is broken, these are the steps that last worked.
     pub(super) steps: Vec<(StepKey, StepPlan)>,
+    /// The one of these steps whose output is previewed.
+    pub(super) preview: Option<usize>,
+    /// What is wrong with the pipeline as it is now.
+    pub(super) problems: Problems,
 }
 
 impl Wanted {
@@ -145,17 +225,28 @@ impl PipelineAssets<'_> {
     /// What `pipeline` should compute now, or `None` while it or one of its scripts is still
     /// loading. If a step's script has not changed, its GPU pipelines are taken from `programs`.
     /// Afterwards, `programs` holds those of the current steps.
+    ///
+    /// If all steps work, `last` becomes these steps. If one is broken, the steps in `last` are what
+    /// is wanted instead.
     pub(super) fn wanted(
         &self,
         pipeline: &SdfPipeline,
         programs: &mut StepPrograms,
+        last: &mut LastWorking,
     ) -> Option<Wanted> {
-        let model_unit = pipeline.model_unit;
+        let SdfPipeline {
+            model_unit,
+            preview,
+            ..
+        } = *pipeline;
         let id = pipeline.pipeline.id();
         let Some(pipeline) = self.pipelines.get(id) else {
             let loading = self.asset_server.load_state(id).is_loading();
             return (!loading).then(|| Wanted {
-                error: Some(StepError::PipelineNotLoaded),
+                problems: Problems {
+                    pipeline: Some(StepError::PipelineNotLoaded),
+                    ..default()
+                },
                 ..default()
             });
         };
@@ -163,60 +254,91 @@ impl PipelineAssets<'_> {
             .steps
             .iter()
             .map(|step| self.wanted_step(step, model_unit, programs))
-            .collect::<Option<_>>()?;
-        let wanted = Wanted { error: None, steps };
-        programs.hold(wanted.programs().cloned());
-        Some(wanted)
+            .collect::<Option<Vec<_>>>()?;
+        // A program that the GPU refused is held as well. Otherwise it would be built again, only
+        // to be refused again.
+        let last_steps = last.of(id).map_or(&[][..], |last| &last.steps);
+        let held = steps.iter().flatten().chain(last_steps);
+        programs.hold(held.filter_map(|(_, plan)| plan.program().cloned()));
+
+        let steps: Vec<_> = steps
+            .into_iter()
+            .map(|step| {
+                let step = step?;
+                let refusal = step.1.program().and_then(|program| program.refusal());
+                refusal.map_or(Ok(step), |error| Err(error.into()))
+            })
+            .collect();
+        let errors = steps.iter().map(|step| step.as_ref().err().cloned());
+        let errors: Vec<_> = errors.collect();
+        let identities: Vec<_> = pipeline.steps.iter().map(StepIdentity::from).collect();
+        let Ok(steps) = steps.into_iter().collect::<Result<Vec<_>, _>>() else {
+            return Some(last.instead_of(id, &identities, preview, errors));
+        };
+
+        // Until the GPU has accepted every step, one of them may still turn out to be broken.
+        let mut running = steps.iter().filter_map(|(_, plan)| plan.program());
+        if running.all(|program| program.is_accepted()) {
+            last.0 = Some(Working {
+                pipeline: id,
+                identities,
+                steps: steps.clone(),
+                preview,
+            });
+        }
+        Some(Wanted {
+            steps,
+            preview,
+            problems: Problems {
+                steps: errors,
+                ..default()
+            },
+        })
     }
 
-    /// What `step` should compute now on a model whose units are `model_unit` long, or `None`
-    /// while its script is still loading.
+    /// What `step` should compute now on a model whose units are `model_unit` long, or why it cannot.
+    /// This is `None` while its script is still loading.
     fn wanted_step(
         &self,
         step: &PipelineStep,
         model_unit: Option<ModelUnit>,
         programs: &StepPrograms,
-    ) -> Option<(StepKey, StepPlan)> {
+    ) -> Option<Result<(StepKey, StepPlan), StepError>> {
         if !step.enabled {
-            return Some((StepKey::Pass, StepPlan::Pass(None)));
+            return Some(Ok((StepKey::Pass, StepPlan::Pass)));
         }
         match &step.kind {
             StepKind::Script(script) => self.wanted_script(script, model_unit, programs),
-            StepKind::BuiltIn(built_in) => Some((
+            StepKind::BuiltIn(built_in) => Some(Ok((
                 StepKey::BuiltIn(built_in.clone()),
                 StepPlan::Run(Arc::new(StepProgram::built_in(built_in))),
-            )),
+            ))),
         }
     }
 
-    /// What a step that runs the script `source` should compute now, or `None` while the script
-    /// is still loading.
+    /// What a step that runs the script `source` should compute now, or why it cannot. This is `None`
+    /// while the script is still loading.
     fn wanted_script(
         &self,
         source: &Handle<ScriptSource>,
         model_unit: Option<ModelUnit>,
         programs: &StepPrograms,
-    ) -> Option<(StepKey, StepPlan)> {
-        let pass = |error| Some((StepKey::Pass, StepPlan::Pass(Some(error))));
+    ) -> Option<Result<(StepKey, StepPlan), StepError>> {
         let id = source.id();
         let compiled = self.scripts.get(id);
+        if compiled.is_some_and(|compiled| compiled.error().is_some()) {
+            return Some(Err(StepError::DoesNotCompile));
+        }
         let Some((revision, script)) = compiled.and_then(|compiled| compiled.latest()) else {
-            return match compiled {
-                Some(_) => pass(StepError::NoVersionCompiles),
-                // Wait if a version may compile soon. The script is either still loading, or it
-                // has loaded and compiles in this frame.
-                None if self.sources.contains(id)
-                    || self.asset_server.load_state(id).is_loading() =>
-                {
-                    None
-                }
-                // The script failed to load, or was removed.
-                None => pass(StepError::ScriptNotLoaded),
-            };
+            // Wait if it may compile soon. It is either still loading, or it has loaded and compiles
+            // in this frame. Otherwise it failed to load, or was removed.
+            let waiting =
+                self.sources.contains(id) || self.asset_server.load_state(id).is_loading();
+            return (!waiting).then_some(Err(StepError::ScriptNotLoaded));
         };
         let values = match script.values_on(model_unit, &[]) {
             Ok(values) => values,
-            Err(error) => return pass(error.into()),
+            Err(error) => return Some(Err(error.into())),
         };
         let key = StepKey::Script {
             script: id,
@@ -225,7 +347,7 @@ impl PipelineAssets<'_> {
             values: values.clone(),
         };
         let program = StepProgram::Script(programs.get(script, values));
-        Some((key, StepPlan::Run(Arc::new(program))))
+        Some(Ok((key, StepPlan::Run(Arc::new(program)))))
     }
 
     /// Whether the current text of every enabled step's script has compiled, or failed to. If a

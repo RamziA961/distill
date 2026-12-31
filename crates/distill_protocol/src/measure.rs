@@ -11,7 +11,7 @@ use crate::{Bounds, LengthUnit, Shape};
 #[serde(deny_unknown_fields)]
 pub struct MeasureParams {
     /// The step, counted from 0, after which to measure the model. By default, the pipeline's
-    /// result is measured. Use this to place a later step on what the steps before it made.
+    /// result is measured. While a step is broken, this counts the steps that last worked. Use this to place a later step on what the steps before it made.
     #[serde(default)]
     pub step: Option<usize>,
     /// Regions in which to find the box around the solid.

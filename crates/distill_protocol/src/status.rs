@@ -155,6 +155,11 @@ pub struct PipelineStatus {
     pub steps: Vec<StepStatus>,
     /// The step whose output the preview shows, or none if it shows the result.
     pub preview: Option<usize>,
+    /// Whether the model is not what these steps make, because one of them is broken. It is then
+    /// still the model from when all steps last worked. If they never have, it is only what they
+    /// start from. This includes renders and measurements. Exports are refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
     /// Why the pipeline could not run at all, if that happened.
     pub error: Option<String>,
     /// How steep the result is: the most that its value changes over the width of a voxel,
@@ -193,11 +198,10 @@ pub struct StepStatus {
     pub built_in: Option<Operation>,
     /// Whether the step is on. A step that is off passes its input through.
     pub enabled: bool,
-    /// Why the latest version of the script does not compile. The last version that compiled
-    /// keeps running.
+    /// Why the script does not compile. The model then stays as it was: see `outdated`.
     pub compile_error: Option<CompileError>,
-    /// Why the step could not run with its current values. The step then passes its input
-    /// through.
+    /// Why the step cannot run with its current values. The model then stays as it was: see
+    /// `outdated`.
     pub step_error: Option<String>,
     /// Whether the step moved the surface further than the field holds exact values for, even
     /// after it was given more of them. Where that happens, the output is interpolated from

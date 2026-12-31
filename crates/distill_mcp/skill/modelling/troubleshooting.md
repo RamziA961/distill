@@ -4,6 +4,10 @@
   rays that meet the inside at the grid's edge, which should be outside: the mesh has holes
   the sign test could not close. Specks or slabs shown away from the model are stray inside
   regions, which a built-in `remove_crumbs` step removes if they are small.
+- **Nothing changes, and `outdated` is true in the status**: a step is broken, so renders
+  and measurements still show the model from when all steps last worked. The step has a
+  `compile_error` or a `step_error`. Fix it or switch it off before you judge any other
+  change.
 - **Compile error**: the answer gives the line; the usual causes are a missing import, a
   misspelt name, or mixing integers and floats (`let n = 3;` is an `i32`, so `n * p.x`
   fails: write `3.0`).

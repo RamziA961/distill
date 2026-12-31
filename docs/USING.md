@@ -157,10 +157,12 @@ script that works.
 
 The examples in `assets/scripts` show what they can do.
 
-If a script does not compile, the error is shown next to the line that caused it, and the
-last version that compiled keeps running. The script panel also marks parameters that need a
-value, and steps whose surface may have holes. The first problem is shown next to the step's
-name too. Click it to go to its line.
+If a script does not compile, the error is shown next to the line that caused it. The model
+then stays as it was when all steps last worked, and changes to other steps do not show
+either. The corner of the 3D view says so. Until you fix the step, switch it off or undo the
+change, the model cannot be exported, and its size cannot be set. The script panel also
+marks parameters that need a value, and steps whose surface may have holes. The first
+problem is shown next to the step's name too. Click it to go to its line.
 
 To resize either panel, drag its edge. To hide it, drag the edge past the panel's smallest
 size. The buttons at the right of the top bar also show and hide the panels. The button in
