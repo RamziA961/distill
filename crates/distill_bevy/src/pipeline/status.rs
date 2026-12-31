@@ -1,12 +1,9 @@
-//! How an entity's pipeline is doing: whether it has settled, and why a step could not run.
+//! How an entity's pipeline is doing: whether it has settled, and which steps are broken.
 
 use bevy::prelude::*;
 use distill_gpu::ScriptError;
 
-use super::wanted::{StepPlan, Wanted};
-
-/// Why a step, or the whole pipeline, could not run. A step that cannot run is skipped: the next
-/// one gets what the one before it wrote.
+/// Why a step, or the whole pipeline, cannot run.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum StepError {
     /// The pipeline could not be loaded. The log says why.
@@ -15,25 +12,36 @@ pub enum StepError {
     /// The script could not be loaded. The log says why.
     #[error("the script could not be loaded; see the log")]
     ScriptNotLoaded,
-    /// No version of the script compiles. The compile error is in [`crate::Scripts`].
-    #[error("no version of the script compiles")]
-    NoVersionCompiles,
-    /// The script has a mistake, or a value does not suit it.
+    /// The script does not compile. The compile error is in [`crate::Scripts`].
+    #[error("the script does not compile")]
+    DoesNotCompile,
+    /// A value does not suit the script, or the GPU refuses it.
     #[error(transparent)]
     Script(#[from] ScriptError),
 }
 
+/// What is wrong with an entity's pipeline as it is now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Problems {
+    /// Why the pipeline itself cannot run, if that is the case.
+    pub(super) pipeline: Option<StepError>,
+    /// Why each step cannot run, by step.
+    pub(super) steps: Vec<Option<StepError>>,
+    /// Whether an older version of the steps runs because of that.
+    pub(super) older: bool,
+}
+
 /// How the pipeline of an entity is doing: whether its result is up to date, and what went wrong.
 /// The app shows this beside the steps, and an export waits until it is settled.
+///
+/// If a step is broken, none of the current steps run. The model stays as it was when all steps last
+/// worked, so that it is never a mix of old and new steps.
 #[derive(Component, Debug, Default)]
 pub struct PipelineStatus {
-    /// Why the pipeline itself could not run, if that is the case.
-    error: Option<StepError>,
-    /// Why each step could not run, by step.
-    steps: Vec<Option<StepError>>,
-    /// Whether the surface of each step still reached past its bricks after all rounds, by step,
-    /// according to the counts of the latest run. This is empty until the counts are back.
-    leaked: Vec<bool>,
+    problems: Problems,
+    /// The steps whose surface still reached past their bricks after all rounds, according to the
+    /// counts of the latest run. This is empty until the counts are back.
+    leaked: Vec<usize>,
     /// Whether the SDF is what the pipeline now asks for; see [`Self::is_settled`].
     settled: bool,
 }
@@ -42,14 +50,26 @@ impl PipelineStatus {
     /// Why the pipeline could not run at all, if that is the case. The SDF is then the voxelized
     /// mesh.
     pub fn error(&self) -> Option<&StepError> {
-        self.error.as_ref()
+        self.problems.pipeline.as_ref()
     }
 
-    /// Why the step number `step` could not run with its values, if that is the case. It then
-    /// passes its input through. Compile errors are in [`crate::Scripts`]: if a script does not
-    /// compile, its last version that did keeps running.
+    /// Why the step number `step` cannot run, if that is the case.
     pub fn step_error(&self, step: usize) -> Option<&StepError> {
-        self.steps.get(step)?.as_ref()
+        self.problems.steps.get(step)?.as_ref()
+    }
+
+    /// The numbers of the steps that are broken, which are those with a [`Self::step_error`]. While
+    /// there are any, the model is not what the current steps make.
+    pub fn broken(&self) -> impl Iterator<Item = usize> {
+        let steps = self.problems.steps.iter().enumerate();
+        steps.filter_map(|(step, error)| error.is_some().then_some(step))
+    }
+
+    /// Whether the model is what an older version of the steps makes, because a step is broken. If a
+    /// step is broken and this is false, the steps have never all worked, and the model is only what
+    /// they start from.
+    pub fn is_older(&self) -> bool {
+        self.problems.older
     }
 
     /// Whether the surface of the step number `step` still reached past its bricks after the
@@ -57,7 +77,8 @@ impl PipelineStatus {
     /// is interpolated from the corners of its cells there, so where the surface has detail
     /// finer than a cell, it may have holes or be in the wrong place.
     pub fn leaked(&self, step: usize) -> bool {
-        self.leaked.get(step).copied().unwrap_or(false)
+        // The steps of an older version may have other numbers.
+        !self.is_older() && self.leaked.contains(&step)
     }
 
     /// Whether the SDF is what the pipeline now asks for. For this, the mesh must be voxelized,
@@ -68,25 +89,9 @@ impl PipelineStatus {
         self.settled
     }
 
-    /// Stores why the pipeline, or any step of `wanted`, cannot run. `wanted` is about to run.
-    pub(super) fn start(&mut self, wanted: Wanted) {
-        self.error = wanted.error;
-        self.steps = wanted
-            .steps
-            .into_iter()
-            .map(|(_, plan)| match plan {
-                StepPlan::Pass(error) => error,
-                StepPlan::Run(_) => None,
-            })
-            .collect();
+    /// Forgets what was found about the last run, because another starts.
+    pub(super) fn start(&mut self) {
         self.leaked.clear();
-    }
-
-    /// Stores why the GPU refused the step number `step`.
-    pub(super) fn refuse(&mut self, step: usize, error: ScriptError) {
-        if let Some(slot) = self.steps.get_mut(step) {
-            *slot = Some(error.into());
-        }
     }
 }
 
@@ -98,31 +103,17 @@ pub(super) fn settle(status: &mut Mut<PipelineStatus>, settled: bool) {
     }
 }
 
-/// Stores why the pipeline, or any step of `wanted`, cannot run, in cases where this changes but
-/// nothing has to run again. For example, a step that cannot run may be switched off, and it
-/// passes its input through either way. For steps that do run, the last error from the GPU is
-/// kept.
-pub(super) fn explain(status: &mut Mut<PipelineStatus>, wanted: Wanted) {
-    if status.error != wanted.error {
-        status.error = wanted.error;
-    }
-    for (step, (_, plan)) in wanted.steps.into_iter().enumerate() {
-        if let StepPlan::Pass(error) = plan
-            && status.steps.get(step).is_some_and(|known| *known != error)
-        {
-            status.steps[step] = error;
-        }
+/// Stores what is wrong with the pipeline. This can change even if nothing has to run again, for
+/// example if another step breaks too. It only marks `status` as changed if it does.
+pub(super) fn explain(status: &mut Mut<PipelineStatus>, problems: Problems) {
+    if status.problems != problems {
+        status.problems = problems;
     }
 }
 
 /// Sets which steps leaked past their bricks. Only marks `status` as changed if this changes.
 pub(super) fn set_leaked(status: &mut Mut<PipelineStatus>, leaking: impl Iterator<Item = usize>) {
-    let mut leaked = vec![false; status.steps.len()];
-    for step in leaking {
-        if let Some(slot) = leaked.get_mut(step) {
-            *slot = true;
-        }
-    }
+    let leaked: Vec<_> = leaking.collect();
     if status.leaked != leaked {
         status.leaked = leaked;
     }
@@ -131,6 +122,25 @@ pub(super) fn set_leaked(status: &mut Mut<PipelineStatus>, leaking: impl Iterato
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An older version of the steps can have more of them, and may be what runs once a change is
+    /// undone, without running again.
+    #[test]
+    fn a_leak_in_an_older_version_is_told_once_that_is_current_again() {
+        let mut world = World::new();
+        let entity = world.spawn(PipelineStatus::default()).id();
+        let mut status = world.get_mut::<PipelineStatus>(entity).unwrap();
+        let problems = |steps: usize, older| Problems {
+            steps: vec![None; steps],
+            older,
+            ..default()
+        };
+        explain(&mut status, problems(2, true));
+        set_leaked(&mut status, [2].into_iter());
+        assert!(!status.leaked(2));
+        explain(&mut status, problems(3, false));
+        assert!(status.leaked(2));
+    }
 
     #[test]
     fn settling_as_before_leaves_the_status_unchanged() {

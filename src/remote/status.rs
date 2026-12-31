@@ -12,7 +12,7 @@ use bevy::{
 use bevy_remote::BrpResult;
 use distill_bevy::{
     FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, StepKind, VoxelResolution,
+    Scripts, SdfData, SdfPipeline, StepError, StepKind, VoxelResolution,
 };
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ObjectStatus, Parameter, PipelineStatus,
@@ -139,8 +139,8 @@ fn grid_status(sdf: &SdfData, model: &ModelItem, warnings: &[Warning]) -> Grid {
                     most_bricks: most,
                 });
             }
-            // The steps themselves have this.
-            Warning::Holes(_) => {}
+            // The pipeline or its steps have these.
+            Warning::Broken { .. } | Warning::Holes(_) => {}
         }
     }
     grid
@@ -163,12 +163,15 @@ fn pipeline_status(
             .map(|(index, step)| StepStatus {
                 step_error: run
                     .and_then(|run| run.step_error(index))
+                    // `compile_error` says more.
+                    .filter(|error| !matches!(error, StepError::DoesNotCompile))
                     .map(ToString::to_string),
                 leaked: warnings.iter().any(|warning| warning.is_holes_after(index)),
                 ..step_status(step, sources, with_scripts)
             })
             .collect(),
         preview: model.pipeline.preview,
+        outdated: (warnings.iter()).any(|warning| matches!(warning, Warning::Broken { .. })),
         error: run.and_then(RunStatus::error).map(ToString::to_string),
         steepness: model.sdf.map_or(1.0, |sdf| sdf.steepness),
     }

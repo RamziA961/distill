@@ -378,7 +378,7 @@ impl RunJob {
                 output.banded(pass.band),
             );
             // The script was checked before it got here, so an error means that the GPU refused
-            // it. The step then passes its input through.
+            // it. The step then passes its input through, and the run is not shown.
             errors.extend(error.map(|error| (pass.step, error)));
             work.push(step);
             outputs.push(output);

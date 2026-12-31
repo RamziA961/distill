@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     base64, guides,
     local::{self, App, CallError, Session},
-    reply::Reply,
+    reply::{OUTDATED, Reply},
     resources,
     updates::Updates,
 };
@@ -229,13 +229,21 @@ impl Call<'_> {
     fn tool(&mut self, name: &str, arguments: Value) -> Result<CallToolResult, CallError> {
         match name {
             "status" => self.status(arguments).map(CallToolResult::structured),
-            "screenshot" => self.image_of(method::SCREENSHOT, Map::new()),
+            "screenshot" => {
+                let status = self.app.call(method::STATUS, json!({}))?;
+                let image = self.image_of(method::SCREENSHOT, Map::new())?;
+                Ok(noting_outdated(image, &status))
+            }
             "render" => self.render(arguments),
             "view" => self.app.call(method::VIEW, arguments).map(text),
-            "measure" => self
-                .settled()
-                .and_then(|_| self.app.call(method::MEASURE, arguments))
-                .map(CallToolResult::structured),
+            "measure" => {
+                let status = self.settled()?;
+                let measured = self.app.call(method::MEASURE, arguments)?;
+                Ok(noting_outdated(
+                    CallToolResult::structured(measured),
+                    &status,
+                ))
+            }
             "camera" => self.camera(arguments),
             _ => match name.parse() {
                 Ok(kind) => self.command(kind, arguments),
@@ -303,8 +311,9 @@ impl Call<'_> {
             _ => Map::new(),
         };
         params.remove("path");
-        self.settled()?;
-        self.image_of(method::RENDER, params)
+        let status = self.settled()?;
+        let image = self.image_of(method::RENDER, params)?;
+        Ok(noting_outdated(image, &status))
     }
 
     /// Calls `method` with `params` and a path chosen by this server, waits for the app to write
@@ -396,6 +405,15 @@ fn guide(library: &Library, arguments: &Value) -> CallToolResult {
 /// double its length.
 fn text(value: Value) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
+/// Adds to `result`, which shows or measures the model, that the model has not changed because a step
+/// is broken, if `status` says so.
+fn noting_outdated(mut result: CallToolResult, status: &Value) -> CallToolResult {
+    if status["pipeline"]["outdated"] == true {
+        result.content.push(ContentBlock::text(OUTDATED));
+    }
+    result
 }
 
 fn error(message: String) -> CallToolResult {
@@ -527,6 +545,19 @@ mod tests {
         blocks
             .map(|block| &*block.as_text().unwrap().text)
             .collect()
+    }
+
+    #[test]
+    fn what_shows_an_outdated_model_says_so() {
+        let noted = |outdated: bool| {
+            let status = json!({ "pipeline": { "outdated": outdated } });
+            noting_outdated(text(json!("measured")), &status)
+        };
+        assert_eq!(texts(&noted(false)).len(), 1);
+        assert_eq!(texts(&noted(true))[1], OUTDATED);
+        // Nothing is open.
+        let nothing = noting_outdated(text(json!("measured")), &json!({ "pipeline": null }));
+        assert_eq!(texts(&nothing).len(), 1);
     }
 
     #[test]

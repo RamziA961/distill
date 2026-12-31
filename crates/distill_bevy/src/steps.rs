@@ -80,6 +80,28 @@ impl StepProgram {
         }
     }
 
+    /// Why the GPU refuses the step, if it has been found to. A rough look can find this out first.
+    /// Once the step itself has been built, only that counts, so that a step which has been accepted
+    /// is not refused later.
+    pub(crate) fn refusal(&self) -> Option<ScriptError> {
+        let Self::Script(program) = self else {
+            return None;
+        };
+        let pipelines = &program.pipelines;
+        match pipelines.step.get() {
+            Some(step) => step.as_ref().err().cloned(),
+            None => pipelines.look.get()?.as_ref().err().cloned(),
+        }
+    }
+
+    /// Whether the GPU has built what the step runs, and did not refuse it.
+    pub(crate) fn is_accepted(&self) -> bool {
+        match self {
+            Self::Script(program) => matches!(program.pipelines.step.get(), Some(Ok(_))),
+            Self::TrueDistances | Self::RemoveCrumbs { .. } => true,
+        }
+    }
+
     /// Whether the step has to find the whole surface of its input within the grid, and not just
     /// the part that later steps leave of it.
     pub(crate) fn needs_whole_surface(&self) -> bool {

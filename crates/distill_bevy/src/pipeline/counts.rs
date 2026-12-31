@@ -30,6 +30,9 @@ use crate::{
 pub(super) struct Counting {
     pub(super) run: Unshown,
     pub(super) counts: StepCounts,
+    /// Whether the GPU refused one of the steps. The run then only shows what the others make, so it
+    /// is not shown.
+    pub(super) refused: bool,
     /// The check of the result's faces, if the entity has room that can be fitted to it. It is
     /// only used once the counts say that the run had every brick that it asked for. If bricks
     /// are missing, the result does not show how far it should reach.
@@ -147,7 +150,16 @@ fn take_arrived(entity: Entity, outputs: &mut StepOutputs, device: &RenderDevice
         let Some(counts) = counting.counts.poll(device.wgpu_device()) else {
             break;
         };
-        let Counting { run, faces, .. } = outputs.counting.pop_front().expect("just seen");
+        let Counting {
+            run,
+            faces,
+            refused,
+            ..
+        } = outputs.counting.pop_front().expect("just seen");
+        if refused {
+            outputs.drop_run(&run.run);
+            continue;
+        }
         let mut whole = true;
         match counts {
             Ok(counts) => {

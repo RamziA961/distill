@@ -113,6 +113,9 @@ pub struct SdfData {
     /// What the preview draws: the result, or the output of the step that
     /// [`crate::SdfPipeline::preview`] chooses.
     pub preview: FieldHandle,
+    /// Which field the preview draws, to read it back. While a step is broken, this counts the steps
+    /// that last worked, so it can differ from [`crate::SdfPipeline::preview`].
+    pub previewed: FieldAt,
     /// How steep the result is, as `distill_gpu::SteepnessCheck` measures it. A true distance is
     /// about 1. If it is more than 1, a script has made the field steeper than a distance, so
     /// its values say that the surface is further away than it is. This is 1 until it has been

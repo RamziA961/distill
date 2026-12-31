@@ -41,11 +41,15 @@ struct Trouble {
     error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing_steps: Vec<FailingStep>,
-    /// What may be wrong with the model although every step ran. Each is a sentence that names
-    /// the guide to read, as a bare value would not say what it means.
+    /// What may be wrong with the model. Each is a sentence, as a bare value would not say what it
+    /// means. Most name the guide to read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<String>,
 }
+
+/// Said with everything that is shown or measured while a step is broken.
+pub const OUTDATED: &str = "The model has not changed: a step is broken, so this is still what it \
+    was when all steps last worked, or only what they start from. Fix the step or switch it off.";
 
 /// The guide that says what each warning means, and what to do about it.
 const TROUBLESHOOTING: &str = "distill://skill/modelling/troubleshooting";
@@ -103,7 +107,12 @@ impl Trouble {
                 .enumerate()
                 .filter_map(|(index, step)| FailingStep::new(index, step))
                 .collect(),
-            warnings: warnings(grid, steps),
+            warnings: pipeline
+                .filter(|pipeline| pipeline.outdated)
+                .map(|_| OUTDATED.to_string())
+                .into_iter()
+                .chain(warnings(grid, steps))
+                .collect(),
         }
     }
 }
@@ -214,6 +223,7 @@ mod tests {
     #[test]
     fn what_is_wrong_is_told_whichever_step_was_changed() {
         let status = status(|status| {
+            status["pipeline"]["outdated"] = json!(true);
             status["pipeline"]["steps"][0]["leaked"] = json!(true);
             status["pipeline"]["steps"][1]["compile_error"] =
                 json!({ "message": "no such name", "line": 3 });
@@ -238,7 +248,8 @@ mod tests {
             "The surface may have holes after step 0 (body).",
         ];
         let warnings = warnings.map(|warning| format!("{warning} See {TROUBLESHOOTING}."));
-        assert_eq!(reply["warnings"], json!(warnings));
+        assert_eq!(reply["warnings"][0], OUTDATED);
+        assert_eq!(reply["warnings"].as_array().unwrap()[1..], warnings);
         let guide = TROUBLESHOOTING.strip_prefix(crate::guides::PREFIX);
         assert!(guide.and_then(crate::guides::read).is_some());
     }

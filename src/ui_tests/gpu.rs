@@ -458,7 +458,14 @@ fn every_example_makes_a_model() {
             "{}: {longest}",
             example.name
         );
-        assert_eq!(measured.shape.unwrap().piece_count, 1, "{}", example.name);
+        let pieces = measured.shape.unwrap().piece_count;
+        // The gears turn, so they do not touch each other.
+        let expected = if example.name == "planetary_gears" {
+            6
+        } else {
+            1
+        };
+        assert_eq!(pieces, expected, "{}", example.name);
     }
 }
 
@@ -492,6 +499,61 @@ fn what_may_be_wrong_with_the_model_is_said_before_exporting() {
     app.click("Export");
     assert_eq!(warnings(&app), 2, "in the 3D view and in the panel");
     assert!(!app.drawn().get_by_label("Export STL…").0.is_disabled());
+}
+
+/// The model stays as it was, which the window says. It cannot be exported as if it were new, and a
+/// size cannot be set from it.
+#[tag(export)]
+#[test]
+fn a_model_with_a_broken_step_is_not_exported_or_sized() {
+    let first = Some(First::Blank { size: 2.0 });
+    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let add = |script: &str| Command::AddStep {
+        name: Some("ball".to_string()),
+        script: Some(script.to_string()),
+        built_in: None,
+        ready_made: None,
+    };
+    let ball = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - 0.5; }";
+    command::run(app.app.world_mut(), add(ball)).unwrap();
+    app.run_until(|app| {
+        let world = app.app.world_mut();
+        let mut statuses = world.query::<&PipelineStatus>();
+        statuses.iter(world).any(PipelineStatus::is_settled)
+    });
+    let before = volume(&mut app);
+    assert!(before > 0.0);
+
+    let wrong = ball.replace("0.5;", "0.6 +;");
+    let change = Command::SetScript {
+        step: 0,
+        script: wrong,
+    };
+    command::run(app.app.world_mut(), change).unwrap();
+    app.run_until(|app| {
+        let drawn = app.drawn();
+        let said = drawn.query_all_by_label_contains("Showing the last working model: step 1");
+        said.count() > 0
+    });
+    assert_eq!(volume(&mut app), before);
+    let resize = Command::SetSize {
+        size: Some(100.0),
+        unit: None,
+        side: None,
+    };
+    let refused = command::run(app.app.world_mut(), resize).unwrap_err();
+    assert!(refused.to_string().contains("Step 1 (ball) has an error"));
+    let dir = folder("broken-step");
+    app.click("Export");
+    answer_next(Some(dir.join("ball.stl")));
+    app.click("Export STL…");
+    app.run_until(|app| {
+        let drawn = app.drawn();
+        let refused = drawn.query_all_by_label_contains("Step 1 (ball) has an error");
+        refused.count() > 0
+    });
+    assert!(!dir.join("ball.stl").exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Adds the ready-made step with the title `title` from the window, once the model has been

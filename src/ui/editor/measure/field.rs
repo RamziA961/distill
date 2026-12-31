@@ -72,7 +72,7 @@ impl ModelField {
 pub(super) fn read_field(
     measure: Res<Measure>,
     section: Res<SectionView>,
-    models: Query<(Entity, &SdfData, &SdfPipeline, Option<&PipelineStatus>)>,
+    models: Query<(Entity, &SdfData, Option<&PipelineStatus>), With<SdfPipeline>>,
     changed: Query<(), Changed<SdfData>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -90,12 +90,12 @@ pub(super) fn read_field(
     if !keep {
         field.copy = None;
     }
-    let Some((model, sdf, pipeline, status)) = models.iter().next() else {
+    let Some((model, sdf, status)) = models.iter().next() else {
         *field = ModelField::default();
         *totals = ModelTotals::default();
         return;
     };
-    let at = pipeline.preview.map_or(FieldAt::Result, FieldAt::Step);
+    let at = sdf.previewed;
     // If another model or step is shown, read it right away and drop any read of the last one.
     if field.read != Some((model, at)) {
         *field = ModelField::default();

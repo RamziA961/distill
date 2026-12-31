@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{Pipeline, PipelineStatus, ScriptSource};
+use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptSource};
 use distill_core::{
     ModelUnit,
     object::{ObjectFile, SourceFile, StepFile},
@@ -17,7 +17,10 @@ pub use editing::{Editing, EditingPlugin, OpenScript};
 use file::ObjectError;
 pub use file::import;
 
-use crate::files::{Mark, Writer};
+use crate::{
+    error::UserError,
+    files::{Mark, Writer},
+};
 pub use files::{
     FileCommand, Models, NewObject, cannot_show, failure, is_object_file, not_started,
     replace_open, save, save_open, set_box_size,
@@ -58,6 +61,21 @@ pub fn settled(world: &mut World) -> bool {
     let mut statuses = world.query::<&PipelineStatus>();
     let mut statuses = statuses.iter(world).peekable();
     statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
+}
+
+/// Fails if one of `steps` is broken, as `status` says. The model is then not what they make, so
+/// nothing that lasts may be based on it, such as a file or the model's size.
+pub fn refuse_broken(status: &PipelineStatus, steps: &[PipelineStep]) -> Result<(), UserError> {
+    let broken = status
+        .broken()
+        .find_map(|step| Some((step, steps.get(step)?)));
+    broken.map_or(Ok(()), |(index, step)| {
+        Err(UserError::new(format!(
+            "Step {} has an error, so the model is not what the steps make. Fix the step or \
+             switch it off first.",
+            step.numbered(index)
+        )))
+    })
 }
 
 /// The object that is being edited.

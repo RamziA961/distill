@@ -15,7 +15,7 @@ use distill_gpu::{Script, ScriptError};
 pub const SCRIPT_EXTENSION: &str = "distill.wesl";
 
 /// The source text of a script. Loading only reads the text, so a script that does not compile
-/// still loads. Its last version that did compile keeps running, and the error can be shown.
+/// still loads, and the error can be shown.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct ScriptSource {
     /// The script's text.
@@ -29,9 +29,8 @@ impl ScriptSource {
     }
 }
 
-/// What came of compiling a script. While the user is typing, a script often does not compile. The
-/// last version that did then keeps running, and [`Self::error`] says what is wrong with the
-/// latest.
+/// What came of compiling a script. While the user is typing, a script often does not compile.
+/// [`Self::error`] then says why, and the last version that did compile is kept.
 #[derive(Debug, Default)]
 pub struct CompiledScript {
     /// The last version that compiled.
@@ -47,13 +46,13 @@ pub struct CompiledScript {
 }
 
 impl CompiledScript {
-    /// The last version that compiled. This is the one that runs.
+    /// The last version that compiled. It only runs if it is also the latest.
     pub fn script(&self) -> Option<&Script> {
         self.script.as_deref()
     }
 
-    /// Why the latest version did not compile, if that is the case. The last version that did
-    /// compile keeps running.
+    /// Why the latest version did not compile, if that is the case. Pipelines with this script then
+    /// stay as they were: see [`crate::PipelineStatus`].
     pub fn error(&self) -> Option<&ScriptError> {
         self.error.as_ref()
     }
@@ -147,12 +146,7 @@ pub(super) fn compile_scripts(
                         compiled.error = None;
                     }
                     Err(error) => {
-                        let kept = if compiled.script.is_some() {
-                            "; the last version that compiled keeps running"
-                        } else {
-                            ""
-                        };
-                        error!("Script {name} does not compile{kept}:\n{error}");
+                        error!("Script {name} does not compile:\n{error}");
                         compiled.error = Some(error);
                     }
                 }

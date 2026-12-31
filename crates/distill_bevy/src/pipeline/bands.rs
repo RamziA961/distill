@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(fields, [band(1.0, 0.0), none]);
         assert_eq!(mesh, none);
 
-        let off = (StepKey::Pass, StepPlan::Pass(None));
+        let off = (StepKey::Pass, StepPlan::Pass);
         let (fields, mesh) = bands(
             &[run(OFFSET, &[]), off, run(SHELL, &[])],
             &[reads(0.0, 0.5), reads(1.0, 0.0)],

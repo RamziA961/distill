@@ -1,7 +1,7 @@
-//! What may be wrong with the model that is shown, even though every step ran: parts that are
-//! cut off, lost detail, or holes. This is the only place that works it out. It is
-//! shown in the corner of the 3D view, in the Export panel, and once an export is saved, and the
-//! status that agents read is filled in from it.
+//! What may be wrong with the model that is shown: that it is not what the steps now make, because
+//! one is broken, or that parts are cut off, detail is lost, or there are holes. This is the only
+//! place that works it out. It is shown in the corner of the 3D view, in the Export panel, and once
+//! an export is saved, and the status that agents read is filled in from it.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{
@@ -46,6 +46,12 @@ impl ModelWarnings<'_, '_> {
 /// Something that may be wrong with the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Warning {
+    /// These steps, counted from 0, are broken, so the model is not what the steps now make.
+    Broken {
+        steps: Vec<usize>,
+        /// Whether the model is from when all steps last worked, and not only what they start from.
+        older: bool,
+    },
     /// The model continues past these sides of the grid, and is cut off there.
     CutOff(Vec<&'static str>),
     /// Parts of the model may be completely outside these sides of the grid, and be missing.
@@ -77,7 +83,15 @@ impl Warning {
         let coarser = coarsened.filter(|coarsened| coarsened.resolution < set);
         let leaked = |&step: &usize| status.is_some_and(|status| status.leaked(step));
         let leaked: Vec<_> = (0..steps).filter(leaked).collect();
+        let broken: Vec<_> = status
+            .into_iter()
+            .flat_map(PipelineStatus::broken)
+            .collect();
         let warnings = [
+            (!broken.is_empty()).then(|| Self::Broken {
+                steps: broken,
+                older: status.is_some_and(PipelineStatus::is_older),
+            }),
             (!cut.is_empty()).then_some(Self::CutOff(cut)),
             (!past.is_empty()).then_some(Self::MayGoOn(past)),
             coarser.map(|coarsened| Self::Coarser {
@@ -100,6 +114,14 @@ impl Warning {
     /// The warning in a few words.
     pub fn text(&self) -> String {
         match self {
+            Self::Broken { steps, older } => {
+                let shown = match older {
+                    true => "Showing the last working model",
+                    false => "No result yet",
+                };
+                let has = if steps.len() == 1 { "has" } else { "have" };
+                format!("{shown}: {} {has} an error", numbered(steps))
+            }
             Self::CutOff(sides) => format!("Cut off {}", at(sides)),
             Self::MayGoOn(sides) => match sides.len() {
                 6 => "Parts may be missing on any side".to_string(),
@@ -107,8 +129,7 @@ impl Warning {
             },
             Self::Coarser { used, set, .. } => format!("Less detail: {used} of {set}"),
             Self::Holes(steps) => {
-                let steps: Vec<_> = steps.iter().map(|step| (step + 1).to_string()).collect();
-                format!("There may be holes after step {}", steps.join(", "))
+                format!("There may be holes after {}", numbered(steps))
             }
         }
     }
@@ -116,6 +137,10 @@ impl Warning {
     /// What the warning means, and what to do about it.
     pub fn hint(&self) -> &'static str {
         match self {
+            Self::Broken { .. } => {
+                "Other changes do not show either until the step is fixed, switched off or removed. \
+                 The model cannot be exported until then."
+            }
             Self::CutOff(_) => {
                 "The model goes on past the most room it can have there. That is as it should be \
                  for a shape with no end, such as a ground plane; otherwise, cut the shape to \
@@ -136,6 +161,13 @@ impl Warning {
             }
         }
     }
+}
+
+/// `steps`, which are counted from 0, in words and as people count them, such as "steps 1, 3".
+fn numbered(steps: &[usize]) -> String {
+    let word = if steps.len() == 1 { "step" } else { "steps" };
+    let steps: Vec<_> = steps.iter().map(|step| (step + 1).to_string()).collect();
+    format!("{word} {}", steps.join(", "))
 }
 
 /// Where `sides` are, in words.
@@ -193,6 +225,15 @@ mod tests {
         let all = Warning::CutOff(faces([true; 6]));
         assert_eq!(all.text(), "Cut off on every side");
         let holes = Warning::Holes(vec![0, 2]);
-        assert_eq!(holes.text(), "There may be holes after step 1, 3");
+        assert_eq!(holes.text(), "There may be holes after steps 1, 3");
+        let broken = |steps, older| Warning::Broken { steps, older }.text();
+        assert_eq!(
+            broken(vec![1], true),
+            "Showing the last working model: step 2 has an error"
+        );
+        assert_eq!(
+            broken(vec![0, 1], false),
+            "No result yet: steps 1, 2 have an error"
+        );
     }
 }
