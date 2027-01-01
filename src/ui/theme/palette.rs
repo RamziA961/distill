@@ -19,6 +19,11 @@ impl Role {
     pub fn tint(&self) -> Color32 {
         self.color.gamma_multiply(0.08)
     }
+
+    /// A quieter `fill`, for what should stand out less than a filled button or a selected row.
+    pub fn soft_fill(&self) -> Color32 {
+        self.fill.gamma_multiply(0.45)
+    }
 }
 
 /// What the user most likely wants to do, and what is selected.
@@ -148,6 +153,15 @@ mod tests {
             assert!(filled >= 4.5, "{name} on its fill: {filled}");
             let alone = contrast(role.color, surface::PANEL);
             assert!(alone >= 4.5, "{name} on a panel: {alone}");
+        }
+        let soft = surface::PANEL.blend(PRIMARY.soft_fill());
+        for (name, color) in [
+            ("selected", PRIMARY.on_fill),
+            ("ordinary", SECONDARY.on_fill),
+            ("failed", ERROR.color),
+        ] {
+            let contrast = contrast(color, soft);
+            assert!(contrast >= 4.5, "{name} on the soft fill: {contrast}");
         }
         for (name, color) in [("plain", text::PLAIN), ("quiet", text::QUIET)] {
             let contrast = contrast(color, surface::PANEL);

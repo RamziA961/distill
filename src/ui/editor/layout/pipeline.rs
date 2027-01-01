@@ -5,7 +5,11 @@ use bevy_egui::egui;
 use distill_bevy::{PipelineStatus, PipelineStep, StepKind};
 use distill_protocol::Command;
 
-use super::{Actions, Model, values::values};
+use super::{
+    Actions, Model, Selection, modules,
+    row::Row,
+    values::{Owner, values},
+};
 use crate::{
     action::Action,
     object::{Editing, operation},
@@ -39,6 +43,7 @@ pub(super) fn steps(
             None => "No steps: the model is shown as voxelized.",
         });
     }
+    let module = model.selected_module(editing);
     for (index, step) in pipeline.steps.iter().enumerate() {
         ui.horizontal(|ui| {
             let mut enabled = step.enabled;
@@ -59,13 +64,18 @@ pub(super) fn steps(
                     .commands
                     .extend(preview_button(ui, index, previewed));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let selected = index == editing.selected;
-                    let text = step_text(index, step, status, &model.asset_server);
+                    let selected = module.is_none() && index == editing.selected;
+                    let used = module.filter(|module| model.step_uses(step, module));
+                    let row = Row::new(label(index, step, &model.asset_server))
+                        .off(!step.enabled)
+                        .failed(model.step_error(index).is_some())
+                        .selected(selected)
+                        .using(used);
                     let row = ui
-                        .add(egui::Button::selectable(selected, text).truncate())
+                        .add(row)
                         .on_hover_text("Show this step below, and its script");
-                    if row.clicked() && !selected {
-                        actions.select = Some(index);
+                    if row.clicked() {
+                        actions.select = Some(Selection::Step(index));
                     }
                 });
             });
@@ -78,18 +88,16 @@ pub(super) fn steps(
     pipeline_error(ui, status);
 }
 
-/// Shows the selected step: its name, buttons to move and remove it, what is wrong with it, and
-/// its values. For a built-in step, also shows what it does.
-pub(super) fn selected_step(
+/// Shows `step`, which is number `index`: its name, buttons to move and remove it, what is wrong
+/// with it, its values, and those that it uses of the object's modules. For a built-in step, also
+/// shows what it does.
+pub(super) fn step(
     ui: &mut egui::Ui,
-    editing: &Editing,
+    index: usize,
+    step: &PipelineStep,
     model: &Model,
     actions: &mut Actions,
 ) {
-    let Some((index, step)) = model.selected(editing) else {
-        return;
-    };
-    ui.separator();
     let count = model.pipeline().map_or(0, |pipeline| pipeline.steps.len());
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -118,14 +126,16 @@ pub(super) fn selected_step(
     let id = step.script().map(|script| script.id()).ok_or(index);
     let edited = values(
         ui,
-        index,
+        Owner::Step(index),
         id,
         &parameters,
         model.longest(),
         model.model_unit(),
     );
-    actions.commands.extend(edited.command);
-    actions.dragging |= edited.dragging;
+    actions.edit(edited);
+    if let Some(script) = step.script() {
+        modules::values_used_by(ui, script, model, actions);
+    }
     if let Some(operation) = step.operation() {
         built_in(ui, operation);
     }
@@ -184,26 +194,13 @@ fn step_buttons(ui: &mut egui::Ui, step: usize, count: usize) -> Option<Command>
     command
 }
 
-/// The text for a step, such as "2. ripple", after an icon for its kind. It is marked if the
-/// step is switched off or fails.
-fn step_text(
-    index: usize,
-    step: &PipelineStep,
-    status: Option<&PipelineStatus>,
-    asset_server: &AssetServer,
-) -> egui::RichText {
+/// The text for a step, such as "2. ripple", after an icon for its kind.
+fn label(index: usize, step: &PipelineStep, asset_server: &AssetServer) -> String {
     let kind = match step.kind {
         StepKind::Script(_) => Icon::Script,
         StepKind::BuiltIn(_) => Icon::BuiltIn,
     };
-    let label = format!("{} {}", kind.glyph(), step_title(index, step, asset_server));
-    let failed = status.is_some_and(|status| status.step_error(index).is_some());
-    match (step.enabled, failed) {
-        (false, _) => egui::RichText::new(label).weak(),
-        (true, true) => egui::RichText::new(format!("{label} {}", Icon::Failed.glyph()))
-            .color(theme::ERROR.color),
-        (true, false) => egui::RichText::new(label),
-    }
+    format!("{} {}", kind.glyph(), step_title(index, step, asset_server))
 }
 
 fn pipeline_error(ui: &mut egui::Ui, status: Option<&PipelineStatus>) {

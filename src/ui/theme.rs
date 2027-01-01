@@ -7,6 +7,7 @@
 
 mod button;
 mod card;
+mod divider;
 mod icon;
 mod meter;
 mod palette;
@@ -18,6 +19,7 @@ use bevy_egui::egui::{self, FontFamily, FontId, Stroke, TextStyle, style::Widget
 
 pub use button::Button;
 pub use card::{Art, Card, ChoiceCard};
+pub use divider::Divider;
 pub use icon::{Icon, style_windows};
 pub use meter::Meter;
 pub use palette::{

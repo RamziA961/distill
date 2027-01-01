@@ -171,11 +171,6 @@ fn set_value(app: &mut TestApp, name: &str, value: f64) {
     run(app, set);
 }
 
-fn run(app: &mut TestApp, command: distill_protocol::Command) {
-    crate::command::run(app.app.world_mut(), command).unwrap();
-    app.settle();
-}
-
 /// Text that was typed but has not been put in yet must not be lost, and must not overwrite the
 /// value.
 #[test]
@@ -269,18 +264,6 @@ fn the_functions_are_beside_a_script_in_its_own_window() {
     let lines: Vec<&str> = written.lines().collect();
     assert!(lines.contains(&"sphere"), "{written}");
     assert!(written.contains("fn sdf"), "{written}");
-}
-
-/// The position of the number field that shows `value`.
-fn number_field(app: &TestApp, value: f64) -> Option<egui::Pos2> {
-    let drawn = app.drawn();
-    let mut fields = drawn.query_all_by_role(Role::SpinButton);
-    let field = fields.find(|field| field.0.numeric_value() == Some(value))?;
-    let place = field.0.bounding_box()?;
-    Some(egui::pos2(
-        ((place.x0 + place.x1) / 2.0) as f32,
-        ((place.y0 + place.y1) / 2.0) as f32,
-    ))
 }
 
 /// This also works if the drag only takes a few frames, so that the values on the way have not

@@ -8,7 +8,7 @@ use naga::{Expression, Function, Handle, Module, ScalarKind, TypeInner};
 
 use crate::{
     attributes,
-    modules::{Modules, wgsl_name},
+    modules::{Modules, name_in, wgsl_name},
     parameters::{self, Parameter, ParameterType, ScriptValues},
     shaders::{self, Compiled, ShaderError},
     written::{self, Form},
@@ -315,6 +315,17 @@ impl Script {
     /// The parameters that the script declares, in the order that they are written.
     pub fn parameters(&self) -> &[Parameter] {
         &self.parameters
+    }
+
+    /// The names of the modules that the script uses, itself or through other modules.
+    pub fn modules(&self) -> &BTreeSet<String> {
+        &self.modules
+    }
+
+    /// The parameters that the script uses of `module`, by their names in that module.
+    pub fn parameters_of(&self, module: &str) -> impl Iterator<Item = &str> {
+        let parameters = self.parameters.iter();
+        parameters.filter_map(move |parameter| name_in(module, &parameter.name))
     }
 
     /// Checks the values in `given`, each with its parameter's name, and returns them ready for a

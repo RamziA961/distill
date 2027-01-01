@@ -187,8 +187,7 @@ fn modules(object: &OpenObject, sources: &Sources, with_text: bool) -> Vec<Modul
     };
     let compiled = sources.scripts.modules(object.modules());
     let modules = texts.0.iter().map(|(name, text)| {
-        let known = compiled.and_then(|compiled| compiled.parameters(name));
-        let declared = distill_gpu::read_parameters(text, known.unwrap_or_default());
+        let declared = (sources.scripts).module_parameters(object.modules(), name, text);
         let error = compiled.and_then(|compiled| compiled.error(name));
         ModuleStatus {
             name: name.clone(),

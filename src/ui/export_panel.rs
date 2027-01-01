@@ -581,7 +581,7 @@ fn format_cards(ui: &mut egui::Ui, picked: &mut Format) {
             // Only draw an outline, because the filled button is the one below.
             let (fill, stroke, color) = if *picked == format {
                 let outline = egui::Stroke::new(1.5, PRIMARY.on_fill);
-                (PRIMARY.fill.gamma_multiply(0.45), outline, PRIMARY.on_fill)
+                (PRIMARY.soft_fill(), outline, PRIMARY.on_fill)
             } else {
                 (look.weak_bg_fill, look.bg_stroke, look.text_color())
             };

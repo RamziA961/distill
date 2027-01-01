@@ -23,11 +23,14 @@ impl Plugin for EditingPlugin {
     }
 }
 
-/// The step that the user has selected, and what they are typing or dragging.
+/// The step or module that the user has selected, and what they are typing or dragging.
 #[derive(Resource, Debug, Default)]
 pub struct Editing {
     /// The step whose script is open, counted from 0.
     pub selected: usize,
+    /// The module that is shown instead of that step. If the object has no module of this name,
+    /// because it was removed, for example, the step is shown after all.
+    pub module: Option<String>,
     /// The script of that step, or `None` if it does not run one.
     pub open: Option<OpenScript>,
     box_edit: Option<BoxEdit>,
@@ -82,9 +85,15 @@ impl Editing {
         (edit.model == model).then_some(edit.size)
     }
 
+    /// Shows the step number `step`, instead of any module.
+    pub fn select_step(&mut self, step: usize) {
+        self.selected = step;
+        self.module = None;
+    }
+
     /// Goes back to the first step, for an object that has just been opened.
     pub fn object_replaced(&mut self) {
-        self.selected = 0;
+        self.select_step(0);
     }
 }
 

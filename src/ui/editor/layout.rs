@@ -1,6 +1,8 @@
-//! The editor's layout. There is a bar across the top, the pipeline on the left, and the script
-//! of the selected step along the bottom. The 3D view takes the rest, with its toolbar and key.
+//! The editor's layout. There is a bar across the top, the pipeline on the left, and the text
+//! of the selected step or module along the bottom. The 3D view takes the rest, with its toolbar and key.
 //! This module also applies what the user does in all of these.
+
+use std::collections::BTreeMap;
 
 use bevy::{camera::Viewport, ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -8,11 +10,11 @@ use bevy_egui::{
     egui::{self, LayerId, UiBuilder},
 };
 use distill_bevy::{
-    Coarsened, CurrentWork, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptSource,
-    Scripts, SdfData, SdfPipeline, StepError,
+    Coarsened, CurrentWork, GridRoom, Pipeline, PipelineStatus, PipelineStep, ScriptModules,
+    ScriptSource, Scripts, SdfData, SdfPipeline, StepError,
 };
 use distill_core::{ModelUnit, WorkBox};
-use distill_gpu::Parameter;
+use distill_gpu::{Modules, Parameter};
 use distill_protocol::Command;
 
 use super::{
@@ -34,7 +36,9 @@ use crate::{
 
 mod functions;
 mod history;
+mod modules;
 mod pipeline;
+mod row;
 mod script;
 mod script_window;
 mod top_bar;
@@ -42,6 +46,7 @@ mod values;
 
 pub(super) use functions::Functions;
 pub(super) use script_window::ScriptWindowPlugin;
+use values::Edited;
 
 /// The initial and the smallest width of the pipeline panel, in logical pixels.
 const PIPELINE_WIDTH: f32 = 320.0;
@@ -59,11 +64,35 @@ const VIEW_LEAST: f32 = 160.0;
 /// What the user did in the editor in this frame. It is applied once everything has been drawn.
 #[derive(Default)]
 struct Actions {
-    select: Option<usize>,
+    select: Option<Selection>,
     /// Changes to the pipeline, sent as commands.
     commands: Vec<Command>,
-    /// Whether one of a step's values is being dragged.
+    /// Whether a value of a step or a module is being dragged.
     dragging: bool,
+}
+
+impl Actions {
+    /// Takes in what the user did to some values.
+    fn edit(&mut self, edited: Edited) {
+        self.commands.extend(edited.command);
+        self.dragging |= edited.dragging;
+    }
+}
+
+/// What the user picks in the pipeline panel, to be shown there and in the script panel.
+enum Selection {
+    /// The step with this number.
+    Step(usize),
+    /// The module of this name.
+    Module(String),
+}
+
+/// What is shown below the lists in the pipeline panel, and in the script panel.
+enum Selected<'a> {
+    /// A step, and its position in the pipeline.
+    Step(usize, &'a PipelineStep),
+    /// The name and the text of a module.
+    Module(&'a str, &'a str),
 }
 
 /// The components of the model's entity that the editor reads.
@@ -76,7 +105,7 @@ type Target = (
     Entity,
 );
 
-/// The open object's pipeline and its scripts.
+/// The open object's pipeline, its scripts and its modules.
 #[derive(SystemParam)]
 pub(super) struct Model<'w, 's> {
     targets: Query<'w, 's, Target>,
@@ -86,6 +115,7 @@ pub(super) struct Model<'w, 's> {
     pipelines: Res<'w, Assets<Pipeline>>,
     sources: Res<'w, Assets<ScriptSource>>,
     scripts: Res<'w, Scripts>,
+    modules: Res<'w, Assets<ScriptModules>>,
     asset_server: Res<'w, AssetServer>,
 }
 
@@ -114,10 +144,26 @@ impl Model<'_, '_> {
         })
     }
 
-    /// The selected step, and its position in the pipeline.
-    fn selected(&self, editing: &Editing) -> Option<(usize, &PipelineStep)> {
+    /// The module or the step that is selected.
+    fn selected(&self, editing: &Editing) -> Option<Selected<'_>> {
+        if let Some(name) = &editing.module
+            && let Some((name, text)) = self.modules().and_then(|texts| texts.get_key_value(name))
+        {
+            return Some(Selected::Module(name, text));
+        }
         let step = self.pipeline()?.steps.get(editing.selected)?;
-        Some((editing.selected, step))
+        Some(Selected::Step(editing.selected, step))
+    }
+
+    /// The texts of the object's modules, by name.
+    fn modules(&self) -> Option<&BTreeMap<String, String>> {
+        let modules = self.modules.get(self.object.as_ref()?.modules())?;
+        Some(&modules.0)
+    }
+
+    /// The object's modules as they were last compiled.
+    fn compiled_modules(&self) -> Option<&Modules> {
+        self.scripts.modules(self.object.as_ref()?.modules())
     }
 
     /// Why the step number `step` could not run, if that is the case.
@@ -133,6 +179,35 @@ impl Model<'_, '_> {
         self.sources.get(script).map_or_else(Vec::new, |source| {
             distill_gpu::read_parameters(&source.text, known)
         })
+    }
+
+    /// The parameters that the module `name` declares, according to `text`, its current text.
+    fn module_parameters(&self, name: &str, text: &str) -> Vec<Parameter> {
+        self.object.as_ref().map_or_else(Vec::new, |object| {
+            (self.scripts).module_parameters(object.modules(), name, text)
+        })
+    }
+
+    /// The name of the selected module, if one is.
+    fn selected_module(&self, editing: &Editing) -> Option<&str> {
+        match self.selected(editing)? {
+            Selected::Module(name, _) => Some(name),
+            Selected::Step(..) => None,
+        }
+    }
+
+    /// Whether `step` uses the module `name`, itself or through other modules. This is of the last
+    /// version of its script that compiled.
+    fn step_uses(&self, step: &PipelineStep, name: &str) -> bool {
+        let compiled = step.script().and_then(|script| self.scripts.get(script));
+        let script = compiled.and_then(|compiled| compiled.script());
+        script.is_some_and(|script| script.modules().contains(name))
+    }
+
+    /// Whether the module `user` uses the module `name`.
+    fn module_uses(&self, user: &str, name: &str) -> bool {
+        let uses = self.compiled_modules().and_then(|all| all.uses(user));
+        uses.is_some_and(|uses| uses.contains(name))
     }
 
     /// Says what is being worked on, or `None` if the model is what the pipeline asks for.
@@ -208,8 +283,20 @@ pub(super) fn draw_editor(
             // Keep the panel as wide as the user left it, however little there is in it.
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
+                modules::list(ui, &editing, &model, &mut actions);
                 pipeline::steps(ui, &editing, &model, &mut requests, &mut actions);
-                pipeline::selected_step(ui, &editing, &model, &mut actions);
+                let Some(selected) = model.selected(&editing) else {
+                    return;
+                };
+                ui.separator();
+                match selected {
+                    Selected::Step(index, step) => {
+                        pipeline::step(ui, index, step, &model, &mut actions);
+                    }
+                    Selected::Module(name, text) => {
+                        modules::module(ui, name, text, &model, &mut actions);
+                    }
+                }
             });
         });
     egui::Panel::bottom("script")
@@ -268,8 +355,10 @@ fn root_ui(ctx: &egui::Context) -> egui::Ui {
 
 /// Applies what the user did to the editor, and sends the changes to the pipeline.
 fn apply(editing: &mut Editing, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
-    if let Some(step) = actions.select {
-        editing.selected = step;
+    match actions.select {
+        Some(Selection::Step(step)) => editing.select_step(step),
+        Some(Selection::Module(name)) => editing.module = Some(name),
+        None => {}
     }
     commands.write_batch(actions.commands.into_iter().map(RunCommand));
 }
