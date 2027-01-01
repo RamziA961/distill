@@ -113,6 +113,7 @@
 //! It must be the one that Bevy uses, because `distill_bevy` passes Bevy's device, queue and
 //! textures straight to this crate.
 
+mod arrival;
 mod band;
 mod blank;
 mod compiling;

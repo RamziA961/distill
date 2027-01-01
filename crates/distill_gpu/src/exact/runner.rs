@@ -7,6 +7,7 @@ use futures_lite::future::yield_now;
 use super::LABEL;
 use crate::{
     PassTimer, ReadbackError, ScriptBuildError,
+    arrival::Arrival,
     compiling::checked_pipelines,
     format::GpuSdfGrid,
     readback::WordProbe,
@@ -90,17 +91,11 @@ impl Runner {
         encoder: wgpu::CommandEncoder,
         timer: Option<&PassTimer>,
     ) -> Result<(), ReadbackError> {
-        let submission = self.queue.submit([encoder.finish()]);
-        if let Some(timer) = timer {
-            timer.start_reading();
-        }
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(ReadbackError::Poll)?;
-        yield_now().await;
+        self.queue.submit([encoder.finish()]);
+        let done = Arrival::new();
+        let report = done.clone();
+        self.queue.on_submitted_work_done(move || report.set(()));
+        self.finish(timer, done.wait(&self.device)).await?;
         Ok(())
     }
 
@@ -117,14 +112,27 @@ impl Runner {
         let copy = readback_buffer(&self.device, LABEL, bytes);
         encoder.copy_buffer_to_buffer(from, 0, &copy, 0, bytes);
         self.queue.submit([encoder.finish()]);
+        let words = WordProbe::new(copy);
+        words.start();
+        self.finish(timer, words.arrived(&self.device)).await
+    }
+
+    /// Waits for the `answer` to what was just submitted, and for the time on its `timer`.
+    async fn finish<T>(
+        &self,
+        timer: Option<&PassTimer>,
+        answer: impl Future<Output = Result<T, ReadbackError>>,
+    ) -> Result<T, ReadbackError> {
         if let Some(timer) = timer {
             timer.start_reading();
         }
-        let words = WordProbe::new(copy);
-        words.start();
-        let words = words.wait(&self.device)?;
+        let answer = answer.await?;
+        if let Some(timer) = timer {
+            timer.wait(&self.device).await?;
+        }
+        // On a desktop, nothing above has paused, and the work can only be stopped at a pause.
         yield_now().await;
-        Ok(words)
+        Ok(answer)
     }
 }
 

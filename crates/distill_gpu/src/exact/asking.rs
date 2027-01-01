@@ -110,7 +110,9 @@ impl Asking {
     }
 
     /// Stores the answers, once the steps before have run at the first `count` points of the list.
-    pub async fn answer(&self, runner: &Runner, count: u32) -> Result<(), ReadbackError> {
+    /// This is little work, so it does not wait for the GPU. The step runs again after it, and that
+    /// is waited for.
+    pub fn answer(&self, runner: &Runner, count: u32) {
         let size = uniform_buffer(&runner.device, LABEL, &[count, 0, 0, 0]);
         let buffers = [
             (0, &size),
@@ -121,7 +123,7 @@ impl Asking {
         let group = buffer_group(&runner.device, LABEL, &runner.answers_layout, &buffers);
         let mut encoder = runner.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, &runner.answer, &[Some(&group)], count);
-        runner.submit(encoder, None).await
+        runner.queue.submit([encoder.finish()]);
     }
 
     /// Makes room for more reads of each point, if `needs` says that there was too little. Returns

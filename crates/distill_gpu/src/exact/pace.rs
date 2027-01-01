@@ -3,10 +3,9 @@
 //! The points go to the GPU in batches. Each batch is timed and waited for, and is made of one or
 //! more submissions.
 
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, time::Duration};
+
+use web_time::Instant;
 
 use super::runner::Runner;
 use crate::PassTimer;

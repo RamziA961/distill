@@ -41,9 +41,8 @@ use stop::Stop;
 use units::MeshUnits;
 
 /// Whether meshes with sharp edges are offered. They do not work for every object yet, so only
-/// developer builds have them. A browser cannot make them, as it cannot wait for the GPU.
-pub const OFFERS_SHARP_EDGES: bool =
-    cfg!(all(feature = "distill-dev", not(target_family = "wasm")));
+/// developer builds have them.
+pub const OFFERS_SHARP_EDGES: bool = cfg!(feature = "distill-dev");
 
 /// The names for the files of an export. This is `name` if given, or else the name of the open
 /// object. It must be a file name, and not a path. If there are several SDFs, all after the

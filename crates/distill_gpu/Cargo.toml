@@ -7,6 +7,7 @@ publish = false
 description = "GPU passes for distill, written against wgpu"
 
 [dependencies]
+atomic-waker = "1.1"
 bytemuck = { workspace = true }
 distill_core = { path = "../distill_core" }
 distill_script = { path = "../distill_script" }
@@ -14,6 +15,8 @@ futures-lite = "2"
 glam = { workspace = true }
 half = "2"
 thiserror = { workspace = true }
+# std's clock does not work in a browser.
+web-time = { workspace = true }
 wgpu = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -1,11 +1,10 @@
 //! Copies a field from the GPU back to the CPU, where it can be exported and measured.
 
-use std::sync::{Arc, OnceLock};
-
 use distill_core::{SdfGrid, SparseField};
 
 use crate::{
     BRICK_VOXELS, FieldFlags, SparseSdf,
+    arrival::Mapped,
     format::{SDF_TEXEL_BYTES, sdf_values},
     sparse::BRICK_SIDE,
     wgpu_helpers::readback_buffer,
@@ -36,8 +35,7 @@ pub(crate) struct PendingLayer {
     /// The layer's size in texels, along x and y.
     size: glam::UVec2,
     padded_row_bytes: u32,
-    /// Set by wgpu once the buffer is mapped, or once mapping it has failed.
-    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
+    mapped: Mapped,
 }
 
 impl PendingLayer {
@@ -86,16 +84,13 @@ impl PendingLayer {
             buffer,
             size: glam::UVec2::new(size.width, size.height),
             padded_row_bytes,
-            mapped: Arc::new(OnceLock::new()),
+            mapped: Mapped::new(),
         }
     }
 
     /// Starts mapping the buffer. Call this once the copy is submitted.
     fn map(&self) {
-        let set = Arc::clone(&self.mapped);
-        self.buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| _ = set.set(result));
+        self.mapped.map(&self.buffer);
     }
 
     fn is_mapped(&self) -> bool {
@@ -227,10 +222,10 @@ impl PendingSparseRead {
             .map_err(ReadbackError::Poll)?;
         // Another thread may be the one that sets these: see `WordProbe::wait`.
         for layer in &self.layers {
-            layer.mapped.wait();
+            layer.mapped.block();
         }
         for probe in [&self.coarse, &self.table, &self.counter] {
-            probe.mapped.wait();
+            probe.mapped.block();
         }
         self.finish()
     }
@@ -276,8 +271,7 @@ impl PendingSparseRead {
 #[derive(Clone, Debug)]
 pub(crate) struct WordProbe {
     buffer: wgpu::Buffer,
-    /// Set by wgpu once the buffer is mapped, or once mapping it has failed.
-    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
+    mapped: Mapped,
 }
 
 impl WordProbe {
@@ -285,7 +279,7 @@ impl WordProbe {
     pub(crate) fn new(buffer: wgpu::Buffer) -> Self {
         Self {
             buffer,
-            mapped: Arc::new(OnceLock::new()),
+            mapped: Mapped::new(),
         }
     }
 
@@ -296,12 +290,7 @@ impl WordProbe {
 
     /// Starts reading the words back, after the work submitted so far.
     pub(crate) fn start(&self) {
-        let mapped = self.mapped.clone();
-        self.buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                _ = mapped.set(result);
-            });
+        self.mapped.map(&self.buffer);
     }
 
     /// Whether the words have arrived, or reading them has failed.
@@ -333,17 +322,21 @@ impl WordProbe {
         self.take()
     }
 
-    /// Waits for the words. This is for tests and for tools that can block.
+    /// Holds up this thread until the words have arrived. This is for tests and for tools, as a browser
+    /// does not allow it.
     pub(crate) fn wait(&self, device: &wgpu::Device) -> Result<Vec<u32>, ReadbackError> {
         device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
+            .poll(wgpu::PollType::wait_indefinitely())
             .map_err(ReadbackError::Poll)?;
         // If another thread uses the GPU too, wgpu may have left it to that thread to say that the
         // buffer is mapped. It can still be about to do so.
-        self.mapped.wait();
+        self.mapped.block();
+        self.take().expect("the buffer is mapped")
+    }
+
+    /// Waits for the words like [`Self::wait`], but without holding up the page in a browser.
+    pub(crate) async fn arrived(&self, device: &wgpu::Device) -> Result<Vec<u32>, ReadbackError> {
+        self.mapped.wait(device).await?;
         self.take().expect("the buffer is mapped")
     }
 }

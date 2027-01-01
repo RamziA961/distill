@@ -151,7 +151,7 @@ impl Step {
                 if let Some(asking) = &mut self.asking {
                     if needs.asked > 0 {
                         run_all(runner, before, &asking.asked, needs.asked).await?;
-                        asking.answer(runner, needs.asked).await?;
+                        asking.answer(runner, needs.asked);
                     }
                     if asking.make_room(&needs) {
                         // Start over at the same point, as there may now be room for fewer.
