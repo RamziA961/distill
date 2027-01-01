@@ -124,3 +124,8 @@ follow it afterwards.
   makes the preview slower to draw.
 - **Smooth unions and differences** take a blend width `k`; a few percent of the smaller
   part's size reads as a fillet, much more melts the parts together.
+- **For a fillet of a given radius**, as on a machined part, use `op_round_union`,
+  `op_round_intersection` or `op_round_difference`. They are exact where the surfaces meet
+  at right angles.
+- **Blend first, then cut to size.** Smooth and round unions make flat sides bulge where
+  both parts end in the same plane. Let the parts run past it, and cut them off together.

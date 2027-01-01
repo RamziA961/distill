@@ -319,3 +319,50 @@ fn op_smooth_intersection(a: f32, b: f32, k: f32) -> f32 {
 fn op_smooth_difference(a: f32, b: f32, k: f32) -> f32 {
     return op_smooth_intersection(a, -b, k);
 }
+
+/// The same as `op_union`, but with a round fillet of radius `r` in the corner where `a` and `b`
+/// meet, as a machinist would cut it. Use it for parts that have to fit, and `op_smooth_union` for
+/// shapes that should look grown together.
+///
+/// The fillet is a true quarter of a circle where the two surfaces meet at right angles, and both
+/// `a` and `b` are true distances. So is the result then. At other angles it is part of an ellipse:
+/// flatter in a wide corner, and tighter in a narrow one.
+///
+/// Flat sides of `a` and `b` that lie in one plane, or nearly, bulge as they do with
+/// `op_smooth_union`. Make the parts longer there, and cut them to size together afterwards.
+///
+/// ```
+/// // A post on a plate, with a fillet around its foot.
+/// let plate = cylinder(p + vec3<f32>(0.0, 0.6, 0.0), 0.8, 0.2);
+/// let post = cylinder(p, 0.25, 0.5);
+/// return op_round_union(plate, post, 0.15);
+/// ```
+fn op_round_union(a: f32, b: f32, r: f32) -> f32 {
+    // Both distances are `r` in the middle of the circle.
+    let to_middle = max(vec2<f32>(r - a, r - b), vec2<f32>(0.0));
+    return max(r, min(a, b)) - length(to_middle);
+}
+
+/// The same as `op_intersection`, but the edge where the surfaces of `a` and `b` meet is rounded
+/// with the radius `r`. What `op_round_union` says about angles and distances is true here too.
+///
+/// ```
+/// // A disc with round edges.
+/// let side = length(p.xz) - 0.6;
+/// let ends = abs(p.y) - 0.3;
+/// return op_round_intersection(side, ends, 0.1);
+/// ```
+fn op_round_intersection(a: f32, b: f32, r: f32) -> f32 {
+    return -op_round_union(-a, -b, r);
+}
+
+/// The same as `op_difference`, but the edge of the cut is rounded with the radius `r`. What
+/// `op_round_union` says about angles and distances is true here too.
+///
+/// ```
+/// // A hole from top to bottom, with round rims.
+/// return op_round_difference(d, length(p.xz) - 0.2, 0.05);
+/// ```
+fn op_round_difference(a: f32, b: f32, r: f32) -> f32 {
+    return op_round_intersection(a, -b, r);
+}
